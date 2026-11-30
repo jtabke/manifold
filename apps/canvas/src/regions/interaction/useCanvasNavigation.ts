@@ -13,6 +13,12 @@ import {
 import { flushSync } from "react-dom";
 import { useFrameTask } from "./frameTask";
 import {
+  CANVAS_ZOOM_SPEEDS,
+  CANVAS_ZOOM_SPEED_STORAGE,
+  isCanvasZoomSpeed,
+  type CanvasZoomSpeed,
+} from "./canvasZoomSpeed";
+import {
   attachCanvasViewport,
   displayCanvasZoom,
   canvasScroll,
@@ -36,6 +42,23 @@ export function useCanvasNavigation(
   enabled: boolean,
   fit: () => void,
 ) {
+  const [zoomSpeed, changeZoomSpeed] = useState<CanvasZoomSpeed>(() => {
+    try {
+      const saved = localStorage.getItem(CANVAS_ZOOM_SPEED_STORAGE);
+      if (isCanvasZoomSpeed(saved)) return saved;
+    } catch {
+      // Private storage may be unavailable.
+    }
+    return "standard";
+  });
+  const setZoomSpeed = (value: CanvasZoomSpeed) => {
+    changeZoomSpeed(value);
+    try {
+      localStorage.setItem(CANVAS_ZOOM_SPEED_STORAGE, value);
+    } catch {
+      // The preference is still in effect for this tab.
+    }
+  };
   const [hand, setHand] = useState(false);
   const [space, setSpace] = useState(false);
   const [panning, setPanning] = useState(false);
@@ -58,8 +81,8 @@ export function useCanvasNavigation(
     };
   });
   const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const current = useRef({ zoom, setZoom, fit });
-  current.current = { zoom, setZoom, fit };
+  const current = useRef({ zoom, setZoom, fit, zoomSpeed });
+  current.current = { zoom, setZoom, fit, zoomSpeed };
   const held = useRef(false);
   const spaceConsumed = useRef(false);
   const middleTap = useRef<{ x: number; y: number; time: number } | undefined>(
@@ -166,11 +189,10 @@ export function useCanvasNavigation(
     [canvas, zoomFrame, settleZoom],
   );
   const zoomBy = useCallback(
-    (delta: number) =>
+    (direction: -1 | 1) =>
       zoomAt(
-        Math.round(
-          ((pending.current?.zoom ?? current.current.zoom) + delta) * 100,
-        ) / 100,
+        (pending.current?.zoom ?? current.current.zoom) *
+          CANVAS_ZOOM_SPEEDS[current.current.zoomSpeed].step ** direction,
       ),
     [zoomAt],
   );
@@ -187,9 +209,10 @@ export function useCanvasNavigation(
     const node = canvas.current;
     if (!enabled || !node) return;
     const wheel = (e: WheelEvent) => {
-      // Let tables and editors scroll locally. An explicit zoom gesture still
-      // targets the canvas, including Chromium trackpad pinch (Ctrl+wheel).
-      if (!e.ctrlKey && !e.metaKey) {
+      const mode = e.deltaMode;
+      const explicitZoom = e.ctrlKey || e.metaKey;
+      // Let tables and editors scroll locally unless zoom was explicitly requested.
+      if (!explicitZoom) {
         for (
           let child = e.target as HTMLElement | null;
           child && child !== node;
@@ -207,17 +230,20 @@ export function useCanvasNavigation(
             return;
         }
       }
-      // Trackpads emit ordinary wheel deltas for two-finger panning and
-      // Ctrl+wheel for pinch. Do not infer zoom from vertical movement.
-      if (e.ctrlKey || e.metaKey) {
+      // The web has no wheel device flag. Line/page units and legacy wheel
+      // ticks are useful hints for a notched wheel. Prefer pan for ambiguous
+      // pixel input, and always keep two-axis movement available for trackpads.
+      const ticks = (e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY;
+      const notched = mode !== 0 || (!!ticks && ticks % 120 === 0);
+      if (explicitZoom || (notched && !e.shiftKey && e.deltaY && !e.deltaX)) {
         e.preventDefault();
         const rect = node.getBoundingClientRect(),
-          unit =
-            e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? node.clientHeight : 1,
+          unit = mode === 1 ? 16 : mode === 2 ? node.clientHeight : 1,
           delta = Math.max(-240, Math.min(240, e.deltaY * unit));
         zoomAt(
           (pending.current?.zoom ?? current.current.zoom) *
-            Math.exp(-delta * 0.01),
+            CANVAS_ZOOM_SPEEDS[current.current.zoomSpeed].wheel **
+              (-delta / 100),
           e.clientX - rect.left,
           e.clientY - rect.top,
         );
@@ -229,17 +255,37 @@ export function useCanvasNavigation(
         dy = e.shiftKey && !e.deltaX ? 0 : e.deltaY;
       scrollCanvasBy(
         node,
-        dx *
-          (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? node.clientWidth : 1),
-        dy *
-          (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? node.clientHeight : 1),
+        dx * (mode === 1 ? 16 : mode === 2 ? node.clientWidth : 1),
+        dy * (mode === 1 ? 16 : mode === 2 ? node.clientHeight : 1),
       );
       if (gesture.current) {
         gesture.current.left = canvasScroll(node).x;
         gesture.current.top = canvasScroll(node).y;
       }
     };
+    // Safari can deliver trackpad pinch as a GestureEvent instead of Ctrl+wheel.
+    let pinchStart: number | undefined;
+    const startPinch = (e: Event) => {
+      e.preventDefault();
+      pinchStart = pending.current?.zoom ?? current.current.zoom;
+    };
+    const changePinch = (event: Event) => {
+      const e = event as MouseEvent & { scale: number };
+      if (
+        pinchStart === undefined ||
+        !(e.scale > 0) ||
+        !Number.isFinite(e.scale)
+      )
+        return;
+      e.preventDefault();
+      const rect = node.getBoundingClientRect();
+      zoomAt(pinchStart * e.scale, e.clientX - rect.left, e.clientY - rect.top);
+    };
+    const endPinch = () => {
+      pinchStart = undefined;
+    };
     const reset = () => {
+      endPinch();
       held.current = false;
       touches.current.clear();
       middleTap.current = undefined;
@@ -264,7 +310,7 @@ export function useCanvasNavigation(
       }
       if (["+", "=", "-"].includes(e.key) && !e.altKey) {
         e.preventDefault();
-        zoomBy(e.key === "-" ? -0.1 : 0.1);
+        zoomBy(e.key === "-" ? -1 : 1);
       }
       if ((e.metaKey || e.ctrlKey) && e.key === "0") {
         e.preventDefault();
@@ -298,6 +344,9 @@ export function useCanvasNavigation(
       if (document.hidden) stop();
     };
     node.addEventListener("wheel", wheel, { passive: false });
+    node.addEventListener("gesturestart", startPinch, { passive: false });
+    node.addEventListener("gesturechange", changePinch, { passive: false });
+    node.addEventListener("gestureend", endPinch);
     // Settle before React dispatches a new object gesture, so its coordinates
     // and closures use the displayed camera rather than a pending wheel value.
     window.addEventListener("pointerdown", settleZoom, true);
@@ -308,6 +357,9 @@ export function useCanvasNavigation(
     document.addEventListener("visibilitychange", visibility);
     return () => {
       node.removeEventListener("wheel", wheel);
+      node.removeEventListener("gesturestart", startPinch);
+      node.removeEventListener("gesturechange", changePinch);
+      node.removeEventListener("gestureend", endPinch);
       window.removeEventListener("pointerdown", settleZoom, true);
       window.removeEventListener("keydown", keydown, true);
       window.removeEventListener("keyup", keyup, true);
@@ -465,6 +517,8 @@ export function useCanvasNavigation(
     hand,
     setHand,
     zoomBy,
+    zoomSpeed,
+    setZoomSpeed,
     display,
     down,
     move,

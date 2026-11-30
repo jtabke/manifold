@@ -15,7 +15,7 @@ export function CanvasNavigationControls({
   hand: boolean;
   setHand: (value: boolean) => void;
   display: ZoomDisplay;
-  zoomBy: (delta: number) => void;
+  zoomBy: (direction: -1 | 1) => void;
   fit: () => void;
   shortcuts: () => void;
   fitShortcut: string;
@@ -43,7 +43,7 @@ export function CanvasNavigationControls({
       </button>
       <button
         aria-label="Zoom out"
-        onClick={() => zoomBy(-0.1)}
+        onClick={() => zoomBy(-1)}
         title="Zoom out (−)"
         disabled={zoom <= 0.1}
       >
@@ -54,11 +54,13 @@ export function CanvasNavigationControls({
         title={`Fit page (double middle-click${fitShortcut === "Unassigned" ? "" : ` or ${fitShortcut}`})`}
         onClick={fit}
       >
-        <Scan size={13} aria-hidden="true" /> {Math.round(zoom * 100)}%
+        <Scan size={13} aria-hidden="true" />{" "}
+        {zoom < 0.25 ? Number((zoom * 100).toFixed(1)) : Math.round(zoom * 100)}
+        %
       </button>
       <button
         aria-label="Zoom in"
-        onClick={() => zoomBy(0.1)}
+        onClick={() => zoomBy(1)}
         title="Zoom in (+)"
         disabled={zoom >= 2}
       >

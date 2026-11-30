@@ -35,6 +35,10 @@ import {
   deleteSelection,
   selectionEditReason,
 } from "../selectionOperations";
+import {
+  CANVAS_ZOOM_SPEEDS,
+  isCanvasZoomSpeed,
+} from "../interaction/canvasZoomSpeed";
 import { dispatchCanvasCommand } from "./dispatchCanvasCommand";
 import { WorksheetLayer } from "../renderers/WorksheetLayer";
 import type { ModelSource } from "../authoredModels";
@@ -2828,6 +2832,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       viewport: {
         scroll: viewportScroll(canvas.current),
         zoom: canvasZoom(canvas.current, zoom),
+        zoomSpeed: navigation.zoomSpeed,
         width: canvas.current?.clientWidth,
         height: canvas.current?.clientHeight,
       },
@@ -3685,6 +3690,23 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           <CanvasCommandMenu label="View">
             <WorkspaceControls workspace={chrome} />
             <span className="er-command-heading">Canvas</span>
+            <label className="er-zoom-preference">
+              <span>Zoom speed</span>
+              <select
+                aria-label="Zoom speed"
+                value={navigation.zoomSpeed}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (isCanvasZoomSpeed(value)) navigation.setZoomSpeed(value);
+                }}
+              >
+                {Object.entries(CANVAS_ZOOM_SPEEDS).map(([key, speed]) => (
+                  <option key={key} value={key}>
+                    {speed.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             {!!page.regions.length && (
               <button
                 aria-label="Reveal layer"

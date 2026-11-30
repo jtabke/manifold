@@ -17,22 +17,80 @@ try {
     canvas.evaluate((node) => ({
       x: node.scrollLeft - Number(node.dataset.canvasOriginX || 0),
       y: node.scrollTop - Number(node.dataset.canvasOriginY || 0),
-      zoom:
-        Number(
-          document.querySelector(".er-zoom").textContent.match(/(\d+)%/)[1],
-        ) / 100,
+      zoom: Number(node.style.getPropertyValue("--canvas-zoom")),
     }));
   const bounds = await canvas.boundingBox();
   const anchor = { x: bounds.width * 0.4, y: bounds.height * 0.4 };
-  await page.mouse.move(bounds.x + anchor.x, bounds.y + anchor.y);
+  const view = page.getByRole("button", { name: "View", exact: true });
+  const pointAtAnchor = () =>
+    page.mouse.move(bounds.x + anchor.x, bounds.y + anchor.y);
+  await pointAtAnchor();
+  const initial = await camera();
+  await page.mouse.wheel(0, -100);
+  await expect
+    .poll(async () => (await camera()).zoom)
+    .toBeCloseTo(initial.zoom * 1.12, 8);
+  const zoomed = await camera();
+  expect((zoomed.x + anchor.x) / zoomed.zoom).toBeCloseTo(
+    (initial.x + anchor.x) / initial.zoom,
+    0,
+  );
+  expect((zoomed.y + anchor.y) / zoomed.zoom).toBeCloseTo(
+    (initial.y + anchor.y) / initial.zoom,
+    0,
+  );
+  await page.mouse.wheel(0, 100);
+  await expect
+    .poll(async () => (await camera()).zoom)
+    .toBeCloseTo(initial.zoom, 8);
+  // Horizontal input and Shift+wheel still pan in the default Zoom mode.
+  const afterZoom = await camera();
+  await canvas.dispatchEvent("wheel", {
+    deltaY: 48,
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await expect
+    .poll(async () => (await camera()).x)
+    .toBeCloseTo(afterZoom.x + 48, 0);
+  expect((await camera()).zoom).toBeCloseTo(initial.zoom, 8);
+
+  // Plain wheel events on an inner scrollable container belong to that container.
+  const localScroll = await canvas.evaluate((root) => {
+    const child = document.createElement("div");
+    child.style.cssText =
+      "position:absolute; width: 60px; height:30px; overflow:auto";
+    const content = document.createElement("div");
+    content.style.height = "150px";
+    child.append(content);
+    root.append(child);
+    const allowed = child.dispatchEvent(
+      new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true }),
+    );
+    child.remove();
+    return allowed;
+  });
+  expect(localScroll).toBe(true);
+
   const before = await camera();
-  // Real wheel input uses the same pixel deltas as two-finger trackpad scrolling.
+  // A pixel-mode trackpad gesture can be purely vertical, with no wheel ticks.
+  await canvas.dispatchEvent("wheel", {
+    deltaY: 41.5,
+    bubbles: true,
+    cancelable: true,
+  });
+  await expect
+    .poll(async () => (await camera()).y)
+    .toBeCloseTo(before.y + 42, 0);
+  expect((await camera()).zoom).toBe(before.zoom);
+  const beforeDiagonal = await camera();
   await page.mouse.wheel(73, 119);
   await expect
     .poll(async () => (await camera()).y)
-    .toBeCloseTo(before.y + 119, 0);
+    .toBeCloseTo(beforeDiagonal.y + 119, 0);
   let after = await camera();
-  expect(after.x).toBeCloseTo(before.x + 73, 0);
+  expect(after.x).toBeCloseTo(beforeDiagonal.x + 73, 0);
   expect(after.zoom).toBe(before.zoom);
   await page.mouse.wheel(-31, -57);
   await expect
@@ -42,9 +100,9 @@ try {
 
   // Chromium exposes trackpad pinch as Ctrl+wheel. Verify both directions,
   // pointer anchoring, and cancellation of the browser's page zoom.
-  const pinch = (deltaY) =>
+  const pinch = (deltaY, deltaMode = 0) =>
     canvas.evaluate(
-      (node, { deltaY, anchor }) => {
+      (node, { deltaY, deltaMode, anchor }) => {
         const rect = node.getBoundingClientRect();
         return node.dispatchEvent(
           new WheelEvent("wheel", {
@@ -52,27 +110,28 @@ try {
             cancelable: true,
             ctrlKey: true,
             deltaY,
+            deltaMode,
             clientX: rect.left + anchor.x,
             clientY: rect.top + anchor.y,
           }),
         );
       },
-      { deltaY, anchor },
+      { deltaY, deltaMode, anchor },
     );
   const start = await camera();
   expect(await pinch(-40)).toBe(false);
   await expect
     .poll(async () => (await camera()).zoom)
-    .toBeCloseTo(start.zoom * Math.exp(0.4), 2);
+    .toBeCloseTo(start.zoom * 1.12 ** 0.4, 8);
   const enlarged = await camera();
-  expect(enlarged.zoom).toBeCloseTo(start.zoom * Math.exp(0.4), 2);
+  expect(enlarged.zoom).toBeCloseTo(start.zoom * 1.12 ** 0.4, 8);
   expect(await pinch(80)).toBe(false);
   await expect
     .poll(async () => (await camera()).zoom)
-    .toBeCloseTo(start.zoom * Math.exp(-0.4), 2);
+    .toBeCloseTo(start.zoom * 1.12 ** -0.4, 8);
   const reduced = await camera();
-  expect(reduced.zoom).toBeCloseTo(start.zoom * Math.exp(-0.4), 2);
-  // Zoom text is rounded to whole percentages; allow that precision here.
+  expect(reduced.zoom).toBeCloseTo(start.zoom * 1.12 ** -0.4, 8);
+  // Browser scrolling rounds to whole pixels; world coordinates stay anchored.
   for (const state of [enlarged, reduced]) {
     expect(
       Math.abs(
@@ -85,6 +144,33 @@ try {
       ),
     ).toBeLessThan(6);
   }
+  // Safari supplies a scale relative to the start of the gesture.
+  const gesture = (type, scale) =>
+    canvas.evaluate(
+      (node, { type, scale, anchor }) => {
+        const rect = node.getBoundingClientRect();
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.left + anchor.x,
+          clientY: rect.top + anchor.y,
+        });
+        Object.defineProperty(event, "scale", { value: scale });
+        return node.dispatchEvent(event);
+      },
+      { type, scale, anchor },
+    );
+  expect(await gesture("gesturestart", 1)).toBe(false);
+  expect(await gesture("gesturechange", 1.25)).toBe(false);
+  await expect
+    .poll(async () => (await camera()).zoom)
+    .toBeCloseTo(reduced.zoom * 1.25, 8);
+  expect(await gesture("gesturechange", 0.8)).toBe(false);
+  await expect
+    .poll(async () => (await camera()).zoom)
+    .toBeCloseTo(reduced.zoom * 0.8, 8);
+  await gesture("gestureend", 0.8);
+
   after = await camera();
   await page.mouse.wheel(21, 35);
   await expect
@@ -192,9 +278,45 @@ try {
   expect(await camera()).toEqual(scrolled);
   await page.mouse.up({ button: "middle" });
   await page.clock.resume();
+
+  const speed = page.getByLabel("Zoom speed", { exact: true });
+  const zoomIn = page.getByRole("button", { name: "Zoom in", exact: true });
+  const zoomOut = page.getByRole("button", { name: "Zoom out", exact: true });
+  const currentZoom = async () => (await camera()).zoom;
+  const reset = async () => {
+    await canvas.focus();
+    await page.keyboard.press("ControlOrMeta+0");
+    await expect.poll(currentZoom).toBe(1);
+  };
+  await reset();
+  await zoomIn.click();
+  await expect.poll(currentZoom).toBeCloseTo(1.05, 8);
+  await zoomOut.click();
+  await expect.poll(currentZoom).toBeCloseTo(1, 8);
+  await view.click();
+  await expect(speed).toHaveValue("standard");
+  await speed.selectOption("fine");
+  await speed.press("Escape");
+  await expect.poll(currentZoom).toBeCloseTo(1, 8);
+  await canvas.focus();
+  await page.keyboard.press("=");
+  await expect.poll(currentZoom).toBeCloseTo(1.025, 8);
+  await page.keyboard.press("-");
+  await expect.poll(currentZoom).toBeCloseTo(1, 8);
+  expect(await pinch(-100)).toBe(false);
+  await expect.poll(currentZoom).toBeCloseTo(1.06, 8);
+
+  await page.reload();
+  await view.click();
+  await expect(speed).toHaveValue("fine");
+  await speed.selectOption("fast");
+  await speed.press("Escape");
+  await reset();
+  expect(await pinch(-3, 1)).toBe(false);
+  await expect.poll(currentZoom).toBeCloseTo(1.25 ** 0.48, 8);
   expect(errors).toEqual([]);
   console.log(
-    "Two-finger pan, bidirectional pointer-anchored wheel/pinch, two-contact touch zoom and pan after zoom passed.",
+    "Default wheel zoom, automatic two-finger pan, local scroll, direct touch pinch and persistent navigation preferences passed.",
   );
 } finally {
   await browser.close();

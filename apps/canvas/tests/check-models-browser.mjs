@@ -228,7 +228,11 @@ try {
     "temperature",
   );
   await thermal.getByLabel("Detail for Thermal balance").selectOption("auto");
-  for (let i = 0; i < 7; i++)
+  for (
+    let i = 0;
+    i < 20 && (await thermal.getAttribute("data-detail")) !== "compact";
+    i++
+  )
     await page.getByRole("button", { name: "Zoom out", exact: true }).click();
   await expect(thermal).toHaveAttribute("data-detail", "compact");
   await expect(page.getByLabel("Model hierarchy")).not.toContainText(

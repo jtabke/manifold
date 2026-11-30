@@ -32,11 +32,15 @@ const shortcutGroups: Record<string, readonly ShortcutEntry[]> = {
       "Outside text fields. Escape exits hand mode.",
     ],
     [
-      "Scroll / Two-finger scroll",
+      "Two-finger scroll / Shift + scroll",
       "Pan canvas",
-      "Over the canvas; Shift + scroll pans sideways.",
+      "Two fingers pan in any direction. Shift + scroll pans sideways.",
     ],
-    ["⌘ / Ctrl + scroll / Pinch", "Zoom at the pointer", "Over the canvas."],
+    [
+      "Mouse wheel / Pinch / ⌘ or Ctrl + scroll",
+      "Zoom at the pointer",
+      "Over the canvas. Use the modifier if the browser treats your mouse wheel like a trackpad.",
+    ],
     [
       "+ / −",
       "Zoom in / out",

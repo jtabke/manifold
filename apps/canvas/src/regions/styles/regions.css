@@ -238,6 +238,22 @@
   text-transform: uppercase;
   padding: 8px 8px 3px;
 }
+.er-zoom-preference {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 7px 5px;
+  font-size: 12px;
+}
+.er-zoom-preference select {
+  padding: 4px 6px;
+  border: 1px solid var(--canvas-border);
+  border-radius: 5px;
+  color: var(--canvas-text);
+  background: var(--canvas-bg);
+  font: inherit;
+}
 .er-command-panel .er-contexts {
   flex-wrap: wrap;
   padding: 4px;

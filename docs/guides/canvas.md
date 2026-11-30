@@ -410,8 +410,18 @@ context menus; Space-drag still pans. The marking menu can also be found in sear
 
 ## Navigate and arrange work
 
-Scroll or two-finger scroll pans; Shift+scroll pans sideways. Pinch or Ctrl/Cmd+scroll
-zooms at the pointer. Middle-drag or Space-drag also pans; double middle-click fits the work.
+Over the canvas, a notched mouse wheel zooms around the pointer. Two-finger trackpad
+scrolling pans, and pinch zooms, without changing a setting. Browsers don't always
+identify wheel input reliably; Ctrl/Cmd+scroll always zooms, and Shift+scroll pans
+sideways. Tables and editors still scroll normally.
+**+** and **−** zoom around the center of the viewport
+by 5% of the current scale at the default speed. Choose **View → Zoom speed**
+for **Fine** (2.5% per step), **Standard** (5%), or **Fast** (10%). This also
+adjusts wheel zoom sensitivity, but touchscreen pinch still follows your
+fingers directly. The setting stays in this browser, not in the workspace.
+Agents can inspect the current camera and zoom speed through `inspect_canvas`; input
+preferences remain user-controlled. Middle-drag or Space-drag also pans;
+double middle-click fits the work and Ctrl/Cmd+0 resets to 100%.
 Drag blank space or Shift-click to select several objects. Movement and arrangement
 preserve mathematical meaning. Guides use nearby work; hold Alt to bypass alignment and
 docking. Passing over another object does not replace it or immediately rearrange it.
@@ -428,8 +438,8 @@ reviewed interfaces; evaluation currently uses globally unique symbols.
 
 The document header groups **File**, the editable document name, local-save status,
 Search, Ask agent and **Save file…**. The row beneath groups Undo/Redo and canvas actions,
-selection/ink/shape tools, and View/Pan/Zoom/Help. **View** contains Reveal,
-named viewpoints and System overview. Scenario controls appear in a separate labelled
+selection/ink/shape tools, and View/Pan/Zoom/Help. **View** contains Zoom speed,
+Reveal, named viewpoints and System overview. Scenario controls appear in a separate labelled
 strip when alternatives exist. The compact authoring toolbar keeps **Select**, **Pen**,
 **Shapes** and **Diagram label** prominent. Shape variants live in the Shapes picker; highlighter,
 eraser and lasso are in **More drawing tools**, which shows the active tool’s name and icon. **Drawing style** appears for drawing
