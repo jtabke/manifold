@@ -34,8 +34,11 @@ async function until(predicate, detail, timeout = 15000) {
 async function fixture(t, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), "manifold-dev-"));
   const sourceDir = join(directory, "source");
+  const assistantSourceDir = join(directory, "assistant");
   await mkdir(sourceDir);
+  await mkdir(assistantSourceDir);
   await writeFile(join(sourceDir, "server.py"), "# version one\n");
+  await writeFile(join(assistantSourceDir, "main.mjs"), "// version one\n");
   const apiPort = await freePort(),
     devPort = await freePort();
   const pidLog = join(directory, "pids");
@@ -65,7 +68,7 @@ ${options.crash ? `if (process.argv[3] ${options.backendCrash ? "!==" : "==="} '
     `
 import { runDev } from ${JSON.stringify(new URL("./dev.mjs", import.meta.url).href)};
 try {
-  await runDev(${JSON.stringify({ settings: { apiPort, devPort, python: "unused" }, sourceDir, backendCommand, frontendCommand, pollMs: 50 })});
+  await runDev(${JSON.stringify({ settings: { apiPort, devPort, python: "unused" }, sourceDir, assistantSourceDir, backendCommand, frontendCommand, pollMs: 50 })});
 } catch (error) { console.error(error.message); process.exitCode = 1; }
 `,
   );
@@ -92,6 +95,7 @@ try {
     child,
     done,
     sourceDir,
+    assistantSourceDir,
     apiPort,
     devPort,
     pidLog,
@@ -158,7 +162,7 @@ test("port conflicts are rejected without stopping their owner", async () => {
 });
 
 test(
-  "combined session becomes ready, restarts Python only, and cleans up on SIGINT",
+  "Python and assistant changes restart the backend without restarting the frontend",
   { timeout: 30000 },
   async (t) => {
     const f = await fixture(t);
@@ -176,6 +180,16 @@ test(
     await until(() => f.output().includes("Backend ready."), "backend restart");
     const after = (await readFile(f.pidLog, "utf8")).trim().split("\n");
     assert.equal(after.length, 6, "only backend and its descendant restarted");
+    await writeFile(join(f.assistantSourceDir, "main.mjs"), "// version two\n");
+    await until(
+      () => (f.output().match(/Backend ready\./g) || []).length === 2,
+      "assistant source change restarts the backend",
+    );
+    assert.match(f.output(), /Assistant source changed/);
+    const afterAssistant = (await readFile(f.pidLog, "utf8"))
+      .trim()
+      .split("\n");
+    assert.equal(afterAssistant.length, 8, "the frontend was not restarted");
     f.child.kill("SIGINT");
     assert.equal((await f.done).code, 0, f.output());
     await until(() => processesStopped(f.pidLog), "owned process cleanup");

@@ -42,9 +42,9 @@ async function stop(child) {
   }
 }
 
-async function snapshot(directory) {
+async function snapshot(directory, extension) {
   const names = (await readdir(directory))
-    .filter((name) => name.endsWith(".py"))
+    .filter((name) => name.endsWith(extension))
     .sort();
   return JSON.stringify(
     await Promise.all(
@@ -81,6 +81,7 @@ async function ready(url, child, cancelled, deadlineMs = 20000) {
 export async function runDev({
   settings = config(),
   sourceDir = join(root, "apps/canvas"),
+  assistantSourceDir = join(root, "apps/assistant/src"),
   backendCommand = [
     settings.python,
     join(root, "apps/canvas/server.py"),
@@ -152,7 +153,12 @@ export async function runDev({
   try {
     await assertPortFree(settings.apiPort);
     await assertPortFree(settings.devPort);
-    let previous = await snapshot(sourceDir);
+    const backendSources = () =>
+      Promise.all([
+        snapshot(sourceDir, ".py"),
+        snapshot(assistantSourceDir, ".mjs"),
+      ]);
+    let previous = await backendSources();
     if (closing) return;
     backend = launch("python", backendCommand, root);
     await ready(apiUrl, backend, cancelled);
@@ -162,7 +168,7 @@ export async function runDev({
     if (closing) return;
     console.log(`\nManifold development: ${devUrl}`);
     console.log(
-      "Frontend hot updates enabled; Python changes restart the backend. Ctrl-C stops both.",
+      "Frontend hot updates enabled; Python and assistant source changes restart the backend. Ctrl-C stops both.",
     );
     console.log(
       "Backend restarts interrupt active computations and assistant sessions.\n",
@@ -170,10 +176,15 @@ export async function runDev({
     while (!closing) {
       await delay(pollMs);
       if (closing) break;
-      const current = await snapshot(sourceDir);
-      if (current !== previous) {
+      const current = await backendSources();
+      const changed = ["Python", "Assistant"].filter(
+        (_, index) => current[index] !== previous[index],
+      );
+      if (changed.length) {
         previous = current;
-        console.log("[dev] Python source changed; restarting backend…");
+        console.log(
+          `[dev] ${changed.join(" and ")} source changed; restarting backend…`,
+        );
         backend.expectedStop = true;
         await stop(backend);
         children.delete(backend);

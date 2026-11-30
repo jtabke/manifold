@@ -55,6 +55,8 @@ working-tree drafts; they do not stage changes.
 
 ## Implementation boundaries
 
+- Keep agent-facing capability in step with canvas features. See the
+  [agent-facing parity guidance](AGENTS.md#agent-facing-feature-parity).
 - Foundation runtime code has no application, experiment, React or Node dependencies.
   Canvas consumers use declared `@manifold/foundation` exports.
 - Renderers read immutable state and submit intents through application ports. They do

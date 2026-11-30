@@ -67,7 +67,7 @@ npm run dev
 Open [Manifold locally](http://127.0.0.1:58311/). Click the canvas and start writing,
 or import a CSV. **New canvas** opens separate work with its own URL.
 
-Frontend edits update live; Python edits restart the backend. Ctrl-C stops both services.
+Frontend edits update live; Python and assistant source edits restart the backend. Ctrl-C stops both services.
 `make dev` runs the same workflow. For a built-app preview without live updates, use `make canvas`.
 Run `npm run doctor` if setup fails; see the [development quickstart](docs/development/README.md)
 for browser-test installation, optional runtimes and port configuration.

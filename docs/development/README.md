@@ -20,7 +20,7 @@ No production build is needed. `make setup` and `make dev` are equivalent entry 
 
 - **React/TypeScript/CSS:** Vite hot-updates the page, preserving React component state when
   Fast Refresh can do so. Some changes require an automatic full-page reload.
-- **Python:** edits/additions/deletions of `apps/canvas/*.py` restart the backend automatically.
+- **Backend:** changes to `apps/canvas/*.py` or `apps/assistant/src/*.mjs` restart the backend automatically, including its managed assistant.
   Active computations and assistant connections are interrupted; reconnect/retry deliberately.
   The frontend stays running. Invalid Python stops the session with a labeled error; fix it and restart.
 - **Dependencies or environment/configuration:** rerun `npm ci` after lockfile changes and restart
@@ -58,7 +58,7 @@ python3 apps/canvas/server.py
 ```
 
 Open <http://127.0.0.1:58310/>. This serves built files: source changes require rebuilding and
-refreshing the browser. Python changes require restarting the server. Use `npm run dev` for live updates.
+refreshing the browser. Python changes require restarting the server; assistant source changes require restarting the managed assistant or the server that owns it. Use `npm run dev` for automatic restarts.
 Choose a Python executable with `PYTHON=/absolute/path/to/python npm run dev` or
 `make canvas PYTHON=/absolute/path/to/python`.
 

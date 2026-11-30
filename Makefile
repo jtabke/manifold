@@ -24,7 +24,7 @@ setup:
 canvas: build
 	$(PYTHON) apps/canvas/server.py
 
-# One owned development session: frontend HMR and Python restart-on-change.
+# One owned development session: frontend HMR and backend restart-on-change.
 dev canvas-dev:
 	npm run dev
 
