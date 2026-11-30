@@ -120,6 +120,7 @@ const names = [
   "check-canvas-navigation-browser.mjs",
   "check-command-consistency-browser.mjs",
   "check-exploration-browser.mjs",
+  "check-response-presentation-browser.mjs",
   "check-exploration-input-browser.mjs",
   "check-worksheet-trace-browser.mjs",
   "check-worksheet-readouts-browser.mjs",

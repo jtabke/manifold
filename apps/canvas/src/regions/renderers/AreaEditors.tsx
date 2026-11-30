@@ -8,6 +8,19 @@ import type { ArtifactRuntime } from "../artifactComputations";
 import type { Area } from "../areaLayout";
 import type { EditBuffers } from "../app/workspaceFiles";
 import { useEditBuffer } from "../app/useEditBuffer";
+import {
+  displayWorksheetValue,
+  preferredWorksheetUnit,
+} from "../worksheetDisplayUnit";
+import { includeResponseInputs } from "../responsePlot";
+import {
+  nearestPlotSample,
+  PlotProbeGuide,
+  PlotProbeReadout,
+  plotPointer,
+  usePlotProbe,
+} from "./PlotProbe";
+import { ResultUnitControl } from "./DisplaySettings";
 import { ReferencedNote } from "./ReferencedNote";
 export type MathRenderer = (
   statement: Statement,
@@ -170,6 +183,9 @@ function EquationEditor(props: EditorProps & { bound: Page; notes: boolean }) {
         const s = p.statements.get(r.id),
           q = s && p.solved.values.get(s.name),
           condition = p.solved.constraints.get(r.id);
+        const unit = bound.regions.find(
+          (region) => region.id === r.id,
+        )?.displayUnit;
         return (
           <section
             key={r.id}
@@ -217,9 +233,21 @@ function EquationEditor(props: EditorProps & { bound: Page; notes: boolean }) {
                   highlight,
                 )}
                 {p.kinds[r.id] === "equation" && q && !p.errors.has(r.id) && (
-                  <button className="mw-result" onClick={() => select(r.id)}>
-                    = {display(q)}
-                  </button>
+                  <span className="er-result-controls">
+                    <button className="mw-result" onClick={() => select(r.id)}>
+                      = {displayWorksheetValue(q, unit)}
+                    </button>
+                    {!readonly && (
+                      <ResultUnitControl
+                        name={s.anonymous ? "expression" : s.name}
+                        value={q}
+                        unit={unit}
+                        save={(unit) =>
+                          session.setResultDisplayUnit(r.id, unit)
+                        }
+                      />
+                    )}
+                  </span>
                 )}
                 {condition && (
                   <span className={condition.pass ? "mw-pass" : "mw-fail"}>
@@ -546,10 +574,29 @@ function Response({
 }) {
   const svg = useRef<SVGSVGElement>(null),
     gesture = useRef<
-      { start: number; value: number; moved: boolean } | undefined
+      | {
+          start: number;
+          value: number;
+          moved: boolean;
+          low: number;
+          high: number;
+          unitsPerPixel: number;
+        }
+      | undefined
     >(undefined);
-  const points = runtime.receipt!.points,
-    ys = points.map((v) => v[1]);
+  const points = runtime.receipt!.points;
+  const y = live.yq.absolute ? live.yq.value - 273.15 : live.yq.value,
+    x = live.xq.value;
+  const { low: xLow, high: xHigh } = includeResponseInputs(a, [
+    resolved.xq.value,
+    x,
+  ]);
+  const unit = bound.regions.find((r) => r.id === a.output)?.displayUnit;
+  const preferred = preferredWorksheetUnit(resolved.yq, unit);
+  const yDisplay = (value: number) =>
+    preferred?.fromBase(resolved.yq.absolute ? value + 273.15 : value) ?? value;
+  const yUnit = preferred?.label ?? resolved.yUnit;
+  const ys = [...points.map((v) => v[1]), y];
   const limit = [...resolved.p.solved.constraints].find(
     ([id]) =>
       (!a.requirement || a.requirement === id) &&
@@ -568,10 +615,20 @@ function Response({
     padding = Math.max((maximum - minimum) * 0.1, 1),
     low = minimum - padding,
     high = maximum + padding;
-  const px = (x: number) => 60 + ((x - a.low) / (a.high - a.low)) * 480,
+  const px = (x: number) => 60 + ((x - xLow) / (xHigh - xLow)) * 480,
     py = (y: number) => 280 - ((y - low) / (high - low)) * 240;
-  const y = live.yq.absolute ? live.yq.value - 273.15 : live.yq.value,
-    x = live.xq.value;
+  const probe = usePlotProbe(points.length);
+  const sample = probe.index === undefined ? undefined : points[probe.index];
+  const sampledOutput = sample
+    ? [
+        {
+          label: resolved.y.name,
+          axisValue: fmt(yDisplay(sample[1])),
+          value: `${fmt(yDisplay(sample[1]))} ${yUnit}`.trim(),
+          y: py(sample[1]),
+        },
+      ]
+    : [];
   const selected = props.area.object || props.selection,
     editable = bound.active === props.page.active;
   const revertLatest = useRef(props.revert);
@@ -588,19 +645,13 @@ function Response({
   const move = (clientX: number) => {
     const g = gesture.current;
     if (!g) return;
-    const rect = svg.current!.getBoundingClientRect();
     if (!g.moved && Math.abs(clientX - g.start) < 4) return;
     g.moved = true;
     props.explore(
       a.input,
       Math.max(
-        a.low,
-        Math.min(
-          a.high,
-          g.value +
-            ((((clientX - g.start) / rect.width) * 600) / 480) *
-              (a.high - a.low),
-        ),
+        g.low,
+        Math.min(g.high, g.value + (clientX - g.start) * g.unitsPerPixel),
       ),
       svg.current!,
     );
@@ -620,20 +671,44 @@ function Response({
             ? "Preview"
             : props.page.contexts.find((c) => c.id === bound.active)?.label}
         </span>
-        <strong>{display(live.yq)}</strong>
+        <strong>{displayWorksheetValue(live.yq, unit)}</strong>
       </div>
+      {(x < a.low || x > a.high) && (
+        <p className="er-artifact-notice">
+          The design point is outside the sampled range. The curve shows sampled
+          values only.
+        </p>
+      )}
       <svg
         ref={svg}
         viewBox="0 0 600 330"
         role="group"
         aria-label={`${resolved.y.name} response to ${resolved.x.name}`}
+        onPointerLeave={() => probe.setHover(undefined)}
+        onPointerMove={(e) => {
+          const pos = plotPointer(e);
+          probe.setHover(
+            !gesture.current &&
+              pos &&
+              pos.x >= 60 &&
+              pos.x <= 540 &&
+              pos.y >= 40 &&
+              pos.y <= 280
+              ? nearestPlotSample(
+                  points,
+                  xLow + ((pos.x - 60) / 480) * (xHigh - xLow),
+                  (point) => point[0],
+                )
+              : undefined,
+          );
+        }}
       >
         <path d="M60,40V280H540" fill="none" stroke="#d9d9d3" />
         <text x="48" y="47" textAnchor="end">
-          {fmt(high)}
+          {fmt(yDisplay(high))}
         </text>
         <text x="48" y="283" textAnchor="end">
-          {fmt(low)}
+          {fmt(yDisplay(low))}
         </text>
         <path
           className={selected === a.output ? "mw-curve is-linked" : "mw-curve"}
@@ -667,15 +742,15 @@ function Response({
               strokeDasharray="4 5"
             />
             <text x="540" y={py(threshold) - 8} textAnchor="end">
-              {fmt(threshold)} {resolved.yUnit} limit
+              {fmt(yDisplay(threshold))} {yUnit} limit
             </text>
           </g>
         )}
         <text x="60" y="300">
-          {fmt(resolved.inputUnit.fromBase(a.low))}
+          {fmt(resolved.inputUnit.fromBase(xLow))}
         </text>
         <text x="540" y="300" textAnchor="end">
-          {fmt(resolved.inputUnit.fromBase(a.high))}
+          {fmt(resolved.inputUnit.fromBase(xHigh))}
         </text>
         <g
           className={selected === a.input ? "mw-axis is-linked" : "mw-axis"}
@@ -693,78 +768,107 @@ function Response({
           </text>
         </g>
         <text x="63" y="23">
-          {resolved.y.name} ({resolved.yUnit})
+          {resolved.y.name} ({yUnit})
         </text>
-        {x >= a.low && x <= a.high && (
-          <g
-            role="slider"
-            tabIndex={0}
-            aria-label="Vary workspace input"
-            aria-valuemin={resolved.inputUnit.fromBase(a.low)}
-            aria-valuemax={resolved.inputUnit.fromBase(a.high)}
-            aria-valuenow={resolved.inputUnit.fromBase(x)}
-            aria-valuetext={resolved.inputUnit.format(x)}
-            aria-disabled={!editable}
-            transform={`translate(${px(x)},${py(y)})`}
-            className="mw-point"
-            onPointerDown={(e) => {
-              props.select(a.input);
-              if (!editable) return;
-              e.preventDefault();
-              e.currentTarget.setPointerCapture(e.pointerId);
-              gesture.current = { start: e.clientX, value: x, moved: false };
-            }}
-            onPointerMove={(e) => move(e.clientX)}
-            onPointerUp={(e) => {
-              const g = gesture.current;
-              gesture.current = undefined;
-              if (g?.moved) props.finish();
-              if (e.currentTarget.hasPointerCapture(e.pointerId))
-                e.currentTarget.releasePointerCapture(e.pointerId);
-            }}
-            onPointerCancel={() => {
+        <g
+          role="slider"
+          tabIndex={0}
+          aria-label="Vary workspace input"
+          aria-valuemin={resolved.inputUnit.fromBase(xLow)}
+          aria-valuemax={resolved.inputUnit.fromBase(xHigh)}
+          aria-valuenow={resolved.inputUnit.fromBase(x)}
+          aria-valuetext={resolved.inputUnit.format(x)}
+          aria-disabled={!editable}
+          transform={`translate(${px(x)},${py(y)})`}
+          className="mw-point"
+          onPointerDown={(e) => {
+            props.select(a.input);
+            if (!editable) return;
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            gesture.current = {
+              start: e.clientX,
+              value: x,
+              moved: false,
+              low: xLow,
+              high: xHigh,
+              unitsPerPixel:
+                (600 * (xHigh - xLow)) /
+                (480 * svg.current!.getBoundingClientRect().width),
+            };
+          }}
+          onPointerMove={(e) => move(e.clientX)}
+          onPointerUp={(e) => {
+            const g = gesture.current;
+            gesture.current = undefined;
+            if (g?.moved) props.finish();
+            if (e.currentTarget.hasPointerCapture(e.pointerId))
+              e.currentTarget.releasePointerCapture(e.pointerId);
+          }}
+          onPointerCancel={() => {
+            gesture.current = undefined;
+            props.revert();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
               gesture.current = undefined;
               props.revert();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                gesture.current = undefined;
-                props.revert();
-              } else if (
-                editable &&
-                (e.key === "ArrowLeft" || e.key === "ArrowRight")
-              ) {
-                e.preventDefault();
-                props.explore(
-                  a.input,
-                  Math.max(
-                    a.low,
-                    Math.min(
-                      a.high,
-                      x +
-                        ((e.key === "ArrowRight" ? 1 : -1) * (a.high - a.low)) /
-                          100,
-                    ),
+            } else if (
+              editable &&
+              (e.key === "ArrowLeft" || e.key === "ArrowRight")
+            ) {
+              e.preventDefault();
+              props.explore(
+                a.input,
+                Math.max(
+                  xLow,
+                  Math.min(
+                    xHigh,
+                    x +
+                      ((e.key === "ArrowRight" ? 1 : -1) * (xHigh - xLow)) /
+                        100,
                   ),
-                  svg.current!,
-                );
-              }
-            }}
-            onKeyUp={(e) => {
-              if (e.key === "ArrowLeft" || e.key === "ArrowRight")
-                props.finish();
-            }}
-          >
-            <circle r="17" fill="#8766ac16" />
-            <circle
-              r="7"
-              fill={bound.active === "original" ? "#8062a2" : "#ad713d"}
-              stroke="white"
-              strokeWidth="2"
-            />
-          </g>
+                ),
+                svg.current!,
+              );
+            }
+          }}
+          onKeyUp={(e) => {
+            if (e.key === "ArrowLeft" || e.key === "ArrowRight") props.finish();
+          }}
+        >
+          <circle r="17" fill="#8766ac16" />
+          <circle
+            r="7"
+            fill={bound.active === "original" ? "#8062a2" : "#ad713d"}
+            stroke="white"
+            strokeWidth="2"
+          />
+        </g>
+        {sample && (
+          <PlotProbeGuide
+            x={px(sample[0])}
+            xValue={fmt(resolved.inputUnit.fromBase(sample[0]))}
+            left={60}
+            right={540}
+            top={40}
+            bottom={280}
+            outputs={sampledOutput}
+          />
         )}
       </svg>
+      {!!points.length && (
+        <PlotProbeReadout
+          probe={probe}
+          input={
+            sample && {
+              label: resolved.x.name,
+              value: resolved.inputUnit.format(sample[0]),
+            }
+          }
+          outputs={sampledOutput}
+        />
+      )}
       <div className="mw-response-value">
         <button onClick={() => props.select(a.input)}>
           {resolved.x.name} = {resolved.inputUnit.format(live.xq.value)}

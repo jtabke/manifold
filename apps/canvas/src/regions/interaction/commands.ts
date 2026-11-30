@@ -78,7 +78,7 @@ type SimpleOperation =
 export type CommandRequest = { target: CommandTarget } & (
   | { operation: SimpleOperation }
   | {
-      operation: "response.plot";
+      operation: "response.plot" | "response.live-plot";
       input: string;
       output: string;
       request?: string;
@@ -101,6 +101,7 @@ function commandRequest(
 ): CommandRequest | undefined {
   switch (operation) {
     case "response.plot":
+    case "response.live-plot":
     case "definition.code":
       return parameters.input && parameters.output
         ? {
@@ -420,34 +421,52 @@ export function resolveCommands(
           keywords: ["explore", "visualize"],
         },
       );
+      const multipleOutputs = choices.some(
+        (choice) => choice.output !== first?.output,
+      );
       for (const choice of choices) {
         const input =
           page.regions.find((r) => r.id === choice.input)?.label ||
           p.statements.get(choice.input)?.name ||
           choice.input;
         const output = p.statements.get(choice.output)?.name || choice.output;
-        add(
-          "response.plot.input",
-          choices.some((c) => c.output !== choice.output)
-            ? `Plot ${output} against ${input}`
-            : `Plot against ${input}`,
-          "plot",
-          undefined,
-          {
-            input: choice.input,
-            output: choice.output,
-            operation: "response.plot",
-            unavailable: c.previewActive
-              ? "Accept or revert the current preview before plotting."
-              : undefined,
-            preview: `Sample ${p.statements.get(choice.output)?.name} against ${input}; preserve the source identities.`,
-            undo: undoEffect(
-              "view",
-              "Remove the response view to reverse creation.",
-            ),
-            keywords: ["plot", "response", "explore", input],
-          },
-        );
+        const label = multipleOutputs
+          ? `${output} against ${input}`
+          : `against ${input}`;
+        if (c.supportsArtifacts)
+          add(
+            "response.live-plot",
+            choices.length === 1
+              ? "Plot live response (multiple lines)"
+              : `Plot live ${label}`,
+            "plot",
+            undefined,
+            {
+              input: choice.input,
+              output: choice.output,
+              unavailable: c.previewActive
+                ? "Accept or revert the current preview before plotting."
+                : undefined,
+              preview:
+                "Plot worksheet equations directly with automatic axes and optional additional lines.",
+              undo: editUndo,
+              keywords: ["compare", "plot", "multi-line", "autoscale"],
+            },
+          );
+        add("response.plot.input", `Plot ${label}`, "plot", undefined, {
+          input: choice.input,
+          output: choice.output,
+          operation: "response.plot",
+          unavailable: c.previewActive
+            ? "Accept or revert the current preview before plotting."
+            : undefined,
+          preview: `Sample ${p.statements.get(choice.output)?.name} against ${input}; preserve the source identities.`,
+          undo: undoEffect(
+            "view",
+            "Remove the response view to reverse creation.",
+          ),
+          keywords: ["plot", "response", "explore", input],
+        });
       }
       for (const artifact of c.artifacts.filter(
         (a) => a.output === t.id || a.input === t.id,

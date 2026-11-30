@@ -116,6 +116,25 @@ assert.deepEqual(requests[1], requests[2]);
 assert.equal(requests[0].output, power);
 assert.ok([force, speed].includes(requests[0].input));
 assert.equal(JSON.stringify(session.state), before);
+const liveInputs = commands.filter(
+  (command) => command.id === "response.live-plot",
+);
+assert.deepEqual(
+  new Set(liveInputs.map((command) => command.parameters.input)),
+  new Set([force, speed]),
+);
+assert.equal(new Set(liveInputs.map((command) => command.label)).size, 2);
+assert.equal(new Set(liveInputs.map((command) => command.key)).size, 2);
+const liveRequest = [];
+resolveCommands(c, (request) => liveRequest.push(request))
+  .find(
+    (command) =>
+      command.id === "response.live-plot" && command.parameters.input === speed,
+  )
+  .run();
+assert.equal(liveRequest[0].operation, "response.live-plot");
+assert.equal(liveRequest[0].input, speed);
+assert.equal(liveRequest[0].output, power);
 assert.equal(project(session.state).solved.values.get("P").value, 60);
 for (const command of commands) {
   assert.ok(
@@ -233,7 +252,7 @@ assert.equal(findShortcuts("-")[0][2], "Zoom in / out");
 assert.equal(findShortcuts("cmd k")[0][2], "Search objects and commands");
 assert.ok(
   findShortcuts("drawing delete").some(
-    (row) => row[2] === "Delete selected marks",
+    (row) => row[2] === "Delete selected canvas objects",
   ),
 );
 assert.ok(findShortcuts("return").some((row) => row[2] === "Continue below"));

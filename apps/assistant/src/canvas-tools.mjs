@@ -23,12 +23,19 @@ export function canvasTools(
       name: "inspect_canvas",
       label: "Inspect canvas objects",
       description:
-        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or execution.",
+        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or execution.",
       parameters: {
         type: "object",
         properties: {
           offset: { type: "integer", minimum: 0 },
           limit: { type: "integer", minimum: 1, maximum: 100 },
+          deletionIds: {
+            type: "array",
+            minItems: 1,
+            maxItems: 128,
+            uniqueItems: true,
+            items: { type: "string", minLength: 1, maxLength: 160 },
+          },
         },
         additionalProperties: false,
       },
@@ -37,7 +44,7 @@ export function canvasTools(
       name: "inspect_plot",
       label: "Read plot data",
       description:
-        "Read exact worksheet curve points or retained analysis/sampling outcomes and their actual currency. Never runs a computation. Discover the ID with inspect_canvas.",
+        "Read all worksheet plot series and the actual sampled range, or retained analysis/sampling outcomes and their evidence currency. Never runs a computation. Discover the ID with inspect_canvas.",
       parameters: {
         type: "object",
         properties: { id: { type: "string", minLength: 1, maxLength: 160 } },

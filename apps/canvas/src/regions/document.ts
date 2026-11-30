@@ -17,7 +17,11 @@ import { sameJson } from "./immutableJson.ts";
 import { noteReferences } from "./noteReferences.ts";
 import { PageEdit } from "./pageEdits.ts";
 import { readScene, sceneCommands } from "./sceneRecords.ts";
-import type { CanvasScene } from "./canvasScene.ts";
+import {
+  detachMember,
+  type CanvasScene,
+  type Viewpoint,
+} from "./canvasScene.ts";
 /** Compatibility authoring commands over the existing arithmetic; accepted Page/history live in the foundation owner. */
 import {
   calculate,
@@ -37,6 +41,10 @@ import {
   type Scope,
 } from "@manifold/foundation";
 import { type Artifact } from "./artifacts.ts";
+import {
+  DeletionBlocked,
+  worksheetDeletionReferences,
+} from "./deletionReferences.ts";
 import {
   createArtifactComputations,
   type ArtifactExecutor,
@@ -74,6 +82,15 @@ import {
   type NestedModel,
   type ModelAppearancePatch,
 } from "./models.ts";
+import {
+  canAddResponseOutput,
+  MAX_RESPONSE_LINES,
+  isResponseColor,
+  plotOutputs,
+  validPlotColors,
+  responseQuantity,
+} from "./responsePlot.ts";
+import { worksheetDisplayUnit } from "./worksheetDisplayUnit.ts";
 export type Point = { x: number; y: number };
 export type Region = {
   id: string;
@@ -103,6 +120,8 @@ export type Context = {
 export type Plot = {
   id: string;
   output: string;
+  extraOutputs?: string[];
+  lineColors?: Record<string, string>;
   input: string;
   low: number;
   high: number;
@@ -184,7 +203,9 @@ function withoutEmpty(page: Page, retained: readonly string[] = []): Page {
             (c) =>
               !(c.base[r.id] || "").trim() && !(c.overrides[r.id] || "").trim(),
           ) &&
-          !page.plots.some((p) => p.input === r.id || p.output === r.id),
+          !page.plots.some(
+            (p) => p.input === r.id || plotOutputs(p).includes(r.id),
+          ),
       )
       .map((r) => r.id),
   );
@@ -839,46 +860,20 @@ export class RegionSession {
   }
   /** Refuse partial deletion of live engineering dependencies rather than silently rebinding them. */
   deleteRegions(ids: readonly string[]) {
-    const removed = new Set(ids),
-      next = clone(this.state);
-    for (const context of next.contexts) {
-      const projection = project(this.state, context.id);
-      if (
-        Object.entries(projection.bindings).some(
-          ([id, links]) =>
-            !removed.has(id) &&
-            Object.values(links).some((target) => removed.has(target)),
-        )
-      )
-        throw Error(
-          "Other regions depend on this selection. Select the dependent regions too, or disconnect them first.",
-        );
-    }
-    if (
-      Object.entries(next.links ?? {}).some(
-        ([owner, bindings]) =>
-          !removed.has(owner) &&
-          Object.values(bindings).some((id) => removed.has(id)),
-      )
-    )
-      throw Error(
-        "Other regions reference this selection. Remove the references or select those regions too.",
-      );
-    if (
-      next.regions.some(
-        (r) => !removed.has(r.id) && r.source && removed.has(r.source.dataset),
-      ) ||
-      next.plots.some((p) => removed.has(p.input) || removed.has(p.output)) ||
-      next.dataRelations?.some((r) =>
-        [r.dataset, r.output, ...r.bindings.map((b) => b.quantity)].some(
-          (id) => id && removed.has(id),
-        ),
-      ) ||
-      this.artifacts.some((a) => removed.has(a.input) || removed.has(a.output))
-    )
-      throw Error(
-        "This selection has live data, plot or artifact references. Remove those references first.",
-      );
+    const requested = new Set(ids);
+    const removed = new Set(
+      this.state.regions
+        .filter(({ id }) => requested.has(id))
+        .map(({ id }) => id),
+    );
+    if (!removed.size) return;
+    const blockers = worksheetDeletionReferences(
+      this.state,
+      this.artifacts,
+      removed,
+    );
+    if (blockers.length) throw new DeletionBlocked(blockers);
+    const next = clone(this.state);
     next.regions = next.regions.filter((r) => !removed.has(r.id));
     for (const id of removed) {
       delete next.layout[id];
@@ -1356,7 +1351,116 @@ export class RegionSession {
     );
     this.emit();
   }
-  addPlot(output: string, input: string): string {
+  setResultDisplayUnit(id: string, value: string) {
+    const edit = new PageEdit(this.state),
+      region = edit.region(id);
+    if (!region) throw Error("This result is no longer available.");
+    const unit = value.trim();
+    if (unit) {
+      const quantity = responseQuantity(project(this.state), id);
+      if (!quantity)
+        throw Error("Resolve this result before setting its display unit.");
+      worksheetDisplayUnit(quantity, unit);
+      region.displayUnit = unit;
+    } else delete region.displayUnit;
+    if (
+      this.state.regions.find((r) => r.id === id)?.displayUnit !==
+      region.displayUnit
+    )
+      this.apply(edit.page);
+  }
+  setPlotOutputs(
+    id: string,
+    extras: readonly string[],
+    lineColors?: Readonly<Record<string, string>>,
+  ) {
+    const edit = new PageEdit(this.state),
+      plot = edit.plot(id);
+    if (!plot) throw Error("This plot is no longer available.");
+    this.validatePlotOutputs(project(this.state), plot, extras);
+    if (extras.length) plot.extraOutputs = [...extras];
+    else delete plot.extraOutputs;
+    const outputs = plotOutputs(plot);
+    this.assignPlotColors(
+      plot,
+      lineColors ??
+        Object.fromEntries(
+          Object.entries(plot.lineColors ?? {}).filter(([output]) =>
+            outputs.includes(output),
+          ),
+        ),
+    );
+    if (
+      !sameJson(
+        plot,
+        this.state.plots.find((p) => p.id === id),
+      )
+    )
+      this.apply(edit.page);
+  }
+  setPlotLineColor(id: string, output: string, color: string | null) {
+    const edit = new PageEdit(this.state),
+      plot = edit.plot(id);
+    if (!plot) throw Error("This plot is no longer available.");
+    if (!plotOutputs(plot).includes(output))
+      throw Error("Choose an output on this plot.");
+    if (color !== null && !isResponseColor(color))
+      throw Error("Use a hex color such as #56d3be, or reset to the default.");
+    const colors =
+      color === null
+        ? { ...plot.lineColors }
+        : { ...plot.lineColors, [output]: color };
+    if (color === null) delete colors[output];
+    this.assignPlotColors(plot, colors);
+    if (
+      !sameJson(
+        plot,
+        this.state.plots.find((p) => p.id === id),
+      )
+    )
+      this.apply(edit.page);
+  }
+  private assignPlotColors(
+    plot: Plot,
+    colors: Readonly<Record<string, string>>,
+  ) {
+    if (!validPlotColors(plot, colors))
+      throw Error("Set hex colors only for outputs on this plot.");
+    const entries = Object.entries(colors);
+    if (entries.length)
+      plot.lineColors = Object.fromEntries(
+        entries.map(([id, color]) => [id, color.toLowerCase()]),
+      );
+    else delete plot.lineColors;
+  }
+  private validatePlotOutputs(
+    p: Projection,
+    plot: Pick<Plot, "input" | "output" | "extraOutputs">,
+    extras: readonly string[],
+  ) {
+    if (
+      extras.length >= MAX_RESPONSE_LINES ||
+      new Set(extras).size !== extras.length
+    )
+      throw Error(
+        `Choose up to ${MAX_RESPONSE_LINES} distinct lines per plot.`,
+      );
+    if (
+      extras.some(
+        (output) =>
+          !plot.extraOutputs?.includes(output) &&
+          !canAddResponseOutput(p, plot, output),
+      )
+    )
+      throw Error(
+        "Choose equations that use this input and have units compatible with the first line.",
+      );
+  }
+  addPlot(
+    output: string,
+    input: string,
+    extraOutputs: readonly string[] = [],
+  ): string {
     if (this.state.plots.length >= 16)
       throw Error("This workspace supports up to 16 plots.");
     const p = project(this.state),
@@ -1371,8 +1475,9 @@ export class RegionSession {
     const edit = new PageEdit(this.state),
       next = edit.page,
       id = `plot-${crypto.randomUUID()}`;
+    this.validatePlotOutputs(p, { input, output }, extraOutputs);
     const center = value.value,
-      delta = Math.abs(center) * 0.65 || 1;
+      delta = Math.abs(value.absolute ? center - 273.15 : center) * 0.65 || 1;
     const sourceY = positions(next)[output].y;
     const occupied = next.plots.filter(
       (plot) => Math.abs(positions(next)[plot.id].y - sourceY) < 320,
@@ -1383,6 +1488,7 @@ export class RegionSession {
         id,
         output,
         input,
+        ...(extraOutputs.length ? { extraOutputs: [...extraOutputs] } : {}),
         low: center - delta,
         high: center + delta,
         width: 500,
@@ -1396,6 +1502,70 @@ export class RegionSession {
     if (parent) edit.model(parent)?.members.push(id);
     this.apply(next);
     return id;
+  }
+  deletePlot(id: string) {
+    if (!this.state.plots.some((plot) => plot.id === id))
+      throw Error("Choose an existing worksheet plot to remove.");
+    const blockers = worksheetDeletionReferences(
+      this.state,
+      this.artifacts,
+      new Set([id]),
+    );
+    if (blockers.length)
+      throw new DeletionBlocked(
+        blockers,
+        "This plot is used as a model exterior. Change that view before removing it.",
+      );
+    this.atomic((staged) => {
+      const plotIds = new Set([
+        id,
+        ...[...staged.document.views.entries()]
+          .filter(([, view]) => view.reference.item === "plot:" + id)
+          .map(([viewId]) => viewId),
+      ]);
+      const strip = <T extends CanvasScene | Viewpoint>(scene: T): T => {
+        const removed = new Set(plotIds);
+        const tools = scene.tools.filter((tool) => {
+          if (!plotIds.has(tool.object)) return true;
+          removed.add(tool.id);
+          return false;
+        });
+        const entries = <V>(source: Readonly<Record<string, V>>) =>
+          Object.fromEntries(
+            Object.entries(source).filter(([target]) => !removed.has(target)),
+          );
+        return {
+          ...scene,
+          tools,
+          groups: [...removed].reduce(
+            (groups, target) => detachMember(groups, target),
+            scene.groups,
+          ),
+          ...(scene.closed
+            ? { closed: scene.closed.filter((target) => !removed.has(target)) }
+            : {}),
+          ...(scene.pins ? { pins: entries(scene.pins) } : {}),
+          ...("positions" in scene
+            ? { positions: entries(scene.positions) }
+            : {}),
+        };
+      };
+      const scene = staged.scene;
+      const nextScene = {
+        ...strip(scene),
+        viewpoints: scene.viewpoints.map(strip),
+      };
+      if (!sameJson(scene, nextScene)) staged.setScene(nextScene);
+      const edit = new PageEdit(staged.state);
+      edit.page.plots = edit.page.plots.filter((plot) => plot.id !== id);
+      if (Object.hasOwn(edit.page.layout, id)) delete edit.layout[id];
+      for (const model of edit.page.models || [])
+        if (model.members.includes(id))
+          edit.model(model.id)!.members = model.members.filter(
+            (member) => member !== id,
+          );
+      staged.apply(edit.page);
+    });
   }
   branch(): string {
     if (this.state.contexts.length >= 16)

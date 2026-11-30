@@ -335,6 +335,7 @@ export function summarizeWorksheet(workspace: HeadlessWorkspace) {
       kind: region.kind,
       name: region.name,
       editable: region.editable,
+      ...(region.displayUnit ? { displayUnit: region.displayUnit } : {}),
       quantity: region.quantity
         ? {
             value: region.quantity.value,

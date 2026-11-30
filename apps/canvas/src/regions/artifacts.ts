@@ -1,3 +1,4 @@
+import { MAX_RESPONSE_LINES, validPlotColors } from "./responsePlot.ts";
 export { archive } from "./app/workspaceCodec.ts";
 import { checkWorkspaceFileSize } from "./app/workspaceCodec.ts";
 import {
@@ -964,6 +965,14 @@ export function validateWorkspaceData(
         id(q.id) &&
         ids.has(q.input) &&
         ids.has(q.output) &&
+        (q.extraOutputs === undefined ||
+          (Array.isArray(q.extraOutputs) &&
+            q.extraOutputs.length < MAX_RESPONSE_LINES &&
+            new Set(q.extraOutputs).size === q.extraOutputs.length &&
+            q.extraOutputs.every(
+              (output) => id(output) && output !== q.output && ids.has(output),
+            ))) &&
+        (q.lineColors === undefined || validPlotColors(q, q.lineColors)) &&
         Number.isFinite(q.low + q.high) &&
         q.low < q.high &&
         q.width >= 320 &&

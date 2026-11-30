@@ -22,7 +22,22 @@ import {
   type Mark,
 } from "./drawing.ts";
 import { positions } from "./pageLayout.ts";
-import { curve } from "./worksheetProjection.ts";
+import {
+  deleteSelection,
+  selectionDeletionBlockers,
+  selectionDeleteReason,
+} from "./selectionOperations.ts";
+import { project, sweep } from "./worksheetProjection.ts";
+import {
+  MAX_RESPONSE_LINES,
+  RESPONSE_COLOR_PATTERN,
+  RESPONSE_COLORS,
+  isResponseColor,
+  plotOutputs,
+  responseQuantity,
+  sameResponseUnits,
+  scaledResponsePlot,
+} from "./responsePlot.ts";
 import { ANALYSIS_RENDERER } from "./modelAnalysis.ts";
 import { createModelAnalysis } from "./modelAnalysisCommands.ts";
 import { samplingReference } from "./samplingPlans.ts";
@@ -40,6 +55,12 @@ export type AssistantCanvasPort = {
   capture: (args: unknown) => Promise<CanvasImage>;
 };
 const string = { type: "string", minLength: 1, maxLength: 160 };
+const extraOutputs = {
+  type: "array",
+  maxItems: MAX_RESPONSE_LINES - 1,
+  uniqueItems: true,
+  items: string,
+};
 const point = {
   type: "object",
   properties: {
@@ -158,8 +179,51 @@ const definitions = {
     required: ["model", "input", "output", "low", "high", "points", "at"],
   },
   createPlot: {
-    properties: { output: string, input: string, at: point, as: string },
+    properties: {
+      output: string,
+      input: string,
+      extraOutputs,
+      at: point,
+      as: string,
+    },
     required: ["output", "input"],
+  },
+  setPlotOutputs: {
+    properties: { plot: string, extraOutputs },
+    required: ["plot", "extraOutputs"],
+  },
+  setPlotLineColor: {
+    properties: {
+      plot: string,
+      output: string,
+      color: {
+        anyOf: [
+          { type: "string", pattern: RESPONSE_COLOR_PATTERN, maxLength: 7 },
+          { type: "null" },
+        ],
+      },
+    },
+    required: ["plot", "output", "color"],
+  },
+  deleteObjects: {
+    properties: {
+      ids: {
+        type: "array",
+        minItems: 1,
+        maxItems: 128,
+        uniqueItems: true,
+        items: string,
+      },
+    },
+    required: ["ids"],
+  },
+  deletePlot: {
+    properties: { plot: string },
+    required: ["plot"],
+  },
+  setResultDisplayUnit: {
+    properties: { region: string, unit: { type: "string", maxLength: 60 } },
+    required: ["region", "unit"],
   },
 } as const;
 
@@ -169,7 +233,13 @@ export function assistantCapabilities() {
     ...base,
     canvas: {
       coordinates:
-        "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Grouping preserves positions; use placeObjects to arrange members. createPlot creates a derived worksheet curve. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
+        "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
+      plots:
+        "createPlot creates a live worksheet plot with one input, a primary output and optional extraOutputs. setPlotOutputs replaces the additional lines on an existing worksheet plot; [] leaves only the primary. Each additional output must use the same input and have compatible units. Use setPlotLineColor with the plot ID, output ID and a six-digit hex color (or null to reset); inspect_plot reports the color override on each series. Use deletePlot to remove a redundant worksheet plot in the same batch; it does not delete equations. Inspect IDs and series before editing; these edits do not target checked artifacts or model analyses.",
+      deletion:
+        "Use deleteObjects to remove a selection of worksheet regions, drawing objects (use drawings[].id, not view), and live worksheet plots in one edit. Live dependencies outside the selection block the batch. Pass deletionIds to inspect_canvas to list the blockers before proposing a change. Do not use it to delete computed evidence or collapse a view.",
+      worksheetPresentation:
+        "Use setResultDisplayUnit with a compatible unit, or an empty string for Automatic. This changes presentation only; base quantities and equation source are unchanged.",
       tools: ["inspect_canvas", "inspect_plot", "look_at_canvas"],
     },
     editSchema: {
@@ -262,7 +332,25 @@ export function inspectCanvas(session: RegionSession) {
 
 export function summarizeCanvas(session: RegionSession, args: unknown) {
   const options = object(args);
-  fields(options, ["offset", "limit"]);
+  fields(options, ["offset", "limit", "deletionIds"]);
+  let deletion;
+  if (Object.hasOwn(options, "deletionIds")) {
+    if (
+      !Array.isArray(options.deletionIds) ||
+      !options.deletionIds.length ||
+      options.deletionIds.length > 128
+    )
+      throw Error("Choose 1–128 object IDs to inspect for deletion.");
+    const ids = [...new Set(options.deletionIds.map(text))];
+    const unsupported = selectionDeleteReason(session, ids);
+    const blockers = selectionDeletionBlockers(session, ids);
+    deletion = {
+      ids,
+      canDelete: !unsupported && !blockers.length,
+      blockers,
+      ...(unsupported ? { reason: unsupported } : {}),
+    };
+  }
   const offset = options.offset ?? 0,
     limit = options.limit ?? 100;
   if (
@@ -282,6 +370,7 @@ export function summarizeCanvas(session: RegionSession, args: unknown) {
   return freeze({
     ...snapshot,
     objects,
+    ...(deletion ? { deletion } : {}),
     pagination: {
       offset,
       limit,
@@ -319,15 +408,40 @@ export function inspectPlot(session: RegionSession, args: unknown) {
   if (plot) {
     const workspace = bindLiveWorkspace(session);
     try {
+      const page = session.state;
       const worksheet = summarizeWorksheet(workspace);
+      const { low, high } = scaledResponsePlot(page, plot);
+      const outputs = plotOutputs(plot);
+      const samples = sweep(page, { input: plot.input, outputs, low, high });
+      const projection = project(page);
+      const axis = responseQuantity(projection, plot.output) ?? samples[0].unit;
+      const series = outputs.map((outputId, index) => {
+        const output = worksheet.regions.find(
+          (region) => region.id === outputId,
+        );
+        const line = samples[index];
+        return {
+          outputId,
+          output,
+          colorOverride: plot.lineColors?.[outputId] ?? null,
+          ...(outputs.length > 1
+            ? { color: plot.lineColors?.[outputId] ?? RESPONSE_COLORS[index] }
+            : {}),
+          visible: sameResponseUnits(axis, line.unit),
+          ...line,
+        };
+      });
       return freeze({
         documentId: session.document.id,
         id,
         status: "derived-not-checked",
+        contextId: page.active,
         plot,
+        range: { low, high },
         input: worksheet.regions.find((region) => region.id === plot.input),
-        output: worksheet.regions.find((region) => region.id === plot.output),
-        ...curve(session.state, plot),
+        output: series[0].output,
+        ...samples[0],
+        series,
       });
     } finally {
       workspace.dispose();
@@ -490,6 +604,13 @@ export function editCanvas(session: RegionSession, payload: unknown) {
           })()
       : id;
   };
+  const extraLines = (value: unknown) => {
+    if (!Array.isArray(value) || value.length >= MAX_RESPONSE_LINES)
+      throw Error(
+        `Expected at most ${MAX_RESPONSE_LINES - 1} additional output IDs`,
+      );
+    return value.map(target);
+  };
   for (const raw of batch.edits) {
     const edit = object(raw);
     const operation = text(edit.operation);
@@ -626,8 +747,39 @@ export function editCanvas(session: RegionSession, payload: unknown) {
         at(edit.at),
       );
     } else if (operation === "createPlot") {
-      created = session.addPlot(target(edit.output), target(edit.input));
+      created = session.addPlot(
+        target(edit.output),
+        target(edit.input),
+        Object.hasOwn(edit, "extraOutputs")
+          ? extraLines(edit.extraOutputs)
+          : [],
+      );
       if (edit.at !== undefined) session.arrange({ [created]: at(edit.at) });
+    } else if (operation === "setPlotOutputs") {
+      session.setPlotOutputs(target(edit.plot), extraLines(edit.extraOutputs));
+    } else if (operation === "setPlotLineColor") {
+      if (edit.color !== null && !isResponseColor(edit.color))
+        throw Error("Use a six-digit hex color, or null to reset.");
+      session.setPlotLineColor(
+        target(edit.plot),
+        target(edit.output),
+        edit.color,
+      );
+    } else if (operation === "deleteObjects") {
+      if (!Array.isArray(edit.ids) || !edit.ids.length || edit.ids.length > 128)
+        throw Error("Choose 1–128 objects to delete.");
+      const ids = edit.ids.map(target);
+      if (new Set(ids).size !== ids.length)
+        throw Error("Choose distinct object IDs.");
+      deleteSelection(session, ids);
+    } else if (operation === "deletePlot") {
+      session.deletePlot(target(edit.plot));
+    } else if (operation === "setResultDisplayUnit") {
+      if (typeof edit.unit !== "string" || edit.unit.length > 60)
+        throw Error(
+          "Use a display unit up to 60 characters, or an empty string for Automatic.",
+        );
+      session.setResultDisplayUnit(target(edit.region), edit.unit);
     }
     if (edit.as !== undefined) {
       const name = text(edit.as);

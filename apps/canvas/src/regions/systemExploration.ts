@@ -1,11 +1,5 @@
 /** Presentation queries over authored definitions. No inferred physics or new solver. */
-import {
-  calculate,
-  display,
-  same,
-  unitLabel,
-  type Expression,
-} from "../notebook/math.ts";
+import { display, same, unitLabel, type Expression } from "../notebook/math.ts";
 import {
   ancestors,
   curve,
@@ -13,6 +7,7 @@ import {
   type Page,
   type Point,
 } from "./document.ts";
+import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import { modelContents, modelParent, type NestedModel } from "./models.ts";
 import type { DatasetStates } from "./datasetModel.ts";
 /** Labels belong to authored objects, never to a domain-wide symbol dictionary. */
@@ -36,29 +31,12 @@ export function engineeringValue(page: Page, id: string): string {
     s = p.statements.get(id),
     q = s && p.solved.values.get(s.name);
   if (!q || p.errors.has(id)) return "Unresolved";
-  const preferredUnit = page.regions.find((r) => r.id === id)?.displayUnit;
-  if (preferredUnit) {
-    try {
-      const unit = calculate([
-        {
-          id: "display-unit",
-          text: `display_unit := 1 ${preferredUnit}`,
-          ...(s?.mathVersion ? { mathVersion: s.mathVersion } : {}),
-          x: 0,
-          y: 0,
-        },
-      ]).values.get("display_unit");
-      if (
-        unit &&
-        unit.value > 0 &&
-        same(unit.dimension, q.dimension) &&
-        !q.absolute
-      )
-        return `${Number((q.value / unit.value).toPrecision(4))} ${preferredUnit}`;
-    } catch {
-      /* Invalid display annotations never change calculation or mask its units. */
-    }
-  }
+  const preferred = preferredWorksheetUnit(
+    q,
+    page.regions.find((r) => r.id === id)?.displayUnit,
+  );
+  if (preferred)
+    return `${Number(preferred.fromBase(q.value).toPrecision(4))} ${preferred.label}`;
   const divisor =
     s!.expression.kind === "binary" &&
     s!.expression.op === "/" &&

@@ -34,7 +34,10 @@ import {
   duplicateSelection,
   deleteSelection,
   selectionEditReason,
+  selectionDeleteReason,
+  selectionDeletionBlockers,
 } from "../selectionOperations";
+import { DeletionBlocked, type DeletionBlocker } from "../deletionReferences";
 import {
   CANVAS_ZOOM_SPEEDS,
   isCanvasZoomSpeed,
@@ -591,11 +594,25 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     [query, setQuery] = useState(""),
     [concept, setConcept] = useState<string>(),
     [history, setHistory] = useState(false),
-    [feedback, setFeedback] = useState<{ text: string; at?: Point }>({
-      text: "",
-    });
-  const message = feedback.text;
-  function setMessage(text: string) {
+    [feedback, setFeedback] = useState<{
+      text: string;
+      at?: Point;
+      deletion?: {
+        workspace: string;
+        ids: string[];
+        blockers: readonly DeletionBlocker[];
+        note?: string;
+      };
+    }>({ text: "" });
+  const deletion =
+    feedback.deletion?.workspace === session.document.document
+      ? feedback.deletion
+      : undefined;
+  const message = feedback.deletion && !deletion ? "" : feedback.text;
+  function setMessage(
+    text: string,
+    blocked?: { ids: string[]; blockers: readonly DeletionBlocker[] },
+  ) {
     if (!text) {
       setFeedback({ text });
       return;
@@ -608,7 +625,13 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       rect?.width && rect.height
         ? { x: rect.left, y: rect.bottom }
         : actionPointer.current;
-    setFeedback({ text, at });
+    setFeedback({
+      text,
+      at,
+      ...(blocked
+        ? { deletion: { ...blocked, workspace: session.document.document } }
+        : {}),
+    });
   }
   const initialSystem =
     (resume?.system?.open ?? false) &&
@@ -1284,6 +1307,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     canvasSelection,
     drawing.byId,
   );
+  const deleteReason = selectionDeleteReason(
+    session,
+    canvasSelection,
+    drawing.byId,
+  );
   const duplicateSelected = () => {
     try {
       const placements = Object.fromEntries(
@@ -1301,9 +1329,39 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       deleteSelection(session, canvasSelection);
       setCanvasSelection([]);
       setSelected(undefined);
+      setAreaSelection(undefined);
+      setMessage("");
+      canvas.current?.focus({ preventScroll: true });
     } catch (error) {
-      setMessage((error as Error).message);
+      setMessage(
+        (error as Error).message,
+        error instanceof DeletionBlocked
+          ? { ids: [...canvasSelection], blockers: error.blockers }
+          : undefined,
+      );
     }
+  };
+  const sameDeletionSelection =
+    deletion &&
+    deletion.ids.length === canvasSelection.length &&
+    deletion.ids.every((id) => canvasSelection.includes(id));
+  const addDeletionBlocker = (id: string) => {
+    if (!deletion || !sameDeletionSelection) return;
+    const blocker = selectionDeletionBlockers(session, deletion.ids).find(
+      (item) => item.id === id,
+    );
+    if (!blocker?.selectable) return;
+    const ids = [...deletion.ids, id];
+    const blockers = selectionDeletionBlockers(session, ids);
+    setCanvasSelection(ids);
+    setFeedback({
+      ...feedback,
+      text: blockers.length
+        ? "Other objects still depend on this selection."
+        : "Selection updated. Press Delete again to remove these objects.",
+      deletion: { ...deletion, ids, blockers, note: undefined },
+    });
+    canvas.current?.focus({ preventScroll: true });
   };
   const nudgeSelection = (delta: Point) => {
     const frames = readCanvasFrames().filter((f) =>
@@ -1808,11 +1866,21 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       const inTrace =
         event.target instanceof Element &&
         !!event.target.closest(".er-trace-tray");
-      if (!inTrace && isCanvasControlEvent(event)) return;
-      const active = (event.target as HTMLElement).closest(
-        "input,textarea,select,[role=separator],[contenteditable=true]",
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || actionMenu) return;
+      const deleteKey =
+        ["Delete", "Backspace"].includes(event.key) &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.isComposing;
+      const fromSelectionToolbar =
+        deleteKey && !!target.closest(".er-selection-tools");
+      if (!inTrace && !fromSelectionToolbar && isCanvasControlEvent(event))
+        return;
+      const active = target.closest(
+        'input,textarea,select,[role=separator],[contenteditable]:not([contenteditable="false"])',
       );
-      if (actionMenu) return;
       const shortcut = shortcutPreferences.resolve(event);
       if (shortcut) {
         event.preventDefault();
@@ -1880,12 +1948,14 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           return;
         }
         if (
-          !event.ctrlKey &&
-          !event.metaKey &&
-          ["Delete", "Backspace"].includes(event.key)
+          deleteKey &&
+          !editing &&
+          !gestureActive &&
+          !marqueeGesture.current &&
+          !spatial.moving()
         ) {
           event.preventDefault();
-          deleteSelected();
+          if (!event.repeat) deleteSelected();
           return;
         }
         if (
@@ -3122,6 +3192,100 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       { block: "nearest", inline: "nearest" },
     );
   };
+  const revealCanvasObject = async (
+    id: string,
+    input?: string,
+    center = false,
+  ) => {
+    const views = [...session.document.views.entries()]
+      .filter(([, view]) => view.reference.item === id)
+      .map(([viewId]) => viewId);
+    const targets = [
+      id,
+      ...views,
+      ...(
+        session.artifacts.find((artifact) => artifact.id === id)?.views ?? []
+      ).map(({ id }) => id),
+    ];
+    const selectors = targets
+      .flatMap((target) =>
+        [
+          "region",
+          "view",
+          "plot",
+          "model",
+          "drawing",
+          "tool",
+          "data-relation",
+        ].map((kind) => `[data-${kind}-id="${CSS.escape(target)}"]`),
+      )
+      .join(",");
+    revealAreaCanvas.current?.();
+    if (relationshipNav.focus) relationshipNav.restore();
+    if (!hierarchy.visible(id)) hierarchy.reveal(id);
+    const group = spatial.scene.groups.find((group) =>
+      group.members.some((member) => targets.includes(member)),
+    );
+    if (group) spatial.focusObject(group.id);
+    // Scope/workspace changes publish before their DOM and camera updates.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    const element = [...(canvas.current?.querySelectorAll(selectors) || [])]
+      .map((node) =>
+        input === undefined
+          ? node
+          : node.getAttribute("data-comparison") === "true"
+            ? null
+            : node.querySelector(`[data-model-input="${CSS.escape(input)}"]`),
+      )
+      .find((node) => node && node.getClientRects().length > 0);
+    if (!element) return false;
+    revealCanvasElement(element, {
+      block: center ? "center" : "nearest",
+      inline: center ? "center" : "nearest",
+    });
+    const color =
+      getComputedStyle(element).getPropertyValue("--canvas-accent") ||
+      "#8069bb";
+    const highlight = {
+      outline: `3px solid ${color}`,
+      outlineOffset: "4px",
+    };
+    element.animate(
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? [highlight, highlight]
+        : [
+            highlight,
+            highlight,
+            {
+              outline: "3px solid transparent",
+              outlineOffset: "4px",
+            },
+          ],
+      { duration: 2200 },
+    );
+    return true;
+  };
+  const showDeletionBlocker = async (blocker: DeletionBlocker) => {
+    if (await revealCanvasObject(blocker.id, undefined, true)) return;
+    const fallback =
+      blocker.fallback &&
+      (await revealCanvasObject(blocker.fallback, undefined, true));
+    setFeedback((prior) =>
+      prior.deletion === deletion
+        ? {
+            ...prior,
+            deletion: deletion && {
+              ...deletion,
+              note: fallback
+                ? "The referencing view is closed or hidden. Showing its output instead."
+                : "This reference is not visible on the canvas.",
+            },
+          }
+        : prior,
+    );
+  };
   const finishCommandEdit = () => {
     if (editing && !commit()) return false;
     setEditing(undefined);
@@ -3324,9 +3488,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       </button>
       <button
         title={
-          selectionReason || "Delete selected objects · Undo restores them"
+          deleteReason ||
+          "Delete selected objects · Delete / Backspace · Undo restores them"
         }
-        disabled={!!selectionReason}
+        disabled={!!deleteReason}
         onClick={deleteSelected}
       >
         Delete
@@ -4113,82 +4278,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                     readingExpanded: value.readingExpanded ?? false,
                   });
                 }}
-                reveal={async (id, input) => {
-                  const views = [...session.document.views.entries()]
-                    .filter(([, view]) => view.reference.item === id)
-                    .map(([viewId]) => viewId);
-                  const selectors = [id, ...views]
-                    .flatMap((target) =>
-                      [
-                        "region",
-                        "view",
-                        "plot",
-                        "model",
-                        "drawing",
-                        "tool",
-                        "data-relation",
-                      ].map(
-                        (kind) => `[data-${kind}-id="${CSS.escape(target)}"]`,
-                      ),
-                    )
-                    .join(",");
-                  revealAreaCanvas.current?.();
-                  if (relationshipNav.focus) relationshipNav.restore();
-                  if (!hierarchy.visible(id)) hierarchy.reveal(id);
-                  const group = spatial.scene.groups.find((group) =>
-                    group.members.some((member) =>
-                      [id, ...views].includes(member),
-                    ),
-                  );
-                  if (group) spatial.focusObject(group.id);
-                  // Scope/workspace changes publish before their DOM and camera updates.
-                  await new Promise<void>((resolve) =>
-                    requestAnimationFrame(() =>
-                      requestAnimationFrame(() => resolve()),
-                    ),
-                  );
-                  const element = [
-                    ...(canvas.current?.querySelectorAll(selectors) || []),
-                  ]
-                    .map((node) =>
-                      input === undefined
-                        ? node
-                        : node.getAttribute("data-comparison") === "true"
-                          ? null
-                          : node.querySelector(
-                              `[data-model-input="${CSS.escape(input)}"]`,
-                            ),
-                    )
-                    .find((node) => node && node.getClientRects().length > 0);
-                  if (!element) return false;
-                  revealCanvasElement(element, {
-                    block: "nearest",
-                    inline: "nearest",
-                  });
-                  const color =
-                    getComputedStyle(element).getPropertyValue(
-                      "--canvas-accent",
-                    ) || "#8069bb";
-                  const highlight = {
-                    outline: `3px solid ${color}`,
-                    outlineOffset: "4px",
-                  };
-                  element.animate(
-                    window.matchMedia("(prefers-reduced-motion: reduce)")
-                      .matches
-                      ? [highlight, highlight]
-                      : [
-                          highlight,
-                          highlight,
-                          {
-                            outline: "3px solid transparent",
-                            outlineOffset: "4px",
-                          },
-                        ],
-                    { duration: 2200 },
-                  );
-                  return true;
-                }}
+                reveal={revealCanvasObject}
                 session={session}
                 anchor={assistantAnchor}
                 canvas={agentCanvas}
@@ -4406,7 +4496,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   directObject &&
                   canvasSelection.includes(directObject) &&
                   !(e.target as Element).closest(
-                    "button,a,summary,input,textarea,select,[role=button]:not(.er-note),[role=slider],[contenteditable],[data-link-source],.er-actions,.er-editable-math,.er-term,.er-note-reference,.er-result",
+                    "button,a,summary,input,textarea,select,[role=button]:not(.er-note),[role=slider],[contenteditable],[data-link-source],.er-actions,.er-editable-math,.er-term,.er-note-reference,.er-result,.er-plot > svg",
                   )
                 ) {
                   e.preventDefault();
@@ -5784,6 +5874,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           setAreaSelection(source);
                         },
                         chooseTerm,
+                        setResultUnit: (id, unit) => {
+                          if (!beforeModelAction())
+                            throw Error("Finish the current edit first.");
+                          session.setResultDisplayUnit(id, unit);
+                        },
                         inspectResult: (id, name) => {
                           setSelectionDetail({ owner: id, kind: "result" });
                           const a = artifacts.find((a) => a.output === id);
@@ -5885,6 +5980,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           compare={compare}
                           selected={selected === plot.id}
                           select={() => {
+                            setCanvasSelection((current) =>
+                              current.includes(plot.id) ? current : [plot.id],
+                            );
                             setSelected(plot.id);
                             setTerm(undefined);
                           }}
@@ -5902,6 +6000,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                               acceptedDocument,
                             )
                           }
+                          setOutputs={(outputs, colors) => {
+                            if (!beforeModelAction())
+                              throw Error("Finish the current edit first.");
+                            session.setPlotOutputs(plot.id, outputs, colors);
+                          }}
                           inspect={() => begin(plot.output)}
                           branch={branch}
                           reveal={() => {
@@ -6601,7 +6704,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         {(message || visibleFileNotice) && (
           <div
             className="er-message"
-            role="status"
+            data-canvas-controls
+            aria-label={deletion ? "Deletion references" : undefined}
+            role={deletion ? "region" : "status"}
             style={
               message && feedback.at
                 ? {
@@ -6614,7 +6719,47 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                 : undefined
             }
           >
-            {message || visibleFileNotice}
+            <span role={deletion ? "status" : undefined}>
+              {message || visibleFileNotice}
+            </span>
+            {deletion && deletion.blockers.length > 0 && (
+              <ul className="er-deletion-references">
+                {deletion.blockers.map((blocker) => (
+                  <li key={blocker.id}>
+                    <strong>{blocker.label}</strong>
+                    <div>
+                      {blocker.kind} ·{" "}
+                      {blocker.kind === "Drawing in area" ? "Inside" : "Uses"}{" "}
+                      {blocker.sources.map(({ label }) => label).join(", ")}
+                    </div>
+                    {blocker.contexts && (
+                      <small>{blocker.contexts.join(", ")}</small>
+                    )}
+                    {blocker.remedy && <small>{blocker.remedy}</small>}
+                    <div className="er-deletion-actions">
+                      <button
+                        type="button"
+                        aria-label={`Show ${blocker.label}`}
+                        onClick={() => void showDeletionBlocker(blocker)}
+                      >
+                        Show
+                      </button>
+                      {blocker.selectable && (
+                        <button
+                          type="button"
+                          aria-label={`Add ${blocker.label} to selection`}
+                          disabled={!sameDeletionSelection}
+                          onClick={() => addDeletionBlocker(blocker.id)}
+                        >
+                          Add to selection
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {deletion?.note && <p role="status">{deletion.note}</p>}
             <button
               aria-label="Dismiss message"
               onClick={() =>

@@ -740,6 +740,95 @@
   outline: 1px solid var(--canvas-accent, #b69bd7);
   outline-offset: 6px;
 }
+.er-result-controls {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+.er-app .er-display-unit-button,
+.er-app .er-plot-lines-button {
+  font-size: 11px;
+  color: var(--canvas-muted, #626875);
+  padding: 2px 5px;
+}
+.er-plot-lines-button {
+  position: absolute;
+  top: 27px;
+  right: 24px;
+  z-index: 2;
+}
+.er-response-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 6px;
+  list-style: none;
+  position: absolute;
+  z-index: 1;
+  top: 52px;
+  left: 62px;
+  right: 30px;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+}
+.er-response-legend li {
+  min-width: 0;
+}
+.er-app .er-response-key {
+  justify-content: flex-start;
+  max-width: 100%;
+  height: 21px;
+  padding: 0 6px;
+  font-size: 11px;
+  background: var(--canvas-surface);
+  border-color: var(--canvas-border);
+  pointer-events: auto;
+}
+.er-app
+  .er-response-key:not(:disabled):is(
+    :hover,
+    :focus-visible,
+    [aria-pressed="true"]
+  ) {
+  border-color: var(--response-color);
+}
+.er-response-key span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.er-response-key small {
+  white-space: nowrap;
+  color: var(--canvas-muted);
+}
+.er-response-key i {
+  flex: 0 0 15px;
+  border-top: 2px solid var(--response-color);
+}
+.er-plot .er-custom-response .er-response-line,
+.er-plot.er-multi-response .er-response-line {
+  stroke: var(--response-color);
+  stroke-width: 2.4px;
+}
+.er-plot .er-custom-response .er-requirement-line,
+.er-plot.er-multi-response .er-requirement-line {
+  stroke: var(--response-color);
+}
+.er-plot.er-multi-response .er-response-muted {
+  opacity: 0.26;
+}
+.er-multi-response .er-compared-original {
+  opacity: 0.7;
+}
+.er-multi-response .er-compared-original .er-response-line,
+.er-compared-original.er-custom-response .er-response-line {
+  stroke-dasharray: 5 3;
+}
+.er-artifact-notice {
+  margin: 6px 20px;
+  color: var(--canvas-muted, #626875);
+  font-size: 12px;
+}
 .er-plot > header {
   position: absolute;
   top: 0;
@@ -1014,11 +1103,38 @@
   color: var(--canvas-text);
   z-index: 40;
 }
-.er-message button {
+.er-message > button {
   position: absolute;
   top: 3px;
   right: 3px;
   padding: 2px;
+}
+.er-deletion-references {
+  display: grid;
+  gap: 7px;
+  list-style: none;
+  padding: 0;
+  margin: 9px 0 3px;
+}
+.er-deletion-references li {
+  padding: 7px 8px;
+  border: 1px solid var(--canvas-border);
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.er-deletion-references li > div:not(.er-deletion-actions),
+.er-deletion-references small {
+  color: var(--canvas-muted);
+}
+.er-deletion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 3px 0 0 -5px;
+}
+.er-app .er-deletion-actions button {
+  padding: 3px 5px;
+  color: var(--canvas-accent);
 }
 .er-zoom {
   position: relative;
@@ -2149,6 +2265,10 @@
 }
 .er-plot:has(.er-alternative-series) .er-design-point {
   fill: var(--canvas-warning, #ba7942);
+}
+.er-plot.er-multi-response .er-design-point,
+.er-plot .er-design-point.er-custom-response {
+  fill: var(--response-color);
 }
 .nm-result-label {
   display: block;

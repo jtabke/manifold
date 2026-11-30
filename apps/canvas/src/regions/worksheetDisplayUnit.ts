@@ -1,0 +1,38 @@
+import { display, same, type Quantity } from "../notebook/math.ts";
+import { measurementUnit } from "./dataSources.ts";
+
+export function worksheetDisplayUnit(q: Quantity, label: string) {
+  if (label.length > 60) throw Error("Use at most 60 characters for the unit.");
+  const unit = measurementUnit(label);
+  if (!same(unit.dimension, q.dimension) || !!unit.absolute !== !!q.absolute)
+    throw Error("Choose a unit compatible with this result.");
+  const scale = unit.absolute ? 1 : unit.value;
+  const fromBase = (value: number) =>
+    (value - (unit.absolute ? 273.15 : 0)) / scale;
+  if (!Number.isFinite(fromBase(q.value)))
+    throw Error("The result is out of range in this unit.");
+  return { label, fromBase };
+}
+
+/** Stored preferences can become incompatible after a formula edit. */
+export function preferredWorksheetUnit(q: Quantity, label?: string) {
+  if (label) {
+    try {
+      return worksheetDisplayUnit(q, label);
+    } catch {
+      // Fall back to the calculated unit without changing the stored preference.
+    }
+  }
+}
+
+export function displayWorksheetValue(
+  q: Quantity | undefined,
+  label?: string,
+  digits = 6,
+) {
+  if (!q) return display();
+  const unit = preferredWorksheetUnit(q, label);
+  return unit
+    ? `${Number(unit.fromBase(q.value).toPrecision(digits))} ${unit.label}`
+    : display(q);
+}

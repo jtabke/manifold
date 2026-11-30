@@ -39,6 +39,18 @@ try {
     .click();
   const artifact = page.getByLabel("Python response artifact", { exact: true });
   await expect(artifact).toHaveAttribute("data-status", "current");
+  const readPoints = artifact.getByRole("button", {
+    name: "Read plot samples with the arrow keys",
+  });
+  await readPoints.press("Home");
+  await expect(artifact.locator(".er-plot-probe-values")).toContainText(
+    "F 5 N",
+  );
+  await expect(artifact.locator(".er-plot-probe-values")).toContainText(
+    "P 15 W",
+  );
+  await expect(artifact.locator(".er-probe-axis-x text")).toHaveText("5");
+  await expect(artifact.locator(".er-probe-axis-y text")).toHaveText("15");
   const baseline = (await saved()).page;
   const baselineComparison = (await saved()).artifacts[0].comparing;
   const open = async () => {
@@ -188,6 +200,45 @@ try {
   await expect(controls).toContainText("undefined");
   await controls.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.locator('[data-result-for="P"]')).toContainText("60 W");
+  const oldRange = (await saved()).artifacts[0];
+  await page.locator(`[data-region-id="${forceId}"] .er-math-line`).dblclick();
+  await editor.fill("F = 100 N");
+  await editor.press("Escape");
+  await expect(page.locator('[data-result-for="P"]')).toContainText("300 W");
+  await artifact
+    .getByRole("button", { name: "Run Python", exact: true })
+    .click();
+  await expect(artifact).toHaveAttribute("data-status", "current");
+  await expect(artifact).toContainText(
+    "The design point is outside the sampled range",
+  );
+  const livePoint = artifact.getByRole("slider", {
+    name: "Vary artifact input",
+    exact: true,
+  });
+  await expect(livePoint).toHaveAttribute("aria-valuetext", "100 N");
+  expect(Number(await livePoint.getAttribute("aria-valuemax"))).toBeGreaterThan(
+    100,
+  );
+  // Shrinking/expanding the visible axis during a drag must not remap it.
+  await livePoint.scrollIntoViewIfNeeded();
+  const box = await livePoint.locator("circle").first().boundingBox();
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 65, y);
+  await expect(livePoint).not.toHaveAttribute("aria-valuetext", "100 N");
+  const atSamePosition = await livePoint.getAttribute("aria-valuetext");
+  await page.mouse.move(x + 75, y);
+  await expect(livePoint).not.toHaveAttribute("aria-valuetext", atSamePosition);
+  await page.mouse.move(x - 65, y);
+  await expect(livePoint).toHaveAttribute("aria-valuetext", atSamePosition);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(livePoint).toHaveAttribute("aria-valuetext", "100 N");
+  const range = (await saved()).artifacts[0];
+  expect([range.low, range.high]).toEqual([oldRange.low, oldRange.high]);
   expect(errors).toEqual([]);
   await context.close();
   console.log(

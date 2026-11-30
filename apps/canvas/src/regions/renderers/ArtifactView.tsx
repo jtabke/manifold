@@ -1,3 +1,13 @@
+import { includeResponseInputs } from "../responsePlot";
+import { preferredWorksheetUnit } from "../worksheetDisplayUnit";
+import {
+  nearestPlotSample,
+  PlotProbeGuide,
+  PlotProbeReadout,
+  plotPointer,
+  usePlotProbe,
+  type ProbeOutput,
+} from "./PlotProbe";
 import { useShortcutMatcher } from "../app/useShortcutPreferences";
 import { useValueGesture } from "../interaction/useValueGesture";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -273,7 +283,12 @@ function ArtifactPresentationView({
     },
   });
   const svg = useRef<SVGSVGElement>(null);
-  const gesture = useValueGesture<{ clientX: number; value: number }>({
+  const gesture = useValueGesture<{
+    clientX: number;
+    value: number;
+    unitsPerPixel: number;
+    proposed: (value: number, fine?: boolean) => number;
+  }>({
     finish,
     revert,
     cancelKey: (event) => {
@@ -402,44 +417,84 @@ function ArtifactPresentationView({
   const ys = [...points, ...basePoints].map((p) => p[1]);
   observed.forEach((r) => ys.push(scalarY(r.value)));
   if (threshold !== undefined) ys.push(threshold);
+  const liveX = live?.xq.value,
+    liveY = live && scalarY(live.yq);
+  if (liveY !== undefined) ys.push(liveY);
+  if (baseline) ys.push(scalarY(baseline.yq));
   const min = Math.min(...ys),
     max = Math.max(...ys),
     span = max - min || 1;
+  const domain = includeResponseInputs(a, [
+    resolved?.xq.value,
+    baseline?.xq.value,
+    liveX,
+  ]);
+  const { low, high } = domain;
+  const preferred =
+    resolved &&
+    preferredWorksheetUnit(
+      resolved.yq,
+      page.regions.find((r) => r.id === a.output)?.displayUnit,
+    );
+  const yUnit = preferred?.label ?? resolved?.yUnit;
+  const yDisplay = (value: number) =>
+    preferred?.fromBase(resolved?.yq.absolute ? value + 273.15 : value) ??
+    value;
   const left = 64,
     right = a.width - 28,
     top = 28,
     bottom = a.height - 118;
-  const px = (x: number) =>
-    left + ((x - a.low) / (a.high - a.low)) * (right - left);
+  const px = (x: number) => left + ((x - low) / (high - low)) * (right - left);
   const py = (y: number) => bottom - ((y - min) / span) * (bottom - top);
   const path = (data: readonly (readonly [number, number])[]) =>
     data.map(([x, y], i) => `${i ? "L" : "M"}${px(x)},${py(y)}`).join(" ");
   const fmt = (n: number) => Number(n.toPrecision(5)).toString();
   const xDisplay = (n: number) => resolved?.inputUnit.fromBase(n) ?? n;
-  const liveX = live?.xq.value,
-    liveY = live && scalarY(live.yq);
   const contextLabel = page.contexts.find((c) => c.id === page.active)?.label;
   const baseLabel = page.contexts.find((c) => c.id === a.compareContext)?.label;
+  const probe = usePlotProbe(points.length);
+  const sample = probe.index === undefined ? undefined : points[probe.index];
+  const sampleLabel = resolved?.y.name || "y";
+  const sampleValue = (value: number) =>
+    `${fmt(yDisplay(value))} ${yUnit ?? ""}`.trim();
+  const sampleOutputs: ProbeOutput[] = sample
+    ? [
+        {
+          label: sampleLabel,
+          axisValue: fmt(yDisplay(sample[1])),
+          value: sampleValue(sample[1]),
+          y: py(sample[1]),
+        },
+      ]
+    : [];
+  if (sample && basePoints.length && comparePage.active !== page.active) {
+    const aligned = nearestPlotSample(basePoints, sample[0], (row) => row[0]);
+    const other = aligned === undefined ? undefined : basePoints[aligned];
+    if (other && other[0] === sample[0])
+      sampleOutputs.push({
+        label: `${sampleLabel} (${baseLabel || "baseline"})`,
+        value: sampleValue(other[1]),
+        axisValue: fmt(yDisplay(other[1])),
+        y: py(other[1]),
+        color: "var(--canvas-muted)",
+      });
+  }
   const isPreview = current !== page;
   const tick =
-    10 ** Math.ceil(Math.log10((a.high - a.low) / (right - left))) ||
-    a.high - a.low;
+    10 ** Math.ceil(Math.log10((high - low) / (right - left))) || high - low;
   const proposed = (value: number, fine = false) => {
     const step = fine ? tick / 10 : tick;
-    return Math.max(a.low, Math.min(a.high, Math.round(value / step) * step));
+    return Math.max(low, Math.min(high, Math.round(value / step) * step));
   };
   const screenX = (clientX: number) => {
     const rect = svg.current!.getBoundingClientRect();
-    return Math.max(
-      a.low,
-      Math.min(
-        a.high,
-        a.low +
-          ((((clientX - rect.left) * a.width) / rect.width - left) /
-            (right - left)) *
-            (a.high - a.low),
-      ),
-    );
+    const x =
+      low +
+      ((((clientX - rect.left) * a.width) / rect.width - left) /
+        (right - left)) *
+        (high - low);
+    // Range inspection concerns sampled evidence, not the expanded axis.
+    return Math.max(a.low, Math.min(a.high, x));
   };
   const intersections: number[] = [];
   if (threshold !== undefined)
@@ -697,12 +752,40 @@ function ArtifactPresentationView({
             )}
           </div>
         )}
+      {result.current &&
+        a.renderer === "plot" &&
+        liveX !== undefined &&
+        (liveX < a.low || liveX > a.high) && (
+          <p className="er-artifact-notice">
+            The design point is outside the sampled range. The curve shows
+            sampled values only.
+          </p>
+        )}
       {result.current && a.renderer === "plot" && (
         <svg
           ref={svg}
           viewBox={`0 0 ${a.width} ${a.height - 52}`}
           aria-label={`${resolved?.y.name} response to ${resolved?.x.name}`}
           role="group"
+          onPointerLeave={() => probe.setHover(undefined)}
+          onPointerMove={(e) => {
+            const pos = plotPointer(e);
+            probe.setHover(
+              !dragging &&
+                brush.current === undefined &&
+                pos &&
+                pos.x >= left &&
+                pos.x <= right &&
+                pos.y >= top &&
+                pos.y <= bottom
+                ? nearestPlotSample(
+                    points,
+                    low + ((pos.x - left) / (right - left)) * (high - low),
+                    (point) => point[0],
+                  )
+                : undefined,
+            );
+          }}
         >
           <rect
             x={left}
@@ -748,10 +831,10 @@ function ArtifactPresentationView({
             pointerEvents="none"
           />
           <text x={left - 10} y={top + 5} textAnchor="end">
-            {fmt(max)}
+            {fmt(yDisplay(max))}
           </text>
           <text x={left - 10} y={bottom + 5} textAnchor="end">
-            {fmt(min)}
+            {fmt(yDisplay(min))}
           </text>
           {!!basePoints.length && (
             <path
@@ -813,7 +896,7 @@ function ArtifactPresentationView({
                 pointerEvents="none"
               />
               <text x={right} y={py(threshold) - 9} textAnchor="end">
-                {fmt(threshold)} {resolved?.yUnit} limit
+                {fmt(yDisplay(threshold))} {yUnit} limit
               </text>
               {intersections.map((x, i) => (
                 <g key={i}>
@@ -871,150 +954,150 @@ function ArtifactPresentationView({
               </title>
             </circle>
           ))}
-          {baseline &&
-            baseline.xq.value >= a.low &&
-            baseline.xq.value <= a.high && (
-              <g pointerEvents="none">
-                <circle
-                  cx={px(baseline.xq.value)}
-                  cy={py(scalarY(baseline.yq))}
-                  r="6"
-                  fill="#fff"
-                  stroke="#969b95"
-                  strokeWidth="2"
-                />
-                <path
-                  d={`M${px(baseline.xq.value)},${bottom}V${py(scalarY(baseline.yq))}`}
-                  stroke="#b1b5ae"
-                  strokeDasharray="3 4"
-                />
-              </g>
-            )}
-          {liveX !== undefined &&
-            liveY !== undefined &&
-            liveX >= a.low &&
-            liveX <= a.high && (
-              <g>
-                <path
-                  d={`M${px(liveX)},${bottom}V${py(liveY)}`}
-                  stroke="#aa6329"
-                  pointerEvents="none"
-                />
-                <g
-                  role="slider"
-                  tabIndex={0}
-                  aria-label="Vary artifact input"
-                  aria-disabled={!editable}
-                  aria-orientation="horizontal"
-                  aria-valuemin={xDisplay(a.low)}
-                  aria-valuemax={xDisplay(a.high)}
-                  aria-valuenow={xDisplay(liveX)}
-                  aria-valuetext={
-                    live && resolved?.inputUnit.format(live.xq.value)
+          {baseline && (
+            <g pointerEvents="none">
+              <circle
+                cx={px(baseline.xq.value)}
+                cy={py(scalarY(baseline.yq))}
+                r="6"
+                fill="#fff"
+                stroke="#969b95"
+                strokeWidth="2"
+              />
+              <path
+                d={`M${px(baseline.xq.value)},${bottom}V${py(scalarY(baseline.yq))}`}
+                stroke="#b1b5ae"
+                strokeDasharray="3 4"
+              />
+            </g>
+          )}
+          {liveX !== undefined && liveY !== undefined && (
+            <g>
+              <path
+                d={`M${px(liveX)},${bottom}V${py(liveY)}`}
+                stroke="#aa6329"
+                pointerEvents="none"
+              />
+              <g
+                role="slider"
+                tabIndex={0}
+                aria-label="Vary artifact input"
+                aria-disabled={!editable}
+                aria-orientation="horizontal"
+                aria-valuemin={xDisplay(low)}
+                aria-valuemax={xDisplay(high)}
+                aria-valuenow={xDisplay(liveX)}
+                aria-valuetext={
+                  live && resolved?.inputUnit.format(live.xq.value)
+                }
+                className={`er-design-point ${ownFocus?.target === "point" ? "is-selected" : ""} ${isPreview ? "is-preview" : ""}`}
+                transform={`translate(${px(liveX)} ${py(liveY)})`}
+                onPointerDown={(e) => {
+                  if (!editable) {
+                    select("point");
+                    return;
                   }
-                  className={`er-design-point ${ownFocus?.target === "point" ? "is-selected" : ""} ${isPreview ? "is-preview" : ""}`}
-                  transform={`translate(${px(liveX)} ${py(liveY)})`}
-                  onPointerDown={(e) => {
-                    if (!editable) {
-                      select("point");
-                      return;
-                    }
-                    if (
-                      gesture.startPointer(e, {
-                        clientX: e.clientX,
-                        value: liveX,
-                      })
-                    )
-                      select("point");
-                  }}
-                  onPointerMove={(e) => {
-                    const g = gesture.pointer(e);
-                    if (!g) return;
-                    const dx = e.clientX - g.data.clientX;
-                    if (Math.abs(dx) < 3 && !g.moved) return;
-                    gesture.movePointer(e);
-                    const rect = svg.current!.getBoundingClientRect();
+                  if (
+                    gesture.startPointer(e, {
+                      clientX: e.clientX,
+                      value: liveX,
+                      unitsPerPixel:
+                        (a.width * (high - low)) /
+                        (svg.current!.getBoundingClientRect().width *
+                          (right - left)),
+                      proposed,
+                    })
+                  )
+                    select("point");
+                }}
+                onPointerMove={(e) => {
+                  const g = gesture.pointer(e);
+                  if (!g) return;
+                  const dx = e.clientX - g.data.clientX;
+                  if (Math.abs(dx) < 3 && !g.moved) return;
+                  gesture.movePointer(e);
+                  explore(
+                    a.input,
+                    g.data.proposed(
+                      g.data.value + dx * g.data.unitsPerPixel,
+                      e.shiftKey,
+                    ),
+                    e.currentTarget,
+                  );
+                }}
+                onPointerUp={gesture.finishPointer}
+                onPointerCancel={gesture.cancel}
+                onLostPointerCapture={gesture.cancel}
+                onBlur={() => gesture.cancel()}
+                onKeyDown={(e) => {
+                  if (e.key.startsWith("Arrow")) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }
+                  if (e.key === "Escape") {
+                    gesture.cancel();
+                    revert();
+                  }
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    select("point");
+                  }
+                  if (
+                    editable &&
+                    (e.key === "ArrowLeft" || e.key === "ArrowRight")
+                  ) {
+                    if (!gesture.startKey(e.key)) return;
+                    select("point");
                     explore(
                       a.input,
                       proposed(
-                        g.data.value +
-                          ((dx * a.width) / rect.width / (right - left)) *
-                            (a.high - a.low),
+                        liveX +
+                          (e.key === "ArrowRight" ? 1 : -1) *
+                            (e.shiftKey ? tick / 10 : tick),
                         e.shiftKey,
                       ),
                       e.currentTarget,
                     );
-                  }}
-                  onPointerUp={gesture.finishPointer}
-                  onPointerCancel={gesture.cancel}
-                  onLostPointerCapture={gesture.cancel}
-                  onBlur={() => gesture.cancel()}
-                  onKeyDown={(e) => {
-                    if (e.key.startsWith("Arrow")) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                    }
-                    if (e.key === "Escape") {
-                      gesture.cancel();
-                      revert();
-                    }
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      select("point");
-                    }
-                    if (
-                      editable &&
-                      (e.key === "ArrowLeft" || e.key === "ArrowRight")
-                    ) {
-                      if (!gesture.startKey(e.key)) return;
-                      select("point");
-                      explore(
-                        a.input,
-                        proposed(
-                          liveX +
-                            (e.key === "ArrowRight" ? 1 : -1) *
-                              (e.shiftKey ? tick / 10 : tick),
-                          e.shiftKey,
-                        ),
-                        e.currentTarget,
-                      );
-                    }
-                  }}
-                  onKeyUp={(e) => {
-                    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                      e.stopPropagation();
-                      gesture.finishKey(e.key);
-                    }
-                  }}
-                >
-                  <circle r="19" fill="transparent" />
-                  <circle className="er-point-halo" r="14" />
-                  <circle
-                    r="7"
-                    fill={
-                      isPreview || page.active !== "original"
-                        ? "#b16c2f"
-                        : "#7959a8"
-                    }
-                    stroke="#fff"
-                    strokeWidth="2"
-                  />
-                  <text x={15} y={-12} className="er-point-hint">
-                    {resolved?.x.name} ↔ drag
-                  </text>
-                  <title>
-                    Drag horizontally to vary {resolved?.x.name}; vertical
-                    dragging does not solve for inputs.
-                  </title>
-                </g>
+                  }
+                }}
+                onKeyUp={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.stopPropagation();
+                    gesture.finishKey(e.key);
+                  }
+                }}
+              >
+                <circle r="19" fill="transparent" />
+                <circle className="er-point-halo" r="14" />
+                <circle
+                  r="7"
+                  fill={
+                    isPreview || page.active !== "original"
+                      ? "#b16c2f"
+                      : "#7959a8"
+                  }
+                  stroke="#fff"
+                  strokeWidth="2"
+                />
+                <text x={15} y={-12} className="er-point-hint">
+                  {resolved?.x.name} ↔ drag
+                </text>
+                <title>
+                  {resolved?.x.name} ={" "}
+                  {resolved?.inputUnit.format(liveX) ?? fmt(liveX)}
+                  {" · "}
+                  {resolved?.y.name} = {sampleValue(liveY)}
+                  {" · Drag horizontally to vary the input."}
+                </title>
               </g>
-            )}
+            </g>
+          )}
           <text x={left} y={bottom + 24}>
-            {fmt(xDisplay(a.low))}
+            {fmt(xDisplay(low))}
           </text>
           <text x={right} y={bottom + 24} textAnchor="end">
-            {fmt(xDisplay(a.high))}
+            {fmt(xDisplay(high))}
           </text>
           <g
             role="button"
@@ -1044,10 +1127,33 @@ function ArtifactPresentationView({
             {...activate("expression")}
           >
             <text x={left} y={16}>
-              {resolved?.y.name} ({resolved?.yUnit})
+              {resolved?.y.name} ({yUnit})
             </text>
           </g>
+          {sample && (
+            <PlotProbeGuide
+              x={px(sample[0])}
+              xValue={fmt(xDisplay(sample[0]))}
+              left={left}
+              right={right}
+              top={top}
+              bottom={bottom}
+              outputs={sampleOutputs}
+            />
+          )}
         </svg>
+      )}
+      {result.current && a.renderer === "plot" && !!points.length && (
+        <PlotProbeReadout
+          probe={probe}
+          input={
+            sample && {
+              label: resolved?.x.name || "x",
+              value: resolved?.inputUnit.format(sample[0]) ?? fmt(sample[0]),
+            }
+          }
+          outputs={sampleOutputs}
+        />
       )}
       {result.current && a.renderer === "table" && (
         <div className="er-artifact-table" style={{ maxHeight: a.height - 75 }}>

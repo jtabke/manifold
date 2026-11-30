@@ -7,7 +7,7 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { display, quantityLiteral, references } from "../../notebook/math";
+import { quantityLiteral, references } from "../../notebook/math";
 import { ancestors, type Page, type Point, type Projection } from "../document";
 import type { DataSelection } from "../dataFeedback";
 import type { DatasetComputation, DatasetStates } from "../datasetModel";
@@ -28,6 +28,8 @@ import { ExternalReferenceView } from "./ExternalReferenceView";
 import { DataRegion } from "./DataRegion";
 import { MathLine } from "./MathLine";
 import { RecordFeedback } from "./DatasetViews";
+import { displayWorksheetValue } from "../worksheetDisplayUnit";
+import { ResultUnitControl } from "./DisplaySettings";
 import { ReferencedNote } from "./ReferencedNote";
 
 type SheetCommands = {
@@ -170,6 +172,7 @@ type SheetProps = {
     inspectSymbol: (source: string) => boolean | void;
     chooseTerm: (id: string, name: string) => void;
     inspectResult: (id: string, name: string) => void;
+    setResultUnit: (id: string, unit: string) => void;
     navigateLink: (id: string) => void;
     traceValues: (id: string) => void;
     revealSource: (id: string) => void;
@@ -475,21 +478,29 @@ export function WorksheetLayer({
               (kind === "quantity" && s && !quantityLiteral(s.expression))) &&
               q &&
               !error && (
-                <button
-                  className={`er-result ${math.resultTarget === id ? "is-linked" : ""}`}
-                  data-result-for={s.name}
-                  data-trace-origin={traceRow?.definition?.id}
-                  aria-label={`Inspect result ${s.anonymous ? "expression" : s.name}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    actions.inspectResult(id, s.name);
-                  }}
-                >
-                  {previewDependent && (
-                    <small className="er-result-preview">Preview</small>
-                  )}
-                  = {display(q)}
-                </button>
+                <span className="er-result-controls">
+                  <button
+                    className={`er-result ${math.resultTarget === id ? "is-linked" : ""}`}
+                    data-result-for={s.name}
+                    data-trace-origin={traceRow?.definition?.id}
+                    aria-label={`Inspect result ${s.anonymous ? "expression" : s.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      actions.inspectResult(id, s.name);
+                    }}
+                  >
+                    {previewDependent && (
+                      <small className="er-result-preview">Preview</small>
+                    )}
+                    = {displayWorksheetValue(q, region.displayUnit)}
+                  </button>
+                  <ResultUnitControl
+                    name={s.anonymous ? "expression" : s.name}
+                    value={q}
+                    unit={region.displayUnit}
+                    save={(unit) => actions.setResultUnit(id, unit)}
+                  />
+                </span>
               )}
             {kind === "constraint" && dataState?.result && !condition && (
               <span className="er-data-requirement-status">
@@ -638,9 +649,10 @@ export function WorksheetLayer({
           kind === "equation" &&
           !error && (
             <small className="er-comparison">
-              Original {display(other)}{" "}
+              Original {displayWorksheetValue(other, region.displayUnit)}{" "}
               <span>
-                → {context?.label} {display(q)}
+                → {context?.label}{" "}
+                {displayWorksheetValue(q, region.displayUnit)}
               </span>
             </small>
           )}

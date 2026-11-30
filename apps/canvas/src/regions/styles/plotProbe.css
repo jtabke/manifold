@@ -1,0 +1,61 @@
+.er-plot-probe {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  color: var(--canvas-muted);
+  font-size: 11px;
+}
+.er-app .er-plot-probe > button {
+  padding: 2px 5px;
+  color: var(--canvas-text);
+}
+/* The SVG badges are visual; keep the formatted values for keyboard announcements. */
+.er-plot-probe-values {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.er-response-axes {
+  fill: none;
+  stroke: var(--canvas-border, #51495f);
+}
+.er-plot-probe-guide :is(line, path) {
+  fill: none;
+  stroke: var(--canvas-accent, #c5a2f0);
+  stroke-dasharray: 3 3;
+  opacity: 0.75;
+}
+.er-probe-axis > rect {
+  fill: var(--canvas-surface-soft, #2c2833);
+  stroke: var(--canvas-accent, #c5a2f0);
+}
+.er-plot-probe-guide .er-probe-axis > text {
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-weight: 600;
+  fill: var(--canvas-text, #eeebf3);
+  paint-order: normal;
+}
+.er-plot-probe-guide circle {
+  fill: var(--canvas-bg);
+  stroke: var(--canvas-accent);
+  stroke-width: 2;
+}
+.er-plot > .er-plot-probe {
+  position: absolute;
+  left: 54px;
+  right: 20px;
+  bottom: 1px;
+  /* Let the plot keep receiving drags except on the keyboard control. */
+  pointer-events: none;
+}
+.er-plot > .er-plot-probe button {
+  pointer-events: auto;
+}
+.er-artifact > .er-plot-probe {
+  position: static;
+  margin: 0 20px 6px;
+}

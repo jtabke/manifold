@@ -49,6 +49,7 @@ export function worksheetSnapshot(session: RegionSession) {
         mathVersion: region.mathVersion ?? 1,
         kind: projection.kinds[region.id],
         position: layout[region.id],
+        ...(region.displayUnit ? { displayUnit: region.displayUnit } : {}),
         name: statement?.anonymous ? null : (statement?.name ?? null),
         quantity: quantity ? { ...quantity, unit: unitLabel(quantity) } : null,
         diagnostic,

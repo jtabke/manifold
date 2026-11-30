@@ -120,29 +120,41 @@ export function createCanvasAssistant(session: RegionSession) {
         const snapshot = summarizeCanvas(session, args);
         return freeze({
           ...snapshot,
-          references: snapshot.objects.map((object) => {
-            const region = session.state.regions.find(
-              (region) => region.id === object.id,
-            );
-            const drawing = snapshot.drawings.find(
-              (drawing) => drawing.view === object.id,
-            );
-            const label =
-              session.document.items.get(
-                "object" in object && typeof object.object === "string"
-                  ? object.object
-                  : object.id,
-              )?.label ||
-              region?.label ||
-              region?.text.slice(0, 80) ||
-              drawing?.mark.text.slice(0, 80) ||
-              (drawing
-                ? `${drawing.mark.kind} drawing`
-                : snapshot.plots.some((plot) => plot.id === object.id)
-                  ? "Worksheet plot"
-                  : "Canvas object");
-            return assistantObjectReference(object.id, label);
-          }),
+          references: [
+            ...snapshot.objects
+              .filter(
+                (object) =>
+                  !snapshot.deletion?.blockers.some(
+                    (blocker) => blocker.id === object.id,
+                  ),
+              )
+              .map((object) => {
+                const region = session.state.regions.find(
+                  (region) => region.id === object.id,
+                );
+                const drawing = snapshot.drawings.find(
+                  (drawing) => drawing.view === object.id,
+                );
+                const label =
+                  session.document.items.get(
+                    "object" in object && typeof object.object === "string"
+                      ? object.object
+                      : object.id,
+                  )?.label ||
+                  region?.label ||
+                  region?.text.slice(0, 80) ||
+                  drawing?.mark.text.slice(0, 80) ||
+                  (drawing
+                    ? `${drawing.mark.kind} drawing`
+                    : snapshot.plots.some((plot) => plot.id === object.id)
+                      ? "Worksheet plot"
+                      : "Canvas object");
+                return assistantObjectReference(object.id, label);
+              }),
+            ...(snapshot.deletion?.blockers ?? []).map((blocker) =>
+              assistantObjectReference(blocker.id, blocker.label),
+            ),
+          ],
         });
       }
       if (name === "inspect_plot") {

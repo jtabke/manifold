@@ -192,6 +192,12 @@ export function dispatchCanvasCommand(
         );
       }
       return;
+    case "response.live-plot": {
+      const plot = session.addPlot(command.output, command.input);
+      o.select(plot);
+      requestAnimationFrame(() => o.reveal(plot));
+      return;
+    }
     case "response.plot":
       if (plots.artifactsEnabled)
         plots.create(command.output, command.input, command.request);

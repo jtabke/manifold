@@ -7,6 +7,11 @@ import {
 } from "./drawing.ts";
 import { drawingGeometry } from "./drawingGeometry.ts";
 import { detachMember } from "./canvasScene.ts";
+import {
+  DeletionBlocked,
+  worksheetDeletionReferences,
+  type DeletionBlocker,
+} from "./deletionReferences.ts";
 
 export function selectionEditReason(
   session: RegionSession,
@@ -20,7 +25,22 @@ export function selectionEditReason(
         id,
       ),
   )
-    ? "Duplicate/Delete supports worksheet regions and drawings. Use the object's own actions for other views."
+    ? "Duplicate supports worksheet regions and drawings."
+    : undefined;
+}
+
+export function selectionDeleteReason(
+  session: RegionSession,
+  ids: readonly string[],
+  drawingIds?: ReadonlyMap<string, unknown>,
+) {
+  const plots = new Set(session.state.plots.map((plot) => plot.id));
+  return selectionEditReason(
+    session,
+    ids.filter((id) => !plots.has(id)),
+    drawingIds,
+  )
+    ? "Delete supports worksheet regions, drawings and live response plots. Use the object's own actions for other views."
     : undefined;
 }
 
@@ -37,22 +57,79 @@ export function duplicateSelection(
   ]);
 }
 
+export function selectionDeletionBlockers(
+  session: RegionSession,
+  ids: readonly string[],
+): DeletionBlocker[] {
+  const selected = new Set(ids);
+  const blockers = worksheetDeletionReferences(
+    session.state,
+    session.artifacts,
+    selected,
+  );
+  const entries = drawings(session.document);
+  const areas = new Map(
+    entries
+      .filter((entry) => entry.mark.kind === "area" && selected.has(entry.id))
+      .map((entry) => [entry.id, entry.mark.text || "Drawing area"]),
+  );
+  if (areas.size)
+    for (const entry of entries) {
+      const area = entry.mark.area?.item;
+      if (!area || !areas.has(area) || selected.has(entry.id)) continue;
+      blockers.push({
+        id: entry.id,
+        kind: "Drawing in area",
+        label: entry.mark.text.slice(0, 80) || `${entry.mark.kind} drawing`,
+        sources: [{ id: area, label: areas.get(area)! }],
+        selectable: true,
+      });
+    }
+  return blockers;
+}
+
 export function deleteSelection(
   session: RegionSession,
   ids: readonly string[],
 ) {
-  const reason = selectionEditReason(session, ids);
+  const reason = selectionDeleteReason(session, ids);
   if (reason) throw Error(reason);
+  if (!ids.length) return;
+  const blockers = selectionDeletionBlockers(session, ids);
+  if (blockers.length)
+    throw new DeletionBlocked(
+      blockers,
+      blockers.every((blocker) => blocker.kind === "Drawing in area")
+        ? "This drawing area still contains drawings. Review the references before deleting."
+        : undefined,
+    );
+  const targets = new Set(ids);
+  const plots = session.state.plots.filter((plot) => targets.has(plot.id));
+  const regions = session.state.regions
+    .filter((region) => targets.has(region.id))
+    .map((region) => region.id);
+  const marks = drawings(session.document)
+    .filter((entry) => targets.has(entry.id))
+    .map((entry) => entry.id);
   session.atomic((staged) => {
-    staged.deleteRegions(ids);
-    deleteDrawings(staged, [...ids]);
-    staged.setScene((scene) => ({
-      ...scene,
-      groups: ids.reduce(
-        (groups, id) => detachMember(groups, id),
-        scene.groups,
-      ),
-    }));
+    // Remove selected plot references before checking worksheet dependencies.
+    for (const plot of plots) staged.deletePlot(plot.id);
+    if (regions.length) {
+      staged.deleteRegions(regions);
+      if (
+        staged.scene.groups.some((group) =>
+          group.members.some((id) => regions.includes(id)),
+        )
+      )
+        staged.setScene((scene) => ({
+          ...scene,
+          groups: regions.reduce(
+            (groups, id) => detachMember(groups, id),
+            scene.groups,
+          ),
+        }));
+    }
+    if (marks.length) deleteDrawings(staged, marks);
   });
 }
 

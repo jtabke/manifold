@@ -13,6 +13,7 @@ import React, {
   type ReactNode,
 } from "react";
 import { ArrowRight, GripVertical, X } from "lucide-react";
+import { scaledResponsePlot } from "../responsePlot";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { display, type Quantity } from "../../notebook/math";
 import {
@@ -61,10 +62,14 @@ function MiniResponse({
   focus: string;
   symbol?: string;
 }) {
-  const spec = useMemo(
+  const baseline = useMemo(
     () => responseFor(accepted, focus, symbol),
     // Keep the inspected window stable when a value is accepted.
     [accepted.active, focus, symbol],
+  );
+  const spec = useMemo(
+    () => baseline && scaledResponsePlot(current, baseline),
+    [current, baseline],
   );
   const data = useMemo(
     () => (spec ? curve(current, spec, current.active) : undefined),
@@ -82,12 +87,18 @@ function MiniResponse({
     q = p.solved.values.get(input.name),
     value = p.solved.values.get(output.name);
   const unit = q && worksheetInputUnit(input, q);
-  const finite = data.points.flatMap((pt) =>
-    [pt.y, pt.limit].filter((v): v is number => v !== undefined),
-  );
+  const shown = value && (value.absolute ? value.value - 273.15 : value.value);
+  const finite = [
+    shown,
+    ...data.points.flatMap((pt) => [pt.y, pt.limit]),
+  ].filter((v): v is number => v !== undefined && Number.isFinite(v));
+  if (!finite.length)
+    return (
+      <p className="er-lens-empty">No finite response values in this range.</p>
+    );
   const low = Math.min(...finite),
     high = Math.max(...finite),
-    pad = Math.max(1, (high - low) * 0.12);
+    pad = (high - low) * 0.12 || Math.abs(low) * 0.12 || 1;
   const x = (n: number) => 10 + ((n - spec.low) / (spec.high - spec.low)) * 310,
     y = (n: number) => 91 - ((n - low + pad) / (high - low + 2 * pad)) * 78;
   let open = false;
@@ -139,7 +150,7 @@ function MiniResponse({
             <circle
               className="er-mini-point"
               cx={x(q.value)}
-              cy={y(value.absolute ? value.value - 273.15 : value.value)}
+              cy={y(shown!)}
               r={5}
             />
           </>

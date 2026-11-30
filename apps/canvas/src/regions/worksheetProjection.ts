@@ -69,65 +69,91 @@ type Snapshot = {
   semantic?: string;
   curves: Map<string, ReturnType<typeof sample>>;
 };
+type ResponsePoint = Readonly<{
+  x: number;
+  y?: number;
+  limit?: number;
+  pass?: boolean;
+}>;
+type SampledLine = Readonly<{
+  points: readonly ResponsePoint[];
+  unit?: Quantity;
+}>;
+type Sweep = {
+  input: string;
+  outputs: readonly string[];
+  low: number;
+  high: number;
+};
 function sample(
   p: Projection,
   state: CalculationState,
   rows: readonly PreparedCalculation[],
-  plot: { input: string; output: string; low: number; high: number },
+  plot: Sweep,
   count: (n: number) => void,
-): {
-  points: readonly Readonly<{
-    x: number;
-    y?: number;
-    limit?: number;
-    pass?: boolean;
-  }>[];
-  unit: Quantity | undefined;
-} {
+): readonly SampledLine[] {
   const input = p.statements.get(plot.input),
-    output = p.statements.get(plot.output),
     quantity = input && p.solved.values.get(input.name);
-  if (
-    !input ||
-    !output ||
-    !quantity ||
-    p.errors.has(plot.input) ||
-    p.errors.has(plot.output) ||
-    p.sources[input.name]?.length !== 1
-  )
-    return immutable({
-      points: [] as { x: number; y?: number; limit?: number; pass?: boolean }[],
-      unit: undefined as Quantity | undefined,
-    });
-  const condition = [...p.statements].find(
-    ([, s]) => s.name === output.name && s.relation !== "=",
-  );
-  let unit: Quantity | undefined;
-  const points = Array.from({ length: 81 }, (_, i) => {
-    const x = plot.low + ((plot.high - plot.low) * i) / 80;
-    state = solvePrepared(
-      rows,
-      { [input.name]: { ...quantity, value: x } },
-      state,
-    );
-    count(1);
-    const result = state.solved,
-      q = result.values.get(output.name);
-    if (!q || result.errors.has(plot.output)) return { x };
-    unit = q;
-    const c = condition && result.constraints.get(condition[0]);
+  const series = plot.outputs.map((id) => {
+    const output = !p.errors.has(id) ? p.statements.get(id) : undefined;
+    const condition =
+      output &&
+      [...p.statements].find(
+        ([, s]) => s.name === output.name && s.relation !== "=",
+      );
     return {
-      x,
-      y: q.absolute ? q.value - 273.15 : q.value,
-      ...(c
-        ? {
-            limit: c.bound.absolute ? c.bound.value - 273.15 : c.bound.value,
-            pass: c.pass,
-          }
-        : {}),
+      id,
+      output,
+      condition,
+      points: [] as ResponsePoint[],
+      unit: undefined as Quantity | undefined,
     };
   });
-  return immutable({ points, unit });
+  if (
+    input &&
+    quantity &&
+    !p.errors.has(plot.input) &&
+    p.sources[input.name]?.length === 1 &&
+    series.some((s) => s.output)
+  ) {
+    for (let i = 0; i <= 80; i++) {
+      const t = i / 80;
+      const span = plot.high - plot.low;
+      const x = Number.isFinite(span * i)
+        ? plot.low + (span * i) / 80
+        : (1 - t) * plot.low + t * plot.high;
+      state = solvePrepared(
+        rows,
+        { [input.name]: { ...quantity, value: x } },
+        state,
+      );
+      count(1);
+      const result = state.solved;
+      for (const line of series) {
+        if (!line.output) continue;
+        const q = result.values.get(line.output.name);
+        if (!q || result.errors.has(line.id)) {
+          line.points.push({ x });
+          continue;
+        }
+        line.unit = q;
+        const c = line.condition && result.constraints.get(line.condition[0]);
+        line.points.push({
+          x,
+          y: q.absolute ? q.value - 273.15 : q.value,
+          ...(c
+            ? {
+                limit: c.bound.absolute
+                  ? c.bound.value - 273.15
+                  : c.bound.value,
+                pass: c.pass,
+              }
+            : {}),
+        });
+      }
+    }
+  }
+  return immutable(series.map(({ points, unit }) => ({ points, unit })));
 }
 export function createWorksheetProjection() {
   const snapshots = new Map<string, Snapshot>(),
@@ -370,6 +396,23 @@ export function createWorksheetProjection() {
     }
     return entry;
   }
+  function sweep(page: Page, plot: Sweep, context = page.active) {
+    const entry = get(page, context),
+      key = JSON.stringify([plot.input, plot.outputs, plot.low, plot.high]),
+      old = entry.curves.get(key);
+    if (old) return old;
+    const value = sample(
+      entry.projection,
+      entry.state,
+      entry.rows.filter((r) => r.kind !== "note").map((r) => r.semantic!),
+      plot,
+      (n) => (curveSamples += n),
+    );
+    if (entry.curves.size >= WORKSHEET_CACHE_LIMITS.curves)
+      entry.curves.delete(entry.curves.keys().next().value!);
+    entry.curves.set(key, value);
+    return value;
+  }
   return Object.freeze({
     project: (page: Page, context = page.active) =>
       get(page, context).projection,
@@ -411,22 +454,9 @@ export function createWorksheetProjection() {
       plot: { input: string; output: string; low: number; high: number },
       context = page.active,
     ) {
-      const entry = get(page, context),
-        key = JSON.stringify([plot.input, plot.output, plot.low, plot.high]),
-        old = entry.curves.get(key);
-      if (old) return old;
-      const value = sample(
-        entry.projection,
-        entry.state,
-        entry.rows.filter((r) => r.kind !== "note").map((r) => r.semantic!),
-        plot,
-        (n) => (curveSamples += n),
-      );
-      if (entry.curves.size >= WORKSHEET_CACHE_LIMITS.curves)
-        entry.curves.delete(entry.curves.keys().next().value!);
-      entry.curves.set(key, value);
-      return value;
+      return sweep(page, { ...plot, outputs: [plot.output] }, context)[0];
     },
+    sweep,
     diagnostics: () =>
       Object.freeze({
         snapshots: snapshots.size,
@@ -454,5 +484,6 @@ export function createWorksheetProjection() {
 export const worksheetProjection = createWorksheetProjection();
 export const project = worksheetProjection.project;
 export const semanticKey = worksheetProjection.semanticKey;
+export const sweep = worksheetProjection.sweep;
 export const curve = (page: Page, plot: Plot, context = page.active) =>
   worksheetProjection.curve(page, plot, context);

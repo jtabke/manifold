@@ -397,6 +397,32 @@ are temporary and are discarded on reload or a scenario/model change. In the def
 notation editor, dragging selects source instead of changing a value. Use **Vary** for
 value changes; specialized plot/value controls retain their existing acceptance rules.
 
+### Display units and read response plots
+
+Choose **Units** beside an equation result to set its display unit, such as `mm`.
+The live preview shows the conversion. **Reset** restores automatic units. This
+setting does not change the equation or its calculation.
+
+Select an equation and search for **Plot live response (multiple lines)**. Use
+**Edit lines** to add up to three equations that depend on the same input and
+have compatible output units. The lines share one y-axis. The legend, curves,
+and markers use the same color for each output. Select a legend entry to
+highlight that line without hiding the others or changing the scale. Select it
+again to clear the highlight. In **Edit lines → Line colors**, select a color
+swatch to override that line’s color, or choose **Reset** to use the palette
+again. Select **Apply** to save the change with the plot. Agents can inspect
+saved colors with `inspect_plot` and change them with `setPlotLineColor`.
+
+Live plots expand the range and resample when the design point moves outside
+it. Computed plots keep their original sampled range and expand only the view,
+without extrapolating.
+
+Hover over a response plot to show the nearest sample’s x and y values on the
+axes, in the plot’s units. On a multi-line plot, a guide connects each y value
+to its curve at the same x.
+Focus **Read points** and use Left or Right to step through samples, or Home and
+End to jump to the ends of the sampled range.
+
 ### Experimental marking menu
 
 An optional experimental marking menu opens with Shift+Space. Its four equation
@@ -532,10 +558,15 @@ accepts, Shift+Enter adds a line, and Escape cancels.
 
 For multiple objects, the selection toolbar offers Duplicate, Delete and Group. Organize, Connect and Make model are behind **More**. Mixed worksheet-region
 and drawing duplication uses fresh identities and unique symbol names; internal
-bindings follow the copied definitions. Deletion refuses to break dependencies on
-unselected regions or live data/plot/artifact references. Other representation types
-retain their own actions; Duplicate/Delete explains when a selection is unsupported.
-Each accepted mixed edit is one Undo step, and native files retain mixed groups.
+bindings follow the copied definitions. **Delete** or **Backspace** removes selected
+worksheet regions, drawings and live response plots in one Undo step. Deleting a
+plot alone keeps its equations. Deletion refuses to break dependencies outside the
+selection. If deletion is blocked, the warning lists the referencing objects
+and the selected sources they use. **Show** locates a reference on the canvas;
+**Add to selection** includes a supported object without deleting it yet.
+Computed views and other representations retain their own actions. Text fields
+keep normal editing keys. Agents use `inspect_canvas` with `deletionIds` to
+check these references and `deleteObjects` to apply the same deletion rules.
 
 Drawings use one Tab stop rather than one per mark. Alt+Arrow browses the collection;
 Home/End focuses its first/last drawing. Enter/Space selects. Arrow keys move selected

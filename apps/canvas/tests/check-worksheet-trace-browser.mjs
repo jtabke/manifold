@@ -289,7 +289,7 @@ async function nestedFlow(browser, errors) {
       name: "Inspect result Q",
       exact: true,
     }),
-    line = badge.locator(".."),
+    line = page.locator(".er-region").filter({ has: badge }),
     tray = page.getByRole("complementary", {
       name: "Trace values",
       exact: true,

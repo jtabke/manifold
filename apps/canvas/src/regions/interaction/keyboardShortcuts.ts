@@ -154,6 +154,11 @@ const shortcutGroups: Record<string, readonly ShortcutEntry[]> = {
       "Releasing Alt starts a fresh docking hover.",
     ],
     [
+      "Delete / Backspace",
+      "Delete selected canvas objects",
+      "Worksheet regions, drawings and live response plots. In an unfinished curve or spline, removes the last point instead. Text fields keep normal editing keys. Undo restores deleted objects.",
+    ],
+    [
       "Escape",
       "Cancel the current gesture or clear attention",
       "Context-sensitive: cancels previews, exits temporary overlap attention, or clears selection.",
@@ -188,11 +193,6 @@ const shortcutGroups: Record<string, readonly ShortcutEntry[]> = {
       "⌘ / Ctrl + D",
       "Duplicate selected marks",
       "While a drawing tool is active, outside text fields.",
-    ],
-    [
-      "Delete / Backspace",
-      "Delete selected marks",
-      "While a drawing tool is active; never a shortcut to delete typed text.",
     ],
     [
       "Shift + drag",

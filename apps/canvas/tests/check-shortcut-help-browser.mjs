@@ -52,6 +52,9 @@ try {
   await expect(help.locator("dt")).toContainText("Search objects and commands");
   await search().fill("backspace");
   await expect(help.locator("dt")).toHaveCount(1);
+  await expect(help.locator("dt")).toContainText(
+    "Delete selected canvas objects",
+  );
   await search().fill("nothing-matches-921");
   await expect(help.getByText(/No shortcuts match/)).toBeVisible();
   await search().fill("pan");
