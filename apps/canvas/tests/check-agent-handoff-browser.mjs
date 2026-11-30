@@ -150,7 +150,7 @@ async function open(page, path) {
     .setInputFiles(path);
   await page.waitForURL(/\?canvas=/);
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
 }
 

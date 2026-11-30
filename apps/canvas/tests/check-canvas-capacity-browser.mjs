@@ -26,7 +26,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(base);
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
   const records = [...old.snapshot.records()];
   await page.evaluate(

@@ -41,7 +41,7 @@ try {
   const raw = () => readWorkspaceBytes(page);
   const originalBytes = await raw();
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
@@ -78,7 +78,7 @@ try {
   await expect(controls).toHaveCount(0);
   await expect(artifact).toHaveAttribute("data-status", "current");
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Local save needs attention",
+    "Browser save needs attention",
   );
   await expect(
     page.getByRole("button", { name: "Retry local save", exact: true }),
@@ -126,7 +126,7 @@ try {
     .getByRole("button", { name: "Retry local save", exact: true })
     .click();
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
   const persisted = await readWorkspace(page);
   expect(persisted.page.contexts).toHaveLength(2);

@@ -696,7 +696,7 @@ try {
             });
         };
         observer = new MutationObserver(() => {
-          if (status.textContent !== "Saved locally") sawPending = true;
+          if (status.textContent !== "Saved in this browser") sawPending = true;
           else if (sawPending && durableAt === undefined)
             durableAt = performance.now();
           if (!node.isConnected && published === undefined) {
@@ -868,7 +868,7 @@ try {
         },
         workload: { regions: count, drawings: drawingCount },
         method:
-          "Real mixed canvas and real input handlers. Trusted pointer-down is timed from window capture through owned pointer capture and two RAF callbacks. Programmatic move/input samples use page-side timestamps, MutationObserver for preview DOM, and two RAF callbacks for a rendering opportunity. First samples are cold and retained, not discarded warmups. Release includes one atomic multi-object publication. Edit timing ends at accepted DOM, a rendering opportunity and Saved locally (verified with a real IndexedDB read afterward). Storage remains enabled. These are device-specific DOM/rendering-opportunity observations, not compositor paint, physical input latency or a hardware-independent SLO.",
+          "Real mixed canvas and real input handlers. Trusted pointer-down is timed from window capture through owned pointer capture and two RAF callbacks. Programmatic move/input samples use page-side timestamps, MutationObserver for preview DOM, and two RAF callbacks for a rendering opportunity. First samples are cold and retained, not discarded warmups. Release includes one atomic multi-object publication. Edit timing ends at accepted DOM, a rendering opportunity and Saved in this browser (verified with a real IndexedDB read afterward). Storage remains enabled. These are device-specific DOM/rendering-opportunity observations, not compositor paint, physical input latency or a hardware-independent SLO.",
         timing: Object.fromEntries(
           Object.entries(timing).map(([kind, samples]) => [
             kind,

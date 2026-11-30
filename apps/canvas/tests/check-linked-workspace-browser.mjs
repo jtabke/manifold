@@ -66,6 +66,16 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   // Supply a real IndexedDB-cloneable browser file handle instead of using an OS dialog.
   await page.addInitScript(() => {
+    const { getFile } = FileSystemFileHandle.prototype;
+    FileSystemFileHandle.prototype.getFile = function () {
+      if (this.name === "Study.manifold" && window.blockLinkedRead)
+        throw new DOMException("Linked read blocked", "NotAllowedError");
+      return getFile.call(this);
+    };
+    FileSystemFileHandle.prototype.requestPermission = async function () {
+      window.blockLinkedRead = false;
+      return "granted";
+    };
     window.showOpenFilePicker = async () => [
       await (
         await navigator.storage.getDirectory()
@@ -94,6 +104,13 @@ try {
   await expect(equation).toContainText("2");
   const title = page.getByRole("textbox", { name: "Document title" });
   await expect(title).toHaveValue("Study");
+  await page.evaluate(() => (window.blockLinkedRead = true));
+  const fileNotice = page
+    .getByRole("status")
+    .filter({ hasText: "File updates paused" });
+  await expect(fileNotice).toBeVisible();
+  await fileNotice.getByRole("button", { name: "Resume file updates" }).click();
+  await expect(fileNotice).toHaveCount(0);
   const location = page.url();
   await page.evaluate(() => {
     window.liveFileMarker = true;
@@ -107,7 +124,7 @@ try {
   );
   assert.equal(page.url(), location);
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
 
   // Reopening the tab restores the file link. A broken or unrelated write leaves it intact.
@@ -142,7 +159,7 @@ try {
   await title.fill("My saved changes");
   await title.press("Enter");
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
   await replace("third.manifold");
   await expect(

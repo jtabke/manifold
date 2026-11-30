@@ -46,7 +46,7 @@ try {
   });
   await expect(page.locator('[data-result-for="F"]')).toContainText("10 N");
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
   const key = workspaceStorage(
     "manifold.artifact-experiment.v1",
@@ -68,7 +68,7 @@ try {
     history.locator("dd").filter({ hasText: /^10 N$/ }),
   ).toBeVisible();
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
   await captureEvidence(page, {
     path: `${tmpdir()}/manifold-kept-calculations-desktop.png`,
@@ -109,7 +109,7 @@ try {
     .getByRole("button", { name: "Clear recent calculations", exact: true })
     .click();
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
   const before = await readWorkspaceBytes(page, key);
   await history
@@ -142,7 +142,7 @@ try {
     .getByRole("button", { name: "Keep current calculation", exact: true })
     .click();
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Local save needs attention",
+    "Browser save needs attention",
   );
   expect(await readWorkspaceBytes(page, key)).toBe(before);
   await expect(

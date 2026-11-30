@@ -230,6 +230,10 @@ export function canvasWorkspace(config: {
   }
   return Object.freeze({
     save,
+    copyOutOfDate: () =>
+      exported !== undefined &&
+      (exported.document.id !== session.document.id ||
+        exported.evidence !== session.evidenceSequence),
     store: () => store,
     export: (
       source: WorkspaceEdits | "rescue",

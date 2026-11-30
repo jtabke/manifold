@@ -52,7 +52,7 @@ const settled = (page) =>
       '[aria-label="Workspace save status"]',
     );
     return (
-      status?.textContent === "Saved locally" ||
+      status?.getAttribute("data-saved") === "true" ||
       !!document.querySelector(".er-storage-error")
     );
   });

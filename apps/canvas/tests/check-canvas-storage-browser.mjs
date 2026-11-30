@@ -30,7 +30,7 @@ try {
   }, fixture);
   await a.goto(base);
   await expect(a.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
   expect(await a.evaluate((key) => localStorage.getItem(key), key)).toBe(
     fixture,
@@ -46,7 +46,7 @@ try {
   b.on("pageerror", (e) => errors.push(e.message));
   await b.goto(base);
   await expect(b.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
   expect(JSON.parse(await readWorkspaceBytes(b)).head.generation).toBe(
     generation,
@@ -62,13 +62,13 @@ try {
   };
   await write(a, "First writer keeps this");
   await expect(a.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
   const accepted = await readWorkspaceBytes(a);
   await write(b, "Second writer remains in memory");
   await expect(b.getByText(/Another tab saved a newer version/)).toBeVisible();
   await expect(b.getByLabel("Workspace save status")).toHaveText(
-    "Local save needs attention",
+    "Browser save needs attention",
   );
   expect(await readWorkspaceBytes(b)).toBe(
     accepted,

@@ -170,7 +170,7 @@ for (let replicate = 0; replicate < replicates; replicate++)
       await page.goto(base);
       const saved = () =>
         expect(page.getByLabel("Workspace save status")).toHaveText(
-          "Saved locally",
+          "Saved in this browser",
         );
       await saved();
       await expect(page.locator("[data-drawing-id]")).toHaveCount(count);
@@ -226,7 +226,7 @@ for (let replicate = 0; replicate < replicates; replicate++)
             release = window.drawingRelease;
           if (
             next !== lastStatus &&
-            next === "Saved locally" &&
+            next === "Saved in this browser" &&
             release &&
             window.drawingPhase === release.phase &&
             window.drawingPass === release.pass

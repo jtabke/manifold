@@ -76,7 +76,7 @@ try {
   );
   await page.goto(base + search);
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
   await expect(page.locator('[data-result-for="F"]')).toContainText("49 N");
   const raw = () => readWorkspaceBytes(page, key),
@@ -129,7 +129,7 @@ try {
     "Current work could not be saved",
   );
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Local save needs attention",
+    "Browser save needs attention",
   );
   expect(await raw()).toBe(
     before,
@@ -198,7 +198,7 @@ try {
   await editor.fill("Saved after cleanup epoch");
   await editor.press("Escape");
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
   await page.reload();
   await expect(

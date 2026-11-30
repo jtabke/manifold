@@ -525,16 +525,18 @@ Files currently contain one page, not a tabbed multi-page document.
   validates the file and loads it under a fresh canvas URL after preserving current work.
   Cancelling the picker or choosing an invalid file leaves current work intact.
 - In browsers that grant file access, opening a `.manifold` file this way follows that same
-  file on disk. Look for **Live file** under **File**. While the tab is visible, validated
+  file on disk. Look for **Linked file** under **File**. Canvas edits do not write to that
+  file. While the tab is visible, validated
   updates to the same document appear within a few seconds, without reopening the canvas.
-  If asked, choose **Resume file updates** under **File** to restore read access. Legacy JSON
+  If asked, choose **Resume file updates** in the notice or under **File** to restore read access. Legacy JSON
   and opens without a file handle are one-time imports.
 - A refresh waits for active edits or calculations to finish. If you changed the canvas locally,
   Manifold keeps your work, even after it autosaves, and alerts you to the disk update. Open
   the file separately to see that version. Invalid files or files containing a different
   document don't replace the canvas. A refresh starts no jobs and resets session Undo/Redo.
 - The command palette also offers **Save workspace file** (searchable as “export”) and
-  **Open workspace**. **Saved locally** means browser storage, not a file backup or cloud sync.
+  **Open workspace**. **Saved in this browser** means browser storage, not a file backup or
+  cloud sync. **File** reports when this tab's canvas has changed since its last file copy.
 
 Opening loaded Python never executes it; verified saved results can display, and
 changed/unchecked results need **Run Python**. Session Undo, recent calculation history and temporary previews do not travel; explicitly kept
@@ -542,7 +544,7 @@ calculations preserve their original mathematics and source records. The active 
 tool attention remain personal; the document name is portable. Authored groups, tool arrangements and named layouts travel
 with the workspace, as described under [portable arrangements](#portable-arrangements).
 
-Local save failures show **Local save needs attention** and **Retry local save**. Saves detect conflicting
+Local save failures show **Browser save needs attention** and **Retry local save**. Saves detect conflicting
 changes from other tabs rather than silently overwriting them. If local saving is unavailable,
 **Save file…** or **Download** preserves current work before **New canvas** or **Open workspace**.
 Any later edits or computation results require another file save before leaving. The previous browser copy stays

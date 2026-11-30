@@ -227,7 +227,7 @@ try {
   await editor.press("Escape");
   // Failed destination writes keep this canvas selected and its current work saved.
   await expect(page.getByLabel("Workspace save status")).toHaveText(
-    "Saved locally",
+    "Saved in this browser",
   );
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;

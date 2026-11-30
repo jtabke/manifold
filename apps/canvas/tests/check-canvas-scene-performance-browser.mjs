@@ -61,7 +61,7 @@ for (const count of [1, 8, 24]) {
     let started = performance.now();
     await page.goto(base);
     await expect(page.getByLabel("Workspace save status")).toHaveText(
-      "Saved locally",
+      "Saved in this browser",
     );
     await page.getByRole("button", { name: "View", exact: true }).click();
     await page
@@ -125,7 +125,7 @@ for (const count of [1, 8, 24]) {
       started = performance.now();
       await page.mouse.up();
       await expect(page.getByLabel("Workspace save status")).toHaveText(
-        "Saved locally",
+        "Saved in this browser",
       );
       if (i >= 5) durable.push(performance.now() - started);
       await paint();
@@ -172,7 +172,7 @@ for (const count of [1, 8, 24]) {
     started = performance.now();
     await page.reload();
     await expect(page.getByLabel("Workspace save status")).toHaveText(
-      "Saved locally",
+      "Saved in this browser",
     );
     await expect(tool).toBeVisible();
     await paint();

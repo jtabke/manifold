@@ -101,6 +101,17 @@ try {
 
   await title.fill("New canvas title");
   await title.press("Enter");
+  await expect(page.getByLabel("Workspace save status")).toHaveText(
+    "Saved in this browser",
+  );
+  const file = button("File");
+  const olderCopy = page.getByText(
+    "Canvas changed since you last saved or downloaded a file copy.",
+    { exact: true },
+  );
+  await file.click();
+  await expect(olderCopy).toBeVisible();
+  await file.press("Escape");
   await page.evaluate(() => (window.saveMode = "fail"));
   await button("Save file").click();
   await expect(
@@ -120,6 +131,13 @@ try {
   ).toBeVisible();
   data = await decodeWorkspace(await read());
   expect(data.page.title).toBe("New canvas title");
+  await file.click();
+  await expect(olderCopy).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const menu = page.locator(".er-command-panel");
+  await expect(
+    menu.getByText("Saved in this browser", { exact: true }),
+  ).toBeVisible();
   expect(downloads).toBe(0);
   expect(errors).toEqual([]);
   console.log(

@@ -293,7 +293,7 @@ The mixed check writes ignored `evidence/current/canvas/interaction-<drawing-cou
 with source/environment metadata, deterministic work counts and raw timing observations plus
 median/p95/max. Page-side timestamps cover pointer-down to owned-capture feedback, movement to
 preview DOM/rendering opportunity, input to settled character/caret, release to settled layout,
-and edit to accepted DOM/rendering opportunity/`Saved locally`. A subsequent IndexedDB read
+and edit to accepted DOM/rendering opportunity/`Saved in this browser`. A subsequent IndexedDB read
 checks the saved edit. The first observations are retained as cold samples; these are small bounded
 observations, not a statistical latency guarantee. Timing uses the real clock/RAF before the
 separate fake-clock reload used for debounce assertions. Mutation observation and two RAF callbacks

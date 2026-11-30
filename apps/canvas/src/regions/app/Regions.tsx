@@ -2933,12 +2933,26 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         linkGesture.current
       ),
   );
+  const browserSaveStatus = storageError
+    ? "Browser save needs attention"
+    : session.isSaved
+      ? "Saved in this browser"
+      : "Saving in this browser…";
+  const resumeFileUpdates = async () => {
+    try {
+      await fileLink.resume();
+    } catch {
+      setMessage(
+        "File access could not be restored. Open the file again to reconnect.",
+      );
+    }
+  };
   const fileLinkNotice = {
     watching: "",
     waiting:
       "File changed on disk. Waiting for the current canvas activity to finish.",
     permission:
-      "File updates paused. Choose Resume file updates under File to restore read access.",
+      "File updates paused. Manifold needs permission to read the linked file.",
     unavailable:
       "The linked file is unavailable. Updates resume when Manifold can read it again.",
     invalid:
@@ -3925,22 +3939,21 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
               <FileInput size={16} />
               <span>Open file…</span>
             </button>
+            {artifactMode && <small>{browserSaveStatus}</small>}
+            {workspace.copyOutOfDate() && (
+              <small>
+                Canvas changed since you last saved or downloaded a file copy.
+              </small>
+            )}
             {saved.fileLink && (
               <>
                 <small aria-label="Linked workspace file">
-                  Live file: {saved.fileLink.handle.name}
+                  Linked file: {saved.fileLink.handle.name}. Canvas edits do not
+                  write to this file.
                 </small>
                 {fileLinkNotice && <small>{fileLinkNotice}</small>}
                 {fileLink.status === "permission" && (
-                  <button
-                    onClick={() =>
-                      void fileLink.resume().catch(() => {
-                        setMessage(
-                          "File access could not be restored. Open the file again to reconnect.",
-                        );
-                      })
-                    }
-                  >
+                  <button onClick={() => void resumeFileUpdates()}>
                     Resume file updates
                   </button>
                 )}
@@ -4038,13 +4051,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                 aria-label="Workspace save status"
                 title="Autosaved in this browser on this device only. Save a portable file for backup; it is not updated automatically."
               >
-                <span>
-                  {storageError
-                    ? "Local save needs attention"
-                    : session.isSaved
-                      ? "Saved locally"
-                      : "Unsaved changes"}
-                </span>
+                <span>{browserSaveStatus}</span>
               </span>
             )}
           </div>
@@ -6889,6 +6896,15 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
               </ul>
             )}
             {deletion?.note && <p role="status">{deletion.note}</p>}
+            {!message &&
+              visibleFileNotice &&
+              fileLink.status === "permission" && (
+                <div>
+                  <button onClick={() => void resumeFileUpdates()}>
+                    Resume file updates
+                  </button>
+                </div>
+              )}
             <button
               aria-label="Dismiss message"
               onClick={() =>
