@@ -291,7 +291,13 @@ try {
     ["region-legacy-time", "Imported measurement"],
   ]) {
     const region = older.locator(`[data-region-id="${id}"]`);
-    await region.click({ position: { x: 400, y: 20 } });
+    // Select the definition, not an inline control whose position can vary
+    // with the rendered length of the expression.
+    await older.keyboard.press("ControlOrMeta+k");
+    const search = older.getByRole("textbox", { name: "Search commands" });
+    await search.fill(id.replace("region-legacy-", "legacy_"));
+    await search.press("Enter");
+    await expect(region).toHaveAttribute("data-interaction", "selected");
     await expect(region.locator(".er-source-caption")).toContainText(caption);
   }
   await older.close();
