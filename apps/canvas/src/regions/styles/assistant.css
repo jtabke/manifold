@@ -722,7 +722,87 @@
 .assistant-inline-actions button[aria-expanded="true"] {
   background: var(--canvas-accent-tint, #efebf7);
 }
+.assistant-queue {
+  margin-bottom: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--canvas-border);
+  border-radius: 8px;
+  background: var(--canvas-surface);
+  font-size: 12px;
+}
+.assistant-queue-heading,
+.assistant-queue li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.assistant-queue-heading {
+  justify-content: space-between;
+  min-height: 26px;
+}
+.assistant-queue ol,
+.assistant-queue p {
+  margin: 0;
+  padding: 0;
+}
+.assistant-queue p {
+  color: var(--canvas-muted);
+}
+.assistant-queue li + li {
+  border-top: 1px solid var(--canvas-border);
+}
+.assistant-queue li > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-assistant .assistant-queue button {
+  min-height: 28px;
+  padding: 3px 6px;
+}
+.assistant-screenshots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+}
+.assistant-screenshots li {
+  position: relative;
+}
+.assistant-screenshots img {
+  display: block;
+  width: 65px;
+  height: 52px;
+  object-fit: contain;
+  background: var(--canvas-bg);
+  border: 1px solid var(--canvas-border);
+  border-radius: 6px;
+}
+.canvas-assistant .assistant-screenshots button {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  padding: 2px;
+  border-radius: 50%;
+  border-color: var(--canvas-border);
+  background: var(--canvas-surface);
+}
+.assistant-screenshot-note {
+  margin: 3px 0 6px;
+  color: var(--canvas-muted);
+  font-size: 11px;
+}
+.assistant-screenshot-error {
+  color: var(--canvas-danger);
+}
 .assistant-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   flex: none;
 }
 .canvas-assistant .assistant-composer-actions button {
@@ -735,6 +815,9 @@
   border-color: transparent;
   border-radius: 8px;
   font-weight: 600;
+}
+.canvas-assistant .assistant-composer-actions button.assistant-attach {
+  padding: 5px 7px;
 }
 .canvas-assistant .assistant-composer-actions button[type="submit"] {
   width: 44px;

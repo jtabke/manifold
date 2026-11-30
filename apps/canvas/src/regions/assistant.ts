@@ -8,7 +8,11 @@ import {
 } from "../agent.ts";
 import { RegionSession } from "./document.ts";
 import { assistantObjectReference } from "./assistantReferences.ts";
-import type { AssistantPermission } from "./assistantSettings.ts";
+import {
+  ASSISTANT_PERMISSIONS,
+  isAssistantPermission,
+  type AssistantPermission,
+} from "./assistantSettings.ts";
 import {
   assistantCapabilities,
   canvasChanges,
@@ -23,6 +27,7 @@ export type AssistantProposal = Readonly<{
   requestId: string;
   explanation: string;
   documentId: string;
+  appliedDocumentId?: string;
   status: "pending" | "applied" | "dismissed" | "stale";
   diff: ReturnType<typeof compareWorkspaces> & {
     canvas: ReturnType<typeof canvasChanges>;
@@ -34,6 +39,7 @@ export function createCanvasAssistant(session: RegionSession) {
   const workspace = bindLiveWorkspace(session);
   let closed = false;
   let request: string | undefined;
+  let requestWorkspace: string | undefined;
   let permissions: AssistantPermission = "reviewed-edits";
   const proposals = new Map<
     string,
@@ -47,10 +53,18 @@ export function createCanvasAssistant(session: RegionSession) {
   };
   const setPermissions = (next: AssistantPermission) => {
     check();
-    if (next !== "read-only" && next !== "reviewed-edits")
-      throw Error("Choose read-only or reviewed-edit assistant access");
-    if (request && permissions === "read-only" && next === "reviewed-edits")
-      throw Error("Finish the current read-only request before allowing edits");
+    if (!isAssistantPermission(next))
+      throw Error("Unknown assistant permission mode");
+    if (
+      request &&
+      ASSISTANT_PERMISSIONS.indexOf(next) >
+        ASSISTANT_PERMISSIONS.indexOf(permissions)
+    )
+      throw Error(
+        permissions === "read-only"
+          ? "Finish the current read-only request before allowing edits"
+          : "Finish the current request before granting broader access",
+      );
     permissions = next;
     if (permissions === "read-only")
       for (const entry of proposals.values())
@@ -68,6 +82,22 @@ export function createCanvasAssistant(session: RegionSession) {
           ? ("stale" as const)
           : entry.proposal.status,
     });
+  const apply = (
+    entry: typeof proposals extends Map<string, infer T> ? T : never,
+  ) => {
+    if (view(entry).status !== "pending")
+      throw Error(
+        "Proposal is stale or already resolved; ask the assistant to refresh it",
+      );
+    // Publish the exact prepared commands against the same baseline, with one Undo.
+    session.atomic((staged) => staged.applyCommands(entry.plan.commands));
+    entry.proposal = freeze({
+      ...entry.proposal,
+      status: "applied",
+      appliedDocumentId: session.document.id,
+    });
+    return entry.proposal;
+  };
   return Object.freeze({
     setPermissions,
     begin(requestId: string, access: AssistantPermission = permissions) {
@@ -77,12 +107,16 @@ export function createCanvasAssistant(session: RegionSession) {
       if (request) throw Error("An assistant request is already running");
       setPermissions(access);
       request = requestId;
+      requestWorkspace = session.document.document;
     },
     active(requestId: string) {
       return !closed && !!request && request === requestId;
     },
     end(requestId: string) {
-      if (request === requestId) request = undefined;
+      if (request === requestId) {
+        request = undefined;
+        requestWorkspace = undefined;
+      }
     },
     tool(requestId: string, name: string, args: unknown) {
       check();
@@ -173,6 +207,13 @@ export function createCanvasAssistant(session: RegionSession) {
       if (name !== "prepare_edit") throw Error("Unsupported assistant tool");
       if (permissions === "read-only")
         throw Error("Read-only assistant access does not allow edit proposals");
+      if (
+        permissions === "direct-edits" &&
+        requestWorkspace !== session.document.document
+      )
+        throw Error(
+          "The open workspace changed; start a new request before applying edits.",
+        );
       if (!args || typeof args !== "object" || Array.isArray(args))
         throw Error("Expected an edit proposal");
       const { explanation, batch, ...extra } = args as Record<string, unknown>;
@@ -238,8 +279,11 @@ export function createCanvasAssistant(session: RegionSession) {
         status: "pending",
         ...plan.value,
       });
-      proposals.set(proposal.id, { proposal, plan });
-      return proposal;
+      const entry = { proposal, plan };
+      // Granting direct access never applies an older pending proposal.
+      const result = permissions === "direct-edits" ? apply(entry) : proposal;
+      proposals.set(proposal.id, entry);
+      return result;
     },
     proposals() {
       check();
@@ -250,13 +294,11 @@ export function createCanvasAssistant(session: RegionSession) {
       if (permissions === "read-only")
         throw Error("Read-only assistant access does not allow applying edits");
       const entry = proposals.get(id);
-      if (!entry || view(entry).status !== "pending")
+      if (!entry)
         throw Error(
           "Proposal is stale or already resolved; ask the assistant to refresh it",
         );
-      // Accept the exact commands reviewed, including generated identities. Never rerun the agent batch.
-      session.atomic((staged) => staged.applyCommands(entry.plan.commands));
-      entry.proposal = freeze({ ...entry.proposal, status: "applied" });
+      apply(entry);
     },
     dismiss(id: string) {
       check();
@@ -267,6 +309,7 @@ export function createCanvasAssistant(session: RegionSession) {
     close() {
       closed = true;
       request = undefined;
+      requestWorkspace = undefined;
       proposals.clear();
       workspace.dispose();
     },

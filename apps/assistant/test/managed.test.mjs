@@ -254,7 +254,11 @@ test(
         const socket = new WebSocket(result.url, { origin });
         clients.push(socket);
         const ready = JSON.parse((await once(socket, "message"))[0].toString());
-        assert.deepEqual(ready, { type: "ready", settings: expected });
+        assert.deepEqual(ready, {
+          type: "ready",
+          screenshots: true,
+          settings: expected,
+        });
       }
       assert.deepEqual(received, [
         {

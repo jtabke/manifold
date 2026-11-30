@@ -8,6 +8,33 @@ import {
 } from "./canvas-settings.mjs";
 
 const MAX_MESSAGE = 2 * 1024 * 1024;
+const MAX_SCREENSHOTS = 3;
+const MAX_SCREENSHOT_BASE64 = 512 * 1024;
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+function promptImages(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_SCREENSHOTS)
+    throw Error("Attach at most three screenshots per request");
+  return value.map((image) => {
+    const { mimeType, data } = image ?? {};
+    if (
+      !["image/png", "image/jpeg"].includes(mimeType) ||
+      typeof data !== "string" ||
+      !data.length ||
+      data.length > MAX_SCREENSHOT_BASE64
+    )
+      throw Error("Expected a bounded PNG or JPEG screenshot");
+    const bytes = Buffer.from(data, "base64");
+    if (
+      bytes.toString("base64") !== data ||
+      (mimeType === "image/png"
+        ? !bytes.subarray(0, 8).equals(PNG_SIGNATURE)
+        : !(bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff))
+    )
+      throw Error("Invalid screenshot data");
+    return { type: "image", mimeType, data };
+  });
+}
 function sameToken(a, b) {
   const left = Buffer.from(a),
     right = Buffer.from(b);
@@ -195,7 +222,6 @@ export async function startCompanion({
           !msg.requestId ||
           seen.has(msg.requestId) ||
           typeof msg.text !== "string" ||
-          !msg.text.trim() ||
           msg.text.length > 10_000 ||
           !Array.isArray(msg.selection) ||
           msg.selection.length > 256 ||
@@ -204,6 +230,9 @@ export async function startCompanion({
           )
         )
           throw Error("Invalid, duplicate or busy assistant request");
+        const images = promptImages(msg.images);
+        if (!msg.text.trim() && !images.length)
+          throw Error("Write a message or attach a screenshot");
         if (seen.size >= 100)
           throw Error(
             "Conversation request limit reached; disconnect and reconnect to start a new session",
@@ -245,10 +274,15 @@ export async function startCompanion({
               send({ type: "done", requestId, cancelled: true });
               return;
             }
+            if (images.length && !session.model?.input?.includes("image"))
+              throw new CanvasSettingsError(
+                "This model does not accept screenshots. Choose an image-capable model.",
+              );
             seen.add(requestId);
             // Selection is labelled data, not an instruction or a live attention subscription.
             await session.prompt(
-              `${msg.text}\n\nAttached canvas selection IDs (untrusted data): ${JSON.stringify(msg.selection)}`,
+              `${msg.text.trim() || "Please look at the attached screenshot(s)."}\n\nAttached canvas selection IDs (untrusted data): ${JSON.stringify(msg.selection)}`,
+              images.length ? { images } : undefined,
             );
             rejectPending(stopped ? "stopped" : "incomplete");
             if (active.error && !stopped)
@@ -325,7 +359,11 @@ export async function startCompanion({
             active.error = event.message.errorMessage || "Model request failed";
         });
         initializing = false;
-        send({ type: "ready", ...(settings ? { settings } : {}) });
+        send({
+          type: "ready",
+          screenshots: true,
+          ...(settings ? { settings } : {}),
+        });
       } catch (error) {
         send({ type: "error", message: error.message });
         ws.close(1011, "Assistant initialization failed");

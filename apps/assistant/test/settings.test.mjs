@@ -317,7 +317,11 @@ test(
     const prompt = (requestId, settings, text = "Explain") =>
       c.send({ type: "prompt", requestId, text, selection: [], settings });
     try {
-      assert.deepEqual(await c.next(), { type: "ready", settings: initial });
+      assert.deepEqual(await c.next(), {
+        type: "ready",
+        screenshots: true,
+        settings: initial,
+      });
       const readOnly = {
         ...initial,
         model: "two",

@@ -18,7 +18,7 @@ const { values } = parseArgs({
 });
 if (values.help) {
   console.log(
-    "Usage: npm run assistant -- --provider PROVIDER --model MODEL [--thinking LEVEL] [--permissions read-only|reviewed-edits] [--port 58313] [--origin http://127.0.0.1:58310]\nThinking defaults to off and must be supported by the selected model. Permissions default to reviewed-edits; every edit still needs human approval. Uses existing Pi credentials. Copy the printed connection URL into the canvas assistant. No model requests run until you send a message.",
+    "Usage: npm run assistant -- --provider PROVIDER --model MODEL [--thinking LEVEL] [--permissions read-only|reviewed-edits|direct-edits] [--port 58313] [--origin http://127.0.0.1:58310]\nThinking defaults to off and must be supported by the selected model. Permissions default to reviewed-edits. Enable Edit without review in the canvas to let the assistant apply supported edits. Uses existing Pi credentials. Copy the printed connection URL into the canvas assistant. No model requests run until you send a message.",
   );
 } else {
   try {
@@ -69,7 +69,7 @@ if (values.help) {
     if (values.managed) console.log(JSON.stringify({ url: companion.url }));
     else
       console.log(
-        `Manifold assistant · ${values.provider}/${values.model} · thinking ${settings.thinking} · ${settings.permissions}\nConnection URL (private; valid until this process stops):\n${companion.url}\nCanvas access follows the selected permissions; edits always need approval. Conversations stay in memory.`,
+        `Manifold assistant · ${values.provider}/${values.model} · thinking ${settings.thinking} · ${settings.permissions}\nConnection URL (private; valid until this process stops):\n${companion.url}\nThe canvas controls whether edits require approval. Conversations stay in memory.`,
       );
     let closing = false;
     const stop = async () => {

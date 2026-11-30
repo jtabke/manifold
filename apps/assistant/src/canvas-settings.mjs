@@ -1,6 +1,7 @@
 export const CANVAS_PERMISSIONS = Object.freeze([
   "read-only",
   "reviewed-edits",
+  "direct-edits",
 ]);
 const THINKING_LEVELS = [
   "off",

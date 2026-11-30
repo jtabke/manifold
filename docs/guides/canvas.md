@@ -101,8 +101,8 @@ The assistant is optional: the canvas works without it. Start Manifold normally 
    **Enter** sends; **Shift+Enter** inserts a newline. The first request connects automatically
    using the detected Pi provider, default model and credentials. Opening the panel alone does
    not send a model request.
-3. Review the proposed source/input changes and diagnostics. **Apply edit** accepts the exact
-   reviewed transaction as one Undo step; **Dismiss** changes nothing.
+3. In the default **Review edits** mode, review the proposed changes and diagnostics.
+   **Apply edit** accepts the exact transaction as one Undo step; **Dismiss** changes nothing.
 
 The panel shows connection status, starter suggestions and a bottom composer with named selection
 chips. Remove a chip to exclude that object from the request's focus, or choose **Use selection**
@@ -143,8 +143,8 @@ are navigation aids, not evidence that a claim or numerical result has been vali
 Proposal cards show input changes such as **Displacement: 2 mm → 3 mm**, changed constraint
 outcomes, and whether a computation result is not current. **Review changes and diagnostics** opens
 source diffs and validation findings. Proposal validation does not run computation or assess physical
-validity. **Show on canvas** highlights an existing target without applying the edit; new content is
-visible only after you choose **Apply edit**.
+validity. **Show on canvas** highlights an existing target without applying the edit. In
+Review edits mode, new content appears after you choose **Apply edit**.
 
 Each turn shows its current phase and keeps a collapsible record of its canvas actions, including
 failures. **Waiting for model** is the default; **Model is reasoning** appears only if Pi reports that
@@ -152,20 +152,36 @@ phase. Reasoning text and raw tool payloads are not shown. Reading earlier messa
 or opening details pauses scroll-follow. Use **Jump to latest** to resume it.
 
 The composer starts with room for two lines and grows as you type. Press **Enter** to send or
-**Shift+Enter** for a new line. While a request runs you can draft the next one. **Stop** immediately
-revokes canvas-tool access and keeps any partial answer. Failed, stopped, and disconnected turns
-stay in the transcript. **Edit and resend** loads the original prompt into an empty composer
-without sending or replacing a draft.
+**Shift+Enter** for a new line. While a request runs, press **Enter** or select **Queue follow-up**
+to queue up to three messages. They run in order in the same conversation after the current
+request finishes. Each uses the selection and settings from when you queued it. Edit or remove
+an unsent message from the queue above the composer.
+
+To include a screenshot, paste it into the composer or choose **Attach screenshots**
+(the paperclip). Preview or remove attachments before sending. A message can include
+up to three PNG, JPEG or WebP files, with or without text. Large images are resized
+or compressed for the request. Select a model that accepts images. Drafts and the
+queue stay local until sent; sent screenshots go to the selected model provider and
+are not saved in the workspace.
+
+**Stop** immediately revokes canvas-tool access, keeps any partial answer, and pauses the queue.
+A failed request also pauses it. Choose **Resume queue** when ready. If the workspace or
+connection changes, move a message back into the composer and send it explicitly. Failed,
+stopped, and disconnected turns stay in the transcript. **Edit and resend** loads the original
+prompt into an empty composer without sending or replacing a draft.
 
 Use the model/thinking control beside the composer to search available models and choose a
 supported thinking level. Choices apply to the next request; switching models within the current
 provider preserves the conversation. Each response identifies its model, thinking level and access
 mode. Controls are locked during a request so its settings cannot change underneath it.
 
-Below the composer, choose **Read-only** for inspection and explanation or **Review edits** for
-proposed changes you approve individually. **Access details** explains what the model can read.
-Switching to read-only immediately dismisses pending edit proposals; switching back does not
-revive them. Neither mode permits shell access, automatic computation or unreviewed edits.
+Below the composer, choose **Read-only** for inspection, **Review edits** to approve each
+batch, or **Edit without review** to apply supported, validated canvas edits immediately.
+Each applied batch is one Undo step. Direct edit access requires confirmation, does not apply
+old proposals, and is not saved in the workspace. Opening another workspace or ending the
+assistant session returns direct access to **Review edits**. Switching to read-only dismisses pending
+proposals; switching back does not revive them. No mode grants shell or file access, automatic
+computation, or access to actions that the assistant's tools do not support.
 
 Provider and credential configuration is behind the **Assistant settings** gear button. Existing Pi
 configuration is read from `~/.pi/agent` (or `PI_CODING_AGENT_DIR` set when starting Manifold).
@@ -183,14 +199,16 @@ The assistant can use these canvas tools after you submit a request:
   chrome; requested images go to your configured provider. Images are ephemeral, not saved in
   the workspace. A canvas/document or camera change during capture requires a fresh look.
 - **Inspect plot:** exact derived worksheet curve points, or retained scalar-analysis/sampling
-  outcomes with their actual result status. Reading never executes a computation.
+  outcomes with their actual result status. Worksheet plot inspection lists each output series and
+  the range actually sampled, including any automatic expansion. Reading never executes a computation.
 - **Propose edits:** create/revise/delete drawings, add drawing labels and connectors attached
-  to rectangle/ellipse drawings, move representations, group/ungroup, create worksheet plots,
-  or create scalar-model sweep setups, alongside the existing equation/note/model-input edits.
+  to rectangle/ellipse drawings, move representations, group/ungroup, create or update multi-line
+  worksheet plots, remove redundant worksheet plots, change equation result display units, or
+  create scalar-model sweep setups, alongside equation/note/model-input edits.
 
 Drawing, plot and layout changes appear in the proposal review and share one atomic Apply/Undo
 with any engineering edits. Grouping alone preserves positions; arranging uses explicit world
-coordinates. A scalar sweep setup needs an explicit **Compute** after approval. This remains a
+coordinates. A scalar sweep setup needs an explicit **Compute** after the edits are applied. This remains a
 bounded declarative tool set, not arbitrary mouse/keyboard control, shell access or permission
 to execute code. It does not yet expose every manual canvas action, renderer resize or view-navigation
 operation. Screenshots help interpret layout but are not numerical or checked computation evidence.
@@ -210,12 +228,12 @@ or environment configuration; there is no embedded OAuth login flow yet.
 Requests and inspected canvas content are sent to your configured model provider and may
 consume its quota or incur charges. This version can inspect the whole bounded worksheet and
 scalar models, not just the selected objects. Selection is attached when you send a request.
-No shell/file tools, automatic computation or autonomous edit application are enabled.
+No shell/file tools or automatic computation are enabled.
 Derived values are not current checked computation evidence; compute explicitly through
 normal canvas controls when needed. Validation does not certify engineering safety.
 
 You can keep editing while the agent works. Finish/cancel unaccepted editor drafts before
-sending a request or applying a proposal. Authored changes invalidate older proposals: ask for
+sending a request or applying edits, including direct edits. Authored changes invalidate older proposals: ask for
 a refreshed proposal rather than overwriting newer work. **Stop request** revokes further
 tool access for that request; it does not undo applied changes. Closing the panel or disconnecting
 discards pending proposals and the in-memory conversation connection, but preserves accepted

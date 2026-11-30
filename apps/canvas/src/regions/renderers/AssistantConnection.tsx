@@ -1,14 +1,17 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import type { AssistantConnectionState as Connection } from "../app/useCanvasAssistant";
-import type {
-  AssistantPermission,
-  AssistantSettings,
+import {
+  ASSISTANT_PERMISSIONS,
+  assistantPermissionLabel,
+  type AssistantPermission,
+  type AssistantSettings,
 } from "../assistantSettings";
 
 type ConfiguredModel = {
   id: string;
   name: string;
+  acceptsImages?: boolean;
   thinkingLevels: string[];
   defaultThinking: string;
 };
@@ -74,7 +77,14 @@ export function useAssistantSetup(
   acknowledged.current = connection === "ready" ? activeSettings : undefined;
   const permissions = options?.permissions ?? localPermissions;
   const choosePermissions = (value: AssistantPermission) => {
-    if (preferencesLocked) return;
+    if (preferencesLocked || value === permissions) return;
+    if (
+      value === "direct-edits" &&
+      !window.confirm(
+        "Let the assistant apply supported edits to the open canvas without asking? You can undo applied edits. Stop the request to revoke tool access immediately.",
+      )
+    )
+      return;
     if (options) options.setPermissions(value);
     else setLocalPermissions(value);
   };
@@ -146,10 +156,9 @@ export function useAssistantSetup(
     setProvider(activeSettings.provider);
     setModel(activeSettings.model);
     setThinking(activeSettings.thinking);
-    if (options) options.setPermissions(activeSettings.permissions);
-    else setLocalPermissions(activeSettings.permissions);
-    // Only new acknowledgements synchronize preferences. A local permission
-    // change must not be replaced by settings acknowledged on a previous turn.
+    // The browser owns permission grants; acknowledgements only synchronize model settings.
+    if (!options && activeSettings.permissions === "read-only")
+      setLocalPermissions("read-only");
   }, [
     connection,
     activeSettings?.provider,
@@ -239,6 +248,7 @@ export function useAssistantSetup(
     thinkingLevels,
     permissions,
     preferences,
+    acceptsImages: selectedModel?.acceptsImages,
     apiKey,
     manualUrl,
     loading,
@@ -544,14 +554,19 @@ export function AssistantPermissions({
       title={
         setup.permissions === "read-only"
           ? "Inspect and explain; editing tools are disabled"
-          : "Propose edits; you approve each change"
+          : setup.permissions === "direct-edits"
+            ? "Apply supported canvas edits immediately, without approval"
+            : "Propose edits; you approve each batch"
       }
       onChange={(event) =>
         setup.choosePermissions(event.target.value as AssistantPermission)
       }
     >
-      <option value="read-only">Read-only</option>
-      <option value="reviewed-edits">Review edits</option>
+      {ASSISTANT_PERMISSIONS.map((permission) => (
+        <option key={permission} value={permission}>
+          {assistantPermissionLabel[permission]}
+        </option>
+      ))}
     </select>
   );
 }
@@ -639,7 +654,9 @@ export function AssistantConnection({
         settings and credentials are excluded from capture.{" "}
         {setup.permissions === "read-only"
           ? "Read-only access allows inspection and explanations; editing tools are disabled."
-          : "Edits are proposed for your review and require your approval."}{" "}
+          : setup.permissions === "direct-edits"
+            ? "The assistant can apply supported edits to the open canvas without asking. Applied batches can be undone."
+            : "Edits are proposed for your review and require your approval."}{" "}
         No shell access or automatic computation.
       </p>
       {loading ? (

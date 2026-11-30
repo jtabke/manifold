@@ -16,6 +16,8 @@ import {
   assistantToolOutcome,
 } from "../assistantTimeline";
 import type { AssistantProposal } from "../assistant";
+import { assistantPermissionLabel } from "../assistantSettings";
+import { AssistantScreenshots } from "./AssistantScreenshots";
 import type {
   AssistantConnectionState,
   AssistantTurn,
@@ -207,29 +209,46 @@ function ProposalReview({
       </div>
       <details className="assistant-review-details">
         <summary>Review changes and diagnostics</summary>
-        {proposal.diff.regions.map((change) => (
-          <div key={change.id} className="assistant-source-diff">
-            <div className="assistant-change-heading">
-              <strong>
-                {change.before
-                  ? change.after
-                    ? "Revise source"
-                    : "Remove source"
-                  : "Add source"}
-              </strong>
-              <button type="button" onClick={() => show(change.id)}>
-                Show source on canvas
-              </button>
+        {proposal.diff.regions.map((change) => {
+          const unitOnly =
+            !!change.before &&
+            !!change.after &&
+            change.before.text === change.after.text &&
+            change.before.displayUnit !== change.after.displayUnit;
+          return (
+            <div key={change.id} className="assistant-source-diff">
+              <div className="assistant-change-heading">
+                <strong>
+                  {unitOnly
+                    ? "Change result display units"
+                    : change.before
+                      ? change.after
+                        ? "Revise source"
+                        : "Remove source"
+                      : "Add source"}
+                </strong>
+                <button type="button" onClick={() => show(change.id)}>
+                  Show source on canvas
+                </button>
+              </div>
+              <details>
+                <summary>
+                  {unitOnly ? "View display units" : "View source diff"}
+                </summary>
+                <del aria-label="Before">
+                  {unitOnly
+                    ? change.before?.displayUnit || "Automatic"
+                    : change.before?.text || "(new region)"}
+                </del>
+                <ins aria-label="After">
+                  {unitOnly
+                    ? change.after?.displayUnit || "Automatic"
+                    : change.after?.text || "(removed)"}
+                </ins>
+              </details>
             </div>
-            <details>
-              <summary>View source diff</summary>
-              <del aria-label="Before">
-                {change.before?.text || "(new region)"}
-              </del>
-              <ins aria-label="After">{change.after?.text || "(removed)"}</ins>
-            </details>
-          </div>
-        ))}
+          );
+        })}
         {canvasChanges.length > 0 && (
           <div className="assistant-canvas-changes">
             {canvasChanges.map((change) => (
@@ -454,7 +473,7 @@ export function AssistantConversation({
   connection: AssistantConnectionState;
   resolve: (proposal: AssistantProposal, apply: boolean) => void;
   reveal: (id: string, input?: string) => Promise<boolean>;
-  editPrompt: (value: string) => void;
+  editPrompt: (value: string, images: AssistantTurn["images"]) => void;
   hasDraft: boolean;
 }) {
   if (!turns.length) return null;
@@ -482,7 +501,8 @@ export function AssistantConversation({
                     : "Worksheet"}
                 </span>
               </div>
-              <p>{turn.prompt}</p>
+              {turn.prompt && <p>{turn.prompt}</p>}
+              <AssistantScreenshots images={turn.images} />
             </div>
             <TurnActivity turn={turn} reveal={reveal} />
             {turn.answer ? (
@@ -516,7 +536,7 @@ export function AssistantConversation({
                       ? "Your current draft is preserved"
                       : "Load the prompt into the composer without sending"
                   }
-                  onClick={() => editPrompt(turn.prompt)}
+                  onClick={() => editPrompt(turn.prompt, turn.images)}
                 >
                   Edit and resend
                 </button>
@@ -538,9 +558,7 @@ export function AssistantConversation({
                 aria-label="Effective request settings"
               >
                 {turn.settings.model} · Thinking {turn.settings.thinking} ·{" "}
-                {turn.settings.permissions === "read-only"
-                  ? "Read-only"
-                  : "Review edits"}
+                {assistantPermissionLabel[turn.settings.permissions]}
               </small>
             )}
           </section>

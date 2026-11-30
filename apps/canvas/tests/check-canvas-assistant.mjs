@@ -380,6 +380,7 @@ try {
   const restricted = createCanvasAssistant(session);
   try {
     const baseline = session.native();
+    const baselinePage = session.state;
     for (const requestId of [undefined, null, "", "x".repeat(101)]) {
       assert.throws(() => restricted.begin(requestId), /request ID/);
       assert.equal(restricted.active(requestId), false);
@@ -428,6 +429,67 @@ try {
       "restoring edit access never revives a proposal revoked by read-only",
     );
     assert.deepEqual(session.native(), baseline);
+    const note = (text, expectedDocumentId = session.document.id) => ({
+      explanation: "Add a note",
+      batch: { expectedDocumentId, edits: [{ operation: "createNote", text }] },
+    });
+    restricted.begin("before-grant", "reviewed-edits");
+    assert.throws(
+      () => restricted.setPermissions("direct-edits"),
+      /Finish the current request/,
+    );
+    const held = restricted.tool(
+      "before-grant",
+      "prepare_edit",
+      note("Older staged note"),
+    );
+    assert.equal(held.status, "pending");
+    restricted.end("before-grant");
+    restricted.setPermissions("direct-edits");
+    assert.equal(
+      restricted.proposals().at(-1).status,
+      "pending",
+      "a grant does not publish old proposals",
+    );
+    assert.deepEqual(session.native(), baseline);
+    restricted.begin("direct");
+    assert.throws(
+      () =>
+        restricted.tool(
+          "direct",
+          "prepare_edit",
+          note("Wrong document", "stale"),
+        ),
+      /Canvas changed/,
+    );
+    const applied = restricted.tool(
+      "direct",
+      "prepare_edit",
+      note("Direct note"),
+    );
+    assert.equal(applied.status, "applied");
+    assert.equal(applied.appliedDocumentId, session.document.id);
+    assert.ok(session.state.regions.some((r) => r.text === "Direct note"));
+    assert.ok(
+      !session.state.regions.some((r) => r.text === "Older staged note"),
+    );
+    restricted.setPermissions("reviewed-edits");
+    assert.equal(
+      restricted.tool("direct", "prepare_edit", note("After downgrade")).status,
+      "pending",
+    );
+    assert.ok(!session.state.regions.some((r) => r.text === "After downgrade"));
+    restricted.end("direct");
+    assert.throws(
+      () => restricted.tool("direct", "prepare_edit", note("Late edit")),
+      /no longer active/,
+    );
+    session.undo();
+    assert.deepEqual(
+      session.state,
+      baselinePage,
+      "one Undo restores the pre-grant worksheet",
+    );
   } finally {
     restricted.close();
   }

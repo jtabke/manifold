@@ -74,7 +74,7 @@ export function canvasTools(
       name: "prepare_edit",
       label: "Prepare canvas edit",
       description:
-        "Validate and stage 1–50 edits for human review. Does not apply, save or execute. Read capabilities for the batch schema first.",
+        "Validate 1–50 canvas edits against their expected document. Review edits mode stages a proposal; Edit without review mode applies it immediately, with Undo. Check the returned status. Does not execute computations. Read capabilities for the exact batch schema first.",
       parameters: {
         type: "object",
         properties: {

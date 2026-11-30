@@ -29,6 +29,11 @@ const companion = await startCompanion({
       get canvasSettings() {
         return settings;
       },
+      get model() {
+        return {
+          input: settings.model === "engine-a" ? ["text", "image"] : ["text"],
+        };
+      },
       configureCanvas(next) {
         assert.equal(next.provider, "settings-test");
         const levels =
@@ -44,8 +49,12 @@ const companion = await startCompanion({
       subscribe(fn) {
         listener = fn;
       },
-      async prompt(text) {
-        requests.push({ text, settings: { ...settings } });
+      async prompt(text, options) {
+        requests.push({
+          text,
+          settings: { ...settings },
+          images: options?.images,
+        });
         const state = await call("inspect_workspace", {}, undefined);
         const proposal = {
           explanation: "An explicit reviewed note",
@@ -67,6 +76,72 @@ const companion = await startCompanion({
         } else if (text.startsWith("Propose")) {
           await call("prepare_edit", proposal, undefined);
           answer = "A note is ready for your review.";
+        } else if (text.startsWith("Apply directly")) {
+          proposal.batch.edits[0].text = "Direct settings note";
+          const result = await call("prepare_edit", proposal, undefined);
+          assert.equal(result.status, "applied");
+          assert.notEqual(result.appliedDocumentId, result.documentId);
+          answer = "Applied without review.";
+        } else if (text.startsWith("Make two plots")) {
+          proposal.batch.edits = [
+            {
+              operation: "createEquation",
+              text: "width_mm = 20 mm",
+              as: "sweepInput",
+            },
+            {
+              operation: "createEquation",
+              text: "PM480_OD = 2*width_mm",
+              as: "firstEquation",
+            },
+            {
+              operation: "createEquation",
+              text: "PCF_OD = 3*width_mm",
+              as: "secondEquation",
+            },
+            {
+              operation: "createPlot",
+              input: "$sweepInput",
+              output: "$firstEquation",
+            },
+            {
+              operation: "createPlot",
+              input: "$sweepInput",
+              output: "$secondEquation",
+            },
+          ];
+          assert.equal(
+            (await call("prepare_edit", proposal)).status,
+            "applied",
+          );
+          answer = "Created two plots.";
+        } else if (text.startsWith("Combine the plots")) {
+          const canvas = await call("inspect_canvas", {});
+          const [keep, redundant] = canvas.plots;
+          assert.equal(keep.input, redundant.input);
+          proposal.batch.edits = [
+            {
+              operation: "setPlotOutputs",
+              plot: keep.id,
+              extraOutputs: [redundant.output],
+            },
+            {
+              operation: "setResultDisplayUnit",
+              region: keep.output,
+              unit: "mm",
+            },
+            { operation: "deletePlot", plot: redundant.id },
+          ];
+          assert.equal(
+            (await call("prepare_edit", proposal)).status,
+            "applied",
+          );
+          const result = await call("inspect_plot", { id: keep.id });
+          assert.deepEqual(
+            result.series.map((line) => line.outputId),
+            [keep.output, redundant.output],
+          );
+          answer = "Combined the plots.";
         } else if (text.startsWith("Hold")) {
           await new Promise((resolve) => {
             release = resolve;
@@ -107,12 +182,14 @@ try {
               {
                 id: "engine-a",
                 name: "Engineering Alpha",
+                acceptsImages: true,
                 thinkingLevels: ["off", "low", "high"],
                 defaultThinking: "low",
               },
               {
                 id: "engine-b",
                 name: "Engineering Beta",
+                acceptsImages: false,
                 thinkingLevels: ["off"],
                 defaultThinking: "off",
               },
@@ -126,6 +203,11 @@ try {
     connected = route.request().postDataJSON();
     connections.push(connected);
     return route.fulfill({ json: { url: companion.url, settings: connected } });
+  });
+  let liveSocket;
+  await page.routeWebSocket(companion.url, (socket) => {
+    liveSocket = socket;
+    socket.connectToServer();
   });
   await page.goto(base);
   await readWorkspace(page);
@@ -255,9 +337,40 @@ try {
   await expect(picker).toBeDisabled();
   await expect(permissions).toBeDisabled();
   await expect.poll(() => typeof release).toBe("function");
+  const queue = panel.getByRole("region", { name: "Queued messages" });
+  const enqueue = async (text, click = false) => {
+    await input.fill(text);
+    if (click)
+      await panel.getByRole("button", { name: "Queue follow-up" }).click();
+    else await input.press("Enter");
+    await expect(input).toHaveValue("");
+    await expect(queue).toContainText(text);
+  };
+  await enqueue("First follow-up", true);
+  await enqueue("Remove this follow-up");
+  await enqueue("Second follow-up");
+  await input.fill("Over the queue limit");
+  await expect(
+    panel.getByRole("button", { name: "Queue follow-up" }),
+  ).toBeDisabled();
+  await input.press("Enter");
+  await expect(input).toHaveValue("Over the queue limit");
+  await input.fill("");
+  await queue.getByRole("button", { name: "Remove queued message 2" }).click();
+  assert.equal(
+    requests.length,
+    4,
+    "queued messages do not reach the companion yet",
+  );
   release();
+  await expect(panel.locator(".assistant-turn")).toHaveCount(6);
   await expect(picker).toBeEnabled();
-  await expect(panel.locator(".assistant-turn")).toHaveCount(4);
+  await expect(queue).toHaveCount(0);
+  assert.deepEqual(
+    requests.slice(-2).map(({ text }) => text.split("\n", 1)[0]),
+    ["First follow-up", "Second follow-up"],
+  );
+  assert.deepEqual(requests.at(-1).settings, requests[3].settings);
   await page.setViewportSize({ width: 390, height: 740 });
   await expect(picker).toBeInViewport();
   await expect(permissions).toBeInViewport();
@@ -266,7 +379,183 @@ try {
     panel.getByRole("dialog", { name: "Assistant model and thinking" }),
   ).toBeInViewport();
   await search.press("Escape");
+  await page.setViewportSize({ width: 1450, height: 1000 });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await permissions.selectOption("direct-edits");
+  await expect(permissions).toHaveValue("reviewed-edits");
+  page.once("dialog", (dialog) => dialog.accept());
+  await permissions.selectOption("direct-edits");
+  await expect(permissions).toHaveValue("direct-edits");
+  assert.equal(
+    requests.length,
+    6,
+    "permission selection does not send a request",
+  );
+  await ask("Apply directly");
+  await expect(panel.locator(".assistant-answer").last()).toContainText(
+    "Applied without review",
+  );
+  await expect(panel.locator(".assistant-turn-settings").last()).toContainText(
+    "Edit without review",
+  );
+  const directNote = page
+    .locator(".er-note")
+    .filter({ hasText: "Direct settings note" });
+  await expect(directNote).toHaveCount(1);
+  assert(
+    (await readWorkspace(page)).page.regions.some(
+      (r) => r.text === "Direct settings note",
+    ),
+  );
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(directNote).toHaveCount(0);
+  release = undefined;
+  await input.fill("Hold before a direct edit");
+  await input.press("Enter");
+  await expect.poll(() => typeof release).toBe("function");
+  await enqueue("Apply directly after Stop");
+  await enqueue("Move this message back to the composer");
+  const beforeStop = requests.length;
+  await panel.getByRole("button", { name: "Stop request" }).click();
+  await expect(queue).toContainText("Queue paused");
+  await expect(
+    queue.getByRole("button", { name: "Resume queue" }),
+  ).toBeVisible();
+  assert.equal(
+    requests.length,
+    beforeStop,
+    "Stop does not dispatch another turn",
+  );
+  await expect(directNote).toHaveCount(0);
+  await queue.getByRole("button", { name: "Edit queued message 2" }).click();
+  await expect(input).toHaveValue("Move this message back to the composer");
+  await input.fill("");
+  await queue.getByRole("button", { name: "Resume queue" }).click();
+  await expect(directNote).toHaveCount(1);
+  await expect(queue).toHaveCount(0);
+  await expect(picker).toBeEnabled();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(directNote).toHaveCount(0);
+  await permissions.selectOption("reviewed-edits");
+  await ask("Propose after revoking direct access");
+  await expect(panel.getByRole("article").last()).toContainText("Not applied");
+  page.once("dialog", (dialog) => dialog.accept());
+  await permissions.selectOption("direct-edits");
+  await ask("Make two plots");
+  await expect(panel.locator(".assistant-answer").last()).toContainText(
+    "Created two plots",
+  );
+  await expect(page.locator("[data-plot-id]")).toHaveCount(2);
+  const initialPlotIds = (await readWorkspace(page)).page.plots.map(
+    (plot) => plot.id,
+  );
+  await ask("Combine the plots");
+  await expect(panel.locator(".assistant-answer").last()).toContainText(
+    "Combined the plots",
+  );
+  const kept = page.locator(`[data-plot-id="${initialPlotIds[0]}"]`);
+  await expect(page.locator("[data-plot-id]")).toHaveCount(1);
+  await expect(kept.locator(".er-response-line")).toHaveCount(2);
+  await expect(kept).toContainText("Output (mm)");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator("[data-plot-id]")).toHaveCount(2);
   assert.equal(sessions, 1);
+  const priorBytes = await readWorkspaceBytes(page);
+  const draftImages = panel.getByRole("list", { name: "Screenshots to send" });
+  const jpeg = await page.screenshot({ type: "jpeg", quality: 72 });
+  const attach = () =>
+    panel.locator('input[type="file"]').setInputFiles({
+      name: "reference.jpg",
+      mimeType: "image/jpeg",
+      buffer: jpeg,
+    });
+  const requestCount = requests.length;
+  await attach();
+  await expect(draftImages.getByRole("img")).toHaveCount(1);
+  await expect(panel.getByRole("alert")).toContainText(
+    "This model does not accept screenshots",
+  );
+  await expect(
+    panel.getByRole("button", { name: "Send request" }),
+  ).toBeDisabled();
+  assert.equal(requests.length, requestCount);
+  await openPicker();
+  await search.fill("Alpha");
+  await search.press("Enter");
+  await draftImages
+    .getByRole("button", { name: "Remove screenshot 1" })
+    .click();
+  await expect(draftImages).toHaveCount(0);
+  await input.evaluate(async (node) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 80;
+    canvas.height = 40;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#3399cc";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(
+      new File([blob], "clipboard.png", { type: "image/png" }),
+    );
+    node.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(draftImages.getByRole("img")).toHaveAttribute(
+    "alt",
+    /clipboard\.png/,
+  );
+  expect(
+    await draftImages.getByRole("img").evaluate((image) => image.naturalWidth),
+  ).toBe(80);
+  assert.equal(
+    requests.length,
+    requestCount,
+    "pasting does not send a screenshot",
+  );
+  await panel.getByRole("button", { name: "Send request" }).click();
+  await expect(picker).toBeEnabled();
+  await expect(draftImages).toHaveCount(0);
+  await expect(
+    panel
+      .getByRole("list", { name: "Sent screenshots" })
+      .last()
+      .getByRole("img"),
+  ).toHaveAttribute("alt", /clipboard\.png/);
+  assert.match(requests.at(-1).text, /^Please look at the attached screenshot/);
+  assert.equal(requests.at(-1).images[0].type, "image");
+  assert.equal(requests.at(-1).images[0].mimeType, "image/png");
+
+  release = undefined;
+  await input.fill("Hold before screenshot follow-up");
+  await input.press("Enter");
+  await expect.poll(() => typeof release).toBe("function");
+  await attach();
+  await expect(draftImages.getByRole("img")).toHaveCount(1);
+  await enqueue("Check the queued screenshot");
+  await expect(queue).toContainText("1 screenshot");
+  await expect(draftImages).toHaveCount(0);
+  release();
+  await expect(picker).toBeEnabled();
+  await expect(queue).toHaveCount(0);
+  assert.match(requests.at(-1).text, /^Check the queued screenshot/);
+  assert.equal(requests.at(-1).images.length, 1);
+  assert.equal(await readWorkspaceBytes(page), priorBytes);
+  // A dropped bridge must not carry direct editing into a new Pi session.
+  await expect(permissions).toHaveValue("direct-edits");
+  await liveSocket.close({ code: 1011, reason: "test transport failure" });
+  await expect(permissions).toHaveValue("reviewed-edits");
+  await ask("Propose after reconnect");
+  await expect(panel.getByRole("article").last()).toContainText("Not applied");
+  assert.equal(connections.at(-1).permissions, "reviewed-edits");
+  assert.equal(requests.at(-1).settings.permissions, "reviewed-edits");
+  assert.equal(sessions, 2);
+  assert.equal(await readWorkspaceBytes(page), priorBytes);
   const saved = JSON.stringify((await readWorkspace(page)).page);
   assert(!saved.includes("engine-a") && !saved.includes("engine-b"));
   assert.deepEqual(errors, []);

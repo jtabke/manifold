@@ -13,15 +13,19 @@ import type {
   AssistantToolStatus,
   AssistantTurnPhase,
 } from "../assistantTimeline";
-import type {
-  AssistantPermission,
-  AssistantSettings,
+import {
+  isAssistantPermission,
+  type AssistantPermission,
+  type AssistantSettings,
 } from "../assistantSettings";
+
+import type { AssistantScreenshot } from "../assistantScreenshots";
 
 export type AssistantConnectionState = "offline" | "connecting" | "ready";
 export type AssistantTurn = {
   id: string;
   prompt: string;
+  images: readonly AssistantScreenshot[];
   selection: string[];
   answer: string;
   references: AssistantObjectReference[];
@@ -32,8 +36,22 @@ export type AssistantTurn = {
   error?: string;
   tools: AssistantToolActivity[];
 };
+export const MAX_QUEUED_ASSISTANT_MESSAGES = 3;
+type QueuedMessage = {
+  id: string;
+  prompt: string;
+  images: readonly AssistantScreenshot[];
+  selection: string[];
+  settings?: AssistantSettings;
+  permission: AssistantPermission;
+  workspace: string;
+  connectionId: string;
+};
+type MessageQueue = { messages: QueuedMessage[]; paused?: string };
 type Bridge = {
+  id: string;
   socket: WebSocket;
+  screenshots?: boolean;
   assistant: CanvasAssistant;
   active?: string;
   activeTools: Set<string>;
@@ -65,14 +83,14 @@ function connectionSettings(value: unknown): AssistantSettings {
     !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(
       fields.thinking,
     ) ||
-    !["read-only", "reviewed-edits"].includes(String(fields.permissions))
+    !isAssistantPermission(fields.permissions)
   )
     throw Error("Invalid assistant settings");
   return {
     provider: fields.provider,
     model: fields.model,
     thinking: fields.thinking,
-    permissions: fields.permissions as AssistantPermission,
+    permissions: fields.permissions,
   };
 }
 
@@ -97,11 +115,32 @@ export function useCanvasAssistant(
   const permission = useRef<AssistantPermission>("reviewed-edits");
   const [settings, setSettings] = useState<AssistantSettings>();
   const bridge = useRef<Bridge | undefined>(undefined);
+  const [queue, setQueue] = useState<MessageQueue>({ messages: [] });
+  const queueRef = useRef(queue);
+  const updateQueue = (next: MessageQueue) => {
+    queueRef.current = next;
+    setQueue(next);
+  };
+  const pauseQueue = (reason: string) => {
+    if (queueRef.current.messages.length)
+      updateQueue({ ...queueRef.current, paused: reason });
+  };
+  const takeQueued = (id: string) => {
+    const message = queueRef.current.messages.find((entry) => entry.id === id);
+    if (!message) return;
+    const messages = queueRef.current.messages.filter(
+      (entry) => entry.id !== id,
+    );
+    updateQueue(
+      messages.length ? { ...queueRef.current, messages } : { messages },
+    );
+    return message;
+  };
   const sync = () => setProposals(bridge.current?.assistant.proposals() ?? []);
   const setPermissions = (next: AssistantPermission) => {
     try {
-      if (next !== "read-only" && next !== "reviewed-edits")
-        throw Error("Choose read-only or reviewed-edit assistant access");
+      if (!isAssistantPermission(next))
+        throw Error("Unknown assistant permission mode");
       bridge.current?.assistant.setPermissions(next);
       permission.current = next;
       changePermissions(next);
@@ -138,6 +177,12 @@ export function useCanvasAssistant(
   const disconnect = (message?: string) => {
     const current = bridge.current;
     bridge.current = undefined;
+    if (current && permission.current === "direct-edits")
+      setPermissions("reviewed-edits");
+    if (current)
+      pauseQueue(
+        "Connection ended. Move a message to the composer to send it again.",
+      );
     if (current?.active) endTurn(current.active, "disconnected", message);
     else if (message) setError(message);
     disposeBridge(current);
@@ -147,7 +192,16 @@ export function useCanvasAssistant(
     setSettings(undefined);
   };
   useEffect(() => {
+    let workspace = session.document.document;
     const detach = session.subscribe(() => {
+      if (workspace !== session.document.document) {
+        workspace = session.document.document;
+        pauseQueue(
+          "Workspace changed. Move a message to the composer to send it in this workspace.",
+        );
+        if (permission.current === "direct-edits")
+          setPermissions("reviewed-edits");
+      }
       if (bridge.current) setProposals(bridge.current.assistant.proposals());
     });
     return () => {
@@ -177,6 +231,7 @@ export function useCanvasAssistant(
       setConnection("connecting");
       const socket = new WebSocket(endpoint);
       const current: Bridge = {
+        id: crypto.randomUUID(),
         socket,
         assistant: createCanvasAssistant(session),
         activeTools: new Set(),
@@ -191,6 +246,7 @@ export function useCanvasAssistant(
         try {
           const message = JSON.parse(event.data);
           if (message.type === "ready") {
+            current.screenshots = message.screenshots === true;
             if (message.settings !== undefined) {
               const accepted = connectionSettings(message.settings);
               // A companion may restrict access, but cannot promote the user's
@@ -219,6 +275,8 @@ export function useCanvasAssistant(
             current.stopping = false;
             clearTimeout(current.stopTimer);
             current.stopTimer = undefined;
+            if (stopped || message.type === "error")
+              pauseQueue(stopped ? "Request stopped." : "Request failed.");
             setBusy(false);
             endTurn(
               requestId,
@@ -324,6 +382,14 @@ export function useCanvasAssistant(
                 throw Error(
                   "Finish or cancel the current canvas edit before capturing an image",
                 );
+              if (
+                name === "prepare_edit" &&
+                permission.current === "direct-edits" &&
+                edits.read().editing
+              )
+                throw Error(
+                  "Finish or cancel the current canvas edit before the assistant can apply changes.",
+                );
               const result =
                 message.name === "look_at_canvas"
                   ? await canvasPort.current.capture(message.args)
@@ -351,7 +417,18 @@ export function useCanvasAssistant(
                 type: "tool_result",
                 id: message.id,
                 requestId: message.requestId,
-                result,
+                // Report direct applications succinctly; large review diffs stay in the local timeline.
+                result:
+                  name === "prepare_edit" &&
+                  "appliedDocumentId" in result &&
+                  result.appliedDocumentId
+                    ? {
+                        id: (result as AssistantProposal).id,
+                        status: "applied",
+                        documentId: (result as AssistantProposal).documentId,
+                        appliedDocumentId: result.appliedDocumentId,
+                      }
+                    : result,
               });
               if (new TextEncoder().encode(response).byteLength > 1_800_000)
                 throw Error(
@@ -432,14 +509,154 @@ export function useCanvasAssistant(
       return false;
     }
   };
+  const sendError = (failure: unknown) =>
+    failure instanceof Error ? failure.message : "Could not send the request";
+  const canDispatch = (message: QueuedMessage) =>
+    message.workspace === session.document.document &&
+    message.connectionId === bridge.current?.id &&
+    message.permission === permission.current;
+  const startTurn = (current: Bridge, message: QueuedMessage) => {
+    if (!canDispatch(message))
+      throw Error(
+        "Workspace, connection or access changed. Move the message to the composer to send it again.",
+      );
+    if (current.active || current.socket.readyState !== WebSocket.OPEN)
+      throw Error("The assistant is not ready for another request.");
+    if (edits.read().editing)
+      throw Error("Finish or cancel the current canvas edit before sending.");
+    const { id, prompt, images, selection, settings: requested } = message;
+    checkScreenshotSupport(current, images);
+    current.assistant.begin(id, message.permission);
+    try {
+      current.socket.send(
+        JSON.stringify({
+          type: "prompt",
+          requestId: id,
+          activity: true,
+          text: prompt,
+          selection,
+          ...(images.length
+            ? {
+                images: images.map(({ mimeType, data }) => ({
+                  mimeType,
+                  data,
+                })),
+              }
+            : {}),
+          ...(requested ? { settings: requested } : {}),
+        }),
+      );
+    } catch (failure) {
+      current.assistant.end(id);
+      throw failure;
+    }
+    current.active = id;
+    current.requestedSettings = requested;
+    setTurns((previous) => [
+      ...previous,
+      {
+        id,
+        prompt,
+        images,
+        selection,
+        answer: "",
+        references: [],
+        phase: "waiting",
+        startedAt: performance.now(),
+        tools: [],
+        ...(requested ? { settings: requested } : {}),
+      },
+    ]);
+    setBusy(true);
+    setError("");
+  };
+  const drainQueue = () => {
+    const current = bridge.current;
+    const { messages, paused } = queueRef.current;
+    if (
+      !current ||
+      current.active ||
+      submission.current ||
+      paused ||
+      !messages.length ||
+      connection !== "ready"
+    )
+      return;
+    try {
+      startTurn(current, messages[0]);
+      updateQueue({ messages: messages.slice(1) });
+    } catch (failure) {
+      pauseQueue(sendError(failure));
+    }
+  };
+  useEffect(drainQueue);
+  const resumeQueue = () => {
+    if (
+      busy ||
+      submitting ||
+      connection !== "ready" ||
+      !queueRef.current.messages.every(canDispatch)
+    )
+      return;
+    updateQueue({ messages: queueRef.current.messages });
+  };
+  function checkScreenshotSupport(
+    current: Bridge,
+    images: readonly AssistantScreenshot[],
+  ) {
+    if (images.length && !current.screenshots)
+      throw Error(
+        "This companion does not accept screenshots. Restart it to load the updated assistant, then reconnect.",
+      );
+  }
   const send = async (
     text: string,
+    images: readonly AssistantScreenshot[],
     selection: string[],
     ensureConnection: () => Promise<boolean>,
     preferences?: AssistantSettings,
   ): Promise<boolean> => {
-    if (submission.current || busy || !text.trim()) return false;
+    const prompt = text.trim();
+    if (submission.current || (!prompt && !images.length)) return false;
+    const workspace = session.document.document;
     const attached = [...new Set(selection)];
+    const intent = (current: Bridge): QueuedMessage => ({
+      id: crypto.randomUUID(),
+      prompt,
+      images: [...images],
+      selection: attached,
+      settings: preferences
+        ? connectionSettings({
+            ...preferences,
+            permissions: permission.current,
+          })
+        : undefined,
+      permission: permission.current,
+      workspace,
+      connectionId: current.id,
+    });
+    const active = bridge.current;
+    if (active?.active) {
+      if (
+        active.stopping ||
+        queueRef.current.messages.length >= MAX_QUEUED_ASSISTANT_MESSAGES
+      )
+        return false;
+      try {
+        checkScreenshotSupport(active, images);
+        updateQueue({
+          ...queueRef.current,
+          messages: [...queueRef.current.messages, intent(active)],
+        });
+        return true;
+      } catch (failure) {
+        setError(sendError(failure));
+        return false;
+      }
+    }
+    // Preserve FIFO order during the render between turns.
+    if (queueRef.current.messages.length && !queueRef.current.paused)
+      return false;
     if (edits.read().editing) {
       setError(
         "Finish or cancel the current canvas edit before asking the assistant.",
@@ -451,68 +668,11 @@ export function useCanvasAssistant(
     try {
       if (connection !== "ready" && !(await ensureConnection())) return false;
       const current = bridge.current;
-      if (
-        !current ||
-        current.active ||
-        current.socket.readyState !== WebSocket.OPEN
-      )
-        return false;
-      if (edits.read().editing) {
-        setError(
-          "Finish or cancel the current canvas edit before asking the assistant.",
-        );
-        return false;
-      }
-      const id = crypto.randomUUID();
-      const requested = preferences
-        ? connectionSettings({
-            ...preferences,
-            permissions: permission.current,
-          })
-        : undefined;
-      current.assistant.begin(id, requested?.permissions ?? permission.current);
-      current.active = id;
-      current.requestedSettings = requested;
-      setTurns((previous) => [
-        ...previous,
-        {
-          id,
-          prompt: text.trim(),
-          selection: attached,
-          answer: "",
-          references: [],
-          phase: "waiting",
-          startedAt: performance.now(),
-          tools: [],
-          ...(requested ? { settings: requested } : {}),
-        },
-      ]);
-      setBusy(true);
-      setError("");
-      current.socket.send(
-        JSON.stringify({
-          type: "prompt",
-          requestId: id,
-          activity: true,
-          text: text.trim(),
-          selection: attached,
-          ...(requested ? { settings: requested } : {}),
-        }),
-      );
+      if (!current) return false;
+      startTurn(current, intent(current));
       return true;
     } catch (failure) {
-      const current = bridge.current;
-      const message =
-        failure instanceof Error
-          ? failure.message
-          : "Could not send the request";
-      if (current?.active) {
-        endTurn(current.active, "failed", message);
-        current.assistant.end(current.active);
-        current.active = undefined;
-        current.requestedSettings = undefined;
-      } else setError(message);
-      setBusy(false);
+      setError(sendError(failure));
       return false;
     } finally {
       submission.current = false;
@@ -525,6 +685,7 @@ export function useCanvasAssistant(
     // Revoke browser tool authority immediately, even before Pi acknowledges cancellation.
     const id = current.active;
     current.stopping = true;
+    pauseQueue("Request stopped.");
     current.assistant.end(id);
     updateTurn(id, (turn) => ({ ...turn, phase: "stopping" }));
     try {
@@ -563,6 +724,15 @@ export function useCanvasAssistant(
     proposals,
     busy,
     submitting,
+    queue,
+    resumeQueue,
+    canResumeQueue:
+      !!queue.paused &&
+      !busy &&
+      !submitting &&
+      connection === "ready" &&
+      queue.messages.every(canDispatch),
+    takeQueued,
     error,
     settings,
     permissions,

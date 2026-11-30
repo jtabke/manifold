@@ -22,10 +22,22 @@ import {
   PanelsTopLeft,
   Move,
   Maximize2,
+  ListPlus,
+  Pencil,
+  Paperclip,
 } from "lucide-react";
 import type { Point, RegionSession } from "../document";
-import { useCanvasAssistant } from "../app/useCanvasAssistant";
+import {
+  MAX_QUEUED_ASSISTANT_MESSAGES,
+  useCanvasAssistant,
+} from "../app/useCanvasAssistant";
 import { AssistantConversation } from "./AssistantConversation";
+import { AssistantScreenshots } from "./AssistantScreenshots";
+import {
+  MAX_ASSISTANT_SCREENSHOTS,
+  prepareAssistantScreenshot,
+  type AssistantScreenshot,
+} from "../assistantScreenshots";
 import type { WorkspaceEdits } from "../app/workspaceFiles";
 import type { AssistantCanvasPort } from "../assistantCanvas";
 import { useAssistantWindow } from "../app/useAssistantWindow";
@@ -87,11 +99,22 @@ export function CanvasAssistant({
     proposals,
     busy,
     submitting,
+    queue,
+    canResumeQueue,
+    resumeQueue,
+    takeQueued,
     error,
     stop,
     resolve,
   } = assistant;
   const [prompt, setPrompt] = useState("");
+  const [screenshots, setScreenshots] = useState<
+    readonly AssistantScreenshot[]
+  >([]);
+  const [screenshotError, setScreenshotError] = useState("");
+  const [preparingScreenshots, setPreparingScreenshots] = useState(false);
+  const preparing = useRef(false);
+  const screenshotInput = useRef<HTMLInputElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const cancelledSend = useRef(false);
   const readingHold = useRef(false);
@@ -216,23 +239,66 @@ export function CanvasAssistant({
     activeSettings: assistant.settings,
   });
   const readOnly = setup.permissions === "read-only";
+  const directEdits = setup.permissions === "direct-edits";
   const activeTurn = busy ? turns.at(-1) : undefined;
+  const queueFull = queue.messages.length >= MAX_QUEUED_ASSISTANT_MESSAGES;
+  const waitingToDispatch = !busy && !!queue.messages.length && !queue.paused;
   const connecting =
     submitting || setup.starting || connection === "connecting";
+  const hasDraft =
+    !!prompt.trim() || screenshots.length > 0 || preparingScreenshots;
+  const requiresImageModel =
+    screenshots.length > 0 && setup.acceptsImages === false;
+  const canSend =
+    !setup.loading &&
+    !waitingToDispatch &&
+    !preparingScreenshots &&
+    !requiresImageModel &&
+    hasDraft &&
+    (!busy || (!queueFull && activeTurn?.phase !== "stopping"));
+  const attachScreenshots = async (files: File[]) => {
+    if (!files.length || preparing.current || connecting) return;
+    const room = MAX_ASSISTANT_SCREENSHOTS - screenshots.length;
+    let error =
+      files.length > room ? "Attach up to three screenshots per message." : "";
+    if (!room) {
+      setScreenshotError(error);
+      return;
+    }
+    preparing.current = true;
+    setPreparingScreenshots(true);
+    const images: AssistantScreenshot[] = [];
+    try {
+      for (const file of files.slice(0, room)) {
+        try {
+          images.push(await prepareAssistantScreenshot(file));
+        } catch (failure) {
+          error = (failure as Error).message;
+        }
+      }
+      setScreenshots((previous) => [...previous, ...images]);
+      setScreenshotError(error);
+    } finally {
+      preparing.current = false;
+      setPreparingScreenshots(false);
+    }
+  };
   const cancelSend = () => {
     cancelledSend.current = true;
     setup.cancelStart();
     disconnect();
   };
   const send = async () => {
-    if (setup.loading || submitting || busy || !prompt.trim()) return;
+    if (connecting || !canSend) return;
     const text = prompt;
+    const images = screenshots;
     cancelledSend.current = false;
     readingHold.current = false;
     followLatest.current = true;
     setAwayFromLatest(false);
     const sent = await assistant.send(
       text,
+      images,
       attached,
       async () => {
         const ready = await setup.start();
@@ -241,7 +307,13 @@ export function CanvasAssistant({
       },
       setup.preferences,
     );
-    if (sent) setPrompt((draft) => (draft === text ? "" : draft));
+    if (sent) {
+      setPrompt((draft) => (draft === text ? "" : draft));
+      setScreenshots((draft) =>
+        draft.filter((image) => !images.includes(image)),
+      );
+      setScreenshotError("");
+    }
   };
   const pendingCount = proposals.filter(
     (proposal) => proposal.status === "pending",
@@ -494,9 +566,11 @@ export function CanvasAssistant({
                 connection={connection}
                 resolve={resolve}
                 reveal={reveal}
-                hasDraft={!!prompt.trim()}
-                editPrompt={(value) => {
-                  setPrompt((draft) => (draft.trim() ? draft : value));
+                hasDraft={hasDraft}
+                editPrompt={(value, images) => {
+                  setPrompt(value);
+                  setScreenshots(images);
+                  setScreenshotError("");
                   requestInput.current?.focus({ preventScroll: true });
                 }}
               />
@@ -519,6 +593,65 @@ export function CanvasAssistant({
           )}
         </div>
         <footer className="assistant-footer">
+          {queue.messages.length > 0 && (
+            <section className="assistant-queue" aria-label="Queued messages">
+              <div className="assistant-queue-heading">
+                <strong role="status">
+                  {queue.paused
+                    ? "Queue paused"
+                    : `${queue.messages.length} queued`}
+                  {queueFull && !queue.paused ? " · queue full" : ""}
+                </strong>
+                {canResumeQueue && (
+                  <button type="button" onClick={resumeQueue}>
+                    Resume queue
+                  </button>
+                )}
+              </div>
+              {queue.paused && <p>{queue.paused}</p>}
+              <ol>
+                {queue.messages.map((message, index) => (
+                  <li key={message.id}>
+                    <span title={message.prompt}>
+                      {message.prompt}
+                      {message.prompt && !!message.images.length ? " · " : ""}
+                      {!!message.images.length &&
+                        `${message.images.length} screenshot${message.images.length === 1 ? "" : "s"}`}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Edit queued message ${index + 1}`}
+                      title={
+                        hasDraft
+                          ? "Finish the current draft first"
+                          : "Move to composer"
+                      }
+                      disabled={hasDraft}
+                      onClick={() => {
+                        const queued = takeQueued(message.id);
+                        if (queued) {
+                          setPrompt(queued.prompt);
+                          setScreenshots(queued.images);
+                          setScreenshotError("");
+                        }
+                        requestInput.current?.focus();
+                      }}
+                    >
+                      <Pencil size={14} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove queued message ${index + 1}`}
+                      title="Remove queued message"
+                      onClick={() => takeQueued(message.id)}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
           {error && (
             <p role="alert" className="assistant-error">
               {error}
@@ -569,12 +702,16 @@ export function CanvasAssistant({
                 {attached.length
                   ? `${attached.length} selected object(s) will be attached. `
                   : "Worksheet context. "}
-                The whole worksheet remains inspectable. Context and requested
-                images go to your model. Enter to send. Shift+Enter for a new
+                Paste a screenshot here or choose Attach screenshots. The whole
+                worksheet remains inspectable. Context and attached or requested
+                images go to your model. Enter to{" "}
+                {busy ? "queue a follow-up" : "send"}. Shift+Enter for a new
                 line.{" "}
                 {readOnly
                   ? "Read-only access; editing tools are disabled."
-                  : "Every edit needs your approval."}
+                  : directEdits
+                    ? "Supported edits are applied without approval. You can undo them."
+                    : "Every edit needs your approval."}
               </span>
               <label className="assistant-composer">
                 <span className="assistant-visually-hidden">
@@ -587,10 +724,19 @@ export function CanvasAssistant({
                   maxLength={10000}
                   value={prompt}
                   onChange={(event) => setPrompt(event.target.value)}
+                  onPaste={(event) => {
+                    const images = Array.from(event.clipboardData.files).filter(
+                      (file) => file.type.startsWith("image/"),
+                    );
+                    if (!images.length) return;
+                    if (!event.clipboardData.getData("text/plain"))
+                      event.preventDefault();
+                    void attachScreenshots(images);
+                  }}
                   aria-describedby="assistant-input-context"
                   placeholder={
                     busy
-                      ? "Draft your next question…"
+                      ? "Queue a follow-up…"
                       : readOnly
                         ? "Ask about the canvas…"
                         : "Ask about or edit the canvas…"
@@ -608,10 +754,72 @@ export function CanvasAssistant({
                   rows={2}
                 />
               </label>
+              <AssistantScreenshots
+                images={screenshots}
+                locked={connecting}
+                remove={(id) => {
+                  setScreenshots((previous) =>
+                    previous.filter((image) => image.id !== id),
+                  );
+                  setScreenshotError("");
+                }}
+              />
+              {preparingScreenshots && (
+                <p className="assistant-screenshot-note" role="status">
+                  Preparing screenshots…
+                </p>
+              )}
+              {screenshots.length > 0 && !preparingScreenshots && (
+                <p className="assistant-screenshot-note">
+                  Your model provider receives everything visible in attached
+                  screenshots. Remove sensitive content before sending.
+                </p>
+              )}
+              {(requiresImageModel || screenshotError) && (
+                <p
+                  role="alert"
+                  className="assistant-screenshot-note assistant-screenshot-error"
+                >
+                  {requiresImageModel
+                    ? "This model does not accept screenshots. Choose an image-capable model or remove the attachments."
+                    : screenshotError}
+                </p>
+              )}
+              <input
+                ref={screenshotInput}
+                type="file"
+                hidden
+                multiple
+                accept="image/png,image/jpeg,image/webp"
+                aria-label="Screenshot files"
+                onChange={(event) => {
+                  const files = Array.from(event.currentTarget.files ?? []);
+                  event.currentTarget.value = "";
+                  void attachScreenshots(files);
+                }}
+              />
               <div className="assistant-composer-toolbar">
                 <AssistantModelPicker setup={setup} />
                 <div className="assistant-composer-actions">
-                  {busy ? (
+                  <button
+                    type="button"
+                    className="assistant-attach"
+                    aria-label="Attach screenshots"
+                    title={
+                      screenshots.length >= MAX_ASSISTANT_SCREENSHOTS
+                        ? "Three screenshots attached"
+                        : "Attach screenshots or paste into the message"
+                    }
+                    disabled={
+                      connecting ||
+                      preparingScreenshots ||
+                      screenshots.length >= MAX_ASSISTANT_SCREENSHOTS
+                    }
+                    onClick={() => screenshotInput.current?.click()}
+                  >
+                    <Paperclip size={17} aria-hidden="true" />
+                  </button>
+                  {busy && (
                     <button
                       type="button"
                       onClick={stop}
@@ -626,7 +834,8 @@ export function CanvasAssistant({
                     >
                       <Square size={13} aria-hidden="true" /> Stop
                     </button>
-                  ) : connecting ? (
+                  )}
+                  {connecting && !busy ? (
                     <button
                       type="button"
                       className="assistant-stop"
@@ -639,11 +848,19 @@ export function CanvasAssistant({
                   ) : (
                     <button
                       type="submit"
-                      aria-label="Send request"
-                      title="Send · Enter. New line · Shift+Enter"
-                      disabled={setup.loading || !prompt.trim()}
+                      aria-label={busy ? "Queue follow-up" : "Send request"}
+                      title={
+                        busy
+                          ? "Queue after the current request · Enter"
+                          : "Send · Enter. New line · Shift+Enter"
+                      }
+                      disabled={!canSend}
                     >
-                      <ArrowUp size={19} aria-hidden="true" />
+                      {busy ? (
+                        <ListPlus size={18} aria-hidden="true" />
+                      ) : (
+                        <ArrowUp size={19} aria-hidden="true" />
+                      )}
                     </button>
                   )}
                 </div>
@@ -676,12 +893,16 @@ export function CanvasAssistant({
               <strong>
                 {readOnly
                   ? "Canvas edits are disabled."
-                  : "Every edit requires your approval."}
+                  : directEdits
+                    ? "Supported edits are applied immediately. Undo reverses each batch."
+                    : "Every edit requires your approval."}
               </strong>{" "}
               Selection is a focus hint, not an access restriction. The
               assistant can inspect the worksheet and request canvas images.
-              Inspected content goes to your model provider. Credentials are
-              excluded from images. No shell access or automatic computation.
+              Inspected content and screenshots you attach go to your model
+              provider. Credential controls are excluded from canvas images the
+              assistant requests, but attached screenshots are not redacted. No
+              shell access or automatic computation.
             </p>
           </form>
         </footer>

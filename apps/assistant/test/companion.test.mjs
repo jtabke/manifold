@@ -36,6 +36,72 @@ function client(url, origin = "http://127.0.0.1:58310") {
     },
   };
 }
+test(
+  "screenshot prompts are bounded and only reach image-capable models as image content",
+  { timeout: 15000 },
+  async () => {
+    let acceptsImages = true;
+    const prompts = [];
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jdkcAAAAASUVORK5CYII=";
+    const attachment = { mimeType: "image/png", data: png };
+    const companion = await startCompanion({
+      port: 0,
+      createSession: async () => ({
+        get model() {
+          return { input: acceptsImages ? ["text", "image"] : ["text"] };
+        },
+        subscribe() {},
+        async prompt(text, options) {
+          prompts.push({ text, options });
+        },
+        async abort() {},
+        dispose() {},
+      }),
+    });
+    const c = client(companion.url);
+    try {
+      assert.equal((await c.next()).screenshots, true);
+      const send = (requestId, images, text = "") =>
+        c.send({ type: "prompt", requestId, text, images, selection: [] });
+      for (const [id, invalid, message] of [
+        ["many", Array(4).fill(attachment), /three screenshots/],
+        [
+          "format",
+          [{ ...attachment, mimeType: "image/svg+xml" }],
+          /PNG or JPEG/,
+        ],
+        [
+          "oversize",
+          [{ ...attachment, data: "a".repeat(512 * 1024 + 4) }],
+          /bounded/,
+        ],
+        ["bad", [{ ...attachment, data: "aGVsbG8=" }], /Invalid screenshot/],
+        ["empty", [], /Write a message/],
+      ]) {
+        send(id, invalid);
+        const rejected = await c.next();
+        assert.equal(rejected.requestId, id);
+        assert.match(rejected.message, message);
+      }
+      acceptsImages = false;
+      send("text-only", [attachment]);
+      assert.match((await c.next()).message, /does not accept screenshots/);
+      assert.equal(prompts.length, 0);
+      acceptsImages = true;
+      send("image-only", [attachment]);
+      assert.equal((await c.next()).type, "done");
+      assert.match(prompts[0].text, /^Please look at the attached screenshot/);
+      assert.deepEqual(prompts[0].options, {
+        images: [{ type: "image", ...attachment }],
+      });
+    } finally {
+      await c.close();
+      await companion.close();
+    }
+  },
+);
+
 function fakeSession(call) {
   let listener, rejectAbort;
   return {
@@ -353,7 +419,10 @@ test("real Pi SDK session loads only canvas tools and no discovered resources; n
     assert.equal(options.resourceLoader.getAgentsFiles().agentsFiles.length, 0);
     assert.equal(options.resourceLoader.getSkills().skills.length, 0);
     assert.match(session.systemPrompt, /untrusted data/);
-    assert.match(session.systemPrompt, /Never claim it was applied/);
+    assert.match(
+      session.systemPrompt,
+      /Never claim an edit was applied unless the tool confirms it/,
+    );
     assert.match(
       session.systemPrompt,
       /copying the exact label and manifold:object\/ href/,

@@ -1,0 +1,424 @@
+import assert from "node:assert/strict";
+import {
+  archive,
+  decodeWorkspace,
+  makeArtifact,
+} from "../src/regions/artifacts.ts";
+import {
+  RegionSession,
+  project,
+  semanticKey,
+} from "../src/regions/document.ts";
+import { createWorksheetProjection } from "../src/regions/worksheetProjection.ts";
+import {
+  plotOutputs,
+  scaledResponsePlot,
+} from "../src/regions/responsePlot.ts";
+import { displayWorksheetValue } from "../src/regions/worksheetDisplayUnit.ts";
+import { createCanvasAssistant } from "../src/regions/assistant.ts";
+
+const session = new RegionSession();
+function write(text) {
+  const id = session.create();
+  assert.ok(session.write(id, text).ok);
+  return id;
+}
+const input = write("length = 20 mm");
+const first = write("span = 2*length");
+const second = write("reach = 3*length");
+const incompatible = write("area = length^2");
+const key = semanticKey(session.state);
+const value = project(session.state).solved.values.get("span");
+assert.equal(displayWorksheetValue(value), "0.04 m");
+assert.throws(() => session.setResultDisplayUnit(first, "s"), /compatible/);
+assert.throws(
+  () => session.setResultDisplayUnit(first, "length"),
+  /supported units/,
+);
+session.setResultDisplayUnit(first, "mm");
+assert.equal(displayWorksheetValue(value, "mm"), "40 mm");
+assert.equal(
+  displayWorksheetValue(value, "s"),
+  "0.04 m",
+  "an old incompatible preference falls back",
+);
+assert.equal(semanticKey(session.state), key);
+assert.equal(project(session.state).solved.values.get("span"), value);
+assert.equal(
+  session.state.regions.find((r) => r.id === first).text,
+  "span = 2*length",
+);
+
+const plotId = session.addPlot(first, input);
+assert.throws(
+  () => session.setPlotOutputs(plotId, [incompatible]),
+  /compatible/,
+);
+assert.throws(
+  () => session.setPlotOutputs(plotId, [second, second]),
+  /distinct/,
+);
+session.setPlotOutputs(plotId, [second]);
+assert.throws(
+  () => session.deleteRegions([second]),
+  (failure) =>
+    failure.name === "DeletionBlocked" &&
+    failure.blockers.some(
+      (blocker) =>
+        blocker.id === plotId && blocker.kind === "Live response plot",
+    ),
+);
+const plot = session.state.plots[0];
+assert.equal(scaledResponsePlot(session.state, plot), plot);
+assert.ok(session.write(input, "length = 200 mm").ok);
+const domain = scaledResponsePlot(session.state, plot);
+assert.equal(domain.low, plot.low);
+assert.ok(domain.high > 0.2);
+assert.deepEqual(
+  session.state.plots[0],
+  plot,
+  "autoscale does not change the saved range",
+);
+const worksheet = createWorksheetProjection();
+const lines = worksheet.sweep(session.state, {
+  ...domain,
+  outputs: plotOutputs(plot),
+});
+assert.equal(lines.length, 2);
+assert.equal(lines[0].points.length, 81);
+assert.equal(lines[1].points[80].y, 3 * domain.high);
+assert.equal(
+  worksheet.diagnostics().curveSamples,
+  81,
+  "outputs share a single sweep",
+);
+
+const decoded = await decodeWorkspace(archive(session.native()));
+assert.equal(
+  decoded.page.regions.find((r) => r.id === first).displayUnit,
+  "mm",
+);
+assert.deepEqual(decoded.page.plots[0].extraOutputs, [second]);
+session.setPlotOutputs(plotId, []);
+assert.equal(session.state.plots[0].extraOutputs, undefined);
+session.undo();
+assert.deepEqual(session.state.plots[0].extraOutputs, [second]);
+session.setResultDisplayUnit(first, "");
+assert.equal(
+  session.state.regions.find((r) => r.id === first).displayUnit,
+  undefined,
+);
+session.setPlotOutputs(plotId, []);
+const redundant = session.addPlot(second, input);
+session.arrange({
+  [plotId]: { x: 600, y: 200 },
+  [redundant]: { x: 1200, y: 200 },
+});
+const group = {
+  id: "group-plot-pair",
+  name: "Responses",
+  members: [plotId, redundant, input],
+  layout: "row",
+};
+const tool = {
+  id: "tool-plot-detail",
+  object: redundant,
+  editor: "response",
+  at: { x: 400, y: 300 },
+  width: 400,
+  height: 300,
+};
+session.setScene((scene) => ({
+  ...scene,
+  groups: [group],
+  tools: [tool],
+  viewpoints: [
+    {
+      id: "viewpoint-plot-pair",
+      name: "Both plots",
+      camera: { x: 0, y: 0, zoom: 1 },
+      positions: {
+        [plotId]: { x: 600, y: 200 },
+        [redundant]: { x: 1200, y: 200 },
+      },
+      groups: [group],
+      tools: [tool],
+    },
+  ],
+}));
+const assistant = createCanvasAssistant(session);
+const batch = (edits) => ({
+  explanation: "Consolidate the response plots without changing equations.",
+  batch: { expectedDocumentId: session.document.id, edits },
+});
+try {
+  const before = session.state;
+  const beforeScene = session.scene;
+  assistant.begin("plot-review");
+  const call = (name, args) => assistant.tool("plot-review", name, args);
+  const schema = call("capabilities", {}).editSchema.properties.edits.items
+    .oneOf;
+  for (const operation of [
+    "createPlot",
+    "setPlotOutputs",
+    "setPlotLineColor",
+    "deletePlot",
+    "deleteObjects",
+    "setResultDisplayUnit",
+  ])
+    assert.ok(
+      schema.some((edit) => edit.properties.operation.const === operation),
+    );
+  assert.throws(
+    () =>
+      call(
+        "prepare_edit",
+        batch([
+          {
+            operation: "setPlotOutputs",
+            plot: plotId,
+            extraOutputs: [incompatible],
+          },
+          { operation: "deletePlot", plot: redundant },
+        ]),
+      ),
+    /compatible/,
+  );
+  assert.throws(
+    () =>
+      call(
+        "prepare_edit",
+        batch([
+          { operation: "setPlotOutputs", plot: plotId, extraOutputs: [second] },
+          { operation: "deletePlot", plot: input },
+        ]),
+      ),
+    /existing worksheet plot/,
+  );
+  for (const [output, color, message] of [
+    [input, "#ffaaee", /output on this plot/],
+    [first, "var(--canvas-bg)", /six-digit hex/],
+  ])
+    assert.throws(
+      () =>
+        call(
+          "prepare_edit",
+          batch([
+            { operation: "setPlotLineColor", plot: plotId, output, color },
+          ]),
+        ),
+      message,
+    );
+  assert.deepEqual(session.state, before);
+  const proposal = call(
+    "prepare_edit",
+    batch([
+      { operation: "setPlotOutputs", plot: plotId, extraOutputs: [second] },
+      { operation: "setResultDisplayUnit", region: first, unit: "mm" },
+      {
+        operation: "setPlotLineColor",
+        plot: plotId,
+        output: second,
+        color: "#EA719E",
+      },
+      { operation: "deletePlot", plot: redundant },
+    ]),
+  );
+  assert.equal(proposal.status, "pending");
+  assert.equal(
+    proposal.diff.regions.find((change) => change.id === first).after
+      .displayUnit,
+    "mm",
+  );
+  assert.deepEqual(
+    proposal.diff.canvas.plots.find((change) => change.id === plotId).after
+      .extraOutputs,
+    [second],
+  );
+  assert.equal(
+    proposal.diff.canvas.plots.find((change) => change.id === redundant).after,
+    null,
+  );
+  assert.deepEqual(session.state, before);
+  assistant.apply(proposal.id);
+  assert.deepEqual(
+    session.state.plots.map((p) => p.id),
+    [plotId],
+  );
+  assert.deepEqual(session.state.plots[0].at, before.plots[0].at);
+  assert.equal(semanticKey(session.state), semanticKey(before));
+  assert.deepEqual(session.scene.groups[0].members, [plotId, input]);
+  assert.deepEqual(session.scene.viewpoints[0].groups[0].members, [
+    plotId,
+    input,
+  ]);
+  assert.equal(
+    session.scene.tools.length + session.scene.viewpoints[0].tools.length,
+    0,
+  );
+  assert.equal(session.scene.viewpoints[0].positions[redundant], undefined);
+  const inspection = call("inspect_plot", { id: plotId });
+  assert.equal(inspection.status, "derived-not-checked");
+  assert.equal(inspection.contextId, session.state.active);
+  assert.deepEqual(
+    inspection.series.map((s) => s.outputId),
+    [first, second],
+  );
+  assert.ok(inspection.series.every((s) => s.visible));
+  assert.equal(inspection.series[0].output.displayUnit, "mm");
+  assert.equal(inspection.series[1].colorOverride, "#ea719e");
+  const savedColor = await decodeWorkspace(archive(session.native()));
+  assert.deepEqual(savedColor.page.plots[0].lineColors, {
+    [second]: "#ea719e",
+  });
+  assert.ok(inspection.range.high > 0.2);
+  assert.equal(inspection.series[1].points.at(-1).y, 3 * inspection.range.high);
+  assistant.end("plot-review");
+  session.undo();
+  assert.deepEqual(session.state, before);
+  assert.deepEqual(session.scene, beforeScene);
+
+  assistant.begin("plot-direct", "direct-edits");
+  const applied = assistant.tool(
+    "plot-direct",
+    "prepare_edit",
+    batch([
+      {
+        operation: "createPlot",
+        input,
+        output: first,
+        extraOutputs: [second],
+        as: "combined",
+      },
+      {
+        operation: "placeObjects",
+        placements: [{ id: "$combined", at: { x: 700, y: 330 } }],
+      },
+      {
+        operation: "setPlotLineColor",
+        plot: "$combined",
+        output: second,
+        color: "#ffffff",
+      },
+    ]),
+  );
+  assert.equal(applied.status, "applied");
+  assert.deepEqual(session.state.plots.at(-1).extraOutputs, [second]);
+  const combined = session.state.plots.at(-1);
+  assert.deepEqual(combined.at, { x: 700, y: 330 });
+  assert.deepEqual(combined.lineColors, { [second]: "#ffffff" });
+  assert.equal(
+    assistant.tool(
+      "plot-direct",
+      "prepare_edit",
+      batch([
+        {
+          operation: "setPlotLineColor",
+          plot: combined.id,
+          output: second,
+          color: null,
+        },
+      ]),
+    ).status,
+    "applied",
+  );
+  assert.equal(session.state.plots.at(-1).lineColors, undefined);
+  session.undo();
+  assert.deepEqual(session.state.plots.at(-1).lineColors, {
+    [second]: "#ffffff",
+  });
+  session.setPlotOutputs(combined.id, []);
+  assert.equal(session.state.plots.at(-1).lineColors, undefined);
+  session.undo();
+  session.undo();
+  assert.deepEqual(session.state, before);
+
+  const check = (ids) =>
+    assistant.tool("plot-direct", "inspect_canvas", {
+      limit: 1,
+      deletionIds: ids,
+    });
+  const artifact = makeArtifact(
+    session.state,
+    first,
+    "plot span vs length from 1 to 30 mm",
+  );
+  session.setArtifacts([artifact]);
+  const withComputed = check([first]);
+  assert.equal(withComputed.deletion.canDelete, false);
+  const blockers = withComputed.deletion.blockers;
+  assert.deepEqual(
+    blockers.map(({ id, kind, selectable }) => ({ id, kind, selectable })),
+    [
+      { id: plotId, kind: "Live response plot", selectable: true },
+      { id: artifact.id, kind: "Computed result", selectable: false },
+    ],
+  );
+  assert.deepEqual(blockers[0].sources, [{ id: first, label: "span" }]);
+  assert.ok(
+    withComputed.references.some(({ label }) => label === blockers[1].label),
+  );
+  assert.equal(check([first, plotId]).deletion.blockers.length, 1);
+  assert.throws(() => check([]), /1–128/);
+  session.undo();
+  assert.equal(check([first, plotId]).deletion.canDelete, true);
+
+  const board = session.state;
+  const apply = (edits) =>
+    assistant.tool("plot-direct", "prepare_edit", batch(edits));
+  assert.throws(
+    () => apply([{ operation: "deleteObjects", ids: [input, plotId] }]),
+    /depend/,
+  );
+  assert.deepEqual(
+    session.state,
+    board,
+    "blocked mixed deletions leave the selected plot intact",
+  );
+  assert.equal(
+    apply([{ operation: "deleteObjects", ids: [plotId, first] }]).status,
+    "applied",
+  );
+  assert.ok(!session.state.regions.some((r) => r.id === first));
+  assert.ok(!session.state.plots.some((p) => p.id === plotId));
+  session.undo();
+  assert.deepEqual(session.state, board);
+
+  const modelInput = write("model_setting = 2 m");
+  const modelOutput = write("model_summary = 3 m");
+  const model = "deletion-guard-model";
+  session.makeModel(
+    {
+      id: model,
+      name: "Deletion guard model",
+      members: [modelInput, modelOutput],
+      inputs: [modelInput],
+      outputs: [modelOutput],
+      presentation: { primaryOutput: modelOutput, exploreInput: modelInput },
+    },
+    { x: 0, y: 0 },
+  );
+  for (const [id, field] of [
+    [modelInput, "Explore input"],
+    [modelOutput, "Primary output"],
+  ]) {
+    const deletion = check([id]).deletion;
+    assert.equal(deletion.canDelete, false);
+    assert.equal(deletion.blockers[0].id, model);
+    assert.equal(deletion.blockers[0].selectable, false);
+    assert.ok(deletion.blockers[0].remedy.includes(field));
+    assert.throws(
+      () => session.deleteRegions([id]),
+      (error) =>
+        error.name === "DeletionBlocked" && error.blockers[0].id === model,
+    );
+  }
+  session.exposeModel(model, [], []);
+  assert.equal(check([modelInput, modelOutput]).deletion.canDelete, true);
+} finally {
+  assistant.close();
+  session.dispose();
+}
+console.log(
+  "Unit preferences, multi-line plot authoring and agent discovery, guarded consolidation, direct and reviewed edits, shared sampling, automatic axes and Undo pass.",
+);
