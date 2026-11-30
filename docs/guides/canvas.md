@@ -473,7 +473,13 @@ adjusts wheel zoom sensitivity, but touchscreen pinch still follows your
 fingers directly. The setting stays in this browser, not in the workspace.
 Agents can inspect the current camera and zoom speed through `inspect_canvas`; input
 preferences remain user-controlled. Middle-drag or Space-drag also pans;
-double middle-click fits the work and Ctrl/Cmd+0 resets to 100%.
+open the **Zoom** menu (the current percentage) for **100%**, **Fit selection**,
+or **Fit all**. **Fit selection** is also in the selection commands and in
+**Ctrl/Cmd+K** search when there is a selection. It frames the selected visible
+objects without changing the worksheet or Undo history. Double middle-click and
+**Shift+1** still fit all the work; **Ctrl/Cmd+0** resets to 100%.
+Agents can use `look_at_canvas` with a visible object ID to examine that object
+without changing the user's camera.
 Drag blank space or Shift-click to select several objects. Movement and arrangement
 preserve mathematical meaning. Guides use nearby work; hold Alt to bypass alignment and
 docking. Passing over another object does not replace it or immediately rearrange it.

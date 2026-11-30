@@ -77,6 +77,7 @@ type SimpleOperation =
   | "marking.open";
 export type CommandRequest = { target: CommandTarget } & (
   | { operation: SimpleOperation }
+  | { operation: "selection.fit"; ids: readonly string[] }
   | {
       operation: "response.plot" | "response.live-plot";
       input: string;
@@ -97,9 +98,18 @@ type CommandOperation = CommandRequest["operation"];
 function commandRequest(
   operation: CommandOperation,
   target: CommandTarget,
-  parameters: { input?: string; output?: string; view?: string },
+  parameters: {
+    input?: string;
+    output?: string;
+    view?: string;
+    frameIds?: readonly string[];
+  },
 ): CommandRequest | undefined {
   switch (operation) {
+    case "selection.fit":
+      return parameters.frameIds?.length
+        ? { operation, target, ids: parameters.frameIds }
+        : undefined;
     case "response.plot":
     case "response.live-plot":
     case "definition.code":
@@ -157,6 +167,7 @@ export type CommandContext = {
   collapsed: boolean;
   canUndo: boolean;
   supportsArtifacts: boolean;
+  fitSelectionIds?: readonly string[];
 };
 
 export function commandTarget(
@@ -249,6 +260,7 @@ export function resolveCommands(
     intent: Intent | undefined,
     options: {
       toolbar?: string;
+      frameIds?: readonly string[];
       unavailable?: string;
       input?: string;
       output?: string;
@@ -589,7 +601,9 @@ export function resolveCommands(
   } else if (t.kind === "model") {
     add("model.enter", "Enter model", "enter", "edit");
     add("model.detail", "Show detail", "layers", "inspect");
-    add("canvas.fit", "Fit canvas", "focus", "explore");
+    add("canvas.fit", "Fit all", "focus", "explore", {
+      keywords: ["fit canvas", "fit page", "zoom"],
+    });
   } else if (t.kind === "selection") {
     add("selection.organize", "Organize", "organize", "edit", {
       undo: undoEffect("document", "Undo restores the previous arrangement."),
@@ -618,8 +632,17 @@ export function resolveCommands(
     add("reference.add", "Add reference", "reference", "connect", {
       undo: editUndo,
     });
-    add("canvas.fit", "Fit canvas", "focus", "inspect");
+    add("canvas.fit", "Fit all", "focus", "inspect", {
+      keywords: ["fit canvas", "fit page", "zoom"],
+    });
   }
+  if (c.fitSelectionIds?.length)
+    add("selection.fit", "Fit selection", "focus", undefined, {
+      frameIds: c.fitSelectionIds,
+      preview:
+        "Frame the selected objects without changing the worksheet or Undo history.",
+      keywords: ["zoom", "frame"],
+    });
   if (t.kind !== "canvas") {
     for (const [operation, label] of [
       ["selection.copy-png", "Copy as PNG"],
@@ -649,7 +672,7 @@ export function workspaceCommands(
 ): CanvasCommand[] {
   const target: CommandTarget = { kind: "canvas" };
   const commands: CanvasCommand[] = resolveCommands(
-    { ...c, target },
+    { ...c, target, fitSelectionIds: undefined },
     execute,
   ).map((command) => ({ ...command, intent: undefined }));
   const definitions: [

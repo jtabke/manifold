@@ -397,9 +397,18 @@ try {
         }),
       );
   });
-  await expect(
-    page.getByRole("button", { name: "Fit page", exact: true }),
-  ).toHaveText(`${Math.round(Math.exp(0.18) * 100)}%`);
+  const standardWheel = 1.12;
+  const burstZoom = standardWheel ** ((36 * 0.5) / 100);
+  await expect
+    .poll(() =>
+      canvas.evaluate((node) =>
+        Number(node.style.getPropertyValue("--canvas-zoom")),
+      ),
+    )
+    .toBeCloseTo(burstZoom, 8);
+  await expect(page.getByRole("button", { name: /^Zoom: / })).toHaveText(
+    `${Math.round(burstZoom * 100)}%`,
+  );
   await paint();
   const zoomAfter = await counts();
   assert.ok(
@@ -415,9 +424,9 @@ try {
   // Completion must consume the newest queued multi-object preview, even
   // when move and release arrive in the same task without an intervening RAF.
   await page.keyboard.press("ControlOrMeta+0");
-  await expect(
-    page.getByRole("button", { name: "Fit page", exact: true }),
-  ).toHaveText("100%");
+  await expect(page.getByRole("button", { name: /^Zoom: / })).toHaveText(
+    "100%",
+  );
   const first = page.locator('[data-region-id="fast-0"]');
   await first.locator(".er-math-line").click();
   await page
@@ -796,7 +805,7 @@ try {
   assert.equal(await page.evaluate(() => window.navigationWrites.length), 0);
   // Crossing a semantic level changes the settled camera/scene snapshot. The
   // memory effect must still debounce, rather than saving in its cleanup.
-  for (const deltaY of [-18, -1, -1, -1]) {
+  for (const deltaY of [-180, -1, -1, -1]) {
     await canvas.evaluate((node, deltaY) => {
       const rect = node.getBoundingClientRect();
       node.dispatchEvent(
@@ -824,7 +833,10 @@ try {
     1,
     "exit flushes only the newest camera snapshot",
   );
-  assert.ok(Math.abs(memory[0].camera.zoom - Math.exp(0.29)) < 1e-6);
+  assert.ok(
+    Math.abs(memory[0].camera.zoom - standardWheel ** ((8 + 180 + 3) / 100)) <
+      1e-6,
+  );
   await page.clock.runFor(400);
   assert.equal(
     await page.evaluate(() => window.navigationWrites.length),

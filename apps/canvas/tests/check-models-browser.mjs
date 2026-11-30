@@ -178,7 +178,8 @@ try {
   );
   await expect(page.locator(`[data-region-id="${temp}"]`)).toBeVisible();
   await expect(page.getByLabel("Data source cooling.csv")).toBeVisible();
-  await page.getByRole("button", { name: "Fit page", exact: true }).click();
+  await page.getByRole("button", { name: /^Zoom: / }).click();
+  await page.getByRole("button", { name: "Fit all", exact: true }).click();
   await expect(page.getByLabel("Model hierarchy")).toContainText(
     "Thermal balance",
   );

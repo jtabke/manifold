@@ -86,6 +86,7 @@ type CommandPorts = {
     detail: (id: string) => void;
     group: (ids: string[]) => void;
   };
+  fitSelection: (ids: readonly string[]) => void;
   shell: Record<ShellAction, () => void>;
 };
 
@@ -131,6 +132,8 @@ export function dispatchCanvasCommand(
     { id } = target;
   const { session, accepted, worksheet, plots, datasets, models } = o;
   switch (command.operation) {
+    case "selection.fit":
+      return o.fitSelection(command.ids);
     case "selection.copy-png":
     case "selection.save-png":
       if (o.canvas.current) {

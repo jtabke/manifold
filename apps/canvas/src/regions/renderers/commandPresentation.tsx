@@ -52,7 +52,10 @@ export function compactContextActions(actions: CanvasAction[]): CanvasAction[] {
   // Keep explicit multi-selection operations at the top level too.
   first.push(
     ...actions.filter(
-      (a) => a.id === "selection.group" || a.id === "selection.model",
+      (a) =>
+        a.id === "selection.group" ||
+        a.id === "selection.model" ||
+        a.id === "selection.fit",
     ),
   );
   const plots = actions.filter(
@@ -95,5 +98,6 @@ export const presentCommand = (
       ? "inspect"
       : undefined),
   unavailable: command.unavailable,
+  restoreFocus: command.id === "selection.fit" || command.id === "canvas.fit",
   run: () => executeCommand(command),
 });

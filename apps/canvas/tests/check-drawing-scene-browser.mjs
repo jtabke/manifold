@@ -52,7 +52,8 @@ try {
           requestAnimationFrame(() => requestAnimationFrame(resolve)),
         ),
     );
-  await page.getByRole("button", { name: "Fit page", exact: true }).click();
+  await page.getByRole("button", { name: /^Zoom: / }).click();
+  await page.getByRole("button", { name: "Fit all", exact: true }).click();
   await paint();
   const screen = (p) =>
     page.locator(".er-canvas").evaluate((node, p) => {

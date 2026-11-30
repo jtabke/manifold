@@ -46,10 +46,10 @@ const shortcutGroups: Record<string, readonly ShortcutEntry[]> = {
       "Zoom in / out",
       "Canvas focus, not while typing. Plus / minus keys.",
     ],
-    ["Shift + 1", "Fit page", "Canvas focus; customizable.", "canvas.fit"],
+    ["Shift + 1", "Fit all", "Canvas focus; customizable.", "canvas.fit"],
     [
       "Double middle-click",
-      "Fit page by gesture",
+      "Fit all by gesture",
       "Fixed canvas gesture; independent of its configurable keyboard binding.",
     ],
     ["⌘ / Ctrl + 0", "Reset zoom to 100%", "Canvas focus."],

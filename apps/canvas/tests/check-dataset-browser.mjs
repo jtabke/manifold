@@ -250,7 +250,8 @@ try {
     await page
       .getByRole("button", { name: "Select measurement row 2", exact: true })
       .click();
-    await page.getByRole("button", { name: "Fit page", exact: true }).click();
+    await page.getByRole("button", { name: /^Zoom: / }).click();
+    await page.getByRole("button", { name: "Fit all", exact: true }).click();
     await captureEvidence(page, {
       path: "/tmp/manifold-dataset/restored-dataset.png",
     });

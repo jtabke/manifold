@@ -732,13 +732,14 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
 
   const editor = useRef<HTMLTextAreaElement>(null),
     canvas = useRef<HTMLDivElement>(null),
-    skipBlur = useRef(false);
+    skipBlur = useRef(false),
+    paletteOrigin = useRef<HTMLElement | SVGElement | null>(null);
   const navigation = useCanvasNavigation(
     canvas,
     zoom,
     setZoom,
     !artifactMode || areaCanvasVisible,
-    () => fit(),
+    () => fitAll(),
   );
   const selectedPlot = page.plots.find((plot) => plot.id === selected),
     selectedId =
@@ -1545,6 +1546,12 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     return ids;
   }, [page, selectedId, p]);
   const begin = (id: string, span?: { start: number; end: number }) => {
+    // Search can open over an active draft. Editing that same definition
+    // should resume the draft, not replace it with the accepted text.
+    if (editing === id || (editing && !commit())) {
+      editor.current?.focus({ preventScroll: true });
+      return;
+    }
     if (page.regions.find((r) => r.id === id)?.external) {
       setReferenceEditor(id);
       return;
@@ -1752,7 +1759,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     setMessage("");
   };
   const branch = () => branchFor(selectedId);
-  const fit = () => {
+  const fitAll = () => {
     revealAreaCanvas.current?.();
     requestAnimationFrame(() => {
       const bounds = systemActive
@@ -1804,23 +1811,53 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           (viewport.clientHeight - 160) / bounds.height,
         ),
       );
-      setZoom(z);
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() =>
-          scrollCanvasTo(viewport, {
-            left: bounds.x * z - 60,
-            top: bounds.y * z - 110,
-          }),
-        ),
-      );
+      navigation.frame(z, bounds.x * z - 60, bounds.y * z - 110);
     });
   };
-  const openShortcuts = () => {
-    if (
-      document.activeElement instanceof HTMLTextAreaElement &&
-      document.activeElement.closest(".er-region.is-editing")
-    )
+  const fitSelection = (ids: readonly string[]) => {
+    const viewport = canvas.current;
+    if (!viewport?.clientWidth || !viewport.clientHeight) return;
+    const bounds = frameBounds(readCanvasFrames(new Set(ids)));
+    if (!bounds) return;
+    const z = Math.max(
+      0.1,
+      Math.min(
+        2,
+        (viewport.clientWidth - 120) / bounds.width,
+        (viewport.clientHeight - 120) / bounds.height,
+      ),
+    );
+    navigation.frame(
+      z,
+      (bounds.x + bounds.width / 2) * z - viewport.clientWidth / 2,
+      (bounds.y + bounds.height / 2) * z - viewport.clientHeight / 2,
+    );
+  };
+  const visibleFitIds = (ids: readonly string[]) =>
+    areaCanvasVisible
+      ? ids.filter(
+          (id) =>
+            hierarchy.visible(id) &&
+            !spatial.hidden.has(id) &&
+            !spatial.closed.has(id) &&
+            !!spatial.frame(id),
+        )
+      : [];
+  const viewSelection =
+    selectionDetail?.kind === "plot" && selectionDetail.owner === selected
+      ? artifactFocus?.view || selectionDetail.view
+      : undefined;
+  const fitSelectionIds = visibleFitIds(
+    canvasSelection.length
+      ? canvasSelection
+      : [viewSelection || selected].filter((id): id is string => !!id),
+  );
+  const preserveDraft = () => {
+    if (editor.current && document.activeElement === editor.current)
       skipBlur.current = true;
+  };
+  const openShortcuts = () => {
+    preserveDraft();
     setPalette(undefined);
     setActionMenu(undefined);
     setShortcutsOpen(true);
@@ -1831,7 +1868,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         paletteOpen("search");
         break;
       case "canvas.fit":
-        fit();
+        fitAll();
         break;
       case "canvas.undo":
         undo();
@@ -1844,7 +1881,22 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         break;
     }
   };
+  const closePalette = () => {
+    setPalette(undefined);
+    const origin = paletteOrigin.current;
+    paletteOrigin.current = null;
+    if (origin?.isConnected) origin.focus({ preventScroll: true });
+    else canvas.current?.focus({ preventScroll: true });
+  };
   const paletteOpen = (kind: "slash" | "search") => {
+    if (!palette) {
+      const origin = document.activeElement;
+      paletteOrigin.current =
+        origin instanceof HTMLElement || origin instanceof SVGElement
+          ? origin
+          : null;
+      if (kind === "search") preserveDraft();
+    }
     setPalette(kind);
     setQuery("");
     setConcept(undefined);
@@ -1916,7 +1968,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         event.preventDefault();
         const rect = canvas.current?.getBoundingClientRect();
         if (rect) {
-          const focusedObject = canvasObjectId(event.target as Element);
+          const focusedObject = fitObjectId(target);
           const point = (event.code !== "Space" &&
             focusedObject &&
             overlaps.keyboardPoint(focusedObject)) ||
@@ -3072,6 +3124,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       setMessage((error as Error).message);
     }
   };
+  const fitObjectId = (element: Element) =>
+    element.closest<SVGElement>("[data-drawing-id]")?.dataset.drawingId ||
+    canvasObjectId(element);
   const actionTarget = (element: Element) => {
     const hit = element.closest<HTMLElement>(canvasObjectSelector);
     if (!hit) return;
@@ -3139,12 +3194,15 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         return;
       }
     }
+    const hit = document.elementFromPoint(x, y);
+    const frameObject =
+      hit && canvas.current?.contains(hit) ? fitObjectId(hit) : undefined;
     overlaps.capture(x, y);
     setChoosingOverlap(false);
     if (
       !(
         canvasSelection.length > 1 &&
-        (!target || canvasSelection.includes(target))
+        (!target || canvasSelection.includes(frameObject || target))
       )
     )
       setCanvasSelection([]);
@@ -3159,6 +3217,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       x,
       y,
       target,
+      frameObject,
       held,
       mode,
       world: canvasPoint(x, y),
@@ -3305,6 +3364,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     setEditing(undefined);
     return true;
   };
+  const navigateAfterEditing = (navigate: () => void) => {
+    if (finishCommandEdit()) navigate();
+    else editor.current?.focus({ preventScroll: true });
+  };
   const beforeModelAction = () => {
     if (!finishCommandEdit()) return false;
     revertExploration();
@@ -3419,14 +3482,15 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         selected: canvasSelection,
         views: independentViews,
         author: (source, at) => setAuthoringModel({ source, at }),
-        enter: hierarchy.go,
+        enter: (id) => navigateAfterEditing(() => hierarchy.go(id)),
         detail: (id) => hierarchy.setDetail((d) => ({ ...d, [id]: "detail" })),
         group: prepareModel,
       },
+      fitSelection,
       shell: {
         "selection.organize": organizeSelection,
         "selection.group": groupSelection,
-        "canvas.fit": fit,
+        "canvas.fit": fitAll,
         "canvas.new": newCanvas,
         "data.import": () => csvFile.current?.click(),
         "reference.add": () => setReferenceEditor("new"),
@@ -3461,9 +3525,12 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       setMessage(command.unavailable);
       return;
     }
-    setPalette(undefined);
+    const fit = command.id === "selection.fit" || command.id === "canvas.fit";
+    if (palette && fit) closePalette();
+    else setPalette(undefined);
     setActionMenu(undefined);
-    if (command.id !== "quantity.trace-values") setTraceRequest(undefined);
+    if (!fit && command.id !== "quantity.trace-values")
+      setTraceRequest(undefined);
     try {
       command.run();
       setRecentCommands((recent) =>
@@ -3513,19 +3580,41 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     </>
   );
   const selectedContext = palette
-    ? commandContextFor(
-        selectedPlot?.output || selected || selectedId,
-        selectedPlot
-          ? { owner: selectedPlot.output, kind: "plot", view: selectedPlot.id }
-          : selectionDetail,
-        canvasSelection,
-      )
+    ? {
+        ...commandContextFor(
+          selectedPlot?.output || selected || selectedId,
+          selectedPlot
+            ? {
+                owner: selectedPlot.output,
+                kind: "plot",
+                view: selectedPlot.id,
+              }
+            : selectionDetail,
+          canvasSelection,
+        ),
+        fitSelectionIds,
+      }
     : undefined;
   const selectedCommands = selectedContext
     ? resolveCommands(selectedContext, dispatchCommand)
     : [];
   const menuContext = actionMenu
-    ? commandContextFor(actionMenu.target, selectionDetail, canvasSelection)
+    ? {
+        ...commandContextFor(
+          actionMenu.target,
+          selectionDetail,
+          canvasSelection,
+        ),
+        fitSelectionIds: visibleFitIds(
+          canvasSelection.length > 1
+            ? canvasSelection
+            : actionMenu.frameObject
+              ? [actionMenu.frameObject]
+              : actionMenu.target
+                ? [actionMenu.target]
+                : [],
+        ),
+      }
     : undefined;
   const workspaceContext = selectedContext || menuContext;
   const globalCommands = workspaceContext
@@ -4225,7 +4314,13 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   }}
                   display={navigation.display}
                   zoomBy={navigation.zoomBy}
-                  fit={fit}
+                  fitAll={fitAll}
+                  resetZoom={navigation.resetZoom}
+                  fitSelection={
+                    fitSelectionIds.length
+                      ? () => fitSelection(fitSelectionIds)
+                      : undefined
+                  }
                 />
               </div>
             </div>
@@ -6418,6 +6513,19 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                 <details className="er-selection-more">
                   <summary>More</summary>
                   <div className="er-selection-more-actions">
+                    <button
+                      data-command-id="selection.fit"
+                      onClick={(event) => {
+                        const more = event.currentTarget.closest("details");
+                        more
+                          ?.querySelector("summary")
+                          ?.focus({ preventScroll: true });
+                        if (more) more.open = false;
+                        fitSelection(canvasSelection);
+                      }}
+                    >
+                      Fit selection
+                    </button>
                     {quickContext && selectionEdits}
                     {selectedFrames.length > 1 && (
                       <button onClick={organizeSelection}>
@@ -6575,6 +6683,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             query={query}
             setQuery={setQuery}
             setPalette={setPalette}
+            close={closePalette}
             addConcept={(name) => {
               if (name === "Data") {
                 const command = globalCommands.find(
@@ -6613,8 +6722,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             paletteCommands={paletteCommands}
             recentCommands={recentCommands}
             executeCommand={executeCommand}
-            enterModel={hierarchy.go}
-            revealRegion={hierarchy.reveal}
+            enterModel={(id) => navigateAfterEditing(() => hierarchy.go(id))}
+            revealRegion={(id) =>
+              navigateAfterEditing(() => hierarchy.reveal(id))
+            }
             regionOwner={hierarchy.owner}
           />
         )}

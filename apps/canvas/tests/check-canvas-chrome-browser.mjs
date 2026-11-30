@@ -20,7 +20,11 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(base);
   const title = page.getByLabel("Document title", { exact: true });
-  const button = (name) => page.getByRole("button", { name, exact: true });
+  const button = (name) =>
+    page.getByRole("button", {
+      name: name === "Zoom" ? /^Zoom: / : name,
+      exact: true,
+    });
   const current = () => {
     const id = new URL(page.url()).searchParams.get("canvas");
     return readWorkspace(
@@ -119,7 +123,13 @@ try {
     }));
     expect(layout.scroll).toBeLessThanOrEqual(layout.width);
     expect(layout.canvas).toBeGreaterThan(600);
-    for (const name of ["File", "View", "Shapes", "More drawing tools"]) {
+    for (const name of [
+      "File",
+      "View",
+      "Shapes",
+      "More drawing tools",
+      "Zoom",
+    ]) {
       await button(name).click();
       await expect(button(name)).toHaveAttribute("aria-expanded", "true");
       const panel = page.getByRole("group", {
@@ -141,7 +151,7 @@ try {
       "Download file",
       "Select / Edit",
       "Pan canvas",
-      "Fit page",
+      "Zoom",
       "Keyboard shortcuts",
     ]) {
       const bounds = await button(name).boundingBox();

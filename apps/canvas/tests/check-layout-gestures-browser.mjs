@@ -267,8 +267,10 @@ try {
         }),
       );
     }, deltaY);
-  await pinch(20);
-  await expect(page.locator(".er-zoom")).toContainText("82%");
+  const zoom = page.getByRole("button", { name: /^Zoom: / });
+  // Use a fractional canvas scale for the layout assertions below.
+  await pinch(175);
+  await expect(zoom).toHaveAccessibleName("Zoom: 82%");
   const peerPosition = () =>
     gainRegion.evaluate((node) => {
       const [dx, dy] = node.style.translate.split(" ").map(Number.parseFloat);
@@ -303,8 +305,8 @@ try {
   assert.equal(accepted.document.sequence, threeMembers.document.sequence + 1);
   assert.equal(readScene(accepted.document).groups[0].members.length, 2);
   await undo(threeMembers);
-  await pinch(-20);
-  await expect(page.locator(".er-zoom")).toContainText("100%");
+  await pinch(-175);
+  await expect(zoom).toHaveAccessibleName("Zoom: 100%");
   const splitBaseline = await readWorkspace(page);
   await start(region.getByRole("button", { name: "Move F", exact: true }));
   await pause();

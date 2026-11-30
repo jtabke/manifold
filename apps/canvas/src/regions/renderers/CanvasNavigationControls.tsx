@@ -1,5 +1,6 @@
-import { Hand, HelpCircle, Scan } from "lucide-react";
+import { Hand, HelpCircle } from "lucide-react";
 import { useSyncExternalStore } from "react";
+import { CanvasCommandMenu } from "./CanvasCommandMenu";
 import type { ZoomDisplay } from "../interaction/useCanvasNavigation";
 export function CanvasNavigationControls({
   visible,
@@ -7,7 +8,9 @@ export function CanvasNavigationControls({
   setHand,
   display,
   zoomBy,
-  fit,
+  fitAll,
+  fitSelection,
+  resetZoom,
   shortcuts,
   fitShortcut,
 }: {
@@ -16,11 +19,14 @@ export function CanvasNavigationControls({
   setHand: (value: boolean) => void;
   display: ZoomDisplay;
   zoomBy: (direction: -1 | 1) => void;
-  fit: () => void;
+  fitAll: () => void;
+  fitSelection?: () => void;
+  resetZoom: () => void;
   shortcuts: () => void;
   fitShortcut: string;
 }) {
   const zoom = useSyncExternalStore(display.subscribe, display.read);
+  const percent = `${zoom < 0.25 ? Number((zoom * 100).toFixed(1)) : Math.round(zoom * 100)}%`;
   return (
     <div
       className="er-zoom"
@@ -49,15 +55,27 @@ export function CanvasNavigationControls({
       >
         −
       </button>
-      <button
-        aria-label="Fit page"
-        title={`Fit page (double middle-click${fitShortcut === "Unassigned" ? "" : ` or ${fitShortcut}`})`}
-        onClick={fit}
+      <CanvasCommandMenu
+        label="Zoom"
+        triggerText={percent}
+        description={`Zoom: ${percent}`}
+        align="right"
+        preserveEditableFocus
       >
-        <Scan size={13} aria-hidden="true" />{" "}
-        {zoom < 0.25 ? Number((zoom * 100).toFixed(1)) : Math.round(zoom * 100)}
-        %
-      </button>
+        <button type="button" onClick={resetZoom}>
+          100%
+        </button>
+        <button type="button" onClick={fitSelection} disabled={!fitSelection}>
+          Fit selection
+        </button>
+        <button
+          type="button"
+          title={`Fit all (double middle-click${fitShortcut === "Unassigned" ? "" : ` or ${fitShortcut}`})`}
+          onClick={fitAll}
+        >
+          Fit all
+        </button>
+      </CanvasCommandMenu>
       <button
         aria-label="Zoom in"
         onClick={() => zoomBy(1)}

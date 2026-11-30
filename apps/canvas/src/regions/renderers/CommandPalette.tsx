@@ -14,6 +14,7 @@ type Props = {
   query: string;
   setQuery: (query: string) => void;
   setPalette: (mode: "slash" | "search" | undefined) => void;
+  close: () => void;
   addConcept: (name: string) => void;
   requestedConnection?: CanvasCommand;
   requestedPlot?: CanvasCommand;
@@ -33,6 +34,7 @@ export function CommandPalette({
   query,
   setQuery,
   setPalette,
+  close,
   addConcept,
   requestedConnection,
   requestedPlot,
@@ -68,14 +70,25 @@ export function CommandPalette({
   );
 
   return (
-    <div className="er-scrim" onMouseDown={() => setPalette(undefined)}>
+    <div className="er-scrim" onMouseDown={close}>
       <section
         className="er-palette"
+        data-canvas-controls=""
         aria-label={
           palette === "slash" ? "Add to canvas" : "Objects and commands"
         }
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
+          if (
+            e.key === "Escape" &&
+            !e.nativeEvent.isComposing &&
+            e.keyCode !== 229
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            close();
+            return;
+          }
           if (
             !["ArrowUp", "ArrowDown"].includes(e.key) ||
             e.nativeEvent.isComposing ||
@@ -117,10 +130,6 @@ export function CommandPalette({
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === "Escape") {
-                e.stopPropagation();
-                setPalette(undefined);
-              }
               if (e.key === "Enter") {
                 e.preventDefault();
                 const first = e.currentTarget
@@ -132,10 +141,7 @@ export function CommandPalette({
               }
             }}
           />
-          <button
-            aria-label="Close commands"
-            onClick={() => setPalette(undefined)}
-          >
+          <button aria-label="Close commands" onClick={close}>
             <X size={15} />
           </button>
         </header>

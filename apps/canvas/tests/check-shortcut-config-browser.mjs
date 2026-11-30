@@ -341,9 +341,12 @@ try {
     dialog.getByRole("button", { name: "Import JSON…", exact: true }),
   ).toBeEnabled();
   await page.keyboard.press("Escape");
+  const zoom = page.getByRole("button", { name: /^Zoom: / });
+  await zoom.click();
   await expect(
-    page.getByRole("button", { name: "Fit page", exact: true }),
+    page.getByRole("button", { name: "Fit all", exact: true }),
   ).toHaveAttribute("title", /F8/);
+  await page.keyboard.press("Escape");
   const toolbar = page.getByRole("toolbar", {
     name: "Drawing and diagram tools",
   });
@@ -366,11 +369,14 @@ try {
   await count(0);
   await page.keyboard.press("F9");
   await count(1);
-  await page.getByRole("button", { name: "Fit page", exact: true }).click();
-  const fitted = await page.locator(".er-zoom").textContent();
+  await zoom.click();
+  await page.getByRole("button", { name: "Fit all", exact: true }).click();
+  await expect(zoom).not.toHaveAttribute("aria-expanded", "true");
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const fitted = await zoom.textContent();
   await page.keyboard.press("ControlOrMeta+0");
   await page.keyboard.press("F8");
-  await expect(page.locator(".er-zoom")).toHaveText(fitted);
+  await expect(zoom).toHaveText(fitted);
   await customize();
   const beforeFailure = await stored();
   await page.evaluate((key) => {

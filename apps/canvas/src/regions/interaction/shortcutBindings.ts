@@ -1,7 +1,7 @@
 /** Personal canvas bindings. Editor keys and gestures are intentionally outside this contract. */
 export const shortcutActions = [
   { id: "search.open", label: "Search objects and commands", keys: ["Mod+K"] },
-  { id: "canvas.fit", label: "Fit page", keys: ["Shift+1"] },
+  { id: "canvas.fit", label: "Fit all", keys: ["Shift+1"] },
   { id: "canvas.undo", label: "Undo", keys: ["Mod+Z"] },
   { id: "canvas.redo", label: "Redo", keys: ["Mod+Shift+Z", "Mod+Y"] },
   { id: "help.shortcuts", label: "Keyboard shortcuts", keys: [] },

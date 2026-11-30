@@ -21,6 +21,8 @@ export function CanvasCommandMenu({
   closeOnAction = true,
   triggerRef,
   triggerClassName,
+  triggerText,
+  preserveEditableFocus = false,
 }: {
   label: string;
   icon?: ReactNode;
@@ -32,14 +34,24 @@ export function CanvasCommandMenu({
   closeOnAction?: boolean;
   triggerRef?: RefObject<HTMLButtonElement | null>;
   triggerClassName?: string;
+  triggerText?: string;
+  preserveEditableFocus?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const localTrigger = useRef<HTMLButtonElement>(null);
+  const preservedFocus = useRef<Element | null>(null);
   const trigger = triggerRef ?? localTrigger;
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: 0, top: 0 });
+  const restoreFocus = () => {
+    if (
+      !preservedFocus.current ||
+      document.activeElement !== preservedFocus.current
+    )
+      trigger.current?.focus({ preventScroll: true });
+  };
   useLayoutEffect(() => {
     if (!open) return;
     const place = () => {
@@ -88,7 +100,7 @@ export function CanvasCommandMenu({
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
-      trigger.current?.focus({ preventScroll: true });
+      restoreFocus();
     };
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", escape, true);
@@ -113,13 +125,28 @@ export function CanvasCommandMenu({
         className={triggerClassName}
         title={description ?? label}
         data-active={active}
-        aria-label={active && activeTool ? `${label}: ${activeTool}` : label}
+        aria-label={
+          triggerText !== undefined
+            ? `${label}: ${triggerText}`
+            : active && activeTool
+              ? `${label}: ${activeTool}`
+              : label
+        }
         aria-expanded={open}
         aria-controls={id}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (!open && preserveEditableFocus) {
+            preservedFocus.current =
+              document.activeElement?.closest(
+                "input,textarea,select,[contenteditable=true]",
+              ) ?? null;
+            restoreFocus();
+          }
+          setOpen(!open);
+        }}
       >
         {icon}
-        <span>{(active && activeTool) || label}</span>
+        <span>{triggerText ?? ((active && activeTool) || label)}</span>
         <ChevronDown size={12} aria-hidden="true" />
       </button>
       {open && (
@@ -133,7 +160,7 @@ export function CanvasCommandMenu({
           onClick={(event) => {
             const button = (event.target as Element).closest("button");
             if (!closeOnAction || !button || button.disabled) return;
-            trigger.current?.focus({ preventScroll: true });
+            restoreFocus();
             setOpen(false);
           }}
         >

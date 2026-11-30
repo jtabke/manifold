@@ -17,6 +17,7 @@ export type CanvasAction = {
   intent?: Intent;
   unavailable?: string;
   hint?: string;
+  restoreFocus?: boolean;
 } & (
   | { run: () => void; items?: never }
   | { items: CanvasAction[]; run?: never }
@@ -26,6 +27,7 @@ export type ActionMenuLocation = {
   y: number;
   world: { x: number; y: number };
   target?: string;
+  frameObject?: string;
   /** Only the visual anchor; world and target always describe the invocation on the canvas. */
   anchor?: DOMRect;
   held: boolean;
@@ -101,8 +103,12 @@ export function CanvasActionMenu({
     : Math.max(140, Math.min(window.innerHeight - 150, location.y));
   const dismiss = () => {
     close();
-    if (origin.current instanceof HTMLElement && origin.current.isConnected)
-      origin.current.focus({ preventScroll: true });
+    const invoker = origin.current;
+    if (
+      (invoker instanceof HTMLElement || invoker instanceof SVGElement) &&
+      invoker.isConnected
+    )
+      invoker.focus({ preventScroll: true });
   };
   const choose = (index?: number) => {
     const action =
@@ -117,7 +123,8 @@ export function CanvasActionMenu({
       setGroup(action.key);
       return;
     }
-    if (action.id !== "menu.back") current.current.close();
+    if (action.restoreFocus) dismiss();
+    else if (action.id !== "menu.back") current.current.close();
     action.run();
   };
   useLayoutEffect(() => {

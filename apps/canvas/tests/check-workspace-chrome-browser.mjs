@@ -124,11 +124,14 @@ try {
       for (const name of [
         "Pen",
         "Open canvas actions",
-        "Fit page",
+        "Zoom",
         "Zoom in",
         "Keyboard shortcuts",
       ]) {
-        const control = rail.getByRole("button", { name, exact: true });
+        const control = rail.getByRole("button", {
+          name: name === "Zoom" ? /^Zoom: / : name,
+          exact: true,
+        });
         await control.scrollIntoViewIfNeeded();
         expect(
           await control.evaluate((n) => {

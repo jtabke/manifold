@@ -188,6 +188,11 @@ export function useCanvasNavigation(
     },
     [canvas, zoomFrame, settleZoom],
   );
+  const resetZoom = () => zoomAt(1);
+  const frame = (zoom: number, x: number, y: number) => {
+    pending.current = { zoom, at: { x, y } };
+    settleZoom();
+  };
   const zoomBy = useCallback(
     (direction: -1 | 1) =>
       zoomAt(
@@ -517,6 +522,8 @@ export function useCanvasNavigation(
     hand,
     setHand,
     zoomBy,
+    resetZoom,
+    frame,
     zoomSpeed,
     setZoomSpeed,
     display,

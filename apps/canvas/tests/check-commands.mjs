@@ -87,6 +87,41 @@ for (const supportsArtifacts of [false, true]) {
     );
   }
 }
+// A clicked child view has an exact frame ID, separate from its source equation.
+{
+  const fitRequests = [];
+  const contextWithFrame = context(
+    power,
+    { owner: power, kind: "plot", view: "primary-view" },
+    { fitSelectionIds: ["child-view"] },
+  );
+  const record = (request) => fitRequests.push(request);
+  const fit = searchCommands(
+    resolveCommands(contextWithFrame, record),
+    "fit selection",
+    [],
+  )[0];
+  assert.equal(fit.id, "selection.fit");
+  assert.equal(fit.undo.kind, "navigation");
+  fit.run();
+  assert.deepEqual(fitRequests, [
+    {
+      operation: "selection.fit",
+      target: contextWithFrame.target,
+      ids: ["child-view"],
+    },
+  ]);
+  assert(
+    !workspaceCommands(contextWithFrame, record).some(
+      (command) => command.id === "selection.fit",
+    ),
+  );
+  assert(
+    !resolveCommands(context(), record).some(
+      (command) => command.id === "selection.fit",
+    ),
+  );
+}
 const c = context(power),
   commands = resolveCommands(c, execute);
 const toolbar = toolbarCommands(commands, "equation"),
