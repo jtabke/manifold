@@ -143,6 +143,14 @@ const companion = await startCompanion({
           );
           answer = "Combined the plots.";
         } else if (text.startsWith("Hold")) {
+          if (text.startsWith("Hold during reload"))
+            listener({
+              type: "message_update",
+              assistantMessageEvent: {
+                type: "text_delta",
+                delta: "Partial answer before reload.",
+              },
+            });
           await new Promise((resolve) => {
             release = resolve;
           });
@@ -212,10 +220,11 @@ try {
   await page.goto(base);
   await readWorkspace(page);
   const original = await readWorkspaceBytes(page);
-  await page.getByRole("button", { name: "Ask agent", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Use built-in Pi", exact: true })
-    .click();
+  const askAssistant = page.getByRole("button", {
+    name: "Ask assistant",
+    exact: true,
+  });
+  await askAssistant.click();
   const panel = page.getByRole("dialog", {
       name: "Canvas assistant Pi · experimental",
       exact: true,
@@ -242,6 +251,10 @@ try {
     ).toHaveCount(0);
     await expect(input).toHaveValue("");
   };
+  await expect(panel).toBeVisible();
+  await expect(input).toBeFocused();
+  assert.equal(connections.length, 0);
+  assert.equal(requests.length, 0);
   await expect(picker).toContainText("Engineering Alpha");
   await expect(picker).toContainText("Thinking Low");
   await openPicker();
@@ -355,6 +368,21 @@ try {
   ).toBeDisabled();
   await input.press("Enter");
   await expect(input).toHaveValue("Over the queue limit");
+  await panel.getByRole("button", { name: "Hide chat" }).click();
+  await expect(panel).toBeHidden();
+  const restore = page.getByRole("button", {
+    name: "Restore canvas assistant",
+  });
+  await expect(restore).toBeFocused();
+  await askAssistant.click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("Over the queue limit");
+  await expect(queue).toContainText("First follow-up");
+  await expect(queue).toContainText("Second follow-up");
+  await expect(
+    panel.getByRole("button", { name: "Stop request" }),
+  ).toBeVisible();
+  assert.equal(sessions, 1, "hiding and reopening preserve the live session");
   await input.fill("");
   await queue.getByRole("button", { name: "Remove queued message 2" }).click();
   assert.equal(
@@ -541,9 +569,11 @@ try {
   await expect(queue).toContainText("1 screenshot");
   await expect(draftImages).toHaveCount(0);
   release();
+  await expect
+    .poll(() => requests.at(-1)?.text)
+    .toMatch(/^Check the queued screenshot/);
   await expect(picker).toBeEnabled();
   await expect(queue).toHaveCount(0);
-  assert.match(requests.at(-1).text, /^Check the queued screenshot/);
   assert.equal(requests.at(-1).images.length, 1);
   assert.equal(await readWorkspaceBytes(page), priorBytes);
   // A dropped bridge must not carry direct editing into a new Pi session.
@@ -558,9 +588,105 @@ try {
   assert.equal(await readWorkspaceBytes(page), priorBytes);
   const saved = JSON.stringify((await readWorkspace(page)).page);
   assert(!saved.includes("engine-a") && !saved.includes("engine-b"));
+
+  // Reload keeps sent text only; it must not reconnect or resume work.
+  page.once("dialog", (dialog) => dialog.accept());
+  await permissions.selectOption("direct-edits");
+  release = undefined;
+  await input.fill("Hold during reload");
+  await input.press("Enter");
+  await expect.poll(() => typeof release).toBe("function");
+  await expect(panel).toContainText("Partial answer before reload.");
+  await enqueue("Unsent follow-up before reload");
+  await input.fill("Unsent draft before reload");
+  await attach();
+  await expect(draftImages.getByRole("img")).toHaveCount(1);
+  const turnsBeforeReload = requests.length;
+  const canvasUrl = page.url();
+  await page.reload();
+  await expect(panel).toBeVisible();
+  const history = panel.getByRole("region", { name: "Conversation history" });
+  const interrupted = history.getByRole("region", { name: "Chat turn" }).last();
+  await expect(interrupted).toContainText("Hold during reload");
+  await expect(interrupted).toContainText("Disconnected");
+  await expect(interrupted).toContainText("Partial answer before reload.");
+  await expect(history).toContainText("Propose after reconnect");
+  await expect(history).toContainText("A note is ready for your review.");
+  await expect(history).toContainText("1 screenshot not restored");
+  await expect(panel).toContainText("Restored chat is for reference");
+  await expect(panel.getByRole("article")).toHaveCount(0);
+  await expect(
+    panel.getByRole("list", { name: "Sent screenshots" }),
+  ).toHaveCount(0);
+  await expect(draftImages).toHaveCount(0);
+  await expect(permissions).toHaveValue("reviewed-edits");
+  await expect(queue).toHaveCount(0);
+  await expect(input).toHaveValue("");
+  assert.equal(connections.length, 2);
+  assert.equal(requests.length, turnsBeforeReload);
+  await interrupted.getByRole("button", { name: "Edit and resend" }).click();
+  await expect(input).toHaveValue("Hold during reload");
+  assert.equal(requests.length, turnsBeforeReload);
+  await input.fill("");
+  assert.equal(await readWorkspaceBytes(page), priorBytes);
+
+  await ask("A fresh request after reload");
+  await expect
+    .poll(() => requests.at(-1)?.text)
+    .toMatch(/^A fresh request after reload/);
+  assert.equal(sessions, 3);
+  assert.equal(requests.length, turnsBeforeReload + 1);
+  assert.doesNotMatch(
+    requests.at(-1).text,
+    /Hold during reload|Partial answer before reload|Propose after reconnect/,
+  );
+  assert.equal(requests.at(-1).settings.permissions, "reviewed-edits");
+
+  const otherCanvas = new URL(canvasUrl);
+  otherCanvas.searchParams.set(
+    "canvas",
+    "f48555af-8cf6-4c57-a63d-bd18679ae010",
+  );
+  await page.goto(otherCanvas.href);
+  // Workspace chrome may keep the assistant open, but not the other canvas's chat.
+  if (!(await panel.isVisible())) {
+    await page
+      .getByRole("button", { name: "Ask assistant", exact: true })
+      .click();
+  }
+  await expect(
+    panel.getByRole("region", { name: "Get started with the assistant" }),
+  ).toBeVisible();
+  await page.goto(canvasUrl);
+  await expect(history).toContainText("Hold during reload");
+  await panel.getByRole("button", { name: "Assistant settings" }).click();
+  const clear = panel.getByRole("button", { name: "End & clear chat" });
+  let consequence;
+  page.once("dialog", (dialog) => {
+    consequence = dialog.message();
+    return dialog.dismiss();
+  });
+  await clear.click();
+  assert.match(
+    consequence,
+    /clear its saved transcript.*Applied canvas edits stay/,
+  );
+  await expect(history).toContainText("Hold during reload");
+  page.once("dialog", (dialog) => dialog.accept());
+  await clear.click();
+  await expect(panel).toHaveCount(0);
+  await expect(askAssistant).toBeFocused();
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Ask assistant", exact: true })
+    .click();
+  await expect(
+    panel.getByRole("region", { name: "Get started with the assistant" }),
+  ).toBeVisible();
+  assert.equal(requests.length, turnsBeforeReload + 1);
   assert.deepEqual(errors, []);
   console.log(
-    "Assistant settings: discoverable searchable model/thinking picker, keyboard/focus/mobile behavior, supported thinking levels, per-turn settings and history continuity, zero-request preferences, backend read-only enforcement, proposal revocation, explicit Apply/Undo, active-turn locking and no saved settings pass.",
+    "Assistant settings: discoverable searchable model/thinking picker, keyboard/focus/mobile behavior, supported thinking levels, per-turn settings and history continuity, zero-request preferences, backend read-only enforcement, proposal revocation, explicit Apply/Undo, active-turn locking and reload-safe text-only chat history pass.",
   );
 } finally {
   release?.();

@@ -93,9 +93,8 @@ The assistant is optional: the canvas works without it. Start Manifold normally 
 `make canvas`; no second terminal, separate companion startup or copied connection URL is needed.
 
 1. Right-click a canvas point and choose **Ask agent** to open the dockable Agent panel.
-   You can also use **Ask agent** on a scalar model card or choose **Ask agent → Use built-in Pi**
-   in the document header. Use **Connect an external agent** in that menu to
-   [set up a separate MCP client](agent-tools.md#use-an-installed-agent-from-the-canvas).
+   You can also use **Ask agent** on a scalar model card or select **Ask assistant** in the
+   document header to open the built-in assistant directly.
    The invocation point is retained as context; move or collapse the panel without changing it.
 2. Type a question or request, such as “Set displacement to 3 mm and explain the effect.”
    **Enter** sends; **Shift+Enter** inserts a newline. The first request connects automatically
@@ -126,12 +125,19 @@ cancels that gesture. Floating geometry stays within the viewport and is transie
 the floating panel becomes a bottom sheet rather than a movable window.
 
 Use **Expand chat** for a wider transcript or diff, then **Exit expanded chat** (or **Escape**) to
-return without changing where the panel is docked. **Minimize canvas assistant** hides the panel
-without stopping the request or clearing conversation, drafts or pending proposals. The Agent pill shows working/review
-status; click it to resume. **Ask agent → Use built-in Pi** also brings the panel back.
-**End assistant session** explicitly disconnects, cancels pending setup and discards the
-conversation and unaccepted proposals. Accepted edits remain in the worksheet. Dock/float/minimize
-changes do not reconnect or send model requests; reloading does not retain the transient conversation.
+return without changing where the panel is docked. **Hide chat** (or **Escape** from the normal
+chat view) hides the panel without ending the session, stopping requests, or clearing the
+conversation, queue, draft or pending proposals. Select the Agent status pill or **Ask assistant**
+to resume.
+Recent sent messages and answers are restored when you reload the same canvas in the same
+browser tab. Restored chat is for reference: the next request starts a new model session and
+does not send the earlier transcript. If a request was running, it is marked as interrupted.
+Drafts, queued messages, screenshots, canvas action details, pending proposals and permissions
+are not restored. The transcript is not included in saved workspace files.
+To discard the conversation, open **Assistant settings** and choose **End & clear chat**.
+Confirming ends the built-in session, stops any active request, clears the saved transcript and
+discards drafts, the queue and unaccepted proposals. Accepted edits remain in the worksheet.
+Docking, floating or hiding the panel does not reconnect or send model requests.
 
 Answers can link directly to inspected objects and model inputs, such as **Spring → Displacement**.
 Click a reference to bring its exact target into view and briefly highlight it, without opening an
@@ -183,7 +189,9 @@ assistant session returns direct access to **Review edits**. Switching to read-o
 proposals; switching back does not revive them. No mode grants shell or file access, automatic
 computation, or access to actions that the assistant's tools do not support.
 
-Provider and credential configuration is behind the **Assistant settings** gear button. Existing Pi
+Use the **Assistant settings** gear button to configure the built-in assistant, or choose
+**Connect an external agent** there to [set up a separate MCP client](agent-tools.md#use-an-installed-agent-from-the-canvas).
+Existing Pi
 configuration is read from `~/.pi/agent` (or `PI_CODING_AGENT_DIR` set when starting Manifold).
 Disconnect before changing providers or supplying a different API key. Use settings to refresh Pi
 configuration or disconnect. If setup
@@ -481,7 +489,7 @@ reviewed interfaces; evaluation currently uses globally unique symbols.
 ## Save, open and share
 
 The document header groups **File**, the editable document name, local-save status,
-Search, Ask agent and **Save file…**. The row beneath groups Undo/Redo and canvas actions,
+Search, **Ask assistant** and **Save file…**. The row beneath groups Undo/Redo and canvas actions,
 selection/ink/shape tools, and View/Pan/Zoom/Help. **View** contains Zoom speed,
 Reveal, named viewpoints and System overview. Scenario controls appear in a separate labelled
 strip when alternatives exist. The compact authoring toolbar keeps **Select**, **Pen**,

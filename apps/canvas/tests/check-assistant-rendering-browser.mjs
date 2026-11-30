@@ -114,9 +114,8 @@ try {
   );
   await page.goto(base);
   const before = await readWorkspace(page);
-  await page.getByRole("button", { name: "Ask agent", exact: true }).click();
   await page
-    .getByRole("button", { name: "Use built-in Pi", exact: true })
+    .getByRole("button", { name: "Ask assistant", exact: true })
     .click();
   const panel = page.getByRole("dialog", {
       name: "Canvas assistant Pi · experimental",
@@ -245,9 +244,9 @@ try {
   await expect(
     panel.getByRole("button", { name: "Stop request", exact: true }),
   ).toBeVisible();
-  await panel
-    .getByRole("button", { name: "End assistant session", exact: true })
-    .click();
+  await panel.getByRole("button", { name: "Assistant settings" }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await panel.getByRole("button", { name: "End & clear chat" }).click();
   await expect(panel).toHaveCount(0);
   await expect
     .poll(() => page.locator(".assistant-diagram-measure").count())

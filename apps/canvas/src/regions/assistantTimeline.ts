@@ -1,4 +1,22 @@
 import type { AssistantObjectReference } from "./assistantReferences";
+import type { AssistantScreenshot } from "./assistantScreenshots";
+import type { AssistantSettings } from "./assistantSettings";
+
+export type AssistantTurn = {
+  id: string;
+  prompt: string;
+  images: readonly AssistantScreenshot[];
+  selection: string[];
+  answer: string;
+  references: AssistantObjectReference[];
+  settings?: AssistantSettings;
+  phase: AssistantTurnPhase;
+  startedAt: number;
+  endedAt?: number;
+  error?: string;
+  tools: AssistantToolActivity[];
+  restored?: { screenshots: number };
+};
 
 export type AssistantTurnPhase =
   | "waiting"

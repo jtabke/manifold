@@ -250,6 +250,12 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   const chrome = useWorkspaceChrome();
   const assistantOpen = !!panelSide(chrome.preferences.layout, "assistant");
   const setAssistantOpen = (open: boolean) => chrome.show("assistant", open);
+  // Removing the dock tab hides the chat; only ending it tears down the session.
+  const [keepAssistantMounted, setKeepAssistantMounted] =
+    useState(assistantOpen);
+  useEffect(() => {
+    if (assistantOpen) setKeepAssistantMounted(true);
+  }, [assistantOpen]);
   const [assistantPresentation, setAssistantPresentation] = useState({
     floating: false,
     minimized: false,
@@ -272,9 +278,17 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   const [assistantPoint, setAssistantPoint] = useState<Point>({ x: 0, y: 0 });
   const assistantButton = useRef<HTMLButtonElement>(null);
   const [externalAgentSetupOpen, setExternalAgentSetupOpen] = useState(false);
+  const externalAgentSetupTrigger = useRef<HTMLButtonElement>(null);
   const closeExternalAgentSetup = useCallback(() => {
     setExternalAgentSetupOpen(false);
-    assistantButton.current?.focus({ preventScroll: true });
+    const trigger = externalAgentSetupTrigger.current;
+    externalAgentSetupTrigger.current = null;
+    (trigger?.getClientRects().length
+      ? trigger
+      : assistantButton.current
+    )?.focus({
+      preventScroll: true,
+    });
   }, []);
   const [mcpStatusHost, setMcpStatusHost] = useState<HTMLDivElement | null>(
     null,
@@ -3964,18 +3978,16 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                 ) || "—"}
               </kbd>
             </button>
-            <CanvasCommandMenu
-              label="Ask agent"
-              icon={<Sparkles size={16} />}
-              align="right"
-              triggerRef={assistantButton}
-              triggerClassName="er-agent-button"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setExternalAgentSetupOpen(false);
-                  const rect = canvas.current?.getBoundingClientRect();
+            <button
+              ref={assistantButton}
+              type="button"
+              className="er-agent-button"
+              aria-label="Ask assistant"
+              aria-haspopup="dialog"
+              title="Ask assistant"
+              onClick={() => {
+                const rect = canvas.current?.getBoundingClientRect();
+                if (
                   openAssistant(
                     lastCanvasPress.current?.point ||
                       actionPointer.current || {
@@ -3986,18 +3998,16 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           ? rect.top + rect.height / 2
                           : window.innerHeight / 2,
                       },
-                  );
-                }}
-              >
-                Use built-in Pi
-              </button>
-              <button
-                type="button"
-                onClick={() => setExternalAgentSetupOpen(true)}
-              >
-                Connect an external agent
-              </button>
-            </CanvasCommandMenu>
+                  )
+                ) {
+                  setExternalAgentSetupOpen(false);
+                  externalAgentSetupTrigger.current = null;
+                }
+              }}
+            >
+              <Sparkles size={16} aria-hidden="true" />
+              <span>Ask assistant</span>
+            </button>
             <button
               aria-label={savePicker ? "Save file" : "Download file"}
               className="er-download-button"
@@ -4261,10 +4271,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                 area={{ id: "dock-table", editor: "table", weight: 1 }}
               />
             ),
-            assistant: assistantOpen && (
+            assistant: (assistantOpen || keepAssistantMounted) && (
               <CanvasAssistant
+                key={acceptedDocument.document}
                 floating={assistantPresentation.floating}
-                minimized={assistantPresentation.minimized}
+                minimized={!assistantOpen || assistantPresentation.minimized}
                 readingExpanded={assistantPresentation.readingExpanded}
                 changePresentation={(value) => {
                   if (
@@ -4296,14 +4307,21 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                       ),
                   ),
                 ]}
-                close={() => {
-                  if (!setAssistantOpen(false)) return;
+                externalAgentSetupOpen={externalAgentSetupOpen}
+                openExternalAgentSetup={(trigger) => {
+                  externalAgentSetupTrigger.current = trigger;
+                  setExternalAgentSetupOpen(true);
+                }}
+                endChat={() => {
+                  if (assistantOpen && !setAssistantOpen(false)) return false;
+                  setKeepAssistantMounted(false);
                   setAssistantPresentation({
                     floating: false,
                     minimized: false,
                     readingExpanded: false,
                   });
                   assistantButton.current?.focus();
+                  return true;
                 }}
               />
             ),

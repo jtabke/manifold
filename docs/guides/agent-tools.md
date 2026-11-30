@@ -76,8 +76,9 @@ Continue with the [agent guide](agents.md) and [CLI reference](../reference/cli.
 
 ## Use an installed agent from the canvas
 
-In the document header, open **Ask agent → Connect an external agent**. This opens
-external setup without starting the built-in Pi assistant.
+In the document header, select **Ask assistant**, open **Assistant settings** (the gear),
+then select **Connect an external agent**. This opens external setup without connecting the
+built-in Pi assistant or sending a model request.
 Manifold checks its local server’s `PATH` for Claude Code and Codex. **Detected** means
 an executable was found, not that the client is signed in, configured, or connected.
 Use **Refresh installed agents** to check again. If the running server cannot see a new

@@ -137,7 +137,7 @@ try {
     for (const name of [
       "File",
       "Search objects and commands",
-      "Ask agent",
+      "Ask assistant",
       "Download file",
       "Select / Edit",
       "Pan canvas",

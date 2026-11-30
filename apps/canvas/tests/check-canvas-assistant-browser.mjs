@@ -442,6 +442,13 @@ try {
     ])
       element.style.removeProperty(token);
   });
+  const endAndClearChat = async (chat) => {
+    const gear = chat.getByRole("button", { name: "Assistant settings" });
+    if ((await gear.getAttribute("aria-expanded")) === "false")
+      await gear.click();
+    page.once("dialog", (dialog) => dialog.accept());
+    await chat.getByRole("button", { name: "End & clear chat" }).click();
+  };
   const settings = panel.getByRole("button", {
     name: "Assistant settings",
     exact: true,
@@ -554,13 +561,15 @@ try {
     "configured-default",
   );
   // Header actions precede the open settings in both DOM and visual order.
-  const closeButton = panel.getByRole("button", {
-    name: "End assistant session",
+  const hideButton = panel.getByRole("button", {
+    name: "Hide chat",
     exact: true,
   });
-  await closeButton.focus();
-  await closeButton.press("Tab");
-  await expect(panel.getByLabel("Provider", { exact: true })).toBeFocused();
+  await hideButton.focus();
+  await hideButton.press("Tab");
+  await expect(
+    panel.getByRole("button", { name: "Connect an external agent" }),
+  ).toBeFocused();
   await settings.click();
   await expect(input).toHaveValue("Keep this draft\n");
   await expect(input).toBeFocused();
@@ -876,9 +885,7 @@ try {
   await expect(displacement).toHaveValue("4");
   await ask("Prepare for disconnect");
   await expect(panel.getByRole("article").last()).toContainText("Not applied");
-  await panel
-    .getByRole("button", { name: "End assistant session", exact: true })
-    .click();
+  await endAndClearChat(panel);
   await expect(panel).toHaveCount(0);
   await expect.poll(() => disposed).toBe(1);
   await expect(displacement).toHaveValue("4");
@@ -888,9 +895,8 @@ try {
       .getByLabel("Spring model", { exact: true })
       .getByLabel("Spring Displacement", { exact: true }),
   ).toHaveValue("4");
-  await page.getByRole("button", { name: "Ask agent", exact: true }).click();
   await page
-    .getByRole("button", { name: "Use built-in Pi", exact: true })
+    .getByRole("button", { name: "Ask assistant", exact: true })
     .click();
   await expect(page.getByRole("dialog").getByRole("article")).toHaveCount(0);
   const setup = page.getByRole("dialog");
@@ -961,9 +967,7 @@ try {
   expect(JSON.stringify((await readWorkspace(page)).page)).not.toContain(
     "test-only-browser-key",
   );
-  await setup
-    .getByRole("button", { name: "End assistant session", exact: true })
-    .click();
+  await endAndClearChat(setup);
   await expect.poll(() => disposed).toBe(2);
   // A contextual request retains its invocation context in the dock and stays on-screen.
   await page.mouse.click(1480, 940, { button: "right" });
@@ -1008,9 +1012,8 @@ try {
   expect(configurations).toHaveLength(3);
   // Closing during managed setup must revoke the pending request, not connect/send later.
   await page.setViewportSize({ width: 1500, height: 1000 });
-  await page.getByRole("button", { name: "Ask agent", exact: true }).click();
   await page
-    .getByRole("button", { name: "Use built-in Pi", exact: true })
+    .getByRole("button", { name: "Ask assistant", exact: true })
     .click();
   await contextualInput.fill("Close before connecting");
   await expect(
@@ -1023,9 +1026,7 @@ try {
   const connecting = page.waitForRequest("**/api/assistant/connect");
   await contextualInput.press("Enter");
   await connecting;
-  await contextual
-    .getByRole("button", { name: "End assistant session", exact: true })
-    .click();
+  await endAndClearChat(contextual);
   await expect(contextual).toHaveCount(0);
   held.resolve();
   await completed.promise;
@@ -1040,9 +1041,8 @@ try {
   expect(disposed).toBe(2);
   expect(tools).toBe(9, "configuration and Connect must not request the model");
   delayedConnection = undefined;
-  await page.getByRole("button", { name: "Ask agent", exact: true }).click();
   await page
-    .getByRole("button", { name: "Use built-in Pi", exact: true })
+    .getByRole("button", { name: "Ask assistant", exact: true })
     .click();
   const beforeCanvas = await readWorkspace(page);
   await ask("Use canvas tools to annotate, organize and plot");
@@ -1282,9 +1282,7 @@ try {
     panel.getByRole("button", { name: "Stop request", exact: true }),
   ).toBeVisible();
   await input.fill("Keep the next draft while hidden");
-  await panel
-    .getByRole("button", { name: "Minimize canvas assistant", exact: true })
-    .click();
+  await panel.getByRole("button", { name: "Hide chat", exact: true }).click();
   const runningRestore = page.getByRole("button", {
     name: "Restore canvas assistant",
     exact: true,
@@ -1310,9 +1308,7 @@ try {
   await history.focus();
   await history.press("Control+Home");
   await expect(jumpToLatest).toBeVisible();
-  await panel
-    .getByRole("button", { name: "Minimize canvas assistant", exact: true })
-    .click();
+  await panel.getByRole("button", { name: "Hide chat", exact: true }).click();
   await runningRestore.click();
   await expect(jumpToLatest).toBeVisible();
   expect(await history.evaluate((element) => element.scrollTop)).toBe(0);
@@ -1343,9 +1339,7 @@ try {
   ).toBeVisible();
   await expect(disconnected).toContainText("A partial answer to keep.");
   await expect(input).toHaveValue("Keep this draft after disconnect");
-  await panel
-    .getByRole("button", { name: "End assistant session", exact: true })
-    .click();
+  await endAndClearChat(panel);
   await expect.poll(() => disposed).toBe(3);
   await page.reload();
   await expect(page.locator('[data-drawing-kind="rectangle"]')).toHaveCount(1);

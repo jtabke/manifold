@@ -14,14 +14,12 @@ import {
   assistantLiveLabel,
   assistantToolLabel,
   assistantToolOutcome,
+  type AssistantTurn,
 } from "../assistantTimeline";
 import type { AssistantProposal } from "../assistant";
 import { assistantPermissionLabel } from "../assistantSettings";
 import { AssistantScreenshots } from "./AssistantScreenshots";
-import type {
-  AssistantConnectionState,
-  AssistantTurn,
-} from "../app/useCanvasAssistant";
+import type { AssistantConnectionState } from "../app/useCanvasAssistant";
 // Rich response dependencies are optional until the assistant actually answers.
 const AssistantMessage = lazy(() =>
   import("./AssistantMessage").then((module) => ({
@@ -391,9 +389,11 @@ function TurnActivity({
           ? ` · ${failures} ${failures === 1 ? "issue" : "issues"}`
           : ""}
       </span>
-      <time aria-label="Elapsed time">
-        {assistantElapsed(turn.startedAt, turn.endedAt ?? now)}
-      </time>
+      {!turn.restored && (
+        <time aria-label="Elapsed time">
+          {assistantElapsed(turn.startedAt, turn.endedAt ?? now)}
+        </time>
+      )}
       {toolCount > 0 && (
         <ChevronRight
           size={13}
@@ -496,13 +496,24 @@ export function AssistantConversation({
               <div className="assistant-user-meta">
                 <strong>You</strong>
                 <span>
-                  {turn.selection.length
-                    ? `${turn.selection.length} ${turn.selection.length === 1 ? "object" : "objects"} in focus`
-                    : "Worksheet"}
+                  {turn.restored
+                    ? "Earlier session"
+                    : turn.selection.length
+                      ? `${turn.selection.length} ${turn.selection.length === 1 ? "object" : "objects"} in focus`
+                      : "Worksheet"}
                 </span>
               </div>
               {turn.prompt && <p>{turn.prompt}</p>}
               <AssistantScreenshots images={turn.images} />
+              {!!turn.restored?.screenshots && (
+                <small>
+                  {turn.restored.screenshots}{" "}
+                  {turn.restored.screenshots === 1
+                    ? "screenshot"
+                    : "screenshots"}{" "}
+                  not restored
+                </small>
+              )}
             </div>
             <TurnActivity turn={turn} reveal={reveal} />
             {turn.answer ? (
@@ -525,21 +536,23 @@ export function AssistantConversation({
                 <p>
                   {turn.error ||
                     (turn.phase === "stopped"
-                      ? "Request stopped. No edit was applied automatically."
+                      ? "Request stopped. Already applied edits remain on the canvas."
                       : "The request didn’t finish.")}
                 </p>
-                <button
-                  type="button"
-                  disabled={hasDraft}
-                  title={
-                    hasDraft
-                      ? "Your current draft is preserved"
-                      : "Load the prompt into the composer without sending"
-                  }
-                  onClick={() => editPrompt(turn.prompt, turn.images)}
-                >
-                  Edit and resend
-                </button>
+                {(turn.prompt || turn.images.length > 0) && (
+                  <button
+                    type="button"
+                    disabled={hasDraft}
+                    title={
+                      hasDraft
+                        ? "Your current draft is preserved"
+                        : "Load the prompt into the composer without sending"
+                    }
+                    onClick={() => editPrompt(turn.prompt, turn.images)}
+                  >
+                    Edit and resend
+                  </button>
+                )}
               </div>
             )}
             {reviews.map((proposal) => (

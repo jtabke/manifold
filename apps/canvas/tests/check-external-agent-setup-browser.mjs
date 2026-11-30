@@ -22,7 +22,7 @@ try {
     "The browser suite runs with a local Node executable",
   );
   let lookups = 0;
-  let piRequests = 0;
+  let piConnections = 0;
   let discovery = {
     shell: "posix",
     agents: { claude: "/tools/claude", codex: null },
@@ -37,13 +37,20 @@ try {
       ? route.fulfill({ json: discovery })
       : route.fulfill({ status: 503 });
   });
-  await page.route("**/api/assistant/**", (route) => {
-    piRequests++;
+  await page.route("**/api/assistant/connect", (route) => {
+    piConnections++;
     return route.abort();
   });
   const canvas = new URL("/?agent-setup-test=1", base);
   await page.goto(canvas.href);
-  const askAgent = page.getByRole("button", { name: "Ask agent", exact: true });
+  const askAssistant = page.getByRole("button", {
+    name: "Ask assistant",
+    exact: true,
+  });
+  const settings = page.getByRole("button", {
+    name: "Assistant settings",
+    exact: true,
+  });
   const external = page.getByRole("button", {
     name: "Connect an external agent",
     exact: true,
@@ -53,22 +60,20 @@ try {
     exact: true,
   });
   const openSetup = async () => {
-    await askAgent.click();
+    if ((await settings.getAttribute("aria-expanded")) === "false")
+      await settings.click();
     await external.click();
     await expect(setup).toBeFocused();
   };
-  await askAgent.press("Enter");
-  await expect(
-    page.getByRole("button", { name: "Use built-in Pi", exact: true }),
-  ).toBeVisible();
-  assert.equal(
-    lookups,
-    0,
-    "Discovery must not run before the external setup opens",
-  );
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Tab");
+  await expect(external).toHaveCount(0);
+  await askAssistant.press("Enter");
+  await expect(settings).toBeVisible();
+  await expect(external).toHaveCount(0);
+  await settings.press("Enter");
+  await page.keyboard.press("Tab"); // Hide chat
+  await page.keyboard.press("Tab"); // Connect an external agent
   await expect(external).toBeFocused();
+  assert.equal(lookups, 0, "Discovery waits for external setup to open");
   await external.press("Enter");
   await expect(setup).toBeFocused();
   const picker = setup.getByLabel("External agent", { exact: true });
@@ -247,11 +252,11 @@ try {
   assert(bounds.y >= 0 && bounds.y + bounds.height <= 700);
   await page.keyboard.press("Escape");
   await expect(setup).toHaveCount(0);
-  await expect(askAgent).toBeFocused();
+  await expect(external).toBeFocused();
   assert(!(await call("inspect_workspace")).isError);
-  assert.equal(piRequests, 0, "External setup must not mount or configure Pi");
+  assert.equal(piConnections, 0, "External setup must not connect to Pi");
   console.log(
-    "External agent setup: independent keyboard entry, detection, copy, override, generic stdio, handoff recovery, and read-only scope confirmation pass.",
+    "External agent setup: settings discovery, keyboard entry, detection, copy, override, generic stdio, handoff recovery, and read-only scope confirmation pass.",
   );
 } finally {
   await client.close();

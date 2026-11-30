@@ -628,11 +628,15 @@ export function AssistantConnection({
   connection,
   connect,
   disconnect,
+  openExternalAgentSetup,
+  endAndClearChat,
 }: {
   setup: ReturnType<typeof useAssistantSetup>;
   connection: Connection;
   connect: (url: string) => Promise<boolean>;
   disconnect: () => void;
+  openExternalAgentSetup: (trigger: HTMLButtonElement) => void;
+  endAndClearChat: () => void;
 }) {
   const {
     configuration,
@@ -659,6 +663,12 @@ export function AssistantConnection({
             : "Edits are proposed for your review and require your approval."}{" "}
         No shell access or automatic computation.
       </p>
+      <button
+        type="button"
+        onClick={(event) => openExternalAgentSetup(event.currentTarget)}
+      >
+        Connect an external agent
+      </button>
       {loading ? (
         <p role="status">Reading your local Pi configuration…</p>
       ) : (
@@ -770,6 +780,9 @@ export function AssistantConnection({
           Connect
         </button>
       </details>
+      <button type="button" onClick={endAndClearChat}>
+        End &amp; clear chat
+      </button>
     </div>
   );
 }

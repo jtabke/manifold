@@ -166,8 +166,7 @@ try {
   ).toBeVisible();
   expect((await saved()).layout.toolbar).toBe("bottom");
   // Tab switches and docking never discard assistant drafts or restart its component.
-  await button("Ask agent").click();
-  await button("Use built-in Pi").click();
+  await button("Ask assistant").click();
   const prompt = page.getByRole("textbox", {
     name: "Ask about or edit the canvas",
   });
@@ -187,7 +186,7 @@ try {
   await button("Dock assistant panel").click();
   await expect(prompt).toBeVisible();
   await expect(prompt).toHaveValue("Draft request — do not send");
-  await button("Minimize canvas assistant").click();
+  await button("Hide chat").click();
   await button("Collapse left dock").click();
   const beforeRestoreFailure = await saved();
   await page.evaluate(() => {
@@ -211,6 +210,11 @@ try {
     page.getByRole("tab", { name: "Agent", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
   await expect(prompt).toHaveValue("Draft request — do not send");
+  await button("Close Agent panel").click();
+  await expect(prompt).toBeHidden();
+  await button("Ask assistant").click();
+  await expect(prompt).toHaveValue("Draft request — do not send");
+  await expect(prompt).toBeFocused();
   await prompt.press("Escape");
   await view();
   await button("Reset workspace").click();

@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import "../styles/assistant.css";
 import {
   AssistantConnection,
@@ -17,7 +23,6 @@ import {
   Info,
   Expand,
   Shrink,
-  Minus,
   PanelRight,
   PanelsTopLeft,
   Move,
@@ -65,7 +70,9 @@ export function CanvasAssistant({
   session,
   selection,
   edits,
-  close,
+  endChat,
+  externalAgentSetupOpen,
+  openExternalAgentSetup,
   anchor,
   canvas,
   floating,
@@ -88,7 +95,9 @@ export function CanvasAssistant({
   session: RegionSession;
   selection: string[];
   edits: WorkspaceEdits;
-  close: () => void;
+  endChat: () => boolean;
+  externalAgentSetupOpen: boolean;
+  openExternalAgentSetup: (trigger: HTMLButtonElement) => void;
 }) {
   const assistant = useCanvasAssistant(session, edits, canvas);
   const {
@@ -143,7 +152,7 @@ export function CanvasAssistant({
   };
   const setReadingExpanded = (readingExpanded: boolean) =>
     changePresentation({ floating, minimized: false, readingExpanded });
-  const minimize = () => {
+  const hideChat = () => {
     changePresentation({ floating, minimized: true });
     requestAnimationFrame(() =>
       document.getElementById("assistant-restore")?.focus(),
@@ -226,12 +235,19 @@ export function CanvasAssistant({
     return () =>
       document.removeEventListener("selectionchange", selectedHistory);
   }, [minimized]);
+  const focusComposer = useEffectEvent(() => {
+    if (!minimized && !externalAgentSetupOpen) requestInput.current?.focus();
+  });
+  const hideConnectedSettings = useEffectEvent(() => {
+    if (connection === "ready" && !externalAgentSetupOpen)
+      setSettingsOpen(false);
+  });
   useEffect(() => {
-    if (!minimized) requestInput.current?.focus();
+    focusComposer();
   }, [anchor, connection, minimized]);
   useEffect(() => {
-    if (connection === "ready") setSettingsOpen(false);
-  }, [connection, minimized]);
+    hideConnectedSettings();
+  }, [connection]);
   const setup = useAssistantSetup(connection, connect, {
     busy: busy || submitting,
     permissions: assistant.permissions,
@@ -355,7 +371,7 @@ export function CanvasAssistant({
             event.stopPropagation();
             if (windowControls.cancel()) return;
             if (readingExpanded) setReadingExpanded(false);
-            else minimize();
+            else hideChat();
           }
         }}
       >
@@ -450,17 +466,9 @@ export function CanvasAssistant({
             </button>
             <button
               type="button"
-              onClick={minimize}
-              aria-label="Minimize canvas assistant"
-              title="Minimize · Escape · keeps the session running"
-            >
-              <Minus size={17} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={close}
-              aria-label="End assistant session"
-              title="End session and discard conversation"
+              onClick={hideChat}
+              aria-label="Hide chat"
+              title="Hide chat · Escape · keeps the session running"
             >
               <X size={17} aria-hidden="true" />
             </button>
@@ -477,6 +485,16 @@ export function CanvasAssistant({
               connection={connection}
               connect={connect}
               disconnect={disconnect}
+              openExternalAgentSetup={openExternalAgentSetup}
+              endAndClearChat={() => {
+                if (
+                  window.confirm(
+                    "End this chat and clear its saved transcript? This stops any active request and discards drafts, queued messages, and unaccepted proposals. Applied canvas edits stay.",
+                  ) &&
+                  endChat()
+                )
+                  assistant.discardHistory();
+              }}
             />
           </section>
           <div
@@ -593,6 +611,12 @@ export function CanvasAssistant({
           )}
         </div>
         <footer className="assistant-footer">
+          {connection === "offline" && turns.some((turn) => turn.restored) && (
+            <p className="assistant-history-notice">
+              Restored chat is for reference. The model will not receive these
+              earlier messages.
+            </p>
+          )}
           {queue.messages.length > 0 && (
             <section className="assistant-queue" aria-label="Queued messages">
               <div className="assistant-queue-heading">
@@ -900,9 +924,11 @@ export function CanvasAssistant({
               Selection is a focus hint, not an access restriction. The
               assistant can inspect the worksheet and request canvas images.
               Inspected content and screenshots you attach go to your model
-              provider. Credential controls are excluded from canvas images the
-              assistant requests, but attached screenshots are not redacted. No
-              shell access or automatic computation.
+              provider. Recent message text stays in this tab after a reload.
+              Use End &amp; clear chat in Assistant settings to remove it.
+              Credential controls are excluded from canvas images the assistant
+              requests, but attached screenshots are not redacted. No shell
+              access or automatic computation.
             </p>
           </form>
         </footer>

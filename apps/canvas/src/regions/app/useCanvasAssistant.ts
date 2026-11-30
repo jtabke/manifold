@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  assistantHistoryKey,
+  clearAssistantHistory,
+  readAssistantHistory,
+  saveAssistantHistory,
+} from "../assistantHistory";
+import {
   createCanvasAssistant,
   type CanvasAssistant,
   type AssistantProposal,
@@ -8,11 +14,7 @@ import type { RegionSession } from "../document";
 import type { WorkspaceEdits } from "./workspaceFiles";
 import type { AssistantCanvasPort } from "../assistantCanvas";
 import type { AssistantObjectReference } from "../assistantReferences";
-import type {
-  AssistantToolActivity,
-  AssistantToolStatus,
-  AssistantTurnPhase,
-} from "../assistantTimeline";
+import type { AssistantToolStatus, AssistantTurn } from "../assistantTimeline";
 import {
   isAssistantPermission,
   type AssistantPermission,
@@ -22,20 +24,6 @@ import {
 import type { AssistantScreenshot } from "../assistantScreenshots";
 
 export type AssistantConnectionState = "offline" | "connecting" | "ready";
-export type AssistantTurn = {
-  id: string;
-  prompt: string;
-  images: readonly AssistantScreenshot[];
-  selection: string[];
-  answer: string;
-  references: AssistantObjectReference[];
-  settings?: AssistantSettings;
-  phase: AssistantTurnPhase;
-  startedAt: number;
-  endedAt?: number;
-  error?: string;
-  tools: AssistantToolActivity[];
-};
 export const MAX_QUEUED_ASSISTANT_MESSAGES = 3;
 type QueuedMessage = {
   id: string;
@@ -106,7 +94,24 @@ export function useCanvasAssistant(
     useState<AssistantConnectionState>("offline");
   const [submitting, setSubmitting] = useState(false);
   const submission = useRef(false);
-  const [turns, setTurns] = useState<AssistantTurn[]>([]);
+  // The panel is keyed by document identity, not the changing authored revision.
+  const [historyKey] = useState(() =>
+    assistantHistoryKey(session.document.document),
+  );
+  const [turns, setTurns] = useState(() => readAssistantHistory(historyKey));
+  const latestTurns = useRef(turns);
+  latestTurns.current = turns;
+  const latest = turns.at(-1);
+  const latestId = latest?.id;
+  const endedAt = latest?.endedAt;
+  useEffect(() => {
+    const save = () => saveAssistantHistory(historyKey, latestTurns.current);
+    // Save on send and completion, not on every streaming delta. Keep partial
+    // text on a normal reload; it is restored as an interrupted turn.
+    save();
+    window.addEventListener("pagehide", save);
+    return () => window.removeEventListener("pagehide", save);
+  }, [historyKey, latestId, endedAt]);
   const [proposals, setProposals] = useState<AssistantProposal[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -739,6 +744,7 @@ export function useCanvasAssistant(
     setPermissions,
     connect,
     disconnect: () => disconnect(),
+    discardHistory: () => clearAssistantHistory(historyKey),
     send,
     stop,
     resolve,

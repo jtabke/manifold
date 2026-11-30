@@ -75,7 +75,7 @@ function requestedEndpoint(fragment = window.location.hash) {
 
 const invalidLink = "Paste the full private link returned by connect_canvas.";
 const connectionFailed =
-  "Keep your client running, call connect_canvas again, and paste its new link under Ask agent → Connect an external agent.";
+  "Keep your client running, call connect_canvas again, and paste its new link under Ask assistant → Assistant settings → Connect an external agent.";
 
 function readSetupLink(
   value: string,

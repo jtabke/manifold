@@ -527,6 +527,11 @@
   border-top: 1px solid var(--canvas-border, #e6e8ec);
   background: var(--canvas-bg, #faf9fc);
 }
+.assistant-history-notice {
+  margin: 0 0 8px;
+  color: var(--canvas-muted);
+  font-size: 12px;
+}
 .assistant-error {
   color: var(--canvas-danger, #9c3429);
   background: var(--canvas-danger-tint, #fff2ef);
