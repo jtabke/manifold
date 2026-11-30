@@ -42,6 +42,7 @@ import {
 import { useLayoutGesture } from "../interaction/useLayoutGesture";
 const format = (n: number, digits = 5) =>
   Number(n.toPrecision(digits)).toString();
+const linePatterns = ["none", "7 3", "2 3", "7 3 2 3"] as const;
 
 export function CurveRegion({
   session,
@@ -62,6 +63,8 @@ export function CurveRegion({
   move,
   resize,
   inspect,
+  runChecked,
+  checkedUnavailable,
   setOutputs,
   branch,
   reveal,
@@ -85,6 +88,8 @@ export function CurveRegion({
   move: (at: Point) => void;
   resize: (w: number, h: number) => void;
   inspect: () => void;
+  runChecked?: () => void;
+  checkedUnavailable?: string;
   setOutputs: (outputs: string[], colors: Record<string, string>) => void;
   branch: () => void;
   reveal: () => void;
@@ -221,7 +226,10 @@ export function CurveRegion({
   const lineColor = (index: number) =>
     customColor(index) ?? (multiple ? RESPONSE_COLORS[index] : undefined);
   const lineStyle = (index: number) =>
-    ({ "--response-color": lineColor(index) }) as CSSProperties;
+    ({
+      "--response-color": lineColor(index),
+      "--response-dash": multiple ? linePatterns[index] : undefined,
+    }) as CSSProperties;
   const coloredComparison = multiple || !!customColor(0);
   const samplePoints = series[0]?.points ?? [];
   const probe = usePlotProbe(samplePoints.length);
@@ -343,23 +351,36 @@ export function CurveRegion({
           <button onClick={reveal}>Reveal dependencies</button>
         </div>
       )}
-      <button
-        className="er-plot-lines-button"
-        title="Choose outputs and line colors"
-        onClick={() => {
-          setColorDraft({ ...plot.lineColors });
-          setLineDraft([...outputs.slice(1)]);
-        }}
-      >
-        Edit lines
-      </button>
+      <div className="er-live-plot-controls">
+        <button
+          title="Choose outputs and line colors"
+          onClick={() => {
+            setColorDraft({ ...plot.lineColors });
+            setLineDraft([...outputs.slice(1)]);
+          }}
+        >
+          Edit lines
+        </button>
+        {runChecked && (
+          <button
+            disabled={!!checkedUnavailable}
+            title={
+              checkedUnavailable ||
+              "Sample the primary response with the checked Python calculation"
+            }
+            onClick={runChecked}
+          >
+            Run checked calculation
+          </button>
+        )}
+      </div>
       <header>
         <span>
           {multiple ? "Responses" : output?.name || "?"}{" "}
           <span className="er-vs">against</span> {input?.name || "?"}
         </span>
         <small>
-          Same definitions ·{" "}
+          Live response ·{" "}
           {page.contexts.find((c) => c.id === page.active)?.label}
         </small>
       </header>
@@ -387,7 +408,11 @@ export function CurveRegion({
                     setHighlighted(highlight === id ? undefined : id)
                   }
                 >
-                  <i aria-hidden="true" />
+                  <i aria-hidden="true">
+                    <svg viewBox="0 0 24 8" focusable="false">
+                      <line x1="0" x2="24" y1="4" y2="4" />
+                    </svg>
+                  </i>
                   <span>{name}</span>
                   {!enabled && <small>Unavailable</small>}
                 </button>

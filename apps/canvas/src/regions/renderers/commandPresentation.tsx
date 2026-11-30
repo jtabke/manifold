@@ -53,9 +53,11 @@ export function compactContextActions(actions: CanvasAction[]): CanvasAction[] {
   first.push(
     ...actions.filter(
       (a) =>
-        a.id === "selection.group" ||
-        a.id === "selection.model" ||
-        a.id === "selection.fit",
+        !first.includes(a) &&
+        (a.id === "response.plot" ||
+          a.id === "selection.group" ||
+          a.id === "selection.model" ||
+          a.id === "selection.fit"),
     ),
   );
   const plots = actions.filter(

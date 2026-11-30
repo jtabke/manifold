@@ -160,6 +160,19 @@ export function names(page: Page, a: Artifact) {
     yUnit: unitLabel(yq),
   };
 }
+const plotRequestPattern =
+  /^plot\s+(.+?)\s+(?:versus|vs\.?)\s+(.+?)\s+from\s+([\d.eE+-]+)\s+to\s+([\d.eE+-]+)\s*(.*?)\.?$/i;
+
+/** Use the requested units even if the accepted input definition has since changed. */
+export function artifactRangeLabel(
+  a: Pick<Artifact, "request" | "low" | "high">,
+) {
+  const match = a.request.trim().match(plotRequestPattern);
+  return match
+    ? `${match[3]} to ${match[4]}${match[5] ? ` ${match[5]}` : ""}`
+    : `${a.low} to ${a.high} (base units)`;
+}
+
 export function makeArtifact(
   page: Page,
   output: string,
@@ -169,11 +182,7 @@ export function makeArtifact(
     result = p.statements.get(output);
   if (!result || p.kinds[output] !== "equation")
     throw Error("Select a resolved equation first.");
-  const match = request
-    .trim()
-    .match(
-      /^plot\s+(.+?)\s+(?:versus|vs\.?)\s+(.+?)\s+from\s+([\d.eE+-]+)\s+to\s+([\d.eE+-]+)\s*(.*?)\.?$/i,
-    );
+  const match = request.trim().match(plotRequestPattern);
   if (!match)
     throw Error(
       "Try: Plot T versus A from 0.05 to 0.5 m². This native command supports a named input and range.",

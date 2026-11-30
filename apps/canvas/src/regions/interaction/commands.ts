@@ -5,7 +5,11 @@ import {
   type Projection,
   type ConnectionEdit,
 } from "../document.ts";
-import { makeArtifact, type Artifact } from "../artifacts.ts";
+import {
+  artifactRangeLabel,
+  makeArtifact,
+  type Artifact,
+} from "../artifacts.ts";
 
 export type CommandKind =
   | "canvas"
@@ -79,13 +83,21 @@ export type CommandRequest = { target: CommandTarget } & (
   | { operation: SimpleOperation }
   | { operation: "selection.fit"; ids: readonly string[] }
   | {
-      operation: "response.plot" | "response.live-plot";
+      operation: "response.plot";
+      input: string;
+      output: string;
+    }
+  | { operation: "response.choose-plot"; source: string }
+  | {
+      operation: "response.checked-plot";
       input: string;
       output: string;
       request?: string;
     }
-  | { operation: "definition.code"; input: string; output: string }
-  | { operation: "response.open" | "dataset.visualize"; view: string }
+  | {
+      operation: "definition.code" | "response.open" | "dataset.visualize";
+      view: string;
+    }
   | {
       operation: "quantity.connect";
       connection?: ConnectionEdit;
@@ -111,8 +123,7 @@ function commandRequest(
         ? { operation, target, ids: parameters.frameIds }
         : undefined;
     case "response.plot":
-    case "response.live-plot":
-    case "definition.code":
+    case "response.checked-plot":
       return parameters.input && parameters.output
         ? {
             operation,
@@ -121,6 +132,9 @@ function commandRequest(
             output: parameters.output,
           }
         : undefined;
+    case "response.choose-plot":
+      return target.id ? { operation, target, source: target.id } : undefined;
+    case "definition.code":
     case "response.open":
     case "dataset.visualize":
       return parameters.view
@@ -254,7 +268,7 @@ export function resolveCommands(
     !p.errors.has(t.id!) &&
     p.solved.values.has(definition.name);
   const add = (
-    id: CommandOperation | "response.plot.input",
+    id: CommandOperation,
     label: string,
     icon: string,
     intent: Intent | undefined,
@@ -271,12 +285,7 @@ export function resolveCommands(
       keywords?: string[];
     } = {},
   ) => {
-    const request = commandRequest(
-      options.operation ||
-        (id === "response.plot.input" ? "response.plot" : id),
-      t,
-      options,
-    );
+    const request = commandRequest(options.operation || id, t, options);
     const unavailable =
       options.unavailable ||
       (!request ? "Required command inputs are unavailable." : undefined);
@@ -401,95 +410,64 @@ export function resolveCommands(
           },
         );
       const choices = t.id ? plotChoices(page, t.id) : [];
-      const first = choices[0];
+      const sole = choices.length === 1 ? choices[0] : undefined;
       add(
         "response.plot",
         "Plot response",
         "plot",
         scalar ? undefined : "explore",
         {
-          toolbar:
-            t.kind === "equation"
-              ? "Plot"
-              : ["result", "plot"].includes(t.kind)
-                ? "Explore"
-                : undefined,
-          input: first?.input,
-          output: first?.output,
+          toolbar: ["equation", "result", "plot"].includes(t.kind)
+            ? "Plot"
+            : undefined,
+          operation: sole ? "response.plot" : "response.choose-plot",
+          input: sole?.input,
+          output: sole?.output,
           unavailable: c.previewActive
             ? "Accept or revert the current preview before plotting."
-            : !first
+            : !choices.length
               ? missing ||
                 (p.errors.get(t.id!)
                   ? `Resolve the calculation: ${p.errors.get(t.id!)}`
                   : "A resolved equation and an assigned input are required to plot a response.")
               : undefined,
-          preview:
-            "Create a response view bound to these definitions and the current scenario.",
-          undo: undoEffect(
-            "view",
-            "Remove the response view to reverse creation; source definitions are preserved.",
-          ),
-          keywords: ["explore", "visualize"],
+          preview: sole
+            ? "Create a live plot from the worksheet definitions."
+            : "Choose which assigned input to vary in a live response plot.",
+          undo: undoEffect("document", "Undo removes the live response plot."),
+          keywords: ["explore", "visualize", "live", "compare", "multi-line"],
         },
       );
-      const multipleOutputs = choices.some(
-        (choice) => choice.output !== first?.output,
-      );
-      for (const choice of choices) {
-        const input =
-          page.regions.find((r) => r.id === choice.input)?.label ||
-          p.statements.get(choice.input)?.name ||
-          choice.input;
-        const output = p.statements.get(choice.output)?.name || choice.output;
-        const label = multipleOutputs
-          ? `${output} against ${input}`
-          : `against ${input}`;
-        if (c.supportsArtifacts)
-          add(
-            "response.live-plot",
-            choices.length === 1
-              ? "Plot live response (multiple lines)"
-              : `Plot live ${label}`,
-            "plot",
-            undefined,
-            {
-              input: choice.input,
-              output: choice.output,
-              unavailable: c.previewActive
-                ? "Accept or revert the current preview before plotting."
-                : undefined,
-              preview:
-                "Plot worksheet equations directly with automatic axes and optional additional lines.",
-              undo: editUndo,
-              keywords: ["compare", "plot", "multi-line", "autoscale"],
-            },
-          );
-        add("response.plot.input", `Plot ${label}`, "plot", undefined, {
-          input: choice.input,
-          output: choice.output,
-          operation: "response.plot",
-          unavailable: c.previewActive
-            ? "Accept or revert the current preview before plotting."
-            : undefined,
-          preview: `Sample ${p.statements.get(choice.output)?.name} against ${input}; preserve the source identities.`,
-          undo: undoEffect(
-            "view",
-            "Remove the response view to reverse creation.",
-          ),
-          keywords: ["plot", "response", "explore", input],
-        });
-      }
-      for (const artifact of c.artifacts.filter(
+      const relatedArtifacts = c.artifacts.filter(
         (a) => a.output === t.id || a.input === t.id,
-      ))
+      );
+      const pairs = relatedArtifacts.map(
+        (a) =>
+          `${p.statements.get(a.output)?.name || a.output} / ${p.statements.get(a.input)?.name || a.input}`,
+      );
+      for (const [index, artifact] of relatedArtifacts.entries()) {
+        const pair = pairs[index];
+        const response =
+          pairs.filter((label) => label === pair).length > 1
+            ? `${pair} · ${artifactRangeLabel(artifact)} · Run ${index + 1}`
+            : pair;
         add(
           "response.open",
-          `Open existing response plot (${p.statements.get(artifact.output)?.name} / ${p.statements.get(artifact.input)?.name})`,
+          `Open checked response plot (${response})`,
           "plot",
           undefined,
           { view: artifact.id, keywords: ["plot", "response", "open"] },
         );
+        add(
+          "definition.code",
+          relatedArtifacts.length === 1
+            ? "Inspect computation"
+            : `Inspect computation (${response})`,
+          "code",
+          undefined,
+          { view: artifact.id, keywords: ["Python"] },
+        );
+      }
       add("quantity.connect", "Connect", "connect", "connect", {
         unavailable: missing,
         preview:
@@ -557,15 +535,6 @@ export function resolveCommands(
           "Undo removes the newly created alternative.",
         ),
         keywords: ["compare", "scenario", "original"],
-      });
-      add("definition.code", "Inspect computation", "code", undefined, {
-        unavailable: !c.supportsArtifacts
-          ? "Computational artifacts are not enabled in this view."
-          : !first
-            ? "Resolve an equation and its assigned input before inspecting sampled code."
-            : undefined,
-        input: first?.input,
-        output: first?.output,
       });
     }
   } else if (t.kind === "dataset") {
@@ -795,35 +764,55 @@ export function requestedPlotCommand(
   query: string,
   execute: (request: CommandRequest) => void,
 ): CanvasCommand | undefined {
-  if (!/^plot\s+.+\s+(?:versus|vs\.?)\s+.+\s+from\s+/i.test(query)) return;
+  if (
+    !c.supportsArtifacts ||
+    !/^plot\s+.+\s+(?:versus|vs\.?)\s+.+\s+from\s+/i.test(query)
+  )
+    return;
   const base = resolveCommands(c, execute).find(
     (command) => command.id === "response.plot",
   );
   if (!base) return;
-  let input = base.parameters.input as string | undefined;
-  const output = base.parameters.output as string | undefined;
+  let binding: Pick<Artifact, "output" | "input"> | undefined;
   let unavailable = base.unavailable;
-  if (!unavailable && output) {
-    try {
-      input = makeArtifact(c.page, output, query).input;
-    } catch (error) {
-      unavailable = (error as Error).message;
+  if (!unavailable && c.target.id) {
+    for (const output of new Set(
+      plotChoices(c.page, c.target.id).map((choice) => choice.output),
+    )) {
+      try {
+        binding = makeArtifact(c.page, output, query);
+        if (
+          c.projection.kinds[c.target.id] === "quantity" &&
+          binding.input !== c.target.id
+        )
+          throw Error("The requested input must match the selected quantity.");
+        unavailable = undefined;
+        break;
+      } catch (error) {
+        binding = undefined;
+        unavailable = (error as Error).message;
+      }
     }
   }
   return {
     ...base,
-    key: `${base.key}:${query}`,
-    label: "Plot response",
+    id: "response.checked-plot",
+    key: `response.checked-plot:${base.key}:${query}`,
+    label: "Run checked calculation",
     unavailable,
-    parameters: { ...base.parameters, request: query },
+    parameters: {
+      ...(binding ? { input: binding.input, output: binding.output } : {}),
+      request: query,
+    },
     preview: query,
+    undo: undoEffect("document", "Undo removes the checked response plot."),
     run: () => {
-      if (!unavailable && output && input)
+      if (!unavailable && binding)
         execute({
-          operation: "response.plot",
+          operation: "response.checked-plot",
           target: base.target,
-          output,
-          input,
+          output: binding.output,
+          input: binding.input,
           request: query,
         });
     },

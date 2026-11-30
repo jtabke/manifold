@@ -2,6 +2,7 @@ import { browserOptions } from "../../../scripts/browser.mjs";
 import { captureEvidence } from "./browser-evidence.mjs";
 import {
   readWorkspace,
+  runCheckedPlotRequest,
   revealRegionActions,
   startWriting,
 } from "./browser-workspace.mjs";
@@ -16,6 +17,11 @@ try {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   page.on("pageerror", (e) => errors.push(e.message));
+  let samplingRequests = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/artifact-sample")
+      samplingRequests++;
+  });
   await page.goto(base);
   const editor = page.getByLabel("Write an engineering region", {
     exact: true,
@@ -33,10 +39,7 @@ try {
   const power = page.locator(`[data-region-id="${powerId}"]`);
   await power.click({ position: { x: 400, y: 25 } });
   await revealRegionActions(page);
-  await page
-    .getByRole("toolbar", { name: "Equation P actions", exact: true })
-    .locator('[data-command-id="response.plot"]')
-    .click();
+  await runCheckedPlotRequest(page, "Plot P versus F from 5 to 50 N");
   const artifact = page.getByLabel("Python response artifact", { exact: true });
   await expect(artifact).toHaveAttribute("data-status", "current");
   const readPoints = artifact.getByRole("button", {
@@ -178,7 +181,11 @@ try {
 
   await open();
   await change(30);
+  const beforeReload = samplingRequests;
   await page.reload();
+  await expect(artifact).toHaveAttribute("data-status", "current");
+  await artifact.hover();
+  expect(samplingRequests).toBe(beforeReload);
   await expect(controls).toHaveCount(0);
   await expect(page.locator('[data-result-for="P"]')).toContainText("60 W");
   expect((await saved()).page).toEqual(baseline);
@@ -205,6 +212,11 @@ try {
   await editor.fill("F = 100 N");
   await editor.press("Escape");
   await expect(page.locator('[data-result-for="P"]')).toContainText("300 W");
+  await expect(artifact).toHaveAttribute("data-status", "ready");
+  await expect(artifact.locator(".er-artifact-status")).toContainText(
+    "Retained samples are stale here",
+  );
+  expect(samplingRequests).toBe(beforeReload);
   await artifact
     .getByRole("button", { name: "Run Python", exact: true })
     .click();

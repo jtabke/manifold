@@ -1,6 +1,6 @@
 import { chromium, expect } from "@playwright/test";
 import { browserOptions } from "../../../scripts/browser.mjs";
-import { readWorkspace } from "./browser-workspace.mjs";
+import { readWorkspace, runCheckedPlotRequest } from "./browser-workspace.mjs";
 
 const browser = await chromium.launch({ ...browserOptions(), headless: true });
 try {
@@ -188,10 +188,8 @@ try {
   expect(multiple.height).toBeGreaterThan(single.height);
   expect(multiple.corner).toBe(0);
   // A plot is exported by its view identity rather than its source equation.
-  await open();
-  await page
-    .getByRole("menuitem", { name: "Plot response", exact: true })
-    .click();
+  await power.click({ position: { x: 400, y: 25 } });
+  await runCheckedPlotRequest(page, "Plot P versus F from 5 to 50 N");
   const plot = page.getByLabel("Python response artifact", { exact: true });
   await expect(plot).toHaveAttribute("data-status", "current");
   await open(plot);

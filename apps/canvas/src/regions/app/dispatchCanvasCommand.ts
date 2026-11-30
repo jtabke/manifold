@@ -43,7 +43,6 @@ type CommandPorts = {
   writingPoint: () => Point;
   message: (text: string) => void;
   reveal: (id: string) => void;
-  select: (id: string) => void;
   worksheet: {
     edit: (id: string, span?: { start: number; end: number }) => void;
     vary: (id: string) => void;
@@ -61,8 +60,9 @@ type CommandPorts = {
     write: (at: Point) => void;
   };
   plots: {
-    artifactsEnabled: boolean;
-    create: (
+    choose: (source: string) => void;
+    live: (output: string, input: string) => void;
+    checked: (
       output: string,
       input: string,
       request?: string,
@@ -195,16 +195,14 @@ export function dispatchCanvasCommand(
         );
       }
       return;
-    case "response.live-plot": {
-      const plot = session.addPlot(command.output, command.input);
-      o.select(plot);
-      requestAnimationFrame(() => o.reveal(plot));
+    case "response.choose-plot":
+      plots.choose(command.source);
       return;
-    }
     case "response.plot":
-      if (plots.artifactsEnabled)
-        plots.create(command.output, command.input, command.request);
-      else o.select(session.addPlot(command.output, command.input));
+      plots.live(command.output, command.input);
+      return;
+    case "response.checked-plot":
+      plots.checked(command.output, command.input, command.request);
       return;
     case "response.open":
       plots.reopen(command.view);
@@ -258,11 +256,8 @@ export function dispatchCanvasCommand(
       worksheet.compare(id);
       return;
     case "definition.code": {
-      const { output, input } = command;
-      const artifact =
-        session.artifacts.find((a) => a.output === output && a.input === input)
-          ?.id || plots.create(output, input);
-      if (artifact) plots.code(output, artifact);
+      const artifact = session.artifacts.find((a) => a.id === command.view);
+      if (artifact) plots.code(artifact.output, artifact.id);
       return;
     }
     case "dataset.inspect":

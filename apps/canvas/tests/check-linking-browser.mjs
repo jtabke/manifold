@@ -61,11 +61,23 @@ try {
   await expect(
     page.getByRole("dialog", { name: "Link actions", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Plot T vs A", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Plot T against A", exact: true })
+    .click();
+  const live = page.locator("[data-plot-id]");
+  await expect(live).toContainText("Live response");
+  await expect(widget()).toHaveCount(0);
+  await live
+    .getByRole("button", { name: "Run checked calculation", exact: true })
+    .click();
   await ready();
   await expect(result()).toContainText("91.6667");
+  const checkedTarget = () =>
+    center(
+      widget().getByRole("button", { name: "Move artifact", exact: true }),
+    );
   checks.push(
-    "Drag the explicit link handle into open space to plot the existing quantity without taking over text selection",
+    "Drag the link handle to plot a live response without taking over text selection; run checked calculation explicitly",
   );
   await page.mouse.click(115, 760);
   await editor().fill("R = @cooling area");
@@ -94,7 +106,7 @@ try {
         exact: true,
       }),
     ),
-    [1020, 370],
+    await checkedTarget(),
   );
   await expect(review()).toContainText("Apply this requirement to T");
   await page
@@ -126,7 +138,7 @@ try {
         exact: true,
       }),
     ),
-    [1020, 370],
+    await checkedTarget(),
   );
   await page
     .getByRole("button", { name: "Apply connection", exact: true })

@@ -4,6 +4,7 @@ import test from "node:test";
 import { chromium, expect } from "@playwright/test";
 import {
   readWorkspace,
+  runCheckedPlotRequest,
   revealRegionActions,
   startWriting,
 } from "./browser-workspace.mjs";
@@ -42,10 +43,7 @@ try {
           .locator(`[data-region-id="${power.id}"]`)
           .click({ position: { x: 400, y: 25 } });
         await revealRegionActions(page);
-        await page
-          .getByRole("toolbar", { name: "Equation P actions", exact: true })
-          .locator('[data-command-id="response.plot"]')
-          .click();
+        await runCheckedPlotRequest(page, "Plot P versus F from 5 to 50 N");
         const artifact = page.getByLabel("Python response artifact", {
           exact: true,
         });

@@ -55,14 +55,18 @@ try {
   await page.keyboard.press("Control+k");
   await page
     .getByRole("textbox", { name: "Search commands", exact: true })
-    .fill("Plot live response");
+    .fill("Plot response");
   await page
     .getByRole("button", {
-      name: "Plot live response (multiple lines)",
+      name: "Plot response",
       exact: true,
     })
     .click();
   const plot = page.locator("[data-plot-id]");
+  await expect(
+    page.getByRole("dialog", { name: "Choose a response to plot" }),
+  ).toHaveCount(0);
+  await expect(plot).toContainText("Live response");
   await plot.getByRole("button", { name: "Edit lines" }).click();
   const lines = page.getByRole("dialog", { name: "Response lines" });
   await expect(
@@ -82,11 +86,20 @@ try {
   expect(new Set(colors).size).toBe(3);
   expect(
     await plot
-      .locator(".er-response-key i")
+      .locator(".er-response-key line")
       .evaluateAll((swatches) =>
-        swatches.map((swatch) => getComputedStyle(swatch).borderTopColor),
+        swatches.map((swatch) => getComputedStyle(swatch).stroke),
       ),
   ).toEqual(colors);
+  const dashPatterns = (locator) =>
+    locator.evaluateAll((lines) =>
+      lines.map((line) => getComputedStyle(line).strokeDasharray),
+    );
+  const patterns = await dashPatterns(chart.locator(".er-response-line"));
+  expect(new Set(patterns).size).toBe(3);
+  expect(await dashPatterns(plot.locator(".er-response-key line"))).toEqual(
+    patterns,
+  );
   expect(
     await chart
       .locator(".er-design-point")
@@ -203,8 +216,8 @@ try {
   await color.fill("#e7759a");
   await lines.getByRole("button", { name: "Apply" }).click();
   await expect(reachPath).toHaveCSS("stroke", "rgb(231, 117, 154)");
-  await expect(plot.locator(".er-response-key i").nth(1)).toHaveCSS(
-    "border-top-color",
+  await expect(plot.locator(".er-response-key line").nth(1)).toHaveCSS(
+    "stroke",
     "rgb(231, 117, 154)",
   );
   await expect(chart.locator(".er-design-point").nth(1)).toHaveCSS(

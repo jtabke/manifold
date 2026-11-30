@@ -148,28 +148,24 @@ for (const surface of [
   surface.run();
 assert.deepEqual(requests[0], requests[1]);
 assert.deepEqual(requests[1], requests[2]);
-assert.equal(requests[0].output, power);
-assert.ok([force, speed].includes(requests[0].input));
+assert.deepEqual(requests[0], {
+  operation: "response.choose-plot",
+  target: c.target,
+  source: power,
+});
 assert.equal(JSON.stringify(session.state), before);
-const liveInputs = commands.filter(
-  (command) => command.id === "response.live-plot",
-);
 assert.deepEqual(
-  new Set(liveInputs.map((command) => command.parameters.input)),
-  new Set([force, speed]),
+  commands.filter((c) => c.id.startsWith("response.")),
+  [plot],
 );
-assert.equal(new Set(liveInputs.map((command) => command.label)).size, 2);
-assert.equal(new Set(liveInputs.map((command) => command.key)).size, 2);
-const liveRequest = [];
-resolveCommands(c, (request) => liveRequest.push(request))
-  .find(
-    (command) =>
-      command.id === "response.live-plot" && command.parameters.input === speed,
-  )
+const sole = add("Double_force = 2*F");
+resolveCommands(context(sole), execute)
+  .find((command) => command.id === "response.plot")
   .run();
-assert.equal(liveRequest[0].operation, "response.live-plot");
-assert.equal(liveRequest[0].input, speed);
-assert.equal(liveRequest[0].output, power);
+assert.equal(requests.at(-1).operation, "response.plot");
+assert.equal(requests.at(-1).output, sole);
+assert.equal(requests.at(-1).input, force);
+assert.ok(!commands.some((command) => command.id === "definition.code"));
 assert.equal(project(session.state).solved.values.get("P").value, 60);
 for (const command of commands) {
   assert.ok(
@@ -191,7 +187,7 @@ assert.deepEqual(
   toolbarCommands(resolveCommands(result, execute), "result").map(
     (c) => c.toolbarLabel,
   ),
-  ["Inspect source", "Explore", "Compare"],
+  ["Inspect source", "Plot", "Compare"],
 );
 const term = context(power, { kind: "term", owner: power, symbol: "F" });
 assert.equal(term.target.id, force);
@@ -208,15 +204,7 @@ const count = requests.length;
 for (const command of unresolved.filter((c) => c.unavailable)) command.run();
 assert.equal(requests.length, count);
 
-// Plot parameters and existing views preserve definitions and bindings.
-const variants = commands.filter((c) => c.id === "response.plot.input");
-assert.equal(variants.length, 2);
-assert.deepEqual(
-  new Set(variants.map((c) => c.parameters.input)),
-  new Set([force, speed]),
-);
-const recent = searchCommands(commands, "plot", [variants[1].key]);
-assert.equal(recent[0], variants[1]);
+// Existing checked views and Python inspection preserve view identity.
 const artifact = makeArtifact(
   session.state,
   power,
@@ -229,6 +217,42 @@ const existing = resolveCommands(
 assert.equal(existing.parameters.view, artifact.id);
 existing.run();
 assert.equal(requests.at(-1).operation, "response.open");
+resolveCommands(context(power, undefined, { artifacts: [artifact] }), execute)
+  .find((c) => c.id === "definition.code")
+  .run();
+assert.equal(requests.at(-1).view, artifact.id);
+assert.equal(requests.at(-1).operation, "definition.code");
+const otherRange = makeArtifact(
+  session.state,
+  power,
+  "Plot P versus F from 2 to 6 N",
+);
+const repeatedRange = makeArtifact(session.state, power, artifact.request);
+const repeated = resolveCommands(
+  context(power, undefined, {
+    artifacts: [artifact, otherRange, repeatedRange],
+  }),
+  execute,
+);
+for (const [operation, label] of [
+  ["response.open", "Open checked response plot"],
+  ["definition.code", "Inspect computation"],
+]) {
+  const matching = repeated.filter((command) => command.id === operation);
+  assert.deepEqual(
+    matching.map((command) => command.label),
+    [
+      `${label} (P / F · 1 to 5 · Run 1)`,
+      `${label} (P / F · 2 to 6 N · Run 2)`,
+      `${label} (P / F · 1 to 5 · Run 3)`,
+    ],
+  );
+  matching.forEach((command) => command.run());
+  assert.deepEqual(
+    requests.slice(-3).map((request) => request.view),
+    [artifact.id, otherRange.id, repeatedRange.id],
+  );
+}
 const specified = requestedPlotCommand(
   c,
   "Plot P versus v from 1 to 5",
@@ -236,6 +260,7 @@ const specified = requestedPlotCommand(
 );
 assert.equal(specified.unavailable, undefined);
 specified.run();
+assert.equal(requests.at(-1).operation, "response.checked-plot");
 assert.equal(requests.at(-1).input, speed);
 assert.equal(requests.at(-1).output, power);
 const invalid = requestedPlotCommand(

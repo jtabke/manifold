@@ -11,12 +11,17 @@ const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
 const browser = await chromium.launch({ ...browserOptions(), headless: true });
 const errors = [];
 try {
-  for (const surface of ["toolbar", "marking", "search"]) {
+  for (const surface of ["toolbar", "context", "marking", "search"]) {
     const context = await browser.newContext({
       viewport: { width: 1440, height: 1000 },
     });
     const page = await context.newPage();
     page.on("pageerror", (error) => errors.push(error.message));
+    let samplingRequests = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/artifact-sample")
+        samplingRequests++;
+    });
     const editor = page.getByLabel("Write an engineering region", {
       exact: true,
     });
@@ -118,6 +123,13 @@ try {
         }
         return command;
       }
+      if (surface === "context") {
+        await power.click({ button: "right", position: { x: 400, y: 25 } });
+        return page.getByRole("menuitem", {
+          name: "Plot response",
+          exact: true,
+        });
+      }
       if (surface === "marking") {
         await disclosure.focus();
         await page.keyboard.press("Shift+Space");
@@ -134,28 +146,63 @@ try {
       "data-command-id",
       "response.plot",
     );
-    if (surface === "marking")
+    if (surface === "marking" || surface === "context")
       await expect(plotCommand).toHaveAttribute("aria-disabled", "false");
     else await expect(plotCommand).toBeEnabled();
     await plotCommand.click();
     if (surface === "marking") await expect(marking).toHaveCount(0);
     if (surface === "search") await expect(search).toHaveCount(0);
-    await expect(
-      page.getByLabel("Python response artifact", { exact: true }),
-    ).toHaveAttribute("data-status", "current");
+    const choices = page.getByRole("dialog", {
+      name: "Choose a response to plot",
+      exact: true,
+    });
+    const forceChoice = choices.getByRole("button", {
+      name: "P against F",
+      exact: true,
+    });
+    const speedChoice = choices.getByRole("button", {
+      name: "P against v",
+      exact: true,
+    });
+    await expect(forceChoice).toBeFocused();
+    await expect(speedChoice).toBeVisible();
+    expect((await saved()).page.plots).toHaveLength(0);
+    if (surface === "context") {
+      await page.keyboard.press("Escape");
+      await expect(choices).toHaveCount(0);
+      expect((await saved()).page.plots).toHaveLength(0);
+      await (await openPlotCommand()).click();
+    }
+    await forceChoice.click();
+    await expect(choices).toHaveCount(0);
+    const live = page.locator("[data-plot-id]");
+    await expect(live).toContainText("Live response");
     const after = await saved();
-    expect(after.artifacts).toHaveLength(1);
-    await expect(
-      page.getByLabel("Python response artifact", { exact: true }),
-    ).toHaveAttribute("data-artifact-id", after.artifacts[0].id);
-    expect(after.artifacts[0].output).toBe(named("P"));
-    expect(after.artifacts[0].input).toBe(named("F"));
+    expect(after.artifacts).toHaveLength(0);
+    expect(after.page.plots).toHaveLength(1);
+    await expect(live).toHaveAttribute("data-plot-id", after.page.plots[0].id);
+    expect(after.page.plots[0].output).toBe(named("P"));
+    expect(after.page.plots[0].input).toBe(named("F"));
     expect(after.page.regions).toEqual(initial.regions);
     await expect(page.locator('[data-result-for="P"]')).toContainText("60 W");
+    await live.getByRole("img", { name: "Live response curve" }).hover();
+    expect(samplingRequests).toBe(0);
 
     // These downstream operations are independent of how the first plot was opened.
     // Each route above still proves command identity and the exact source bindings.
     if (surface === "search") {
+      await live
+        .getByRole("button", { name: "Run checked calculation", exact: true })
+        .click();
+      const checked = page.getByLabel("Python response artifact", {
+        exact: true,
+      });
+      await expect(checked).toHaveAttribute("data-status", "current");
+      await expect(checked).toContainText("Checked samples");
+      expect(samplingRequests).toBe(1);
+      const checkedArtifact = (await saved()).artifacts[0];
+      expect(checkedArtifact.output).toBe(named("P"));
+      expect(checkedArtifact.input).toBe(named("F"));
       // Selecting a result and a term identifies each explicitly before acting.
       await page
         .getByRole("button", { name: "Inspect result P", exact: true })
@@ -167,7 +214,7 @@ try {
       });
       await expect(resultToolbar.getByRole("button")).toHaveText([
         "Inspect source",
-        "Explore",
+        "Plot",
         "Compare",
         "",
       ]);
@@ -203,13 +250,10 @@ try {
         page.getByLabel("Command context", { exact: true }),
       ).toContainText("Equation P · Canvas · Original");
       await expect(
-        page.getByRole("button", { name: "Plot against F", exact: true }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("button", { name: "Plot against v", exact: true }),
-      ).toBeVisible();
+        page.getByRole("button", { name: "Plot response", exact: true }),
+      ).toHaveCount(1);
       const existing = page.getByRole("button", {
-        name: "Open existing response plot (P / F)",
+        name: "Open checked response plot (P / F)",
         exact: true,
       });
       await expect(existing).toBeVisible();
@@ -220,18 +264,25 @@ try {
           import.meta.url,
         ).pathname,
       });
+      const beforeOpen = samplingRequests;
       await existing.click();
+      await expect(checked).toHaveAttribute("data-status", "current");
       expect((await saved()).artifacts).toHaveLength(1);
+      expect(samplingRequests).toBe(beforeOpen);
 
       await selectEquation();
       await page.keyboard.press("Control+k");
       await search.fill("plot");
       await page
-        .getByRole("button", { name: "Plot against v", exact: true })
+        .getByRole("button", { name: "Plot response", exact: true })
         .click();
-      await expect.poll(async () => (await saved()).artifacts.length).toBe(2);
-      expect((await saved()).artifacts[1].input).toBe(named("v"));
-      expect((await saved()).artifacts[1].output).toBe(named("P"));
+      await speedChoice.click();
+      await expect.poll(async () => (await saved()).page.plots.length).toBe(2);
+      expect((await saved()).page.plots[1].input).toBe(named("v"));
+      expect((await saved()).page.plots[1].output).toBe(named("P"));
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await expect.poll(async () => (await saved()).page.plots.length).toBe(1);
+      expect((await saved()).artifacts).toHaveLength(1);
 
       // Plot selections expose source operations; term gestures retain their intent.
       await page
@@ -266,6 +317,35 @@ try {
         page.getByRole("menuitem", { name: "Inspect", exact: true }),
       ).toHaveAttribute("data-command-id", "quantity.trace");
       await page.keyboard.press("Escape");
+
+      // Retained runs for the same definitions are distinguishable by range,
+      // and each Inspect computation entry opens the correct Python source.
+      await selectEquation();
+      await page.keyboard.press("Control+k");
+      await search.fill("Plot P versus F from 10 to 30 N");
+      await page.locator('[data-command-id="response.checked-plot"]').click();
+      await expect(checked).toHaveCount(2);
+      await expect(checked.nth(1)).toHaveAttribute("data-status", "current");
+      const [, laterRun] = (await saved()).artifacts;
+      const beforeInspect = samplingRequests;
+      for (const [artifact, description] of [
+        [checkedArtifact, "5 to 50 · Run 1"],
+        [laterRun, "10 to 30 N · Run 2"],
+      ]) {
+        await selectEquation();
+        await page.keyboard.press("Control+k");
+        await search.fill("Inspect computation");
+        await page
+          .getByRole("button", {
+            name: `Inspect computation (P / F · ${description})`,
+            exact: true,
+          })
+          .click();
+        await expect(
+          page.locator(`[data-tool-id][data-artifact-id="${artifact.id}"]`),
+        ).toHaveCount(1);
+      }
+      expect(samplingRequests).toBe(beforeInspect);
     }
 
     // Each entry route must reject unresolved bindings without creating a view.
@@ -274,7 +354,7 @@ try {
     await editor.fill("F =");
     await editor.press("Escape");
     await selectEquation();
-    const artifactCount = surface === "search" ? 2 : 1;
+    const artifactCount = surface === "search" ? 2 : 0;
     const blocked = await openPlotCommand(false);
     await expect(blocked).toHaveAttribute("data-command-id", "response.plot");
     if (surface === "marking") {
@@ -289,6 +369,9 @@ try {
       await expect(marking).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(disclosure).toBeFocused();
+    } else if (surface === "context") {
+      await expect(blocked).toHaveAttribute("aria-disabled", "true");
+      await expect(blocked).toHaveAttribute("title", /Resolve the calculation/);
     } else {
       await expect(blocked).toBeDisabled();
       if (surface === "search") {
@@ -297,7 +380,7 @@ try {
         // remain navigable. Enter activates the first enabled search result.
         const beforeOpen = (await saved()).artifacts;
         const existing = page
-          .getByRole("button", { name: /^Open existing response plot / })
+          .getByRole("button", { name: /^Open checked response plot / })
           .first();
         await expect(existing).toHaveAttribute(
           "data-command-id",
@@ -315,11 +398,12 @@ try {
       }
     }
     expect((await saved()).artifacts).toHaveLength(artifactCount);
+    expect((await saved()).page.plots).toHaveLength(1);
     await context.close();
   }
   expect(errors).toEqual([]);
   console.log(
-    "Command consistency: toolbar/marking/search produce the same bound plot; contextual equation, quantity, term, result and plot selection, explicit axes, existing views, Vary/Undo and unavailable bindings pass.",
+    "Command consistency: toolbar/context/marking/search produce the same bound live plot; contextual equation, quantity, term, result and plot selection, explicit axes, existing views, Vary/Undo and unavailable bindings pass.",
   );
 } finally {
   await browser.close();

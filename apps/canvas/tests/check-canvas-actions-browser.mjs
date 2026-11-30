@@ -95,6 +95,15 @@ try {
     await expect(item("Explore")).toHaveAttribute("title", "Plot response");
     await expect(page.locator(".er-object-actions:visible")).toHaveCount(0);
     await item("Explore").click();
+    await page
+      .getByRole("dialog", { name: "Choose a response to plot", exact: true })
+      .getByRole("button", { name: "P against F", exact: true })
+      .click();
+    const live = page.locator("[data-plot-id]");
+    await expect(live).toContainText("Live response");
+    await live
+      .getByRole("button", { name: "Run checked calculation", exact: true })
+      .click();
     const plot = page.getByLabel("Python response artifact", { exact: true });
     await expect(plot).toHaveAttribute("data-status", "current");
     await expect(page.locator('[data-result-for="P"]')).toContainText("60 W");
@@ -184,7 +193,7 @@ try {
     expect(menuBox.y).toBeCloseTo(triggerBox.y + triggerBox.height + 5, 0);
     await item("Plot options…").focus();
     await page.keyboard.press("ArrowRight");
-    await expect(item("Plot against F")).toBeVisible();
+    await expect(item("Open checked response plot (P / F)")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(item("Plot options…")).toBeFocused();
     await page.keyboard.press("Home");

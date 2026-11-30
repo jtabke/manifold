@@ -208,7 +208,12 @@ import { CanvasToolView, CanvasGroupView } from "../renderers/CanvasObjects";
 import { dockObjects } from "../canvasScene";
 import type { EditorProps } from "../renderers/AreaEditors";
 import { sourceSpans } from "../editing";
-import { planConnection, connectionChoices, plotChoices } from "../linking";
+import {
+  planConnection,
+  connectionChoices,
+  plotChoices,
+  plotChoiceLabel,
+} from "../linking";
 import {
   frameBounds,
   organizeFrames,
@@ -576,7 +581,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   const [linkMenu, setLinkMenu] = useState<{
     source: string;
     at: Point;
-    mode: "actions" | "inspect" | "review" | "choose";
+    mode: "actions" | "inspect" | "review" | "choose" | "plot";
     target?: LinkTarget;
   }>();
   const [selectedFrames, setSelectedFrames] = useState<CanvasFrame[]>([]);
@@ -1675,45 +1680,6 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     }
     return true;
   };
-  const plotSelection = (candidate?: string) => {
-    if (artifactMode) {
-      createArtifact(undefined, candidate);
-      return;
-    }
-    const id = candidate || (term && p.sources[term]?.[0]) || selectedId;
-    if (!id) return;
-    let output = id,
-      input: string | undefined;
-    if (p.kinds[id] === "quantity") {
-      input = id;
-      output =
-        page.regions.find(
-          (r) =>
-            p.kinds[r.id] === "equation" && ancestors(p, r.id).includes(id),
-        )?.id || "";
-    } else
-      input = ancestors(p, id)
-        .filter((ref) => p.kinds[ref] === "quantity")
-        .sort((a, b) =>
-          (p.statements.get(a)?.name || "").localeCompare(
-            p.statements.get(b)?.name || "",
-          ),
-        )[0];
-    if (!input || !output) {
-      setMessage(
-        "Select a resolved equation or an assigned quantity with a downstream equation.",
-      );
-      return;
-    }
-    try {
-      const id = session.addPlot(output, input);
-      setSelected(id);
-      setTerm(undefined);
-      setPalette(undefined);
-    } catch (e) {
-      setMessage((e as Error).message);
-    }
-  };
   const branchFor = (focus?: string) => {
     if (exploration) {
       setMessage(
@@ -2391,61 +2357,63 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     revertExploration();
   };
   const createArtifact = (
+    outputId: string,
+    inputId: string,
     request?: string,
-    candidate?: string,
-    atOverride?: Point,
-    inputOverride?: string,
   ) => {
+    if (!artifactMode) return;
+    if (exploration) {
+      setMessage("Accept or revert the current preview before plotting.");
+      return;
+    }
+    if (!finishCommandEdit()) return;
     try {
-      if (artifacts.length >= 16)
-        throw Error("This experiment supports up to 16 artifacts.");
-      const source = candidate || selectedId;
-      if (!source) throw Error("Select the equation to compute from first.");
-      const response = responseFor(
-        page,
-        source,
-        inputOverride ? accepted.statements.get(inputOverride)?.name : term,
-      );
-      if (!response)
-        throw Error("Select an equation with resolved assigned inputs.");
-      const input = accepted.statements.get(response.input)!;
-      const output = accepted.statements.get(response.output)!;
-      const q = accepted.solved.values.get(input.name)!;
+      if (session.artifacts.length >= 16)
+        throw Error("This workspace supports up to 16 checked plots.");
+      const current = session.state;
+      if (
+        !plotChoices(current, outputId).some(
+          (choice) => choice.input === inputId,
+        )
+      )
+        throw Error("Select an equation with a resolved assigned input.");
+      const resolved = project(current);
+      const input = resolved.statements.get(inputId)!;
+      const output = resolved.statements.get(outputId)!;
+      const q = resolved.solved.values.get(input.name)!;
       const value = q.absolute ? q.value - 273.15 : q.value;
       const delta = Math.abs(value) || 1;
       const generatedRequest = `Plot ${output.name} versus ${input.name} from ${value - delta * 0.75} to ${value + delta * 1.5}`;
-      const a = makeArtifact(
-        page,
-        response.output,
-        request || generatedRequest,
-      );
-      const at = positions(page)[response.output];
+      const a = makeArtifact(current, outputId, request || generatedRequest);
+      if (a.input !== inputId)
+        throw Error(
+          "The requested input no longer matches the selected definition.",
+        );
+      const at = positions(current)[outputId];
       const spot =
-        atOverride ||
-        (viewportWidth < 1100
+        viewportWidth < 1100
           ? { x: at.x, y: at.y + 125 + artifacts.length * 480 }
-          : { x: at.x + 555, y: at.y + artifacts.length * 480 });
-      if (!atOverride)
-        for (const frame of readCanvasFrames().filter(
-          (f) =>
-            !page.regions.some(
-              (r) => r.id === f.id && !r.data && !page.layout[r.id],
-            ),
-        ))
+          : { x: at.x + 555, y: at.y + artifacts.length * 480 };
+      for (const frame of readCanvasFrames().filter(
+        (f) =>
+          !page.regions.some(
+            (r) => r.id === f.id && !r.data && !page.layout[r.id],
+          ),
+      ))
+        if (
+          frame.id !== outputId &&
+          spot.x < frame.x + frame.width &&
+          spot.x + 600 > frame.x &&
+          spot.y < frame.y + frame.height &&
+          spot.y + 460 > frame.y
+        )
           if (
-            frame.id !== response.output &&
-            spot.x < frame.x + frame.width &&
-            spot.x + 600 > frame.x &&
-            spot.y < frame.y + frame.height &&
-            spot.y + 460 > frame.y
+            frame.x + frame.width + 655 <
+            (canvas.current?.clientWidth || viewportWidth) / zoom +
+              viewportScroll(canvas.current).x / zoom
           )
-            if (
-              frame.x + frame.width + 655 <
-              (canvas.current?.clientWidth || viewportWidth) / zoom +
-                viewportScroll(canvas.current).x / zoom
-            )
-              spot.x = frame.x + frame.width + 55;
-            else spot.y = frame.y + frame.height + 45;
+            spot.x = frame.x + frame.width + 55;
+          else spot.y = frame.y + frame.height + 45;
       session.atomic((staged) => {
         staged.setArtifacts((items) => [...items, { ...a, at: spot }]);
         staged.addModelMember(hierarchy.scope, a.id);
@@ -2656,7 +2624,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       window.removeEventListener("blur", cancel);
     };
   });
-  const linkingSource = linkDrag?.source || linkMenu?.source;
+  const linkingSource =
+    linkDrag?.source ||
+    (linkMenu?.mode !== "plot" && linkMenu?.source) ||
+    undefined;
   const linkingTarget = linkDrag?.target || linkMenu?.target;
   const linkReview = useMemo(():
     | {
@@ -2843,7 +2814,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       (f) => f.id === (linkingTarget.region || linkingTarget.view),
     );
   const menuSource = linkMenu && accepted.statements.get(linkMenu.source);
-  const menuChoices = linkMenu ? plotChoices(page, linkMenu.source) : [];
+  const menuChoices =
+    linkMenu?.mode === "actions" || linkMenu?.mode === "plot"
+      ? plotChoices(page, linkMenu.source)
+      : [];
   const pickConnection = (source?: string, target?: string) => {
     const id =
       source ||
@@ -3097,7 +3071,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       setArtifacts((items) =>
         items.map((item) => (item.id === a.id ? a : item)),
       ),
-    createPlot: (output) => createArtifact(undefined, output),
+    runCheckedPlot: createArtifact,
     explore: exploreValue,
     finish: finishValue,
     revert: revertExploration,
@@ -3438,6 +3412,51 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         : [...ids.filter((key) => page.regions.some((r) => r.id === key)), id],
     );
   };
+  const createLivePlot = (output: string, input: string, at?: Point) => {
+    if (exploration) {
+      setMessage("Accept or revert the current preview before plotting.");
+      return;
+    }
+    if (!finishCommandEdit()) return;
+    try {
+      const id = session.atomic((staged) => {
+        const plot = staged.addPlot(output, input);
+        if (at) staged.move(plot, at);
+        return plot;
+      });
+      setLinkMenu(undefined);
+      setTerm(undefined);
+      setSelectionDetail(undefined);
+      setCanvasSelection([id]);
+      setSelected(id);
+      revealAreaCanvas.current?.();
+      requestAnimationFrame(() => revealCommandObject(id));
+    } catch (error) {
+      setMessage((error as Error).message);
+    }
+  };
+  const choosePlot = (source: string) => {
+    const choices = plotChoices(session.state, source);
+    if (choices.length === 1) {
+      createLivePlot(choices[0].output, choices[0].input);
+      return;
+    }
+    if (!choices.length) {
+      setMessage("Select an equation with a resolved assigned input.");
+      return;
+    }
+    const camera = viewportScroll(canvas.current);
+    setTerm(undefined);
+    revealAreaCanvas.current?.();
+    setLinkMenu({
+      source,
+      mode: "plot",
+      at: actionMenu?.world || {
+        x: (camera.x + 180) / zoom,
+        y: (camera.y + 120) / zoom,
+      },
+    });
+  };
   const dispatchCommand = (command: CommandRequest) =>
     dispatchCanvasCommand(command, {
       session,
@@ -3448,7 +3467,6 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       writingPoint,
       message: setMessage,
       reveal: revealCommandObject,
-      select: setSelected,
       worksheet: {
         edit: begin,
         vary: (id) => {
@@ -3472,9 +3490,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         write: fresh,
       },
       plots: {
-        artifactsEnabled: artifactMode,
-        create: (output, input, request) =>
-          createArtifact(request, output, undefined, input),
+        choose: choosePlot,
+        live: createLivePlot,
+        checked: createArtifact,
         reopen: (view) =>
           spatial.setScene((scene) => ({
             ...scene,
@@ -5338,7 +5356,36 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           "Release for actions"}
                       </div>
                     )}
-                    {linkMenu && (
+                    {linkMenu?.mode === "plot" && (
+                      <CanvasConnectionPopover
+                        at={linkMenu.at}
+                        zoom={zoom}
+                        label="Choose a response to plot"
+                      >
+                        <header>
+                          <strong>Choose a response to plot</strong>
+                          <button
+                            aria-label="Close plot choices"
+                            onClick={() => setLinkMenu(undefined)}
+                          >
+                            <X size={15} />
+                          </button>
+                        </header>
+                        {menuChoices.map((choice, index) => (
+                          <button
+                            className="er-link-row"
+                            key={`${choice.output}:${choice.input}`}
+                            autoFocus={index === 0}
+                            onClick={() =>
+                              createLivePlot(choice.output, choice.input)
+                            }
+                          >
+                            {plotChoiceLabel(accepted, choice)}
+                          </button>
+                        ))}
+                      </CanvasConnectionPopover>
+                    )}
+                    {linkMenu && linkMenu.mode !== "plot" && (
                       <CanvasConnectionPopover
                         at={linkMenu.at}
                         zoom={zoom}
@@ -5552,35 +5599,16 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                                 <button
                                   className="er-link-row"
                                   key={`${choice.output}-${choice.input}`}
-                                  onClick={() => {
-                                    if (artifactMode)
-                                      createArtifact(
-                                        undefined,
-                                        choice.output,
-                                        linkMenu.at,
-                                        choice.input,
-                                      );
-                                    else {
-                                      const plot = session.addPlot(
-                                        choice.output,
-                                        choice.input,
-                                      );
-                                      if (plot) session.move(plot, linkMenu.at);
-                                      setLinkMenu(undefined);
-                                    }
-                                  }}
+                                  onClick={() =>
+                                    createLivePlot(
+                                      choice.output,
+                                      choice.input,
+                                      linkMenu.at,
+                                    )
+                                  }
                                 >
                                   <span>
-                                    Plot{" "}
-                                    {
-                                      accepted.statements.get(choice.output)
-                                        ?.name
-                                    }{" "}
-                                    vs{" "}
-                                    {
-                                      accepted.statements.get(choice.input)
-                                        ?.name
-                                    }
+                                    Plot {plotChoiceLabel(accepted, choice)}
                                   </span>
                                   <ArrowUpRight size={14} />
                                 </button>
@@ -6125,6 +6153,16 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                               throw Error("Finish the current edit first.");
                             session.setPlotOutputs(plot.id, outputs, colors);
                           }}
+                          runChecked={
+                            artifactMode
+                              ? () => createArtifact(plot.output, plot.input)
+                              : undefined
+                          }
+                          checkedUnavailable={
+                            exploration
+                              ? "Accept or revert the current preview before plotting."
+                              : undefined
+                          }
                           inspect={() => begin(plot.output)}
                           branch={branch}
                           reveal={() => {
@@ -6664,9 +6702,21 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                 <button onClick={() => begin(refs[0])}>
                   Edit definition <ArrowUpRight size={13} />
                 </button>
-                <button onClick={() => plotSelection(refs[0])}>
-                  Plot response
-                </button>
+                {resolveCommands(
+                  commandContextFor(refs[0], undefined),
+                  dispatchCommand,
+                )
+                  .filter((command) => command.id === "response.plot")
+                  .map((command) => (
+                    <button
+                      key={command.key}
+                      disabled={!!command.unavailable}
+                      title={command.unavailable}
+                      onClick={() => executeCommand(command)}
+                    >
+                      {command.label}
+                    </button>
+                  ))}
                 <button onClick={branch}>Try another assumption</button>
                 <button onClick={() => setOverlay("dependencies")}>
                   Reveal dependencies

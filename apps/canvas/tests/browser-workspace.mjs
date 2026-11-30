@@ -142,3 +142,14 @@ export async function revealRegionActions(page) {
   if ((await actions.getAttribute("open")) === null)
     await actions.locator("summary").click();
 }
+
+/** Create checked evidence with the named input and range command. */
+export async function runCheckedPlotRequest(page, request) {
+  await page.keyboard.press("Control+k");
+  await page
+    .getByRole("textbox", { name: "Search commands", exact: true })
+    .fill(request);
+  await page
+    .getByRole("button", { name: "Run checked calculation", exact: true })
+    .click();
+}

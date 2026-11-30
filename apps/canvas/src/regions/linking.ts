@@ -36,6 +36,12 @@ export function plotChoices(page: Page, source: string) {
       .map((input) => ({ output: source, input }));
   return [];
 }
+export function plotChoiceLabel(
+  p: ReturnType<typeof project>,
+  { input, output }: ReturnType<typeof plotChoices>[number],
+) {
+  return `${p.statements.get(output)?.name || output} against ${p.statements.get(input)?.name || input}`;
+}
 export function planConnection(
   page: Page,
   dragged: string,

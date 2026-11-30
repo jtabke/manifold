@@ -563,9 +563,15 @@ function ArtifactPresentationView({
         <b>
           {resolved ? `${resolved.y.name} / ${resolved.x.name}` : "Response"}
         </b>
-        <span className="er-artifact-origin">Computed</span>
+        <span className="er-artifact-origin">Checked response</span>
         <span className="er-artifact-status">
-          {result.current ? (isPreview ? "Preview" : "") : result.status}
+          {result.current
+            ? isPreview
+              ? "Preview · retained checked samples"
+              : "Checked samples"
+            : a.receipt?.points.length
+              ? `Retained samples are stale here · ${result.status}`
+              : result.status}
         </span>
         {viewContexts?.[viewId] && (
           <span className="cs-pinned">Pinned · {contextLabel}</span>

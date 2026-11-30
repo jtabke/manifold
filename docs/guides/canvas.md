@@ -429,10 +429,16 @@ Choose **Units** beside an equation result to set its display unit, such as `mm`
 The live preview shows the conversion. **Reset** restores automatic units. This
 setting does not change the equation or its calculation.
 
-Select an equation and search for **Plot live response (multiple lines)**. Use
-**Edit lines** to add up to three equations that depend on the same input and
-have compatible output units. The lines share one y-axis. The legend, curves,
-and markers use the same color for each output. Select a legend entry to
+Select an equation and choose **Plot response** from its context menu or search,
+or **Plot** in its toolbar. When the equation has one eligible input, the live
+plot opens immediately. When several inputs are eligible, select the named
+response to plot. The curve follows the worksheet definitions and current scenario;
+opening or reading it does not run Python.
+
+Use **Edit lines** to add up to three equations that depend on the same input and
+have compatible output units. The lines share one y-axis. Stroke patterns
+distinguish the lines without relying on color. The legend, curves, and markers
+use the same color for each output. Select a legend entry to
 highlight that line without hiding the others or changing the scale. Select it
 again to clear the highlight. In **Edit lines → Line colors**, select a color
 swatch to override that line’s color, or choose **Reset** to use the palette
@@ -440,8 +446,19 @@ again. Select **Apply** to save the change with the plot. Agents can inspect
 saved colors with `inspect_plot` and change them with `setPlotLineColor`.
 
 Live plots expand the range and resample when the design point moves outside
-it. Computed plots keep their original sampled range and expand only the view,
-without extrapolating.
+it. For retained sampled evidence, choose **Run checked calculation** from the
+live plot. This creates a separate checked response for the primary line, leaving
+all live lines in place. To specify a sampled range, select the equation, search
+for a request such as `Plot P versus F from 5 to 50 N`, and choose **Run checked
+calculation**. Undo removes the created plot without changing its sources.
+
+Checked plots keep their original sampled range and expand only the view,
+without extrapolating. The checked plot distinguishes retained samples from the
+live design point and marks stale samples when they are no longer current. Opening
+retained evidence does not itself run Python. When results share the same output
+and input, search lists their requested ranges and run numbers. Use **Inspect
+Python** to inspect or edit the sampler and **Run Python** to run a draft or
+refresh paused evidence.
 
 Hover over a response plot to show the nearest sample’s x and y values on the
 axes, in the plot’s units. On a multi-line plot, a guide connects each y value

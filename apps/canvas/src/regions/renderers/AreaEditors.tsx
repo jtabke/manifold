@@ -3,6 +3,7 @@ import { display, type Statement } from "../../notebook/math";
 import { ancestors, project, type Page, type RegionSession } from "../document";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { names, prepare, type Artifact } from "../artifacts";
+import { plotChoices, plotChoiceLabel } from "../linking";
 import { useComputations } from "../app/artifactRuntime";
 import type { ArtifactRuntime } from "../artifactComputations";
 import type { Area } from "../areaLayout";
@@ -42,7 +43,7 @@ export type EditorProps = {
   select: (id: string) => void;
   math: MathRenderer;
   changeArtifact: (a: Artifact) => void;
-  createPlot: (output?: string) => void;
+  runCheckedPlot: (output: string, input: string) => void;
   explore: (id: string, value: number, anchor: Element) => void;
   finish: () => void;
   revert: () => void;
@@ -98,16 +99,32 @@ export function AreaEditor(props: EditorProps) {
         select={props.select}
       />
     );
-  if (!artifact)
+  if (!artifact) {
+    const active = bound.active === props.page.active;
+    const choices = active && selection ? plotChoices(bound, selection) : [];
+    const projection = project(bound);
     return (
       <div className="mw-empty">
-        <b>No response selected</b>
-        <p>Choose a calculated relationship to use its response here.</p>
-        <button onClick={() => props.createPlot(selection)}>
-          Plot selected relationship
-        </button>
+        <b>No checked response selected</b>
+        <p>
+          {active
+            ? "Choose a calculated relationship to use its checked response here."
+            : "Make this scenario active to start a checked calculation."}
+        </p>
+        {choices.map((choice) => (
+          <button
+            key={`${choice.output}:${choice.input}`}
+            onClick={() => props.runCheckedPlot(choice.output, choice.input)}
+          >
+            Run checked calculation
+            {choices.length > 1
+              ? `: ${plotChoiceLabel(projection, choice)}`
+              : ""}
+          </button>
+        ))}
       </div>
     );
+  }
   return <ComputedEditor {...props} bound={bound} artifact={artifact} />;
 }
 function EquationEditor(props: EditorProps & { bound: Page; notes: boolean }) {
@@ -516,8 +533,15 @@ function ComputedEditor(
   if (!ready || !resolved || !live)
     return (
       <div className="mw-empty" role="status">
-        {runtime?.error ||
-          (!resolved ? "Resolve the source calculation." : "Calculating…")}
+        {a.receipt?.points.length && !runtime.current
+          ? "Retained samples are stale here. "
+          : null}
+        {runtime.error ||
+          (!resolved
+            ? "Resolve the source calculation."
+            : runtime.status === "ready"
+              ? "Run Python to refresh the checked response."
+              : "Calculating…")}
       </div>
     );
   if (area.editor === "table")
@@ -525,7 +549,7 @@ function ComputedEditor(
       <div className="mw-data-table" aria-label="Table editor">
         <div className="mw-source-label">
           {resolved.y.name} vs {resolved.x.name} · {context} ·{" "}
-          {runtime.receipt!.points.length} samples
+          {runtime.receipt!.points.length} checked samples
         </div>
         <table>
           <thead>
@@ -668,8 +692,8 @@ function Response({
         </b>
         <span>
           {bound.active === props.page.active && props.current !== props.page
-            ? "Preview"
-            : props.page.contexts.find((c) => c.id === bound.active)?.label}
+            ? "Preview · retained checked samples"
+            : `${props.page.contexts.find((c) => c.id === bound.active)?.label} · Checked samples`}
         </span>
         <strong>{displayWorksheetValue(live.yq, unit)}</strong>
       </div>

@@ -25,6 +25,11 @@ export function DisplaySettings({
     node.showModal();
     return () => node.close();
   }, []);
+  const dismiss = () => {
+    // Close while the dialog is still connected so the browser can restore focus.
+    dialog.current?.close();
+    close();
+  };
   // Use the application palette without inheriting the worksheet's zoom or typography.
   return createPortal(
     <dialog
@@ -37,7 +42,7 @@ export function DisplaySettings({
       onClick={(e) => e.stopPropagation()}
       onCancel={(e) => {
         e.preventDefault();
-        close();
+        dismiss();
       }}
     >
       <header>
@@ -54,7 +59,7 @@ export function DisplaySettings({
           e.preventDefault();
           try {
             save();
-            close();
+            dismiss();
           } catch (e) {
             setError((e as Error).message);
           }
@@ -67,7 +72,7 @@ export function DisplaySettings({
           </p>
         )}
         <footer>
-          <button type="button" onClick={close}>
+          <button type="button" onClick={dismiss}>
             Cancel
           </button>
           <button className="er-settings-primary" type="submit">
