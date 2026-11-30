@@ -60,6 +60,9 @@ function liveMathHandlers(
     get quantity() {
       return read()?.quantity || fallback;
     },
+    get version() {
+      return read()?.version;
+    },
     get range() {
       return read()?.range;
     },

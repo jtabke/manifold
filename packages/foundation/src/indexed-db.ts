@@ -46,6 +46,22 @@ export async function indexedBackend(
       value.onerror = () => reject(value.error);
     });
   }
+  function insert(store: IDBObjectStore, key: string, text: string) {
+    return new Promise<boolean>((resolve, reject) => {
+      const add = store.add(text, key);
+      add.onsuccess = () => resolve(true);
+      add.onerror = (event) => {
+        if (add.error?.name !== "ConstraintError") {
+          reject(add.error);
+          return;
+        }
+        // Keep this transaction active for the exact-byte check. Other request errors still abort.
+        event.preventDefault();
+        event.stopPropagation();
+        resolve(false);
+      };
+    });
+  }
   function complete(tx: IDBTransaction): Promise<void> {
     return new Promise((resolve, reject) => {
       tx.oncomplete = () => resolve();
@@ -68,6 +84,8 @@ export async function indexedBackend(
   ): Promise<T> {
     const tx = database.transaction(["assets", "packages", "head"], mode),
       done = complete(tx);
+    // Request batches can still be settling when a transaction error arrives.
+    void done.catch(() => {});
     try {
       const result = await fn(tx);
       await done;
@@ -233,14 +251,10 @@ export async function indexedBackend(
         throw error;
       }
     },
-    async commit(...args: Parameters<RecordBackend["commit"]>) {
+    commit(...args: Parameters<RecordBackend["commit"]>) {
       const [expected, next, chunks, assets, fault, expectedEpoch] = args;
-      const tx = database.transaction(
-          ["assets", "packages", "head"],
-          "readwrite",
-        ),
-        done = complete(tx);
-      try {
+      return run("readwrite", async (tx) => {
+        const previous = await dbState(tx);
         const result = await commitRecords(
           expected,
           next,
@@ -248,7 +262,7 @@ export async function indexedBackend(
           assets,
           fault,
           {
-            state: () => dbState(tx),
+            state: async () => previous,
             get: async (store, key) =>
               (await request(tx.objectStore(store).get(key))) as
                 | string
@@ -256,23 +270,17 @@ export async function indexedBackend(
             put: (store, key, text) => {
               tx.objectStore(store).put(text, key);
             },
+            insert: (store, key, text) =>
+              insert(tx.objectStore(store), key, text),
             publish: (head) => {
               tx.objectStore("head").put(head, "current");
             },
           },
           expectedEpoch,
         );
-        const previous = await dbState(tx);
         tx.objectStore("head").put(advanceClock(previous.revision), "revision");
-        await done;
         return result;
-      } catch (error) {
-        try {
-          tx.abort();
-        } catch {}
-        await done.catch(() => {});
-        throw error;
-      }
+      });
     },
     async loseAsset(key: string) {
       const tx = database.transaction(["assets", "head"], "readwrite"),

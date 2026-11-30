@@ -15,9 +15,11 @@ import {
 import {
   drawingGeometry,
   previewDrawings,
+  placeDrawings,
   pointBounds,
   constrain,
 } from "../src/regions/drawingGeometry.ts";
+import { inkBounds, inkPath } from "../src/regions/drawingInk.ts";
 import { archive } from "../src/regions/artifacts.ts";
 import { stageWorkspaceFile } from "../src/regions/app/workspaceFiles.ts";
 import { canvasLocalStore } from "../src/regions/app/canvasLocalStore.ts";
@@ -204,6 +206,186 @@ for (const [points, offset] of [
   );
   assert.notEqual(full.points, points);
 }
+// Compare the render projection to independently encoded materialized ink, including pressure.
+const legacyInk = (points, width, pen) => {
+  const centerline = points.map(({ x, y }) => `${x},${y}`).join(" ");
+  if (!pen) {
+    const { x, y } = points.at(-1);
+    return { centerline, highlight: `${centerline} ${x},${y}` };
+  }
+  const first = points[0];
+  if (points.every((p) => p.x === first.x && p.y === first.y))
+    return { centerline, dot: { x: first.x, y: first.y } };
+  const left = [],
+    right = [];
+  points.forEach(({ x, y, pressure }, i) => {
+    const a = points[Math.max(0, i - 1)],
+      b = points[Math.min(points.length - 1, i + 1)];
+    const dx = b.x - a.x,
+      dy = b.y - a.y,
+      length = Math.hypot(dx, dy) || 1;
+    const radius = (width * (0.2 + pressure * 0.8)) / 2;
+    left.push(`${x - (dy / length) * radius},${y + (dx / length) * radius}`);
+    right.unshift(
+      `${x + (dy / length) * radius},${y - (dx / length) * radius}`,
+    );
+  });
+  return { centerline, outline: `M${left.join(" L")} L${right.join(" L")} Z` };
+};
+for (const points of [
+  [p(-0, 5, 0.05)],
+  [p(8, 8, 0.1), p(8, 8, 0.9)],
+  [p(-40, 10, 0.1), p(-40, 10, 0.8), p(-39.75, 10.25, 0.45), p(-40, 10, 0.7)],
+]) {
+  for (const scale of [p(8, 0.5), p(0.125, 1.7), p(1, 1)]) {
+    const exact = points.map((q) =>
+      p(q.x * scale.x, q.y * scale.y, q.pressure),
+    );
+    for (const pen of [true, false]) {
+      assert.deepEqual(
+        inkPath(points, 7, pen, scale),
+        legacyInk(exact, 7, pen),
+      );
+      assert.deepEqual(inkBounds({ points }, scale), pointBounds(exact));
+    }
+  }
+}
+
+// After gesture setup, bounds/transform preview must not even read any authored ink samples.
+const bulk = new RegionSession();
+const pen = createDrawing(
+  bulk,
+  {
+    ...mark("pen"),
+    points: Array.from({ length: MAX_STROKE_POINTS }, (_, i) =>
+      p(i / 64, i % 8, (i % 10) / 10),
+    ),
+  },
+  p(-55, 15),
+);
+const highlighter = createDrawing(bulk, mark("highlighter"), p(30, -30));
+const movedShape = createDrawing(bulk, mark("rectangle"), p(-40, -50));
+const stillShape = createDrawing(bulk, mark("ellipse"), p(210, 150));
+const attached = createDrawing(bulk, {
+  ...mark("connector"),
+  start: {
+    target: f.reference(bulk.document.document, movedShape),
+    u: 1,
+    v: 0.5,
+  },
+  end: {
+    target: f.reference(bulk.document.document, stillShape),
+    u: 0,
+    v: 0.5,
+  },
+});
+const bulkBefore = bulk.document,
+  bulkEntries = drawings(bulkBefore);
+const affected = new Set([pen, highlighter, movedShape]);
+let reads = 0;
+const measuredEntries = bulkEntries.map((e) =>
+  ![pen, highlighter].includes(e.id)
+    ? e
+    : {
+        ...e,
+        mark: {
+          ...e.mark,
+          points: new Proxy(e.mark.points, {
+            get(target, key, receiver) {
+              if (/^\d+$/.test(String(key))) reads++;
+              return Reflect.get(target, key, receiver);
+            },
+          }),
+        },
+      },
+);
+const start = p(14, -16),
+  end = p(87, -50),
+  measured = drawingGeometry(measuredEntries),
+  measuredTransform = measured.selectionTransform(affected, start, true);
+assert.equal(reads, MAX_STROKE_POINTS + 2, "setup scans ink extrema once");
+reads = 0;
+for (const sample of [p(20, -21), p(38, -29), end]) {
+  const shown = measuredTransform.preview(measuredEntries, sample);
+  assert(shown.selectionBounds(affected));
+  for (const id of [pen, highlighter]) {
+    assert.equal(shown.byId.get(id).mark, measured.byId.get(id).mark);
+    assert(shown.inkScale(shown.byId.get(id)));
+    inkBounds(shown.byId.get(id).mark, shown.inkScale(shown.byId.get(id)));
+  }
+}
+assert.equal(
+  reads,
+  0,
+  "three resize projections and local/world bounds read zero more ink samples",
+);
+const measuredPaint = measuredTransform.preview(measuredEntries, end);
+for (const [id, sampleReads] of [
+  [pen, MAX_STROKE_POINTS + 1],
+  [highlighter, 2],
+]) {
+  const entry = measuredPaint.byId.get(id);
+  reads = 0;
+  const painted = inkPath(
+    entry.mark.points,
+    entry.mark.width,
+    id === pen,
+    measuredPaint.inkScale(entry),
+  );
+  assert(painted.centerline.length > 0);
+  assert.equal(
+    reads,
+    sampleReads,
+    "paint and hit geometry share one traversal (+ one pen endpoint check)",
+  );
+}
+const bulkScene = drawingGeometry(bulkEntries);
+const bulkTransform = bulkScene.selectionTransform(affected, start, true);
+const shown = bulkTransform.preview(bulkEntries, end);
+const edits = bulkTransform.edits(end);
+const exact = drawingGeometry(previewDrawings(bulkEntries, edits));
+for (const item of shown.entries) {
+  assert.deepEqual(shown.bounds(item), exact.bounds(exact.byId.get(item.id)));
+  assert.deepEqual(shown.points(item), exact.points(exact.byId.get(item.id)));
+}
+assert.equal(shown.byId.get(attached), bulkScene.byId.get(attached));
+assert.notDeepEqual(
+  shown.points(shown.byId.get(attached))[0],
+  bulkScene.points(bulkScene.byId.get(attached))[0],
+);
+assert.deepEqual(
+  shown.points(shown.byId.get(attached))[1],
+  bulkScene.points(bulkScene.byId.get(attached))[1],
+);
+const inkProjection = shown.byId.get(pen);
+assert.equal(inkProjection.mark, bulkScene.byId.get(pen).mark);
+assert.notDeepEqual(
+  drawingGeometry(shown.entries).points(inkProjection),
+  shown.points(inkProjection),
+  "display geometry must not poison ordinary entry caches",
+);
+const places = { [pen]: p(34, -75), [movedShape]: p(15, 45) };
+const placed = placeDrawings(shown, places),
+  placedExact = placeDrawings(exact, places);
+for (const id of [pen, attached])
+  assert.deepEqual(
+    placed.points(placed.byId.get(id)),
+    placedExact.points(placedExact.byId.get(id)),
+  );
+assert.equal(
+  bulk.document,
+  bulkBefore,
+  "discarding a preview leaves the owner unchanged",
+);
+let bulkPublications = 0;
+bulk.subscribe(() => bulkPublications++);
+editDrawings(bulk, edits, bulkBefore);
+assert.equal(bulkPublications, 1);
+assert.deepEqual(drawings(bulk.document), exact.entries);
+bulk.undo();
+assert.deepEqual(drawings(bulk.document), bulkEntries);
+bulk.dispose();
+
 const eraserSession = new RegionSession();
 for (const kind of [
   "pen",

@@ -68,6 +68,12 @@ export async function commitRecords(
     state(): Promise<StoreState>;
     get(store: "assets" | "packages", key: string): Promise<string | undefined>;
     put(store: "assets" | "packages", key: string, value: string): void;
+    /** Atomic insert; false indicates an existing key, not a verified byte match. */
+    insert?(
+      store: "assets" | "packages",
+      key: string,
+      value: string,
+    ): Promise<boolean>;
     publish(head: Head): void;
   },
   expectedEpoch?: number,
@@ -82,27 +88,42 @@ export async function commitRecords(
   );
   assert(Number.isSafeInteger(expected + 1), "Durable generation exhausted");
   const writes = { chunks: 0, chunkBytes: 0, assets: 0, assetBytes: 0 };
-  const size = (text: string) => new TextEncoder().encode(text).byteLength;
-  // Asset keys may repeat: preserve ordered duplicate/conflicting-byte checks.
-  for (const [key, text] of assets) {
-    const old = await io.get("assets", key);
-    assert(old === undefined || old === text, "Immutable asset conflict");
-    if (old === undefined) {
-      io.put("assets", key, text);
-      writes.assets++;
-      writes.assetBytes += size(text);
+  const encoder = new TextEncoder();
+  async function stage(
+    store: "assets" | "packages",
+    key: string,
+    text: string,
+  ) {
+    if (io.insert && (await io.insert(store, key, text))) return true;
+    const old = await io.get(store, key);
+    if (io.insert || old !== undefined) {
+      assert(
+        old === text,
+        store === "assets"
+          ? "Immutable asset conflict"
+          : "Immutable chunk conflict",
+      );
+      return false;
     }
+    io.put(store, key, text);
+    return true;
+  }
+  // Asset keys may repeat: preserve ordered duplicate/conflicting-byte checks.
+  const suppliedAssets = new Set<string>();
+  for (const [key, text] of assets) {
+    if (await stage("assets", key, text)) {
+      writes.assets++;
+      writes.assetBytes += encoder.encode(text).byteLength;
+    }
+    suppliedAssets.add(key);
   }
   assert(fault !== "after-assets", "Interrupted after assets");
   const supplied = new Map(chunks.map((c) => [c.id, c]));
   assert(supplied.size === chunks.length, "Duplicate staged chunk");
   await inBatches(chunks, async (c) => {
-    const old = await io.get("packages", c.id);
-    assert(old === undefined || old === c.text, "Immutable chunk conflict");
-    if (old === undefined) {
-      io.put("packages", c.id, c.text);
+    if (await stage("packages", c.id, c.text)) {
       writes.chunks++;
-      writes.chunkBytes += size(c.text);
+      writes.chunkBytes += encoder.encode(c.text).byteLength;
     }
   });
   // New edges must already exist or be in this transaction. Committed chunks are immutable;
@@ -119,7 +140,9 @@ export async function commitRecords(
     },
   );
   await inBatches(
-    [...new Set(chunks.flatMap((c) => [...c.assets]))],
+    [...new Set(chunks.flatMap((c) => [...c.assets]))].filter(
+      (key) => !suppliedAssets.has(key),
+    ),
     async (key) => {
       assert(
         (await io.get("assets", key)) !== undefined,

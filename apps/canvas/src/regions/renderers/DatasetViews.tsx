@@ -33,7 +33,8 @@ export function RecordFeedback({
   clear: () => void;
   requirement?: string;
 }) {
-  const chosen = records.filter((r) => selection.rows.includes(r.row)),
+  const rows = new Set(selection.rows),
+    chosen = records.filter((r) => rows.has(r.row)),
     kind = selectionKind(selection);
   if (!chosen.length)
     return (
@@ -376,6 +377,38 @@ export function DatasetReview({
     </aside>
   );
 }
+const noRecords: readonly DataRecord[] = Object.freeze([]);
+const noRows: readonly number[] = Object.freeze([]);
+const scalar = (q: DataRecord["value"]) =>
+  q.absolute ? q.value - 273.15 : q.value;
+
+function datasetPlotDomain(records: readonly DataRecord[], name: string) {
+  const limits = records[0]
+    ? Object.entries(records[0].limits).filter(([id, { bound }]) =>
+        records.every((r) => r.limits[id]?.bound.value === bound.value),
+      )
+    : [];
+  let minX = records.length ? Infinity : 0,
+    maxX = records.length ? -Infinity : 0,
+    minY = 0,
+    maxY = records.length ? -Infinity : 0;
+  for (const r of records) {
+    const x = r.inputs[name].value,
+      y = scalar(r.value);
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+  }
+  for (const [, { bound }] of limits) {
+    minY = Math.min(minY, scalar(bound));
+    maxY = Math.max(maxY, scalar(bound));
+  }
+  const dx = maxX - minX || Math.abs(maxX) * 0.2 || 1,
+    dy = maxY - minY || 1;
+  return { limits, minX, minY, dx, dy };
+}
+
 export function DatasetResult({
   page,
   relation,
@@ -414,9 +447,17 @@ export function DatasetResult({
     name = symbol?.quantity
       ? p.statements.get(symbol.quantity)?.name || symbol.symbol
       : symbol?.symbol;
-  const records = result?.records || [],
+  const records = result?.records ?? noRecords,
     xq = records[0]?.inputs[name],
-    yq = records[0]?.value;
+    yq = records[0]?.value,
+    datasetSelection =
+      selection?.dataset === relation.dataset ? selection : undefined,
+    seriesSelected =
+      !!datasetSelection && selectionKind(datasetSelection) === "series",
+    selectedRows = datasetSelection?.rows ?? noRows,
+    recordRows = seriesSelected ? noRows : selectedRows,
+    activeRow = recordRows.at(-1),
+    rowSelection = useMemo(() => new Set(selectedRows), [selectedRows]);
   const failures = useMemo(
       () => records.filter((r) => r.pass === false),
       [records],
@@ -430,24 +471,44 @@ export function DatasetResult({
           : failures,
       [records, failures, failureFilter],
     ),
+    requirementCounts = useMemo(
+      () =>
+        result?.requirements.map((requirement) => {
+          let pass = 0,
+            failed = false;
+          for (const record of records) {
+            const outcome = record.conditions[requirement.id];
+            if (outcome) pass++;
+            if (outcome === false) failed = true;
+          }
+          return { requirement, pass, failed };
+        }),
+      [result, records],
+    ),
     tableRecords = failureFilter ? filteredFailures : records,
-    selectedRows =
-      selection?.dataset === relation.dataset &&
-      selectionKind(selection) !== "series"
-        ? selection.rows
-        : [],
-    activeRecord = records.find((r) => r.row === selectedRows.at(-1)),
-    activeFailure = filteredFailures.findIndex(
-      (r) => r.row === activeRecord?.row,
+    activeRecord = useMemo(
+      () =>
+        activeRow === undefined
+          ? undefined
+          : records.find((r) => r.row === activeRow),
+      [records, activeRow],
+    ),
+    activeFailure = useMemo(
+      () =>
+        activeRecord
+          ? filteredFailures.findIndex((r) => r.row === activeRecord.row)
+          : -1,
+      [filteredFailures, activeRecord],
     ),
     pageStart = Math.min(
       start,
       Math.max(0, Math.floor((tableRecords.length - 1) / 40) * 40),
     );
   useEffect(() => {
-    const index = tableRecords.findIndex((r) => r.row === selectedRows.at(-1));
+    if (activeRow === undefined) return;
+    const index = tableRecords.findIndex((r) => r.row === activeRow);
     if (index >= 0) setStart(Math.floor(index / 40) * 40);
-  }, [selection, tableRecords]);
+  }, [datasetSelection, activeRow, tableRecords]);
   useEffect(() => {
     if (
       failureFilter?.requirement &&
@@ -477,30 +538,28 @@ export function DatasetResult({
           filteredFailures.length;
     inspect(filteredFailures[index].row);
   };
-  const xs = records.map((r) => r.inputs[name].value),
-    ys = records.map((r) =>
-      r.value.absolute ? r.value.value - 273.15 : r.value.value,
-    );
-  const selectedRecords =
-    selection?.dataset === relation.dataset &&
-    selectionKind(selection) !== "series"
-      ? records.filter((r) => selection.rows.includes(r.row))
-      : [];
-  const limits = records[0]
-    ? Object.entries(records[0].limits).filter(([id, { bound }]) =>
-        records.every((r) => r.limits[id]?.bound.value === bound.value),
-      )
-    : [];
-  const scalar = (q: typeof yq) =>
-    q?.absolute ? q.value - 273.15 : q?.value || 0;
-  const minX = Math.min(...xs),
-    maxX = Math.max(...xs),
-    minY = Math.min(0, ...ys, ...limits.map(([, l]) => scalar(l.bound))),
-    maxY = Math.max(...ys, ...limits.map(([, l]) => scalar(l.bound))),
-    dx = maxX - minX || Math.abs(maxX) * 0.2 || 1,
-    dy = maxY - minY || 1;
-  const sampled = sampleDatasetPlot(records, name, selectedRows),
-    plotted = sampled.records;
+  // The table uses the full result. Sampling and plot geometry are view work,
+  // not a prerequisite to mounting a table or an out-of-scope dataset.
+  const showPlot = view === "plot" && !hidden && !pending && !error;
+  const domain = useMemo(
+      () => datasetPlotDomain(showPlot ? records : noRecords, name),
+      [showPlot, records, name],
+    ),
+    sampled = useMemo(
+      () =>
+        showPlot ? sampleDatasetPlot(records, name, recordRows) : undefined,
+      [showPlot, records, name, recordRows],
+    ),
+    selectedRecords = useMemo(() => {
+      if (!showPlot || !recordRows.length) return noRecords;
+      const labels: DataRecord[] = [];
+      for (const r of records) {
+        if (rowSelection.has(r.row)) labels.push(r);
+        if (labels.length === 3) break;
+      }
+      return labels;
+    }, [showPlot, records, recordRows, rowSelection]);
+  const { limits, minX, minY, dx, dy } = domain;
   const px = (x: number) => 65 + ((x - minX + dx * 0.1) / (dx * 1.2)) * 420,
     py = (y: number) => 240 - ((y - minY) / (dy * 1.15)) * 190;
   return (
@@ -565,8 +624,8 @@ export function DatasetResult({
             <i />
             Calculated from measured inputs{" "}
             <span>
-              {records.length > 1000
-                ? `${plotted.length} of ${records.length} points shown`
+              {sampled && records.length > sampled.records.length
+                ? `${sampled.records.length} of ${records.length} points shown`
                 : ""}
             </span>
           </div>
@@ -623,7 +682,7 @@ export function DatasetResult({
               Show source record · Row {activeRecord.row + 1}
             </button>
           )}
-          {view === "plot" ? (
+          {sampled && (
             <>
               {!!(
                 sampled.omittedFailureCount || sampled.omittedSelectedCount
@@ -687,7 +746,7 @@ export function DatasetResult({
                     </text>
                   </g>
                 ))}
-                {selectedRecords.slice(0, 3).map((r) => (
+                {selectedRecords.map((r) => (
                   <g
                     key={`selected-${r.row}`}
                     className="er-point-selected-mark"
@@ -707,7 +766,7 @@ export function DatasetResult({
                     </text>
                   </g>
                 ))}
-                {plotted.map((r) => (
+                {sampled.records.map((r) => (
                   <circle
                     key={r.row}
                     role="button"
@@ -715,18 +774,10 @@ export function DatasetResult({
                     aria-label={`Inspect measured row ${r.row + 1}: ${display(r.value)}`}
                     data-measurement-row={r.row}
                     cx={px(r.inputs[name].value)}
-                    cy={py(
-                      r.value.absolute ? r.value.value - 273.15 : r.value.value,
-                    )}
-                    r={
-                      selection?.dataset === relation.dataset &&
-                      selection.rows.includes(r.row)
-                        ? 9
-                        : 6
-                    }
+                    cy={py(scalar(r.value))}
+                    r={rowSelection.has(r.row) ? 9 : 6}
                     fill={
-                      selection?.dataset === relation.dataset &&
-                      selectionKind(selection) === "series"
+                      seriesSelected
                         ? r.pass === false
                           ? "#fbebe4"
                           : "#efeaf5"
@@ -761,7 +812,8 @@ export function DatasetResult({
                 </select>
               </label>
             </>
-          ) : (
+          )}
+          {view === "table" && (
             <>
               {failureFilter && (
                 <p className="er-data-filter-status" role="status">
@@ -788,10 +840,7 @@ export function DatasetResult({
                         key={r.row}
                         data-calculated-row={r.row}
                         className={
-                          selection?.dataset === relation.dataset &&
-                          selection.rows.includes(r.row)
-                            ? "is-record-selected"
-                            : ""
+                          rowSelection.has(r.row) ? "is-record-selected" : ""
                         }
                         onClick={(e) => inspect(r.row, undefined, e.shiftKey)}
                       >
@@ -810,14 +859,13 @@ export function DatasetResult({
                           <td
                             key={s}
                             className={
-                              selection?.dataset === relation.dataset &&
-                              selectionKind(selection) === "series" &&
+                              seriesSelected &&
                               relation.bindings.some(
                                 (b) =>
                                   (b.quantity
                                     ? p.statements.get(b.quantity)?.name
                                     : b.symbol) === s &&
-                                  selection.columns.includes(b.column),
+                                  datasetSelection.columns.includes(b.column),
                               )
                                 ? "is-input-selected"
                                 : ""
@@ -866,20 +914,16 @@ export function DatasetResult({
             </>
           )}
           <footer>
-            {result?.requirements.map((r) => (
+            {requirementCounts?.map(({ requirement: r, pass, failed }) => (
               <button
                 key={r.id}
                 className="er-data-requirement"
                 aria-label={`Show failing records for ${r.text}`}
                 aria-pressed={failureFilter?.requirement === r.id}
-                disabled={
-                  !records.some((row) => row.conditions[r.id] === false)
-                }
+                disabled={!failed}
                 onClick={() => showFailures(r.id)}
               >
-                {r.text} ·{" "}
-                {records.filter((row) => row.conditions[r.id]).length}/
-                {records.length} within limit
+                {r.text} · {pass}/{records.length} within limit
               </button>
             ))}
             <details>

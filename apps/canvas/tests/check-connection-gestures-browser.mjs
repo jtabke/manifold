@@ -36,7 +36,10 @@ try {
   const center = async (locator) => {
     await locator.scrollIntoViewIfNeeded();
     const box = await locator.boundingBox();
-    return { clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+    return {
+      clientX: Math.round(box.x + box.width / 2),
+      clientY: Math.round(box.y + box.height / 2),
+    };
   };
   const pointer = (pointerId, at) => ({
     pointerId,
@@ -54,6 +57,65 @@ try {
         init: pointer(pointerId, at),
       },
     );
+  const betweenFrames = (from, to, terminal) =>
+    page.evaluate(
+      ({ from, to, terminal }) => {
+        const frames = new Map(),
+          hits = [],
+          request = window.requestAnimationFrame,
+          cancel = window.cancelAnimationFrame,
+          hit = document.elementFromPoint;
+        let frame = 0;
+        window.requestAnimationFrame = (callback) => {
+          frames.set(--frame, callback);
+          return frame;
+        };
+        window.cancelAnimationFrame = (id) => {
+          if (id < 0) frames.delete(id);
+          else cancel(id);
+        };
+        document.elementFromPoint = (x, y) => {
+          hits.push([x, y]);
+          return hit.call(document, x, y);
+        };
+        const dispatch = (type, at) =>
+          window.dispatchEvent(
+            new PointerEvent(type, {
+              pointerId: 41,
+              cancelable: true,
+              ...at,
+            }),
+          );
+        try {
+          for (let i = 1; i <= 24; i++) {
+            const t = i / 24;
+            dispatch("pointermove", {
+              clientX: from.clientX * (1 - t) + to.clientX * t,
+              clientY: from.clientY * (1 - t) + to.clientY * t,
+            });
+          }
+          const beforeFrame = hits.splice(0);
+          if (terminal === "Escape") {
+            document.activeElement.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key: "Escape",
+                bubbles: true,
+                cancelable: true,
+              }),
+            );
+          } else if (terminal) {
+            dispatch(terminal, from);
+          }
+          for (const cb of [...frames.values()]) cb(performance.now());
+          return { beforeFrame, hits };
+        } finally {
+          window.requestAnimationFrame = request;
+          window.cancelAnimationFrame = cancel;
+          document.elementFromPoint = hit;
+        }
+      },
+      { from, to, terminal },
+    );
   for (const [handle, preview, dialog, competitor] of [
     [data, ".er-data-drag", "Connect dataset to model", link],
     [link, ".er-link-drag", "Review connection", link],
@@ -63,7 +125,10 @@ try {
     await handle.dispatchEvent("pointerdown", pointer(41, from));
     await event("pointermove", 42, to);
     await expect(page.locator(preview)).toHaveCount(0);
-    await event("pointermove", 41, to);
+    assert.deepEqual(await betweenFrames(from, to), {
+      beforeFrame: [],
+      hits: [[to.clientX, to.clientY]],
+    });
     await expect(page.locator(preview)).toBeVisible();
     const shown = await page.locator(`${preview} path`).getAttribute("d");
     await event("pointermove", 42, from);
@@ -77,6 +142,22 @@ try {
       pointer(42, await center(competitor)),
     );
     await event("pointerup", 41, to);
+    await expect(page.locator(preview)).toHaveCount(0);
+    await expect(
+      page.getByRole("dialog", { name: dialog, exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    assert.deepEqual((await readWorkspace(page)).page, baseline);
+
+    // No frame has run yet. Release must use its own hit, not the queued preview.
+    await handle.dispatchEvent(
+      "pointerdown",
+      pointer(41, await center(handle)),
+    );
+    assert.deepEqual(await betweenFrames(to, from, "pointerup"), {
+      beforeFrame: [],
+      hits: [[to.clientX, to.clientY]],
+    });
     await expect(page.locator(preview)).toHaveCount(0);
     await expect(
       page.getByRole("dialog", { name: dialog, exact: true }),
@@ -102,10 +183,25 @@ try {
       ).toHaveCount(0);
       assert.deepEqual((await readWorkspace(page)).page, baseline);
     }
+    // Escape also clears the dataset selection; exercise it after the drags.
+    await handle.dispatchEvent(
+      "pointerdown",
+      pointer(41, await center(handle)),
+    );
+    assert.deepEqual(await betweenFrames(from, to, "Escape"), {
+      beforeFrame: [],
+      hits: [],
+    });
+    await event("pointerup", 41, to);
+    await expect(page.locator(preview)).toHaveCount(0);
+    await expect(
+      page.getByRole("dialog", { name: dialog, exact: true }),
+    ).toHaveCount(0);
+    assert.deepEqual((await readWorkspace(page)).page, baseline);
   }
   assert.deepEqual(errors, []);
   console.log(
-    "Connection gestures: pointer ownership, competing starts, cancellation, blur and unchanged authored work pass.",
+    "Connection gestures: one hit per preview frame, exact release before a frame, pointer ownership, cancellation, blur and unchanged authored work pass.",
   );
 } finally {
   await browser.close();

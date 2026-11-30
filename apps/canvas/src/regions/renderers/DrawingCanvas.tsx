@@ -39,6 +39,7 @@ import {
   Ruler,
   Spline,
 } from "lucide-react";
+import { inkBounds, inkPath, type InkPath } from "../drawingInk";
 import { curvePath, isCurve, MAX_SPLINE_POINTS } from "../drawingCurves";
 import type { RegionSession, Point } from "../document";
 import {
@@ -103,7 +104,7 @@ type Gesture = {
   regularized?: Mark;
   hold?: { at: Point; zoom: number; timer?: ReturnType<typeof setTimeout> };
   erased: Set<string>;
-  transform?: (end: Point) => DrawingEdit[];
+  transform?: ReturnType<Geometry["selectionTransform"]>;
   area?: DrawingEntry;
 };
 const tools = [
@@ -206,7 +207,6 @@ function useDrawingCanvas(
         ? { gesture: preview, mark: fitted }
         : undefined;
   });
-  const entries = positioned.entries;
   const selectedStroke =
     selected.size === 1 ? geometry.byId.get([...selected][0]) : undefined;
   const areaAt = (p: Point, scene = positioned) => {
@@ -637,7 +637,9 @@ function useDrawingCanvas(
       erased: new Set(),
       area,
       transform:
-        tool === "select" ? scene.transform(ids, p, resize) : undefined,
+        tool === "select" && !controlEntry
+          ? scene.selectionTransform(ids, p, resize)
+          : undefined,
     };
     if (tool !== "select" && tool !== "lasso" && tool !== "eraser")
       g.mark = {
@@ -660,7 +662,7 @@ function useDrawingCanvas(
       };
     if (controlEntry && controlIndex !== undefined) {
       const at = scene.byId.get(controlEntry.id)!.view;
-      g.transform = (end) => [
+      const edits = (end: Point): DrawingEdit[] => [
         {
           entry: controlEntry,
           mark: {
@@ -677,6 +679,11 @@ function useDrawingCanvas(
           },
         },
       ];
+      g.transform = {
+        edits,
+        preview: (entries, end) =>
+          drawingGeometry(previewDrawings(entries, edits(end))),
+      };
     }
     gesture.current = g;
     if (tool === "eraser") sample(g, p, zoom, e.shiftKey);
@@ -819,7 +826,7 @@ function useDrawingCanvas(
         // only canonical entries from this exact document are command guards.
         editDrawings(
           session,
-          g.transform(p).map((edit) => ({
+          g.transform.edits(p).map((edit) => ({
             ...edit,
             entry: g.accepted.byId.get(edit.entry.id)!,
           })),
@@ -827,12 +834,11 @@ function useDrawingCanvas(
         );
     });
   };
-  const visibleEntries = useMemo(
+  const displayed = useMemo(
     () =>
-      preview?.transform
-        ? previewDrawings(entries, preview.transform(preview.last))
-        : entries,
-    [entries, version],
+      preview?.transform?.preview(positioned.entries, preview.last) ??
+      positioned,
+    [positioned, version],
   );
   return {
     tool,
@@ -846,7 +852,7 @@ function useDrawingCanvas(
     style,
     setStyle,
     selection: selected,
-    entries: visibleEntries,
+    displayed,
     preview,
     pathDraft: pathDraft.current?.mark,
     finishPath,
@@ -988,7 +994,7 @@ function DrawingToolbar({
       </div>
       <DrawingScaleControls
         session={d.session}
-        entries={d.entries}
+        entries={d.displayed.entries}
         selection={d.selection}
         areaId={d.areaId}
         setAreaId={d.setAreaId}
@@ -1094,22 +1100,36 @@ function DrawingToolbar({
     </div>
   );
 }
-/** A single outline keeps pressure-sensitive strokes to one SVG element. */
-function inkOutline(points: InkPoint[], width: number) {
-  const left: string[] = [],
-    right: string[] = [];
-  points.forEach((p, i) => {
-    const a = points[Math.max(0, i - 1)],
-      b = points[Math.min(points.length - 1, i + 1)],
-      dx = b.x - a.x,
-      dy = b.y - a.y;
-    const length = Math.hypot(dx, dy) || 1,
-      r = (width * (0.2 + p.pressure * 0.8)) / 2;
-    left.push(`${p.x - (dy / length) * r},${p.y + (dx / length) * r}`);
-    right.push(`${p.x + (dy / length) * r},${p.y - (dx / length) * r}`);
-  });
-  return `M${left.join(" L")} L${right.reverse().join(" L")} Z`;
-}
+const InkView = memo(function InkView({
+  mark,
+  path,
+}: {
+  mark: Mark;
+  path: InkPath;
+}) {
+  if ("highlight" in path)
+    return (
+      <polyline
+        stroke={mark.color}
+        strokeWidth={mark.width}
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity={0.3}
+        points={path.highlight}
+      />
+    );
+  return path.dot ? (
+    <circle
+      cx={path.dot.x}
+      cy={path.dot.y}
+      r={mark.width / 2}
+      fill={mark.color}
+    />
+  ) : (
+    <path d={path.outline} fill={mark.color} />
+  );
+});
 const MarkView = memo(function MarkView({
   mark: m,
   geometry,
@@ -1127,18 +1147,11 @@ const MarkView = memo(function MarkView({
     strokeLinecap: "round" as const,
     strokeLinejoin: "round" as const,
   };
-  if (m.kind === "pen")
-    return points.every((p) => p.x === a.x && p.y === a.y) ? (
-      <circle cx={a.x} cy={a.y} r={m.width / 2} fill={m.color} />
-    ) : (
-      <path d={inkOutline(points, m.width)} fill={m.color} />
-    );
-  if (m.kind === "highlighter")
+  if (isInk(m.kind))
     return (
-      <polyline
-        {...common}
-        opacity={0.3}
-        points={`${points.map((p) => `${p.x},${p.y}`).join(" ")} ${b.x},${b.y}`}
+      <InkView
+        mark={m}
+        path={inkPath(points, m.width, m.kind === "pen", undefined, false)}
       />
     );
   if (isCurve(m.kind))
@@ -1205,6 +1218,7 @@ const DrawingMark = memo(function DrawingMark({
   tabStop,
   dimensioned,
   shape,
+  inkScale,
   zoom,
   focusDrawing,
   drawingKey,
@@ -1215,28 +1229,38 @@ const DrawingMark = memo(function DrawingMark({
   tabStop: boolean;
   dimensioned: boolean;
   shape?: MarkGeometry;
+  inkScale?: Point;
   zoom: number;
   focusDrawing: Controller["focusDrawing"];
   drawingKey: Controller["drawingKey"];
 }) {
   const renders = useRef(0);
   renders.current++;
-  // Ink paths and hit geometry do not change when selection or camera position changes.
+  // Keep ink in local coordinates so translation and camera changes reuse its paths.
   const local = isInk(entry.mark.kind);
-  const markGeometry = useMemo(
+  const ink = useMemo(
     () =>
-      shape ?? {
-        points: entry.mark.points,
-        bounds: pointBounds(entry.mark.points),
-      },
-    [shape, entry.mark],
+      local
+        ? inkPath(
+            entry.mark.points,
+            entry.mark.width,
+            entry.mark.kind === "pen",
+            inkScale,
+          )
+        : undefined,
+    [entry.mark, local, inkScale],
+  );
+  const bounds = useMemo(
+    () => (local ? inkBounds(entry.mark, inkScale) : shape!.bounds),
+    [entry.mark, local, inkScale, shape],
   );
   const hitPoints = useMemo(
     () =>
-      ["area", "rectangle", "text", "ellipse"].includes(entry.mark.kind)
+      ink?.centerline ??
+      (["area", "rectangle", "text", "ellipse"].includes(entry.mark.kind)
         ? undefined
-        : markGeometry.points.map((p) => `${p.x},${p.y}`).join(" "),
-    [entry.mark.kind, markGeometry.points],
+        : shape!.points.map((p) => `${p.x},${p.y}`).join(" ")),
+    [entry.mark.kind, shape, ink],
   );
   return (
     <g
@@ -1261,23 +1285,23 @@ const DrawingMark = memo(function DrawingMark({
     >
       <rect
         className="drawing-focus"
-        x={markGeometry.bounds.x - 8 / zoom}
-        y={markGeometry.bounds.y - 8 / zoom}
-        width={markGeometry.bounds.width + 16 / zoom}
-        height={markGeometry.bounds.height + 16 / zoom}
+        x={bounds.x - 8 / zoom}
+        y={bounds.y - 8 / zoom}
+        width={bounds.width + 16 / zoom}
+        height={bounds.height + 16 / zoom}
         strokeWidth={2 / zoom}
         strokeDasharray={`${3 / zoom} ${3 / zoom}`}
       />
       {entry.mark.kind === "area" ? (
         <rect
-          {...markGeometry.bounds}
+          {...bounds}
           fill="none"
           stroke="transparent"
           strokeWidth={14 / zoom}
           pointerEvents="stroke"
         />
       ) : ["rectangle", "text", "ellipse"].includes(entry.mark.kind) ? (
-        <rect {...markGeometry.bounds} fill="transparent" />
+        <rect {...bounds} fill="transparent" />
       ) : (
         <polyline
           className="drawing-hit"
@@ -1289,7 +1313,11 @@ const DrawingMark = memo(function DrawingMark({
           strokeLinejoin="round"
         />
       )}
-      <MarkView mark={entry.mark} geometry={local ? undefined : markGeometry} />
+      {ink ? (
+        <InkView mark={entry.mark} path={ink} />
+      ) : (
+        <MarkView mark={entry.mark} geometry={shape} />
+      )}
     </g>
   );
 });
@@ -1337,6 +1365,7 @@ const DrawingMarks = memo(function DrawingMarks({
           tabStop={entry.id === tabStop}
           dimensioned={!!dimensioned}
           shape={local ? undefined : geometry.geometry(entry)}
+          inkScale={local ? geometry.inkScale(entry) : undefined}
           zoom={zoom}
           focusDrawing={focusDrawing}
           drawingKey={drawingKey}
@@ -1469,8 +1498,8 @@ export const DrawingCanvas = memo(function DrawingCanvas({
       latest.current.drawingKey(event, id)) as Controller["drawingKey"],
   }));
   if (!visible) return null;
-  const geometry = drawingGeometry(d.entries),
-    b = geometry.selectionBounds(d.selection),
+  const geometry = d.displayed,
+    selectionBounds = geometry.selectionBounds(d.selection),
     active = !hand && d.tool !== "select";
   const coordinates = (e: DrawingPointer): InkPoint => ({
     ...point(e.clientX, e.clientY),
@@ -1493,7 +1522,7 @@ export const DrawingCanvas = memo(function DrawingCanvas({
         )}
       <svg
         ref={d.surface}
-        className={`drawing-surface ${active ? "is-drawing" : ""} ${b ? "has-selection" : ""}`}
+        className={`drawing-surface ${active ? "is-drawing" : ""} ${selectionBounds ? "has-selection" : ""}`}
         data-drawing-surface=""
         data-drawing-layer-renders={renders.current}
         tabIndex={-1}
@@ -1531,8 +1560,12 @@ export const DrawingCanvas = memo(function DrawingCanvas({
           visibleMarks={visibleMarks}
           surface={d.surface}
         >
-          {(entries, geometry) => {
-            const b = geometry.selectionBounds(d.selection);
+          {(entries, shown) => {
+            const b =
+              shown === geometry
+                ? selectionBounds
+                : shown.selectionBounds(d.selection);
+
             return (
               <>
                 {entries
@@ -1541,7 +1574,7 @@ export const DrawingCanvas = memo(function DrawingCanvas({
                     <DrawingAreaGrid
                       key={area.id}
                       entry={area}
-                      bounds={geometry.bounds(area)}
+                      bounds={shown.bounds(area)}
                       zoom={zoom}
                     />
                   ))}
@@ -1564,7 +1597,7 @@ export const DrawingCanvas = memo(function DrawingCanvas({
                 </desc>
                 <DrawingMarks
                   entries={entries}
-                  geometry={geometry}
+                  geometry={shown}
                   erased={d.preview?.erased}
                   zoom={zoom}
                   selection={d.selection}
@@ -1574,7 +1607,7 @@ export const DrawingCanvas = memo(function DrawingCanvas({
                 />
                 <DrawingDimensions
                   entries={entries}
-                  geometry={geometry}
+                  geometry={shown}
                   zoom={zoom}
                   session={session}
                   buffers={buffers}
@@ -1593,7 +1626,7 @@ export const DrawingCanvas = memo(function DrawingCanvas({
                   >
                     <MarkView
                       mark={draft}
-                      geometry={geometry.geometry({
+                      geometry={shown.geometry({
                         mark: draft,
                         view: { x: 0, y: 0 },
                       })}
@@ -1639,7 +1672,7 @@ export const DrawingCanvas = memo(function DrawingCanvas({
                     .map((entry) => (
                       <g key={entry.id} className="drawing-curve-controls">
                         <polyline
-                          points={geometry
+                          points={shown
                             .points(entry)
                             .map((p) => `${p.x},${p.y}`)
                             .join(" ")}
@@ -1649,7 +1682,7 @@ export const DrawingCanvas = memo(function DrawingCanvas({
                           strokeDasharray={`${4 / zoom} ${4 / zoom}`}
                           pointerEvents="none"
                         />
-                        {geometry.points(entry).map((p, i) => (
+                        {shown.points(entry).map((p, i) => (
                           <circle
                             key={i}
                             data-curve-point={i}

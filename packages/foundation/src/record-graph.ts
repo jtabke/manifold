@@ -5,6 +5,7 @@ import { byteLength, type Hash } from "./resources.ts";
 import type { Chunk } from "./record-backend.ts";
 import {
   storedEdges,
+  takeCapturedEdges,
   digest,
   type ReadSnapshot,
   type SnapshotLimits,
@@ -136,7 +137,7 @@ export function recordReader(
         assert(text, "Missing local chunk");
         addBytes(byteLength(text));
         assert((await hash(text)) === key, "Corrupt local chunk");
-        const c = storedEdges(text);
+        const c = takeCapturedEdges(snapshot, key, text) ?? storedEdges(text);
         assert(c.data, "Invalid local chunk");
         for (const asset of c.assets) assets.add(asset);
         verified.set(key, c.data);

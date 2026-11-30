@@ -175,6 +175,24 @@ export function storedEdges(text: string): Readonly<{
   );
   return { links, assets: c.assets as string[], data: d };
 }
+type CapturedPackage = { text: string; edges?: ReturnType<typeof storedEdges> };
+const capturedPackages = new WeakMap<
+  ReadSnapshot,
+  Map<string, CapturedPackage>
+>();
+/** Transfer the parsed graph only from this exact capture and these exact bytes.
+ * Each reader gets its own parsed data; a caller holding one reader cannot change another reader's input. */
+export function takeCapturedEdges(
+  snapshot: ReadSnapshot,
+  key: string,
+  text: string,
+) {
+  const record = capturedPackages.get(snapshot)?.get(key);
+  if (record?.text !== text) return undefined;
+  const edges = record.edges;
+  delete record.edges;
+  return edges;
+}
 export type ScanIO = {
   state(): Promise<StoreState>;
   get(store: StoreName, key: string): Promise<string | undefined>;
@@ -190,7 +208,7 @@ export async function captureRecords(
   inspect = false,
 ): Promise<Readonly<{ snapshot: ReadSnapshot; plan?: ReclaimPlan }>> {
   const captured = await io.state(),
-    packages = new Map<string, string>(),
+    packages = new Map<string, CapturedPackage>(),
     assets = new Map<string, string>(),
     queued = new Set<string>(),
     assetKeys = new Set<string>();
@@ -223,8 +241,8 @@ export async function captureRecords(
         text = values[i];
       assert(typeof text === "string", "Missing local chunk");
       add(text);
-      packages.set(key, text);
       const edges = storedEdges(text);
+      packages.set(key, { text, edges });
       for (const child of edges.links) enqueue(child);
       for (const asset of edges.assets) assetKeys.add(asset);
     }
@@ -243,14 +261,15 @@ export async function captureRecords(
   const snapshot: ReadSnapshot = Object.freeze({
     state: captured,
     head: async () => captured.head,
-    package: async (key: string) => packages.get(key),
+    package: async (key: string) => packages.get(key)?.text,
     asset: async (key: string) => assets.get(key),
     *records() {
-      for (const [key, text] of packages)
-        yield ["packages", key, text] as const;
+      for (const [key, record] of packages)
+        yield ["packages", key, record.text] as const;
       for (const [key, text] of assets) yield ["assets", key, text] as const;
     },
   });
+  capturedPackages.set(snapshot, packages);
   if (!inspect) return Object.freeze({ snapshot });
   assert(io.inventory, "Storage inspection is unsupported");
   const before = { packages: 0, assets: 0, bytes: 0 },

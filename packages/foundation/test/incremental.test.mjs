@@ -256,6 +256,61 @@ test("missing or corrupt local chunks and assets reject before adoption; chunk/b
   assert.equal(w.reader.read().id, head.root);
 });
 
+test("captured physical edges avoid the second graph parse but never replace byte verification", async () => {
+  const w = await workspace(),
+    { b, io } = store();
+  await io.save(ticket(w));
+  const snapshot = await b.snapshot(),
+    texts = new Set(
+      [...snapshot.records()]
+        .filter(([store]) => store === "packages")
+        .map(([, , text]) => text),
+    ),
+    originalParse = JSON.parse;
+  const parsed = new Map(),
+    verified = new Set();
+  const reopen = f.incrementalStorage(b, schemas, methods, async (text) => {
+    if (texts.has(text)) verified.add(text);
+    return hash(text);
+  });
+  const manifest = await snapshot.package(snapshot.state.head.package);
+  let reopened;
+  JSON.parse = (text, ...args) => {
+    if (texts.has(text)) parsed.set(text, (parsed.get(text) ?? 0) + 1);
+    return originalParse(text, ...args);
+  };
+  try {
+    reopened = await reopen.reopen();
+  } finally {
+    JSON.parse = originalParse;
+  }
+  await sameMeaning(w, reopened.loaded);
+  assert.equal(verified.size, texts.size, "every chunk still gets hashed");
+  assert.equal(parsed.size, texts.size);
+  assert.equal(parsed.get(manifest), 2, "manifest classification is separate");
+  for (const [text, count] of parsed)
+    if (text !== manifest)
+      assert.equal(count, 1, "each descendant is parsed only at capture");
+
+  const reader = f.recordReader(snapshot, hash),
+    key = snapshot.state.head.package;
+  const top = await reader.node(key);
+  top.kind = "caller mutation";
+  assert.equal(
+    (await f.recordReader(snapshot, hash).node(key)).kind,
+    "workspace",
+  );
+  await sameMeaning(w, (await reopen.reopenSnapshot(snapshot)).loaded);
+  await assert.rejects(
+    f
+      .incrementalStorage(b, schemas, methods, async (text) =>
+        text === manifest ? key : "sha256:" + "0".repeat(64),
+      )
+      .reopen(),
+    /Corrupt local chunk/,
+  );
+});
+
 test("a transaction cannot publish a root with missing newly referenced chunks or assets", async () => {
   const b = f.memoryBackend(),
     head = { request: "bad", root: "root", document: "doc", package: "parent" };

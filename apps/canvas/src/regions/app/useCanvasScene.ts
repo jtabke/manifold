@@ -95,7 +95,7 @@ export function useCanvasScene(o: Options) {
     }
   };
   const [error, setError] = useState(o.sceneError || ""),
-    [, setMoving] = useState(false),
+    [moving, setMoving] = useState(false),
     [dock, setDock] = useState<
       (DockTarget & { plan?: GroupLayoutPlan }) | undefined
     >(),
@@ -106,7 +106,7 @@ export function useCanvasScene(o: Options) {
   const guideLayer = useRef<HTMLDivElement>(null);
   const gesture = useRef<SceneGesture | undefined>(undefined),
     pendingDock = useRef<PendingDock | undefined>(undefined),
-    cache = useRef(new Map<string, CanvasFrame>());
+    sizes = useRef(new Map<string, Pick<CanvasFrame, "width" | "height">>());
   const latest = useRef(o);
   latest.current = o;
   const [measureVersion, measured] = useState(0);
@@ -139,42 +139,45 @@ export function useCanvasScene(o: Options) {
     observed.current?.objects.disconnect();
     observed.current = undefined;
     if (!canvas) return;
-    const objects = observeCanvasObjects(canvas, (targets) => {
-      if (gesture.current?.moved) return;
-      const heights = new Map<string, number>();
-      const frames = measureCanvasObjects(
-        canvas,
-        latest.current.zoom,
-        targets,
-        (id, h) => heights.set(id, h),
-      );
-      let changed = false;
-      for (const f of frames) {
-        const before = cache.current.get(f.id);
-        if (
-          !before ||
-          Math.abs(before.width - f.width) > 0.5 ||
-          Math.abs(before.height - f.height) > 0.5
-        ) {
-          cache.current.set(f.id, f);
-          changed = true;
+    const objects = observeCanvasObjects(
+      canvas,
+      (targets) => {
+        const heights = new Map<string, number>();
+        const frames = measureCanvasObjects(
+          canvas,
+          latest.current.zoom,
+          targets,
+          (id, h) => heights.set(id, h),
+        );
+        let changed = false;
+        for (const { id, width, height } of frames) {
+          const before = sizes.current.get(id);
+          if (
+            !before ||
+            Math.abs(before.width - width) > 0.5 ||
+            Math.abs(before.height - height) > 0.5
+          ) {
+            sizes.current.set(id, { width, height });
+            changed = true;
+          }
         }
-      }
-      if (changed) measured((v) => v + 1);
-      if (heights.size)
-        latest.current.setRegionHeights((previous) => {
-          let next = previous;
-          for (const [id, h] of heights)
-            if (Math.abs((previous[id] ?? 0) - h) > 0.5) {
-              if (next === previous)
-                next = Object.assign(Object.create(null), previous);
-              next[id] = h;
-            }
-          return next;
-        });
-    });
+        if (changed) measured((v) => v + 1);
+        if (heights.size)
+          latest.current.setRegionHeights((previous) => {
+            let next = previous;
+            for (const [id, h] of heights)
+              if (Math.abs((previous[id] ?? 0) - h) > 0.5) {
+                if (next === previous)
+                  next = Object.assign(Object.create(null), previous);
+                next[id] = h;
+              }
+            return next;
+          });
+      },
+      () => !!gesture.current?.moved,
+    );
     observed.current = { canvas, objects };
-    objects.refresh();
+    objects.flush();
   });
   useLayoutEffect(
     () => () => {
@@ -184,34 +187,35 @@ export function useCanvasScene(o: Options) {
     [],
   );
   useLayoutEffect(() => {
-    if (!gesture.current?.moved) observed.current?.objects.refresh();
-  }, [o.zoom, cancelVersion, !!gesture.current?.moved]);
+    // Reconcile only work deferred during the preview, after the DOM has settled.
+    if (!moving) observed.current?.objects.flush();
+  }, [cancelVersion, moving]);
   const raw = useMemo<CanvasFrame[]>(
     () => [
       ...o.extraFrames.map((f) => ({
         ...f,
-        height: cache.current.get(f.id)?.height || f.height,
+        height: sizes.current.get(f.id)?.height || f.height,
       })),
       ...(o.page.models || []).map((m) => ({
         id: m.id,
         kind: "plot" as const,
         ...(o.places[m.id] || o.page.layout[m.id] || { x: 120, y: 140 }),
-        width: cache.current.get(m.id)?.width || 370,
-        height: cache.current.get(m.id)?.height || 260,
+        width: sizes.current.get(m.id)?.width || 370,
+        height: sizes.current.get(m.id)?.height || 260,
       })),
       ...o.page.regions.map((r) => ({
         id: r.id,
         kind: "region" as const,
         ...o.places[r.id],
-        width: cache.current.get(r.id)?.width || 500,
-        height: cache.current.get(r.id)?.height || 70,
+        width: sizes.current.get(r.id)?.width || 500,
+        height: sizes.current.get(r.id)?.height || 70,
       })),
       ...(o.page.dataRelations || []).map((r) => ({
         id: r.id,
         kind: "plot" as const,
         ...o.places[r.id],
         width: 550,
-        height: cache.current.get(r.id)?.height || 470,
+        height: sizes.current.get(r.id)?.height || 470,
       })),
       ...o.page.plots.map((p) => ({
         id: p.id,
@@ -227,7 +231,7 @@ export function useCanvasScene(o: Options) {
           kind: "plot" as const,
           ...a.at,
           width: a.width,
-          height: cache.current.get(a.id)?.height || a.height,
+          height: sizes.current.get(a.id)?.height || a.height,
         })),
       ...scene.tools.map((t) => {
         return {
@@ -248,8 +252,8 @@ export function useCanvasScene(o: Options) {
     return entry && scene.frame(entry);
   };
   useLayoutEffect(() => {
-    for (const id of cache.current.keys())
-      if (!objectIndex.has(id)) cache.current.delete(id);
+    for (const id of sizes.current.keys())
+      if (!objectIndex.has(id)) sizes.current.delete(id);
   }, [objectIndex]);
   const baseFrame = (id: string) =>
     objectIndex.get(id) ?? drawingFrame(o.drawing, id);
@@ -491,8 +495,6 @@ export function useCanvasScene(o: Options) {
     setMoving(false);
     const measured = o.readFrames(),
       allFrames = measuredFrames(measured);
-    for (const f of measured)
-      if (f.kind !== "drawing") cache.current.set(f.id, f);
     const multiple = !group && selection.includes(id) && selection.length > 1;
     const members = multiple
         ? selection

@@ -2,6 +2,8 @@ import { chromium, expect } from "@playwright/test";
 import { browserOptions } from "../../../scripts/browser.mjs";
 import { readWorkspace, startWriting } from "./browser-workspace.mjs";
 
+import { holdPointer, pointerBurst } from "./browser-pointer-frames.mjs";
+
 const browser = await chromium.launch({ ...browserOptions(), headless: true });
 try {
   const page = await browser.newPage({
@@ -176,6 +178,55 @@ try {
     "99",
     "66",
   ]);
+  const baseline = (await readWorkspace(page)).page;
+  const startCurve = async () => {
+    const at = await chart.evaluate((svg) => {
+      const rect = svg.getBoundingClientRect();
+      const pixelsPerUnit = rect.width / svg.viewBox.baseVal.width;
+      const grid = svg.querySelector(".er-gridline");
+      const left = Number(grid.getAttribute("x1"));
+      const right = Number(grid.getAttribute("x2"));
+      return {
+        x: rect.left + ((left + right) / 2) * pixelsPerUnit,
+        y: rect.top + rect.height / 2,
+        quarter: ((right - left) / 4) * pixelsPerUnit,
+      };
+    });
+    return { ...at, ...(await holdPointer(page, chart, at)) };
+  };
+  const scrub = await startCurve();
+  const offsets = Array.from({ length: 36 }, (_, i) => ({
+    dx: (-scrub.quarter * (i + 1)) / 36,
+  }));
+  expect(await pointerBurst(chart, scrub, offsets)).toEqual({
+    requested: 1,
+    ran: 1,
+  });
+  await expect(displayed).toHaveText("Preview= 27 mm");
+  expect((await readWorkspace(page)).page).toEqual(baseline);
+  expect(
+    await pointerBurst(chart, scrub, offsets, {
+      type: "pointerup",
+      dx: scrub.quarter,
+    }),
+  ).toEqual({ requested: 1, ran: 0 });
+  await page.mouse.up();
+  await expect(displayed).toHaveText("= 53 mm");
+  expect((await readWorkspace(page)).page).not.toEqual(baseline);
+  await page.getByLabel("Undo", { exact: true }).click();
+  await expect(displayed).toHaveText("= 40 mm");
+  expect((await readWorkspace(page)).page).toEqual(baseline);
+  const pending = await startCurve();
+  expect(
+    await pointerBurst(chart, pending, offsets, {
+      type: "pointercancel",
+      dx: pending.quarter,
+    }),
+  ).toEqual({ requested: 1, ran: 0 });
+  await page.mouse.up();
+  await expect(displayed).toHaveText("= 40 mm");
+  expect((await readWorkspace(page)).page).toEqual(baseline);
+
   const firstPath = await plot
     .locator(".er-response-line")
     .first()

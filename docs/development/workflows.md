@@ -270,7 +270,10 @@ all attempts to read ignored reports, including on machines that retain local hi
 The default `check-canvas-interaction-browser` enforces deterministic interaction work budgets
 on a mixed 256-row worksheet and 100-drawing document: steady marquee movement and ordinary
 panning must neither render the scene nor measure its objects; steady object dragging and zoom
-must not render the application scene; typing/caret/reference-menu feedback stays local. Mixed
+must not render the application scene. Unchanged in-band zoom must not remeasure HTML hosts on
+settle, and link hover reads only its target frame. Typing/caret/reference-menu feedback stays local.
+`check-connection-gestures-browser` also checks one target lookup per link or dataset preview frame
+and a fresh hit test at release. Mixed
 SVG/worksheet movement preserves live connector endpoints without rebuilding unrelated marks.
 Closed region disclosures mount no command controls. Native viewport culling retains offscreen
 DOM/geometry and reveals the same mathematical subtree. Same-task move/release with distinct final
@@ -315,7 +318,9 @@ handlers; the earlier correctness actions still use trusted Playwright interacti
 Page-side `performance.now()` records each input/commit, a `MutationObserver` observes the expected
 dependent result, and two subsequent `requestAnimationFrame` callbacks mark an intervening
 rendering opportunity. This measures DOM/result availability and RAF opportunities, not compositor
-paint or physical input latency.
+paint or physical input latency. `check-incremental-worksheet` separately counts solves for five
+unchanged live sweeps across unrelated renders. The exploration and response browser checks send
+bursts of pointer samples to verify frame coalescing, exact release, and cancellation without a save.
 
 Each timing field includes raw samples, median, nearest-rank p95 and maximum in milliseconds.
 Edit `inputToResultOpportunityMs` includes the deliberate two-RAF controlled-draft settling step;
@@ -328,8 +333,9 @@ correctness checks, without a latency acceptance threshold or a document-capacit
 
 The default `check-drawing-scene-browser` retains one correctness-only 100-mark native
 Open, whole-scene resize/Undo, view-only translation and durable reload, without measurement
-loops. Existing drawing tests retain drawing gestures, limits, regularization and safety
-coverage; deterministic structural/render-count gates remain in the correctness suite.
+loops. `check-drawing` compares display-only resize geometry to the exact drawing edit and checks
+that ink bounds reuse authored extrema. Existing drawing tests retain gesture, limit, regularization
+and safety coverage; deterministic structural/render-count gates remain in the correctness suite.
 
 For the opt-in large drawing workload, including 2,000 marks and an 8,192-point stroke:
 

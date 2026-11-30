@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { display } from "../../notebook/math";
 import { worksheetInputUnit } from "../worksheetInputUnit";
-import { ancestors, type Projection } from "../document";
+import type { Projection } from "../document";
+import { affectedRows } from "../worksheetProjection";
+import { useValueGesture } from "../interaction/useValueGesture";
 import {
   boundedValue,
   type Exploration,
@@ -52,9 +54,22 @@ export function ExplorationControls({
   const [rangeError, setRangeError] = useState("");
   const at = useAnchor(anchor, proposal.input);
   useEffect(() => setValue(shown), [shown]);
+  const rangeInput = useRef<HTMLInputElement>(null);
+  const slider = useValueGesture<undefined, number>({
+    preview: (_, next) => change(unit.toBase(next)),
+    finish: () => {},
+    revert: cancel,
+  });
+  useLayoutEffect(() => slider.cancel(), [proposal.key]);
+  // Let the native slider track every pointer input without React restoring the
+  // previous proposal between frames. Discrete controls still update it directly.
+  useLayoutEffect(() => {
+    if (!slider.pointer() && rangeInput.current)
+      rangeInput.current.value = String(unit.fromBase(proposal.value));
+  });
+  const affectedIds = affectedRows(current, [proposal.input]);
   const affected = [...current.statements].filter(
-    ([id]) =>
-      id !== proposal.input && ancestors(current, id).includes(proposal.input),
+    ([id]) => id !== proposal.input && affectedIds.has(id),
   );
   const invalid =
     affected.some(([id]) => current.errors.has(id)) ||
@@ -137,9 +152,22 @@ export function ExplorationControls({
         min={unit.fromBase(range.low)}
         max={unit.fromBase(range.high)}
         step="any"
-        value={unit.fromBase(proposal.value)}
+        ref={rangeInput}
+        defaultValue={unit.fromBase(proposal.value)}
         aria-valuetext={unit.format(proposal.value)}
-        onChange={(e) => change(unit.toBase(Number(e.target.value)))}
+        onPointerDown={(e) => slider.startPointer(e, undefined)}
+        onPointerUp={(e) =>
+          slider.finishPointer(e, e.currentTarget.valueAsNumber)
+        }
+        onBlur={() => slider.cancel()}
+        onPointerCancel={slider.cancel}
+        onLostPointerCapture={slider.cancel}
+        onChange={(e) => {
+          const next = e.currentTarget.valueAsNumber;
+          const active = slider.pointer();
+          if (active) slider.movePointer({ pointerId: active.id }, next);
+          else change(unit.toBase(next));
+        }}
         onKeyDown={(e) => {
           if (
             ["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp"].includes(e.key)

@@ -1,7 +1,7 @@
 /** View-local worksheet exploration. Accepted writes/Keep/Undo remain owned by the session. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Quantity } from "../../notebook/math";
-import { ancestors, project, type Page, type RegionSession } from "../document";
+import { project, type Page, type RegionSession } from "../document";
 import {
   proposeValue,
   isCurrentExploration,
@@ -12,6 +12,7 @@ import {
   type Exploration,
   type VariationRange,
 } from "../exploration";
+import { affectedRows } from "../worksheetProjection";
 import type { Scrub } from "../renderers/Interactions";
 
 type Options = {
@@ -50,9 +51,7 @@ export function useCanvasExploration({
     input: string;
     anchor?: Element;
   }>();
-  useEffect(() => {
-    proposalRef.current = exploration;
-  }, [exploration]);
+  const version = session.document;
   const working = useMemo(
     () => previewPage(page, exploration),
     [page, exploration],
@@ -72,6 +71,8 @@ export function useCanvasExploration({
   }, [page, exploration]);
   const exploreValue = (id: string, value: number, anchor?: Element) => {
     try {
+      if (session.document !== version)
+        throw Error("The worksheet changed. Try again.");
       if (session.foundation.preview()) session.cancelPreview();
       if (variation) {
         const statement = accepted.statements.get(id);
@@ -93,6 +94,7 @@ export function useCanvasExploration({
       setExploration(proposal);
       message("");
     } catch (e) {
+      revertExploration();
       message((e as Error).message);
     }
   };
@@ -118,6 +120,7 @@ export function useCanvasExploration({
       return;
     return {
       quantity: q,
+      version,
       range: variation?.input === id ? variation.range : undefined,
       explore: (value, anchor) => exploreValue(id, value, anchor),
       finish: finishValue,
@@ -125,17 +128,17 @@ export function useCanvasExploration({
     };
   };
   const applyProposal = (proposal?: Exploration) => {
-    if (!isCurrentExploration(page, proposal)) {
+    if (!isCurrentExploration(session.state, proposal)) {
       revertExploration();
       return;
     }
     const projection = project(previewPage(page, proposal));
-    const invalid = [...projection.errors].some(
-      ([id]) =>
-        id === proposal.input ||
-        ancestors(projection, id).includes(proposal.input),
-    );
-    if (invalid) {
+    const invalid = () => {
+      if (!projection.errors.size) return false;
+      const affected = affectedRows(projection, [proposal.input]);
+      return [...projection.errors.keys()].some((id) => affected.has(id));
+    };
+    if (invalid()) {
       if (immediate) {
         revertExploration();
         message("Undefined result. The value was restored.");

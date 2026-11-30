@@ -56,9 +56,27 @@ export function measureCanvasObjects(
 export function observeCanvasObjects(
   canvas: HTMLElement,
   measure: (elements: Iterable<HTMLElement>) => void,
+  measurementBlocked: () => boolean,
 ) {
   const targets = new Set<HTMLElement>();
+  const dirty = new Set<HTMLElement>();
   let cull = false;
+  // ResizeObserver reports unscaled box changes. A camera transform alone
+  // leaves the cached world sizes valid, so settling zoom needs no full scan.
+  const flush = () => {
+    if (!dirty.size || measurementBlocked()) return;
+    const measureNow = [...dirty].filter((el) => !el.matches(".is-editing"));
+    if (!measureNow.length) return;
+    const culled = measureNow.filter(
+      (el) =>
+        el.dataset.canvasCull !== undefined &&
+        el.dataset.canvasOffscreen !== undefined,
+    );
+    for (const el of measureNow) dirty.delete(el);
+    for (const el of culled) delete el.dataset.canvasCull;
+    measure(measureNow);
+    for (const el of culled) el.dataset.canvasCull = "";
+  };
   const visibility = new IntersectionObserver(
     (entries) => {
       for (const { target, isIntersecting } of entries) {
@@ -74,11 +92,8 @@ export function observeCanvasObjects(
     const live = entries.filter((entry) =>
       targets.has(entry.target as HTMLElement),
     );
-    measure(
-      live
-        .map(({ target }) => target as HTMLElement)
-        .filter((target) => !target.matches(".is-editing")),
-    );
+    for (const { target } of live) dirty.add(target as HTMLElement);
+    flush();
     if (cull)
       for (const {
         target,
@@ -92,6 +107,7 @@ export function observeCanvasObjects(
       }
   });
   const enroll = (target: HTMLElement) => {
+    dirty.add(target);
     if (targets.has(target)) return;
     targets.add(target);
     resize.observe(target);
@@ -113,16 +129,6 @@ export function observeCanvasObjects(
       }
     }
   };
-  const refresh = (nodes: Iterable<HTMLElement>) => {
-    const dirty = [...nodes].filter(
-      (el) => targets.has(el) && !el.matches(".is-editing"),
-    );
-    if (!dirty.length) return;
-    const skipped = dirty.filter((el) => el.dataset.canvasCull !== undefined);
-    for (const el of skipped) delete el.dataset.canvasCull;
-    measure(dirty);
-    for (const el of skipped) el.dataset.canvasCull = "";
-  };
   const visit = (node: Node, act: (target: HTMLElement) => void) => {
     if (!(node instanceof HTMLElement)) return;
     if (node.matches(canvasObjectSelector)) act(node);
@@ -132,17 +138,17 @@ export function observeCanvasObjects(
       act(target);
   };
   const changes = new MutationObserver((records) => {
-    const dirty = new Set<HTMLElement>();
     for (const record of records) {
       const el =
         record.target instanceof Element
           ? record.target
           : record.target.parentElement;
       const object = el?.closest<HTMLElement>(canvasObjectSelector);
-      if (object) dirty.add(object);
+      if (object && targets.has(object)) dirty.add(object);
       for (const removed of record.removedNodes)
         visit(removed, (target) => {
           if (canvas.contains(target) || !targets.delete(target)) return;
+          dirty.delete(target);
           resize.unobserve(target);
           visibility.unobserve(target);
           delete target.dataset.canvasCull;
@@ -150,13 +156,11 @@ export function observeCanvasObjects(
         });
       for (const added of record.addedNodes)
         visit(added, (target) => {
-          if (!canvas.contains(target)) return;
-          enroll(target);
-          dirty.add(target);
+          if (canvas.contains(target)) enroll(target);
         });
     }
     threshold();
-    refresh(dirty);
+    flush();
   });
   for (const target of canvas.querySelectorAll<HTMLElement>(
     canvasObjectSelector,
@@ -166,11 +170,25 @@ export function observeCanvasObjects(
   changes.observe(canvas, {
     childList: true,
     characterData: true,
+    attributeFilter: [
+      "data-detail",
+      "data-interaction",
+      "data-kind",
+      "hidden",
+      "open",
+    ],
     subtree: true,
   });
+  const fonts = canvas.ownerDocument.fonts;
+  const fontMetricsChanged = () => {
+    for (const target of targets) dirty.add(target);
+    flush();
+  };
+  fonts.addEventListener("loadingdone", fontMetricsChanged);
   return {
-    refresh: () => refresh(targets),
+    flush,
     disconnect: () => {
+      fonts.removeEventListener("loadingdone", fontMetricsChanged);
       changes.disconnect();
       resize.disconnect();
       visibility.disconnect();

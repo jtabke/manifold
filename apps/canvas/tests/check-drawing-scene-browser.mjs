@@ -109,11 +109,46 @@ try {
     x: handle.x + handle.width / 2,
     y: handle.y + handle.height / 2,
   };
+  // Under Fit all's outer zoom, compare the exact paint, hit halo and connector
+  // markup before and after release, not just the selection box or saved points.
+  const markSvg = () =>
+    page.locator("[data-drawing-id]").evaluateAll(
+      (nodes, ids) =>
+        nodes
+          .filter((node) => ids.includes(node.dataset.drawingId))
+          .map((node) => ({
+            id: node.dataset.drawingId,
+            position: node.getAttribute("transform"),
+            svg: node.innerHTML,
+            zoom: node.getScreenCTM().a,
+          })),
+      [ids[2], ids[3], ids[8], ids[9]],
+    );
+  const beforeSvg = await markSvg();
+  assert(beforeSvg.every((mark) => mark.zoom < 1));
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
   await page.mouse.move(at.x + 6, at.y + 4, { steps: 6 });
+  await paint();
+  const previewSvg = await markSvg();
+  assert.equal(previewSvg.length, 4);
+  assert(
+    previewSvg.every(
+      (mark, i) => mark.id === beforeSvg[i].id && mark.svg !== beforeSvg[i].svg,
+    ),
+  );
+  assert.deepEqual(
+    drawings((await saved()).document),
+    before,
+    "bulk resize preview does not publish",
+  );
   await page.mouse.up();
   const resized = await saved();
+  assert.deepEqual(
+    await markSvg(),
+    previewSvg,
+    "release preserves the preview's ink, text and connector geometry",
+  );
   const resizedBounds = drawingGeometry(
     drawings(resized.document),
   ).selectionBounds(new Set(ids));

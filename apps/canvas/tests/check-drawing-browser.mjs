@@ -373,21 +373,56 @@ try {
   await expect
     .poll(async () => (await marks()).find((e) => e.id === ink.id).view.x)
     .toBe(ink.view.x);
-  const inkHandle = await page.locator("[data-drawing-resize]").boundingBox();
-  await page.mouse.move(
-    inkHandle.x + inkHandle.width / 2,
-    inkHandle.y + inkHandle.height / 2,
-  );
-  await page.mouse.down();
-  await page.mouse.move(inkHandle.x + 30, inkHandle.y + 20, { steps: 5 });
+  const inkMark = page.locator(`[data-drawing-id="${ink.id}"]`);
+  const inkSvg = () =>
+    inkMark.evaluate((g) => ({
+      position: g.getAttribute("transform"),
+      outline: g.querySelector("path").getAttribute("d"),
+      hit: g.querySelector(".drawing-hit").outerHTML,
+      focus: g.querySelector(".drawing-focus").outerHTML,
+    }));
+  const originalInk = await inkSvg();
+  const beginInkResize = async () => {
+    const handle = await page.locator("[data-drawing-resize]").boundingBox();
+    const at = {
+      x: handle.x + handle.width / 2,
+      y: handle.y + handle.height / 2,
+    };
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 29, at.y + 8, { steps: 5 });
+    await expect
+      .poll(async () => await inkPath.getAttribute("d"))
+      .not.toBe(inkBefore);
+  };
+  const beforeInkResize = await readWorkspaceBytes(page);
+  await beginInkResize();
+  await page.keyboard.press("Escape");
   await page.mouse.up();
-  await expect
-    .poll(async () => await inkPath.getAttribute("d"))
-    .not.toBe(inkBefore);
+  await expect.poll(inkSvg).toEqual(originalInk);
+  assert.equal(
+    await readWorkspaceBytes(page),
+    beforeInkResize,
+    "Escape cancels projected ink without a write",
+  );
+  await inkMark.press("Enter");
+  await beginInkResize();
+  const projectedInk = await inkSvg();
+  await page.mouse.up();
+  await expect.poll(inkSvg).toEqual(projectedInk);
+  const inkAfterResize = (await marks()).find((e) => e.id === ink.id);
+  assert.notDeepEqual(inkAfterResize.mark.points, ink.mark.points);
+  assert.deepEqual(
+    inkAfterResize.mark.points.map((p) => p.pressure),
+    ink.mark.points.map((p) => p.pressure),
+    "the accepted operation preserves every pressure sample",
+  );
   await page.keyboard.press("ControlOrMeta+z");
-  await expect
-    .poll(async () => await inkPath.getAttribute("d"))
-    .toBe(inkBefore);
+  await expect.poll(inkSvg).toEqual(originalInk);
+  assert.deepEqual(
+    (await marks()).find((e) => e.id === ink.id),
+    ink,
+  );
   await tool("Highlighter");
   await drag({ x: 110, y: 365 }, { x: 230, y: 365 });
   await count(5);

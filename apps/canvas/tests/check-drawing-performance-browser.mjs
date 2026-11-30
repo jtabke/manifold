@@ -16,10 +16,7 @@ import {
   editDrawings,
   MAX_DRAWINGS,
 } from "../src/regions/drawing.ts";
-import {
-  drawingGeometry,
-  previewDrawings,
-} from "../src/regions/drawingGeometry.ts";
+import { drawingGeometry } from "../src/regions/drawingGeometry.ts";
 import { archive } from "../src/regions/artifacts.ts";
 import { readWorkspace, chooseDrawingTool } from "./browser-workspace.mjs";
 import { canvasSourceDigest } from "../tools/canvas-source-digest.mjs";
@@ -55,11 +52,13 @@ function geometryProfile(entries) {
     return stats(times);
   };
   const previews = (resize) => {
-    const transform = scene.transform(ids, { x: 0, y: 0 }, resize);
+    const transform = scene.selectionTransform(ids, { x: 0, y: 0 }, resize);
     return sample((i) => {
-      const next = previewDrawings(entries, transform({ x: i + 1, y: i + 1 })),
-        projected = drawingGeometry(next);
-      return next.reduce((n, e) => n + projected.bounds(e).width, 0);
+      const projected = transform.preview(entries, { x: i + 1, y: i + 1 });
+      return projected.entries.reduce(
+        (n, e) => n + projected.bounds(e).width,
+        0,
+      );
     });
   };
   const selectionBoundsMs = sample(() => scene.selectionBounds(ids).width);
@@ -168,9 +167,11 @@ for (let replicate = 0; replicate < replicates; replicate++)
       );
       const started = performance.now();
       await page.goto(base);
+      // Time durable publication separately; the diagnostic asserts its result, not a latency limit.
       const saved = () =>
         expect(page.getByLabel("Workspace save status")).toHaveText(
           "Saved in this browser",
+          { timeout: 30_000 },
         );
       await saved();
       await expect(page.locator("[data-drawing-id]")).toHaveCount(count);

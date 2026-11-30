@@ -25,6 +25,21 @@ export type Projection = Readonly<{
   sources: Readonly<Record<string, readonly string[]>>;
   texts: Readonly<Record<string, string>>;
 }>;
+/** Reverse reachability over the same row-ID bindings as ancestors. */
+export function affectedRows(p: Projection, inputs: readonly string[]) {
+  const affected = new Set(inputs);
+  if (!affected.size) return affected;
+  const uses = new Map<string, string[]>();
+  for (const [id, bindings] of Object.entries(p.bindings))
+    for (const source of Object.values(bindings)) {
+      const targets = uses.get(source);
+      if (targets) targets.push(id);
+      else uses.set(source, [id]);
+    }
+  for (const id of affected)
+    for (const target of uses.get(id) ?? []) affected.add(target);
+  return affected;
+}
 export const mathematical = (text: string, mathVersion: MathVersion = 3) =>
   /^\s*[A-Za-z_][A-Za-z_0-9]*\s*(?::=|<=|>=|<|>|=|≤|≥)/.test(text) ||
   expressionBody(text, mathVersion) !== undefined;
@@ -79,6 +94,7 @@ type SampledLine = Readonly<{
   points: readonly ResponsePoint[];
   unit?: Quantity;
 }>;
+type ViewLine = SampledLine & Readonly<{ context: string; index: number }>;
 type Sweep = {
   input: string;
   outputs: readonly string[];
@@ -396,22 +412,80 @@ export function createWorksheetProjection() {
     }
     return entry;
   }
-  function sweep(page: Page, plot: Sweep, context = page.active) {
-    const entry = get(page, context),
-      key = JSON.stringify([plot.input, plot.outputs, plot.low, plot.high]),
-      old = entry.curves.get(key);
-    if (old) return old;
-    const value = sample(
+  const sampleSnapshot = (entry: Snapshot, plot: Sweep) =>
+    sample(
       entry.projection,
       entry.state,
       entry.rows.filter((r) => r.kind !== "note").map((r) => r.semantic!),
       plot,
       (n) => (curveSamples += n),
     );
+  function sweepSnapshot(entry: Snapshot, plot: Sweep) {
+    const key = JSON.stringify([
+        plot.input,
+        plot.outputs,
+        Object.is(plot.low, -0) ? "-0" : plot.low,
+        Object.is(plot.high, -0) ? "-0" : plot.high,
+      ]),
+      old = entry.curves.get(key);
+    if (old) return old;
+    const value = sampleSnapshot(entry, plot);
     if (entry.curves.size >= WORKSHEET_CACHE_LIMITS.curves)
       entry.curves.delete(entry.curves.keys().next().value!);
     entry.curves.set(key, value);
     return value;
+  }
+  function sweep(page: Page, plot: Sweep, context = page.active) {
+    return sweepSnapshot(get(page, context), plot);
+  }
+  function createSweepView() {
+    // One latest sweep per visible context (active, or original and alternative).
+    // Compare derivation keys, not Page/Plot identities or global cache residency.
+    let recent: {
+      context: string;
+      derivation: string;
+      plot: Sweep;
+      lines: ReturnType<typeof sample>;
+    }[] = [];
+    let series: readonly ViewLine[] = Object.freeze([]);
+    return (page: Page, plot: Sweep, contexts: readonly [string, string?]) => {
+      const next = contexts.flatMap((context) => {
+        if (context === undefined) return [];
+        const entry = get(page, context);
+        const old = recent.find(
+          (old) =>
+            old.context === context &&
+            old.derivation === entry.key &&
+            old.plot.input === plot.input &&
+            Object.is(old.plot.low, plot.low) &&
+            Object.is(old.plot.high, plot.high) &&
+            old.plot.outputs.length === plot.outputs.length &&
+            old.plot.outputs.every((id, i) => id === plot.outputs[i]),
+        );
+        return [
+          old ?? {
+            context,
+            derivation: entry.key,
+            plot: { ...plot, outputs: [...plot.outputs] },
+            // The view-specific cache prevents thrash; the shared cache still
+            // avoids duplicate work when views (or agent inspection) agree.
+            lines: sweepSnapshot(entry, plot),
+          },
+        ];
+      });
+      if (
+        next.length === recent.length &&
+        next.every((result, i) => result === recent[i])
+      )
+        return series;
+      recent = next;
+      series = immutable(
+        recent.flatMap(({ context, lines }) =>
+          lines.map((line, index) => ({ context, index, ...line })),
+        ),
+      );
+      return series;
+    };
   }
   return Object.freeze({
     project: (page: Page, context = page.active) =>
@@ -457,6 +531,7 @@ export function createWorksheetProjection() {
       return sweep(page, { ...plot, outputs: [plot.output] }, context)[0];
     },
     sweep,
+    createSweepView,
     diagnostics: () =>
       Object.freeze({
         snapshots: snapshots.size,

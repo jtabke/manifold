@@ -1,16 +1,8 @@
-import { isDialogEvent } from "../interaction/modalInput";
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type PointerEvent,
-} from "react";
+import { useLayoutEffect, useMemo, useState, type CSSProperties } from "react";
 import { GripVertical, MoreHorizontal } from "lucide-react";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { unitLabel } from "../../notebook/math";
-import { sweep } from "../worksheetProjection";
+import { worksheetProjection } from "../worksheetProjection";
 import {
   canAddResponseOutput,
   MAX_RESPONSE_LINES,
@@ -40,6 +32,8 @@ import {
   type Point,
 } from "../document";
 import { useLayoutGesture } from "../interaction/useLayoutGesture";
+import { pointerValue, useValueGesture } from "../interaction/useValueGesture";
+import { useShortcutMatcher } from "../app/useShortcutPreferences";
 const format = (n: number, digits = 5) =>
   Number(n.toPrecision(digits)).toString();
 const linePatterns = ["none", "7 3", "2 3", "7 3 2 3"] as const;
@@ -108,22 +102,35 @@ export function CurveRegion({
     complete: (geometry, resizing) =>
       resizing ? resize(geometry.width, geometry.height) : move(geometry.at),
   });
-  const svg = useRef<SVGSVGElement>(null);
   const [preview, setPreview] = useState<number>();
   const [lineDraft, setLineDraft] = useState<string[]>();
   const [colorDraft, setColorDraft] = useState<Record<string, string>>({});
   const [highlighted, setHighlighted] = useState<string>();
-  const scrub = useRef<
-    | { x: number; y: number; moved: boolean; id: number; domain: Plot }
-    | undefined
-  >(undefined);
-  const ids = useMemo(
-    () =>
-      compare && comparisonContext
-        ? ["original", comparisonContext]
-        : [page.active],
-    [compare, comparisonContext, page.active],
-  );
+  const matchShortcut = useShortcutMatcher();
+  const scrub = useValueGesture<{ x: number; y: number; domain: Plot }>({
+    preview: ({ domain }, sample, target, final) => {
+      const value = point(sample.clientX, target, domain);
+      if (!final) setPreview(value);
+      if (final || previewOnMove) setInput(plot.input, value, target);
+    },
+    finish: () => {
+      if (previewOnMove) finishInput();
+    },
+    revert: () => {
+      setPreview(undefined);
+      revert();
+    },
+    cancelKey: (event) => {
+      const action = matchShortcut(event);
+      return action === "canvas.undo" || action === "canvas.redo";
+    },
+  });
+  const sourceDocument = session.document;
+  useLayoutEffect(() => scrub.cancel(), [sourceDocument, previewOnMove]);
+  const ids: [string] | [string, string] =
+    compare && comparisonContext
+      ? ["original", comparisonContext]
+      : [page.active];
   const output = p.statements.get(plot.output),
     input = p.statements.get(plot.input),
     q = responseQuantity(p, plot.input);
@@ -132,19 +139,14 @@ export function CurveRegion({
   const outputs = plotOutputs(plot);
   const multiple = outputs.length > 1;
   const domain =
-    scrub.current?.domain ??
+    scrub.pointer()?.data.domain ??
     scaledResponsePlot(page, plot, ids, [acceptedInput?.value]);
   const { low, high } = domain;
-  const rawSeries = useMemo(
-    () =>
-      ids.flatMap((context) =>
-        sweep(
-          page,
-          { input: plot.input, outputs: plotOutputs(plot), low, high },
-          context,
-        ).map((line, index) => ({ context, index, ...line })),
-      ),
-    [page, plot, ids, low, high],
+  const readSweep = useMemo(() => worksheetProjection.createSweepView(), []);
+  const rawSeries = readSweep(
+    page,
+    { input: plot.input, outputs, low, high },
+    ids,
   );
   const axis =
     responseQuantity(p, plot.output) ??
@@ -258,32 +260,21 @@ export function CurveRegion({
             },
           ];
         });
-  useEffect(() => {
-    const cancel = (e: KeyboardEvent) => {
-      if (isDialogEvent(e)) return;
-      if (e.key !== "Escape" || !scrub.current) return;
-      const id = scrub.current.id;
-      if (svg.current?.hasPointerCapture(id))
-        svg.current.releasePointerCapture(id);
-      scrub.current = undefined;
-      setPreview(undefined);
-      revert();
-    };
-    window.addEventListener("keydown", cancel, true);
-    return () => window.removeEventListener("keydown", cancel, true);
-  }, [revert]);
-  const point = (e: PointerEvent<SVGSVGElement>) => {
-    const rect = svg.current!.getBoundingClientRect();
+  function point(clientX: number, target: Element, domain: Plot) {
+    const rect = target.getBoundingClientRect();
     const fraction = Math.max(
       0,
       Math.min(
         1,
-        (((e.clientX - rect.left) / rect.width) * width - left) /
-          (right - left),
+        (((clientX - rect.left) / rect.width) * width - left) / (right - left),
       ),
     );
-    return low * (1 - fraction) + high * fraction;
-  };
+    return domain.low * (1 - fraction) + domain.high * fraction;
+  }
+  const hasValues = values.length > 0;
+  useLayoutEffect(() => {
+    if (!hasValues) scrub.cancel();
+  }, [hasValues]);
   const guide = preview ?? q?.value;
   const path = (
     points: readonly { x: number; y?: number; limit?: number }[],
@@ -523,31 +514,24 @@ export function CurveRegion({
           </fieldset>
         </DisplaySettings>
       )}
-      {values.length ? (
+      {hasValues ? (
         <svg
-          ref={svg}
           viewBox={`0 0 ${width} ${height}`}
           role="img"
           aria-label="Live response curve"
           onPointerDown={(e) => {
             // Shift-click toggles membership in the canvas selection, not the input.
             if (e.shiftKey) return;
-            e.stopPropagation();
+            if (!scrub.startPointer(e, { x: e.clientX, y: e.clientY, domain }))
+              return;
             select();
             probe.setHover(undefined);
-            e.currentTarget.setPointerCapture(e.pointerId);
-            scrub.current = {
-              x: e.clientX,
-              y: e.clientY,
-              moved: false,
-              id: e.pointerId,
-              domain,
-            };
-            setPreview(point(e));
+            setPreview(point(e.clientX, e.currentTarget, domain));
           }}
           onPointerLeave={() => probe.setHover(undefined)}
           onPointerMove={(e) => {
-            if (!scrub.current) {
+            const active = scrub.pointer();
+            if (!active) {
               const pos = plotPointer(e);
               probe.setHover(
                 pos &&
@@ -555,40 +539,37 @@ export function CurveRegion({
                   pos.x <= right &&
                   pos.y >= top &&
                   pos.y <= bottom
-                  ? nearestPlotSample(samplePoints, point(e), (p) => p.x)
+                  ? nearestPlotSample(
+                      samplePoints,
+                      point(e.clientX, e.currentTarget, domain),
+                      (p) => p.x,
+                    )
                   : undefined,
               );
-            }
-            if (
-              scrub.current &&
-              Math.hypot(
-                e.clientX - scrub.current.x,
-                e.clientY - scrub.current.y,
-              ) > 4
+            } else if (
+              active.id === e.pointerId &&
+              (active.moved ||
+                Math.hypot(
+                  e.clientX - active.data.x,
+                  e.clientY - active.data.y,
+                ) > 4)
             ) {
-              scrub.current.moved = true;
-              setPreview(point(e));
-              if (previewOnMove)
-                setInput(plot.input, point(e), e.currentTarget);
+              scrub.movePointer(e, pointerValue(e));
             }
           }}
           onPointerUp={(e) => {
-            if (preview !== undefined) {
-              const value = point(e);
-              setPreview(undefined);
-              e.currentTarget.releasePointerCapture(e.pointerId);
-              if (scrub.current?.moved) {
-                setInput(plot.input, value, e.currentTarget);
-                if (previewOnMove) finishInput();
-              }
-              scrub.current = undefined;
-            }
-          }}
-          onPointerCancel={() => {
+            const active = scrub.pointer(e);
+            if (!active) return;
             setPreview(undefined);
-            scrub.current = undefined;
-            revert();
+            scrub.finishPointer(
+              e,
+              pointerValue(e),
+              Math.hypot(e.clientX - active.data.x, e.clientY - active.data.y) >
+                4,
+            );
           }}
+          onPointerCancel={scrub.cancel}
+          onLostPointerCapture={scrub.cancel}
         >
           {[0, 1, 2, 3].map((i) => {
             const value = min - pad + ((max - min + 2 * pad) * i) / 3;
@@ -707,7 +688,7 @@ export function CurveRegion({
           Resolve the plotted quantities before calculating this response.
         </p>
       )}
-      {!!values.length && (
+      {hasValues && (
         <PlotProbeReadout
           probe={probe}
           input={

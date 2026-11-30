@@ -304,18 +304,18 @@ try {
   await largeReview
     .getByRole("button", { name: "Connect & calculate" })
     .click();
-  await expect(
-    large.locator("[data-data-relation-id] circle[data-measurement-row]"),
-  ).toHaveCount(1000);
-  await large.locator("[data-data-relation-id]").hover();
-  await large
-    .locator("[data-data-relation-id]")
-    .getByRole("button", { name: "Table", exact: true })
-    .click();
-  expect(await large.locator("[data-data-relation-id] tbody tr").count()).toBe(
-    40,
-  );
   const largeResult = large.locator("[data-data-relation-id]");
+  const samples = largeResult.locator("circle[data-measurement-row]");
+  const sampleNotice = largeResult.getByText("1000 of 10000 points shown", {
+    exact: true,
+  });
+  await expect(samples).toHaveCount(1000);
+  await expect(sampleNotice).toBeVisible();
+  await largeResult.hover();
+  await largeResult.getByRole("button", { name: "Table", exact: true }).click();
+  await expect(samples).toHaveCount(0);
+  await expect(sampleNotice).toHaveCount(0);
+  await expect(largeResult.locator("tbody tr")).toHaveCount(40);
   const changeEquation = async (text) => {
     await large.locator('[data-kind="equation"] .er-math-line').dblclick();
     await largeEditor.fill(text);
@@ -328,6 +328,14 @@ try {
   await expect(
     largeResult.locator('[data-calculated-row="0"] [data-derived-value]'),
   ).toHaveText("120 W");
+  await largeResult.hover();
+  await largeResult.getByRole("button", { name: "Plot", exact: true }).click();
+  await expect(samples).toHaveCount(1000);
+  await expect(sampleNotice).toBeVisible();
+  await expect(samples.first()).toHaveAttribute(
+    "aria-label",
+    "Inspect measured row 1: 120 W",
+  );
   await large.close();
   checks.push(
     "A 10,000-record CSV evaluates all rows as one dataset; plot and table stay bounded, remove invalid results and recover with the current equation",

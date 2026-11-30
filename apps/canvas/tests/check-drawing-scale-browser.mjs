@@ -115,6 +115,34 @@ try {
     "aria-pressed",
     "false",
   );
+  // Dimensions must resize with their shape before the accepted edit, not just after it.
+  const dimensionSvg = () =>
+    dimension.evaluate((node) => ({
+      label: node.getAttribute("aria-label"),
+      lines: [...node.querySelectorAll("line, path, text")].map(
+        (shape) => shape.outerHTML,
+      ),
+      placement: [...node.querySelectorAll("[data-dimension-offset]")].map(
+        (axis) => axis.getAttribute("transform"),
+      ),
+    }));
+  const dimensionBefore = await dimensionSvg();
+  const resize = await page.locator("[data-drawing-resize]").boundingBox();
+  const at = {
+    x: resize.x + resize.width / 2,
+    y: resize.y + resize.height / 2,
+  };
+  const beforeResize = await readWorkspaceBytes(page);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 35, at.y + 10);
+  await expect(dimension).toHaveAttribute("aria-label", "155 mm × 90 mm");
+  const dimensionPreview = await dimensionSvg();
+  expect(await readWorkspaceBytes(page)).toBe(beforeResize);
+  await page.mouse.up();
+  expect(await dimensionSvg()).toEqual(dimensionPreview);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(dimensionSvg).toEqual(dimensionBefore);
   // Physical-grid snapping is applied to gesture endpoints in area-local coordinates.
   await chooseDrawingTool(page, "Rectangle");
   await drag({ x: 260, y: 200 }, { x: 383, y: 283 });

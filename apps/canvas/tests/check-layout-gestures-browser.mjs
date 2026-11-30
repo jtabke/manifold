@@ -238,6 +238,42 @@ try {
   assert.equal(accepted.document.sequence, before.document.sequence + 1);
   // Joining a group previews every member, not just the dragged object.
   const firstDock = accepted;
+  // A descendant can change the measured width while the host box stays fixed.
+  // Updates received during a preview must be deferred, not lost on Cancel.
+  const grouped = page.locator("[data-group-id]");
+  const groupWidth = () =>
+    grouped.evaluate((node) => parseFloat(getComputedStyle(node).width));
+  const originalGroupWidth = await groupWidth();
+  const dockedBytes = await readWorkspaceBytes(page);
+  const dirtyStart = await start(moveRegion);
+  await page.keyboard.down("Alt");
+  await page.mouse.move(dirtyStart.x + 45, dirtyStart.y + 35);
+  await expect
+    .poll(() => region.evaluate((node) => node.style.translate))
+    .not.toBe("");
+  const hostBoxes = await region.evaluate(async (node) => {
+    const dimensions = () => [node.offsetWidth, node.offsetHeight];
+    const before = dimensions();
+    const part = document.createElement("span");
+    part.className = "er-result";
+    part.dataset.testReflow = "";
+    part.style.cssText =
+      "position:absolute;top:0;left:0;width:1600px;height:1px";
+    node.append(part);
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    return [before, dimensions()];
+  });
+  assert.deepEqual(hostBoxes[0], hostBoxes[1]);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await expect.poll(groupWidth).toBeGreaterThan(originalGroupWidth + 500);
+  assert.equal(await readWorkspaceBytes(page), dockedBytes);
+  await region.locator("[data-test-reflow]").evaluate((node) => node.remove());
+  await expect.poll(groupWidth).toBe(originalGroupWidth);
+
   const gainRegion = page.locator(`[data-region-id="${gain}"]`);
   await start(gainRegion.getByRole("button", { name: /^Move / }));
   await pause();
@@ -413,6 +449,39 @@ try {
     before.document.sequence + 1,
   );
   await undo(before);
+  // Closed views are not measured as live targets; reopening enrolls a new
+  // host with the same authored geometry, without disturbing the other view.
+  const secondary = page.locator('[data-view-id="view-layout-extra"]');
+  const artifactBounds = () =>
+    art.evaluate((node) => [node.offsetWidth, node.offsetHeight]);
+  const openBounds = await artifactBounds();
+  await secondary.evaluate((node) => {
+    window.secondaryView = node;
+  });
+  const closeArtifact = art.getByRole("button", {
+    name: "Remove artifact",
+    exact: true,
+  });
+  await closeArtifact.focus();
+  await closeArtifact.press("Enter");
+  await expect(art).toHaveCount(0);
+  await expect(secondary).toBeVisible();
+  await page.getByRole("button", { name: "View", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Canvas viewpoints", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Reopen artifact", exact: true })
+    .click();
+  await expect(art).toBeVisible();
+  assert.deepEqual(await artifactBounds(), openBounds);
+  assert.equal(
+    await secondary.evaluate((node) => node === window.secondaryView),
+    true,
+  );
+  await page
+    .getByRole("button", { name: "Close canvas views", exact: true })
+    .click();
   const curve = page.locator(`[data-plot-id="${plot}"]`);
   await unchangedCancel(
     curve.getByRole("button", { name: "Move response plot", exact: true }),

@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { display, type Statement } from "../../notebook/math";
 import { ancestors, project, type Page, type RegionSession } from "../document";
 import { worksheetInputUnit } from "../worksheetInputUnit";
@@ -8,6 +14,7 @@ import { useComputations } from "../app/artifactRuntime";
 import type { ArtifactRuntime } from "../artifactComputations";
 import type { Area } from "../areaLayout";
 import type { EditBuffers } from "../app/workspaceFiles";
+import { pointerValue, useValueGesture } from "../interaction/useValueGesture";
 import { useEditBuffer } from "../app/useEditBuffer";
 import {
   displayWorksheetValue,
@@ -596,18 +603,7 @@ function Response({
   resolved: ReturnType<typeof names>;
   live: ReturnType<typeof names>;
 }) {
-  const svg = useRef<SVGSVGElement>(null),
-    gesture = useRef<
-      | {
-          start: number;
-          value: number;
-          moved: boolean;
-          low: number;
-          high: number;
-          unitsPerPixel: number;
-        }
-      | undefined
-    >(undefined);
+  const svg = useRef<SVGSVGElement>(null);
   const points = runtime.receipt!.points;
   const y = live.yq.absolute ? live.yq.value - 273.15 : live.yq.value,
     x = live.xq.value;
@@ -655,31 +651,35 @@ function Response({
     : [];
   const selected = props.area.object || props.selection,
     editable = bound.active === props.page.active;
-  const revertLatest = useRef(props.revert);
-  revertLatest.current = props.revert;
-  useEffect(
-    () => () => {
-      if (gesture.current) {
-        gesture.current = undefined;
-        revertLatest.current();
-      }
+  const gesture = useValueGesture<{
+    start: number;
+    value: number;
+    low: number;
+    high: number;
+    unitsPerPixel: number;
+  }>({
+    preview: (data, sample) => {
+      if (!editable || !svg.current) return;
+      props.explore(
+        a.input,
+        Math.max(
+          data.low,
+          Math.min(
+            data.high,
+            data.value + (sample.clientX - data.start) * data.unitsPerPixel,
+          ),
+        ),
+        svg.current,
+      );
     },
-    [a.id, bound.active],
+    finish: props.finish,
+    revert: props.revert,
+  });
+  const sourceDocument = props.session.document;
+  useLayoutEffect(
+    () => gesture.cancel(),
+    [sourceDocument, a.id, bound.active, editable],
   );
-  const move = (clientX: number) => {
-    const g = gesture.current;
-    if (!g) return;
-    if (!g.moved && Math.abs(clientX - g.start) < 4) return;
-    g.moved = true;
-    props.explore(
-      a.input,
-      Math.max(
-        g.low,
-        Math.min(g.high, g.value + (clientX - g.start) * g.unitsPerPixel),
-      ),
-      svg.current!,
-    );
-  };
   return (
     <div
       className="mw-response"
@@ -712,7 +712,7 @@ function Response({
         onPointerMove={(e) => {
           const pos = plotPointer(e);
           probe.setHover(
-            !gesture.current &&
+            !gesture.pointer() &&
               pos &&
               pos.x >= 60 &&
               pos.x <= 540 &&
@@ -808,40 +808,46 @@ function Response({
           onPointerDown={(e) => {
             props.select(a.input);
             if (!editable) return;
-            e.preventDefault();
-            e.currentTarget.setPointerCapture(e.pointerId);
-            gesture.current = {
-              start: e.clientX,
-              value: x,
-              moved: false,
-              low: xLow,
-              high: xHigh,
-              unitsPerPixel:
-                (600 * (xHigh - xLow)) /
-                (480 * svg.current!.getBoundingClientRect().width),
-            };
+            if (
+              gesture.startPointer(e, {
+                start: e.clientX,
+                value: x,
+                low: xLow,
+                high: xHigh,
+                unitsPerPixel:
+                  (600 * (xHigh - xLow)) /
+                  (480 * svg.current!.getBoundingClientRect().width),
+              })
+            )
+              e.preventDefault();
           }}
-          onPointerMove={(e) => move(e.clientX)}
+          onPointerMove={(e) => {
+            const g = gesture.pointer(e);
+            if (g && (g.moved || Math.abs(e.clientX - g.data.start) >= 4))
+              gesture.movePointer(e, pointerValue(e));
+          }}
           onPointerUp={(e) => {
-            const g = gesture.current;
-            gesture.current = undefined;
-            if (g?.moved) props.finish();
-            if (e.currentTarget.hasPointerCapture(e.pointerId))
-              e.currentTarget.releasePointerCapture(e.pointerId);
+            const g = gesture.pointer(e);
+            if (g)
+              gesture.finishPointer(
+                e,
+                pointerValue(e),
+                Math.abs(e.clientX - g.data.start) >= 4,
+              );
           }}
-          onPointerCancel={() => {
-            gesture.current = undefined;
-            props.revert();
-          }}
+          onPointerCancel={gesture.cancel}
+          onLostPointerCapture={gesture.cancel}
+          onBlur={() => gesture.cancel()}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
-              gesture.current = undefined;
+              gesture.cancel();
               props.revert();
             } else if (
               editable &&
               (e.key === "ArrowLeft" || e.key === "ArrowRight")
             ) {
               e.preventDefault();
+              if (!gesture.startKey(e.key)) return;
               props.explore(
                 a.input,
                 Math.max(
@@ -858,7 +864,7 @@ function Response({
             }
           }}
           onKeyUp={(e) => {
-            if (e.key === "ArrowLeft" || e.key === "ArrowRight") props.finish();
+            gesture.finishKey(e.key);
           }}
         >
           <circle r="17" fill="#8766ac16" />

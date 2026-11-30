@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chromium, expect } from "@playwright/test";
+import { chromium, expect as playwrightExpect } from "@playwright/test";
 import { browserOptions } from "../../../scripts/browser.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { cpus, release } from "node:os";
@@ -19,6 +19,11 @@ import {
 const count = 256;
 const drawingCount = Number(process.env.MANIFOLD_INTERACTION_DRAWINGS || 100);
 assert.ok([100, 1000, MAX_DRAWINGS - 1].includes(drawingCount));
+// Large optional runs still assert correctness, not a five-second Open deadline.
+const expect =
+  drawingCount > 100
+    ? playwrightExpect.configure({ timeout: 30_000 })
+    : playwrightExpect;
 const timing = {
   pointerDown: [],
   movement: [],
@@ -59,6 +64,50 @@ try {
   });
   page.setDefaultTimeout(10000);
   page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    const objectSelector =
+      "[data-region-id],[data-plot-id],[data-tool-id],[data-view-id],[data-model-id],[data-data-relation-id]";
+    const id = (element) =>
+      [
+        "regionId",
+        "plotId",
+        "toolId",
+        "viewId",
+        "modelId",
+        "dataRelationId",
+        "drawingId",
+      ]
+        .map((key) => element.dataset[key])
+        .find(Boolean);
+    window.objectMeasurements = 0;
+    window.resizeEntries = 0;
+    const bounds = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      if (this.matches(`${objectSelector},[data-drawing-id]`)) {
+        window.objectMeasurements++;
+        window.frameReads?.push(id(this));
+      }
+      return bounds.call(this);
+    };
+    const clientRects = Element.prototype.getClientRects;
+    Element.prototype.getClientRects = function () {
+      if (window.frameReads && this.matches("[data-drawing-id]"))
+        window.frameReads.push(id(this));
+      return clientRects.call(this);
+    };
+    const Resize = ResizeObserver;
+    window.ResizeObserver = class extends Resize {
+      constructor(callback) {
+        super((entries, observer) => {
+          if (window.frameReads)
+            window.resizeEntries += entries.filter(({ target }) =>
+              target.matches(objectSelector),
+            ).length;
+          callback(entries, observer);
+        });
+      }
+    };
+  });
   await page.goto(process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310");
   await page.getByLabel("Open workspace file", { exact: true }).setInputFiles({
     name: "interaction-load.manifold",
@@ -94,7 +143,12 @@ try {
       drawing: [...document.querySelectorAll("[data-drawing-renders]")].map(
         (n) => Number(n.dataset.drawingRenders),
       ),
-      measurements: window.objectMeasurements || 0,
+      measurements: window.objectMeasurements,
+    }));
+  const measurementWork = () =>
+    page.evaluate(() => ({
+      frames: window.frameReads.length,
+      resizeEntries: window.resizeEntries,
     }));
   await readWorkspaceBytes(page);
   await paint();
@@ -118,19 +172,6 @@ try {
     distantSize.width > 0 && distantSize.height > 0,
     "culled objects retain measured frames, not zero-size placeholders",
   );
-  await page.evaluate(() => {
-    window.objectMeasurements = 0;
-    const original = Element.prototype.getBoundingClientRect;
-    Element.prototype.getBoundingClientRect = function () {
-      if (
-        this.matches(
-          "[data-region-id],[data-plot-id],[data-tool-id],[data-view-id],[data-model-id],[data-drawing-id]",
-        )
-      )
-        window.objectMeasurements++;
-      return original.call(this);
-    };
-  });
   const box = await canvas.boundingBox();
   await page.mouse.move(box.x + 10, box.y + 10);
   await page.mouse.down();
@@ -378,6 +419,48 @@ try {
   await canvas.focus();
   await page.keyboard.press("Escape");
   await paint();
+
+  // Link feedback reads the known target, not the other worksheet or drawing frames.
+  const linkHandle = page.getByRole("button", { name: "Link v0", exact: true });
+  const linkTarget = page.locator('[data-region-id="fast-1"] math');
+  await linkTarget.scrollIntoViewIfNeeded();
+  await linkHandle.scrollIntoViewIfNeeded();
+  const from = await linkHandle.boundingBox(),
+    to = await linkTarget.boundingBox();
+  await linkHandle.dispatchEvent("pointerdown", {
+    pointerId: 41,
+    button: 0,
+    clientX: from.x + from.width / 2,
+    clientY: from.y + from.height / 2,
+  });
+  const hoverLink = (dx) =>
+    page.evaluate(
+      ({ x, y }) => {
+        window.frameReads = [];
+        window.dispatchEvent(
+          new PointerEvent("pointermove", {
+            pointerId: 41,
+            clientX: x,
+            clientY: y,
+            cancelable: true,
+          }),
+        );
+      },
+      { x: to.x + to.width / 2 + dx, y: to.y + to.height / 2 },
+    );
+  await hoverLink(0);
+  await expect(page.locator(".er-link-target")).toBeVisible();
+  await paint(); // Exclude the initial source selection changes from hover work.
+  await hoverLink(1);
+  await paint();
+  const linkTargetIds = await page.evaluate(() => {
+    const ids = [...new Set(window.frameReads)];
+    window.frameReads = undefined;
+    return ids;
+  });
+  assert.deepEqual(linkTargetIds, ["fast-1"]);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".er-link-target")).toHaveCount(0);
 
   // Wheel bursts accumulate all zoom deltas. This real-clock observation may
   // include the idle commit on a slow machine; exact steady-frame budgets are
@@ -772,6 +855,7 @@ try {
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   await page.clock.runFor(400);
   await page.evaluate(() => {
+    window.frameReads = [];
     window.navigationWrites = [];
     const save = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
@@ -780,33 +864,8 @@ try {
       return save.call(this, key, value);
     };
   });
-  const steadyZoom = await counts();
-  for (let i = 0; i < 8; i++) {
-    await canvas.evaluate((node) => {
-      const rect = node.getBoundingClientRect();
-      node.dispatchEvent(
-        new WheelEvent("wheel", {
-          bubbles: true,
-          cancelable: true,
-          ctrlKey: true,
-          deltaY: -1,
-          clientX: rect.left + 300,
-          clientY: rect.top + 200,
-        }),
-      );
-    });
-    await page.clock.runFor(17);
-  }
-  assert.equal(
-    (await counts()).scene,
-    steadyZoom.scene,
-    "continuous zoom inside one detail level never renders the scene",
-  );
-  assert.equal(await page.evaluate(() => window.navigationWrites.length), 0);
-  // Crossing a semantic level changes the settled camera/scene snapshot. The
-  // memory effect must still debounce, rather than saving in its cleanup.
-  for (const deltaY of [-180, -1, -1, -1]) {
-    await canvas.evaluate((node, deltaY) => {
+  const wheel = (deltaY) =>
+    canvas.evaluate((node, deltaY) => {
       const rect = node.getBoundingClientRect();
       node.dispatchEvent(
         new WheelEvent("wheel", {
@@ -819,6 +878,31 @@ try {
         }),
       );
     }, deltaY);
+  const steadyZoom = await counts();
+  const steadyWork = await measurementWork();
+  for (let i = 0; i < 8; i++) {
+    await wheel(-1);
+    await page.clock.runFor(17);
+  }
+  assert.equal(
+    (await counts()).scene,
+    steadyZoom.scene,
+    "continuous zoom inside one detail level never renders the scene",
+  );
+  assert.deepEqual(await measurementWork(), steadyWork);
+  assert.equal(await page.evaluate(() => window.navigationWrites.length), 0);
+  await page.clock.runFor(130);
+  assert.ok((await counts()).scene > steadyZoom.scene, "zoom settled on idle");
+  assert.deepEqual(
+    await measurementWork(),
+    steadyWork,
+    "in-band idle settlement must not read frames or resize hosts",
+  );
+  // Crossing a semantic level changes the settled camera/scene snapshot. The
+  // memory effect must still debounce, rather than saving in its cleanup.
+  const beforeThreshold = await counts();
+  for (const deltaY of [-180, -1, -1]) {
+    await wheel(deltaY);
     await page.clock.runFor(17);
     assert.equal(
       await page.evaluate(() => window.navigationWrites.length),
@@ -826,7 +910,31 @@ try {
       "camera snapshot changes must not synchronously write navigation memory",
     );
   }
-  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  assert.ok(
+    (await counts()).scene > beforeThreshold.scene,
+    "detail transition settled",
+  );
+  assert.deepEqual(
+    await measurementWork(),
+    steadyWork,
+    "crossing a detail level does not measure unchanged hosts",
+  );
+  const beforeNextPress = await counts();
+  await wheel(-1); // This in-band update has not painted or reached idle yet.
+  await linkHandle.dispatchEvent("pointerdown", { pointerId: 42, button: 0 });
+  assert.ok(
+    (await counts()).scene > beforeNextPress.scene,
+    "next press settled zoom",
+  );
+  assert.deepEqual(
+    await measurementWork(),
+    steadyWork,
+    "settling on the next press does not read frames or resize hosts",
+  );
+  await page.evaluate(() => {
+    window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 42 }));
+    window.dispatchEvent(new Event("pagehide"));
+  });
   const memory = await page.evaluate(() => window.navigationWrites);
   assert.equal(
     memory.length,
@@ -892,7 +1000,7 @@ try {
     ) + "\n",
   );
   console.log(
-    `Canvas interaction budgets: ${count} worksheet rows + ${drawingCount} mixed drawings; local typing/menus, viewport culling, zero steady drag/zoom scene renders, debounced navigation memory, atomic completion/Undo and page-clock feedback observations pass.`,
+    `Canvas interaction budgets: ${count} worksheet rows + ${drawingCount} mixed drawings; zero unchanged-zoom frame reads/resize entries, one distinct link hover target read, zero steady drag/zoom scene renders, local typing/menus, culling, navigation memory and completion/Undo pass.`,
   );
 } finally {
   await browser.close();

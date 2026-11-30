@@ -1,5 +1,5 @@
-import { isDialogEvent } from "../interaction/modalInput";
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { pointerValue, useValueGesture } from "../interaction/useValueGesture";
+import { useLayoutEffect, useMemo, useState, type PointerEvent } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -611,58 +611,26 @@ function BalanceCurve({
       })
       .join(" ");
   };
-  const svg = useRef<SVGSVGElement>(null),
-    drag = useRef<
-      | {
-          id: number;
-          x: number;
-          start: number;
-          moved: boolean;
-          branch?: InvestigationPath;
-        }
-      | undefined
-    >(undefined);
-  const latestScrub = useRef(scrub);
-  latestScrub.current = scrub;
-  useEffect(() => {
-    const cancel = () => {
-      const current = drag.current;
-      if (!current) return;
-      drag.current = undefined;
-      if (svg.current?.hasPointerCapture(current.id))
-        svg.current.releasePointerCapture(current.id);
-      latestScrub.current?.revert();
-    };
-    const key = (e: KeyboardEvent) => {
-      if (isDialogEvent(e)) return;
-      if (e.key === "Escape" && drag.current) {
-        e.stopPropagation();
-        e.preventDefault();
-        cancel();
-      }
-    };
-    window.addEventListener("keydown", key, true);
-    window.addEventListener("blur", cancel);
-    return () => {
-      window.removeEventListener("keydown", key, true);
-      window.removeEventListener("blur", cancel);
-      cancel();
-    };
-  }, []);
-  const change = (event: PointerEvent<SVGSVGElement>) => {
-    const r = svg.current!.getBoundingClientRect();
-    const n = Math.max(
-      low,
-      Math.min(
-        high,
-        low +
-          ((((event.clientX - r.left) / r.width) * 560 - left) /
-            (right - left)) *
-            (high - low),
-      ),
-    );
-    scrub?.explore(n, event.currentTarget);
-  };
+  const drag = useValueGesture<{ start: number; branch?: InvestigationPath }>({
+    preview: (_, sample, target) => {
+      const rect = target.getBoundingClientRect();
+      const value = Math.max(
+        low,
+        Math.min(
+          high,
+          low +
+            ((((sample.clientX - rect.left) / rect.width) * 560 - left) /
+              (right - left)) *
+              (high - low),
+        ),
+      );
+      scrub?.explore(value, target);
+    },
+    finish: () => scrub?.finish(),
+    revert: () => scrub?.revert(),
+  });
+  const inputVersion = scrub?.version;
+  useLayoutEffect(() => drag.cancel(), [input, inputVersion]);
   return (
     <div
       className={`sx-balance-curve ${margin ? "is-margin" : ""}`}
@@ -705,7 +673,6 @@ function BalanceCurve({
         </small>
       </div>
       <svg
-        ref={svg}
         viewBox="0 0 560 245"
         aria-label={
           margin
@@ -714,44 +681,32 @@ function BalanceCurve({
         }
         role="img"
         onPointerDown={(e) => {
-          if (!scrub || e.button !== 0) return;
-          e.preventDefault();
-          e.stopPropagation();
-          e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = {
-            id: e.pointerId,
-            x: e.clientX,
-            start: q.value,
-            moved: false,
-            branch: (e.target as Element).closest<SVGElement>(
-              "[data-curve-branch]",
-            )?.dataset.curveBranch as InvestigationPath | undefined,
-          };
+          if (!scrub) return;
+          const branch = (e.target as Element).closest<SVGElement>(
+            "[data-curve-branch]",
+          )?.dataset.curveBranch as InvestigationPath | undefined;
+          if (drag.startPointer(e, { start: e.clientX, branch }))
+            e.preventDefault();
         }}
         onPointerMove={(e) => {
-          if (drag.current && Math.abs(e.clientX - drag.current.x) > 3) {
-            drag.current.moved = true;
-            change(e);
-          }
+          const active = drag.pointer(e);
+          if (
+            active &&
+            (active.moved || Math.abs(e.clientX - active.data.start) > 3)
+          )
+            drag.movePointer(e, pointerValue(e));
         }}
         onPointerUp={(e) => {
-          if (!drag.current) return;
-          const { moved, branch } = drag.current;
-          drag.current = undefined;
-          e.currentTarget.releasePointerCapture(e.pointerId);
-          if (moved) scrub?.finish();
-          else if (branch) select(branch === focus ? undefined : branch);
+          const active = drag.pointer(e);
+          if (!active) return;
+          const crossedThreshold = Math.abs(e.clientX - active.data.start) > 3;
+          drag.finishPointer(e, pointerValue(e), crossedThreshold);
+          const { branch } = active.data;
+          if (!active.moved && !crossedThreshold && branch)
+            select(branch === focus ? undefined : branch);
         }}
-        onPointerCancel={() => {
-          drag.current = undefined;
-          scrub?.revert();
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape" && drag.current) {
-            drag.current = undefined;
-            scrub?.revert();
-          }
-        }}
+        onPointerCancel={drag.cancel}
+        onLostPointerCapture={drag.cancel}
         tabIndex={0}
       >
         {[0, 0.5, 1].map((t) => (

@@ -9,6 +9,8 @@ import {
   startWriting,
 } from "./browser-workspace.mjs";
 
+import { pointerBurst } from "./browser-pointer-frames.mjs";
+
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
 const browser = await chromium.launch({ ...browserOptions(), headless: true });
 try {
@@ -27,7 +29,7 @@ try {
         const editor = page.getByLabel("Write an engineering region", {
           exact: true,
         });
-        for (const text of ["P = F*v", "F := 20 N", "v := 3 m/s"]) {
+        for (const text of ["P = F*v", "F := 20 N", "v := 3 m/s", "R = 1/v"]) {
           await editor.fill(text);
           await editor.press("Enter");
         }
@@ -137,6 +139,59 @@ try {
           await restored();
           await expect(artifact).toHaveAttribute("data-status", "current");
         };
+
+        const burst = await start();
+        const offsets = Array.from({ length: 40 }, (_, i) => ({ dx: i + 11 }));
+        const expectedPower = (dx, unitsPerPixel, tick) =>
+          kind === "number"
+            ? (3 + dx * 0.03) * 20
+            : Math.round((20 + dx * unitsPerPixel) / tick) * tick * 3;
+        const [unitsPerPixel, tick] =
+          kind === "number"
+            ? []
+            : await surface.evaluate((node) => {
+                const svg = node.ownerSVGElement;
+                const width = svg.viewBox.baseVal.width;
+                return [
+                  (width * 45) /
+                    (svg.getBoundingClientRect().width * (width - 92)),
+                  10 ** Math.ceil(Math.log10(45 / (width - 92))),
+                ];
+              });
+        expect(await pointerBurst(surface, burst, offsets)).toEqual({
+          requested: 1,
+          ran: 1,
+        });
+        await expect(result).toContainText(
+          `${expectedPower(50, unitsPerPixel, tick).toFixed(1).replace(/\.0$/, "")} W`,
+        );
+        await unchanged();
+        expect(
+          await pointerBurst(surface, burst, offsets, {
+            type: "pointerup",
+            dx: 60,
+          }),
+        ).toEqual({ requested: 1, ran: 0 });
+        await page.mouse.up();
+        await expect(result).toContainText(
+          `${expectedPower(60, unitsPerPixel, tick).toFixed(1).replace(/\.0$/, "")} W`,
+        );
+        if (kind === "number") await unchanged();
+        await acceptNumber();
+        await expect
+          .poll(async () => (await readWorkspace(page)).page)
+          .not.toEqual(baseline);
+        await undo();
+
+        const pending = await start();
+        expect(
+          await pointerBurst(surface, pending, offsets, {
+            type: "pointercancel",
+            dx: 60,
+          }),
+        ).toEqual({ requested: 1, ran: 0 });
+        await page.mouse.up();
+        await restored();
 
         const at = await start();
         await foreign("pointermove", at);
@@ -288,6 +343,29 @@ try {
               .getByLabel("Exploration step", { exact: true })
               .fill(String(step));
           };
+          await limits(1);
+          const invalid = await start();
+          expect(
+            await pointerBurst(surface, invalid, offsets, {
+              type: "pointerup",
+              dx: -3,
+            }),
+          ).toEqual({ requested: 1, ran: 0 });
+          await page.mouse.up();
+          const invalidControls = page.getByLabel("Explore v", { exact: true });
+          await expect(
+            invalidControls.getByRole("button", {
+              name: "Accept value",
+              exact: true,
+            }),
+          ).toBeDisabled();
+          await expect(invalidControls).toContainText("undefined");
+          await unchanged();
+          await invalidControls
+            .getByRole("button", { name: "Cancel", exact: true })
+            .click();
+          await restored();
+
           await limits(1);
           const signed = await start();
           const leaf = await control.elementHandle();

@@ -9,7 +9,7 @@ import { chromium, expect } from "@playwright/test";
 import { openHeadlessWorkspace } from "manifold-canvas/headless";
 import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
 import { stageWorkspaceFile } from "../src/regions/app/workspaceFiles.ts";
-import { readWorkspace } from "./browser-workspace.mjs";
+import { readWorkspace, readWorkspaceBytes } from "./browser-workspace.mjs";
 
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
 const cli = fileURLToPath(new URL("../tools/manifold.mjs", import.meta.url));
@@ -139,6 +139,24 @@ async function newPage() {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    const parse = JSON.parse,
+      get = IDBObjectStore.prototype.get;
+    const parses = new Map(),
+      reads = new Map();
+    window.localChunkWork = { parses, reads };
+    JSON.parse = function (text, reviver) {
+      const value = parse(text, reviver);
+      if (value?.format === "manifold-local-chunk")
+        parses.set(text, (parses.get(text) ?? 0) + 1);
+      return value;
+    };
+    IDBObjectStore.prototype.get = function (key) {
+      if (this.name === "packages" && this.transaction.mode === "readonly")
+        reads.set(key, (reads.get(key) ?? 0) + 1);
+      return get.call(this, key);
+    };
+  });
   await page.goto(base);
   await expect(page.locator(".er-canvas")).toBeVisible();
   return page;
@@ -152,6 +170,28 @@ async function open(page, path) {
   await expect(page.getByLabel("Workspace save status")).toHaveText(
     "Saved in this browser",
   );
+}
+
+async function assertOpenRecoveryWork(page) {
+  const key = `manifold.artifact-experiment.v1.canvas-${new URL(page.url()).searchParams.get("canvas")}`;
+  const { head, packages } = JSON.parse(await readWorkspaceBytes(page, key));
+  const descendants = packages.filter(([key]) => key !== head.package);
+  assert(descendants.length > 10, "exercise a real file's durable graph");
+  await expect
+    .poll(
+      () =>
+        page.evaluate((entries) => {
+          const { parses, reads } = window.localChunkWork;
+          return entries.filter(
+            ([key, text]) =>
+              !reads.has(key) || reads.get(key) !== parses.get(text),
+          ).length;
+        }, descendants),
+      {
+        message: "Open parses each durable descendant only at snapshot capture",
+      },
+    )
+    .toBe(0);
 }
 
 async function save(page, name) {
@@ -302,6 +342,7 @@ try {
       assert.equal(request.result.receipt.id, completion.receipt.id);
     const page = await newPage();
     await open(page, file(`${stage}.manifold`));
+    await assertOpenRecoveryWork(page);
     await displayed(page, 4, status);
     await durableEvidence(page, candidate);
     assert.deepEqual(await save(page, `${stage}-imported.manifold`), candidate);

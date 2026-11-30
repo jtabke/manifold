@@ -493,6 +493,180 @@ try {
     beforeBad.stamp,
   );
   checks.push("late Open cannot discard unaccepted typing");
+  const atomicInsert = await page.evaluate(
+    async ({ root, store }) => {
+      const f = await import(
+          "/@fs" + root + "/packages/foundation/src/index.ts"
+        ),
+        { indexedBackend } = await import(
+          "/@fs" + root + "/packages/foundation/src/indexed-db.ts"
+        ),
+        d = await import("/demo.ts");
+      const b = await indexedBackend(store),
+        w = f.createWorkspace(await d.demo(f.webHash), {
+          schemas: d.schemas,
+          methods: d.methods,
+          namespace: "insert-first",
+        }),
+        io = f.incrementalStorage(b, d.schemas, d.methods, f.webHash),
+        ticket = (g) => ({
+          request: `insert-${g}`,
+          stamp: w.reader.stamp(),
+          document: w.reader.read().document,
+          expectedGeneration: g,
+          capture: w.reader.capture(),
+        });
+      const proto = IDBObjectStore.prototype,
+        get = proto.get,
+        add = proto.add;
+      let reads, inserts;
+      function record(method, log) {
+        return function (keyOrValue, key) {
+          if (this.transaction.mode === "readwrite")
+            log().push([this.name, key ?? keyOrValue]);
+          return method.apply(this, arguments);
+        };
+      }
+      try {
+        proto.get = record(get, () => reads);
+        proto.add = record(add, () => inserts);
+        reads = [];
+        inserts = [];
+        const first = await io.save(ticket(0)),
+          freshReads = reads,
+          freshInserts = inserts,
+          baseline = await b.snapshot(),
+          oldKeys = new Set(
+            [...baseline.records()]
+              .filter(([store]) => store === "packages")
+              .map(([, key]) => key),
+          );
+        const edited = w.owner.apply(w.reader.stamp(), crypto.randomUUID(), [
+          {
+            kind: "revise",
+            item: "force",
+            revision: d.revision(crypto.randomUUID(), "force", "scalar@1", {
+              value: 200,
+              unit: "N",
+              ...d.meta,
+            }),
+          },
+        ]);
+        if (!edited.ok) throw Error(edited.error);
+        reads = [];
+        inserts = [];
+        const changed = await io.save(ticket(1)),
+          incrementalReads = reads,
+          incrementalInserts = inserts;
+        proto.get = get;
+        proto.add = add;
+        const state = await b.state(),
+          { generation, ...next } = state.head,
+          existing = {
+            id: next.package,
+            text: await b.package(next.package),
+            links: [],
+            assets: [],
+          },
+          text = JSON.stringify({
+            format: "manifold-local-chunk",
+            version: 1,
+            data: { kind: "value", value: "orphan" },
+            assets: [],
+          }),
+          orphan = { id: await f.webHash(text), text, links: [], assets: [] };
+        const rejects = async (chunks, fault, expected) => {
+          try {
+            await b.commit(generation, next, chunks, [], fault, state.epoch);
+            throw Error("Unexpected commit");
+          } catch (error) {
+            if (!String(error).includes(expected)) throw error;
+          }
+          return (
+            (await b.package(orphan.id)) === undefined &&
+            JSON.stringify(await b.state()) === JSON.stringify(state)
+          );
+        };
+        const collision = await rejects(
+            [orphan, { ...existing, text: "different bytes" }],
+            "none",
+            "Immutable chunk conflict",
+          ),
+          aborted = await rejects(
+            [orphan, existing],
+            "before-publish",
+            "Aborted head transaction",
+          ),
+          accepted = await b.commit(
+            generation,
+            next,
+            [orphan, existing],
+            [],
+            "none",
+            state.epoch,
+          );
+        b.close();
+        const reopened = await indexedBackend(store);
+        try {
+          return {
+            freshReads: freshReads.map(([store]) => store),
+            freshInserts: freshInserts.length,
+            freshWrites: first.writes.chunks + first.writes.assets,
+            incrementalInserts: incrementalInserts.filter(
+              ([store]) => store === "packages",
+            ).length,
+            incrementalPlanned: changed.plannedChunks,
+            incrementalWrites: changed.writes.chunks,
+            incrementalReads: incrementalReads.filter(
+              ([store]) => store === "packages",
+            ).length,
+            readsOfNewChunks: incrementalReads.filter(
+              ([store, key]) => store === "packages" && !oldKeys.has(key),
+            ).length,
+            collision,
+            aborted,
+            writesOnRetry: accepted.writes.chunks,
+            reopenedForce: f.current(
+              (
+                await f
+                  .incrementalStorage(reopened, d.schemas, d.methods, f.webHash)
+                  .reopen()
+              ).loaded.document,
+              "force",
+            ).body.value,
+          };
+        } finally {
+          reopened.close();
+        }
+      } finally {
+        proto.get = get;
+        proto.add = add;
+        b.close();
+        w.owner.dispose();
+      }
+    },
+    {
+      root: root.replace(/\/$/, ""),
+      store: "manifold-foundation-insert-test-" + randomUUID(),
+    },
+  );
+  assert.deepEqual(atomicInsert.freshReads, ["head", "head", "head"]);
+  assert.equal(atomicInsert.freshInserts, atomicInsert.freshWrites);
+  assert(atomicInsert.freshWrites > 0);
+  assert.equal(
+    atomicInsert.incrementalInserts,
+    atomicInsert.incrementalPlanned,
+  );
+  assert(atomicInsert.incrementalWrites > 0);
+  assert.equal(atomicInsert.readsOfNewChunks, 0);
+  assert.equal(atomicInsert.collision, true);
+  assert.equal(atomicInsert.aborted, true);
+  assert.equal(atomicInsert.writesOnRetry, 1);
+  assert.equal(atomicInsert.reopenedForce, 200);
+  checks.push(
+    `IndexedDB insert-first: fresh ${atomicInsert.freshWrites} new records without record gets; incremental ${atomicInsert.incrementalWrites} new chunks without gets, ${atomicInsert.incrementalReads} gets for existing chunks; exact duplicate, conflicting bytes, abort and reopen pass`,
+  );
+
   // Independent database connections must not overwrite an intervening durable generation.
   const race = await page.evaluate(
     async ({ root, store, native }) => {

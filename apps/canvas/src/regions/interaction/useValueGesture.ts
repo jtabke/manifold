@@ -1,6 +1,6 @@
 /** Transient numeric input only. Completion delegates acceptance to the existing exploration owner. */
 import {
-  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -17,7 +17,18 @@ type PointerInput<T> = {
 type Input<T> = PointerInput<T> | { kind: "keyboard"; key: string };
 type Cancellation = Event | { pointerId?: number };
 
-export function useValueGesture<T>(options: {
+export type PointerValue = Pick<
+  ReactPointerEvent<Element>,
+  "clientX" | "clientY" | "shiftKey"
+>;
+export const pointerValue = ({ clientX, clientY, shiftKey }: PointerValue) => ({
+  clientX,
+  clientY,
+  shiftKey,
+});
+
+export function useValueGesture<T, Value = PointerValue>(options: {
+  preview: (data: T, value: Value, target: Element, final: boolean) => void;
   finish: () => void;
   revert: () => void;
   cancelKey?: (event: KeyboardEvent) => boolean;
@@ -27,7 +38,15 @@ export function useValueGesture<T>(options: {
   const latest = useRef(options);
   latest.current = options;
   const [moving, setMoving] = useState(false);
+  const frame = useRef<number | undefined>(undefined);
+  const pending = useRef<{ value: Value } | undefined>(undefined);
+  const clearFrame = () => {
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    frame.current = undefined;
+    pending.current = undefined;
+  };
   const clear = () => {
+    clearFrame();
     input.current = undefined;
     setMoving(false);
   };
@@ -46,7 +65,7 @@ export function useValueGesture<T>(options: {
       active.target.releasePointerCapture(active.id);
     latest.current.revert();
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (!input.current || isDialogEvent(event)) return;
       if (event.key === "Escape" || latest.current.cancelKey?.(event)) {
@@ -68,9 +87,10 @@ export function useValueGesture<T>(options: {
       cancel();
     };
   }, []);
-  const pointer = (event: { pointerId: number }) => {
+  const pointer = (event?: { pointerId: number }) => {
     const active = input.current;
-    return active?.kind === "pointer" && active.id === event.pointerId
+    return active?.kind === "pointer" &&
+      (!event || active.id === event.pointerId)
       ? active
       : undefined;
   };
@@ -90,18 +110,36 @@ export function useValueGesture<T>(options: {
       return true;
     },
     pointer,
-    movePointer(event: { pointerId: number }) {
+    movePointer(event: { pointerId: number }, value: Value) {
       const active = pointer(event);
       if (!active) return;
-      active.moved = true;
-      setMoving(true);
+      if (!active.moved) {
+        active.moved = true;
+        setMoving(true);
+      }
+      pending.current = { value };
+      if (frame.current !== undefined) return;
+      frame.current = requestAnimationFrame(() => {
+        const next = pending.current;
+        frame.current = undefined;
+        pending.current = undefined;
+        if (input.current === active && next)
+          latest.current.preview(active.data, next.value, active.target, false);
+      });
     },
-    finishPointer(event: { pointerId: number }) {
+    finishPointer(
+      event: { pointerId: number },
+      value: Value,
+      crossedThreshold = false,
+    ) {
       const active = pointer(event);
       if (!active) return;
       clear();
       // Let native pointer-up release capture; early release can retarget the ensuing click.
-      if (active.moved) latest.current.finish();
+      if (active.moved || crossedThreshold) {
+        latest.current.preview(active.data, value, active.target, true);
+        latest.current.finish();
+      }
     },
     startKey(key: string) {
       if (input.current?.kind === "pointer") return false;

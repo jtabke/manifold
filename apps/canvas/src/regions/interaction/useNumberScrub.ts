@@ -8,11 +8,12 @@ import {
   type FocusEvent,
 } from "react";
 import type { Quantity } from "../../notebook/math";
-import { boundedValue, type VariationRange } from "../exploration";
-import { useValueGesture } from "./useValueGesture";
+import type { VariationRange } from "../exploration";
+import { pointerValue, useValueGesture } from "./useValueGesture";
 
 export type Scrub = {
   quantity: Quantity;
+  version: unknown;
   range?: VariationRange;
   explore: (value: number, anchor?: Element) => void;
   finish: () => void;
@@ -40,7 +41,7 @@ export function useNumberScrub(options: {
   const latest = useRef(options);
   latest.current = options;
   const active = useRef<
-    { control: Element; anchor: Element; revert: () => void } | undefined
+    { control: Element; version: unknown; revert: () => void } | undefined
   >(undefined);
   const click = useRef<{ port: NumberInput; control: Element } | undefined>(
     undefined,
@@ -51,10 +52,22 @@ export function useNumberScrub(options: {
   const readActive = () =>
     active.current && latest.current.read(active.current.control);
   const gesture = useValueGesture<{ x: number; start: number }>({
+    preview: ({ x, start }, sample, anchor) => {
+      const scrub = readActive()?.scrub;
+      if (!scrub || scrub.version !== active.current?.version) return;
+      const base = scrub.quantity.absolute ? start - 273.15 : start,
+        step =
+          (scrub.range?.step || Math.abs(base) / 180 || 0.01) *
+          (sample.shiftKey ? 0.1 : 1),
+        value = start + (sample.clientX - x) * step;
+      scrub.explore(value, anchor);
+    },
     finish: () => {
-      const port = readActive();
+      const activeInput = active.current;
+      const scrub = readActive()?.scrub;
       active.current = undefined;
-      port?.scrub?.finish();
+      if (scrub && scrub.version === activeInput?.version) scrub.finish();
+      else activeInput?.revert();
     },
     revert: () => {
       const revert = readActive()?.scrub?.revert || active.current?.revert;
@@ -65,7 +78,9 @@ export function useNumberScrub(options: {
     },
   });
   useLayoutEffect(() => {
-    if (active.current && !readActive()?.scrub) gesture.cancel();
+    const scrub = readActive()?.scrub;
+    if (active.current && (!scrub || scrub.version !== active.current.version))
+      gesture.cancel();
   });
   return {
     cancel() {
@@ -91,7 +106,7 @@ export function useNumberScrub(options: {
           return false;
         active.current = {
           control,
-          anchor: event.currentTarget,
+          version: port.scrub.version,
           revert: port.scrub.revert,
         };
         focused.current = control;
@@ -113,28 +128,19 @@ export function useNumberScrub(options: {
         }
         if (!input.moved && Math.abs(event.clientX - input.data.x) < 4)
           return true;
-        gesture.movePointer(event);
-        const q = port.scrub.quantity,
-          base = q.absolute ? input.data.start - 273.15 : input.data.start,
-          step =
-            (port.scrub.range?.step || Math.abs(base) / 180 || 0.01) *
-            (event.shiftKey ? 0.1 : 1),
-          value = input.data.start + (event.clientX - input.data.x) * step;
-        port.scrub.explore(
-          port.scrub.range ? boundedValue(value, port.scrub.range) : value,
-          active.current!.anchor,
-        );
+        gesture.movePointer(event, pointerValue(event));
         return true;
       },
       onPointerUp(event: PointerEvent<Element>) {
         const input = gesture.pointer(event);
         if (!input) return false;
         event.stopPropagation();
-        suppress.current = input.moved;
+        const crossedThreshold = Math.abs(event.clientX - input.data.x) >= 4;
+        suppress.current = input.moved || crossedThreshold;
         const port = readActive();
-        if (!input.moved && port)
+        if (!suppress.current && port)
           click.current = { port, control: active.current!.control };
-        gesture.finishPointer(event);
+        gesture.finishPointer(event, pointerValue(event), crossedThreshold);
         active.current = undefined;
         return true;
       },
@@ -182,7 +188,7 @@ export function useNumberScrub(options: {
           focused.current = control;
           active.current ??= {
             control: control!,
-            anchor: event.currentTarget,
+            version: port.scrub.version,
             revert: port.scrub.revert,
           };
           (event.currentTarget as HTMLElement).focus({ preventScroll: true });

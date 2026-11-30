@@ -7,6 +7,7 @@ import {
   solvePrepared,
 } from "../src/notebook/math.ts";
 import {
+  affectedRows,
   createWorksheetProjection,
   WORKSHEET_CACHE_LIMITS,
   worksheetProjection,
@@ -23,7 +24,7 @@ import {
 import * as f from "@manifold/foundation";
 import { canvasLocalStore } from "../src/regions/app/canvasLocalStore.ts";
 import { previewPage, proposeValue } from "../src/regions/exploration.ts";
-import { RegionSession } from "../src/regions/document.ts";
+import { ancestors, RegionSession } from "../src/regions/document.ts";
 import { archive } from "../src/regions/artifacts.ts";
 import { stageWorkspaceFile } from "../src/regions/app/workspaceFiles.ts";
 const make = (lines) => ({
@@ -308,6 +309,120 @@ assert.equal(
 );
 assert.equal(evaluationWork().assignments, 0);
 assert.equal(evaluationWork().parses, 0);
+// CurveRegion owns one of these readers per mounted plot, independent of the shared
+// four-key sweep cache. Keep five distinct keyed plots mounted across rerenders.
+const viewSession = new RegionSession(
+  make(["x = 2 m", "y = 3*x", "z = 4*y", ...rows.slice(3)]),
+);
+const viewProjection = engine.project(viewSession.state);
+assert.deepEqual(affectedRows(viewProjection, []), new Set());
+assert.deepEqual(
+  affectedRows(viewProjection, ["r0"]),
+  new Set([
+    "r0",
+    ...viewSession.state.regions
+      .filter(({ id }) => ancestors(viewProjection, id).includes("r0"))
+      .map(({ id }) => id),
+  ]),
+);
+const views = Array.from({ length: 5 }, () => engine.createSweepView());
+const readViews = (page, selection, layout = page.layout) =>
+  views.map((view, i) =>
+    view(
+      { ...page, layout: { ...layout, r0: { x: selection, y: -selection } } },
+      { input: "r0", outputs: ["r1", "r2"], low: 0, high: 4 + i },
+      [page.active],
+    ),
+  );
+const sweepWork = () => engine.diagnostics().curveSamples;
+const startWork = sweepWork();
+const initialViews = readViews(viewSession.state, 0);
+assert.equal(sweepWork() - startWork, 5 * 81);
+assert.throws(() => initialViews[0].pop(), TypeError);
+assert.throws(() => (initialViews[0][0].index = 1), TypeError);
+// A newly mounted view and an inspector still share identical sampled data.
+const duplicateSweep = { input: "r0", outputs: ["r1", "r2"], low: 0, high: 8 };
+const duplicateResult = engine.createSweepView()(
+  viewSession.state,
+  duplicateSweep,
+  [viewSession.state.active],
+);
+assert.equal(duplicateResult[0].points, initialViews[4][0].points);
+assert.equal(
+  engine.sweep(viewSession.state, duplicateSweep)[0].points,
+  duplicateResult[0].points,
+);
+resetEvaluationWork();
+for (const selection of [1, 2, 3]) {
+  const unchanged = readViews(viewSession.state, selection);
+  for (let i = 0; i < views.length; i++)
+    assert.equal(unchanged[i], initialViews[i]);
+}
+assert.equal(sweepWork() - startWork, 5 * 81);
+assert.equal(evaluationWork().assignments, 0);
+const changedWorksheet = (page, text) => ({
+  ...page,
+  regions: page.regions.map((r) => (r.id === "r1" ? { ...r, text } : r)),
+});
+const previewed = previewPage(
+  viewSession.state,
+  proposeValue(viewSession.state, "r0", 3),
+);
+assert.equal(readViews(previewed, 4)[0][0].points.at(-1).y, 12);
+assert.equal(sweepWork() - startWork, 10 * 81);
+assert.deepEqual(readViews(viewSession.state, 5), initialViews); // Cancel.
+assert.equal(sweepWork() - startWork, 15 * 81);
+assert.ok(viewSession.write("r1", "y = 5*x").ok);
+assert.equal(readViews(viewSession.state, 6)[0][0].points.at(-1).y, 20);
+assert.equal(sweepWork() - startWork, 20 * 81);
+viewSession.undo();
+assert.deepEqual(readViews(viewSession.state, 7), initialViews);
+assert.equal(sweepWork() - startWork, 25 * 81);
+const comparePage = {
+  ...viewSession.state,
+  contexts: [
+    ...viewSession.state.contexts,
+    { id: "alt", label: "Alternative", base: { r1: "y = 8*x" }, overrides: {} },
+  ],
+};
+const read = (page, outputs, high, contexts) =>
+  views[0](page, { input: "r0", outputs, low: 0, high }, contexts);
+const both = read(comparePage, ["r1", "r2"], 4, ["original", "alt"]);
+assert.equal(sweepWork() - startWork, 26 * 81);
+assert.deepEqual(
+  both.map((line) => line.points.at(-1).y),
+  [12, 48, 32, 128],
+);
+const edited = read(changedWorksheet(comparePage, "y = 6*x"), ["r1", "r2"], 4, [
+  "original",
+  "alt",
+]);
+assert.equal(sweepWork() - startWork, 27 * 81);
+assert.deepEqual(
+  edited.map((line) => line.points.at(-1).y),
+  [24, 96, 32, 128],
+);
+const reordered = read(comparePage, ["r2", "r1"], 4, ["original", "alt"]);
+assert.equal(sweepWork() - startWork, 29 * 81);
+assert.deepEqual(
+  reordered.map((line) => line.points.at(-1).y),
+  [48, 12, 128, 32],
+);
+const ranged = read(comparePage, ["r2", "r1"], 4.00000001, ["original", "alt"]);
+assert.equal(sweepWork() - startWork, 31 * 81);
+assert.equal(ranged[0].points.at(-1).x, 4.00000001);
+assert.equal(ranged[0].points.at(-1).y, 12 * 4.00000001);
+const otherInput = views[0](
+  comparePage,
+  { input: "r3", outputs: ["r2", "r1"], low: 0, high: 4.00000001 },
+  ["original", "alt"],
+);
+assert.equal(sweepWork() - startWork, 33 * 81);
+assert.equal(otherInput[0].points.at(-1).y, 24);
+viewSession.dispose();
+console.log(
+  "Mounted live sweeps (256 rows): 405 samples on first read, 0 on each of three unrelated rerenders; edit, cancel, Undo, context, line order and exact range checked.",
+);
 for (let i = 0; i < 50; i++)
   engine.project(make([`x = ${i} m`, ...rows.slice(1)]));
 const d = engine.diagnostics();

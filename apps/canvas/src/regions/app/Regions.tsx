@@ -58,6 +58,7 @@ import {
   RegionEditor,
   type RegionEditorDraft,
 } from "../renderers/RegionEditor";
+import { affectedRows } from "../worksheetProjection";
 import { CurveRegion } from "../renderers/CurveRegion";
 import {
   canvasScroll as viewportScroll,
@@ -1413,10 +1414,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             activeData.columns.includes(r.source!.column)),
       )
     : [];
-  const scalarDataIds = new Set(scalarData.map((r) => r.id));
-  for (const r of page.regions)
-    if (ancestors(accepted, r.id).some((id) => scalarDataIds.has(id)))
-      scalarDataIds.add(r.id);
+  const scalarDataIds = affectedRows(
+    accepted,
+    scalarData.map((r) => r.id),
+  );
   const relatedData = (page.dataRelations || []).filter(
     (r) =>
       r.dataset === activeData?.dataset &&
@@ -2080,7 +2081,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           relationshipNav.setTrace(false);
           return;
         }
-        if (dataReview || dataDrag || dataSelection) {
+        if (
+          dataGesture.current ||
+          (!linkGesture.current && (dataReview || dataDrag || dataSelection))
+        ) {
+          linkPreviewFrame.cancel();
           dataGesture.current = undefined;
           setDataDrag(undefined);
           setDataReview(undefined);
@@ -2089,6 +2094,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           return;
         }
         if (linkGesture.current || linkDrag || linkMenu) {
+          linkPreviewFrame.cancel();
           linkGesture.current = undefined;
           setLinkDrag(undefined);
           setLinkMenu(undefined);
@@ -2522,53 +2528,52 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         "This plot does not declare this linking interaction. Connect to its equation instead.",
     };
   };
+  const linkPreviewFrame = useFrameTask<
+    Pick<globalThis.PointerEvent, "pointerId" | "clientX" | "clientY">
+  >(({ pointerId, clientX, clientY }) => {
+    const data = dataGesture.current,
+      link = linkGesture.current,
+      gesture = data || link;
+    if (gesture?.pointer !== pointerId || !gesture.moved) return;
+    const end = canvasPoint(clientX, clientY),
+      target = targetAt(clientX, clientY);
+    if (data) setDataDrag({ start: data.start, end, target: target?.region });
+    else if (link)
+      setLinkDrag({ source: link.source, start: link.start, end, target });
+  });
   useEffect(() => {
     const move = (event: globalThis.PointerEvent) => {
-      const dg = dataGesture.current;
-      if (dg) {
-        if (dg.pointer !== event.pointerId) return;
-        if (
-          !dg.moved &&
-          Math.hypot(event.clientX - dg.client.x, event.clientY - dg.client.y) <
-            5
-        )
-          return;
-        event.preventDefault();
-        dg.moved = true;
-        suppressCanvasClick.current = true;
-        setDataDrag({
-          start: dg.start,
-          end: canvasPoint(event.clientX, event.clientY),
-          target: targetAt(event.clientX, event.clientY)?.region,
-        });
-        return;
-      }
-      const g = linkGesture.current;
+      const data = dataGesture.current,
+        link = linkGesture.current,
+        gesture = data || link;
       if (
-        !g ||
-        g.pointer !== event.pointerId ||
-        (!g.moved &&
-          Math.hypot(event.clientX - g.client.x, event.clientY - g.client.y) <
-            5)
+        gesture?.pointer !== event.pointerId ||
+        (!gesture.moved &&
+          Math.hypot(
+            event.clientX - gesture.client.x,
+            event.clientY - gesture.client.y,
+          ) < 5)
       )
         return;
       event.preventDefault();
-      g.moved = true;
+      if (!gesture.moved && link) {
+        setCanvasSelection([]);
+        setSelected(link.source);
+        setTerm(undefined);
+        setOverlay("none");
+      }
+      gesture.moved = true;
       suppressCanvasClick.current = true;
-      setCanvasSelection([]);
-      setSelected(g.source);
-      setTerm(undefined);
-      setOverlay("none");
-      setLinkDrag({
-        source: g.source,
-        start: g.start,
-        end: canvasPoint(event.clientX, event.clientY),
-        target: targetAt(event.clientX, event.clientY),
+      linkPreviewFrame.schedule({
+        pointerId: event.pointerId,
+        clientX: event.clientX,
+        clientY: event.clientY,
       });
     };
     const up = (event: globalThis.PointerEvent) => {
       const dg = dataGesture.current;
       if (dg && dg.pointer !== event.pointerId) return;
+      if (dg) linkPreviewFrame.cancel();
       dataGesture.current = undefined;
       if (dg?.moved) {
         setDataDrag(undefined);
@@ -2587,6 +2592,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       }
       const g = linkGesture.current;
       if (g && g.pointer !== event.pointerId) return;
+      if (g) linkPreviewFrame.cancel();
       linkGesture.current = undefined;
       if (!g?.moved) return;
       suppressCanvasClick.current = true;
@@ -2608,6 +2614,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         event.pointerId !== gesture.pointer
       )
         return;
+      linkPreviewFrame.cancel();
       dataGesture.current = undefined;
       setDataDrag(undefined);
       linkGesture.current = undefined;
@@ -2808,11 +2815,17 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             })),
         ].filter((v, i, all) => all.findIndex((w) => w.id === v.id) === i)
       : [];
+  const linkFrameId = linkDrag?.target?.region || linkDrag?.target?.view;
   const linkFrame =
-    linkingTarget &&
-    readCanvasFrames().find(
-      (f) => f.id === (linkingTarget.region || linkingTarget.view),
-    );
+    linkFrameId && canvas.current
+      ? measureCanvasObjects(
+          canvas.current,
+          zoom,
+          canvas.current.querySelectorAll<HTMLElement>(
+            canvasSelectorFor(linkFrameId),
+          ),
+        )[0]
+      : undefined;
   const menuSource = linkMenu && accepted.statements.get(linkMenu.source);
   const menuChoices =
     linkMenu?.mode === "actions" || linkMenu?.mode === "plot"
@@ -3924,7 +3937,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             className="er-brand"
             aria-label="Manifold home"
           >
-            <img className="manifold-logo" src="/manifold-logo.png" alt="" />
+            <img
+              className="manifold-logo"
+              src="/manifold-logo-icon.png"
+              alt=""
+            />
           </a>
           <input
             ref={workspaceFile}

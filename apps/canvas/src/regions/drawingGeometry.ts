@@ -4,12 +4,14 @@ import { curveHull, flattenCurve, isCurve } from "./drawingCurves.ts";
 import type { Point } from "./document.ts";
 import { frameBounds, type CanvasFrame } from "./selection.ts";
 import { withAreaMembers } from "./drawingScale.ts";
-import type {
-  Anchor,
-  DrawingEntry,
-  DrawingEdit,
-  InkPoint,
-  Mark,
+import { inkBounds } from "./drawingInk.ts";
+import {
+  isInk,
+  type Anchor,
+  type DrawingEntry,
+  type DrawingEdit,
+  type InkPoint,
+  type Mark,
 } from "./drawing.ts";
 export type Bounds = Point & { width: number; height: number };
 export function pointBounds(
@@ -152,6 +154,11 @@ class DrawingGeometry {
   readonly byId: ReadonlyMap<string, DrawingEntry>;
   readonly entries: readonly DrawingEntry[];
   private frameList?: readonly CanvasFrame[];
+  // Projection and its caches belong to the display scene, not to its entry marks.
+  private readonly inkProjection?: {
+    scales: ReadonlyMap<string, Point>;
+    geometry: WeakMap<PositionedMark, CachedGeometry>;
+  };
   frame(entry: DrawingEntry) {
     const bounds = this.bounds(entry);
     let frame = frames.get(bounds);
@@ -166,9 +173,22 @@ class DrawingGeometry {
       this.entries.map((entry) => this.frame(entry)),
     ));
   }
-  constructor(entries: readonly DrawingEntry[]) {
+  constructor(
+    entries: readonly DrawingEntry[],
+    inkScales?: ReadonlyMap<string, Point>,
+  ) {
+    if (inkScales)
+      this.inkProjection = { scales: inkScales, geometry: new WeakMap() };
     this.entries = entries;
     this.byId = new Map(entries.map((e) => [e.id, e]));
+  }
+  inkScale(e: PositionedMark) {
+    return this.inkProjection &&
+      "id" in e &&
+      typeof e.id === "string" &&
+      this.byId.get(e.id) === e
+      ? this.inkProjection.scales.get(e.id)
+      : undefined;
   }
   geometry(e: PositionedMark): MarkGeometry {
     const connector = e.mark.kind === "connector",
@@ -179,7 +199,9 @@ class DrawingGeometry {
     const previous = connector && connected.get(e);
     if (previous && previous.start === start && previous.end === end)
       return previous.geometry;
-    let result = connector ? undefined : fixed.get(e);
+    const scale = this.inkScale(e),
+      cache = scale ? this.inkProjection!.geometry : fixed;
+    let result = connector ? undefined : cache.get(e);
     if (!result || !result.points) {
       const bounds = result?.bounds;
       const points = e.mark.points.map((p, i) => {
@@ -191,7 +213,11 @@ class DrawingGeometry {
             : null;
         const target = i === 0 ? start : end;
         if (!anchor || !target)
-          return { ...p, x: p.x + e.view.x, y: p.y + e.view.y };
+          return {
+            ...p,
+            x: p.x * (scale?.x ?? 1) + e.view.x,
+            y: p.y * (scale?.y ?? 1) + e.view.y,
+          };
         const b = this.bounds(target);
         return {
           x: b.x + anchor.u * b.width,
@@ -209,7 +235,7 @@ class DrawingGeometry {
       };
       f.freeze(result);
       if (connector) connected.set(e, { start, end, geometry: result });
-      else fixed.set(e, result);
+      else cache.set(e, result);
     }
     return result;
   }
@@ -233,13 +259,19 @@ class DrawingGeometry {
   }
   bounds(e: PositionedMark) {
     if (e.mark.kind === "connector") return this.geometry(e).bounds;
-    let result = fixed.get(e);
+    const scale = this.inkScale(e),
+      cache = scale ? this.inkProjection!.geometry : fixed;
+    let result = cache.get(e);
     if (!result) {
       result = {
         points: undefined,
-        bounds: f.freeze(translatedBounds(boundsPoints(e.mark), e.view)),
+        bounds: f.freeze(
+          isInk(e.mark.kind)
+            ? inkBounds(e.mark, scale, e.view)
+            : translatedBounds(boundsPoints(e.mark), e.view),
+        ),
       };
-      fixed.set(e, result);
+      cache.set(e, result);
     }
     return result.bounds;
   }
@@ -331,21 +363,31 @@ class DrawingGeometry {
     };
   }
   private selected(ids: ReadonlySet<string>) {
-    return [...withAreaMembers(this.entries, ids)].flatMap((id) => {
+    return [...ids].flatMap((id) => {
       const e = this.byId.get(id);
       return e ? [e] : [];
     });
   }
   selectionBounds(ids: ReadonlySet<string>) {
     return ids.size
-      ? frameBounds(this.selected(ids).map((e) => this.bounds(e)))
+      ? frameBounds(
+          this.selected(withAreaMembers(this.entries, ids)).map((e) =>
+            this.bounds(e),
+          ),
+        )
       : undefined;
   }
   transform(ids: ReadonlySet<string>, start: Point, resize: boolean) {
+    return this.selectionTransform(ids, start, resize).edits;
+  }
+  selectionTransform(ids: ReadonlySet<string>, start: Point, resize: boolean) {
     ids = withAreaMembers(this.entries, ids);
-    const bounds = this.selectionBounds(ids);
+    const entries = this.selected(ids);
+    const bounds = resize
+      ? frameBounds(entries.map((e) => this.bounds(e)))
+      : undefined;
     // Resolve detached connectors and the selection once, not once per pointer sample.
-    const selected = this.selected(ids).map((entry) => {
+    const selected = entries.map((entry) => {
       const m = entry.mark;
       const detach =
         m.kind === "connector" &&
@@ -353,39 +395,97 @@ class DrawingGeometry {
         ![m.start, m.end].some((a) => a && ids.has(a.target.item));
       return { entry, mark: detach ? this.detachedMark(entry) : m };
     });
-    return (end: Point): DrawingEdit[] =>
-      selected.map(({ entry, mark }) => {
-        const dx = end.x - start.x,
-          dy = end.y - start.y;
+    const project = (
+      end: Point,
+      inkScales?: Map<string, Point>,
+    ): DrawingEdit[] => {
+      const dx = end.x - start.x,
+        dy = end.y - start.y;
+      const scale =
+        resize && bounds
+          ? {
+              x: Math.max(8, bounds.width + dx) / bounds.width,
+              y: Math.max(8, bounds.height + dy) / bounds.height,
+            }
+          : undefined;
+      return selected.map(({ entry, mark }) => {
         let at = { x: entry.view.x + dx, y: entry.view.y + dy };
-        if (resize && bounds) {
-          const sx = Math.max(8, bounds.width + dx) / bounds.width,
-            sy = Math.max(8, bounds.height + dy) / bounds.height;
+        if (scale && bounds) {
           at = {
-            x: bounds.x + (entry.view.x - bounds.x) * sx,
-            y: bounds.y + (entry.view.y - bounds.y) * sy,
+            x: bounds.x + (entry.view.x - bounds.x) * scale.x,
+            y: bounds.y + (entry.view.y - bounds.y) * scale.y,
           };
-          mark = {
-            ...mark,
-            points: mark.points.map((p) => ({
-              ...p,
-              x: p.x * sx,
-              y: p.y * sy,
-            })),
-          };
+          if (inkScales && isInk(mark.kind)) {
+            if (scale.x !== 1 || scale.y !== 1) inkScales.set(entry.id, scale);
+          } else {
+            mark = {
+              ...mark,
+              points: mark.points.map((p) => ({
+                ...p,
+                x: p.x * scale.x,
+                y: p.y * scale.y,
+              })),
+            };
+          }
         }
         return { entry, at, ...(mark !== entry.mark ? { mark } : {}) };
       });
+    };
+    return {
+      edits: (end: Point) => project(end),
+      preview: (entries: readonly DrawingEntry[], end: Point) => {
+        const inkScales = new Map<string, Point>();
+        const shown = projectDrawings(
+          entries,
+          project(end, inkScales),
+          inkScales,
+        );
+        return inkScales.size
+          ? new DrawingGeometry(shown, inkScales)
+          : drawingGeometry(shown);
+      },
+    };
+  }
+  place(positions: Record<string, Point>) {
+    const placed = previewDrawings(
+      this.entries,
+      Object.entries(positions).flatMap(([id, at]) => {
+        const entry = this.byId.get(id);
+        if (!entry) return [];
+        const bounds = this.bounds(entry);
+        return [
+          {
+            entry,
+            at: {
+              x: entry.view.x + (at.x - bounds.x),
+              y: entry.view.y + (at.y - bounds.y),
+            },
+          },
+        ];
+      }),
+    );
+    if (placed === this.entries) return this;
+    return this.inkProjection
+      ? new DrawingGeometry(placed, this.inkProjection.scales)
+      : drawingGeometry(placed);
   }
 }
 export function previewDrawings(
   entries: readonly DrawingEntry[],
   edits: readonly DrawingEdit[],
 ) {
+  return projectDrawings(entries, edits);
+}
+function projectDrawings(
+  entries: readonly DrawingEntry[],
+  edits: readonly DrawingEdit[],
+  inkScales?: ReadonlyMap<string, Point>,
+) {
   const changed = new Map(
     edits
       .filter(
         ({ entry, mark, at }) =>
+          inkScales?.has(entry.id) ||
           (mark !== undefined && mark !== entry.mark) ||
           (at !== undefined &&
             (at.x !== entry.view.x || at.y !== entry.view.y)),
@@ -410,25 +510,7 @@ export function placeDrawings(
   scene: DrawingGeometry,
   positions: Record<string, Point>,
 ) {
-  return drawingGeometry(
-    previewDrawings(
-      scene.entries,
-      Object.entries(positions).flatMap(([id, at]) => {
-        const entry = scene.byId.get(id);
-        if (!entry) return [];
-        const bounds = scene.bounds(entry);
-        return [
-          {
-            entry,
-            at: {
-              x: entry.view.x + (at.x - bounds.x),
-              y: entry.view.y + (at.y - bounds.y),
-            },
-          },
-        ];
-      }),
-    ),
-  );
+  return scene.place(positions);
 }
 export function constrain(
   start: InkPoint,

@@ -9,8 +9,8 @@ import {
   type ProbeOutput,
 } from "./PlotProbe";
 import { useShortcutMatcher } from "../app/useShortcutPreferences";
-import { useValueGesture } from "../interaction/useValueGesture";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { pointerValue, useValueGesture } from "../interaction/useValueGesture";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Code2, GripVertical, MoreHorizontal, X } from "lucide-react";
 import { display, passes } from "../../notebook/math";
 import { worksheetInputUnit } from "../worksheetInputUnit";
@@ -289,6 +289,17 @@ function ArtifactPresentationView({
     unitsPerPixel: number;
     proposed: (value: number, fine?: boolean) => number;
   }>({
+    preview: (data, sample, target) => {
+      if (!editable) return;
+      explore(
+        accepted.input,
+        data.proposed(
+          data.value + (sample.clientX - data.clientX) * data.unitsPerPixel,
+          sample.shiftKey,
+        ),
+        target,
+      );
+    },
     finish,
     revert,
     cancelKey: (event) => {
@@ -298,7 +309,7 @@ function ArtifactPresentationView({
   });
   const dragging = gesture.moving;
   // Accepted work or scenario editability changes invalidate this local input, not just its preview.
-  useEffect(() => gesture.cancel(), [sourceDocument, editable]);
+  useLayoutEffect(() => gesture.cancel(), [sourceDocument, editable]);
   const brush = useRef<number | undefined>(undefined);
   const layout = useLayoutGesture({
     geometry: accepted,
@@ -421,6 +432,10 @@ function ArtifactPresentationView({
     liveY = live && scalarY(live.yq);
   if (liveY !== undefined) ys.push(liveY);
   if (baseline) ys.push(scalarY(baseline.yq));
+  const hasDesignPoint = liveX !== undefined && liveY !== undefined;
+  useLayoutEffect(() => {
+    if (!hasDesignPoint) gesture.cancel();
+  }, [hasDesignPoint]);
   const min = Math.min(...ys),
     max = Math.max(...ys),
     span = max - min || 1;
@@ -977,7 +992,7 @@ function ArtifactPresentationView({
               />
             </g>
           )}
-          {liveX !== undefined && liveY !== undefined && (
+          {hasDesignPoint && (
             <g>
               <path
                 d={`M${px(liveX)},${bottom}V${py(liveY)}`}
@@ -1021,17 +1036,17 @@ function ArtifactPresentationView({
                   if (!g) return;
                   const dx = e.clientX - g.data.clientX;
                   if (Math.abs(dx) < 3 && !g.moved) return;
-                  gesture.movePointer(e);
-                  explore(
-                    a.input,
-                    g.data.proposed(
-                      g.data.value + dx * g.data.unitsPerPixel,
-                      e.shiftKey,
-                    ),
-                    e.currentTarget,
+                  gesture.movePointer(e, pointerValue(e));
+                }}
+                onPointerUp={(e) => {
+                  const g = gesture.pointer(e);
+                  if (!g) return;
+                  gesture.finishPointer(
+                    e,
+                    pointerValue(e),
+                    Math.abs(e.clientX - g.data.clientX) >= 3,
                   );
                 }}
-                onPointerUp={gesture.finishPointer}
                 onPointerCancel={gesture.cancel}
                 onLostPointerCapture={gesture.cancel}
                 onBlur={() => gesture.cancel()}
