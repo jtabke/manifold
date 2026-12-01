@@ -1,5 +1,5 @@
 /** View-local proposals: existing arithmetic, no writes or evaluation receipts. */
-import type { Quantity } from "../notebook/math.ts";
+import type { Quantity, Statement } from "../notebook/math.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import {
   project,
@@ -16,11 +16,85 @@ export type Exploration = {
   value: number;
 };
 export type VariationRange = { low: number; high: number; step: number };
-export function variationRange(q: Quantity): VariationRange {
-  const shown = q.absolute ? q.value - 273.15 : q.value;
-  const step = Math.abs(shown) / 100 || 0.01;
-  const span = Math.abs(shown) * 0.65 || 1;
-  return { low: q.value - span, high: q.value + span, step };
+function shortestDecimal(
+  shown: number,
+  value: number,
+  toBase: (shown: number) => number,
+): number {
+  if (shown === value || !Number.isFinite(shown)) return shown;
+  for (let digits = 1; digits <= 15; digits++) {
+    const rounded = Number(shown.toPrecision(digits));
+    if (toBase(rounded) === value) return rounded;
+  }
+  return shown;
+}
+
+function decimalParts(value: number) {
+  const [mantissa, exponent = "0"] = String(value).split("e");
+  const [integer, fraction = ""] = mantissa.split(".");
+  return {
+    coefficient: BigInt(integer + fraction),
+    power: Number(exponent) - fraction.length,
+  };
+}
+
+function niceWorksheetStep(shown: number): number {
+  if (shown === 0) return 0.01;
+  const target = Math.abs(shown) / 100 || Number.MIN_VALUE;
+  const exponent = Math.floor(Math.log10(target));
+  const decade = 10 ** exponent;
+  if (!decade || !Number.isFinite(decade)) return target;
+  const normalized = target / decade;
+  const nice =
+    normalized < 1.5 ? 1 : normalized < 3.5 ? 2 : normalized < 7.5 ? 5 : 10;
+  return Number(`${nice}e${exponent}`);
+}
+
+export function worksheetScrub(statement: Statement, q: Quantity) {
+  const unit = worksheetInputUnit(statement, q);
+  const defaultStep = niceWorksheetStep(
+    shortestDecimal(unit.fromBase(q.value), q.value, unit.toBase),
+  );
+  return {
+    step: defaultStep * unit.scale || Number.MIN_VALUE,
+    nudge(start: number, step: number, ticks: number, fine: boolean) {
+      if (ticks === 0) return start;
+      const shown = shortestDecimal(unit.fromBase(start), start, unit.toBase);
+      const increment = shortestDecimal(
+        step / unit.scale,
+        step,
+        (value) => value * unit.scale,
+      );
+      if (
+        !Number.isFinite(shown) ||
+        !Number.isFinite(increment) ||
+        !Number.isSafeInteger(ticks)
+      )
+        return NaN;
+      const a = decimalParts(shown);
+      const b = decimalParts(increment);
+      const stepPower = b.power - (fine ? 1 : 0);
+      const power = Math.min(a.power, stepPower);
+      // Add decimal coefficients before converting back to the worksheet's base units.
+      // Binary addition alone would write artifacts such as 0.5900000000000001.
+      const sum =
+        a.coefficient * 10n ** BigInt(a.power - power) +
+        BigInt(ticks) * b.coefficient * 10n ** BigInt(stepPower - power);
+      return unit.toBase(Number(`${sum}e${power}`));
+    },
+  };
+}
+export function variationRange(
+  statement: Statement,
+  q: Quantity,
+): VariationRange {
+  const unit = worksheetInputUnit(statement, q);
+  const span = (Math.abs(unit.fromBase(q.value)) * 0.65 || 1) * unit.scale;
+  return {
+    low: q.value - span,
+    high: q.value + span,
+    step: worksheetScrub(statement, q).step,
+  };
 }
 /** Bounds constrain exploration only; they are not physical requirements. */
 export function boundedValue(value: number, range: VariationRange): number {
@@ -51,10 +125,14 @@ export function proposeValue(
   const unit = worksheetInputUnit(s, q),
     shown = unit.fromBase(value);
   const scientific = (s.mathVersion ?? 1) >= 2;
+  // Shorten converted values (especially °C) only if they round-trip exactly.
+  const literal = scientific
+    ? shortestDecimal(shown, value, unit.toBase)
+    : Number(shown.toPrecision(7));
   const text =
     value === q.value
       ? p.texts[input]
-      : `${s.name} := ${scientific ? String(shown) : Number(shown.toPrecision(7))} ${unit.suffix}`.trim();
+      : `${s.name} := ${literal} ${unit.suffix}`.trim();
   return { input, context: page.active, key: semanticKey(page), text, value };
 }
 /** Layout changes preserve proposals; scenario or semantic changes make them stale. */

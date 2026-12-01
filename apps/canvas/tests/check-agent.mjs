@@ -92,6 +92,43 @@ try {
     20,
   );
   roundtrip(inspectWorkspace(workspace));
+  // The pointer-free equivalent of the canvas handle uses the same worksheet source edit.
+  const inputEdit = capabilities.discovery.worksheetInputEdit;
+  assert.equal(inputEdit.inspect, "worksheet --region ID");
+  const x = inspectWorkspace(workspace).worksheet.regions.find(
+    (region) => region.id === result.aliases.x,
+  );
+  assert.equal(x.kind, "quantity");
+  assert.equal(x.editable, true);
+  const beforeNudge = workspace.read().id;
+  editWorkspace(workspace, {
+    expectedDocumentId: beforeNudge,
+    edits: [
+      { operation: inputEdit.operation, region: x.id, text: "x := 2.02 mm" },
+    ],
+  });
+  assert.equal(
+    workspace.worksheet().regions.find((r) => r.id === x.id).text,
+    "x := 2.02 mm",
+  );
+  assert.equal(
+    workspace.worksheet().regions.find((r) => r.id === result.aliases.force)
+      .quantity.value,
+    20.2,
+  );
+  workspace.undo(workspace.read().id);
+  assert.equal(
+    workspace.worksheet().regions.find((r) => r.id === x.id).text,
+    "x := 2 mm",
+  );
+  assert.throws(
+    () =>
+      editWorkspace(workspace, {
+        expectedDocumentId: workspace.read().id,
+        edits: [{ operation: inputEdit.operation, region: x.id, value: 2.02 }],
+      }),
+    code("INVALID_INPUT"),
+  );
   const before = await openHeadlessWorkspace(workspace.export());
   owners.push(before);
   // Uncomputed is not malformed, and validation never starts jobs.

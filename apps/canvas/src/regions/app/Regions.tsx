@@ -5954,7 +5954,6 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                               ]
                             : [],
                         directEdit: quiet && !variation,
-                        scrubHint: trials.scrub,
                         maxWidth: (viewportWidth - 24) / zoom,
                       }}
                       math={{

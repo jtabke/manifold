@@ -118,10 +118,10 @@ try {
     await page.mouse.down();
     await page.mouse.move(x + dx, y, { steps: 8 });
   };
-  await drag(-135);
-  await expect(flow).toHaveText("3.848 L/s");
+  await drag(-280); // 7500 Pa − 56 × 100 Pa.
+  await expect(flow).toHaveText("3.874 L/s");
   await expect(status).toHaveText("Q ≥ 6 L/s · not met");
-  await expect(pinned(ids.Q)).toContainText("3.848 L/s");
+  await expect(pinned(ids.Q)).toContainText("3.874 L/s");
   await expect(pinned(ids.Q_check)).toContainText("not met");
   await expect(note.locator(".er-readout-preview")).toHaveCount(1);
   await expect(pins.locator(".er-readout-preview")).toHaveCount(2);
@@ -133,7 +133,7 @@ try {
   await expect(note.locator(".er-readout-preview")).toHaveCount(0);
   expect(await saved()).toEqual(baseline);
   // A domain error never falls back to the accepted value in prose or pins.
-  await drag(-225);
+  await drag(-470); // A negative pressure drop is outside the square root's domain.
   await expect(flow).toHaveText(/Unavailable/);
   await expect(pinned(ids.Q).locator("b")).toHaveText("Unavailable");
   await expect(pinned(ids.Q_check).locator("b")).toHaveText("Unavailable");
@@ -143,9 +143,9 @@ try {
     .getByRole("status")
     .filter({ hasText: "Undefined result. The value was restored." });
   await notice.getByRole("button", { name: "Dismiss message" }).click();
-  await drag(-135);
+  await drag(-280);
   await page.mouse.up();
-  await expect(flow).toHaveText("3.848 L/s");
+  await expect(flow).toHaveText("3.874 L/s");
   await expect(pins.locator(".er-readout-preview")).toHaveCount(0);
   expect(
     (await saved()).regions
@@ -247,7 +247,7 @@ try {
   }
   expect(errors).toEqual([]);
   console.log(
-    "Venturi live notes and pinned readings: keyboard/pointer authoring, exact constraint and result Trace, half-flow scrub, unavailable domain, cancel/Undo, offscreen pins, local resume and portable notes without pins pass.",
+    "Venturi live notes and pinned readings: keyboard/pointer authoring, exact constraint and result Trace, reduced-flow scrub, unavailable domain, cancel/Undo, offscreen pins, local resume and portable notes without pins pass.",
   );
 } finally {
   await browser.close();

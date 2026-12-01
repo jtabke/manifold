@@ -237,7 +237,7 @@ try {
       await expect(value).toBeFocused();
       await value.press("ArrowRight");
       await expect(page.locator('[data-result-for="P"]')).toContainText(
-        "60.6 W",
+        "60.4 W",
       );
       await page.getByRole("button", { name: "Undo", exact: true }).click();
       await expect(page.locator('[data-result-for="P"]')).toContainText("60 W");

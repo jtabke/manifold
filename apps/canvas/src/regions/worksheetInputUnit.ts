@@ -24,10 +24,23 @@ export function worksheetInputUnit(
     statement &&
     quantityLiteral(statement.expression) &&
     statement.raw.match(
-      /^\s*\w+\s*(?::=|=)\s*[+−-]?\s*(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*(.*?)\s*$/u,
+      /^\s*\w+\s*(?::=|=)[(+−\s-]*(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*(.*?)\s*$/u,
     );
   if (literal && literal[1]) {
-    const source = literal[1].trim();
+    // Drop closing parentheses for groups opened before the magnitude. Keep
+    // groups opened inside the unit suffix, where they affect unit arithmetic.
+    let depth = 0;
+    const source = [...literal[1]]
+      .filter((char) => {
+        if (char === "(") depth++;
+        if (char === ")") {
+          if (depth === 0) return false;
+          depth--;
+        }
+        return true;
+      })
+      .join("")
+      .trim();
     const unit = source.startsWith("/")
       ? `1${source}`
       : source.replace(/^[*·×]\s*/, "");

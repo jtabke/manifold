@@ -125,6 +125,13 @@ unit. The [worksheet authoring contract](headless-api.md#worksheet-authoring-and
 defines draft handling and note/equation classification. Unknown fields and operations reject
 rather than being silently ignored.
 
+The canvas's inline worksheet handle changes a literal assignment. To make the
+same edit without a pointer, inspect `worksheet FILE --region ID`, then use
+`updateEquation` with the same name and authored unit (for example, `x := 252 mm`).
+Inspect or validate the candidate before accepting it: unlike a quick drag, a
+source edit can intentionally retain an unresolved draft. Pointer ticks and
+transient drag previews are not agent operations.
+
 Creation's optional `as` names match `[A-Za-z][A-Za-z0-9_-]*`, are unique within the batch,
 and are returned as an `aliases` object mapping names to accepted IDs. `$name` in a subsequent
 `region` or `model` field refers to that creation. Forward, unknown and cross-batch aliases

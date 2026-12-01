@@ -44,7 +44,7 @@ export const mathematical = (text: string, mathVersion: MathVersion = 3) =>
   /^\s*[A-Za-z_][A-Za-z_0-9]*\s*(?::=|<=|>=|<|>|=|≤|≥)/.test(text) ||
   expressionBody(text, mathVersion) !== undefined;
 const incompleteNumber = (text: string) =>
-  /(?:^|[^A-Za-z_0-9.])(?:\d+\.(?!\d)|\d+(?:\.\d+)?[eE][+-]?(?![\dA-Za-z_]))(?=\s*(?:$|[)*/+^\-]|[A-Za-z]))/.test(
+  /(?:^|[^A-Za-z_0-9.])(?:\d+\.(?!\d)|\d+(?:\.\d+)?[eE][+-]?(?![+-]?\d|[A-Za-z_]))(?=\s*(?:$|[)*/+^\-]|[A-Za-z]))/.test(
     text,
   );
 export function effective(page: Page, context = page.active): Region[] {

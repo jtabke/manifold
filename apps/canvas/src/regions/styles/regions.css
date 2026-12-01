@@ -1251,18 +1251,21 @@
   color: var(--canvas-accent, #65488b);
   background: var(--canvas-accent-tint, #f1edf7);
 }
-.er-value-hint {
-  display: block;
-  opacity: 0;
-  font-size: 12px !important;
-  margin-top: 5px;
-  color: var(--canvas-accent, #6e627d) !important;
-  transition: opacity 0.12s;
+.er-app button.er-worksheet-scrub {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-inline-start: -15px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--canvas-accent, #705297);
 }
-.er-region:hover .er-value-hint,
-.er-region.is-selected .er-value-hint,
-.er-region:focus-within .er-value-hint {
-  opacity: 1;
+.er-app button.er-worksheet-scrub:is(:hover, :focus-visible, :active) {
+  border-color: currentColor;
+  background: var(--canvas-accent-tint, #f1edf7);
 }
 .er-region-actions button {
   font-size: 12px;

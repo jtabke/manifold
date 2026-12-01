@@ -66,6 +66,9 @@ function liveMathHandlers(
     get range() {
       return read()?.range;
     },
+    get worksheet() {
+      return read()?.worksheet;
+    },
     explore: (value, anchor) => read()?.explore(value, anchor),
     finish: () => read()?.finish(),
     revert: () => read()?.revert(),

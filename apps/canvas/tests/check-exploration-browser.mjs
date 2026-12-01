@@ -157,7 +157,7 @@ try {
     .press("ArrowRight");
   const speedControls = page.getByLabel("Explore v", { exact: true });
   await expect(speedControls).toBeVisible();
-  await expect(page.locator('[data-result-for="P"]')).toContainText("60.6 W");
+  await expect(page.locator('[data-result-for="P"]')).toContainText("60.4 W");
   await speedControls
     .getByRole("button", { name: "Cancel", exact: true })
     .click();

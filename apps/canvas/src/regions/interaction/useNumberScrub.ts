@@ -8,13 +8,15 @@ import {
   type FocusEvent,
 } from "react";
 import type { Quantity } from "../../notebook/math";
-import type { VariationRange } from "../exploration";
+import type { VariationRange, worksheetScrub } from "../exploration";
 import { pointerValue, useValueGesture } from "./useValueGesture";
 
 export type Scrub = {
   quantity: Quantity;
   version: unknown;
   range?: VariationRange;
+  /** Worksheet handles use decimal ticks. Other numeric controls keep continuous drag. */
+  worksheet?: ReturnType<typeof worksheetScrub>;
   explore: (value: number, anchor?: Element) => void;
   finish: () => void;
   revert: () => void;
@@ -51,15 +53,25 @@ export function useNumberScrub(options: {
   const suppress = useRef(false);
   const readActive = () =>
     active.current && latest.current.read(active.current.control);
-  const gesture = useValueGesture<{ x: number; start: number }>({
-    preview: ({ x, start }, sample, anchor) => {
+  const dragTick = 5;
+  const gesture = useValueGesture<{
+    x: number;
+    start: number;
+    step: number;
+    worksheet?: Scrub["worksheet"];
+  }>({
+    preview: ({ x, start, step, worksheet }, sample, anchor) => {
       const scrub = readActive()?.scrub;
       if (!scrub || scrub.version !== active.current?.version) return;
-      const base = scrub.quantity.absolute ? start - 273.15 : start,
-        step =
-          (scrub.range?.step || Math.abs(base) / 180 || 0.01) *
-          (sample.shiftKey ? 0.1 : 1),
-        value = start + (sample.clientX - x) * step;
+      const dx = sample.clientX - x;
+      const value = worksheet
+        ? worksheet.nudge(
+            start,
+            step,
+            Math.trunc(dx / dragTick),
+            sample.shiftKey,
+          )
+        : start + dx * (sample.shiftKey ? step / 10 : step);
       scrub.explore(value, anchor);
     },
     finish: () => {
@@ -96,11 +108,17 @@ export function useNumberScrub(options: {
         }
         const control = event.target as Element,
           port = latest.current.read(control);
+        if (!port?.scrub) return false;
+        const { quantity, range, worksheet } = port.scrub;
+        const start = quantity.value;
+        const base = quantity.absolute ? start - 273.15 : start;
         if (
-          !port?.scrub ||
           !gesture.startPointer(event, {
             x: event.clientX,
-            start: port.scrub.quantity.value,
+            start,
+            step:
+              range?.step || worksheet?.step || Math.abs(base) / 180 || 0.01,
+            worksheet,
           })
         )
           return false;
@@ -126,7 +144,11 @@ export function useNumberScrub(options: {
           gesture.cancel(event);
           return true;
         }
-        if (!input.moved && Math.abs(event.clientX - input.data.x) < 4)
+        if (
+          !input.moved &&
+          Math.abs(event.clientX - input.data.x) <
+            (input.data.worksheet ? dragTick : 4)
+        )
           return true;
         gesture.movePointer(event, pointerValue(event));
         return true;
@@ -135,7 +157,9 @@ export function useNumberScrub(options: {
         const input = gesture.pointer(event);
         if (!input) return false;
         event.stopPropagation();
-        const crossedThreshold = Math.abs(event.clientX - input.data.x) >= 4;
+        const crossedThreshold =
+          Math.abs(event.clientX - input.data.x) >=
+          (input.data.worksheet ? dragTick : 4);
         suppress.current = input.moved || crossedThreshold;
         const port = readActive();
         if (!suppress.current && port)
@@ -157,9 +181,12 @@ export function useNumberScrub(options: {
         if (suppress.current) {
           suppress.current = false;
           click.current = undefined;
-          event.preventDefault();
-          event.stopPropagation();
-          return true;
+          // A keyboard/assistive-technology click is independent of the last pointer.
+          if (event.detail !== 0) {
+            event.preventDefault();
+            event.stopPropagation();
+            return true;
+          }
         }
         const control = click.current?.control || (event.target as Element);
         const port = click.current?.port || latest.current.read(control);
@@ -192,15 +219,15 @@ export function useNumberScrub(options: {
             revert: port.scrub.revert,
           };
           (event.currentTarget as HTMLElement).focus({ preventScroll: true });
-          const q = port.scrub.quantity,
-            base = q.absolute ? q.value - 273.15 : q.value;
-          port.scrub.explore(
-            q.value +
-              (event.key === "ArrowRight" ? 1 : -1) *
-                (port.scrub.range?.step || Math.abs(base) / 100 || 0.01) *
-                (event.shiftKey ? 0.1 : 1),
-            event.currentTarget,
-          );
+          const { quantity: q, range, worksheet } = port.scrub;
+          const base = q.absolute ? q.value - 273.15 : q.value;
+          const step =
+            range?.step || worksheet?.step || Math.abs(base) / 100 || 0.01;
+          const direction = event.key === "ArrowRight" ? 1 : -1;
+          const value = worksheet
+            ? worksheet.nudge(q.value, step, direction, event.shiftKey)
+            : q.value + direction * step * (event.shiftKey ? 0.1 : 1);
+          port.scrub.explore(value, event.currentTarget);
           return true;
         }
         if (event.key === "Enter" && port?.edit) {

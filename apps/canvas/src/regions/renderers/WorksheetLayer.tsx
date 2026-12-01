@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import {
+  ArrowLeftRight,
   Check,
   GripVertical,
   Link2,
@@ -27,6 +28,8 @@ import { RegionCommandMenu } from "./RegionCommandMenu";
 import { ExternalReferenceView } from "./ExternalReferenceView";
 import { DataRegion } from "./DataRegion";
 import { MathLine } from "./MathLine";
+import { ScrubNumber } from "./Interactions";
+import { sourceSpans } from "../editing";
 import { RecordFeedback } from "./DatasetViews";
 import { displayWorksheetValue } from "../worksheetDisplayUnit";
 import { ResultUnitControl } from "./DisplaySettings";
@@ -144,7 +147,6 @@ type SheetProps = {
     quiet: boolean;
     compare: boolean;
     directEdit: boolean;
-    scrubHint: boolean;
     maxWidth: number;
   };
   math: {
@@ -271,6 +273,8 @@ export function WorksheetLayer({
       linkedNote =
         !s && page.links?.[id] && Object.keys(page.links[id]).length > 0,
       traceRow = math.trace?.plan.rows.get(id),
+      scrub =
+        !traceRow || traceRow.definition?.editable ? scrubFor(id) : undefined,
       effectiveText = p.texts[id],
       previewDependent =
         !!attention.previewInput &&
@@ -448,11 +452,7 @@ export function WorksheetLayer({
                 if (port && math.trace) math.trace.inspect(port.id);
                 else actions.chooseTerm(id, name);
               }}
-              scrub={
-                !traceRow || traceRow.definition?.editable
-                  ? scrubFor(id)
-                  : undefined
-              }
+              scrub={scrub}
               resolved={
                 expansionId === id && kind === "equation" ? p : undefined
               }
@@ -462,6 +462,28 @@ export function WorksheetLayer({
               highlights={dataSymbols}
               highlightExpression={math.expressionTarget === id}
             />
+            {!traceRow && scrub && quantityLiteral(s.expression) && (
+              <ScrubNumber
+                className="er-worksheet-scrub"
+                scrub={scrub}
+                name={`Adjust ${s.name}`}
+                title="Drag left or right · Shift for finer steps · Click to type"
+                edit={() => {
+                  const span = sourceSpans(effectiveText)[0];
+                  const sign =
+                    span &&
+                    effectiveText.slice(0, span.start).match(/[+−-]\s*$/);
+                  editor.begin(
+                    id,
+                    sign
+                      ? { start: span.start - sign[0].length, end: span.end }
+                      : span,
+                  );
+                }}
+              >
+                <ArrowLeftRight size={16} aria-hidden="true" />
+              </ScrubNumber>
+            )}
             {dataState && kind === "equation" && (
               <button
                 className="er-data-model-result"
@@ -559,11 +581,6 @@ export function WorksheetLayer({
               <span>Continue writing…</span>
             )}
           </div>
-        )}
-        {attention.scrubHint && kind === "quantity" && !editing && !quiet && (
-          <small className="er-value-hint">
-            ↔ Drag value to explore · click to type
-          </small>
         )}
         {dataRelation &&
           dataState?.result &&

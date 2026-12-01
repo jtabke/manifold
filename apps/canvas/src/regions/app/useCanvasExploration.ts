@@ -9,6 +9,7 @@ import {
   responseFor,
   boundedValue,
   variationRange,
+  worksheetScrub,
   type Exploration,
   type VariationRange,
 } from "../exploration";
@@ -78,10 +79,12 @@ export function useCanvasExploration({
         const statement = accepted.statements.get(id);
         const quantity =
           statement && accepted.solved.values.get(statement.name);
-        if (!quantity)
+        if (!statement || !quantity)
           throw Error("Choose a resolved assigned quantity to explore.");
         const range =
-          variation.input === id ? variation.range : variationRange(quantity);
+          variation.input === id
+            ? variation.range
+            : variationRange(statement, quantity);
         if (variation.input !== id) setVariation({ input: id, range });
         value = boundedValue(value, range);
       }
@@ -103,24 +106,32 @@ export function useCanvasExploration({
     const statement = accepted.statements.get(id);
     const quantity = statement && accepted.solved.values.get(statement.name);
     if (
+      !statement ||
       !quantity ||
       accepted.kinds[id] !== "quantity" ||
       accepted.errors.has(id)
     )
       return;
     previewAnchor.current = anchor;
-    setVariation({ input: id, range: variationRange(quantity) });
+    setVariation({ input: id, range: variationRange(statement, quantity) });
     exploreValue(id, quantity.value, anchor);
     setGestureActive(false);
   };
   const scrubFor = (id: string): Scrub | undefined => {
     const s = p.statements.get(id),
       q = s && p.solved.values.get(s.name);
-    if (!scrubEnabled || !q || p.kinds[id] !== "quantity" || p.errors.has(id))
+    if (
+      !scrubEnabled ||
+      !s ||
+      !q ||
+      p.kinds[id] !== "quantity" ||
+      p.errors.has(id)
+    )
       return;
     return {
       quantity: q,
       version,
+      worksheet: worksheetScrub(s, q),
       range: variation?.input === id ? variation.range : undefined,
       explore: (value, anchor) => exploreValue(id, value, anchor),
       finish: finishValue,
@@ -129,6 +140,10 @@ export function useCanvasExploration({
   };
   const applyProposal = (proposal?: Exploration) => {
     if (!isCurrentExploration(session.state, proposal)) {
+      revertExploration();
+      return;
+    }
+    if (proposal.text === accepted.texts[proposal.input]) {
       revertExploration();
       return;
     }

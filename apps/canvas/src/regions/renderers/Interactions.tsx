@@ -33,19 +33,27 @@ export function ScrubNumber({
   edit,
   name,
   title,
+  className,
 }: {
   children: ReactNode;
   scrub?: Scrub;
   edit?: (anchor?: Element, point?: { x: number; y: number }) => void;
   title?: string;
   name: string;
+  className?: string;
 }) {
   const { events: input } = useNumberScrub({ read: () => ({ scrub, edit }) });
+  const attributes = numberScrubAttributes(name, scrub, title);
   return React.createElement(
     "button",
     {
-      ...numberScrubAttributes(name, scrub, title),
+      ...attributes,
       ...input,
+      type: "button",
+      className: className
+        ? `${attributes.className} ${className}`
+        : attributes.className,
+      onDoubleClick: (event: React.MouseEvent) => event.stopPropagation(),
     },
     children,
   );

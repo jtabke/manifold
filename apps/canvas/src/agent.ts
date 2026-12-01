@@ -71,6 +71,12 @@ export function agentCapabilities() {
       default: "full",
       compactCommands: ["inspect", "worksheet", "models", "model"],
       regionFilter: "worksheet --region ID",
+      worksheetInputEdit: {
+        inspect: "worksheet --region ID",
+        operation: "updateEquation",
+        details:
+          "For an editable quantity, keep the input name and unit and submit the new assignment as text. Inspect the candidate for diagnostics before accepting it. Canvas drag ticks and transient previews are not part of the edit schema.",
+      },
       details:
         "Omit --compact for full provenance, selectors and receipt keys; use model --model ID or worksheet --region ID to focus.",
     },

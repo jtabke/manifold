@@ -160,18 +160,18 @@ try {
     await page.mouse.down();
     await page.mouse.move(c.x + dx, c.y, { steps: 5 });
   };
-  await drag(input, 90); // 2 A + 90*(2/180) = 3 A.
-  await expect(row("P").locator(".er-result")).toContainText("54 W");
+  await drag(input, 90); // 18 ticks of 0.02 A: P = 6 × 2.36².
+  await expect(row("P").locator(".er-result")).toContainText("33.4176 W");
   expect(await saved()).toEqual(baseline);
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await expect(row("P").locator(".er-result")).toContainText("24 W");
   expect(await saved()).toEqual(baseline);
   await expect(tray).toBeVisible();
-  // Double I: it contributes to P both directly and through U.
+  // I contributes to P both directly and through U: P = 6 × 2.72².
   await drag(input, 180);
   await page.mouse.up();
-  await expect(row("P").locator(".er-result")).toContainText("96 W");
+  await expect(row("P").locator(".er-result")).toContainText("44.3904 W");
   const edited = await saved();
   expect(
     edited.regions
@@ -181,8 +181,8 @@ try {
   const undo = page.getByLabel("Undo", { exact: true });
   await undo.click();
   expect(await saved()).toEqual(baseline);
-  await drag(chip, -90);
-  await expect(row("P").locator(".er-result")).toContainText("6 W");
+  await drag(chip, -90); // P = 6 × 1.64².
+  await expect(row("P").locator(".er-result")).toContainText("16.1376 W");
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await expect(row("P").locator(".er-result")).toContainText("24 W");
@@ -489,8 +489,8 @@ async function nestedFlow(browser, errors) {
     y = r.y + r.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x - 135, y, { steps: 8 });
-  await expect(badge).toContainText("0.00384845");
+  await page.mouse.move(x - 280, y, { steps: 8 }); // 7500 Pa − 56 × 100 Pa.
+  await expect(badge).toContainText("0.00387402");
   await expect(page.locator(".er-condition")).toContainText("Not satisfied");
   await expect.poll(approachFromAbove).toBe(true);
   await expect.poll(() => inkCrossings(page)).toEqual([]);

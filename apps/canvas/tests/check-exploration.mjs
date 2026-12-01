@@ -6,6 +6,7 @@ import {
   previewPage,
   variationRange,
   boundedValue,
+  worksheetScrub,
 } from "../src/regions/exploration.ts";
 
 const session = new RegionSession();
@@ -88,8 +89,11 @@ assert.equal(
   "other",
 );
 
-const q = project(original).solved.values.get("F");
-const range = variationRange(q);
+const initial = project(original);
+const range = variationRange(
+  initial.statements.get(force),
+  initial.solved.values.get("F"),
+);
 assert.equal(range.step, 0.2);
 assert.equal(boundedValue(1000, range), range.high);
 assert.equal(boundedValue(-1000, range), range.low);
@@ -101,14 +105,41 @@ for (const bad of [
   assert.throws(() => boundedValue(20, bad));
 assert.throws(() => boundedValue(NaN, range));
 const temperature = add("T = 20 degC");
-const temperatureQ = project(session.state).solved.values.get("T");
+const thermal = project(session.state);
+const temperatureQ = thermal.solved.values.get("T");
 assert.ok(temperatureQ?.absolute);
 const warmer = proposeValue(session.state, temperature, temperatureQ.value + 5);
 assert.equal(
   project(previewPage(session.state, warmer)).solved.values.get("T").value,
   298.15,
 );
-assert.ok(Math.abs(variationRange(temperatureQ).step - 0.2) < 1e-10);
+assert.equal(
+  variationRange(thermal.statements.get(temperature), temperatureQ).step,
+  0.2,
+);
+
+for (const [source, fine, expected, inBase] of [
+  ["(250 mm)", false, "252 mm", 0.252],
+  ["((250) mm) * s", true, "250.2 mm * s", 0.2502],
+  ["-20 °C", false, "-19.8 °C", 273.15 - 19.8],
+  ["0 °C", true, "0.001 °C", 273.15 + 0.001],
+  ["0.0000001 m", false, "1.01e-7 m", 1.01e-7],
+  ["1e308 m", false, "1.01e+308 m", 1.01e308],
+]) {
+  const input = add(`nudge := ${source}`);
+  const baseline = session.state;
+  const p = project(baseline);
+  const q = p.solved.values.get("nudge");
+  const scrub = worksheetScrub(p.statements.get(input), q);
+  const value = scrub.nudge(q.value, scrub.step, 1, fine);
+  const proposal = proposeValue(baseline, input, value);
+  assert.equal(proposal.text, `nudge := ${expected}`);
+  assert.equal(
+    project(previewPage(baseline, proposal)).solved.values.get("nudge").value,
+    inBase,
+  );
+  session.undo();
+}
 console.log(
   "Exploration: transient linked values and requirements, atomic alternative/Undo, invalid and stale recovery, finite bounds and affine units pass.",
 );

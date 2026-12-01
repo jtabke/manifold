@@ -408,7 +408,19 @@ mark previews. Click a reading to trace it or use its **Unpin** button to remove
 Pins are personal to this document in this browser: they resume on reload but are
 not saved into exported workspaces and don’t add document Undo entries.
 
-## Explore alternatives
+## Adjust a value or explore alternatives
+
+For a quick edit, drag the **↔** handle beside a literal assigned quantity. The
+worksheet previews the change as you drag and saves it when you release. One
+**Undo** restores the starting value; **Esc** cancels before release. Every 5 pixels
+moves one step, about 1% of the starting value rounded to a `1`, `2`, or `5`
+increment in the authored unit. For example, `250 mm` moves in `2 mm` steps.
+A starting value of zero steps by `0.01` in its authored unit. **Shift** makes the
+step ten times smaller. You can also focus the handle and press the arrow keys,
+or click it or press **Enter** to type an exact value.
+
+Dragging the equation text still selects source. Calculated results have no drag
+handle; use **Trace values** to find an assigned input instead.
 
 Choose **Vary** on an assigned quantity to explore without changing saved values.
 Drag the value, use arrow keys, or use the contextual slider and value field. Set
@@ -419,9 +431,9 @@ Choose **Accept value**, **Keep as alternative**, or **Cancel**. An alternative 
 the baseline intact and compares affected response artifacts; one Undo removes it.
 Select a plotted operating point and choose **Explore value** to use the same controls.
 Exploration currently varies one assigned quantity at a time. Unaccepted previews
-are temporary and are discarded on reload or a scenario/model change. In the default
-notation editor, dragging selects source instead of changing a value. Use **Vary** for
-value changes; specialized plot/value controls retain their existing acceptance rules.
+are temporary and are discarded on reload or a scenario/model change. In **Vary**,
+the configured step replaces the quick-edit step, and releasing the handle does
+not save the change.
 
 ### Display units and read response plots
 
