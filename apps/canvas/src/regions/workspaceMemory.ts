@@ -43,6 +43,8 @@ function content(page: Page) {
       ({
         label,
         displayUnit,
+        equationDisplay,
+        equationWidth,
         interfaceHidden,
         requirement,
         provisional,

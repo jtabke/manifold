@@ -41,7 +41,7 @@
   gap: 8px;
   margin-top: 6px;
 }
-.er-display-settings input[type="text"] {
+.er-display-settings :is(input[type="text"], input[type="number"], select) {
   width: 100%;
   min-width: 0;
   padding: 8px 10px;
@@ -50,7 +50,18 @@
   background: var(--canvas-bg);
   font: inherit;
 }
-.er-display-settings :is(input, button):focus-visible {
+.er-display-settings form > select {
+  display: block;
+  margin: 6px 0 12px;
+}
+.er-display-settings label:has(+ .er-settings-input-row) {
+  display: block;
+  margin-top: 12px;
+}
+.er-settings-input-row > button {
+  flex: none;
+}
+.er-display-settings :is(input, select, button):focus-visible {
   outline: 2px solid var(--canvas-accent);
   outline-offset: 2px;
 }

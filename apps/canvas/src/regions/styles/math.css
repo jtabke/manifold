@@ -31,6 +31,71 @@
   }
 }
 
+.er-region[data-equation-display] {
+  width: max-content;
+  max-width: 960px;
+}
+/* Preserve the ordinary full-equation click area, while letting long
+   equations grow and compact readouts fit their contents. */
+.er-region[data-equation-display="full"]:not([data-equation-width]) {
+  min-width: 565px;
+}
+.er-region[data-equation-width] {
+  max-width: none;
+}
+.er-region[data-equation-display] > .er-math-line {
+  flex-wrap: wrap;
+  column-gap: 0.7em;
+  row-gap: 0.25em;
+}
+.er-region[data-equation-display] > .er-math-line math {
+  max-width: none;
+}
+.er-region[data-equation-display] .er-result-controls {
+  flex: none;
+}
+.er-region[data-equation-display] .er-result math {
+  vertical-align: middle;
+  padding: 0;
+  margin-inline-end: 0.2em;
+}
+.er-app button.er-equation-display {
+  position: absolute;
+  right: 0;
+  top: -22px;
+  z-index: 6;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--canvas-muted);
+  background: var(--canvas-surface);
+  opacity: 0;
+}
+.er-region:hover > .er-equation-display,
+.er-region.is-selected > .er-equation-display,
+.er-app button.er-equation-display:focus-visible {
+  opacity: 1;
+}
+.er-equation-resize {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  z-index: 6;
+  right: -12px;
+  top: calc(50% - 12px);
+  width: 16px;
+  height: 24px;
+  color: var(--canvas-accent);
+  background: var(--canvas-surface);
+  border: 1px solid var(--canvas-border);
+  border-radius: 4px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.er-equation-resize:hover {
+  background: var(--canvas-accent-tint);
+}
+
 /* Results stay quieter than the authored equation and don't compete for space.
    Rows grow with tall notation; long expressions wrap the result, not the math. */
 .er-math-line:has(.er-typeset-math) {

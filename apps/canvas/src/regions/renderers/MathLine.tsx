@@ -35,6 +35,9 @@ const m = (
   children: ReactNode,
   props: Record<string, unknown> = {},
 ) => React.createElement(tag, props, children);
+export function MathName({ name }: { name: string }) {
+  return m("math", notation(name), { className: "er-typeset-math" });
+}
 function notation(name: string): ReactNode {
   const parts = name.split("_");
   return parts.length > 1

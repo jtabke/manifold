@@ -342,6 +342,12 @@ export function summarizeWorksheet(workspace: HeadlessWorkspace) {
       name: region.name,
       editable: region.editable,
       ...(region.displayUnit ? { displayUnit: region.displayUnit } : {}),
+      ...(region.equationDisplay
+        ? { equationDisplay: region.equationDisplay }
+        : {}),
+      ...(region.equationWidth !== undefined
+        ? { equationWidth: region.equationWidth }
+        : {}),
       quantity: region.quantity
         ? {
             value: region.quantity.value,

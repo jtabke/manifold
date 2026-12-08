@@ -5,6 +5,7 @@ import {
   GripVertical,
   Link2,
   MoreHorizontal,
+  MoveHorizontal,
   Plus,
   X,
 } from "lucide-react";
@@ -27,7 +28,14 @@ import { revealCanvasElement } from "../interaction/canvasViewport";
 import { RegionCommandMenu } from "./RegionCommandMenu";
 import { ExternalReferenceView } from "./ExternalReferenceView";
 import { DataRegion } from "./DataRegion";
-import { MathLine } from "./MathLine";
+import { MathLine, MathName } from "./MathLine";
+import { EquationDisplay } from "./EquationDisplay";
+import {
+  MAX_EQUATION_WIDTH,
+  MIN_EQUATION_WIDTH,
+  type EquationDisplayEdit,
+} from "../equationDisplay";
+import { useLayoutGesture } from "../interaction/useLayoutGesture";
 import { ScrubNumber } from "./Interactions";
 import { sourceSpans } from "../editing";
 import { RecordFeedback } from "./DatasetViews";
@@ -133,6 +141,7 @@ type SheetProps = {
   original?: Projection;
   sources: Projection["sources"];
   version: unknown;
+  zoom: number;
   places: Readonly<Record<string, Point>>;
   visible: (id: string) => boolean;
   attention: {
@@ -174,7 +183,9 @@ type SheetProps = {
     inspectSymbol: (source: string) => boolean | void;
     chooseTerm: (id: string, name: string) => void;
     inspectResult: (id: string, name: string) => void;
+    setEquationDisplay: (id: string, changes: EquationDisplayEdit) => void;
     setResultUnit: (id: string, unit: string) => void;
+    resizeEquation: (id: string, width: number) => void;
     navigateLink: (id: string) => void;
     traceValues: (id: string) => void;
     revealSource: (id: string) => void;
@@ -205,6 +216,7 @@ export function WorksheetLayer({
   original,
   sources,
   version,
+  zoom,
   places,
   visible,
   attention,
@@ -234,6 +246,19 @@ export function WorksheetLayer({
   const editing = editor.id,
     { scrubFor } = math,
     context = page.contexts.find((c) => c.id === page.active);
+  const resize = useLayoutGesture({
+    geometry: { at: { x: 0, y: 0 }, width: 0, height: 0 },
+    zoom,
+    cancelVersion: version,
+    minHeight: 0,
+    resizeAxis: "horizontal",
+    minWidth: MIN_EQUATION_WIDTH,
+    maxWidth: MAX_EQUATION_WIDTH,
+    complete(geometry) {
+      if (selected)
+        actions.resizeEquation(selected, Math.round(geometry.width));
+    },
+  });
   const labels = useMemo(
     () =>
       Object.fromEntries(
@@ -273,6 +298,20 @@ export function WorksheetLayer({
       linkedNote =
         !s && page.links?.[id] && Object.keys(page.links[id]).length > 0,
       traceRow = math.trace?.plan.rows.get(id),
+      hasDisplay =
+        s?.relation === "=" &&
+        !region.data &&
+        !region.external &&
+        dataRelation?.output !== id &&
+        editing !== id &&
+        !traceRow,
+      displayMode = hasDisplay ? (region.equationDisplay ?? "full") : "full",
+      compact = displayMode !== "full",
+      showName = displayMode === "name-value" && !s?.anonymous,
+      width = hasDisplay
+        ? ((selected === id ? resize.preview?.width : undefined) ??
+          region.equationWidth)
+        : undefined,
       scrub =
         !traceRow || traceRow.definition?.editable ? scrubFor(id) : undefined,
       effectiveText = p.texts[id],
@@ -285,6 +324,8 @@ export function WorksheetLayer({
         data-region-id={id}
         data-trace-row={traceRow ? "" : undefined}
         data-kind={kind}
+        data-equation-display={hasDisplay ? displayMode : undefined}
+        data-equation-width={width}
         data-interaction={
           editing === id ? "editing" : selected === id ? "selected" : "idle"
         }
@@ -292,6 +333,7 @@ export function WorksheetLayer({
         style={{
           left: at.x,
           top: at.y,
+          width,
           display: visible(id) ? undefined : "none",
         }}
         onPointerDown={(e) => e.stopPropagation()}
@@ -316,6 +358,38 @@ export function WorksheetLayer({
         >
           <GripVertical size={16} />
         </button>
+        {hasDisplay && (
+          <EquationDisplay
+            region={region}
+            name={s.anonymous ? undefined : s.name}
+            value={!error ? q : undefined}
+            save={(changes) => actions.setEquationDisplay(id, changes)}
+          />
+        )}
+        {hasDisplay && selected === id && (
+          <span
+            className="er-equation-resize er-resize-handle"
+            aria-hidden="true"
+            title="Drag to set equation width"
+            onPointerDown={(event) => {
+              const box =
+                event.currentTarget.parentElement!.getBoundingClientRect();
+              resize.start(event, true, {
+                at,
+                width: box.width / zoom,
+                height: 0,
+              });
+            }}
+            onPointerMove={resize.move}
+            onPointerUp={resize.finish}
+            onPointerCancel={resize.cancel}
+            onLostPointerCapture={resize.cancel}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            <MoveHorizontal size={14} />
+          </span>
+        )}
         {s && editing !== id && (
           <button
             className="er-link-handle"
@@ -398,92 +472,97 @@ export function WorksheetLayer({
           />
         ) : s ? (
           <div className="er-math-line" onDoubleClick={() => editor.begin(id)}>
-            <MathLine
-              statement={s}
-              text={effectiveText}
-              inputVersion={version}
-              trace={traceRow}
-              traceValues={traceRow && math.trace?.plan.values}
-              directEdit={attention.directEdit && !traceRow}
-              selectOnClick
-              inspectSymbols={(page.dataRelations || []).some(
-                (r) => r.output === id,
-              )}
-              linkSources={traceRow ? undefined : sources}
-              onSymbol={(name) => {
-                const r = (page.dataRelations || []).find(
+            {!compact && (
+              <MathLine
+                statement={s}
+                text={effectiveText}
+                inputVersion={version}
+                trace={traceRow}
+                traceValues={traceRow && math.trace?.plan.values}
+                directEdit={attention.directEdit && !traceRow}
+                selectOnClick
+                inspectSymbols={(page.dataRelations || []).some(
                   (r) => r.output === id,
-                );
-                if (r) {
-                  const binding = r.bindings.find(
-                    (b) =>
-                      (b.quantity
-                        ? p.statements.get(b.quantity)?.name
-                        : b.symbol) === name,
+                )}
+                linkSources={traceRow ? undefined : sources}
+                onSymbol={(name) => {
+                  const r = (page.dataRelations || []).find(
+                    (r) => r.output === id,
                   );
-                  if (binding) {
-                    data.choose({
-                      dataset: r.dataset,
-                      view: id,
-                      rows: [],
-                      columns: [binding.column],
-                      kind: "series",
-                    });
-                    return true;
+                  if (r) {
+                    const binding = r.bindings.find(
+                      (b) =>
+                        (b.quantity
+                          ? p.statements.get(b.quantity)?.name
+                          : b.symbol) === name,
+                    );
+                    if (binding) {
+                      data.choose({
+                        dataset: r.dataset,
+                        view: id,
+                        rows: [],
+                        columns: [binding.column],
+                        kind: "series",
+                      });
+                      return true;
+                    }
+                    if (name === s.name) {
+                      data.choose({
+                        dataset: r.dataset,
+                        view: id,
+                        rows: activeData?.rows || [],
+                        columns: [],
+                        kind: activeData?.rows.length ? "record" : "series",
+                      });
+                      return true;
+                    }
                   }
-                  if (name === s.name) {
-                    data.choose({
-                      dataset: r.dataset,
-                      view: id,
-                      rows: activeData?.rows || [],
-                      columns: [],
-                      kind: activeData?.rows.length ? "record" : "series",
-                    });
-                    return true;
-                  }
-                }
-                const source = sources[name]?.[0];
-                if (source) return actions.inspectSymbol(source);
-              }}
-              choose={(name) => {
-                const port =
-                  traceRow?.terms[name] ??
-                  (s.name === name ? traceRow?.definition : undefined);
-                if (port && math.trace) math.trace.inspect(port.id);
-                else actions.chooseTerm(id, name);
-              }}
-              scrub={scrub}
-              resolved={
-                expansionId === id && kind === "equation" ? p : undefined
-              }
-              scrubSource={scrubFor}
-              edit={(span) => editor.begin(id, span)}
-              highlight={math.highlight}
-              highlights={dataSymbols}
-              highlightExpression={math.expressionTarget === id}
-            />
-            {!traceRow && scrub && quantityLiteral(s.expression) && (
-              <ScrubNumber
-                className="er-worksheet-scrub"
-                scrub={scrub}
-                name={`Adjust ${s.name}`}
-                title="Drag left or right · Shift for finer steps · Click to type"
-                edit={() => {
-                  const span = sourceSpans(effectiveText)[0];
-                  const sign =
-                    span &&
-                    effectiveText.slice(0, span.start).match(/[+−-]\s*$/);
-                  editor.begin(
-                    id,
-                    sign
-                      ? { start: span.start - sign[0].length, end: span.end }
-                      : span,
-                  );
+                  const source = sources[name]?.[0];
+                  if (source) return actions.inspectSymbol(source);
                 }}
-              >
-                <ArrowLeftRight size={16} aria-hidden="true" />
-              </ScrubNumber>
+                choose={(name) => {
+                  const port =
+                    traceRow?.terms[name] ??
+                    (s.name === name ? traceRow?.definition : undefined);
+                  if (port && math.trace) math.trace.inspect(port.id);
+                  else actions.chooseTerm(id, name);
+                }}
+                scrub={scrub}
+                resolved={
+                  expansionId === id && kind === "equation" ? p : undefined
+                }
+                scrubSource={scrubFor}
+                edit={(span) => editor.begin(id, span)}
+                highlight={math.highlight}
+                highlights={dataSymbols}
+                highlightExpression={math.expressionTarget === id}
+              />
             )}
+            {!compact &&
+              !traceRow &&
+              scrub &&
+              quantityLiteral(s.expression) && (
+                <ScrubNumber
+                  className="er-worksheet-scrub"
+                  scrub={scrub}
+                  name={`Adjust ${s.name}`}
+                  title="Drag left or right · Shift for finer steps · Click to type"
+                  edit={() => {
+                    const span = sourceSpans(effectiveText)[0];
+                    const sign =
+                      span &&
+                      effectiveText.slice(0, span.start).match(/[+−-]\s*$/);
+                    editor.begin(
+                      id,
+                      sign
+                        ? { start: span.start - sign[0].length, end: span.end }
+                        : span,
+                    );
+                  }}
+                >
+                  <ArrowLeftRight size={16} aria-hidden="true" />
+                </ScrubNumber>
+              )}
             {dataState && kind === "equation" && (
               <button
                 className="er-data-model-result"
@@ -496,8 +575,10 @@ export function WorksheetLayer({
                     : `Dataset blocked · ${dataState.error}`}
               </button>
             )}
-            {(kind === "equation" ||
-              (kind === "quantity" && s && !quantityLiteral(s.expression))) &&
+            {(compact ||
+              kind === "equation" ||
+              (kind === "quantity" &&
+                (!quantityLiteral(s.expression) || !!region.displayUnit))) &&
               q &&
               !error && (
                 <span className="er-result-controls">
@@ -514,16 +595,25 @@ export function WorksheetLayer({
                     {previewDependent && (
                       <small className="er-result-preview">Preview</small>
                     )}
-                    = {displayWorksheetValue(q, region.displayUnit)}
+                    {showName && <MathName name={s.name} />}
+                    {(!compact || showName) && "= "}
+                    {displayWorksheetValue(q, region.displayUnit)}
                   </button>
-                  <ResultUnitControl
-                    name={s.anonymous ? "expression" : s.name}
-                    value={q}
-                    unit={region.displayUnit}
-                    save={(unit) => actions.setResultUnit(id, unit)}
-                  />
+                  {!hasDisplay && (
+                    <ResultUnitControl
+                      name={s.anonymous ? "expression" : s.name}
+                      value={q}
+                      unit={region.displayUnit}
+                      save={(unit) => actions.setResultUnit(id, unit)}
+                    />
+                  )}
                 </span>
               )}
+            {compact && (!q || error) && (
+              <span className="er-result" role="status">
+                {showName && <>{s.name} = </>}Unavailable
+              </span>
+            )}
             {kind === "constraint" && dataState?.result && !condition && (
               <span className="er-data-requirement-status">
                 {

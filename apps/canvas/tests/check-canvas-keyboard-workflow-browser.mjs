@@ -76,7 +76,7 @@ try {
   await expect(plot.locator(".er-probe-axis-x")).toHaveCount(1);
 
   const unitsButton = page.getByRole("button", {
-    name: "Display units for reach",
+    name: "Display options for reach",
   });
   await tabTo(unitsButton);
   for (let i = 0; i < 16; i++) await press("=");
@@ -90,12 +90,12 @@ try {
     )
     .toBe(2);
   await press("Enter");
-  const units = page.getByRole("dialog", { name: "Result units" });
+  const units = page.getByRole("dialog", { name: "Equation display" });
   await expect(units).toBeVisible();
   const bounds = await units.boundingBox();
   expect(bounds.x).toBeGreaterThanOrEqual(0);
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
-  await expect(textbox("Display unit")).toBeFocused();
+  await tabTo(textbox("Display unit"));
   await type("mm");
   await expect(units.locator("output")).toHaveText("40 mm");
   await tabTo(units.getByRole("button", { name: "Apply" }));

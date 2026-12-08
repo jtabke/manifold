@@ -50,6 +50,7 @@ import {
   unitLabel,
   same,
 } from "../notebook/math.ts";
+import { isEquationDisplayMode, isEquationWidth } from "./equationDisplay.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import {
   ancestors,
@@ -818,6 +819,9 @@ export function validateWorkspaceData(
         (r.requirement === undefined || typeof r.requirement === "boolean") &&
         (r.interfaceHidden === undefined ||
           typeof r.interfaceHidden === "boolean") &&
+        (r.equationDisplay === undefined ||
+          isEquationDisplayMode(r.equationDisplay)) &&
+        (r.equationWidth === undefined || isEquationWidth(r.equationWidth)) &&
         (r.displayUnit === undefined ||
           (typeof r.displayUnit === "string" && r.displayUnit.length <= 60)),
     ) ||

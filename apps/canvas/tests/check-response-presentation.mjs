@@ -27,6 +27,15 @@ const input = write("length = 20 mm");
 const first = write("span = 2*length");
 const second = write("reach = 3*length");
 const incompatible = write("area = length^2");
+const unitless = write("span_in_mm = (2*length)/(1 mm)");
+assert.equal(
+  displayWorksheetValue(project(session.state).solved.values.get("span_in_mm")),
+  "40",
+);
+assert.throws(
+  () => session.setEquationDisplay(unitless, { unit: "mm" }),
+  /unitless/,
+);
 const key = semanticKey(session.state);
 const value = project(session.state).solved.values.get("span");
 assert.equal(displayWorksheetValue(value), "0.04 m");
@@ -165,6 +174,7 @@ try {
     "deletePlot",
     "deleteObjects",
     "setResultDisplayUnit",
+    "setEquationDisplay",
   ])
     assert.ok(
       schema.some((edit) => edit.properties.operation.const === operation),
@@ -209,12 +219,33 @@ try {
         ),
       message,
     );
+  for (const [region, fields, message] of [
+    [first, { width: 119 }, /width/],
+    [first, { mode: "hidden" }, /display mode/],
+    [unitless, { unit: "mm", width: 720 }, /unitless/],
+    [first, {}, /Specify an equation display change/],
+  ]) {
+    assert.throws(
+      () =>
+        call(
+          "prepare_edit",
+          batch([{ operation: "setEquationDisplay", region, ...fields }]),
+        ),
+      message,
+    );
+  }
   assert.deepEqual(session.state, before);
   const proposal = call(
     "prepare_edit",
     batch([
       { operation: "setPlotOutputs", plot: plotId, extraOutputs: [second] },
-      { operation: "setResultDisplayUnit", region: first, unit: "mm" },
+      {
+        operation: "setEquationDisplay",
+        region: first,
+        mode: "name-value",
+        width: 720,
+        unit: "mm",
+      },
       {
         operation: "setPlotLineColor",
         plot: plotId,
@@ -241,6 +272,12 @@ try {
   );
   assert.deepEqual(session.state, before);
   assistant.apply(proposal.id);
+  const inspected = call("inspect_workspace", {}).worksheet.regions.find(
+    (r) => r.id === first,
+  );
+  assert.equal(inspected.equationDisplay, "name-value");
+  assert.equal(inspected.equationWidth, 720);
+  assert.equal(inspected.displayUnit, "mm");
   assert.deepEqual(
     session.state.plots.map((p) => p.id),
     [plotId],

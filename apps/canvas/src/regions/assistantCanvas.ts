@@ -40,6 +40,13 @@ import {
 } from "./responsePlot.ts";
 import { ANALYSIS_RENDERER } from "./modelAnalysis.ts";
 import { createModelAnalysis } from "./modelAnalysisCommands.ts";
+import {
+  EQUATION_DISPLAY_MODES,
+  MIN_EQUATION_WIDTH,
+  MAX_EQUATION_WIDTH,
+  isEquationDisplayMode,
+  isEquationWidth,
+} from "./equationDisplay.ts";
 import { samplingReference } from "./samplingPlans.ts";
 
 export type CanvasImage = {
@@ -221,6 +228,29 @@ const definitions = {
     properties: { plot: string },
     required: ["plot"],
   },
+  setEquationDisplay: {
+    properties: {
+      region: string,
+      mode: { enum: EQUATION_DISPLAY_MODES },
+      width: {
+        anyOf: [
+          {
+            type: "integer",
+            minimum: MIN_EQUATION_WIDTH,
+            maximum: MAX_EQUATION_WIDTH,
+          },
+          { type: "null" },
+        ],
+      },
+      unit: { type: "string", maxLength: 60 },
+    },
+    required: ["region"],
+    anyOf: [
+      { required: ["mode"] },
+      { required: ["width"] },
+      { required: ["unit"] },
+    ],
+  },
   setResultDisplayUnit: {
     properties: { region: string, unit: { type: "string", maxLength: 60 } },
     required: ["region", "unit"],
@@ -239,7 +269,7 @@ export function assistantCapabilities() {
       deletion:
         "Use deleteObjects to remove a selection of worksheet regions, drawing objects (use drawings[].id, not view), and live worksheet plots in one edit. Live dependencies outside the selection block the batch. Pass deletionIds to inspect_canvas to list the blockers before proposing a change. Do not use it to delete computed evidence or collapse a view.",
       worksheetPresentation:
-        "Use setResultDisplayUnit with a compatible unit, or an empty string for Automatic. This changes presentation only; base quantities and equation source are unchanged.",
+        "Inspect equationDisplay and equationWidth on worksheet regions (omitted means full and Auto). Use setEquationDisplay to set mode (full, name-value, value), width in canvas pixels (null for Auto), or unit (empty string for Automatic). setResultDisplayUnit also changes units alone. Use compatible units only; a dimensionless result cannot display a length unit. These edits leave equation source and base quantities unchanged.",
       tools: ["inspect_canvas", "inspect_plot", "look_at_canvas"],
     },
     editSchema: {
@@ -259,6 +289,7 @@ export function assistantCapabilities() {
                   ...definition.properties,
                 },
                 required: ["operation", ...definition.required],
+                ...("anyOf" in definition ? { anyOf: definition.anyOf } : {}),
                 additionalProperties: false,
               })),
             ],
@@ -774,6 +805,17 @@ export function editCanvas(session: RegionSession, payload: unknown) {
       deleteSelection(session, ids);
     } else if (operation === "deletePlot") {
       session.deletePlot(target(edit.plot));
+    } else if (operation === "setEquationDisplay") {
+      const { mode, width, unit } = edit;
+      if (mode !== undefined && !isEquationDisplayMode(mode))
+        throw Error("Choose a valid equation display mode.");
+      if (width !== undefined && width !== null && !isEquationWidth(width))
+        throw Error("Choose a whole width from 120 to 1100, or Auto.");
+      if (unit !== undefined && typeof unit !== "string")
+        throw Error(
+          "Use a display unit string, or an empty string for Automatic.",
+        );
+      session.setEquationDisplay(target(edit.region), { mode, width, unit });
     } else if (operation === "setResultDisplayUnit") {
       if (typeof edit.unit !== "string" || edit.unit.length > 60)
         throw Error(

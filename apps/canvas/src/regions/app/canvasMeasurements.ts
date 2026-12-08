@@ -34,7 +34,10 @@ export function measureCanvasObjects(
         parts.push(range.getBoundingClientRect());
       }
       if (parts.length) {
-        right = Math.max(...parts.map((r) => r.right));
+        right = Math.max(
+          ...(el.hasAttribute("data-equation-width") ? [rect.right] : []),
+          ...parts.map((r) => r.right),
+        );
         bottom = Math.max(rect.top + 50 * scale, ...parts.map((r) => r.bottom));
       }
     }

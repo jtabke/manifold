@@ -4,8 +4,13 @@ import { measurementUnit } from "./dataSources.ts";
 export function worksheetDisplayUnit(q: Quantity, label: string) {
   if (label.length > 60) throw Error("Use at most 60 characters for the unit.");
   const unit = measurementUnit(label);
-  if (!same(unit.dimension, q.dimension) || !!unit.absolute !== !!q.absolute)
+  if (!same(unit.dimension, q.dimension) || !!unit.absolute !== !!q.absolute) {
+    if (!q.absolute && q.dimension.every((power) => power === 0))
+      throw Error(
+        "This result is unitless. Choose a compatible unit or edit the formula to return a quantity with units.",
+      );
     throw Error("Choose a unit compatible with this result.");
+  }
   const scale = unit.absolute ? 1 : unit.value;
   const fromBase = (value: number) =>
     (value - (unit.absolute ? 273.15 : 0)) / scale;

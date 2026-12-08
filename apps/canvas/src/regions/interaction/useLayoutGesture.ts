@@ -11,10 +11,12 @@ export type LayoutGeometry = Readonly<{
 export function useLayoutGesture(options: {
   geometry: LayoutGeometry;
   zoom: number;
-  cancelVersion?: number;
+  cancelVersion?: unknown;
   minHeight: number;
   minWidth?: number;
+  maxWidth?: number;
   maxHeight?: number;
+  resizeAxis?: "horizontal";
   complete: (geometry: LayoutGeometry, resize: boolean) => void;
   cancel?: () => void;
 }) {
@@ -71,7 +73,8 @@ export function useLayoutGesture(options: {
   }, []);
   return {
     value: preview ?? options.geometry,
-    start(event: PointerEvent, resize = false) {
+    preview,
+    start(event: PointerEvent, resize = false, geometry = options.geometry) {
       if (event.button !== 0 || gesture.current) return;
       event.preventDefault();
       event.stopPropagation();
@@ -82,11 +85,11 @@ export function useLayoutGesture(options: {
         y: event.clientY,
         zoom: options.zoom,
         resize,
-        start: options.geometry,
-        value: options.geometry,
+        start: geometry,
+        value: geometry,
         complete: options.complete,
       };
-      setPreview(options.geometry);
+      setPreview(geometry);
     },
     move(event: PointerEvent) {
       const g = gesture.current;
@@ -96,14 +99,20 @@ export function useLayoutGesture(options: {
       g.value = g.resize
         ? {
             ...g.start,
-            width: Math.max(
-              options.minWidth ?? 320,
-              Math.min(1100, g.start.width + dx),
-            ),
-            height: Math.max(
-              options.minHeight,
-              Math.min(options.maxHeight ?? 750, g.start.height + dy),
-            ),
+            width:
+              options.resizeAxis === "horizontal" && dx === 0
+                ? g.start.width
+                : Math.max(
+                    options.minWidth ?? 320,
+                    Math.min(options.maxWidth ?? 1100, g.start.width + dx),
+                  ),
+            height:
+              options.resizeAxis === "horizontal"
+                ? g.start.height
+                : Math.max(
+                    options.minHeight,
+                    Math.min(options.maxHeight ?? 750, g.start.height + dy),
+                  ),
           }
         : { ...g.start, at: { x: g.start.at.x + dx, y: g.start.at.y + dy } };
       previewFrame.schedule(g.value);

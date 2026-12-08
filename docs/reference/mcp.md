@@ -121,9 +121,14 @@ IDs. Discover IDs rather than assuming labels are unique. Pixels are not numeric
 | `operation_status` | Look up mutation `operationId` in the current tab recovery session.                                                                                 |
 
 Supported edits include worksheet/model authoring, drawings/connectors, grouping, placement,
-worksheet plots and scalar-model analysis setup. Use `capabilities` for exact payloads. This
-is not every UI action. Plot/analysis creation never implicitly computes. Declared model input
-units govern numeric edits; worksheet projections may use different solver units.
+worksheet plots and scalar-model analysis setup. Use `capabilities` for exact payloads.
+For a scalar equation, `inspect_equation` and worksheet inspection report the stored
+`equationDisplay`, `equationWidth` and `displayUnit`, when set. Use `setEquationDisplay`
+with a region ID and at least one of `mode` (`full`, `name-value`, `value`), `width`
+(120–1100 canvas pixels, or `null` for Auto), or `unit` (a compatible unit, or `""`
+for Automatic). These settings do not change the source, dependencies, or quantities.
+Plot and analysis creation never implicitly compute. Declared model input units govern
+numeric edits; worksheet projections may use different solver units.
 
 **Every accepted-state mutation** (`edit_canvas`, `apply_proposal`, `undo`, `redo`, `compute`,
 `start_compute`, `cancel_compute`) requires:

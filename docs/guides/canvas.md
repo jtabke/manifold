@@ -381,6 +381,20 @@ canvas, release to accept once, or press Escape during the gesture to cancel. On
 restores the original value. Calculated results and CSV measurements are read-only here.
 Closing the inspector restores ordinary equation editing; tracing creates no links.
 
+### Fit an equation or show only its result
+
+Equations fit their contents up to a default width limit. Select a scalar equation
+and drag its right edge to give the result more room or to wrap it below the
+formula. Use **Display** to set an exact width, **Reset to auto**, or choose
+**Full equation**, **Name + value**, or **Value only**. The equation still
+calculates in every mode. Double-click to edit the source; tracing shows the full
+formula. Display settings travel with the workspace and support **Undo**.
+
+**Display → Display unit** changes how a compatible quantity is shown without
+changing its value. For example, a length can display in mm rather than m. Dividing
+that length by `1 mm` gives a unitless number; to display the length in mm, keep
+the length in the formula and set its display unit to `mm`.
+
 ### Live values in notes
 
 In a worksheet note, type `@` and a quantity name. Choose **Show value of …** instead of

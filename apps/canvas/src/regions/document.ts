@@ -90,6 +90,12 @@ import {
   validPlotColors,
   responseQuantity,
 } from "./responsePlot.ts";
+import {
+  isEquationDisplayMode,
+  isEquationWidth,
+  type EquationDisplayEdit,
+  type EquationDisplayMode,
+} from "./equationDisplay.ts";
 import { worksheetDisplayUnit } from "./worksheetDisplayUnit.ts";
 export type Point = { x: number; y: number };
 export type Region = {
@@ -101,6 +107,8 @@ export type Region = {
   requirement?: boolean;
   interfaceHidden?: boolean;
   displayUnit?: string;
+  equationDisplay?: EquationDisplayMode;
+  equationWidth?: number;
   data?: CsvData;
   external?: ExternalReference;
   source?: {
@@ -1350,6 +1358,52 @@ export class RegionSession {
       this.document,
     );
     this.emit();
+  }
+  setEquationDisplay(id: string, changes: EquationDisplayEdit) {
+    const { mode, width, unit } = changes;
+    if (mode === undefined && width === undefined && unit === undefined)
+      throw Error("Specify an equation display change.");
+    if (mode !== undefined && !isEquationDisplayMode(mode))
+      throw Error("Choose a valid equation display mode.");
+    if (width !== undefined && width !== null && !isEquationWidth(width))
+      throw Error("Choose a whole width from 120 to 1100, or Auto.");
+    if (unit !== undefined && (typeof unit !== "string" || unit.length > 60))
+      throw Error("Use a display unit up to 60 characters, or Automatic.");
+    const p = project(this.state),
+      s = p.statements.get(id),
+      old = this.state.regions.find((r) => r.id === id);
+    if (
+      !old ||
+      old.data ||
+      old.external ||
+      s?.relation !== "=" ||
+      this.state.dataRelations?.some((relation) => relation.output === id)
+    )
+      throw Error("Choose a scalar equation or quantity.");
+    if (mode === "name-value" && s.anonymous)
+      throw Error("An unnamed result has no name to display.");
+    const edit = new PageEdit(this.state),
+      region = edit.region(id)!;
+    if (mode === "full") delete region.equationDisplay;
+    else if (mode !== undefined) region.equationDisplay = mode;
+    if (width === null) delete region.equationWidth;
+    else if (width !== undefined) region.equationWidth = width;
+    if (unit !== undefined) {
+      const label = unit.trim();
+      if (label) {
+        const quantity = responseQuantity(p, id);
+        if (!quantity)
+          throw Error("Resolve this result before setting its display unit.");
+        worksheetDisplayUnit(quantity, label);
+        region.displayUnit = label;
+      } else delete region.displayUnit;
+    }
+    if (
+      old.equationDisplay !== region.equationDisplay ||
+      old.equationWidth !== region.equationWidth ||
+      old.displayUnit !== region.displayUnit
+    )
+      this.apply(edit.page);
   }
   setResultDisplayUnit(id: string, value: string) {
     const edit = new PageEdit(this.state),

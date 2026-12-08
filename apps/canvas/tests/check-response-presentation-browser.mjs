@@ -35,8 +35,11 @@ try {
   const result = region("span = 2*length");
   const displayed = result.locator('[data-result-for="span"]');
   await expect(displayed).toHaveText("= 0.04 m");
-  await result.getByRole("button", { name: "Display units for span" }).click();
-  const units = page.getByRole("dialog", { name: "Result units" });
+  const display = result.getByRole("button", {
+    name: "Display options for span",
+  });
+  await display.click();
+  const units = page.getByRole("dialog", { name: "Equation display" });
   await expect(units).toBeVisible();
   expect(
     await units.evaluate((node) => ({
@@ -53,7 +56,77 @@ try {
   await units.getByRole("button", { name: "Apply" }).click();
   await expect(displayed).toHaveText("= 40 mm");
 
-  await result.click({ position: { x: 400, y: 25 } });
+  const selectResult = () => result.click({ position: { x: 2, y: 2 } });
+  const onOneLine = () =>
+    result.evaluate((node) => {
+      const math = node.querySelector("math").getBoundingClientRect();
+      const reading = node.querySelector(".er-result").getBoundingClientRect();
+      return reading.left >= math.right;
+    });
+  await expect.poll(onOneLine).toBe(true);
+  await display.click();
+  await units
+    .getByRole("spinbutton", { name: "Width (canvas px)" })
+    .fill("160");
+  await units.getByRole("button", { name: "Apply" }).click();
+  await expect.poll(onOneLine).toBe(false);
+  await selectResult();
+  const handle = result.locator(".er-equation-resize");
+  const box = await handle.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + box.height / 2, { steps: 4 });
+  await expect.poll(onOneLine).toBe(true);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(result).toHaveAttribute("data-equation-width", "160");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(onOneLine).toBe(true);
+  await expect(result).not.toHaveAttribute("data-equation-width", "160");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(result).toHaveAttribute("data-equation-width", "160");
+
+  await display.click();
+  await units
+    .getByRole("combobox", { name: "Show" })
+    .selectOption("name-value");
+  await units.getByRole("button", { name: "Reset to auto" }).click();
+  await units.getByRole("button", { name: "Apply" }).click();
+  await expect(result).not.toHaveAttribute("data-equation-width", /./);
+  await expect(displayed).toHaveText(/span\s*= 40 mm/);
+  const resultId = await result.getAttribute("data-region-id");
+  await expect
+    .poll(async () => {
+      const saved = (await readWorkspace(page)).page.regions.find(
+        (region) => region.id === resultId,
+      );
+      return [saved?.equationDisplay, saved?.equationWidth, saved?.displayUnit];
+    })
+    .toEqual(["name-value", undefined, "mm"]);
+  await page.reload();
+  await expect(result).toHaveAttribute("data-equation-display", "name-value");
+  await expect(displayed).toHaveText(/span\s*= 40 mm/);
+  await display.click();
+  await units.getByRole("combobox", { name: "Show" }).selectOption("value");
+  await units.getByRole("button", { name: "Apply" }).click();
+  await expect(displayed).toHaveText("40 mm");
+  await selectResult();
+  const compactHandle = await handle.boundingBox();
+  const centerX = compactHandle.x + compactHandle.width / 2;
+  const centerY = compactHandle.y + compactHandle.height / 2;
+  await page.mouse.move(centerX, centerY);
+  await page.mouse.down();
+  await page.mouse.move(centerX, centerY + 35, { steps: 4 });
+  await page.mouse.up();
+  await expect(result).not.toHaveAttribute("data-equation-width", /./);
+  await display.click();
+  await units.getByRole("combobox", { name: "Show" }).selectOption("full");
+  await units.getByRole("button", { name: "Apply" }).click();
+  await expect(displayed).toHaveText("= 40 mm");
+  await selectResult();
   await page.keyboard.press("Control+k");
   await page
     .getByRole("textbox", { name: "Search commands", exact: true })
@@ -299,7 +372,7 @@ try {
   await expect(plot).toHaveCount(1);
   await expect(plot.locator(".er-response-line")).toHaveCount(3);
 
-  await result.click({ position: { x: 400, y: 25 } });
+  await selectResult();
   await page.keyboard.press("Backspace");
   const blockers = page.getByRole("region", { name: "Deletion references" });
   await expect(blockers).toContainText("span, reach, near_reach vs length");
@@ -335,10 +408,23 @@ try {
   await editor.press("End");
   await editor.press("Backspace");
   await expect(editor).toHaveValue("span = 2*length");
-  await expect(result).toHaveCount(1);
+  await editor.fill("span = (2*length)/(1 mm)");
+  await editor.press("Escape");
+  await expect(displayed).toHaveText("= 400");
+  await display.click();
+  await expect(units).toContainText("This result is unitless");
+  await units.getByRole("button", { name: "Reset unit" }).click();
+  await units.getByRole("button", { name: "Apply" }).click();
+  await display.click();
+  await units.getByRole("textbox", { name: "Display unit" }).fill("mm");
+  await units.getByRole("button", { name: "Apply" }).click();
+  await expect(units.getByRole("alert")).toContainText(
+    "This result is unitless",
+  );
+  await units.getByRole("button", { name: "Cancel" }).click();
   expect(errors).toEqual([]);
   console.log(
-    "Canvas result units, matching series colors, keyboard and pointer highlighting, automatic axes and reload pass.",
+    "Canvas equation resize, display modes, result units, plot colors, highlighting, automatic axes and reload pass.",
   );
 } finally {
   await browser.close();

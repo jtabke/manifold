@@ -208,6 +208,16 @@ function ProposalReview({
       <details className="assistant-review-details">
         <summary>Review changes and diagnostics</summary>
         {proposal.diff.regions.map((change) => {
+          const sameSource =
+            change.before &&
+            change.after &&
+            change.before.text === change.after.text;
+          const displayChanged =
+            sameSource &&
+            (change.before?.equationDisplay !== change.after?.equationDisplay ||
+              change.before?.equationWidth !== change.after?.equationWidth);
+          const display = (region: typeof change.before) =>
+            `${region?.equationDisplay === "name-value" ? "Name + value" : region?.equationDisplay === "value" ? "Value only" : "Full equation"} · ${region?.equationWidth ? `${region.equationWidth} canvas px` : "Auto width"} · ${region?.displayUnit || "Automatic units"}`;
           const unitOnly =
             !!change.before &&
             !!change.after &&
@@ -217,13 +227,15 @@ function ProposalReview({
             <div key={change.id} className="assistant-source-diff">
               <div className="assistant-change-heading">
                 <strong>
-                  {unitOnly
-                    ? "Change result display units"
-                    : change.before
-                      ? change.after
-                        ? "Revise source"
-                        : "Remove source"
-                      : "Add source"}
+                  {displayChanged
+                    ? "Change equation display"
+                    : unitOnly
+                      ? "Change result display units"
+                      : change.before
+                        ? change.after
+                          ? "Revise source"
+                          : "Remove source"
+                        : "Add source"}
                 </strong>
                 <button type="button" onClick={() => show(change.id)}>
                   Show source on canvas
@@ -231,17 +243,25 @@ function ProposalReview({
               </div>
               <details>
                 <summary>
-                  {unitOnly ? "View display units" : "View source diff"}
+                  {displayChanged
+                    ? "View equation display"
+                    : unitOnly
+                      ? "View display units"
+                      : "View source diff"}
                 </summary>
                 <del aria-label="Before">
-                  {unitOnly
-                    ? change.before?.displayUnit || "Automatic"
-                    : change.before?.text || "(new region)"}
+                  {displayChanged
+                    ? display(change.before)
+                    : unitOnly
+                      ? change.before?.displayUnit || "Automatic"
+                      : change.before?.text || "(new region)"}
                 </del>
                 <ins aria-label="After">
-                  {unitOnly
-                    ? change.after?.displayUnit || "Automatic"
-                    : change.after?.text || "(removed)"}
+                  {displayChanged
+                    ? display(change.after)
+                    : unitOnly
+                      ? change.after?.displayUnit || "Automatic"
+                      : change.after?.text || "(removed)"}
                 </ins>
               </details>
             </div>

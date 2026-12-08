@@ -97,17 +97,6 @@ export function ResultUnitControl({
   save: (unit: string) => void;
 }) {
   const [draft, setDraft] = useState<string>();
-  const input = useRef<HTMLInputElement>(null);
-  const inputId = useId();
-  let preview = display(value);
-  if (draft?.trim()) {
-    try {
-      const conversion = worksheetDisplayUnit(value, draft.trim());
-      preview = `${Number(conversion.fromBase(value.value).toPrecision(6))} ${conversion.label}`;
-    } catch {
-      preview = "—";
-    }
-  }
   return (
     <>
       <button
@@ -131,41 +120,70 @@ export function ResultUnitControl({
             save(draft);
           }}
         >
-          <label htmlFor={inputId}>Display unit</label>
-          <div className="er-settings-input-row">
-            <input
-              ref={input}
-              id={inputId}
-              type="text"
-              autoFocus
-              autoComplete="off"
-              spellCheck={false}
-              value={draft}
-              maxLength={60}
-              aria-describedby={`${inputId}-hint`}
-              placeholder="Automatic"
-              onChange={(e) => setDraft(e.target.value)}
-            />
-            <button
-              type="reset"
-              disabled={!draft}
-              onClick={() => {
-                setDraft("");
-                input.current?.focus();
-              }}
-            >
-              Reset
-            </button>
-          </div>
-          <p id={`${inputId}-hint`} className="er-settings-hint">
-            Use a compatible unit, such as mm or mm².
-          </p>
-          <div className="er-settings-preview">
-            <span>Result preview</span>
-            <output htmlFor={inputId}>{preview}</output>
-          </div>
+          <ResultUnitFields value={value} draft={draft} setDraft={setDraft} />
         </DisplaySettings>
       )}
+    </>
+  );
+}
+
+export function ResultUnitFields({
+  value,
+  draft,
+  setDraft,
+}: {
+  value: Quantity;
+  draft: string;
+  setDraft: (unit: string) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const inputId = useId();
+  let preview = display(value);
+  if (draft.trim()) {
+    try {
+      const conversion = worksheetDisplayUnit(value, draft.trim());
+      preview = `${Number(conversion.fromBase(value.value).toPrecision(6))} ${conversion.label}`;
+    } catch {
+      preview = "—";
+    }
+  }
+  return (
+    <>
+      <label htmlFor={inputId}>Display unit</label>
+      <div className="er-settings-input-row">
+        <input
+          ref={input}
+          id={inputId}
+          type="text"
+          autoFocus
+          autoComplete="off"
+          spellCheck={false}
+          value={draft}
+          maxLength={60}
+          aria-describedby={`${inputId}-hint`}
+          placeholder="Automatic"
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <button
+          type="reset"
+          disabled={!draft}
+          onClick={() => {
+            setDraft("");
+            input.current?.focus();
+          }}
+        >
+          Reset unit
+        </button>
+      </div>
+      <p id={`${inputId}-hint`} className="er-settings-hint">
+        {value.dimension.every((power) => power === 0)
+          ? "This result is unitless. To display a length unit such as mm, the formula must return a length."
+          : "Use a compatible unit, such as mm or mm²."}
+      </p>
+      <div className="er-settings-preview">
+        <span>Result preview</span>
+        <output htmlFor={inputId}>{preview}</output>
+      </div>
     </>
   );
 }

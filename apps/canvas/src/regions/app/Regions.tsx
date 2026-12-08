@@ -4603,7 +4603,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   overlaps.clear();
                 if (
                   (e.target as Element).closest(
-                    "[data-drawing-surface],[data-drawing-editor]",
+                    "[data-drawing-surface],[data-drawing-editor],.er-equation-resize,.er-equation-display",
                   )
                 )
                   return;
@@ -5928,6 +5928,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                       original={original}
                       sources={accepted.sources}
                       version={acceptedDocument}
+                      zoom={zoom}
                       places={places}
                       visible={(id) =>
                         !hiddenObjects.has(id) &&
@@ -6042,6 +6043,34 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           if (!beforeModelAction())
                             throw Error("Finish the current edit first.");
                           session.setResultDisplayUnit(id, unit);
+                        },
+                        setEquationDisplay: (id, changes) => {
+                          if (session.document !== acceptedDocument)
+                            throw Error(
+                              "The worksheet changed. Reopen Display and try again.",
+                            );
+                          if (!beforeModelAction())
+                            throw Error("Finish the current edit first.");
+                          if (session.document !== acceptedDocument)
+                            throw Error(
+                              "The worksheet changed. Reopen Display and try again.",
+                            );
+                          session.setEquationDisplay(id, changes);
+                        },
+                        resizeEquation: (id, width) => {
+                          try {
+                            if (
+                              session.document !== acceptedDocument ||
+                              !beforeModelAction() ||
+                              session.document !== acceptedDocument
+                            )
+                              throw Error(
+                                "The worksheet changed. Try resizing again.",
+                              );
+                            session.setEquationDisplay(id, { width });
+                          } catch (error) {
+                            setMessage((error as Error).message);
+                          }
                         },
                         inspectResult: (id, name) => {
                           setSelectionDetail({ owner: id, kind: "result" });

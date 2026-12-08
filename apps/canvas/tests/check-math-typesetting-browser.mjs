@@ -21,6 +21,7 @@ const cases = [
   ["product", "(2+3)*4", "mrow", "20"],
   ["functions", "max(sin(30 deg),cos(60 deg))", "mi", "0.5"],
   ["fraction", "(1+2)/(3+4)", "mfrac", "0.428571"],
+  ["autofit", "12345+12345+12345+12345+12345+12345+12345+12345", "mo", "98760"],
   [
     "longline",
     "sqrt(1+2+3+4+5+6+7+8+9+10+11+12+13+14+15+16+17+18+19+20)",
@@ -73,6 +74,13 @@ try {
     expect(
       await page.evaluate(() => document.fonts.check('26px "STIX Two Math"')),
     ).toBe(true);
+    const autoFit = await region("autofit").evaluate((node) => ({
+      width: node.offsetWidth,
+      formulaRight: node.querySelector("math").getBoundingClientRect().right,
+      resultLeft: node.querySelector(".er-result").getBoundingClientRect().left,
+    }));
+    expect(autoFit.width).toBeGreaterThan(565);
+    expect(autoFit.resultLeft).toBeGreaterThan(autoFit.formulaRight);
     const text = async (id) =>
       (await region(id).locator("math").textContent())
         .replaceAll("⁡", "")
