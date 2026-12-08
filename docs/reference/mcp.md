@@ -64,7 +64,7 @@ request. After disconnecting, changing scope requires another explicit enable ac
 
 | Scope           | Agent authority                                                                                                                  |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `read-only`     | Inspect content/images, status/activity and native exports. No proposals, edits or computation.                                  |
+| `read-only`     | Inspect content/images, status/activity and workspace exports. No proposals, edits or computation.                                  |
 | `proposal-only` | Read and prepare proposals. Only a human can **Apply agent proposal** in the canvas after reviewing its changes and diagnostics. |
 | `edit`          | Read, propose, apply supported edits and use shared Undo/Redo; no computation.                                                   |
 | `full-control`  | All supported tools, including explicit registered computation and cancellation.                                                 |
@@ -230,12 +230,20 @@ come from MCP client metadata and are not identity verification. The activity re
 Undo action; it does not claim the reversed entry was authored by that agent. Nothing relabels
 human edits or creates a second history owner. This is not a durable provenance/audit trail.
 
-## Portable native export
+## Workspace export
 
-`export_workspace({expectedDocumentId})` captures an immutable `.manifold` snapshot through
-the existing native export owner. It returns `snapshotId`, document/evidence versions,
-filename, MIME type, UTF-8 byte length and `chunkCount`. No filesystem path or arbitrary write
-permission is accepted. All scopes can export because they already grant content reads.
+`export_workspace({expectedDocumentId, format?})` captures an immutable snapshot. Omit `format`
+or use `"manifold"` for a native `.manifold` file. Use `"json-canvas"` for the same
+[text-only `.canvas` map](../guides/canvas.md#save-open-and-share) as the File menu, with a 2 MiB
+UTF-8 limit. It does not preserve engineering state, evidence, or links and cannot be opened in
+Manifold. The built-in assistant cannot download files; use the File menu for a local download
+or an authorized MCP client to retrieve the bytes.
+
+The tool returns `snapshotId`, document/evidence versions, `format`, `filename`, MIME type,
+UTF-8 byte length and `chunkCount`. For `"json-canvas"` it also returns `nodeCount` and
+`omittedRegionCount` (excluded worksheet regions only, not artifacts or other objects). No
+filesystem path or arbitrary write permission is accepted. All scopes can export because they
+already grant content reads.
 
 Call `read_export({snapshotId,index})` for each zero-based index in order. Concatenate the
 returned `text` strings **before** UTF-8 encoding or saving the file with your own client's

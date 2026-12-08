@@ -4,7 +4,8 @@ A `.manifold` file is UTF-8 JSON, not a ZIP archive or executable program. The
 extension denotes portable authored work and retained computation evidence;
 browser autosave uses a separate incremental storage protocol. This reference
 describes the current canvas writer and foundation reader. The format remains
-repository-local and experimental.
+repository-local and experimental. The separate JSON Canvas (`.canvas`) export is a
+text-only worksheet map, not a `.manifold` file or a format that Manifold can open.
 
 ## Canvas envelope
 

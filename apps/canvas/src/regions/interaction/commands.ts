@@ -76,6 +76,7 @@ type SimpleOperation =
   | "workspace.open"
   | "workspace.export"
   | "workspace.download"
+  | "workspace.export-json-canvas"
   | "workspace.cleanup"
   | "system.explore"
   | "marking.open";
@@ -686,6 +687,15 @@ export function workspaceCommands(
     ["workspace.open", "Open workspace", "import"],
     ["workspace.export", "Save workspace file", "reference"],
     ["workspace.download", "Download workspace copy", "reference"],
+    [
+      "workspace.export-json-canvas",
+      "Export JSON Canvas map",
+      "reference",
+      undoEffect(
+        "none",
+        "Downloads worksheet text without changing saved work or history.",
+      ),
+    ],
   ];
   if (c.supportsArtifacts)
     definitions.push([
@@ -722,7 +732,9 @@ export function workspaceCommands(
             ? [label, "export", "save as", "backup", ".manifold"]
             : id === "workspace.open"
               ? [label, "file", "import", ".manifold"]
-              : [label],
+              : id === "workspace.export-json-canvas"
+                ? [label, "file", "download", "Obsidian", ".canvas"]
+                : [label],
       unavailable,
       parameters: {},
       preview: label,

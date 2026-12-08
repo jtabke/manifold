@@ -567,6 +567,13 @@ Files currently contain one page, not a tabbed multi-page document.
 - Search for **Download workspace copy** to use your browser's download behavior instead.
   If your browser doesn't support the save picker, the header shows **Download** and
   Ctrl/Cmd+S follows your browser's download settings, including whether to ask where to save.
+- **File → Export JSON Canvas map…** downloads a [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/)
+  `.canvas` file for sharing in apps such as Obsidian. It shows the accepted, top-level worksheet
+  text as positioned cards. It shows the source text without applying scenario overrides or
+  resolving links and embeds. Card sizes and positions are approximate.
+  The map omits model interiors, source-backed regions, plots, drawings, groups, dependency arrows
+  and computation results. Finish or cancel any pending edit first. This is not a backup:
+  Manifold does not open `.canvas` files. Keep the `.manifold` file to continue work.
 - **File → Open file…** (Ctrl/Cmd+O), or dropping a `.manifold`/legacy JSON file,
   validates the file and loads it under a fresh canvas URL after preserving current work.
   Cancelling the picker or choosing an invalid file leaves current work intact.

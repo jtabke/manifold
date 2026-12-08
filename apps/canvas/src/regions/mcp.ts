@@ -548,13 +548,21 @@ export function createMcpCanvas(
         if (name === "export_workspace") {
           draftGuard();
           guard(args.expectedDocumentId);
-          const text = workspace.export();
+          const format = args.format === undefined ? "manifold" : args.format;
+          if (format !== "manifold" && format !== "json-canvas")
+            throw new McpError(
+              "INVALID_ARGUMENTS",
+              'Export format must be "manifold" or "json-canvas"',
+            );
+          const map =
+            format === "json-canvas" ? workspace.exportJsonCanvas() : undefined;
+          const text = map?.text ?? workspace.export();
           snapshot = {
             id: crypto.randomUUID(),
             text,
             documentId: session.document.id,
             evidenceSequence: session.evidenceSequence,
-            byteLength: new Blob([text]).size,
+            byteLength: map?.byteLength ?? new Blob([text]).size,
           };
           log(name, "captured");
           return {
@@ -562,7 +570,12 @@ export function createMcpCanvas(
             sessionId: state.sessionId,
             documentId: snapshot.documentId,
             evidenceSequence: snapshot.evidenceSequence,
-            filename: "manifold-workspace.manifold",
+            format,
+            filename: map?.filename ?? "manifold-workspace.manifold",
+            ...(map && {
+              nodeCount: map.nodeCount,
+              omittedRegionCount: map.omittedRegionCount,
+            }),
             mediaType: "application/json",
             encoding: "utf-8",
             byteLength: snapshot.byteLength,

@@ -63,6 +63,7 @@ to an open browser tab. Export returns the same native archive format used by th
 | `compute(reference, scope?)` | Explicitly schedule execution; return `{ id, completion, cancel }`. Await `completion` and inspect its status and receipt. |
 | `undo(expectedDocumentId)` / `redo(expectedDocumentId)` | Use the shared owner's session history. No-op if that direction has no history. |
 | `export()` | Return a coherent native archive string including retained evidence/resources. Session Undo history is not file history. |
+| `exportJsonCanvas()` | Return `{ text, filename, byteLength, nodeCount, omittedRegionCount }` for a JSON Canvas 1.0 `.canvas` map. Only top-level, accepted worksheet text is projected; layouts are approximate. Omitted regions are counted separately from other objects, which are not exported. Read-only, 2 MiB limit, no filesystem access. Not a native backup. |
 | `dispose()` | Cancel owned work and release the host. Idempotent; other operations reject afterward. |
 
 `Command`, `Document`, `Json`, `Reference`, `Scope`, `ModelFamily`, `ModelDescription`,

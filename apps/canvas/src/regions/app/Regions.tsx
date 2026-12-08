@@ -236,6 +236,18 @@ import {
   type ArtifactFocus,
 } from "../artifacts";
 
+function downloadJson(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  try {
+    link.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
 const noSelection: readonly string[] = Object.freeze([]);
 const label = (name: string) => (name === "T_inf" ? "T∞" : name);
 const SystemOverview = lazy(() => import("../renderers/SystemOverview"));
@@ -2486,15 +2498,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             if (destination) {
               await writeWorkspaceFile(destination, blob);
             } else {
-              const url = URL.createObjectURL(blob);
-              const link = document.createElement("a");
-              link.href = url;
-              link.download = filename();
-              try {
-                link.click();
-              } finally {
-                setTimeout(() => URL.revokeObjectURL(url), 1000);
-              }
+              downloadJson(blob, filename());
             }
           };
         },
@@ -2509,6 +2513,22 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         );
     } catch (error) {
       setMessage(`Could not save workspace file: ${(error as Error).message}`);
+    }
+  };
+  const downloadJsonCanvas = () => {
+    try {
+      const map = workspace.exportJsonCanvas(workspaceEdits);
+      downloadJson(
+        new Blob([map.text], { type: "application/json" }),
+        map.filename,
+      );
+      setMessage(
+        `JSON Canvas map downloaded (${map.nodeCount} ${map.nodeCount === 1 ? "card" : "cards"}). It contains worksheet text only. Use .manifold to save the full workspace.`,
+      );
+    } catch (error) {
+      setMessage(
+        `Could not export JSON Canvas map: ${(error as Error).message}`,
+      );
     }
   };
   const targetAt = (x: number, y: number): LinkTarget | undefined => {
@@ -3579,6 +3599,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         "workspace.open": () => void pickWorkspace(),
         "workspace.export": () => void saveWorkspaceFile(),
         "workspace.download": () => void saveWorkspaceFile("download"),
+        "workspace.export-json-canvas": downloadJsonCanvas,
         "workspace.cleanup": () => {
           if (finishCommandEdit()) setCleanupOpen(true);
         },
@@ -4002,6 +4023,14 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             >
               <FileInput size={16} />
               <span>Open file…</span>
+            </button>
+            <button
+              type="button"
+              title="Download a text-only worksheet map, not a .manifold backup"
+              onClick={downloadJsonCanvas}
+            >
+              <Download size={16} />
+              <span>Export JSON Canvas map…</span>
             </button>
             {artifactMode && <small>{browserSaveStatus}</small>}
             {workspace.copyOutOfDate() && (

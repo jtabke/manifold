@@ -8,6 +8,7 @@ import {
   type WorkspaceFileLink,
 } from "./workspaceFileLink.ts";
 import { canvasSchemas } from "./canvasDocument.ts";
+import { exportJsonCanvas } from "./jsonCanvasExport.ts";
 import { archive, decodeWorkspace, inspectWorkspace } from "../artifacts.ts";
 import { RegionSession } from "../document.ts";
 import { markCanvasPrimary } from "./canvasBootstrap.ts";
@@ -256,6 +257,12 @@ export function canvasWorkspace(config: {
         }
         return "saved";
       }),
+    exportJsonCanvas: (edits: WorkspaceEdits) => {
+      if (edits.read().editing)
+        throw Error("Finish or cancel pending edits before exporting.");
+      // This map cannot protect native work on leaving; never set `exported`.
+      return exportJsonCanvas(session.document);
+    },
     newCanvas: (edits: WorkspaceEdits) =>
       transition(async () => {
         if (!(await readyToLeave(edits))) return;

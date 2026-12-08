@@ -144,12 +144,18 @@ export const mcpTools = [
   ),
   tool(
     "export_workspace",
-    "Capture an immutable native .manifold snapshot through the existing export owner. Returns metadata and snapshotId, not a server filesystem path. Use read_export for ordered text chunks and concatenate before saving as UTF-8. Only one snapshot retained per connection.",
-    schema(guard, ["expectedDocumentId"]),
+    "Capture an immutable export. Default manifold is a native .manifold workspace; json-canvas is a text-only JSON Canvas 1.0 .canvas map, not a backup. Returns metadata and snapshotId, not a server filesystem path. Use read_export for ordered text chunks. One snapshot per connection.",
+    schema(
+      {
+        ...guard,
+        format: { type: "string", enum: ["manifold", "json-canvas"] },
+      },
+      ["expectedDocumentId"],
+    ),
   ),
   tool(
     "read_export",
-    "Read an ordered native snapshot text chunk by zero-based index. Concatenate all chunks before UTF-8 encoding; the assembled file includes retained computation evidence and can be reopened in Manifold.",
+    "Read a captured export text chunk by zero-based index. Concatenate all chunks before UTF-8 encoding and use the filename from export_workspace.",
     schema({ snapshotId: string, index: { type: "integer", minimum: 0 } }, [
       "snapshotId",
       "index",

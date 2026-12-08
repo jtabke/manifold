@@ -1,5 +1,6 @@
 import { startWriting } from "./browser-workspace.mjs";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -147,6 +148,20 @@ try {
   ).toHaveValue("read-only");
   await connect("read-only");
   const initial = await call("inspect_workspace");
+  const exportTool = (await client.listTools()).tools.find(
+    ({ name }) => name === "export_workspace",
+  );
+  assert.deepEqual(exportTool.inputSchema.properties.format.enum, [
+    "manifold",
+    "json-canvas",
+  ]);
+  assert(exportTool.annotations.readOnlyHint);
+  const emptyMap = await call("export_workspace", {
+    format: "json-canvas",
+    expectedDocumentId: initial.documentId,
+  });
+  assert.equal(emptyMap.nodeCount, 0);
+  assert.equal(emptyMap.filename, "manifold-workspace.canvas");
   // The compact connection controls remain usable on phones without covering the canvas.
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 900 });
@@ -427,10 +442,29 @@ try {
     (await call("operation_status", { operationId: args.operationId })).status,
     "accepted",
   );
+  assert.equal(
+    errorCode(
+      await raw("export_workspace", {
+        format: "json-canvas",
+        expectedDocumentId: (await call("inspect_workspace")).documentId,
+      }),
+    ),
+    "HUMAN_DRAFT_ACTIVE",
+  );
   await page.keyboard.press("Escape");
+  const expectedDocumentId = (await call("inspect_workspace")).documentId;
+  for (const [args, code] of [
+    [{ format: "csv", expectedDocumentId }, "INVALID_ARGUMENTS"],
+    [
+      { format: "json-canvas", expectedDocumentId: initial.documentId },
+      "STALE_DOCUMENT",
+    ],
+  ])
+    assert.equal(errorCode(await raw("export_workspace", args)), code);
   const snapshot = await call("export_workspace", {
-    expectedDocumentId: (await call("inspect_workspace")).documentId,
+    expectedDocumentId,
   });
+  assert.equal(snapshot.format, "manifold");
   const chunks = [];
   for (let index = 0; index < snapshot.chunkCount; index++)
     chunks.push(
@@ -439,8 +473,54 @@ try {
     );
   const native = chunks.join("");
   assert.equal(new Blob([native]).size, snapshot.byteLength);
+  const map = await call("export_workspace", {
+    format: "json-canvas",
+    expectedDocumentId,
+  });
+  assert.equal(map.format, "json-canvas");
+  assert.equal(
+    errorCode(
+      await raw("read_export", { snapshotId: snapshot.snapshotId, index: 0 }),
+    ),
+    "SNAPSHOT_NOT_FOUND",
+  );
+  assert.equal(
+    errorCode(
+      await raw("read_export", {
+        snapshotId: map.snapshotId,
+        index: map.chunkCount,
+      }),
+    ),
+    "INVALID_ARGUMENTS",
+  );
+  const mapChunks = [];
+  for (let index = 0; index < map.chunkCount; index++)
+    mapChunks.push(
+      (await call("read_export", { snapshotId: map.snapshotId, index })).text,
+    );
+  const mapBytes = mapChunks.join("");
+  assert.equal(new Blob([mapBytes]).size, map.byteLength);
+  assert.equal(JSON.parse(mapBytes).nodes.length, map.nodeCount);
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  const downloading = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "Export JSON Canvas map…", exact: true })
+    .click();
+  const download = await downloading;
+  assert.equal(download.suggestedFilename(), map.filename);
+  assert.equal(await readFile(await download.path(), "utf8"), mapBytes);
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Use .manifold to save the full workspace" }),
+  ).toBeVisible();
+  assert.equal(
+    (await call("inspect_workspace")).documentId,
+    expectedDocumentId,
+  );
   const restored = await openHeadlessWorkspace(native);
   try {
+    assert.equal(restored.exportJsonCanvas().text, mapBytes);
     assert.equal(restored.models().length, 1);
     assert(
       restored

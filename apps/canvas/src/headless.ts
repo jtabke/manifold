@@ -3,6 +3,7 @@ import * as f from "@manifold/foundation";
 import { RegionSession } from "./regions/document.ts";
 import { archive, decodeWorkspace } from "./regions/artifacts.ts";
 import { canvasSchemas } from "./regions/app/canvasDocument.ts";
+import { exportJsonCanvas } from "./regions/app/jsonCanvasExport.ts";
 import { modelReference } from "./regions/modelCommands.ts";
 import type { ModelFamily } from "./regions/modelFamilies.ts";
 import {
@@ -364,6 +365,13 @@ function host(session: RegionSession, ownsSession = true) {
       check();
       return headlessOperation("export", () =>
         archive(session.native(session.capture())),
+      );
+    },
+    /** JSON Canvas 1.0 map of authored worksheet text. Not a native backup. */
+    exportJsonCanvas() {
+      check();
+      return headlessOperation("exportJsonCanvas", () =>
+        exportJsonCanvas(session.document),
       );
     },
     /** Cancels owned work. Idempotent; all other operations reject after closing. */

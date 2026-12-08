@@ -307,6 +307,17 @@ for (const blocked of [false, true]) {
   const h = await setup({
     configure: () => ({ blocked, error: "Injected unavailable local save" }),
   });
+  h.buffer.editing = "draft";
+  assert.throws(
+    () => h.workspace.exportJsonCanvas(h.edits),
+    /Finish or cancel/,
+  );
+  assert.equal(h.buffer.editing, "draft", "map export does not commit a draft");
+  h.buffer.editing = undefined;
+  assert.equal(
+    h.workspace.exportJsonCanvas(h.edits).filename,
+    "manifold-workspace.canvas",
+  );
   await assert.rejects(h.workspace.newCanvas(h.edits), /Export current work/);
   await assert.rejects(h.workspace.open(file, h.edits), /Export current work/);
   assert.equal(h.destinations.size, 0);

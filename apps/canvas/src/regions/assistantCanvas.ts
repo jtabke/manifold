@@ -273,6 +273,8 @@ export function assistantCapabilities() {
         "Inspect equationDisplay and equationWidth on worksheet regions (omitted means full and Auto). Use setEquationDisplay to set mode (full, name-value, value), width in canvas pixels (null for Auto), or unit (empty string for Automatic). setResultDisplayUnit also changes units alone. Use compatible units only; a dimensionless result cannot display a length unit. These edits leave equation source and base quantities unchanged.",
       images:
         "Use look_at_canvas with id or up to 16 ids of visible representations and optional background (white by default, or dark) for a read-only image. Clipboard and download are local user actions, not agent tools.",
+      exports:
+        "For a JSON Canvas 1.0 map of worksheet text, use File → Export JSON Canvas map. The built-in assistant cannot download local files; external MCP clients can use export_workspace with format json-canvas and read_export to retrieve the map. It is not a native backup.",
       tools: ["inspect_canvas", "inspect_plot", "look_at_canvas"],
     },
     editSchema: {

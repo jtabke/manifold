@@ -16,6 +16,7 @@ const names = [
   "check-canvas-assistant.mjs",
   "check-assistant-diagrams.mjs",
   "check-canvas-mcp.mjs",
+  "check-json-canvas-export.mjs",
   "check-agent-cli.mjs",
   "check-agent-skill.mjs",
   "check-agent-compact.mjs",

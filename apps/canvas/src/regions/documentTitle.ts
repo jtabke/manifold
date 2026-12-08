@@ -13,7 +13,10 @@ export function titleFromFilename(name: string): string {
   return documentTitle(name.replace(/\.(manifold|json)$/i, ""));
 }
 
-export function documentFilename(title?: string): string {
+export function documentFilename(
+  title?: string,
+  extension: "manifold" | "canvas" = "manifold",
+): string {
   const name =
     title && title !== UNTITLED_DOCUMENT
       ? title
@@ -21,5 +24,5 @@ export function documentFilename(title?: string): string {
           .replace(/^\.+|[. ]+$/g, "")
           .trim()
       : "";
-  return `${name || "manifold-workspace"}.manifold`;
+  return `${name || "manifold-workspace"}.${extension}`;
 }
