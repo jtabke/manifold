@@ -296,12 +296,15 @@ Select an equation, note, plot or other canvas object, then right-click → **Mo
 Shift-click multiple objects to copy their arrangement together. The same command is
 available in Ctrl/Cmd+K command search. Ordinary text Copy is unchanged.
 
-Images have a transparent background, tight cropping with a small margin and 2× resolution
-independent of canvas zoom. Canvas grids, menus and manipulation controls are excluded;
-content styling and card backgrounds are retained. **Save as PNG…** downloads
-`manifold-selection.png`; if image clipboard access is unavailable or denied, **Copy as PNG**
-downloads the image instead and reports the fallback. Very large selections are refused;
-select fewer or closer objects and try again.
+Choose **White background** for a light page or **Dark background** to match the canvas.
+Object text and default plot colors adapt to the chosen background. PNGs are tightly
+cropped with a small margin and use 2× resolution independent of canvas zoom. Canvas
+grids, selection outlines, menus and manipulation controls are excluded; plot labels,
+legends and card backgrounds are retained. **Save as PNG…** downloads a transparent
+`manifold-selection.png` using the canvas colors. If image clipboard access is denied
+or unavailable, **Copy as PNG** downloads the image with the chosen background.
+Copy and download confirmations disappear on their own. If the selection is too
+large, select fewer or closer objects and try again.
 
 PNG is a visual snapshot, not an editable or recomputable workspace. Use workspace export
 when the recipient needs the engineering document.

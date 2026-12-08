@@ -302,6 +302,65 @@ try {
     errorCode(await raw("inspect_equation", { id: "missing" })),
     "ITEM_NOT_FOUND",
   );
+  const imageTool = (await client.listTools()).tools.find(
+    ({ name }) => name === "look_at_canvas",
+  );
+  assert.deepEqual(imageTool.inputSchema.properties.background.enum, [
+    "white",
+    "dark",
+  ]);
+  assert.equal(imageTool.inputSchema.properties.ids.maxItems, 16);
+  const id = accepted.result.aliases.input;
+  const ids = [id, accepted.result.aliases.force];
+  const objects = (await call("inspect_canvas")).objects;
+  assert(ids.every((target) => objects.some((object) => object.id === target)));
+  let singleHeight;
+  for (const [captureArgs, expectedCorner] of [
+    [{ id }, [255, 255, 255]],
+    [{ id, background: "dark" }, [24, 23, 28]],
+    [{ ids, background: "white" }, [255, 255, 255]],
+  ]) {
+    const captured = await raw("look_at_canvas", captureArgs);
+    assert(!captured.isError, captured.content[0]?.text);
+    const meta = JSON.parse(captured.content[0].text);
+    if (captureArgs.ids) {
+      assert.deepEqual(meta.targets, ids);
+      assert(meta.height > singleHeight);
+    } else {
+      assert.equal(meta.target, id);
+      singleHeight = meta.height;
+    }
+    const corner = await page.evaluate(async (data) => {
+      const bitmap = await createImageBitmap(
+        new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], {
+          type: "image/jpeg",
+        }),
+      );
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    }, captured.content[1].data);
+    assert(
+      corner.every(
+        (value, channel) => Math.abs(value - expectedCorner[channel]) < 5,
+      ),
+    );
+  }
+  for (const invalid of [
+    { id, background: "blue" },
+    { background: "dark" },
+    { id, ids },
+    { ids: [id, id] },
+    { ids: [] },
+    { ids: Array.from({ length: 17 }, (_, i) => `missing-${i}`) },
+  ])
+    assert((await raw("look_at_canvas", invalid)).isError);
+  assert.equal(
+    (await call("inspect_workspace")).documentId,
+    accepted.documentId,
+  );
   await disconnect();
   await connect("full-control");
   assert.equal(sessionId, args.expectedSessionId);

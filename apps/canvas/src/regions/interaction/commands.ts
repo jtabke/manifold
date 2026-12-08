@@ -619,11 +619,13 @@ export function resolveCommands(
     ] as const)
       add(operation, label, "image", undefined, {
         preview:
-          "Export the visible selection as a tightly cropped, transparent PNG. This is a visual snapshot, not an editable workspace.",
+          operation === "selection.copy-png"
+            ? "Copy a tightly cropped PNG of the selection on a white or dark background."
+            : "Download a tightly cropped PNG of the selection with a transparent background.",
         undo: undoEffect("none", "Export changes no saved work or history."),
         keywords: [
           "image",
-          "transparent",
+          operation === "selection.copy-png" ? "clipboard" : "transparent",
           "background",
           "screenshot",
           "export",

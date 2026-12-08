@@ -1121,6 +1121,11 @@
   color: var(--canvas-text);
   z-index: 40;
 }
+.er-message-transient {
+  width: fit-content;
+  padding-right: 10px;
+  pointer-events: none;
+}
 .er-message > button {
   position: absolute;
   top: 3px;

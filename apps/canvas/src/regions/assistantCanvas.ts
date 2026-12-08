@@ -56,6 +56,7 @@ export type CanvasImage = {
   width: number;
   height: number;
   target?: string;
+  targets?: string[];
 };
 export type AssistantCanvasPort = {
   inspect: () => unknown;
@@ -270,6 +271,8 @@ export function assistantCapabilities() {
         "Use deleteObjects to remove a selection of worksheet regions, drawing objects (use drawings[].id, not view), and live worksheet plots in one edit. Live dependencies outside the selection block the batch. Pass deletionIds to inspect_canvas to list the blockers before proposing a change. Do not use it to delete computed evidence or collapse a view.",
       worksheetPresentation:
         "Inspect equationDisplay and equationWidth on worksheet regions (omitted means full and Auto). Use setEquationDisplay to set mode (full, name-value, value), width in canvas pixels (null for Auto), or unit (empty string for Automatic). setResultDisplayUnit also changes units alone. Use compatible units only; a dimensionless result cannot display a length unit. These edits leave equation source and base quantities unchanged.",
+      images:
+        "Use look_at_canvas with id or up to 16 ids of visible representations and optional background (white by default, or dark) for a read-only image. Clipboard and download are local user actions, not agent tools.",
       tools: ["inspect_canvas", "inspect_plot", "look_at_canvas"],
     },
     editSchema: {

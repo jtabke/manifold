@@ -1,0 +1,36 @@
+/* Render under the normal canvas selectors, without painting or receiving input. */
+[data-png-stage] {
+  position: fixed;
+  inset: 0;
+  clip-path: inset(100%);
+  pointer-events: none;
+}
+[data-png-stage] [data-canvas-cull] {
+  content-visibility: visible !important;
+  contain-intrinsic-size: none !important;
+}
+.er-app[data-png-stage="white"] {
+  color-scheme: light;
+  --canvas-bg: #fff;
+  --canvas-surface: #f7f5fa;
+  --canvas-surface-soft: #eeeaf3;
+  --canvas-text: #25212c;
+  --canvas-muted: #555061;
+  --canvas-border: #ada4b8;
+  --canvas-accent: #684097;
+  --canvas-accent-tint: #efe5fa;
+  --canvas-warning: #884710;
+  --canvas-warning-tint: #fff0db;
+  --canvas-danger: #9b2c38;
+  --canvas-danger-tint: #fce7eb;
+  --canvas-success: #316544;
+  --canvas-success-tint: #e3f2e7;
+  --response-default-0: #7550a1;
+  --response-default-1: #13786d;
+  --response-default-2: #93511d;
+  --response-default-3: #325f9b;
+}
+.er-png-options p {
+  margin: 12px 0;
+  color: var(--canvas-muted);
+}

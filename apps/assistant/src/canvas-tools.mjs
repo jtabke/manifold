@@ -56,10 +56,33 @@ export function canvasTools(
       name: "look_at_canvas",
       label: "Look at canvas",
       description:
-        "Read a bounded image of the current canvas viewport, or one visible representation by ID. Excludes assistant/settings and page chrome. Images go to the configured provider. Read inspect_canvas alongside the image for exact IDs and world coordinates.",
+        "Read a bounded image of the canvas viewport, one visible representation (id), or up to 16 visible representations in their canvas arrangement (ids). For object images, choose a white (default) or dark background. Excludes assistant/settings and page chrome. Images go to the configured provider. Read inspect_canvas for exact IDs and world coordinates.",
       parameters: {
         type: "object",
-        properties: { id: { type: "string", minLength: 1, maxLength: 160 } },
+        properties: {
+          id: { type: "string", minLength: 1, maxLength: 160 },
+          ids: {
+            type: "array",
+            minItems: 1,
+            maxItems: 16,
+            uniqueItems: true,
+            items: { type: "string", minLength: 1, maxLength: 160 },
+          },
+          background: { type: "string", enum: ["white", "dark"] },
+        },
+        oneOf: [
+          { required: ["id"] },
+          { required: ["ids"] },
+          {
+            not: {
+              anyOf: [
+                { required: ["id"] },
+                { required: ["ids"] },
+                { required: ["background"] },
+              ],
+            },
+          },
+        ],
         additionalProperties: false,
       },
     },

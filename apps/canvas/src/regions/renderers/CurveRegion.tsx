@@ -226,7 +226,10 @@ export function CurveRegion({
   };
   const customColor = (index: number) => plot.lineColors?.[outputs[index]];
   const lineColor = (index: number) =>
-    customColor(index) ?? (multiple ? RESPONSE_COLORS[index] : undefined);
+    customColor(index) ??
+    (multiple
+      ? `var(--response-default-${index}, ${RESPONSE_COLORS[index]})`
+      : undefined);
   const lineStyle = (index: number) =>
     ({
       "--response-color": lineColor(index),

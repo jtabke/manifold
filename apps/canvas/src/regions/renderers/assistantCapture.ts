@@ -14,22 +14,47 @@ export async function captureAssistantCanvas(
     !args ||
     typeof args !== "object" ||
     Array.isArray(args) ||
-    Object.keys(args).some((key) => key !== "id")
+    Object.keys(args).some((key) => !["id", "ids", "background"].includes(key))
   )
-    throw Error("Expected an optional representation ID");
-  const id = (args as { id?: unknown }).id;
-  if (id !== undefined && (typeof id !== "string" || !id || id.length > 160))
+    throw Error("Expected optional representation IDs and background");
+  const { id, ids, background } = args as {
+    id?: unknown;
+    ids?: unknown;
+    background?: unknown;
+  };
+  const validId = (value: unknown): value is string =>
+    typeof value === "string" && value.length > 0 && value.length <= 160;
+  if (id !== undefined && !validId(id))
     throw Error("Expected a bounded representation ID");
+  if (
+    ids !== undefined &&
+    (id !== undefined ||
+      !Array.isArray(ids) ||
+      ids.length < 1 ||
+      ids.length > 16 ||
+      !ids.every(validId) ||
+      new Set(ids).size !== ids.length)
+  )
+    throw Error("Use id or up to 16 distinct representation IDs in ids");
+  const targets = id !== undefined ? [id] : ids;
+  if (
+    background !== undefined &&
+    (!targets || (background !== "white" && background !== "dark"))
+  )
+    throw Error(
+      "Background must be white or dark and requires representation IDs",
+    );
   const camera = canvasScroll(root);
   const bounds = root.getBoundingClientRect();
   const transform =
     root.querySelector<HTMLElement>(".er-paper")?.style.transform;
   let source: HTMLCanvasElement;
-  if (typeof id === "string") {
+  if (targets) {
     const blob = await selectionPng(
       root,
-      { kind: "selection", ids: [id] },
+      { kind: "selection", ids: targets },
       zoom,
+      background ?? "white",
     );
     const bitmap = await createImageBitmap(blob);
     try {
@@ -98,6 +123,6 @@ export async function captureAssistantCanvas(
     documentId,
     width: output.width,
     height: output.height,
-    ...(typeof id === "string" ? { target: id } : {}),
+    ...(id !== undefined ? { target: id } : targets ? { targets } : {}),
   };
 }

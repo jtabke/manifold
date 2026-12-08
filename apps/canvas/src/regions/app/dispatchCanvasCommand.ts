@@ -11,9 +11,8 @@ import { sourceSpans } from "../editing";
 import { insertModel } from "../modelCommands";
 import type { ModelSource } from "../authoredModels";
 import type { DataSelection } from "../dataFeedback";
-import type { CommandRequest } from "../interaction/commands";
+import type { CommandRequest, CommandTarget } from "../interaction/commands";
 import { canvasScroll } from "../interaction/canvasViewport";
-import { exportSelectionPng } from "../renderers/selectionPng";
 
 type ShellAction =
   | "selection.organize"
@@ -87,6 +86,7 @@ type CommandPorts = {
     group: (ids: string[]) => void;
   };
   fitSelection: (ids: readonly string[]) => void;
+  selectionPng: (target: CommandTarget, copy: boolean) => void;
   shell: Record<ShellAction, () => void>;
 };
 
@@ -136,20 +136,7 @@ export function dispatchCanvasCommand(
       return o.fitSelection(command.ids);
     case "selection.copy-png":
     case "selection.save-png":
-      if (o.canvas.current) {
-        o.message("Rendering transparent PNG…");
-        void exportSelectionPng(
-          o.canvas.current,
-          target,
-          o.zoom,
-          command.operation === "selection.copy-png",
-        ).then(o.message, (error: unknown) =>
-          o.message(
-            `PNG export failed: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-        );
-      }
-      return;
+      return o.selectionPng(target, command.operation === "selection.copy-png");
     case "mathematics.enable":
     case "mathematics.enable-v3":
       if (id) {

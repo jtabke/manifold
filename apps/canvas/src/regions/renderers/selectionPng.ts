@@ -1,4 +1,5 @@
 import { renderCanvasImage } from "./canvasImageStyles";
+import "../styles/selectionPng.css";
 import { canvasZoom } from "../interaction/canvasViewport";
 import type { CommandTarget } from "../interaction/commands";
 
@@ -11,13 +12,20 @@ const attributes = [
   "data-tool-id",
 ];
 const chrome = [
-  "button:not(.er-result)",
+  "button:not(.er-result, .er-response-key)",
+  ".er-live-plot-controls",
+  "dialog",
+  "iframe",
+  ".er-selection-outline",
+  ".er-selection-marquee",
+  ".er-selection-tools",
   ".er-grip",
   ".er-actions",
   ".er-object-actions",
   ".er-region-actions",
   ".er-link-handle",
   ".er-resize-handle",
+  ".er-equation-display",
   ".er-data-result-actions",
   ".er-data-paging",
   ".er-data-link-tools",
@@ -32,12 +40,74 @@ const chrome = [
 const ratio = 2;
 const padding = 16;
 const maxPixels = 32_000_000;
+export type PngBackground = "white" | "dark";
 
-/** Visual-only export: never changes the document, camera or live DOM. */
+// html-to-image deep-clones SVGs without copying descendant styles. Resolve
+// paint and text properties while the export copy still has its CSS context.
+const svgStyles = [
+  "color",
+  "fill",
+  "fill-opacity",
+  "fill-rule",
+  "stroke",
+  "stroke-width",
+  "stroke-opacity",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "stroke-miterlimit",
+  "stroke-dasharray",
+  "stroke-dashoffset",
+  "opacity",
+  "visibility",
+  "display",
+  "vector-effect",
+  "font-family",
+  "font-size",
+  "font-style",
+  "font-weight",
+  "letter-spacing",
+  "text-anchor",
+  "dominant-baseline",
+  "paint-order",
+];
+
+function stageObject(node: HTMLElement, background?: PngBackground) {
+  const copy = node.cloneNode(true) as HTMLElement;
+  // Selection can style descendants (such as the outline on an equation's
+  // math line), so removing only the object's own outline is not enough.
+  copy.classList.remove("is-selected");
+  copy.querySelectorAll(chrome).forEach((child) => child.remove());
+  // The live radical overlay has a baked-in ink color. Use native MathML
+  // for white export so both the radical and radicand inherit the new ink.
+  if (background === "white")
+    copy.querySelectorAll("[data-radical-painted]").forEach((radical) => {
+      radical.removeAttribute("data-radical-painted");
+    });
+  // Keep the CSS ancestry but not the rest of the workspace.
+  let stage = copy;
+  for (
+    let parent = node.parentElement;
+    parent && parent !== document.body;
+    parent = parent.parentElement
+  ) {
+    const ancestor = parent.cloneNode(false) as HTMLElement;
+    ancestor.append(stage);
+    stage = ancestor;
+    if (parent.matches(".er-app")) break;
+  }
+  stage.dataset.pngStage = background ?? "transparent";
+  stage.inert = true;
+  stage.setAttribute("aria-hidden", "true");
+  document.body.append(stage);
+  return { stage, copy };
+}
+
+/** Visual-only export: never changes the document, camera or live canvas subtree. */
 export async function selectionPng(
   root: HTMLElement,
   target: CommandTarget,
   zoom: number,
+  background?: PngBackground,
 ): Promise<Blob> {
   zoom = canvasZoom(root, zoom);
   const ids = target.ids || [target.view || target.owner || target.id];
@@ -54,7 +124,25 @@ export async function selectionPng(
     return node;
   });
   await document.fonts.ready;
-  const bounds = nodes.map((node) => node.getBoundingClientRect());
+  const bounds = nodes.map((node) => {
+    const rect = node.getBoundingClientRect();
+    if (!root.contains(node) || !rect.width || !rect.height)
+      throw new Error("The selected object is not visible on this canvas.");
+    // A fixed-width equation can wrap its result but still paint a longer
+    // formula beyond the row. Include those pixels without reflowing the row.
+    const width = node.hasAttribute("data-equation-display")
+      ? Math.max(rect.width, node.scrollWidth * zoom)
+      : rect.width;
+    return {
+      left: rect.left,
+      top: rect.top,
+      right: rect.left + width,
+      bottom: rect.bottom,
+      width,
+      height: rect.height,
+      layoutWidth: rect.width,
+    };
+  });
   const left = Math.min(...bounds.map((b) => b.left));
   const top = Math.min(...bounds.map((b) => b.top));
   const width = Math.ceil(
@@ -94,32 +182,48 @@ export async function selectionPng(
             : 1),
     );
   for (const { node, bounds: b } of ordered) {
-    const image = await renderCanvasImage(node, {
-      width: Math.ceil(b.width / zoom),
-      height: Math.ceil(b.height / zoom),
-      pixelRatio: ratio,
-      skipAutoScale: true,
-      filter: (child) => !(child instanceof Element && child.matches(chrome)),
-      style: {
-        transform: "none",
-        translate: "none",
-        contentVisibility: "visible",
-        position: "relative",
-        left: "0",
-        top: "0",
-        insetBlock: "0 auto",
-        insetInline: "0 auto",
-        margin: "0",
-        opacity: "1",
-        outline: "none",
-        boxShadow: "none",
-      },
-    });
-    context.drawImage(
-      image,
-      Math.round(((b.left - left) / zoom) * ratio),
-      Math.round(((b.top - top) / zoom) * ratio),
-    );
+    const { stage, copy } = stageObject(node, background);
+    try {
+      for (const element of copy.querySelectorAll<SVGElement>("svg *")) {
+        const computed = getComputedStyle(element);
+        const resolved = svgStyles.map((name) =>
+          computed.getPropertyValue(name),
+        );
+        svgStyles.forEach((name, i) =>
+          element.style.setProperty(name, resolved[i]),
+        );
+      }
+      const image = await renderCanvasImage(copy, {
+        width: Math.ceil(b.width / zoom),
+        height: Math.ceil(b.height / zoom),
+        pixelRatio: ratio,
+        skipAutoScale: true,
+        style: {
+          ...(b.layoutWidth < b.width
+            ? { width: `${b.layoutWidth / zoom}px` }
+            : {}),
+          transform: "none",
+          translate: "none",
+          contentVisibility: "visible",
+          position: "relative",
+          left: "0",
+          top: "0",
+          insetBlock: "0 auto",
+          insetInline: "0 auto",
+          margin: "0",
+          opacity: "1",
+          outline: "none",
+          boxShadow: "none",
+        },
+      });
+      context.drawImage(
+        image,
+        Math.round(((b.left - left) / zoom) * ratio),
+        Math.round(((b.top - top) / zoom) * ratio),
+      );
+    } finally {
+      stage.remove();
+    }
   }
   // Crop actual painted pixels, not the generous interaction hit boxes.
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -142,19 +246,22 @@ export async function selectionPng(
   const output = document.createElement("canvas");
   output.width = x1 - x0 + 1 + padding * 2;
   output.height = y1 - y0 + 1 + padding * 2;
-  output
-    .getContext("2d")!
-    .drawImage(
-      canvas,
-      x0,
-      y0,
-      x1 - x0 + 1,
-      y1 - y0 + 1,
-      padding,
-      padding,
-      x1 - x0 + 1,
-      y1 - y0 + 1,
-    );
+  const outputContext = output.getContext("2d")!;
+  if (background) {
+    outputContext.fillStyle = background === "white" ? "#fff" : "#18171c";
+    outputContext.fillRect(0, 0, output.width, output.height);
+  }
+  outputContext.drawImage(
+    canvas,
+    x0,
+    y0,
+    x1 - x0 + 1,
+    y1 - y0 + 1,
+    padding,
+    padding,
+    x1 - x0 + 1,
+    y1 - y0 + 1,
+  );
   return new Promise((resolve, reject) =>
     output.toBlob(
       (blob) =>
@@ -178,11 +285,11 @@ export async function exportSelectionPng(
   root: HTMLElement,
   target: CommandTarget,
   zoom: number,
-  copy: boolean,
+  background?: PngBackground,
 ): Promise<string> {
-  const png = selectionPng(root, target, zoom);
+  const png = selectionPng(root, target, zoom, background);
   if (
-    copy &&
+    background &&
     navigator.clipboard?.write &&
     typeof ClipboardItem !== "undefined"
   ) {
@@ -190,13 +297,13 @@ export async function exportSelectionPng(
       await navigator.clipboard.write([
         new ClipboardItem({ "image/png": png }),
       ]);
-      return "Copied transparent PNG.";
+      return `Copied PNG with ${background} background.`;
     } catch {
       // Reuse the same image: permissions and browser support must not lose the export.
     }
   }
   downloadPng(await png);
-  return copy
-    ? "Clipboard unavailable. Saved transparent PNG instead."
+  return background
+    ? `Clipboard unavailable. Saved PNG with ${background} background instead.`
     : "Saved transparent PNG.";
 }

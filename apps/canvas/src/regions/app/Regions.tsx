@@ -9,6 +9,11 @@ import {
 import { KeyboardShortcuts } from "../renderers/KeyboardShortcuts";
 import { CanvasAssistant } from "../renderers/CanvasAssistant";
 import { captureAssistantCanvas } from "../renderers/assistantCapture";
+import { PngBackgroundDialog } from "../renderers/PngBackgroundDialog";
+import {
+  exportSelectionPng,
+  type PngBackground,
+} from "../renderers/selectionPng";
 import { CanvasMcp } from "./CanvasMcp";
 import { isCanvasControlEvent, isDialogEvent } from "../interaction/modalInput";
 import {
@@ -139,6 +144,7 @@ import {
   type CommandContext,
   type CommandSelection,
   type CommandRequest,
+  type CommandTarget,
 } from "../interaction/commands";
 import { workspaceStorage } from "../workspaceStorage";
 import {
@@ -252,6 +258,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   const [saved] = useState(initial);
   const [storageError, setStorageError] = useState(saved?.error || "");
   const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [pngTarget, setPngTarget] = useState<CommandTarget>();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const chrome = useWorkspaceChrome();
   const assistantOpen = !!panelSide(chrome.preferences.layout, "assistant");
@@ -617,6 +624,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     [feedback, setFeedback] = useState<{
       text: string;
       at?: Point;
+      transient?: true;
       deletion?: {
         workspace: string;
         ids: string[];
@@ -629,6 +637,13 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       ? feedback.deletion
       : undefined;
   const message = feedback.deletion && !deletion ? "" : feedback.text;
+  useEffect(() => {
+    if (!feedback.transient) return;
+    const timer = window.setTimeout(() => {
+      setFeedback((current) => (current === feedback ? { text: "" } : current));
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
   function setMessage(
     text: string,
     blocked?: { ids: string[]; blockers: readonly DeletionBlocker[] },
@@ -3470,6 +3485,16 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       },
     });
   };
+  const exportPng = (target: CommandTarget, background?: PngBackground) => {
+    if (!canvas.current) return;
+    void exportSelectionPng(canvas.current, target, zoom, background).then(
+      (text) => setFeedback({ text, transient: true }),
+      (error: unknown) =>
+        setMessage(
+          `PNG export failed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+    );
+  };
   const dispatchCommand = (command: CommandRequest) =>
     dispatchCanvasCommand(command, {
       session,
@@ -3532,6 +3557,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         group: prepareModel,
       },
       fitSelection,
+      selectionPng: (target, copy) => {
+        if (copy) setPngTarget(target);
+        else exportPng(target);
+      },
       shell: {
         "selection.organize": organizeSelection,
         "selection.group": groupSelection,
@@ -6934,7 +6963,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         )}
         {(message || visibleFileNotice) && (
           <div
-            className="er-message"
+            className={`er-message${feedback.transient ? " er-message-transient" : ""}`}
             data-canvas-controls
             aria-label={deletion ? "Deletion references" : undefined}
             role={deletion ? "region" : "status"}
@@ -7000,14 +7029,16 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   </button>
                 </div>
               )}
-            <button
-              aria-label="Dismiss message"
-              onClick={() =>
-                message ? setMessage("") : setFileNoticeDismissed(true)
-              }
-            >
-              <X size={13} />
-            </button>
+            {!feedback.transient && (
+              <button
+                aria-label="Dismiss message"
+                onClick={() =>
+                  message ? setMessage("") : setFileNoticeDismissed(true)
+                }
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
         )}
         {storageError && (
@@ -7029,6 +7060,12 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
               </>
             )}
           </aside>
+        )}
+        {pngTarget && (
+          <PngBackgroundDialog
+            close={() => setPngTarget(undefined)}
+            choose={(background) => exportPng(pngTarget, background)}
+          />
         )}
         {cleanupOpen && (
           <CanvasCleanupDialog
