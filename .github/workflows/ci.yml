@@ -23,7 +23,7 @@ jobs:
       - run: make check-repo check-docs check-python check-foundation-package check-assistant check-tools
       - run: npm --prefix apps/canvas run format:check
       - run: npm --prefix apps/canvas run build
-      - run: npm --prefix apps/canvas test -- --jobs 4
+      - run: npm --prefix apps/canvas test -- --jobs 2
   browser-platform:
     # Playwright 1.56 supports Ubuntu 24.04, not the newer ubuntu-latest image.
     runs-on: ubuntu-24.04

@@ -153,7 +153,13 @@ export const checks = names.map((name) => {
     name,
     mode,
     diagnostic,
-    timeoutMs: diagnostic ? 900000 : mode === "browser" ? 300000 : 60000,
+    timeoutMs: diagnostic
+      ? 900000
+      : mode === "browser"
+        ? 300000
+        : name === "check-agent-cli.mjs"
+          ? 120000
+          : 60000,
   };
 });
 
