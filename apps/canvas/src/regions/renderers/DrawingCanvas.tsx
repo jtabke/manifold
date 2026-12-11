@@ -1199,27 +1199,28 @@ export const DrawingCanvas = memo(function DrawingCanvas({
     drawingKey: ((event, id) =>
       latest.current.drawingKey(event, id)) as Controller["drawingKey"],
   }));
-  if (!visible) return null;
-  const geometry = d.displayed,
-    selectionBounds = geometry.selectionBounds(d.selection),
-    active = !hand && d.tool !== "select";
+  const active = !hand && d.tool !== "select";
+  const drawingMode = visible && active;
   useLayoutEffect(() => {
     const surface = d.surface.current;
     if (!surface) return;
     const paper = surface.closest<HTMLElement>(".er-paper");
     const canvasEl = surface.closest<HTMLElement>(".er-canvas");
-    if (active) {
-      paper?.setAttribute("data-drawing-active", "");
-      canvasEl?.setAttribute("data-drawing-active", "");
+    if (drawingMode) {
+      paper?.setAttribute("data-drawing-mode", "");
+      canvasEl?.setAttribute("data-drawing-mode", "");
     } else {
-      paper?.removeAttribute("data-drawing-active");
-      canvasEl?.removeAttribute("data-drawing-active");
+      paper?.removeAttribute("data-drawing-mode");
+      canvasEl?.removeAttribute("data-drawing-mode");
     }
     return () => {
-      paper?.removeAttribute("data-drawing-active");
-      canvasEl?.removeAttribute("data-drawing-active");
+      paper?.removeAttribute("data-drawing-mode");
+      canvasEl?.removeAttribute("data-drawing-mode");
     };
-  }, [active, d.surface]);
+  }, [drawingMode, visible, d.surface]);
+  if (!visible) return null;
+  const geometry = d.displayed,
+    selectionBounds = geometry.selectionBounds(d.selection);
   const coordinates = (e: DrawingPointer): InkPoint => ({
     ...point(e.clientX, e.clientY),
     pressure: e.pointerType === "pen" ? Math.max(0.05, e.pressure) : 0.75,
