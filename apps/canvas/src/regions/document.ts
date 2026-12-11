@@ -198,25 +198,27 @@ function freeze<T>(value: T): T {
 // An unused writing cursor is presentation, not authored content. Retain any
 // region that still has a definition in another context or a native plot binding.
 function withoutEmpty(page: Page, retained: readonly string[] = []): Page {
-  const empty = new Set(
-    page.regions
-      .filter(
-        (r) =>
-          !retained.includes(r.id) &&
-          !Object.values(page.links || {}).some((bindings) =>
-            Object.values(bindings).includes(r.id),
-          ) &&
-          !r.text.trim() &&
-          page.contexts.every(
-            (c) =>
-              !(c.base[r.id] || "").trim() && !(c.overrides[r.id] || "").trim(),
-          ) &&
-          !page.plots.some(
-            (p) => p.input === r.id || plotOutputs(p).includes(r.id),
-          ),
-      )
-      .map((r) => r.id),
-  );
+  const candidates = page.regions.filter((r) => !r.text.trim());
+  if (!candidates.length) return page;
+  const protectedIds = new Set<string>(retained);
+  for (const bindings of Object.values(page.links || {}))
+    for (const target of Object.values(bindings)) protectedIds.add(target);
+  for (const plot of page.plots) {
+    protectedIds.add(plot.input);
+    for (const out of plotOutputs(plot)) protectedIds.add(out);
+  }
+  const empty = new Set<string>();
+  for (const r of candidates) {
+    if (protectedIds.has(r.id)) continue;
+    let hasContextText = false;
+    for (const c of page.contexts) {
+      if ((c.base[r.id] || "").trim() || (c.overrides[r.id] || "").trim()) {
+        hasContextText = true;
+        break;
+      }
+    }
+    if (!hasContextText) empty.add(r.id);
+  }
   if (!empty.size) return page;
   const edit = new PageEdit(page),
     next = edit.page;

@@ -37,11 +37,14 @@ import { prepareSceneLoaded } from "./sceneRecords.ts";
 import type { ArtifactResult } from "./artifactRecords.ts";
 import { validateKeptCalculation } from "./worksheetHistory.ts";
 import { workspaceStorage } from "./workspaceStorage.ts";
+import { sameJson } from "./immutableJson.ts";
 /** One experiment protocol. Native Python lowering, never an AI-service impersonation. */
 import {
   calculate,
+  compileRowCalculation,
   evaluate,
   mathSource,
+  prepareCalculation,
   quantityLiteral,
   references,
   type MathSource,
@@ -424,20 +427,17 @@ export function receiptMatchesJob(
     return (
       (r.snapshot === 2
         ? r.key === job.key &&
-          canonical(r.dependencies as Json) === canonical(job.dependencies) &&
-          canonical(r.sources as unknown as Json) ===
-            canonical(job.sources as unknown as Json) &&
-          canonical(r.definitions as Json) ===
-            canonical(job.definitions as Json)
+          sameJson(r.dependencies, job.dependencies) &&
+          sameJson(r.sources, job.sources) &&
+          sameJson(r.definitions, job.definitions)
         : !!job.legacy &&
           r.snapshot === undefined &&
           r.key === job.legacy.key &&
-          canonical(r.definitions as Json) ===
-            canonical(job.legacy.definitions as unknown as Json)) &&
+          sameJson(r.definitions, job.legacy.definitions)) &&
       r.context === job.context &&
       r.code === job.code &&
-      canonical(r.inputs) === canonical(job.inputs) &&
-      canonical(r.bindings) === canonical(job.bindings)
+      sameJson(r.inputs, job.inputs) &&
+      sameJson(r.bindings, job.bindings)
     );
   } catch {
     return false;
@@ -485,9 +485,11 @@ export function acceptCapturedData(
   // Validate only the already-resolved dependency closure. Unrelated notes and
   // quantities must not be reparsed for every sampled point.
   const required = new Set([a.input, a.output, ...ancestors(p, a.output)]);
-  const definitions = job.definitions
+  const prepared = job.definitions
     .filter((r) => required.has(r.id))
-    .map((r) => ({ ...r, x: 0, y: 0 }));
+    .map((r) => prepareCalculation(r.id, r.text, r.mathVersion ?? 1));
+  const solvePoint = compileRowCalculation(prepared);
+  const q = p.solved.values.get(x.name)!;
   let previous = -Infinity;
   for (const point of data.points) {
     if (
@@ -500,8 +502,7 @@ export function acceptCapturedData(
     )
       throw Error("Invalid sampled range.");
     previous = point[0];
-    const q = p.solved.values.get(x.name)!;
-    const evaluated = calculate(definitions, {
+    const evaluated = solvePoint({
       [x.name]: { ...q, value: point[0] },
     }).values.get(y.name);
     if (

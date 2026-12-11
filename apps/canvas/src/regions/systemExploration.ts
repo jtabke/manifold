@@ -68,20 +68,30 @@ export function causalNeighborhood(page: Page, source: string) {
     edges = Object.entries(p.bindings).flatMap(([to, bs]) =>
       Object.values(bs).map((from) => [from, to] as const),
     );
-  const walk = (reverse: boolean) => {
+  const forward = new Map<string, string[]>(),
+    backward = new Map<string, string[]>();
+  for (const [from, to] of edges) {
+    let f = forward.get(from);
+    if (!f) {
+      f = [];
+      forward.set(from, f);
+    }
+    f.push(to);
+    let b = backward.get(to);
+    if (!b) {
+      b = [];
+      backward.set(to, b);
+    }
+    b.push(from);
+  }
+  const walk = (adj: Map<string, string[]>) => {
     const seen = new Set<string>([source]),
       queue = [source];
-    while (queue.length) {
-      const id = queue.shift()!;
-      for (const [from, to] of edges) {
-        const next = reverse
-          ? to === id
-            ? from
-            : undefined
-          : from === id
-            ? to
-            : undefined;
-        if (next && !seen.has(next)) {
+    for (let head = 0; head < queue.length; head++) {
+      const nexts = adj.get(queue[head]!);
+      if (!nexts) continue;
+      for (const next of nexts) {
+        if (!seen.has(next)) {
           seen.add(next);
           queue.push(next);
         }
@@ -89,7 +99,7 @@ export function causalNeighborhood(page: Page, source: string) {
     }
     return seen;
   };
-  return { upstream: walk(true), downstream: walk(false), edges };
+  return { upstream: walk(backward), downstream: walk(forward), edges };
 }
 export function definitionPath(page: Page, from: string, to: string): string[] {
   const { edges } = causalNeighborhood(page, from),

@@ -1,5 +1,6 @@
 /** Guarded authored operations; Apply is separate from computation and one Undo step. */
 import * as f from "@manifold/foundation";
+import { sameJson } from "./immutableJson.ts";
 import { rendererViews } from "./rendererViews.ts";
 import { canvasSchemas } from "./app/canvasDocument.ts";
 import type { RegionSession, Point } from "./document.ts";
@@ -65,8 +66,7 @@ export function validateOptimizationResponse(
   revision: f.Revision,
 ) {
   if (revision.schema !== "canvas-model-response@1") return;
-  const same = (a: unknown, b: unknown) =>
-    f.canonical(a as f.Json) === f.canonical(b as f.Json);
+  const same = (a: unknown, b: unknown) => sameJson(a, b);
   responseRequest(revision.body);
   const body = revision.body;
   const receipt = receipts.get(body.receipt);

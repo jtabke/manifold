@@ -4,6 +4,7 @@ import { prepare, type Artifact, type Job } from "./artifacts.ts";
 import { samplingInvocation } from "./samplingExecution.ts";
 import { canvasSchemas } from "./app/canvasDocument.ts";
 import type { Page, Region } from "./document.ts";
+import { sameJson } from "./immutableJson.ts";
 import { mathSource, type MathSource } from "../notebook/math.ts";
 import type { SourceEvidence, SourceSelection } from "./resultSnapshot.ts";
 export type SamplingJob = Omit<Job, "legacy">;
@@ -28,6 +29,7 @@ export type SamplingPlan = Readonly<{
 const json = (value: unknown) => value as f.Json,
   validatedPlans = new WeakSet<object>(),
   validatedRoots = new WeakMap<object, WeakSet<object>>(),
+  validatedPlanByBody = new WeakMap<object, { page: Page; context: string }>(),
   jobs = new WeakMap<object, { selection: string; job: SamplingJob }>(),
   resources: f.Resources = {
     read: () => ({
@@ -447,12 +449,22 @@ export function validateSamplingPlans(
       "Sampling plan contexts mismatch",
     );
     for (const context of page.contexts) {
-      const plan = readSamplingPlan(document, artifact.id, context.id),
-        expected = compileSamplingPlan(page, artifact, context.id, document);
+      const plan = readSamplingPlan(document, artifact.id, context.id);
+      const planHit = validatedPlanByBody.get(plan);
+      if (planHit && planHit.page === page && planHit.context === context.id)
+        continue;
+      const expected = compileSamplingPlan(
+        page,
+        artifact,
+        context.id,
+        document,
+      );
       f.assert(
-        f.canonical(json(plan)) === f.canonical(json(expected)),
+        sameJson(plan, expected),
         "Sampling plan differs from accepted worksheet meaning",
       );
+      if (!allowLegacy && f.deeplyFrozen(plan))
+        validatedPlanByBody.set(plan, { page, context: context.id });
     }
   }
   if (!allowLegacy) {

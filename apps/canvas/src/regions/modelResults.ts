@@ -1,5 +1,6 @@
 /** General model outputs lower to the existing typed request/receipt protocol. */
 import * as f from "@manifold/foundation";
+import { sameJson } from "./immutableJson.ts";
 export const MODEL_OUTPUT_REQUEST = "canvas-model-outputs-request@1";
 export const modelOutputsMethodRef = {
   id: "manifold.model-outputs",
@@ -18,7 +19,7 @@ export function modelOutputsRequest(
   f.validateReference(body.instance);
   f.assert(
     body.instance.selection.kind === "follow" &&
-      f.canonical(body.instance.selector) === f.canonical(f.wholeSelector),
+      sameJson(body.instance.selector, f.wholeSelector),
     "Model outputs need a whole followed instance",
   );
   f.assert(
@@ -62,7 +63,7 @@ export const modelOutputsSchema: f.Schema = {
   assets: () => [],
   project(body, selector, _resources, _revision, reader) {
     modelOutputsRequest(body);
-    if (f.canonical(selector) !== f.canonical(f.wholeSelector))
+    if (!sameJson(selector, f.wholeSelector))
       return {
         status: "unsupported",
         reason: "Inspect the whole model output request",
@@ -94,7 +95,7 @@ export const modelOutputsMethod: f.TypedMethod = {
   validateOutput(input, output) {
     values(output);
     f.assert(
-      f.canonical(input) === f.canonical(output as f.Json),
+      sameJson(input, output),
       "Checked model outputs differ from captured values",
     );
     return output as f.Json;

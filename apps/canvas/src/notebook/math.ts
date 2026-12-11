@@ -69,14 +69,23 @@ const units: Record<string, Quantity> = {
 };
 immutable(units);
 immutable(scalar);
+const unitEntries = Object.entries(units);
+const v2CallPattern = new RegExp(
+  `^(?:${Object.keys(functionsForVersion(2)).join("|")})\\s*\\(`,
+);
+const v3CallPattern = new RegExp(
+  `^(?:${Object.keys(functionsForVersion(3)).join("|")})\\s*\\(`,
+);
 const mapDimension = (
   d: Dimension,
   map: (value: number, index: number) => number,
 ): Dimension => [map(d[0], 0), map(d[1], 1), map(d[2], 2), map(d[3], 3)];
-export const same = (a: Dimension, b: Dimension) =>
-  Array.from({ length: Math.max(a.length, b.length) }, (_, i) => i).every(
-    (i) => Math.abs((a[i] ?? 0) - (b[i] ?? 0)) < 1e-12,
-  );
+export function same(a: Dimension, b: Dimension): boolean {
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i++)
+    if (Math.abs((a[i] ?? 0) - (b[i] ?? 0)) >= 1e-12) return false;
+  return true;
+}
 /** Recognize worksheet expressions without interpreting ordinary prose as math.
  * A trailing equals sign requests evaluation; a named, unfinished x = stays a draft. */
 export function expressionBody(
@@ -91,9 +100,7 @@ export function expressionBody(
   if (explicit) return body;
   if (
     mathVersion >= 2 &&
-    new RegExp(
-      `^(?:${Object.keys(functionsForVersion(mathVersion)).join("|")})\\s*\\(`,
-    ).test(body)
+    (mathVersion >= 3 ? v3CallPattern : v2CallPattern).test(body)
   )
     return body;
   if (!/^[\d.(+\-−]/.test(body)) return;
@@ -471,30 +478,43 @@ function indexPrepared(rows: readonly PreparedCalculation[]) {
     users,
   };
 }
+const stateIndex = new WeakMap<
+  CalculationState,
+  ReturnType<typeof indexPrepared>
+>();
 /** One evaluator for cold calculations, incremental projections and sampled overrides. */
 export function solvePrepared(
   rows: readonly PreparedCalculation[],
   overrides: Readonly<Record<string, Quantity>> = {},
   before?: CalculationState,
 ): CalculationState {
-  const index = indexPrepared(rows),
+  const sameRows =
+    !!before &&
+    rows.length === before.rows.length &&
+    rows.every((r, i) => r === before.rows[i]);
+  const reusedIndex = sameRows ? stateIndex.get(before!) : undefined;
+  const index = reusedIndex ?? indexPrepared(rows),
     { statements, byName, errors, users } = index;
   // Error paths and reordered definitions use a full pass to retain deterministic diagnostics.
   const reuse =
     before &&
     !before.solved.errors.size &&
     !errors.size &&
-    rows.length === before.rows.length &&
-    rows.every((r, i) => r.id === before.rows[i].id);
+    (sameRows ||
+      (rows.length === before.rows.length &&
+        rows.every((r, i) => r.id === before.rows[i].id)));
   const dirty = new Set<string>(),
     pending: string[] = [];
   if (reuse) {
-    for (let i = 0; i < rows.length; i++)
-      if (rows[i] !== before.rows[i]) {
-        dirty.add(rows[i].id);
-        for (const row of [rows[i], before.rows[i]])
-          if (row.statement?.relation === "=") pending.push(row.statement.name);
-      }
+    if (!sameRows) {
+      for (let i = 0; i < rows.length; i++)
+        if (rows[i] !== before.rows[i]) {
+          dirty.add(rows[i].id);
+          for (const row of [rows[i], before.rows[i]])
+            if (row.statement?.relation === "=")
+              pending.push(row.statement.name);
+        }
+    }
     for (const name of new Set([
       ...Object.keys(overrides),
       ...Object.keys(before.overrides),
@@ -509,10 +529,13 @@ export function solvePrepared(
       const name = pending[i];
       if (visited.has(name)) continue;
       visited.add(name);
-      for (const id of new Set([
-        ...(users.get(name) || []),
-        ...(before.users.get(name) || []),
-      ])) {
+      const targets = sameRows
+        ? users.get(name) || []
+        : new Set([
+            ...(users.get(name) || []),
+            ...(before.users.get(name) || []),
+          ]);
+      for (const id of targets) {
         if (dirty.has(id)) continue;
         dirty.add(id);
         const s = statements.get(id);
@@ -526,9 +549,9 @@ export function solvePrepared(
     statementValue,
     reuse ? { solved: before.solved, dirty } : undefined,
   );
-  for (const ids of users.values()) Object.freeze(ids);
-  return Object.freeze({
-    rows: Object.freeze([...rows]),
+  if (!reusedIndex) for (const ids of users.values()) Object.freeze(ids);
+  const next = Object.freeze({
+    rows: reusedIndex ? before!.rows : Object.freeze([...rows]),
     overrides: immutable(
       Object.fromEntries(
         Object.entries(overrides).map(([name, value]) => [
@@ -537,9 +560,11 @@ export function solvePrepared(
         ]),
       ),
     ),
-    users: ownMap(users),
+    users: reusedIndex ? before!.users : ownMap(users),
     solved,
   });
+  stateIndex.set(next, index);
+  return next;
 }
 
 // An expression can return an override itself, or borrow its dimension. Publish
@@ -705,7 +730,7 @@ export function calculate(
 }
 export function unitLabel(q: Quantity): string {
   if (q.absolute) return "°C";
-  const match = Object.entries(units).find(
+  const match = unitEntries.find(
     ([, u]) => u.value === 1 && same(q.dimension, u.dimension),
   );
   if (match) return match[0];
@@ -727,14 +752,28 @@ export function display(q?: Quantity): string {
     return `${Number((value / 1e6).toPrecision(6))} MPa`;
   return `${Number(value.toPrecision(6))} ${unitLabel(q)}`.trim();
 }
+function collectReferences(e: Expression, out: Set<string>): void {
+  if (e.kind === "name") {
+    if (!Object.hasOwn(units, e.name) && e.name !== "degC") out.add(e.name);
+    return;
+  }
+  if (e.kind === "call") {
+    for (let i = 0; i < e.args.length; i++) collectReferences(e.args[i], out);
+    return;
+  }
+  if (e.kind === "unary") {
+    collectReferences(e.expression, out);
+    return;
+  }
+  if (e.kind === "binary") {
+    collectReferences(e.left, out);
+    collectReferences(e.right, out);
+  }
+}
 export function references(e: Expression): string[] {
-  if (e.kind === "name")
-    return Object.hasOwn(units, e.name) || e.name === "degC" ? [] : [e.name];
-  if (e.kind === "call") return [...new Set(e.args.flatMap(references))];
-  if (e.kind === "unary") return references(e.expression);
-  if (e.kind === "binary")
-    return [...new Set([...references(e.left), ...references(e.right)])];
-  return [];
+  const out = new Set<string>();
+  collectReferences(e, out);
+  return [...out];
 }
 
 export function passes(

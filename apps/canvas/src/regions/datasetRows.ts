@@ -12,6 +12,20 @@ import type {
   DataRecord,
 } from "./datasetModel.ts";
 
+function csvSignature(csv: string): string {
+  // Dual 32-bit FNV-1a digest + length avoids copying megabytes of raw CSV into worker keys.
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < csv.length; i++) {
+    const c = csv.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c + ((i & 0xff) << 8);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${csv.length}:${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`;
+}
+
 export function calculateDatasetRows({
   source,
   relation,
@@ -28,7 +42,7 @@ export function calculateDatasetRows({
     requirements: model.requirements.map(({ id, text }) => ({ id, text })),
     assumptions: model.assumptions,
     key: JSON.stringify([
-      source.csv,
+      csvSignature(source.csv),
       model.definitions.map(({ id, text, mathVersion }) => [
         id,
         text,

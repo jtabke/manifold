@@ -1,5 +1,6 @@
 /** One-variable optimization is ordinary captured typed computation, not live workspace execution. */
 import * as f from "@manifold/foundation";
+import { sameJson } from "./immutableJson.ts";
 import {
   analysisInput,
   analysisRequest,
@@ -76,8 +77,7 @@ export type OptimizationOutput = {
   iterations: number | null;
 };
 const json = (v: unknown) => v as f.Json;
-const same = (a: unknown, b: unknown) =>
-  f.canonical(json(a)) === f.canonical(json(b));
+const same = (a: unknown, b: unknown) => sameJson(a, b);
 const finite = (v: unknown, max = 1e12): v is number =>
   typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max;
 export function backendIdentity(v: unknown): asserts v is Backend {

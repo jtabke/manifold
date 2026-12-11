@@ -1,5 +1,6 @@
 /** Bounded equation compiler: source and stable row/port identity travel with each definition. */
 import * as f from "@manifold/foundation";
+import { sameJson } from "./immutableJson.ts";
 import {
   parse,
   evaluate,
@@ -27,7 +28,6 @@ export type AuthoredModel = Readonly<{
   source: ModelSource;
   model: f.ModelDefinition;
 }>;
-const json = (value: unknown) => value as f.Json;
 const local = (id: string) => "n-" + id;
 function unit(q: Quantity) {
   f.assert(
@@ -325,7 +325,7 @@ export const authoredModelSchema: f.Schema = {
     f.fields(value, ["source", "model"]);
     const compiled = compileModel(value.source as unknown as ModelSource);
     f.assert(
-      f.canonical(json(compiled)) === f.canonical(value.model!),
+      sameJson(compiled, value.model),
       "Authored source and model graph differ",
     );
     if (f.deeplyFrozen(value)) validated.add(value);
@@ -333,7 +333,7 @@ export const authoredModelSchema: f.Schema = {
   references: () => [],
   assets: () => [],
   project(body, selector) {
-    if (f.canonical(selector) !== f.canonical(f.wholeSelector))
+    if (!sameJson(selector, f.wholeSelector))
       return {
         status: "unsupported",
         reason: "Inspect the whole authored definition",

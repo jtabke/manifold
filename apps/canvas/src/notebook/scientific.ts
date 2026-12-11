@@ -2,65 +2,18 @@
 import {
   create,
   unitDependencies,
-  addDependencies,
-  subtractDependencies,
-  multiplyDependencies,
-  divideDependencies,
-  powDependencies,
-  sqrtDependencies,
-  absDependencies,
-  sinDependencies,
-  cosDependencies,
-  tanDependencies,
-  expDependencies,
-  logDependencies,
-  log10Dependencies,
-  minDependencies,
-  maxDependencies,
-  atan2Dependencies,
-  asinDependencies,
-  acosDependencies,
-  atanDependencies,
-  sinhDependencies,
-  coshDependencies,
-  tanhDependencies,
   floorDependencies,
   ceilDependencies,
   roundDependencies,
-  cbrtDependencies,
   isUnit,
-  type Unit,
 } from "mathjs";
 import type { Dimension, Quantity } from "./math.ts";
 const math = create(
   {
     unitDependencies,
-    addDependencies,
-    subtractDependencies,
-    multiplyDependencies,
-    divideDependencies,
-    powDependencies,
-    sqrtDependencies,
-    absDependencies,
-    sinDependencies,
-    cosDependencies,
-    tanDependencies,
-    expDependencies,
-    logDependencies,
-    log10Dependencies,
-    minDependencies,
-    maxDependencies,
-    atan2Dependencies,
-    asinDependencies,
-    acosDependencies,
-    atanDependencies,
-    sinhDependencies,
-    coshDependencies,
-    tanhDependencies,
     floorDependencies,
     ceilDependencies,
     roundDependencies,
-    cbrtDependencies,
   },
   { number: "number", predictable: true, matrix: "Array" },
 );
@@ -70,6 +23,10 @@ const bases = ["kg", "m", "s", "K", "A", "mol", "cd", "rad"] as const;
 const indices = bases.map((name) =>
   math.unit(1, name).dimensions.findIndex((n) => n === 1),
 );
+const scalarDimension: Dimension = Object.freeze([0, 0, 0, 0]) as Dimension;
+const radDimension: Dimension = Object.freeze([
+  0, 0, 0, 0, 0, 0, 0, 1,
+]) as unknown as Dimension;
 export const scientificUnits = new Set([
   "W",
   "kW",
@@ -151,9 +108,25 @@ function finite(n: number) {
     throw Error("The result is not a finite real number.");
   return n;
 }
+function normalizeDimension(raw: number[]): Dimension {
+  for (let i = 0; i < raw.length; i++)
+    if (Math.abs(raw[i]!) < 1e-12) raw[i] = 0;
+  while (raw.length > 4 && raw[raw.length - 1] === 0) raw.pop();
+  return raw as unknown as Dimension;
+}
+function sameDimensions(a: Dimension, b: Dimension): boolean {
+  for (let i = 0; i < 8; i++)
+    if (Math.abs((a[i] ?? 0) - (b[i] ?? 0)) >= 1e-12) return false;
+  return true;
+}
+function isDimensionless(d: Dimension): boolean {
+  for (let i = 0; i < d.length; i++)
+    if (Math.abs(d[i] ?? 0) >= 1e-12) return false;
+  return true;
+}
 function plain(value: unknown): Quantity {
   if (typeof value === "number")
-    return { value: finite(value), dimension: [0, 0, 0, 0] };
+    return { value: finite(value), dimension: scalarDimension };
   if (!isUnit(value))
     throw Error("Only finite real scalar results are supported.");
   if (
@@ -163,19 +136,22 @@ function plain(value: unknown): Quantity {
   )
     throw Error("This unit dimension is not supported.");
   const dimension = indices.map((i) => value.dimensions[i]);
-  while (dimension.length > 4 && dimension.at(-1) === 0) dimension.pop();
   return {
     value: finite(value.value),
-    dimension: dimension as unknown as Dimension,
+    dimension: normalizeDimension(dimension),
   };
 }
-function operand(q: Quantity): number | Unit {
-  const unit = canonicalUnit(q.dimension);
-  return unit === "1" ? q.value : math.unit(q.value, unit);
+const cachedUnits = new Map<string, Quantity>();
+for (const name of scientificUnits) {
+  const q = plain(math.unit(1, name));
+  Object.freeze(q.dimension);
+  cachedUnits.set(name, Object.freeze(q));
 }
+const cachedCompoundUnits = new Map<string, Quantity | null>();
 export function scientificUnit(name: string): Quantity {
-  if (!scientificUnits.has(name)) throw Error("Unsupported engineering unit.");
-  return plain(math.unit(1, name));
+  const hit = cachedUnits.get(name);
+  if (!hit) throw Error("Unsupported engineering unit.");
+  return hit;
 }
 /** Drawing-only unit lookup; does not extend the persisted worksheet unit namespace. */
 export function scientificLengthUnit(name: string): number {
@@ -188,6 +164,15 @@ export function scientificLengthUnit(name: string): number {
 }
 export function scientificQuantity(value: number, unit: string): Quantity {
   if (unit === "1") return plain(value);
+  const direct = cachedUnits.get(unit);
+  if (direct)
+    return { value: finite(value * direct.value), dimension: direct.dimension };
+  const compound = cachedCompoundUnits.get(unit);
+  if (compound)
+    return {
+      value: finite(value * compound.value),
+      dimension: compound.dimension,
+    };
   if (
     unit.length > 80 ||
     [...unit.matchAll(/[A-Za-z_][A-Za-z_0-9]*/g)].some(
@@ -195,26 +180,133 @@ export function scientificQuantity(value: number, unit: string): Quantity {
     )
   )
     throw Error("Unsupported engineering unit.");
-  return plain(math.unit(value, unit));
+  const parsed = plain(math.unit(value, unit));
+  if (compound === undefined && cachedCompoundUnits.size < 256) {
+    const zero = math.unit(0, unit);
+    if (isUnit(zero) && zero.value === 0) {
+      const one = plain(math.unit(1, unit));
+      Object.freeze(one.dimension);
+      cachedCompoundUnits.set(unit, Object.freeze(one));
+    } else cachedCompoundUnits.set(unit, null);
+  }
+  return parsed;
+}
+function gcd(a: number, b: number): number {
+  let x = Math.abs(a),
+    y = Math.abs(b);
+  while (y !== 0) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x || 1;
+}
+function exponentFraction(raw: number): [number, number] {
+  let value = Math.abs(raw);
+  const scale = value >= 1 ? 10 ** Math.floor(1 + Math.log10(value)) : 1;
+  value /= scale;
+  let a = 0,
+    b = 1,
+    c = 1,
+    d = 1,
+    n = 0,
+    denominator = 1;
+  const limit = 10_000_000;
+  while (b <= limit && d <= limit) {
+    const midpoint = (a + c) / (b + d);
+    if (value === midpoint) {
+      if (b + d <= limit) {
+        n = a + c;
+        denominator = b + d;
+      } else if (d > b) {
+        n = c;
+        denominator = d;
+      } else {
+        n = a;
+        denominator = b;
+      }
+      break;
+    }
+    const lower = value > midpoint;
+    let low = 1,
+      high = lower
+        ? Math.floor((limit - b) / d) + 1
+        : Math.floor((limit - d) / b) + 1;
+    while (low < high) {
+      const steps = Math.floor((low + high + 1) / 2);
+      const sameDirection = lower
+        ? value > (a + steps * c) / (b + steps * d)
+        : value < (c + steps * a) / (d + steps * b);
+      if (sameDirection) low = steps;
+      else high = steps - 1;
+    }
+    if (lower) {
+      a += low * c;
+      b += low * d;
+    } else {
+      c += low * a;
+      d += low * b;
+    }
+    if (b > limit) {
+      n = c;
+      denominator = d;
+    } else {
+      n = a;
+      denominator = b;
+    }
+  }
+  n *= scale;
+  const divisor = gcd(n, denominator);
+  return [n / divisor, denominator / divisor];
+}
+function realPower(base: number, exp: number): number {
+  if (base < 0 && !Number.isInteger(exp)) {
+    const [numerator, denominator] = exponentFraction(exp);
+    const approximation = Math.sign(exp) * (numerator / denominator);
+    if (
+      exp === approximation ||
+      Math.abs((exp - approximation) / exp) < 1e-14
+    ) {
+      if (denominator % 2 === 1)
+        return (numerator % 2 === 1 ? -1 : 1) * Math.pow(-base, exp);
+    }
+  }
+  return Math.pow(base, exp);
 }
 export function scientificBinary(
   op: string,
   a: Quantity,
   b: Quantity,
 ): Quantity {
-  const left = operand(a),
-    right = operand(b);
-  if (op === "+") return plain(math.add(left, right));
-  if (op === "-") return plain(math.subtract(left, right));
-  if (op === "*") return plain(math.multiply(left, right));
-  if (op === "/") {
-    if (b.value === 0) throw Error("Division by zero.");
-    return plain(math.divide(left, right));
+  if (op === "+" || op === "-") {
+    if (!sameDimensions(a.dimension, b.dimension))
+      throw Error("Units do not match.");
+    return {
+      value: finite(op === "+" ? a.value + b.value : a.value - b.value),
+      dimension: a.dimension,
+    };
+  }
+  if (op === "*" || op === "/") {
+    if (op === "/" && b.value === 0) throw Error("Division by zero.");
+    const value = finite(op === "*" ? a.value * b.value : a.value / b.value);
+    const dim = new Array<number>(8);
+    for (let i = 0; i < 8; i++)
+      dim[i] =
+        op === "*"
+          ? (a.dimension[i] ?? 0) + (b.dimension[i] ?? 0)
+          : (a.dimension[i] ?? 0) - (b.dimension[i] ?? 0);
+    return { value, dimension: normalizeDimension(dim) };
   }
   if (op === "^") {
-    if (b.dimension.some((n) => n !== 0) || Math.abs(b.value) > 12)
+    if (!isDimensionless(b.dimension) || Math.abs(b.value) > 12)
       throw Error("Powers need a dimensionless exponent from −12 to 12.");
-    return plain(math.pow(left, b.value));
+    const exp = b.value;
+    const value = finite(realPower(a.value, exp));
+    if (isDimensionless(a.dimension) || exp === 0)
+      return { value, dimension: scalarDimension };
+    const dim = new Array<number>(8);
+    for (let i = 0; i < 8; i++) dim[i] = (a.dimension[i] ?? 0) * exp;
+    return { value, dimension: normalizeDimension(dim) };
   }
   throw Error("Unsupported arithmetic operation.");
 }
@@ -229,17 +321,34 @@ export function scientificScalarCall(
       "Use temperature differences in functions, not absolute Celsius temperatures.",
     );
   finite(argument.value);
-  if (name === "cbrt") return plain(math.cbrt(operand(argument)));
-  if (argument.dimension.some((n) => n !== 0))
+  if (name === "cbrt") {
+    const value = finite(Math.cbrt(argument.value));
+    if (isDimensionless(argument.dimension))
+      return { value, dimension: scalarDimension };
+    const dim = new Array<number>(8);
+    for (let i = 0; i < 8; i++) dim[i] = (argument.dimension[i] ?? 0) / 3;
+    return { value, dimension: normalizeDimension(dim) };
+  }
+  if (!isDimensionless(argument.dimension))
     throw Error(`${name} needs a dimensionless argument.`);
   const n = argument.value;
   if ((name === "asin" || name === "acos") && (n < -1 || n > 1))
     throw Error(`${name} needs an argument from −1 to 1.`);
-  const call = math[name] as unknown as (value: number) => unknown;
-  const result = plain(call(n));
-  return name === "asin" || name === "acos" || name === "atan"
-    ? plain(math.unit(result.value, "rad"))
-    : result;
+  if (name === "asin")
+    return { value: finite(Math.asin(n)), dimension: radDimension };
+  if (name === "acos")
+    return { value: finite(Math.acos(n)), dimension: radDimension };
+  if (name === "atan")
+    return { value: finite(Math.atan(n)), dimension: radDimension };
+  if (name === "sinh")
+    return { value: finite(Math.sinh(n)), dimension: scalarDimension };
+  if (name === "cosh")
+    return { value: finite(Math.cosh(n)), dimension: scalarDimension };
+  if (name === "tanh")
+    return { value: finite(Math.tanh(n)), dimension: scalarDimension };
+  if (name === "floor") return plain(math.floor(n));
+  if (name === "ceil") return plain(math.ceil(n));
+  return plain(math.round(n));
 }
 
 export function scientificCall(
@@ -267,30 +376,77 @@ export function scientificCall(
       "Use temperature differences in functions, not absolute Celsius temperatures.",
     );
   const bare = (q: Quantity) => {
-    if (q.dimension.some((n) => n !== 0))
+    if (!isDimensionless(q.dimension))
       throw Error(`${name} needs a dimensionless argument.`);
     return q.value;
   };
   if (name === "ln" || name === "log10") {
     const n = bare(args[0]);
     if (n <= 0) throw Error(`${name} needs a positive argument.`);
-    return plain(name === "ln" ? math.log(n) : math.log10(n));
+    return {
+      value: finite(name === "ln" ? Math.log(n) : Math.log10(n)),
+      dimension: scalarDimension,
+    };
   }
-  if (name === "exp") return plain(math.exp(bare(args[0])));
+  if (name === "exp")
+    return {
+      value: finite(Math.exp(bare(args[0]))),
+      dimension: scalarDimension,
+    };
   if (name === "atan2") {
     const [a, b] = args;
-    if (
-      !indices.every((_, i) => (a.dimension[i] || 0) === (b.dimension[i] || 0))
-    )
+    if (!sameDimensions(a.dimension, b.dimension))
       throw Error("atan2 needs arguments with compatible units.");
     if (a.value === 0 && b.value === 0)
       throw Error("atan2 is undefined when both arguments are zero.");
-    return plain(math.unit(math.atan2(a.value, b.value), "rad"));
+    return {
+      value: finite(Math.atan2(a.value, b.value)),
+      dimension: radDimension,
+    };
   }
-  const call = math[name as "sqrt"] as unknown as (
-    ...values: (number | Unit)[]
-  ) => unknown;
-  return plain(call(...args.map(operand)));
+  if (name === "abs")
+    return {
+      value: finite(Math.abs(args[0].value)),
+      dimension: args[0].dimension,
+    };
+  if (name === "sqrt") {
+    const a = args[0];
+    const value = finite(Math.sqrt(a.value));
+    if (isDimensionless(a.dimension))
+      return { value, dimension: scalarDimension };
+    const dim = new Array<number>(8);
+    for (let i = 0; i < 8; i++) dim[i] = (a.dimension[i] ?? 0) / 2;
+    return { value, dimension: normalizeDimension(dim) };
+  }
+  if (name === "sin" || name === "cos" || name === "tan") {
+    const a = args[0];
+    for (let i = 0; i < 7; i++)
+      if (Math.abs(a.dimension[i] ?? 0) >= 1e-12)
+        throw Error(`${name} needs a dimensionless or angle argument.`);
+    const radExp = a.dimension[7] ?? 0;
+    if (Math.abs(radExp) >= 1e-12 && Math.abs(radExp - 1) >= 1e-12)
+      throw Error(`${name} needs a dimensionless or angle argument.`);
+    const value =
+      name === "sin"
+        ? Math.sin(a.value)
+        : name === "cos"
+          ? Math.cos(a.value)
+          : Math.tan(a.value);
+    return { value: finite(value), dimension: scalarDimension };
+  }
+  if (name === "min" || name === "max") {
+    const first = args[0];
+    let best = finite(first.value);
+    for (let i = 1; i < args.length; i++) {
+      const q = args[i];
+      if (!sameDimensions(first.dimension, q.dimension))
+        throw Error(`${name} needs arguments with compatible units.`);
+      const v = finite(q.value);
+      if (name === "min" ? v < best : v > best) best = v;
+    }
+    return { value: best, dimension: first.dimension };
+  }
+  throw Error(`Unsupported function: ${name}`);
 }
 
 /** v2 remains frozen: names added in v3 must not rebind saved juxtaposition. */

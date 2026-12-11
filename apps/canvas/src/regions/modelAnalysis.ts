@@ -1,5 +1,6 @@
 /** Bounded model sweeps use ordinary requests and the installed scalar evaluator. */
 import * as f from "@manifold/foundation";
+import { sameJson } from "./immutableJson.ts";
 export const MODEL_ANALYSIS = "canvas-model-analysis@1";
 export const ANALYSIS_RENDERER = "canvas-model-analysis-view@1";
 export const analysisMethodRef = {
@@ -37,8 +38,7 @@ export type AnalysisOutput = Readonly<{
   points: readonly (readonly [number, number])[];
 }>;
 const json = (value: unknown) => value as f.Json;
-const same = (a: unknown, b: unknown) =>
-  f.canonical(json(a)) === f.canonical(json(b));
+const same = (a: unknown, b: unknown) => sameJson(a, b);
 export function sweep(value: unknown): asserts value is Sweep {
   f.assert(f.object(value), "Invalid model sweep");
   f.assert(
@@ -480,9 +480,12 @@ export function createModelAnalyses(
     const input = snapshot.input.body,
       evaluate = evaluator(input),
       points: [number, number][] = [];
+    let lastYield = performance.now();
     for (let i = 0; i < input.points; i++) {
-      if (i % 8 === 0)
+      if (i === 0 || performance.now() - lastYield >= 12) {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        lastYield = performance.now();
+      }
       f.assert(!signal.aborted, "Model analysis cancelled");
       const x = pointX(input, i);
       points.push([x, evaluate(x, i)]);
