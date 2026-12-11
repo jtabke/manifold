@@ -1,4 +1,11 @@
-import { readFile, mkdir, mkdtemp, rm, open } from "node:fs/promises";
+import {
+  appendFile,
+  readFile,
+  mkdir,
+  mkdtemp,
+  rm,
+  open,
+} from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -150,15 +157,42 @@ export const checks = names.map((name) => {
   };
 });
 
+export function parseShard(value) {
+  if (typeof value === "object" && value !== null) {
+    const { index, total } = value;
+    if (
+      !Number.isInteger(index) ||
+      !Number.isInteger(total) ||
+      total < 1 ||
+      total > 16 ||
+      index < 1 ||
+      index > total
+    )
+      throw Error(
+        "--shard must be <index>/<total> with 1 <= index <= total <= 16",
+      );
+    return { index, total };
+  }
+  if (typeof value !== "string" || !/^\d+\/\d+$/.test(value))
+    throw Error(
+      "--shard must be <index>/<total> with 1 <= index <= total <= 16",
+    );
+  const [index, total] = value.split("/").map(Number);
+  return parseShard({ index, total });
+}
+
 export function selectChecks(
   manifest,
-  { mode = "local", diagnostic = false, requested = [] } = {},
+  { mode = "local", diagnostic = false, requested = [], shard } = {},
 ) {
   const selected = requested.map((name) =>
     name.endsWith(".mjs") ? name : `${name}.mjs`,
   );
   if (new Set(selected).size !== selected.length)
     throw Error("Duplicate requested check");
+  if (shard !== undefined && selected.length)
+    throw Error("Cannot combine --shard with explicit check names");
+  const parsedShard = shard === undefined ? undefined : parseShard(shard);
   for (const name of selected) {
     const check = manifest.find((check) => check.name === name);
     if (!check) throw Error(`Unknown check: ${name}`);
@@ -171,12 +205,16 @@ export function selectChecks(
         `${name} ${check.diagnostic ? "requires" : "does not use"} --diagnostic`,
       );
   }
-  const files = manifest.filter(
+  let files = manifest.filter(
     (check) =>
       check.mode === mode &&
       check.diagnostic === diagnostic &&
       (!selected.length || selected.includes(check.name)),
   );
+  if (parsedShard)
+    files = files.filter(
+      (_, i) => i % parsedShard.total === parsedShard.index - 1,
+    );
   if (!files.length) throw Error("No matching checks");
   return files;
 }
@@ -250,6 +288,7 @@ export async function runChecks(
     cwd = root,
     env = process.env,
     jobs = 1,
+    retries = 0,
     timeoutMs,
     killGraceMs = 1000,
     signal,
@@ -258,6 +297,8 @@ export async function runChecks(
 ) {
   if (!Number.isInteger(jobs) || jobs < 1 || jobs > 4)
     throw Error("--jobs must be an integer from 1 to 4");
+  if (!Number.isInteger(retries) || retries < 0 || retries > 2)
+    throw Error("--retries must be an integer from 0 to 2");
   if (
     jobs !== 1 &&
     files.some((check) => check.mode !== "local" || check.diagnostic)
@@ -272,6 +313,7 @@ export async function runChecks(
     );
   if (!Number.isInteger(killGraceMs) || killGraceMs < 1 || killGraceMs > 1000)
     throw Error("killGraceMs must be an integer from 1 to 1000");
+  const githubActions = env.GITHUB_ACTIONS === "true";
   const logDir = await mkdtemp(join(tmpdir(), "manifold-checks-"));
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -287,21 +329,55 @@ export async function runChecks(
         try {
           while (!controller.signal.aborted && index < files.length) {
             const check = files[index++];
-            const result = await execute(check, {
-              cwd,
-              env,
-              log: join(logDir, check.name + ".log"),
-              signal: controller.signal,
-              timeoutMs,
-              killGraceMs,
-            });
+            let result;
+            let attempt = 0;
+            const maxAttempts = retries + 1;
+            while (attempt < maxAttempts) {
+              attempt++;
+              const logName =
+                attempt === 1
+                  ? `${check.name}.log`
+                  : `${check.name}.attempt-${attempt}.log`;
+              result = await execute(check, {
+                cwd,
+                env,
+                log: join(logDir, logName),
+                signal: controller.signal,
+                timeoutMs,
+                killGraceMs,
+              });
+              result.attempts = attempt;
+              if (
+                result.passed ||
+                result.error ||
+                controller.signal.aborted ||
+                attempt >= maxAttempts
+              )
+                break;
+              report(
+                `\n${result.name} (${result.ms} ms, attempt ${attempt}/${maxAttempts} failed; retrying)\n${await readFile(result.log, "utf8")}`,
+              );
+            }
+            if (result.passed && attempt > 1) result.flaky = true;
             results.push(result);
             if (!result.passed) {
               failed = true;
               controller.abort();
             }
+            const suffix = result.flaky
+              ? ` [FLAKY: passed on attempt ${attempt}/${maxAttempts}]`
+              : "";
+            const logText = await readFile(result.log, "utf8");
+            const annotation =
+              githubActions && result.flaky
+                ? `\n::warning file=apps/canvas/tests/${result.name},title=Flaky check::${result.name} failed on attempt 1 and passed on retry ${attempt}/${maxAttempts}`
+                : githubActions &&
+                    !result.passed &&
+                    result.reason !== "interrupted"
+                  ? `\n::error file=apps/canvas/tests/${result.name},title=Check failed::${result.name}: ${result.reason ?? result.error ?? result.signal ?? `exit ${result.code}`}`
+                  : "";
             report(
-              `\n${result.name} (${result.ms} ms)\n${await readFile(result.log, "utf8")}`,
+              `\n${result.name} (${result.ms} ms)${suffix}\n${logText}${annotation}`,
             );
           }
         } catch (error) {
@@ -351,11 +427,60 @@ async function occupied(port) {
   });
 }
 
+async function writeStepSummary({ label, results }) {
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath || !results?.length) return;
+  const passed = results.filter((r) => r.passed).length;
+  const flaky = results.filter((r) => r.flaky);
+  const failed = results.filter((r) => !r.passed && r.reason !== "interrupted");
+  const lines = [
+    `### ${label}`,
+    `- Passed: **${passed}/${results.length}**${flaky.length ? ` (${flaky.length} flaky retry)` : ""}${failed.length ? ` · Failed: **${failed.length}**` : ""}`,
+  ];
+  if (failed.length) {
+    lines.push(
+      "",
+      "| Failed check | Reason | Duration |",
+      "| --- | --- | ---: |",
+    );
+    for (const r of failed)
+      lines.push(
+        `| \`${r.name}\` | ${r.reason ?? r.error ?? r.signal ?? `exit ${r.code}`} | ${r.ms} ms |`,
+      );
+  }
+  if (flaky.length) {
+    lines.push(
+      "",
+      "| Flaky check (passed on retry) | Attempts | Duration |",
+      "| --- | ---: | ---: |",
+    );
+    for (const r of flaky)
+      lines.push(`| \`${r.name}\` | ${r.attempts} | ${r.ms} ms |`);
+  }
+  const slowest = results.toSorted((a, b) => b.ms - a.ms).slice(0, 5);
+  lines.push(
+    "",
+    "<details><summary>Slowest checks</summary>",
+    "",
+    "| Check | Duration |",
+    "| --- | ---: |",
+  );
+  for (const r of slowest) lines.push(`| \`${r.name}\` | ${r.ms} ms |`);
+  lines.push("", "</details>", "");
+  try {
+    await appendFile(summaryPath, lines.join("\n") + "\n");
+  } catch {
+    /* Best-effort CI summary never masks test results. */
+  }
+}
+
 async function main() {
   const requested = [];
   let mode = "local",
     diagnostic = false,
     jobs = 1,
+    retries = 0,
+    shard,
     list = false;
   const seen = new Set();
   const args = process.argv.slice(2);
@@ -371,9 +496,11 @@ async function main() {
     else if (arg === "--diagnostic") diagnostic = true;
     else if (arg === "--list") list = true;
     else if (arg === "--jobs") jobs = Number(args[++i]);
+    else if (arg === "--retries") retries = Number(args[++i]);
+    else if (arg === "--shard") shard = args[++i];
     else throw Error(`Unknown option: ${arg}`);
   }
-  const files = selectChecks(checks, { mode, diagnostic, requested });
+  const files = selectChecks(checks, { mode, diagnostic, requested, shard });
   if (
     !Number.isInteger(jobs) ||
     jobs < 1 ||
@@ -381,6 +508,8 @@ async function main() {
     (mode === "browser" && jobs !== 1)
   )
     throw Error("Use --jobs 1..4 locally; browser workloads must run serially");
+  if (!Number.isInteger(retries) || retries < 0 || retries > 2)
+    throw Error("--retries must be an integer from 0 to 2");
   if (list) {
     console.log(JSON.stringify(files, null, 2));
     return;
@@ -396,7 +525,7 @@ async function main() {
     throw Error(
       "MANIFOLD_CHECK_TIMEOUT_MS must be an integer from 1 to 2147483647",
     );
-  let server, serverEnded;
+  let server, serverEnded, runResults;
   const controller = new AbortController();
   let interrupted;
   const onSignal = (signal) => {
@@ -438,7 +567,7 @@ async function main() {
         server.once("close", resolve);
       });
       let ready = false;
-      const startupDeadline = performance.now() + 10000;
+      const startupDeadline = performance.now() + 15000;
       while (
         performance.now() < startupDeadline &&
         !controller.signal.aborted
@@ -461,19 +590,30 @@ async function main() {
       if (!ready)
         throw Error("Canvas server did not become ready or was interrupted");
     }
-    const results = await runChecks(files, {
-      jobs,
-      signal: controller.signal,
-      timeoutMs,
-      env: {
-        ...process.env,
-        ...(baseURL ? { MANIFOLD_BASE_URL: baseURL } : {}),
-      },
-    });
+    try {
+      runResults = await runChecks(files, {
+        jobs,
+        retries,
+        signal: controller.signal,
+        timeoutMs,
+        env: {
+          ...process.env,
+          ...(baseURL ? { MANIFOLD_BASE_URL: baseURL } : {}),
+        },
+      });
+    } catch (error) {
+      runResults = error.results;
+      throw error;
+    }
+    const flakyCount = runResults.filter((r) => r.flaky).length;
     console.log(
-      `\n${results.length} ${diagnostic ? "diagnostic" : mode} checks passed.`,
+      `\n${runResults.length} ${diagnostic ? "diagnostic" : mode} checks passed${shard ? ` (shard ${shard})` : ""}${flakyCount ? ` (${flakyCount} passed on retry)` : ""}.`,
     );
   } finally {
+    await writeStepSummary({
+      label: `Canvas ${diagnostic ? "diagnostic" : mode} checks${shard ? ` (shard ${shard})` : ""}`,
+      results: runResults,
+    });
     if (server) {
       terminate(server, "SIGTERM");
       const timer = setTimeout(() => terminate(server, "SIGKILL"), 1000);

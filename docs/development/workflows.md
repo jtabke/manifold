@@ -10,6 +10,7 @@ boundaries and optional diagnostics. Run commands from the repository root.
 npm --prefix apps/canvas test -- --list
 npm --prefix apps/canvas test -- --jobs 2
 npm --prefix apps/canvas run test:all-browser -- --list
+npm --prefix apps/canvas run test:all-browser -- --shard 1/4
 ```
 
 Every requested filename must exist in the registry and match the selected mode. A mixed list
@@ -19,7 +20,10 @@ of valid and misspelled names fails before any test or server starts. Browser ch
 missing/duplicate entries, including browser checks with older non-browser filenames.
 
 Local checks remain serial by default. `--jobs 1..4` enables bounded process-isolated local
-workers with grouped output; browser and diagnostic checks stay serial. Builds are never
+workers with grouped output; browser and diagnostic checks stay serial. `--shard <index>/<total>`
+partitions a full check selection across isolated runners (cannot be combined with explicit
+filenames). `--retries 0..2` (default `0`) re-runs an isolated failing check and flags any
+recovered pass as flaky in console output and GitHub Actions annotations. Builds are never
 parallelized by this option. The runner reports per-file elapsed time. On failure it stops
 queuing work, cancels active siblings and retains stdout/stderr logs in the reported temporary
 directory; successful-run logs are removed. POSIX cancellation/timeout terminates the child

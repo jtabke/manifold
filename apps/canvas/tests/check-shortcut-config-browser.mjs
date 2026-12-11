@@ -299,13 +299,25 @@ try {
   );
   // A late file read cannot replace a newer reset, even when it returns to the same defaults.
   await page.evaluate(() => {
+    window.__delayedShortcutSettled = false;
     const original = File.prototype.text;
     File.prototype.text = function () {
       if (this.name === "read-failure.json")
         return Promise.reject("File read rejected");
       return this.name === "delayed-shortcuts.json"
         ? new Promise((resolve, reject) =>
-            setTimeout(() => original.call(this).then(resolve, reject), 300),
+            setTimeout(
+              () =>
+                original
+                  .call(this)
+                  .then(resolve, reject)
+                  .finally(() => {
+                    setTimeout(() => {
+                      window.__delayedShortcutSettled = true;
+                    }, 0);
+                  }),
+              300,
+            ),
           )
         : original.call(this);
     };
@@ -317,7 +329,7 @@ try {
   await dialog
     .getByRole("button", { name: "Reset all shortcuts", exact: true })
     .click();
-  await page.waitForTimeout(400);
+  await page.waitForFunction(() => window.__delayedShortcutSettled === true);
   assert.equal(await stored(), null);
   await expect(dialog.getByRole("status")).toContainText("Default");
   await importJSON("{}", "read-failure.json");

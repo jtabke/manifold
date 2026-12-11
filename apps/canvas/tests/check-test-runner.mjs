@@ -139,8 +139,24 @@ try {
       { mode: "browser", requested: ["profile"] },
       { mode: "browser", diagnostic: true, requested: ["ui"] },
       { requested: ["unit", "unit.mjs"] },
+      { shard: "0/4" },
+      { shard: "5/4" },
+      { shard: "1/0" },
+      { shard: "1/17" },
+      { shard: "bad" },
+      { requested: ["unit"], shard: "1/2" },
     ])
       assert.throws(() => selectChecks(manifest, options));
+    const allBrowser = selectChecks(checks, { mode: "browser" });
+    const sharded = [1, 2, 3, 4].flatMap((i) =>
+      selectChecks(checks, { mode: "browser", shard: `${i}/4` }),
+    );
+    assert.equal(sharded.length, allBrowser.length);
+    assert.deepEqual(
+      sharded.map((c) => c.name).sort(),
+      allBrowser.map((c) => c.name).sort(),
+      "Shards must partition every browser check with no duplicates or omissions",
+    );
     const names = checks.map((check) => check.name);
     assert.equal(new Set(names).size, names.length);
     assert.deepEqual(
@@ -172,6 +188,11 @@ try {
       ["--browser", "check-drawing-performance-browser"],
       ["--jobs", "0"],
       ["--browser", "--jobs", "2"],
+      ["--shard", "0/4"],
+      ["--shard", "5/4"],
+      ["--shard", "1/2", "check-math"],
+      ["--retries", "-1"],
+      ["--retries", "3"],
       ["--unknown"],
     ]) {
       const child = spawnSync(process.execPath, [runner, ...args], {
@@ -407,8 +428,40 @@ try {
       await assert.rejects(
         runChecks([fake("x", "")], { ...options, timeoutMs }),
       );
+    for (const retries of [-1, 3, 1.5])
+      await assert.rejects(runChecks([fake("x", "")], { ...options, retries }));
+    const flakyMarker = join(directory, "flaky-once");
+    const flakyOutput = [];
+    const flakyPassed = await runChecks(
+      [
+        fake(
+          "flaky",
+          `const fs = require("node:fs"); if (!fs.existsSync(${JSON.stringify(flakyMarker)})) { fs.writeFileSync(${JSON.stringify(flakyMarker)}, "1"); console.error("transient"); process.exit(1); } console.log("recovered");`,
+        ),
+      ],
+      {
+        ...options,
+        retries: 1,
+        env: { ...process.env, GITHUB_ACTIONS: "true" },
+        report: (text) => flakyOutput.push(text),
+      },
+    );
+    assert.equal(flakyPassed.length, 1);
+    assert.equal(flakyPassed[0].passed, true);
+    assert.equal(flakyPassed[0].flaky, true);
+    assert.equal(flakyPassed[0].attempts, 2);
+    assert(
+      flakyOutput.some((text) => text.includes("::warning")),
+      "Flaky retries must emit a visible CI warning annotation",
+    );
+    const persistent = await fails(
+      [fake("always-fails", 'console.error("broken"); process.exit(2)')],
+      { retries: 1 },
+    );
+    assert.equal(persistent.results[0].passed, false);
+    assert.equal(persistent.results[0].attempts, 2);
     console.log(
-      "Test runner: complete selection, mode/diagnostic gates, bounded isolated workers, grouped logs, failure propagation, hard timeout, sibling cancellation and cleanup passed.",
+      "Test runner: complete selection, sharding, bounded retries, mode/diagnostic gates, bounded isolated workers, grouped logs, failure propagation, hard timeout, sibling cancellation and cleanup passed.",
     );
   }
 } catch (error) {

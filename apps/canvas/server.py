@@ -7,6 +7,7 @@ import mimetypes
 import os
 import shutil
 import signal
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -280,6 +281,14 @@ class Handler(BaseHTTPRequestHandler):
 
 class CanvasServer(ThreadingHTTPServer):
     daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:
+        if isinstance(
+            sys.exc_info()[1],
+            (BrokenPipeError, ConnectionResetError, ConnectionAbortedError),
+        ):
+            return
+        super().handle_error(request, client_address)
 
     def __init__(self, address, handler=Handler, *, dev_port=58311):
         super().__init__(address, handler)
