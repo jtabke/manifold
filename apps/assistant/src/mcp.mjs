@@ -22,9 +22,36 @@ import {
 } from "../../canvas/src/regions/mcpProtocol.ts";
 
 const validator = new AjvJsonSchemaValidator();
-const validators = new Map(
-  mcpTools.map((tool) => [tool.name, validator.getValidator(tool.inputSchema)]),
+const schemasByName = new Map(
+  mcpTools.map((tool) => [tool.name, tool.inputSchema]),
 );
+const validators = new Map();
+function getValidator(name) {
+  let compiled = validators.get(name);
+  if (compiled) return compiled;
+  const schema = schemasByName.get(name);
+  if (!schema) return undefined;
+  compiled = validator.getValidator(schema);
+  validators.set(name, compiled);
+  return compiled;
+}
+
+let cachedPreviewHtml;
+async function readPreviewHtml() {
+  if (cachedPreviewHtml !== undefined) return cachedPreviewHtml;
+  for (const candidate of [
+    new URL("./mcp-preview.html", import.meta.url),
+    new URL("../dist/mcp-preview.html", import.meta.url),
+  ]) {
+    try {
+      cachedPreviewHtml = await readFile(candidate, "utf8");
+      return cachedPreviewHtml;
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+  }
+  throw Error("Missing mcp-preview.html");
+}
 
 /** Stdio MCP owns only a bounded, authenticated transport; the browser owns all state. */
 export async function startCanvasMcp({
@@ -172,10 +199,7 @@ export async function startCanvasMcp({
       contents: [
         {
           ...preview,
-          text: await readFile(
-            new URL("../dist/mcp-preview.html", import.meta.url),
-            "utf8",
-          ),
+          text: await readPreviewHtml(),
           _meta: {
             ui: {
               csp: { connectDomains: [], resourceDomains: [] },
@@ -192,7 +216,7 @@ export async function startCanvasMcp({
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     try {
       const { name, arguments: args = {} } = request.params;
-      const validate = validators.get(name);
+      const validate = getValidator(name);
       if (!validate) throw new McpError("UNKNOWN_TOOL", "Unknown canvas tool");
       const checked = validate(args);
       if (!checked.valid)

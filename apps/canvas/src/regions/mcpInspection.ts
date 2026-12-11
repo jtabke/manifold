@@ -38,20 +38,50 @@ export function inspectMcpFocus(
     )
       throw new McpError("INVALID_ARGUMENTS", "Select at most 50 object IDs");
     const snapshot = inspectCanvas(session);
+    const objectsById = new Map(
+      snapshot.objects.map((entry) => [entry.id, entry] as const),
+    );
+    const drawingsByKey = new Map<string, (typeof snapshot.drawings)[number]>();
+    for (const entry of snapshot.drawings) {
+      drawingsByKey.set(entry.id, entry);
+      if (entry.view) drawingsByKey.set(entry.view, entry);
+    }
+    const regionIdByItem = new Map<string, string>();
+    for (const entry of session.state.regions) {
+      regionIdByItem.set(entry.id, entry.id);
+      regionIdByItem.set("region:" + entry.id, entry.id);
+    }
+    let worksheetById:
+      | Map<
+          string,
+          ReturnType<HeadlessWorkspace["worksheet"]>["regions"][number]
+        >
+      | undefined;
+    const getEquation = (regionId: string) => {
+      if (!worksheetById) {
+        worksheetById = new Map(
+          workspace.worksheet().regions.map((entry) => [entry.id, entry]),
+        );
+      }
+      const region = worksheetById.get(regionId);
+      if (!region)
+        throw new McpError("ITEM_NOT_FOUND", "Worksheet region not found");
+      return region;
+    };
     return {
       documentId,
       selection: ids,
       objects: ids.map((selectedId: string) => {
-        const representation = snapshot.objects.find(
-          (entry) => entry.id === selectedId,
-        );
+        const representation = objectsById.get(selectedId);
         const itemId =
           session.document.views.get(selectedId)?.reference.item ?? selectedId;
-        const regionId = session.state.regions.find(
-          (entry) => entry.id === itemId || "region:" + entry.id === itemId,
-        )?.id;
+        const regionId = regionIdByItem.get(itemId);
         if (regionId)
-          return { id: selectedId, representation, region: equation(regionId) };
+          return {
+            id: selectedId,
+            representation,
+            region: getEquation(regionId),
+          };
         if (
           current(session.document, itemId)?.schema ===
           "scalar-model-instance@1"
@@ -61,9 +91,7 @@ export function inspectMcpFocus(
             representation,
             model: workspace.describeModel(itemId),
           };
-        const drawing = snapshot.drawings.find(
-          (entry) => entry.id === selectedId || entry.view === selectedId,
-        );
+        const drawing = drawingsByKey.get(selectedId);
         if (drawing)
           return {
             id: selectedId,
@@ -131,19 +159,31 @@ export function inspectMcpFocus(
     }
     if (!graph.has(id))
       throw new McpError("ITEM_NOT_FOUND", "Dependency target not found");
+    let downstream: Map<string, string[]> | undefined;
+    if (direction === "downstream") {
+      downstream = new Map();
+      for (const [key, values] of graph) {
+        for (const target of values) {
+          let list = downstream.get(target);
+          if (!list) {
+            list = [];
+            downstream.set(target, list);
+          }
+          list.push(key);
+        }
+      }
+    }
     const links = (target: string) =>
       direction === "upstream"
         ? (graph.get(target) ?? [])
-        : [...graph]
-            .filter(([, values]) => values.includes(target))
-            .map(([key]) => key);
+        : (downstream?.get(target) ?? []);
     const visited = new Set([id]);
     const queue = [{ id, depth: 0 }];
     const nodes: { id: string; depth: number }[] = [];
     const edges: { from: string; to: string }[] = [];
     let truncated = false;
-    while (queue.length) {
-      const node = queue.shift()!;
+    for (let head = 0; head < queue.length; head++) {
+      const node = queue[head]!;
       const adjacent = links(node.id);
       if (node.depth >= Number(depth)) {
         if (adjacent.some((value) => !visited.has(value))) truncated = true;

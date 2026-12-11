@@ -9,6 +9,7 @@ import {
 import type { HeadlessWorkspace } from "./headless.ts";
 import { HeadlessError } from "./headlessErrors.ts";
 import { modelFamilies } from "./regions/modelFamilies.ts";
+import { sameJson } from "./regions/immutableJson.ts";
 import {
   functionsForVersion,
   scientificConstants,
@@ -473,17 +474,6 @@ export function validateWorkspace(workspace: HeadlessWorkspace) {
   });
 }
 
-/** Compare public semantic snapshots; no execution or authored-state mutation. */
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object")
-    return `{${Object.entries(value)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, value]) => `${JSON.stringify(key)}:${canonical(value)}`)
-      .join(",")}}`;
-  return JSON.stringify(value) ?? "null";
-}
-
 export function compareWorkspaces(
   before: HeadlessWorkspace,
   after: HeadlessWorkspace,
@@ -494,17 +484,16 @@ export function compareWorkspaces(
     left: readonly T[],
     right: readonly T[],
   ) {
-    const ids = new Set([
-      ...left.map((item) => item.id),
-      ...right.map((item) => item.id),
-    ]);
-    return [...ids].flatMap((id) => {
-      const before = left.find((item) => item.id === id) ?? null;
-      const after = right.find((item) => item.id === id) ?? null;
-      return canonical(before) === canonical(after)
-        ? []
-        : [{ id, before, after }];
-    });
+    const leftMap = new Map(left.map((item) => [item.id, item] as const));
+    const rightMap = new Map(right.map((item) => [item.id, item] as const));
+    const ids = new Set([...leftMap.keys(), ...rightMap.keys()]);
+    const result: { id: string; before: T | null; after: T | null }[] = [];
+    for (const id of ids) {
+      const prev = leftMap.get(id) ?? null;
+      const next = rightMap.get(id) ?? null;
+      if (!sameJson(prev, next)) result.push({ id, before: prev, after: next });
+    }
+    return result;
   }
   // Projection provenance is useful for inspection, but revision-only changes are not consequences.
   const projection = (

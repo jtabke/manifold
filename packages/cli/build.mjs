@@ -28,6 +28,7 @@ const result = await build({
   outExtension: { ".js": ".mjs" },
   bundle: true,
   splitting: true,
+  minify: true,
   format: "esm",
   platform: "node",
   target: "node22",

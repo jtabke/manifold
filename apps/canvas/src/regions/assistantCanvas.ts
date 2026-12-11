@@ -12,6 +12,7 @@ import {
   summarizeWorksheet,
 } from "../agent.ts";
 import { bindLiveWorkspace } from "../headless.ts";
+import { sameJson } from "./immutableJson.ts";
 import type { Point, RegionSession } from "./document.ts";
 import {
   createDrawing,
@@ -540,7 +541,7 @@ export function canvasChanges(
     const left = new Map(a.map((entry) => [entry.id, entry]));
     const right = new Map(b.map((entry) => [entry.id, entry]));
     return [...new Set([...left.keys(), ...right.keys()])].flatMap((id) =>
-      JSON.stringify(left.get(id)) === JSON.stringify(right.get(id))
+      sameJson(left.get(id), right.get(id))
         ? []
         : [{ id, before: left.get(id) ?? null, after: right.get(id) ?? null }],
     );
@@ -550,10 +551,9 @@ export function canvasChanges(
     drawings: changed(before.drawings, after.drawings),
     plots: changed(before.plots, after.plots),
     analyses: changed(before.analyses, after.analyses),
-    scene:
-      JSON.stringify(before.scene) === JSON.stringify(after.scene)
-        ? null
-        : { before: before.scene, after: after.scene },
+    scene: sameJson(before.scene, after.scene)
+      ? null
+      : { before: before.scene, after: after.scene },
   });
 }
 function object(value: unknown): Record<string, unknown> {
@@ -621,15 +621,35 @@ export function editCanvas(session: RegionSession, payload: unknown) {
   )
     throw Error("Expected 1–50 edits");
   const aliases = new Map<string, string>();
+  let cachedDoc: RegionSession["document"] | undefined;
+  let cachedKnownIds: Set<string> | undefined;
+  let cachedViewsByItem: Map<string, string[]> | undefined;
+  const knownObjects = () => {
+    if (
+      cachedDoc !== session.document ||
+      !cachedKnownIds ||
+      !cachedViewsByItem
+    ) {
+      cachedDoc = session.document;
+      cachedKnownIds = new Set(
+        inspectCanvas(session).objects.map((entry) => entry.id),
+      );
+      cachedViewsByItem = new Map();
+      for (const [viewId, view] of session.document.views.entries()) {
+        const list = cachedViewsByItem.get(view.reference.item);
+        if (list) list.push(viewId);
+        else cachedViewsByItem.set(view.reference.item, [viewId]);
+      }
+    }
+    return { ids: cachedKnownIds, viewsByItem: cachedViewsByItem };
+  };
   const representation = (id: string) => {
-    const known = inspectCanvas(session).objects;
-    if (known.some((entry) => entry.id === id)) return id;
-    const choices = [...session.document.views.entries()].filter(
-      ([, view]) => view.reference.item === id,
-    );
-    if (choices.length !== 1)
+    const { ids, viewsByItem } = knownObjects();
+    if (ids.has(id)) return id;
+    const choices = viewsByItem.get(id);
+    if (!choices || choices.length !== 1)
       throw Error("Expected one known representation ID");
-    return choices[0][0];
+    return choices[0];
   };
   const target = (value: unknown) => {
     const id = text(value);
@@ -734,9 +754,7 @@ export function editCanvas(session: RegionSession, payload: unknown) {
           "Expected a named row/stack group of 2–128 representations",
         );
       const members = edit.members.map((id) => representation(target(id)));
-      const known = new Set(
-        inspectCanvas(session).objects.map((object) => object.id),
-      );
+      const known = knownObjects().ids;
       if (
         new Set(members).size !== members.length ||
         members.some(
