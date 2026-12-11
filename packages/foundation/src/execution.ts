@@ -351,17 +351,36 @@ export function validateReceipt(
     }
   }
   assert(r.key === snapshotKey(s), "Receipt snapshot/key mismatch");
-  const exact = capture(
+  const rootProjection = project(
     doc,
     r.context.root,
     schemas,
-    methods,
     resources,
     r.context,
   );
-  if (methods.get(s.method) && allAvailable)
-    assert(exact.ok, exact.ok ? "" : exact.error);
-  if (exact.ok) assert(exact.key === r.key, "Receipt execution key mismatch");
+  const method = methods.get(s.method);
+  if (method && allAvailable) {
+    assert(
+      rootProjection.status === "resolved",
+      rootProjection.status === "resolved" ? "" : rootProjection.reason,
+    );
+    assert(
+      rootProjection.projection.type === "request",
+      "Target is not a calculation request",
+    );
+    assert(
+      body.output === method.output &&
+        Object.keys(body.inputs).sort().join() ===
+          Object.keys(method.inputs).sort().join(),
+      "Method input/output contract mismatch",
+    );
+    const scalars: Record<string, Scalar> = Object.create(null);
+    for (const [slot, input] of Object.entries(s.inputs)) {
+      assert(input.scalar.unit === method.inputs[slot], "Input unit mismatch");
+      scalars[slot] = input.scalar;
+    }
+    method.validateDomain?.(scalars);
+  }
   assert(object(r.outcome), "Invalid outcome");
   if (r.outcome.status === "success") {
     fields(r.outcome, ["status", "output"]);

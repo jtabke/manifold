@@ -293,7 +293,7 @@ async function readEnvelope(
       Object.entries(e.snapshots).map(([id, s]) => {
         identity(id);
         assert(object(s), "Invalid input snapshot");
-        return [id, freeze(structuredClone(s)) as ExecutionSnapshot] as const;
+        return [id, freeze(s) as ExecutionSnapshot] as const;
       }),
     );
   const ids = new Set<string>(),
@@ -330,7 +330,7 @@ async function readEnvelope(
       context,
       snapshot,
       key: snapshotKey(snapshot),
-      outcome: freeze(structuredClone(p.outcome)),
+      outcome: freeze(p.outcome),
     }) as Receipt;
     assert(
       !ids.has(r.id) && !orders.has(r.order),

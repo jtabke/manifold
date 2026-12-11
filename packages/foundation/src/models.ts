@@ -5,16 +5,10 @@ import {
   fields,
   freeze,
   retained,
-  canonical,
   deeplyFrozen,
   type Json,
 } from "./value.ts";
-import {
-  validateReference,
-  scalar,
-  wholeSelector,
-  methodKey,
-} from "./content.ts";
+import { validateReference, scalar, methodKey } from "./content.ts";
 import type {
   Reference,
   Schema,
@@ -107,11 +101,18 @@ function mapping(v: unknown, max = 256): asserts v is Record<string, unknown> {
     "Invalid model local-ID map",
   );
 }
+function isWholeSelector(v: unknown): boolean {
+  return (
+    object(v) &&
+    v.kind === "whole" &&
+    v.version === 1 &&
+    Object.keys(v).length === 2
+  );
+}
 function modelPin(v: unknown): asserts v is Reference {
   validateReference(v);
   assert(
-    v.selection.kind === "pin" &&
-      canonical(v.selector) === canonical(wholeSelector),
+    v.selection.kind === "pin" && isWholeSelector(v.selector),
     "Model revisions must be pinned whole definitions",
   );
 }
@@ -337,7 +338,7 @@ export function createScalarModels(
       },
       assets: () => [],
       project(b, s) {
-        if (canonical(s) !== canonical(wholeSelector))
+        if (!isWholeSelector(s))
           return {
             status: "unsupported",
             reason: "A model definition is metadata; inspect an instance port",
@@ -361,7 +362,7 @@ export function createScalarModels(
       project(body, selector, _resources, _revision, reader) {
         try {
           modelInstance(body);
-          if (canonical(selector) === canonical(wholeSelector))
+          if (isWholeSelector(selector))
             return { type: "model-instance", value: body };
           assert(
             object(selector) && selector.version === 1,
@@ -380,17 +381,27 @@ export function createScalarModels(
             definition: ModelDefinition;
             projection: Projection;
             path: string[];
+            pathKey: string;
+            inputPorts: Map<string, string>;
             input: (
               port: string,
               unit: string,
               fallback: number | undefined,
             ) => Local;
           };
+          const indexInputPorts = (def: ModelDefinition) => {
+            const map = new Map<string, string>();
+            for (const [port, p] of Object.entries(def.inputs))
+              map.set(p.node, port);
+            return map;
+          };
           const environments = new Map<string, Environment>();
           const rootEnvironment: Environment = {
             definition: top,
             projection: root,
             path: [],
+            pathKey: "",
+            inputPorts: indexInputPorts(top),
             input(port, wanted, fallback) {
               const binding = own(instance.inputs, port);
               if (!binding) {
@@ -408,13 +419,12 @@ export function createScalarModels(
                 fail("unsupported", "Input is not a scalar public projection");
               scalar(got.value);
               const v = got.value;
+              const exp = binding.expected;
               if (
-                canonical({
-                  unit: v.unit,
-                  subject: v.subject,
-                  frame: v.frame,
-                  condition: v.condition,
-                }) !== canonical(binding.expected as Json)
+                v.unit !== exp.unit ||
+                v.subject !== exp.subject ||
+                v.frame !== exp.frame ||
+                v.condition !== exp.condition
               )
                 fail(
                   "ambiguous",
@@ -440,10 +450,10 @@ export function createScalarModels(
           environments.set("", rootEnvironment);
           instancesVisited++;
           function child(parent: Environment, id: string): Environment {
-            const path = [...parent.path, id],
-              key = canonical(path);
-            const old = environments.get(key);
+            const pathKey = parent.pathKey ? parent.pathKey + "/" + id : id;
+            const old = environments.get(pathKey);
             if (old) return old;
+            const path = [...parent.path, id];
             assert(path.length <= maxDepth, "Model nesting budget exceeded");
             const c = own(parent.definition.children, id);
             if (!c) fail("missing", "Unknown nested instance: " + id);
@@ -462,6 +472,8 @@ export function createScalarModels(
               definition: def,
               projection,
               path,
+              pathKey,
+              inputPorts: indexInputPorts(def),
               input(port, wanted, fallback) {
                 const from = own(c.inputs, port);
                 if (!from) {
@@ -475,7 +487,7 @@ export function createScalarModels(
                 return v;
               },
             };
-            environments.set(key, env);
+            environments.set(pathKey, env);
             return env;
           }
           function targetValue(env: Environment, target: ModelTarget): Local {
@@ -489,7 +501,7 @@ export function createScalarModels(
             return targetValue(env, p.target);
           }
           function node(env: Environment, id: string): Local {
-            const key = canonical([env.path, id]),
+            const key = env.pathKey + "\0" + id,
               hit = memo.get(key);
             if (hit) return hit;
             if (active.has(key))
@@ -507,9 +519,7 @@ export function createScalarModels(
               if (n.kind === "constant")
                 value = { value: n.value, unit: n.unit };
               else if (n.kind === "input") {
-                const port = Object.entries(env.definition.inputs).find(
-                  ([, p]) => p.node === id,
-                )?.[0];
+                const port = env.inputPorts.get(id);
                 assert(port, "Input is not exposed");
                 value = env.input(port, n.unit, n.default);
               } else {

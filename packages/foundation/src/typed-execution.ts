@@ -168,8 +168,9 @@ export function captureTyped(
       assets,
       output: request.output,
     } as unknown as Json) as unknown as TypedSnapshot;
+    const key = stable(snapshot);
     assert(
-      byteLength(stable(snapshot)) <= 128 * 1024,
+      byteLength(key) <= 128 * 1024,
       "Execution capture metadata budget exceeded",
     );
     return {
@@ -177,7 +178,7 @@ export function captureTyped(
       context,
       requestRevision: got.projection.revision,
       snapshot,
-      key: stable(snapshot),
+      key,
     };
   } catch (error) {
     return { ok: false as const, error: String(error) };
@@ -256,7 +257,6 @@ export function validateTypedReceipt(
   ]);
   assert(snapshot.kind === "typed@1", "Typed snapshot kind mismatch");
   origin(snapshot.origin);
-  typedValue(snapshot.input);
   const root = receipt.context.root;
   assert(
     stable(snapshot.origin) ===

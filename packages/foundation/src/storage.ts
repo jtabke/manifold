@@ -260,8 +260,8 @@ export function memoryBackend() {
     ) {
       return transaction(async () => {
         const nextRevision = advanceClock(revision);
-        const nextBytes = new Map(bytes),
-          nextPackages = new Map(packages);
+        const addedBytes = new Map<string, string>(),
+          addedPackages = new Map<string, string>();
         let nextHead = current;
         const result = await commitRecords(
           expected,
@@ -272,17 +272,19 @@ export function memoryBackend() {
           {
             state: async () => state(current, epoch, revision),
             get: async (store, key) =>
-              (store === "assets" ? nextBytes : nextPackages).get(key),
+              store === "assets"
+                ? (addedBytes.get(key) ?? bytes.get(key))
+                : (addedPackages.get(key) ?? packages.get(key)),
             put: (store, key, value) =>
-              (store === "assets" ? nextBytes : nextPackages).set(key, value),
+              (store === "assets" ? addedBytes : addedPackages).set(key, value),
             publish: (head) => {
               nextHead = head;
             },
           },
           expectedEpoch,
         );
-        bytes = nextBytes;
-        packages = nextPackages;
+        for (const [key, value] of addedBytes) bytes.set(key, value);
+        for (const [key, value] of addedPackages) packages.set(key, value);
         current = nextHead;
         revision = nextRevision;
         return result;

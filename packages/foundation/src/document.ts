@@ -5,7 +5,6 @@ import {
   identity,
   freeze,
   retained,
-  json,
   canonical,
   deeplyFrozen,
   type Json,
@@ -188,7 +187,8 @@ export function project(
 ): ProjectionResult {
   const cache = new Map<string, ProjectionResult>(),
     active = new Set<string>(),
-    owners = new WeakMap<Projection, Revision>();
+    owners = new WeakMap<Projection, Revision>(),
+    declaredCache = new WeakMap<Revision, Set<string>>();
   let steps = 0;
   const origin = (p: Projection): ProjectionOrigin => ({
     document: p.document,
@@ -226,14 +226,17 @@ export function project(
         const dependencies = new Map<string, ProjectionOrigin>();
         function dependency(from: Revision, reference: Reference) {
           validateReference(reference);
-          const declared =
-            schemas.get(from.schema)?.references(from.body) ?? [];
+          let declared = declaredCache.get(from);
+          if (!declared) {
+            declared = new Set(
+              (schemas.get(from.schema)?.references(from.body) ?? []).map(
+                (ref) => canonical(ref as unknown as Json),
+              ),
+            );
+            declaredCache.set(from, declared);
+          }
           assert(
-            declared.some(
-              (ref) =>
-                canonical(ref as unknown as Json) ===
-                canonical(reference as unknown as Json),
-            ),
+            declared.has(canonical(reference as unknown as Json)),
             "Projection read is not a declared dependency",
           );
           const projected = read(reference);
@@ -289,12 +292,10 @@ export function project(
           typeof output.type === "string" && output.type.length > 0,
           "Invalid projection type",
         );
-        json(output.value);
+        const frozenValue = deeplyFrozen(output.value);
         const projection: Projection = freeze({
           ...output,
-          value: deeplyFrozen(output.value)
-            ? output.value
-            : retained(output.value),
+          value: frozenValue ? output.value : retained(output.value),
           document: doc.document,
           item: target.item,
           revision: result.revision.id,
@@ -512,9 +513,28 @@ export function fromPlain(p: PlainDocument, schemas: Schemas): Document {
       doc.allocated.alternatives.get(id),
       "Alternative missing from identity ledger",
     );
-  let dependents = doc.dependents;
-  for (const [id] of doc.items.entries())
-    dependents = reindex(dependents, id, undefined, current(doc, id), schemas);
+  const rawDependents = new Map<string, Set<string>>();
+  for (const [id] of doc.items.entries()) {
+    const rev = current(doc, id);
+    if (!rev) continue;
+    for (const depKey of dependencies(rev, schemas)) {
+      let members = rawDependents.get(depKey);
+      if (!members) {
+        members = new Set<string>();
+        rawDependents.set(depKey, members);
+      }
+      members.add(id);
+    }
+  }
+  const dependents = SharedMap.from(
+    [...rawDependents.entries()].map(
+      ([depKey, members]) =>
+        [
+          depKey,
+          SharedMap.from([...members].map((id) => [id, true] as const)),
+        ] as const,
+    ),
+  );
   doc = Object.freeze({ ...doc, dependents });
   for (const [id, v] of doc.views.entries()) {
     validateView(v);

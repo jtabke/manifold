@@ -2,8 +2,28 @@ import { assert } from "./value.ts";
 import { validateAsset } from "./content.ts";
 import type { Asset, Resources, ResourceRead } from "./contracts.ts";
 export type Hash = (text: string) => Promise<string>;
-export const byteLength = (text: string) =>
-  new TextEncoder().encode(text).byteLength;
+const utf8Encoder = new TextEncoder();
+/** Zero-allocation UTF-8 byte length matching TextEncoder.encode(text).byteLength (including lone surrogates -> U+FFFD). */
+export function byteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < text.length) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          i++;
+          continue;
+        }
+      }
+      bytes += 3;
+    } else bytes += 3;
+  }
+  return bytes;
+}
 /** Immutable verified strings; no global cache survives a document binding. Binary/range providers can implement Resources separately. */
 export class MemoryResources implements Resources {
   readonly #data: ReadonlyMap<string, Readonly<{ text: string; size: number }>>;
@@ -99,7 +119,7 @@ export const webHash: Hash = async (text) =>
   "sha256:" +
   Array.from(
     new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+      await crypto.subtle.digest("SHA-256", utf8Encoder.encode(text)),
     ),
     (v) => v.toString(16).padStart(2, "0"),
   ).join("");

@@ -13,7 +13,7 @@ import type { createWorkspace, Stamp } from "./runtime.ts";
 import { isWorkspaceCapture } from "./runtime.ts";
 import { rememberLayout } from "./recovery-layout.ts";
 import { byteLength, type Hash } from "./resources.ts";
-import { decode } from "./portable.ts";
+import { decodeEnvelope } from "./portable.ts";
 import { validateAsset } from "./content.ts";
 import { storage, type Fault, type Head } from "./storage.ts";
 import type { RecordBackend, Writes } from "./record-backend.ts";
@@ -254,21 +254,34 @@ export function incrementalStorage(
       ["revisions", doc.revisions, "revision"],
       ["views", doc.views, "view"],
     ] as const;
-    for (const [name, values, kind] of docMaps)
-      roots[name] = await map(kind, values as SharedMap<unknown>, (v) =>
-        leaf(kind, v),
-      );
-    roots.alternatives = await map(
-      "alternatives",
-      doc.alternatives,
-      alternative,
-    );
-    roots.receipts = await map("receipts", receipts, receipt);
-    roots.known = await map("ids", doc.known, (v) => leaf("plain", v));
-    for (const [key, values] of Object.entries(doc.allocated))
-      roots["allocated:" + key] = await map("ids", values, (v) =>
-        leaf("plain", v),
-      );
+    const allocatedEntries = Object.entries(doc.allocated);
+    const [
+      itemsRoot,
+      revisionsRoot,
+      viewsRoot,
+      alternativesRoot,
+      receiptsRoot,
+      knownRoot,
+      ...allocatedRoots
+    ] = await Promise.all([
+      ...docMaps.map(([, values, kind]) =>
+        map(kind, values as SharedMap<unknown>, (v) => leaf(kind, v)),
+      ),
+      map("alternatives", doc.alternatives, alternative),
+      map("receipts", receipts, receipt),
+      map("ids", doc.known, (v) => leaf("plain", v)),
+      ...allocatedEntries.map(([, values]) =>
+        map("ids", values, (v) => leaf("plain", v)),
+      ),
+    ]);
+    roots.items = itemsRoot!;
+    roots.revisions = revisionsRoot!;
+    roots.views = viewsRoot!;
+    roots.alternatives = alternativesRoot!;
+    roots.receipts = receiptsRoot!;
+    roots.known = knownRoot!;
+    for (let i = 0; i < allocatedEntries.length; i++)
+      roots["allocated:" + allocatedEntries[i]![0]] = allocatedRoots[i]!;
     const root = await pack(
       {
         kind: "workspace",
@@ -468,7 +481,7 @@ export function incrementalStorage(
       reader.addBytes(byteLength(text));
       bytes[key] = text;
     }
-    const native = JSON.stringify({
+    const envelope = {
       format: "manifold-foundation",
       version: Object.values(snapshots).some(
         (s) => object(s) && s.kind === "typed@1",
@@ -489,8 +502,11 @@ export function incrementalStorage(
       snapshots,
       receipts: Object.values(receipts),
       assets: bytes,
-    });
-    const loaded = await decode(native, schemas, methods, hash);
+    };
+    const decoded = await decodeEnvelope(envelope, schemas, methods, hash);
+    const loaded = decoded.document.readOnly
+      ? Object.freeze({ ...decoded, original: JSON.stringify(envelope) })
+      : decoded;
     assert(
       loaded.document.id === head.root &&
         loaded.document.document === head.document,

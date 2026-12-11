@@ -43,11 +43,12 @@ export function createTaskScheduler(
     "Invalid task scheduler limits",
   );
   const active = new Set<Entry>(),
-    queue: Entry[] = [];
+    queue = new Set<Entry>();
   let closed = false;
   function pump() {
-    while (!closed && active.size < concurrency && queue.length) {
-      const entry = queue.shift()!;
+    while (!closed && active.size < concurrency && queue.size) {
+      const entry = queue.values().next().value!;
+      queue.delete(entry);
       active.add(entry);
       entry.start();
     }
@@ -58,7 +59,7 @@ export function createTaskScheduler(
     ): ScheduledTask<T> {
       assert(!closed, "Execution host is closed");
       assert(
-        active.size + queue.length < concurrency + maxQueued,
+        active.size + queue.size < concurrency + maxQueued,
         "Executor queue full",
       );
       const controller = new AbortController();
@@ -72,8 +73,7 @@ export function createTaskScheduler(
         state = "settled";
         clearTimeout(timer);
         active.delete(entry);
-        const index = queue.indexOf(entry);
-        if (index >= 0) queue.splice(index, 1);
+        queue.delete(entry);
         resolve(Object.freeze(outcome));
         queueMicrotask(pump);
       };
@@ -119,7 +119,7 @@ export function createTaskScheduler(
       );
       // Advisory cancellation alone need not keep a headless host alive.
       (timer as unknown as { unref?: () => void }).unref?.();
-      queue.push(entry);
+      queue.add(entry);
       queueMicrotask(pump);
       return Object.freeze({
         completion,
@@ -130,7 +130,7 @@ export function createTaskScheduler(
     diagnostics: () =>
       Object.freeze({
         running: active.size,
-        queued: queue.length,
+        queued: queue.size,
         cancelling: [...active].filter((entry) => entry.aborted()).length,
         closed,
       }),

@@ -293,7 +293,7 @@ export function createSchemas(
             );
             const weight = cells * 8 + Number(b.rows) * 24;
             if (weight <= cacheLimit) {
-              while (cache.size >= 16 || cacheWeight + weight > cacheLimit) {
+              while (cache.size >= 128 || cacheWeight + weight > cacheLimit) {
                 const oldest = cache.entries().next().value!;
                 cache.delete(oldest[0]);
                 cacheWeight -= oldest[1].weight;

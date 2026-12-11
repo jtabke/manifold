@@ -107,9 +107,18 @@ export function compact(
     for (const id of schema.evidence?.(r.body) ?? []) receipt(id);
     if (working) {
       if (r.schema !== "request@1") {
-        const selections = conservativeRequests.get(r.id) ?? [];
-        selections.push(context ? { source, context } : { source });
-        conservativeRequests.set(r.id, selections);
+        let selections = conservativeRequests.get(r.id);
+        if (!selections) {
+          selections = [];
+          conservativeRequests.set(r.id, selections);
+        }
+        const duplicate = context
+          ? selections.some((s) => s.context === context)
+          : selections.some(
+              (s) => !s.context && s.source.items === source.items,
+            );
+        if (!duplicate)
+          selections.push(context ? { source, context } : { source });
       } else {
         request(r.body);
         const inputs: Record<string, Json> = Object.create(null);
@@ -154,6 +163,7 @@ export function compact(
       inspect(r, root.document, root.context, working);
     }
   }
+  const visitedWorkingContexts = new Set<Context>();
   for (const selection of [undefined, ...history]) {
     const source = selection ? Object.freeze({ ...doc, ...selection }) : doc,
       visited = new Set<string>(),
@@ -170,11 +180,18 @@ export function compact(
       if (view.alternative) {
         const a = source.alternatives.get(view.alternative);
         assert(a, "Missing comparison context");
-        context({ document: doc, context: a.context }, true);
+        if (!visitedWorkingContexts.has(a.context)) {
+          visitedWorkingContexts.add(a.context);
+          context({ document: doc, context: a.context }, true);
+        }
       } else queue.push(view.reference);
     }
-    for (const [, a] of source.alternatives.entries())
-      context({ document: doc, context: a.context }, true);
+    for (const [, a] of source.alternatives.entries()) {
+      if (!visitedWorkingContexts.has(a.context)) {
+        visitedWorkingContexts.add(a.context);
+        context({ document: doc, context: a.context }, true);
+      }
+    }
     let steps = 0;
     while (queue.length) {
       assert(++steps <= 1000000, "Retention traversal budget exceeded");
@@ -219,15 +236,17 @@ export function compact(
             conservativeRequests.has(r.requestRevision)
           : conservativeRequests
               .get(r.requestRevision)
-              ?.some(({ source, context }) =>
-                [...r.context.heads.entries()].every(
-                  ([item, revision]) =>
-                    revision ===
+              ?.some(({ source, context }) => {
+                for (const [item, revision] of r.context.heads.entries())
+                  if (
+                    revision !==
                     (context
                       ? context.heads.get(item)
-                      : (source.items?.get(item)?.revision ?? null)),
-                ),
-              ))
+                      : (source.items?.get(item)?.revision ?? null))
+                  )
+                    return false;
+                return true;
+              }))
       )
         receipt(r.id);
   for (const id of policy.keepReceipts ?? []) receipt(id);

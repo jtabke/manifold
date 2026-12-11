@@ -108,13 +108,21 @@ export function acquireExecutionResources(
           "Staged output byte/count budget exceeded",
         );
         stagedBytes += asset.size;
-        const verified = (async () => {
-          assert(
-            (await webHash(data)) === asset.digest,
-            "Staged output digest mismatch",
-          );
-          active();
-          staged.set(asset.digest, { data, size: asset.size });
+        let verified: Promise<void> | undefined;
+        verified = (async () => {
+          try {
+            assert(
+              (await webHash(data)) === asset.digest,
+              "Staged output digest mismatch",
+            );
+            active();
+            staged.set(asset.digest, { data, size: asset.size });
+          } catch (error) {
+            stagedBytes -= asset.size;
+            if (writes.get(asset.digest)?.promise === verified)
+              writes.delete(asset.digest);
+            throw error;
+          }
         })();
         verified.catch(() => {});
         writes.set(asset.digest, { data, promise: verified });
