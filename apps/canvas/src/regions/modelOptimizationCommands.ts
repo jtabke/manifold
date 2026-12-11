@@ -2,7 +2,7 @@
 import * as f from "@manifold/foundation";
 import { sameJson } from "./immutableJson.ts";
 import { rendererViews } from "./rendererViews.ts";
-import { canvasSchemas } from "./app/canvasDocument.ts";
+import { canvasSchemas } from "./canvasSchemas.ts";
 import type { RegionSession, Point } from "./document.ts";
 import {
   inspectModel,

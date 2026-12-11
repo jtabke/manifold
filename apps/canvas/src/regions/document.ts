@@ -1,5 +1,6 @@
 import { documentTitle } from "./documentTitle.ts";
 import {
+  ancestors,
   project,
   effective,
   semanticKey,
@@ -7,6 +8,7 @@ import {
   type Projection,
 } from "./worksheetProjection.ts";
 export {
+  ancestors,
   project,
   effective,
   semanticKey,
@@ -262,18 +264,6 @@ export function remainsUnresolved(
     missing(before.errors.get(target)) &&
     missing(after.errors.get(target))
   );
-}
-export function ancestors(p: Projection, id: string): string[] {
-  const result = new Set<string>(),
-    visit = (current: string) => {
-      for (const ref of Object.values(p.bindings[current] || {}))
-        if (!result.has(ref)) {
-          result.add(ref);
-          visit(ref);
-        }
-    };
-  visit(id);
-  return [...result];
 }
 // Internal construction only. A public Page, document or staging flag still takes cold admission.
 class SessionDraft {

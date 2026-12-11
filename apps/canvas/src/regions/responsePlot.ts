@@ -1,11 +1,6 @@
 import { same, type Quantity } from "../notebook/math.ts";
-import {
-  ancestors,
-  project,
-  type Page,
-  type Plot,
-  type Projection,
-} from "./document.ts";
+import { ancestors, project, type Projection } from "./worksheetProjection.ts";
+import type { Page, Plot } from "./document.ts";
 
 export const MAX_RESPONSE_LINES = 4;
 export const plotOutputs = (plot: Pick<Plot, "output" | "extraOutputs">) => [

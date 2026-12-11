@@ -26,6 +26,18 @@ export type Projection = Readonly<{
   texts: Readonly<Record<string, string>>;
 }>;
 /** Reverse reachability over the same row-ID bindings as ancestors. */
+export function ancestors(p: Projection, id: string): string[] {
+  const result = new Set<string>(),
+    visit = (current: string) => {
+      for (const ref of Object.values(p.bindings[current] || {}))
+        if (!result.has(ref)) {
+          result.add(ref);
+          visit(ref);
+        }
+    };
+  visit(id);
+  return [...result];
+}
 export function affectedRows(p: Projection, inputs: readonly string[]) {
   const affected = new Set(inputs);
   if (!affected.size) return affected;

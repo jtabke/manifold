@@ -3,7 +3,8 @@
  */
 import { references, type Quantity, type Statement } from "../notebook/math.ts";
 import { immutable } from "../notebook/immutable.ts";
-import { project, type Page, type Projection } from "./document.ts";
+import { project, type Projection } from "./worksheetProjection.ts";
+import type { Page } from "./document.ts";
 import { deeplyFrozen, sameJson } from "./immutableJson.ts";
 import type { CsvData } from "./dataSources.ts";
 import { calculateDatasetRows, datasetOutcome } from "./datasetRows.ts";

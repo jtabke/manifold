@@ -1,7 +1,7 @@
 /** Public repository boundaries, checked independently of builds or local research. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -73,6 +73,74 @@ export function imports(source, file) {
   }
   visit(ast);
   return specs;
+}
+
+export function runtimeImports(source, file) {
+  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const specs = [];
+  function visit(node) {
+    let spec;
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      if (!node.importClause?.isTypeOnly && !node.isTypeOnly)
+        spec = node.moduleSpecifier;
+    } else if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) &&
+          node.expression.text === "require"))
+    )
+      spec = node.arguments[0];
+    if (spec && ts.isStringLiteralLike(spec)) specs.push(spec.text);
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  return specs;
+}
+
+export function runtimeCycles(graph) {
+  let index = 0;
+  const indices = new Map(),
+    low = new Map(),
+    onStack = new Set(),
+    stack = [],
+    cycles = [];
+  function visit(v) {
+    indices.set(v, index);
+    low.set(v, index);
+    index++;
+    stack.push(v);
+    onStack.add(v);
+    for (const w of graph.get(v) ?? []) {
+      if (!indices.has(w)) {
+        visit(w);
+        low.set(v, Math.min(low.get(v), low.get(w)));
+      } else if (onStack.has(w)) {
+        low.set(v, Math.min(low.get(v), indices.get(w)));
+      }
+    }
+    if (low.get(v) === indices.get(v)) {
+      const component = [];
+      for (;;) {
+        const w = stack.pop();
+        onStack.delete(w);
+        component.push(w);
+        if (w === v) break;
+      }
+      if (component.length > 1) cycles.push(component.sort());
+    }
+  }
+  for (const v of graph.keys()) if (!indices.has(v)) visit(v);
+  return cycles;
+}
+
+function resolveLocalModule(from, specifier) {
+  if (!specifier.startsWith(".")) return null;
+  const base = resolve(root, dirname(from), specifier);
+  for (const candidate of [base, base + ".ts", base + ".tsx", base + ".mjs"]) {
+    if (existsSync(candidate) && statSync(candidate).isFile())
+      return relative(root, candidate);
+  }
+  return null;
 }
 
 function files(dir) {
@@ -156,9 +224,26 @@ function main() {
     errors.push(
       `${file}: ignored local/build artifacts must not be published; untrack rather than delete local copies`,
     );
+  const graph = new Map();
+  for (const file of [
+    ...files("packages/foundation/src"),
+    ...files("apps/canvas/src"),
+  ].filter((p) => /\.(?:mjs|tsx?)$/.test(p))) {
+    const deps = new Set();
+    for (const specifier of runtimeImports(
+      readFileSync(resolve(root, file), "utf8"),
+      file,
+    )) {
+      const target = resolveLocalModule(file, specifier);
+      if (target) deps.add(target);
+    }
+    graph.set(file, [...deps]);
+  }
+  for (const cycle of runtimeCycles(graph))
+    errors.push(`Runtime circular dependency: ${cycle.join(" -> ")}`);
   assert.deepEqual(errors, [], errors.join("\n"));
   console.log(
-    `Repository boundaries pass for ${count} imports; no ignored local artifacts are tracked.`,
+    `Repository boundaries pass for ${count} imports; 0 runtime circular dependencies; no ignored local artifacts are tracked.`,
   );
 }
 if (

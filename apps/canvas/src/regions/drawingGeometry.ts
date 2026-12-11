@@ -5,14 +5,14 @@ import type { Point } from "./document.ts";
 import { frameBounds, type CanvasFrame } from "./selection.ts";
 import { withAreaMembers } from "./drawingScale.ts";
 import { inkBounds } from "./drawingInk.ts";
-import {
-  isInk,
-  type Anchor,
-  type DrawingEntry,
-  type DrawingEdit,
-  type InkPoint,
-  type Mark,
+import type {
+  Anchor,
+  DrawingEntry,
+  DrawingEdit,
+  InkPoint,
+  Mark,
 } from "./drawing.ts";
+const isInk = (kind: string) => kind === "pen" || kind === "highlighter";
 export type Bounds = Point & { width: number; height: number };
 export function pointBounds(
   points: Iterable<Point>,

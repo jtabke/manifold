@@ -2,7 +2,7 @@
 import { current } from "@manifold/foundation";
 import type { HeadlessWorkspace } from "../headless.ts";
 import { inspectCanvas } from "./assistantCanvas.ts";
-import { canvasSchemas } from "./app/canvasDocument.ts";
+import { canvasSchemas } from "./canvasSchemas.ts";
 import { project } from "./worksheetProjection.ts";
 import type { RegionSession } from "./document.ts";
 import { McpError } from "./mcpProtocol.ts";

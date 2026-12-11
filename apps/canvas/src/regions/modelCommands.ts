@@ -8,7 +8,7 @@ import {
   type AuthoredModel,
 } from "./authoredModels.ts";
 import { MODEL_OUTPUT_REQUEST, modelOutputsRequest } from "./modelResults.ts";
-import { canvasSchemas } from "./app/canvasDocument.ts";
+import { canvasSchemas } from "./canvasSchemas.ts";
 import { modelFamilies, type ModelFamily } from "./modelFamilies.ts";
 import {
   modelResultMethod,

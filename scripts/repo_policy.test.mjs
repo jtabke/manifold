@@ -8,6 +8,7 @@ import {
   dependencyError,
   imports,
   ignoredTrackedFiles,
+  runtimeCycles,
 } from "./check_repo.mjs";
 
 test("force-added private reports are rejected; ordinary source remains publishable", () => {
@@ -79,5 +80,28 @@ test("type imports, reexports and dynamic imports cannot bypass the dependency g
       "fixture.ts",
     ),
     ["one", "two", "three", "four", "five"],
+  );
+});
+
+test("runtimeCycles detects circular module graphs and passes acyclic graphs", () => {
+  assert.deepEqual(
+    runtimeCycles(
+      new Map([
+        ["a.ts", ["b.ts"]],
+        ["b.ts", ["c.ts"]],
+        ["c.ts", []],
+      ]),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    runtimeCycles(
+      new Map([
+        ["a.ts", ["b.ts"]],
+        ["b.ts", ["a.ts"]],
+        ["c.ts", ["a.ts"]],
+      ]),
+    ),
+    [["a.ts", "b.ts"]],
   );
 });

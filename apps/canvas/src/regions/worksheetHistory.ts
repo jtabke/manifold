@@ -1,7 +1,8 @@
 /** Session recency is bounded attention. Explicitly kept snapshots are portable typed content. */
 import { deeplyFrozen } from "./immutableJson.ts";
 import * as f from "@manifold/foundation";
-import { project, effective, type Page, type Projection } from "./document.ts";
+import { project, effective, type Projection } from "./worksheetProjection.ts";
+import type { Page } from "./document.ts";
 import {
   mathSource,
   type MathSource,

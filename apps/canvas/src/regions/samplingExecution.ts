@@ -6,7 +6,7 @@ import {
   type Artifact,
   type Job,
   type Data,
-} from "./artifacts.ts";
+} from "./artifactSampling.ts";
 import { validArtifactReceipt } from "./artifactRecords.ts";
 import type { ArtifactExecutor, ArtifactJob } from "./artifactComputations.ts";
 export const sourceHash = async (code: string) =>

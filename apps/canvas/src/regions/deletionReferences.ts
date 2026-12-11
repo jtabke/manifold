@@ -1,4 +1,4 @@
-import type { Artifact } from "./artifacts.ts";
+import type { Artifact } from "./artifactSampling.ts";
 import type { Page } from "./document.ts";
 import { plotOutputs } from "./responsePlot.ts";
 import { project } from "./worksheetProjection.ts";

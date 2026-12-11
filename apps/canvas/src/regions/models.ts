@@ -1,6 +1,7 @@
 /** Hierarchy is containment and an explicit interface over existing identities.
  * Evaluation continues to use the worksheet's existing bindings and contexts. */
-import { project, type Page } from "./document.ts";
+import { project } from "./worksheetProjection.ts";
+import type { Page } from "./document.ts";
 export const MODEL_ICONS = [
   "box",
   "clock",
