@@ -6,7 +6,6 @@ import {
   shortcutLabel,
   type ShortcutAction,
 } from "../interaction/shortcutBindings";
-import { KeyboardShortcuts } from "../renderers/KeyboardShortcuts";
 import { CanvasAssistant } from "../renderers/CanvasAssistant";
 import { captureAssistantCanvas } from "../renderers/assistantCapture";
 import { PngBackgroundDialog } from "../renderers/PngBackgroundDialog";
@@ -258,6 +257,11 @@ const ModelPanels = lazy(() => import("../renderers/ModelPanels"));
 const ModelDefinitionEditor = lazy(() =>
   import("../renderers/ModelDefinitionEditor").then((m) => ({
     default: m.ModelDefinitionEditor,
+  })),
+);
+const KeyboardShortcuts = lazy(() =>
+  import("../renderers/KeyboardShortcuts").then((m) => ({
+    default: m.KeyboardShortcuts,
   })),
 );
 
@@ -1895,315 +1899,312 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     setQuery("");
     setConcept(undefined);
   };
+  const fileActionRef = useRef<(event: KeyboardEvent) => void>(() => {});
+  fileActionRef.current = (event: KeyboardEvent) => {
+    if (isDialogEvent(event) || actionMenu) return;
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !(event.ctrlKey && event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !event.isComposing &&
+      !event.getModifierState("AltGraph") &&
+      ["s", "o"].includes(event.key.toLowerCase())
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) {
+        if (event.key.toLowerCase() === "s") void saveWorkspaceFile();
+        else void pickWorkspace();
+      }
+    }
+  };
   useEffect(() => {
     // Capture document actions before editors consume their own key events.
-    const fileAction = (event: KeyboardEvent) => {
-      if (isDialogEvent(event) || actionMenu) return;
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        !(event.ctrlKey && event.metaKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        !event.isComposing &&
-        !event.getModifierState("AltGraph") &&
-        ["s", "o"].includes(event.key.toLowerCase())
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!event.repeat) {
-          if (event.key.toLowerCase() === "s") void saveWorkspaceFile();
-          else void pickWorkspace();
-        }
-      }
-    };
-    window.addEventListener("keydown", fileAction, true);
-    return () => window.removeEventListener("keydown", fileAction, true);
-  });
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => {
-      // Trace has no private edit history: configured workspace shortcuts (in
-      // particular Undo) still apply, but object keys like Delete must not.
-      const inTrace =
-        event.target instanceof Element &&
-        !!event.target.closest(".er-trace-tray");
-      const target = event.target instanceof Element ? event.target : null;
-      if (!target || actionMenu) return;
-      const deleteKey =
-        ["Delete", "Backspace"].includes(event.key) &&
-        !event.altKey &&
+    const onKey = (event: KeyboardEvent) => fileActionRef.current(event);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  const keyListenerRef = useRef<(event: KeyboardEvent) => void>(() => {});
+  keyListenerRef.current = (event: KeyboardEvent) => {
+    // Trace has no private edit history: configured workspace shortcuts (in
+    // particular Undo) still apply, but object keys like Delete must not.
+    const inTrace =
+      event.target instanceof Element &&
+      !!event.target.closest(".er-trace-tray");
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || actionMenu) return;
+    const deleteKey =
+      ["Delete", "Backspace"].includes(event.key) &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.isComposing;
+    const fromSelectionToolbar =
+      deleteKey && !!target.closest(".er-selection-tools");
+    if (!inTrace && !fromSelectionToolbar && isCanvasControlEvent(event))
+      return;
+    const active = target.closest(
+      'input,textarea,select,[role=separator],[contenteditable]:not([contenteditable="false"])',
+    );
+    const shortcut = shortcutPreferences.resolve(event);
+    if (shortcut) {
+      event.preventDefault();
+      performShortcut(shortcut);
+      return;
+    }
+    if (inTrace) return;
+    if (
+      !active &&
+      ((event.shiftKey &&
+        event.code === "Space" &&
         !event.ctrlKey &&
         !event.metaKey &&
-        !event.isComposing;
-      const fromSelectionToolbar =
-        deleteKey && !!target.closest(".er-selection-tools");
-      if (!inTrace && !fromSelectionToolbar && isCanvasControlEvent(event))
-        return;
-      const active = target.closest(
-        'input,textarea,select,[role=separator],[contenteditable]:not([contenteditable="false"])',
-      );
-      const shortcut = shortcutPreferences.resolve(event);
-      if (shortcut) {
-        event.preventDefault();
-        performShortcut(shortcut);
-        return;
-      }
-      if (inTrace) return;
-      if (
-        !active &&
-        ((event.shiftKey &&
-          event.code === "Space" &&
-          !event.ctrlKey &&
-          !event.metaKey &&
-          !event.altKey &&
-          !event.isComposing) ||
-          event.key === "ContextMenu" ||
-          (event.shiftKey && event.key === "F10"))
-      ) {
-        event.preventDefault();
-        const rect = canvas.current?.getBoundingClientRect();
-        if (rect) {
-          const focusedObject = fitObjectId(target);
-          const point = (event.code !== "Space" &&
-            focusedObject &&
-            overlaps.keyboardPoint(focusedObject)) ||
-            actionPointer.current || {
-              x: rect.left + rect.width / 2,
-              y: rect.top + rect.height / 2,
-            };
-          const hit = document.elementFromPoint(point.x, point.y);
-          if (hit && actionTarget(hit))
-            setSelectionDetail(actionDetail(hit, actionTarget(hit)));
-          openActionMenu(
-            point.x,
-            point.y,
-            (hit && actionTarget(hit)) || selected,
-            event.code === "Space" ? "pie" : "context",
-            event.code === "Space",
-          );
-        }
-        return;
-      }
-      if (!active && event.key === "Escape" && overlaps.picked) {
-        overlaps.clear();
-        return;
-      }
-      // Editor-specific search stays fixed; only canvas bindings are configurable.
-      if (
-        active &&
-        (event.metaKey || event.ctrlKey) &&
-        event.key.toLowerCase() === "k"
-      ) {
-        event.preventDefault();
-        paletteOpen("search");
-        return;
-      }
-      if (active || navigation.hand) return;
-      if (canvasSelection.length && !event.altKey && !event.defaultPrevented) {
-        if (
-          (event.ctrlKey || event.metaKey) &&
-          event.key.toLowerCase() === "d"
-        ) {
-          event.preventDefault();
-          duplicateSelected();
-          return;
-        }
-        if (
-          deleteKey &&
-          !editing &&
-          !gestureActive &&
-          !marqueeGesture.current &&
-          !spatial.moving()
-        ) {
-          event.preventDefault();
-          if (!event.repeat) deleteSelected();
-          return;
-        }
-        if (
-          !event.ctrlKey &&
-          !event.metaKey &&
-          event.key.startsWith("Arrow") &&
-          !(event.target as Element).closest(
-            "button,input,textarea,[role=button]",
-          )
-        ) {
-          event.preventDefault();
-          const step = event.shiftKey ? 20 : 5;
-          nudgeSelection({
-            x:
-              event.key === "ArrowLeft"
-                ? -step
-                : event.key === "ArrowRight"
-                  ? step
-                  : 0,
-            y:
-              event.key === "ArrowUp"
-                ? -step
-                : event.key === "ArrowDown"
-                  ? step
-                  : 0,
-          });
-          return;
-        }
-      }
-      if (
-        (event.target as HTMLElement).closest(
-          "button,a,[role=button],summary",
-        ) &&
-        [
-          "Enter",
-          " ",
-          "ArrowLeft",
-          "ArrowRight",
-          "ArrowUp",
-          "ArrowDown",
-        ].includes(event.key)
-      )
-        return;
-      // Begin writing in the viewport without choosing an object type.
-      // Preserve control activation, composition input, shortcuts and Space-pan.
-      if (
-        event.key.length === 1 &&
-        event.key !== " " &&
-        event.key !== "/" &&
-        !event.metaKey &&
-        !event.ctrlKey &&
         !event.altKey &&
-        !event.isComposing &&
-        !event.defaultPrevented &&
-        !(event.target as HTMLElement).closest(
-          "button,a,summary,[role=button]",
-        ) &&
+        !event.isComposing) ||
+        event.key === "ContextMenu" ||
+        (event.shiftKey && event.key === "F10"))
+    ) {
+      event.preventDefault();
+      const rect = canvas.current?.getBoundingClientRect();
+      if (rect) {
+        const focusedObject = fitObjectId(target);
+        const point = (event.code !== "Space" &&
+          focusedObject &&
+          overlaps.keyboardPoint(focusedObject)) ||
+          actionPointer.current || {
+            x: rect.left + rect.width / 2,
+            y: rect.top + rect.height / 2,
+          };
+        const hit = document.elementFromPoint(point.x, point.y);
+        if (hit && actionTarget(hit))
+          setSelectionDetail(actionDetail(hit, actionTarget(hit)));
+        openActionMenu(
+          point.x,
+          point.y,
+          (hit && actionTarget(hit)) || selected,
+          event.code === "Space" ? "pie" : "context",
+          event.code === "Space",
+        );
+      }
+      return;
+    }
+    if (!active && event.key === "Escape" && overlaps.picked) {
+      overlaps.clear();
+      return;
+    }
+    // Editor-specific search stays fixed; only canvas bindings are configurable.
+    if (
+      active &&
+      (event.metaKey || event.ctrlKey) &&
+      event.key.toLowerCase() === "k"
+    ) {
+      event.preventDefault();
+      paletteOpen("search");
+      return;
+    }
+    if (active || navigation.hand) return;
+    if (canvasSelection.length && !event.altKey && !event.defaultPrevented) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d") {
+        event.preventDefault();
+        duplicateSelected();
+        return;
+      }
+      if (
+        deleteKey &&
         !editing &&
-        !selected &&
-        !canvasSelection.length &&
-        !palette &&
-        !concept &&
-        !referenceEditor &&
-        !history &&
-        !systemActive &&
-        !exploration &&
-        !dataReview &&
-        !linkMenu &&
-        !navigation.className
+        !gestureActive &&
+        !marqueeGesture.current &&
+        !spatial.moving()
       ) {
         event.preventDefault();
-        fresh(writingPoint(), event.key);
+        if (!event.repeat) deleteSelected();
         return;
       }
-      if (event.key === "/") {
-        event.preventDefault();
-        paletteOpen("slash");
-      }
-      if (event.key === "Escape") {
-        if (session.foundation.preview()) {
-          session.cancelPreview();
-          return;
-        }
-        if (relationshipNav.focus) {
-          event.preventDefault();
-          relationshipNav.restore();
-          return;
-        }
-        if (relationshipNav.trace) {
-          relationshipNav.setTrace(false);
-          return;
-        }
-        if (
-          dataGesture.current ||
-          (!linkGesture.current && (dataReview || dataDrag || dataSelection))
-        ) {
-          linkPreviewFrame.cancel();
-          dataGesture.current = undefined;
-          setDataDrag(undefined);
-          setDataReview(undefined);
-          setDataSelection(undefined);
-          suppressCanvasClick.current = true;
-          return;
-        }
-        if (linkGesture.current || linkDrag || linkMenu) {
-          linkPreviewFrame.cancel();
-          linkGesture.current = undefined;
-          setLinkDrag(undefined);
-          setLinkMenu(undefined);
-          suppressCanvasClick.current = true;
-          return;
-        }
-        if (spatial.focus && !exploration && !palette && !term) {
-          spatial.restoreFocus();
-          return;
-        }
-        if (marqueeGesture.current) {
-          marqueeFrame.cancel();
-          const gesture = marqueeGesture.current;
-          setCanvasSelection(gesture.previous);
-          marqueeGesture.current = undefined;
-          setMarquee(false);
-          suppressCanvasClick.current = true;
-          if (canvas.current?.hasPointerCapture(gesture.pointerId))
-            canvas.current.releasePointerCapture(gesture.pointerId);
-          return;
-        }
-        if (valueTrace && !exploration && !palette) {
-          setTraceRequest(undefined);
-          return;
-        }
-        if (canvasSelection.length) {
-          setCanvasSelection([]);
-          setSelected(undefined);
-          return;
-        }
-        if (exploration) {
-          revertExploration();
-          return;
-        }
-        if (artifactFocus) {
-          setArtifactFocus(undefined);
-          return;
-        }
-        if (palette) setPalette(undefined);
-        else if (term) setTerm(undefined);
-        else if (trials.expand && overlay !== "none") setOverlay("none");
-        else if (concept) setConcept(undefined);
-        else if (history) setHistory(false);
-        else setSelected(undefined);
-      }
-      if (event.key === "Enter") {
-        event.preventDefault();
-        if (selectedId || selected) begin(selectedId || selected!);
-        else fresh();
-      }
       if (
-        ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(
-          event.key,
-        ) &&
-        !systemActive &&
-        selected &&
-        places[selected]
+        !event.ctrlKey &&
+        !event.metaKey &&
+        event.key.startsWith("Arrow") &&
+        !(event.target as Element).closest(
+          "button,input,textarea,[role=button]",
+        )
       ) {
         event.preventDefault();
-        const point = places[selected],
-          step = event.shiftKey ? 20 : 5;
-        session.move(selected, {
+        const step = event.shiftKey ? 20 : 5;
+        nudgeSelection({
           x:
-            point.x +
-            (event.key === "ArrowRight"
-              ? step
-              : event.key === "ArrowLeft"
-                ? -step
-                : 0),
+            event.key === "ArrowLeft"
+              ? -step
+              : event.key === "ArrowRight"
+                ? step
+                : 0,
           y:
-            point.y +
-            (event.key === "ArrowDown"
-              ? step
-              : event.key === "ArrowUp"
-                ? -step
-                : 0),
+            event.key === "ArrowUp"
+              ? -step
+              : event.key === "ArrowDown"
+                ? step
+                : 0,
         });
+        return;
       }
-    };
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  });
+    }
+    if (
+      (event.target as HTMLElement).closest("button,a,[role=button],summary") &&
+      [
+        "Enter",
+        " ",
+        "ArrowLeft",
+        "ArrowRight",
+        "ArrowUp",
+        "ArrowDown",
+      ].includes(event.key)
+    )
+      return;
+    // Begin writing in the viewport without choosing an object type.
+    // Preserve control activation, composition input, shortcuts and Space-pan.
+    if (
+      event.key.length === 1 &&
+      event.key !== " " &&
+      event.key !== "/" &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.isComposing &&
+      !event.defaultPrevented &&
+      !(event.target as HTMLElement).closest(
+        "button,a,summary,[role=button]",
+      ) &&
+      !editing &&
+      !selected &&
+      !canvasSelection.length &&
+      !palette &&
+      !concept &&
+      !referenceEditor &&
+      !history &&
+      !systemActive &&
+      !exploration &&
+      !dataReview &&
+      !linkMenu &&
+      !navigation.className
+    ) {
+      event.preventDefault();
+      fresh(writingPoint(), event.key);
+      return;
+    }
+    if (event.key === "/") {
+      event.preventDefault();
+      paletteOpen("slash");
+    }
+    if (event.key === "Escape") {
+      if (session.foundation.preview()) {
+        session.cancelPreview();
+        return;
+      }
+      if (relationshipNav.focus) {
+        event.preventDefault();
+        relationshipNav.restore();
+        return;
+      }
+      if (relationshipNav.trace) {
+        relationshipNav.setTrace(false);
+        return;
+      }
+      if (
+        dataGesture.current ||
+        (!linkGesture.current && (dataReview || dataDrag || dataSelection))
+      ) {
+        linkPreviewFrame.cancel();
+        dataGesture.current = undefined;
+        setDataDrag(undefined);
+        setDataReview(undefined);
+        setDataSelection(undefined);
+        suppressCanvasClick.current = true;
+        return;
+      }
+      if (linkGesture.current || linkDrag || linkMenu) {
+        linkPreviewFrame.cancel();
+        linkGesture.current = undefined;
+        setLinkDrag(undefined);
+        setLinkMenu(undefined);
+        suppressCanvasClick.current = true;
+        return;
+      }
+      if (spatial.focus && !exploration && !palette && !term) {
+        spatial.restoreFocus();
+        return;
+      }
+      if (marqueeGesture.current) {
+        marqueeFrame.cancel();
+        const gesture = marqueeGesture.current;
+        setCanvasSelection(gesture.previous);
+        marqueeGesture.current = undefined;
+        setMarquee(false);
+        suppressCanvasClick.current = true;
+        if (canvas.current?.hasPointerCapture(gesture.pointerId))
+          canvas.current.releasePointerCapture(gesture.pointerId);
+        return;
+      }
+      if (valueTrace && !exploration && !palette) {
+        setTraceRequest(undefined);
+        return;
+      }
+      if (canvasSelection.length) {
+        setCanvasSelection([]);
+        setSelected(undefined);
+        return;
+      }
+      if (exploration) {
+        revertExploration();
+        return;
+      }
+      if (artifactFocus) {
+        setArtifactFocus(undefined);
+        return;
+      }
+      if (palette) setPalette(undefined);
+      else if (term) setTerm(undefined);
+      else if (trials.expand && overlay !== "none") setOverlay("none");
+      else if (concept) setConcept(undefined);
+      else if (history) setHistory(false);
+      else setSelected(undefined);
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (selectedId || selected) begin(selectedId || selected!);
+      else fresh();
+    }
+    if (
+      ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key) &&
+      !systemActive &&
+      selected &&
+      places[selected]
+    ) {
+      event.preventDefault();
+      const point = places[selected],
+        step = event.shiftKey ? 20 : 5;
+      session.move(selected, {
+        x:
+          point.x +
+          (event.key === "ArrowRight"
+            ? step
+            : event.key === "ArrowLeft"
+              ? -step
+              : 0),
+        y:
+          point.y +
+          (event.key === "ArrowDown"
+            ? step
+            : event.key === "ArrowUp"
+              ? -step
+              : 0),
+      });
+    }
+  };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => keyListenerRef.current(event);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   useWorkspaceMemory({
     document: session.document.document,
     enabled: artifactMode && !saved?.blocked,
@@ -2576,8 +2577,13 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     else if (link)
       setLinkDrag({ source: link.source, start: link.start, end, target });
   });
-  useEffect(() => {
-    const move = (event: globalThis.PointerEvent) => {
+  const pointerHandlersRef = useRef({
+    move: (_event: globalThis.PointerEvent) => {},
+    up: (_event: globalThis.PointerEvent) => {},
+    cancel: (_event: Event) => {},
+  });
+  pointerHandlersRef.current = {
+    move(event: globalThis.PointerEvent) {
       const data = dataGesture.current,
         link = linkGesture.current,
         gesture = data || link;
@@ -2604,8 +2610,8 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         clientX: event.clientX,
         clientY: event.clientY,
       });
-    };
-    const up = (event: globalThis.PointerEvent) => {
+    },
+    up(event: globalThis.PointerEvent) {
       const dg = dataGesture.current;
       if (dg && dg.pointer !== event.pointerId) return;
       if (dg) linkPreviewFrame.cancel();
@@ -2640,8 +2646,8 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         mode: target ? "review" : "actions",
         target,
       });
-    };
-    const cancel = (event: Event) => {
+    },
+    cancel(event: Event) {
       const gesture = dataGesture.current || linkGesture.current;
       if (
         gesture &&
@@ -2654,18 +2660,25 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       setDataDrag(undefined);
       linkGesture.current = undefined;
       setLinkDrag(undefined);
-    };
-    window.addEventListener("pointermove", move, { passive: false });
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", cancel);
-    window.addEventListener("blur", cancel);
+    },
+  };
+  useEffect(() => {
+    const onMove = (event: globalThis.PointerEvent) =>
+      pointerHandlersRef.current.move(event);
+    const onUp = (event: globalThis.PointerEvent) =>
+      pointerHandlersRef.current.up(event);
+    const onCancel = (event: Event) => pointerHandlersRef.current.cancel(event);
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("blur", onCancel);
     return () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("blur", cancel);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("blur", onCancel);
     };
-  });
+  }, []);
   const linkingSource =
     linkDrag?.source ||
     (linkMenu?.mode !== "plot" && linkMenu?.source) ||
@@ -6370,11 +6383,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           }
                           closedViews={spatial.closed}
                           hiddenViews={hiddenObjects}
-                          groupedViews={
-                            new Set(
-                              spatial.scene.groups.flatMap((g) => g.members),
-                            )
-                          }
+                          groupedViews={spatial.groupedViews}
                           viewContexts={spatial.scene.pins}
                           pinView={spatial.pin}
                           focusCanvas={spatial.focusObject}
@@ -7111,10 +7120,12 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           />
         )}
         {shortcutsOpen && (
-          <KeyboardShortcuts
-            preferences={shortcutPreferences}
-            close={() => setShortcutsOpen(false)}
-          />
+          <Suspense fallback={null}>
+            <KeyboardShortcuts
+              preferences={shortcutPreferences}
+              close={() => setShortcutsOpen(false)}
+            />
+          </Suspense>
         )}
       </main>
     </ArtifactComputationProvider>,

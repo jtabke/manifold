@@ -287,15 +287,26 @@ export function useAnchor(anchor?: Element, input?: string) {
         : next,
     );
   };
+  const placeRef = useRef(place);
+  placeRef.current = place;
   useLayoutEffect(() => {
-    place();
-  });
+    placeRef.current();
+  }, [anchor, input]);
   useEffect(() => {
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
+    let raf = 0;
+    const schedule = () => {
+      if (!raf)
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          placeRef.current();
+        });
+    };
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, true);
     return () => {
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
     };
   }, [anchor, input]);
   return { ref, style: at };

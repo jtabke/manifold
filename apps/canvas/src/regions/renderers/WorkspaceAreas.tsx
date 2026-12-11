@@ -138,16 +138,24 @@ function WorkspaceAreasInner({
     if (action.type === "close" && maximized === action.id)
       setMaximized(undefined);
   };
-  useEffect(() => {
-    if (paused) return;
+  const layoutsRef = useRef(layouts);
+  layoutsRef.current = layouts;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const persistLayouts = useRef((next: typeof layouts) => {
+    if (pausedRef.current) return;
     try {
-      const text = JSON.stringify(layouts);
+      const text = JSON.stringify(next);
       restoreLayouts(text);
       localStorage.setItem(AREA_STORAGE, text);
       setError("");
     } catch {
       setError("Arrangements could not be saved on this device.");
     }
+  });
+  useEffect(() => {
+    if (paused || resize.current) return;
+    persistLayouts.current(layouts);
   }, [layouts, paused]);
   useLayoutEffect(() => {
     const target = canvasVisible
@@ -157,17 +165,23 @@ function WorkspaceAreasInner({
       target.append(canvasHost);
     onCanvasVisible(canvasVisible);
   }, [canvasHost, canvasArea?.id, canvasVisible, onCanvasVisible, layouts]);
+  const updateRef = useRef(update);
+  updateRef.current = update;
   useEffect(() => {
-    const move = (e: PointerEvent) => {
+    let raf = 0;
+    let pendingEvent: PointerEvent | undefined;
+    const apply = () => {
+      raf = 0;
+      const e = pendingEvent;
+      pendingEvent = undefined;
       const g = resize.current;
-      if (!g) return;
-      e.preventDefault();
+      if (!g || !e) return;
       if (g.type === "column") {
         const width = Math.max(
           320,
           Math.min(1800, g.width + e.clientX - g.start),
         );
-        update((w) => ({
+        updateRef.current((w) => ({
           ...w,
           columns: w.columns.map((c) =>
             c.id === g.column ? { ...c, width } : c,
@@ -182,7 +196,7 @@ function WorkspaceAreasInner({
               g.weights![0] / total + (e.clientY - g.start) / g.height!,
             ),
           );
-        update((w) => ({
+        updateRef.current((w) => ({
           ...w,
           columns: w.columns.map((c) =>
             c.id === g.column
@@ -201,22 +215,35 @@ function WorkspaceAreasInner({
         }));
       }
     };
+    const move = (e: PointerEvent) => {
+      if (!resize.current) return;
+      e.preventDefault();
+      pendingEvent = e;
+      if (!raf) raf = requestAnimationFrame(apply);
+    };
     const up = () => {
+      const wasResizing = !!resize.current;
+      if (raf) {
+        cancelAnimationFrame(raf);
+        apply();
+      }
       resize.current = undefined;
       document.body.classList.remove("mw-resizing");
+      if (wasResizing) persistLayouts.current(layoutsRef.current);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
     window.addEventListener("blur", up);
     return () => {
+      if (raf) cancelAnimationFrame(raf);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
       window.removeEventListener("blur", up);
       document.body.classList.remove("mw-resizing");
     };
-  });
+  }, []);
   const selectWorkspace = (id: string) => {
     setLayouts((l) => ({ ...l, active: id }));
     setMaximized(undefined);

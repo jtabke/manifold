@@ -1,8 +1,7 @@
 .er-canvas {
   touch-action: none;
 }
-.er-paper:has(.drawing-surface.is-drawing)
-  > :is(.er-empty, .er-selection-tools) {
+.er-paper[data-drawing-active] > :is(.er-empty, .er-selection-tools) {
   display: none;
 }
 .drawing-toolbar {

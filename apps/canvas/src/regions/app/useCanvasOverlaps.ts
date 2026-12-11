@@ -69,7 +69,7 @@ export function useCanvasOverlaps(options: {
     return () => {
       for (const item of marked) item.removeAttribute("data-overlap-picked");
     };
-  });
+  }, [picked, options.epoch]);
   const clientPoint = (point: Point) => {
     const canvas = options.canvas.current!,
       rect = canvas.getBoundingClientRect(),

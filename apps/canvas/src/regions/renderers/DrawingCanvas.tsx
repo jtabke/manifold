@@ -455,73 +455,77 @@ function useDrawingCanvas(
   };
   const remove = shared.remove;
   const duplicate = shared.duplicate;
+  const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  const cancelRef = useRef(cancel);
+  cancelRef.current = cancel;
+  keyHandlerRef.current = (e: KeyboardEvent) => {
+    if (isCanvasControlEvent(e)) return;
+    const target = e.target as Element;
+    if (target.closest("[data-curve-point]") && e.key.startsWith("Arrow"))
+      return;
+    if (
+      !visible ||
+      hand ||
+      (tool === "select" && !selected.size && !gesture.current) ||
+      target.closest("input,textarea,select,[contenteditable=true]")
+    )
+      return;
+    const action = matchShortcut(e);
+    if (action) {
+      if (action === "canvas.undo" || action === "canvas.redo") cancel();
+      return;
+    }
+    const controlKey = [
+      "Enter",
+      " ",
+      "ArrowLeft",
+      "ArrowRight",
+      "ArrowUp",
+      "ArrowDown",
+    ].includes(e.key);
+    if (controlKey && target.closest("button,a,[role=button],summary")) return;
+    const command = e.ctrlKey || e.metaKey;
+    let handled = true;
+    if (e.key === "Escape") {
+      if (gesture.current || pathDraft.current) cancel();
+      else {
+        setLabel(undefined);
+        setSelection(new Set());
+        setTool("select");
+      }
+    } else if (e.key === "Enter" && pathDraft.current) {
+      finishPath();
+    } else if (["Delete", "Backspace"].includes(e.key) && pathDraft.current) {
+      const draft = pathDraft.current;
+      draft.points = draft.points.slice(0, -1);
+      if (!draft.points.length) cancel();
+      else {
+        draft.mark = { ...draft.mark, points: draft.points };
+        redraw();
+      }
+    } else if (command && e.key.toLowerCase() === "d") {
+      if (!gesture.current) duplicate();
+    } else if (["Delete", "Backspace"].includes(e.key)) {
+      if (!gesture.current) remove();
+    } else
+      handled =
+        (e.key.length === 1 && !command && e.code !== "Space") ||
+        (controlKey && e.code !== "Space");
+    if (handled) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  };
   useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (isCanvasControlEvent(e)) return;
-      const target = e.target as Element;
-      if (target.closest("[data-curve-point]") && e.key.startsWith("Arrow"))
-        return;
-      if (
-        !visible ||
-        hand ||
-        (tool === "select" && !selected.size && !gesture.current) ||
-        target.closest("input,textarea,select,[contenteditable=true]")
-      )
-        return;
-      const action = matchShortcut(e);
-      if (action) {
-        if (action === "canvas.undo" || action === "canvas.redo") cancel();
-        return;
-      }
-      const controlKey = [
-        "Enter",
-        " ",
-        "ArrowLeft",
-        "ArrowRight",
-        "ArrowUp",
-        "ArrowDown",
-      ].includes(e.key);
-      if (controlKey && target.closest("button,a,[role=button],summary"))
-        return;
-      const command = e.ctrlKey || e.metaKey;
-      let handled = true;
-      if (e.key === "Escape") {
-        if (gesture.current || pathDraft.current) cancel();
-        else {
-          setLabel(undefined);
-          setSelection(new Set());
-          setTool("select");
-        }
-      } else if (e.key === "Enter" && pathDraft.current) {
-        finishPath();
-      } else if (["Delete", "Backspace"].includes(e.key) && pathDraft.current) {
-        const draft = pathDraft.current;
-        draft.points = draft.points.slice(0, -1);
-        if (!draft.points.length) cancel();
-        else {
-          draft.mark = { ...draft.mark, points: draft.points };
-          redraw();
-        }
-      } else if (command && e.key.toLowerCase() === "d") {
-        if (!gesture.current) duplicate();
-      } else if (["Delete", "Backspace"].includes(e.key)) {
-        if (!gesture.current) remove();
-      } else
-        handled =
-          (e.key.length === 1 && !command && e.code !== "Space") ||
-          (controlKey && e.code !== "Space");
-      if (handled) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-      }
-    };
-    window.addEventListener("keydown", key, true);
-    window.addEventListener("blur", cancel);
+    const onKey = (e: KeyboardEvent) => keyHandlerRef.current(e);
+    const onBlur = () => cancelRef.current();
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", onBlur);
     return () => {
-      window.removeEventListener("keydown", key, true);
-      window.removeEventListener("blur", cancel);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", onBlur);
     };
-  });
+  }, []);
   const down = (e: DrawingPointer, p: InkPoint, zoom: number) => {
     if (e.button !== 0 || e.pointerType === "touch" || gesture.current) return;
     e.preventDefault();
@@ -1453,10 +1457,13 @@ export const DrawingCanvas = memo(function DrawingCanvas({
   const matchShortcut = useShortcutMatcher();
   const renders = useRef(0);
   renders.current++;
-  const report = (message: string) => actions.current.report(message),
-    activate = () => actions.current.activate(),
-    point = (x: number, y: number) => actions.current.point(x, y),
-    onShortcut = (action: ShortcutAction) => actions.current.onShortcut(action);
+  const [stableActions] = useState(() => ({
+    report: (message: string) => actions.current.report(message),
+    activate: () => actions.current.activate(),
+    point: (x: number, y: number) => actions.current.point(x, y),
+    onShortcut: (action: ShortcutAction) => actions.current.onShortcut(action),
+  }));
+  const { report, activate, point, onShortcut } = stableActions;
   const visibleMarks: VisibleMarks = useCallback(
     (entries) =>
       inModel
@@ -1501,6 +1508,23 @@ export const DrawingCanvas = memo(function DrawingCanvas({
   const geometry = d.displayed,
     selectionBounds = geometry.selectionBounds(d.selection),
     active = !hand && d.tool !== "select";
+  useLayoutEffect(() => {
+    const surface = d.surface.current;
+    if (!surface) return;
+    const paper = surface.closest<HTMLElement>(".er-paper");
+    const canvasEl = surface.closest<HTMLElement>(".er-canvas");
+    if (active) {
+      paper?.setAttribute("data-drawing-active", "");
+      canvasEl?.setAttribute("data-drawing-active", "");
+    } else {
+      paper?.removeAttribute("data-drawing-active");
+      canvasEl?.removeAttribute("data-drawing-active");
+    }
+    return () => {
+      paper?.removeAttribute("data-drawing-active");
+      canvasEl?.removeAttribute("data-drawing-active");
+    };
+  }, [active, d.surface]);
   const coordinates = (e: DrawingPointer): InkPoint => ({
     ...point(e.clientX, e.clientY),
     pressure: e.pointerType === "pen" ? Math.max(0.05, e.pressure) : 0.75,

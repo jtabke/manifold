@@ -305,7 +305,11 @@ export function useCanvasScene(o: Options) {
     () => new Set(scene.groups.filter(compact).flatMap((g) => g.members)),
     [scene.groups, o.zoom < 0.65, focus?.id],
   );
-  const closed = new Set(scene.closed || []);
+  const closed = useMemo(() => new Set(scene.closed || []), [scene.closed]);
+  const groupedViews = useMemo(
+    () => new Set(scene.groups.flatMap((g) => g.members)),
+    [scene.groups],
+  );
   const camera = (): Camera => ({
     x: canvasScroll(o.canvas.current).x,
     y: canvasScroll(o.canvas.current).y,
@@ -838,30 +842,34 @@ export function useCanvasScene(o: Options) {
     setCancelVersion((v) => v + 1);
     clearGesture();
   };
+  const sceneKeyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  const sceneBlurRef = useRef<() => void>(() => {});
+  sceneKeyRef.current = (e: KeyboardEvent) => {
+    if (isDialogEvent(e)) return;
+    const g = gesture.current;
+    if (e.key === "Alt" && g?.last)
+      move({ ...g.last, pointerId: g.pointer, altKey: e.type === "keydown" });
+    if (e.key === "Escape" && gesture.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      cancel();
+    }
+  };
+  sceneBlurRef.current = () => {
+    if (gesture.current) cancel();
+  };
   useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (isDialogEvent(e)) return;
-      const g = gesture.current;
-      if (e.key === "Alt" && g?.last)
-        move({ ...g.last, pointerId: g.pointer, altKey: e.type === "keydown" });
-      if (e.key === "Escape" && gesture.current) {
-        e.preventDefault();
-        e.stopPropagation();
-        cancel();
-      }
-    };
-    const blur = () => {
-      if (gesture.current) cancel();
-    };
-    window.addEventListener("keydown", key, true);
-    window.addEventListener("keyup", key, true);
-    window.addEventListener("blur", blur);
+    const onKey = (e: KeyboardEvent) => sceneKeyRef.current(e);
+    const onBlur = () => sceneBlurRef.current();
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", onKey, true);
+    window.addEventListener("blur", onBlur);
     return () => {
-      window.removeEventListener("keydown", key, true);
-      window.removeEventListener("keyup", key, true);
-      window.removeEventListener("blur", blur);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKey, true);
+      window.removeEventListener("blur", onBlur);
     };
-  });
+  }, []);
   const saveViewpoint = (name: string, scope?: string) => {
     if (!name.trim()) return;
     const view: Viewpoint = {
@@ -948,6 +956,7 @@ export function useCanvasScene(o: Options) {
     drawing,
     hidden,
     closed,
+    groupedViews,
     focus,
     focusObject,
     restoreFocus,

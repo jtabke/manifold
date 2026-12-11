@@ -320,7 +320,10 @@ function ArtifactPresentationView({
       completeLayout(viewId, geometry, sourceDocument, resize),
     cancel: cancelLayout,
   });
-  const a = { ...accepted, ...layout.value };
+  const a = useMemo(
+    () => (layout.value ? { ...accepted, ...layout.value } : accepted),
+    [accepted, layout.value],
+  );
   const frame = useRef<HTMLElement>(null),
     measurement = useRef(measure);
   measurement.current = measure;
@@ -345,18 +348,18 @@ function ArtifactPresentationView({
         : undefined;
   const resolved = useMemo(() => {
     try {
-      return names(page, a);
+      return names(page, accepted);
     } catch {
       return undefined;
     }
-  }, [page, a]);
+  }, [page, accepted.input, accepted.output, accepted.low, accepted.high]);
   const live = useMemo(() => {
     try {
-      return names(current, a);
+      return names(current, accepted);
     } catch {
       return undefined;
     }
-  }, [current, a]);
+  }, [current, accepted.input, accepted.output, accepted.low, accepted.high]);
   // This is paired evidence, not the fixed-input artifact sweep or an accepted mapping.
   const { mapping, error: mappingError } = useMemo(() => {
     try {
@@ -370,10 +373,11 @@ function ArtifactPresentationView({
       return { error: (e as Error).message };
     }
   }, [page, a.output, a.input, a.renderer]);
-  const evidenceStates = useDatasetStates(
-    page,
-    mapping ? [mapping.relation] : [],
+  const evidenceRelations = useMemo(
+    () => (mapping ? [mapping.relation] : []),
+    [mapping],
   );
+  const evidenceStates = useDatasetStates(page, evidenceRelations);
   const paired = mapping && evidenceStates[mapping.relation.id];
   const evidence = {
     result: mapping &&
@@ -401,11 +405,18 @@ function ArtifactPresentationView({
       : observed;
   const baseline = useMemo(() => {
     try {
-      return comparison.current ? names(comparePage, a) : undefined;
+      return comparison.current ? names(comparePage, accepted) : undefined;
     } catch {
       return undefined;
     }
-  }, [comparePage, a, comparison.current]);
+  }, [
+    comparePage,
+    accepted.input,
+    accepted.output,
+    accepted.low,
+    accepted.high,
+    comparison.current,
+  ]);
   const points = result.receipt?.points || [],
     basePoints = comparison.current ? comparison.receipt?.points || [] : [];
   const limit =
@@ -436,9 +447,14 @@ function ArtifactPresentationView({
   useLayoutEffect(() => {
     if (!hasDesignPoint) gesture.cancel();
   }, [hasDesignPoint]);
-  const min = Math.min(...ys),
-    max = Math.max(...ys),
-    span = max - min || 1;
+  let min = Infinity,
+    max = -Infinity;
+  for (let i = 0; i < ys.length; i++) {
+    const v = ys[i];
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  const span = max - min || 1;
   const domain = includeResponseInputs(a, [
     resolved?.xq.value,
     baseline?.xq.value,

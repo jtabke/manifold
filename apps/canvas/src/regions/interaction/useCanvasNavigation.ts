@@ -218,19 +218,21 @@ export function useCanvasNavigation(
       const explicitZoom = e.ctrlKey || e.metaKey;
       // Let tables and editors scroll locally unless zoom was explicitly requested.
       if (!explicitZoom) {
+        const hasY = !!e.deltaY;
+        const hasX = !!(e.deltaX || e.shiftKey);
         for (
           let child = e.target as HTMLElement | null;
           child && child !== node;
           child = child.parentElement
         ) {
+          const canScrollY =
+            hasY && child.scrollHeight > child.clientHeight + 1;
+          const canScrollX = hasX && child.scrollWidth > child.clientWidth + 1;
+          if (!canScrollY && !canScrollX) continue;
           const css = getComputedStyle(child);
           if (
-            (/(auto|scroll)/.test(css.overflowY) &&
-              child.scrollHeight > child.clientHeight + 1 &&
-              e.deltaY) ||
-            (/(auto|scroll)/.test(css.overflowX) &&
-              child.scrollWidth > child.clientWidth + 1 &&
-              (e.deltaX || e.shiftKey))
+            (canScrollY && /(auto|scroll)/.test(css.overflowY)) ||
+            (canScrollX && /(auto|scroll)/.test(css.overflowX))
           )
             return;
         }

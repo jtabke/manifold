@@ -21,6 +21,35 @@ export function radicalShape(root: DOMRect, argument: DOMRect) {
   };
 }
 
+const radicalListeners = new WeakMap<Element, () => void>();
+const pendingRadicals = new Set<() => void>();
+let radicalRaf = 0;
+let sharedRadicalObserver: ResizeObserver | undefined;
+
+function scheduleRadicalPaint(paint: () => void) {
+  pendingRadicals.add(paint);
+  if (!radicalRaf) {
+    radicalRaf = requestAnimationFrame(() => {
+      radicalRaf = 0;
+      const tasks = [...pendingRadicals];
+      pendingRadicals.clear();
+      for (const task of tasks) task();
+    });
+  }
+}
+
+function getRadicalObserver() {
+  if (!sharedRadicalObserver) {
+    sharedRadicalObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const paint = radicalListeners.get(entry.target);
+        if (paint) scheduleRadicalPaint(paint);
+      }
+    });
+  }
+  return sharedRadicalObserver;
+}
+
 /** Keep native MathML layout, semantics and input targets. Chromium paints the
  * stretched surd and its overbar separately, producing a step at their join.
  * Paint both as one stroke using the layout the browser already computed. */
@@ -37,10 +66,11 @@ export function WorksheetRadical({
     const node = root.current!,
       arg = argument.current!;
     const paint = () => {
+      if (!node.isConnected || !node.parentElement) return;
       const box = node.getBoundingClientRect();
       const shape = radicalShape(box, arg.getBoundingClientRect());
       if (!shape) return;
-      const ink = getComputedStyle(node.parentElement!).color;
+      const ink = getComputedStyle(node.parentElement).color;
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box.width} ${box.height}" preserveAspectRatio="none"><path fill="none" stroke="${ink}" stroke-width="${shape.stroke}" stroke-linecap="round" stroke-linejoin="round" d="${shape.path}"/></svg>`;
       const image = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
       if (node.style.getPropertyValue("--er-radical-image") !== image) {
@@ -50,11 +80,19 @@ export function WorksheetRadical({
       if (!node.hasAttribute("data-radical-painted"))
         node.setAttribute("data-radical-painted", "");
     };
-    const resize = new ResizeObserver(paint);
+    const resize = getRadicalObserver();
+    radicalListeners.set(node, paint);
+    radicalListeners.set(arg, paint);
     resize.observe(node);
     resize.observe(arg);
     paint();
-    return () => resize.disconnect();
+    return () => {
+      pendingRadicals.delete(paint);
+      radicalListeners.delete(node);
+      radicalListeners.delete(arg);
+      resize.unobserve(node);
+      resize.unobserve(arg);
+    };
   }, []);
   return createElement(
     "msqrt",

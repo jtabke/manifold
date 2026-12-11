@@ -347,7 +347,7 @@
   margin: 4px 0;
 }
 .er-canvas.is-relationship-focused + .er-selection-tools,
-.er-canvas:has(.drawing-surface.is-drawing) + .er-selection-tools {
+.er-canvas[data-drawing-active] + .er-selection-tools {
   display: none;
 }
 .er-selection-more > summary {
