@@ -70,6 +70,16 @@ class HostTests(unittest.TestCase):
                 host.capability()
         host.close()
 
+    def test_supported_capability_is_cached_without_respawning(self):
+        host = OptimizerHost()
+        identity = {"adapter": "manifold-numeric-optimizer/1", "source_sha256": "0" * 64,
+                    "python": "3.12.8", "numpy": "2.2.6", "scipy": "1.15.3"}
+        with patch("optimizer_transport.backend_identity", return_value=identity) as probe:
+            self.assertEqual(host.capability(), identity)
+            self.assertEqual(host.capability(), identity)
+            probe.assert_called_once()
+        host.close()
+
     def test_precancel_tombstones_bounded_and_expire(self):
         host = OptimizerHost()
         token = str(uuid.uuid4())

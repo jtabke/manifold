@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import struct
 import sys
+import threading
 import time
 
 VERSION = "manifold-numeric-optimizer/1"
@@ -134,11 +135,23 @@ def _decimal_round(a, places):
 
 
 def _round_away(a):
+    abs_val = abs(a)
+    if abs_val < 1e9:
+        tol = 2e-11 * max(1.0, abs_val)
+        frac = abs_val - math.floor(abs_val)
+        if frac > tol and 1.0 - frac > tol and abs(frac - 0.5) > tol:
+            return float(math.floor(a + 0.5) if a >= 0 else -math.floor(-a + 0.5))
     corrected = _decimal_round(a, 12)
     return _decimal_round(corrected if _nearly_equal(a, corrected) else a, 0)
 
 
 def _directed_round(a, direction):
+    abs_val = abs(a)
+    if abs_val < 1e9:
+        tol = 2e-11 * max(1.0, abs_val)
+        frac = abs_val - math.floor(abs_val)
+        if frac > tol and 1.0 - frac > tol:
+            return float(direction(a))
     directed, nearest = direction(a), _round_away(a)
     if _nearly_equal(a, nearest) and not _nearly_equal(a, directed):
         return nearest
@@ -361,6 +374,16 @@ def validate(body):
     _integer(limits["wall_ms"], 1, 30000)
 
 
+_SOURCE_SHA256 = None
+
+
+def _source_sha256():
+    global _SOURCE_SHA256
+    if _SOURCE_SHA256 is None:
+        _SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    return _SOURCE_SHA256
+
+
 def _load_backend():
     try:
         import numpy
@@ -370,7 +393,7 @@ def _load_backend():
         raise BackendUnavailable("Pinned NumPy/SciPy dependency unavailable") from exc
     identity = {
         "adapter": VERSION,
-        "source_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "source_sha256": _source_sha256(),
         "python": sys.version.split()[0],
         "numpy": numpy.__version__,
         "scipy": scipy.__version__,
@@ -665,24 +688,60 @@ def solve(body, *, cancelled=None):
     except OSError:
         return _result(body, "transport_error", evaluations=0, iterations=0)
     try:
-        first = True
-        while True:
+        cancel_event = (
+            getattr(cancelled, "__self__", None)
+            if getattr(cancelled, "__name__", None) == "is_set"
+            and isinstance(getattr(cancelled, "__self__", None), threading.Event)
+            else None
+        )
+        if cancelled is None or cancel_event is not None:
+            done = threading.Event()
+
+            def _watch():
+                while not done.is_set():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        if process.poll() is None:
+                            process.kill()
+                        return
+                    if cancel_event is not None:
+                        if cancel_event.wait(timeout=min(remaining, 0.25)):
+                            if process.poll() is None:
+                                process.kill()
+                            return
+                    elif done.wait(timeout=remaining):
+                        return
+
+            watcher = threading.Thread(target=_watch, daemon=True)
+            watcher.start()
+            try:
+                stdout, _ = process.communicate(input=payload)
+            finally:
+                done.set()
+                watcher.join(timeout=1)
             if cancelled is not None and cancelled():
                 return _result(body, "cancelled")
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            if time.monotonic() >= deadline:
                 return _result(body, "deadline")
-            try:
-                stdout, _ = process.communicate(
-                    input=payload if first else None, timeout=min(0.02, remaining)
-                )
-                if cancelled is not None and cancelled():
+        else:
+            first = True
+            while True:
+                if cancelled():
                     return _result(body, "cancelled")
-                if time.monotonic() >= deadline:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
                     return _result(body, "deadline")
-                break
-            except subprocess.TimeoutExpired:
-                first = False
+                try:
+                    stdout, _ = process.communicate(
+                        input=payload if first else None, timeout=min(0.02, remaining)
+                    )
+                    if cancelled():
+                        return _result(body, "cancelled")
+                    if time.monotonic() >= deadline:
+                        return _result(body, "deadline")
+                    break
+                except subprocess.TimeoutExpired:
+                    first = False
         if process.returncode or len(stdout) > MAX_OUTPUT_BYTES:
             return _result(body, "transport_error")
         try:

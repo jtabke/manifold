@@ -1,6 +1,7 @@
 """Own one optional local Node companion; credentials never enter logs or saved work."""
 
 import json
+import os
 import selectors
 import shutil
 import subprocess
@@ -11,6 +12,19 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _drain_stream(stream) -> None:
+    try:
+        while stream.read(4096):
+            pass
+    except OSError:
+        pass
+    finally:
+        try:
+            stream.close()
+        except OSError:
+            pass
 
 
 class AssistantUnavailable(RuntimeError):
@@ -46,8 +60,9 @@ class AssistantBridge:
         if self.process and self.process.poll() is None:
             return self.url
         self._stop()
-        node = shutil.which("node")
-        if not node:
+        path = os.pathsep.join(entry for entry in os.get_exec_path() if os.path.isabs(entry))
+        node = shutil.which("node", path=path or None)
+        if not node or not os.path.isabs(node):
             raise AssistantUnavailable(
                 "Node.js is required for the assistant. "
                 "Install Node 22.18+ and restart Manifold."
@@ -70,6 +85,9 @@ class AssistantBridge:
             if parsed.scheme != "ws" or parsed.hostname != "127.0.0.1" or not parsed.port:
                 raise ValueError("Invalid companion endpoint")
             self.url = endpoint
+            threading.Thread(
+                target=_drain_stream, args=(self.process.stdout,), daemon=True
+            ).start()
             return endpoint
         except (OSError, ValueError, KeyError):
             self._stop()

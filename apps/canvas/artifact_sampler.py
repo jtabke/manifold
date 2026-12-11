@@ -17,6 +17,14 @@ import sys
 from pathlib import Path
 
 VERSION = "bounded-python-sampler/1"
+_ADAPTER_SHA256: str | None = None
+
+
+def _adapter_sha256() -> str:
+    global _ADAPTER_SHA256
+    if _ADAPTER_SHA256 is None:
+        _ADAPTER_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    return _ADAPTER_SHA256
 
 
 class SamplingUnavailable(RuntimeError):
@@ -33,6 +41,12 @@ def number(value: object) -> float:
 
 def scientific_round(value: float) -> float:
     """Math.js 15.2.0: decimal half-away rounding after relTol precision selection."""
+    abs_val = abs(value)
+    if abs_val < 1e9:
+        tol = 2e-11 * max(1.0, abs_val)
+        frac = abs_val - math.floor(abs_val)
+        if frac > tol and 1.0 - frac > tol and abs(frac - 0.5) > tol:
+            return float(math.floor(value + 0.5) if value >= 0 else -math.floor(-value + 0.5))
     # Math.js roundNumber rounds the shortest decimal spelling, not binary x*10^n.
     # 340 digits cover any finite IEEE double plus the 12 fractional places.
     with localcontext() as context:
@@ -49,6 +63,12 @@ def scientific_nearly_equal(a: float, b: float) -> bool:
 
 def scientific_integer(value: float, upward: bool) -> float:
     """Math.js floor/ceil select round only when indistinguishable from it alone."""
+    abs_val = abs(value)
+    if abs_val < 1e9:
+        tol = 2e-11 * max(1.0, abs_val)
+        frac = abs_val - math.floor(abs_val)
+        if frac > tol and 1.0 - frac > tol:
+            return float(math.ceil(value) if upward else math.floor(value))
     integer = math.ceil(value) if upward else math.floor(value)
     rounded = scientific_round(value)
     if integer == rounded:
@@ -58,7 +78,7 @@ def scientific_integer(value: float, upward: bool) -> float:
     return integer
 
 
-def validate(body: object) -> tuple[str, dict[str, float], tuple[float, float, int]]:
+def _validate_with_tree(body: object) -> tuple[str, dict[str, float], tuple[float, float, int], ast.Module]:
     if not isinstance(body, dict) or set(body) not in ({"code", "inputs"}, {"code", "inputs", "mathVersion"}):
         raise ValueError("Provide code and scalar inputs only")
     if "mathVersion" in body and (type(body["mathVersion"]) is not int or body["mathVersion"] not in (2, 3)):
@@ -150,11 +170,16 @@ def validate(body: object) -> tuple[str, dict[str, float], tuple[float, float, i
             raise ValueError("Only bound scalar arithmetic is available in this adapter")
 
     arithmetic(expression.elt)
-    return code, values, (low, high, int(count))
+    return code, values, (low, high, int(count)), tree
+
+
+def validate(body: object) -> tuple[str, dict[str, float], tuple[float, float, int]]:
+    code, values, bounds, _ = _validate_with_tree(body)
+    return code, values, bounds
 
 
 def execute(body: object) -> dict:
-    code, inputs, _ = validate(body)
+    code, inputs, _, tree = _validate_with_tree(body)
 
     def linspace(low: float, high: float, count: int) -> list[float]:
         count = int(count)
@@ -177,8 +202,6 @@ def execute(body: object) -> dict:
         functions = {name: checked(fn) for name, fn in functions.items()}
     namespace: dict = {"__builtins__": {}, "linspace": linspace, **functions, **inputs}
     try:
-        tree = ast.parse(code)
-
         class FloatingConstants(ast.NodeTransformer):
             def visit_Constant(self, node: ast.Constant) -> ast.Constant:
                 return ast.copy_location(ast.Constant(float(node.value)), node)
@@ -197,7 +220,7 @@ def execute(body: object) -> dict:
         "runtime": {
             "adapter": f"bounded-python-sampler/{body.get('mathVersion', 1)}",
             "python": sys.version.split()[0],
-            "adapter_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            "adapter_sha256": _adapter_sha256(),
         },
     }
 

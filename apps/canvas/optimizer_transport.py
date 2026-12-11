@@ -1,9 +1,12 @@
 """Transient bounded admission/cancellation; no workspace or result storage."""
+from pathlib import Path
 import re
 import threading
 import time
 
 from artifact_optimizer import BackendUnavailable, backend_identity, solve, validate, _supported
+
+_OPTIMIZER_FILE = Path(__file__).with_name("artifact_optimizer.py")
 
 
 class OptimizerBusy(Exception):
@@ -16,8 +19,28 @@ class OptimizerHost:
         self.slots = threading.BoundedSemaphore(2)
         self.jobs = {}
         self.closed = False
+        self._cached_identity = None
+        self._cached_stamp = None
+
+    @staticmethod
+    def _file_stamp():
+        try:
+            stat = _OPTIMIZER_FILE.stat()
+            return (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            return None
 
     def capability(self):
+        stamp = self._file_stamp()
+        with self.lock:
+            if self.closed:
+                raise OptimizerBusy("Numerical host is closing")
+            if (
+                self._cached_identity is not None
+                and stamp is not None
+                and stamp == self._cached_stamp
+            ):
+                return dict(self._cached_identity)
         # Probes are subprocess work too: never an unbounded probe queue.
         if not self.slots.acquire(blocking=False):
             raise OptimizerBusy("Numerical workers are busy; try Run again later")
@@ -28,6 +51,10 @@ class OptimizerHost:
             identity = backend_identity()
             if not _supported(identity):
                 raise BackendUnavailable("Incompatible numerical environment; use CPython 3.12, NumPy 2.2.6 and SciPy 1.15.3")
+            with self.lock:
+                if not self.closed and stamp is not None:
+                    self._cached_identity = dict(identity)
+                    self._cached_stamp = stamp
             return identity
         finally:
             self.slots.release()
@@ -93,3 +120,5 @@ class OptimizerHost:
             self.slots.release()
         with self.lock:
             self.jobs.clear()
+            self._cached_identity = None
+            self._cached_stamp = None

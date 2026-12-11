@@ -92,6 +92,56 @@ class ServerTests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
 
+    def test_sampler_rejects_untrusted_host_before_parsing(self):
+        status, _ = self.request(
+            "POST",
+            "/api/artifact-sample",
+            {"code": "x = linspace(0, 2, 3)\ny = [v0*a for a in x]", "inputs": {"v0": 3}},
+            origin="http://evil.example:58310",
+            host="evil.example:58310",
+        )
+        self.assertEqual(status, 400)
+
+    def test_static_assets_support_gzip_etag_head_and_404_for_missing_assets(self):
+        with TemporaryDirectory() as directory:
+            dist = Path(directory) / "dist"
+            assets = dist / "assets"
+            assets.mkdir(parents=True)
+            index = dist / "index.html"
+            index.write_text("<html><body>hello</body></html>", encoding="utf-8")
+            script = assets / "index-abc123.js"
+            script.write_text("console.log('manifold');" * 200, encoding="utf-8")
+            with patch("server.ROOT", Path(directory)):
+                conn = HTTPConnection(*self.server.server_address, timeout=5)
+                try:
+                    conn.request("GET", "/assets/index-abc123.js", headers={"Accept-Encoding": "gzip"})
+                    res = conn.getresponse()
+                    raw = res.read()
+                    self.assertEqual(res.status, 200)
+                    self.assertEqual(res.getheader("Content-Encoding"), "gzip")
+                    self.assertIn("immutable", res.getheader("Cache-Control", ""))
+                    etag = res.getheader("ETag")
+                    self.assertTrue(etag)
+                    self.assertLess(len(raw), script.stat().st_size)
+
+                    conn.request("GET", "/assets/index-abc123.js", headers={"If-None-Match": etag})
+                    res304 = conn.getresponse()
+                    self.assertEqual(res304.status, 304)
+                    self.assertEqual(res304.read(), b"")
+
+                    conn.request("HEAD", "/index.html")
+                    res_head = conn.getresponse()
+                    self.assertEqual(res_head.status, 200)
+                    self.assertEqual(res_head.read(), b"")
+                    self.assertEqual(res_head.getheader("Cache-Control"), "no-cache")
+
+                    conn.request("GET", "/assets/missing-hash.js")
+                    res404 = conn.getresponse()
+                    self.assertEqual(res404.status, 404)
+                    res404.read()
+                finally:
+                    conn.close()
+
     def test_agent_setup_refreshes_only_fixed_path_lookups_without_startup(self):
         with TemporaryDirectory() as directory, patch.dict(os.environ, {"PATH": directory}), \
                 patch("subprocess.Popen") as spawn:
