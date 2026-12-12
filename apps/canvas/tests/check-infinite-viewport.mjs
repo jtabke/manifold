@@ -9,7 +9,7 @@ import {
   recenterCanvas,
 } from "../src/regions/interaction/canvasViewport.ts";
 import { RegionSession, semanticKey } from "../src/regions/document.ts";
-import { archive, restore } from "../src/regions/artifacts.ts";
+import { restore } from "../src/regions/artifacts.ts";
 import { documentKey, restoreMemory } from "../src/regions/workspaceMemory.ts";
 import { restoreScene } from "../src/regions/canvasScene.ts";
 const world = { style: {} };

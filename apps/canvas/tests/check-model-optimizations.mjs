@@ -494,6 +494,7 @@ if (!capability) {
       b.s.dispose();
     }
     // Every admitted operation differentially checked against the existing scalar engine.
+    const differentialChecks = [];
     for (const expression of [
       "x",
       "x+2",
@@ -537,20 +538,32 @@ if (!capability) {
         expression + ": " + r.outcome.reason,
       );
       const capture = r.snapshot.input.body;
+      const program = lowerOptimization(capture.scalar);
+      const evaluateScalar = modelAnalyses.evaluator(capture.scalar);
       for (const x of expression.startsWith("(-8)")
         ? [1, 2, 3]
         : [1, 1.4999999999999, 2.0000000000001]) {
-        const y = py(
-          "b=json.load(sys.stdin);print(json.dumps(o._evaluate(b['program'],b['x'])))",
-          { program: lowerOptimization(capture.scalar), x },
-        );
-        const expected = modelAnalyses.evaluator(capture.scalar)(x, 0);
-        assert(
-          Math.abs(y - expected) <= Math.max(1e-15, Math.abs(expected) * 1e-12),
+        differentialChecks.push({
           expression,
-        );
+          program,
+          x,
+          expected: evaluateScalar(x, 0),
+        });
       }
       b.s.dispose();
+    }
+    const evaluatedYs = py(
+      "items=json.load(sys.stdin);print(json.dumps([o._evaluate(item['program'],item['x']) for item in items]))",
+      differentialChecks.map(({ program, x }) => ({ program, x })),
+    );
+    assert.equal(evaluatedYs.length, differentialChecks.length);
+    for (let i = 0; i < differentialChecks.length; i++) {
+      const { expression, expected } = differentialChecks[i];
+      const y = evaluatedYs[i];
+      assert(
+        Math.abs(y - expected) <= Math.max(1e-15, Math.abs(expected) * 1e-12),
+        expression,
+      );
     }
     // Equivalent-unit source observations normalize through existing scalar binding; mismatches refuse.
     const b = fixture("y = x * force", [

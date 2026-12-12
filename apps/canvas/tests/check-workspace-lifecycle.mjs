@@ -1,12 +1,11 @@
-import {
-  testSession,
-  deliver,
-  recovery,
-  evidence as evidenceMap,
-} from "./sampling-test-helpers.mjs";
+import { testSession, deliver, recovery } from "./sampling-test-helpers.mjs";
 import {
   decodeWorkspace,
   validateWorkspaceData,
+  archive,
+  restore,
+  prepare,
+  acceptData,
 } from "../src/regions/artifacts.ts";
 import {
   documentTitle,
@@ -22,13 +21,7 @@ import {
   canvasWorkspace,
   createEditBuffers,
 } from "../src/regions/app/workspaceFiles.ts";
-import { RegionSession, project } from "../src/regions/document.ts";
-import {
-  archive,
-  restore,
-  prepare,
-  acceptData,
-} from "../src/regions/artifacts.ts";
+import { project } from "../src/regions/document.ts";
 const fixture = readFileSync(
   new URL("./canvas-v2.fixture.json", import.meta.url),
   "utf8",

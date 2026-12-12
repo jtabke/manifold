@@ -2,23 +2,8 @@
 /** Local agent CLI: no server, prompts, network executor, or in-place writes. */
 import { lstat, link, unlink, open } from "node:fs/promises";
 import { readBoundedText } from "./read-bounded.mjs";
-import { MAX_CANVAS_FILE_BYTES } from "../src/regions/app/canvasStorageBudget.ts";
 import { resolve, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import {
-  createHeadlessWorkspace,
-  openHeadlessWorkspace,
-  HeadlessError,
-} from "../src/headless.ts";
-import {
-  agentCapabilities,
-  inspectWorkspace,
-  summarizeWorkspace,
-  summarizeWorksheet,
-  editWorkspace,
-  validateWorkspace,
-  compareWorkspaces,
-} from "../src/agent.ts";
 
 const help = `Manifold agent CLI (experimental, protocolVersion 1; Node 22.18+)
 Usage: manifold <command> [workspace.json] [options]
@@ -120,7 +105,7 @@ async function absent(path) {
   }
   throw new CliError("OUTPUT_EXISTS", `Output already exists: ${path}`, 5);
 }
-async function publish(path, text, inputs, checkInterrupted) {
+async function publish(path, text, inputs, checkInterrupted, maxBytes) {
   const temporary = join(dirname(path), `.manifold-${randomUUID()}.tmp`);
   let handle;
   try {
@@ -130,13 +115,12 @@ async function publish(path, text, inputs, checkInterrupted) {
     await handle.close();
     handle = undefined;
     for (const input of inputs) {
-      const current = await readBoundedText(
-        input.path,
-        MAX_CANVAS_FILE_BYTES,
-      ).catch((error) => {
-        if (error.code === "FILE_TOO_LARGE") return undefined;
-        throw error;
-      });
+      const current = await readBoundedText(input.path, maxBytes).catch(
+        (error) => {
+          if (error.code === "FILE_TOO_LARGE") return undefined;
+          throw error;
+        },
+      );
       if (current !== input.text)
         throw new CliError(
           "STALE_FILE",
@@ -184,6 +168,23 @@ async function main() {
   process.on("SIGTERM", interrupt);
   try {
     if (options.output) await absent(resolve(options.output));
+    const [
+      { MAX_CANVAS_FILE_BYTES },
+      { createHeadlessWorkspace, openHeadlessWorkspace, HeadlessError },
+      {
+        agentCapabilities,
+        inspectWorkspace,
+        summarizeWorkspace,
+        summarizeWorksheet,
+        editWorkspace,
+        validateWorkspace,
+        compareWorkspaces,
+      },
+    ] = await Promise.all([
+      import("../src/regions/app/canvasStorageBudget.ts"),
+      import("../src/headless.ts"),
+      import("../src/agent.ts"),
+    ]);
     async function load(path) {
       path = resolve(path);
       const text = await readBoundedText(path, MAX_CANVAS_FILE_BYTES);
@@ -335,7 +336,13 @@ async function main() {
     checkInterrupted();
     if (options.output) {
       const output = resolve(options.output);
-      await publish(output, owners[0].export(), inputs, checkInterrupted);
+      await publish(
+        output,
+        owners[0].export(),
+        inputs,
+        checkInterrupted,
+        MAX_CANVAS_FILE_BYTES,
+      );
       data = { ...data, output };
     }
     process.stdout.write(
@@ -350,10 +357,12 @@ async function main() {
 try {
   await main();
 } catch (error) {
+  const isHeadless =
+    error?.name === "HeadlessError" && typeof error?.toJSON === "function";
   process.exitCode =
     error instanceof CliError
       ? error.exitCode
-      : error instanceof HeadlessError
+      : isHeadless
         ? error.code === "STALE_DOCUMENT"
           ? 6
           : 2
@@ -363,10 +372,9 @@ try {
   process.stderr.write(
     JSON.stringify({
       protocolVersion: 1,
-      error:
-        error instanceof HeadlessError
-          ? error.toJSON()
-          : { code: error.code ?? "IO_ERROR", message: error.message },
+      error: isHeadless
+        ? error.toJSON()
+        : { code: error.code ?? "IO_ERROR", message: error.message },
     }) + "\n",
   );
 }

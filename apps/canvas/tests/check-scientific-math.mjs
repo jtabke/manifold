@@ -470,16 +470,13 @@ for (const rows of [
         : "Plot y versus x from 0.5 to 1",
   );
   const captured = prepare(fixture.state, artifact, fixture.document);
-  const receipt = acceptCapturedData(
-    artifact,
-    captured,
-    sampler(captured),
-  ).receipt;
+  const sampled = sampler(captured);
+  const receipt = acceptCapturedData(artifact, captured, sampled).receipt;
   assert.equal(receipt.points.length, 201);
   assert.throws(
     () =>
       acceptCapturedData(artifact, captured, {
-        ...sampler(captured),
+        ...sampled,
         runtime: { adapter: "bounded-python-sampler/1", python: "wrong" },
       }),
     /Unsupported Python result/,

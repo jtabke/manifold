@@ -12,7 +12,7 @@ import {
   modelPath,
   validateModels,
 } from "../src/regions/models.ts";
-import { archive, restore } from "../src/regions/artifacts.ts";
+import { restore } from "../src/regions/artifacts.ts";
 import { planConnection } from "../src/regions/linking.ts";
 const s = new RegionSession(),
   add = (t) => {

@@ -1,4 +1,3 @@
-import { decodeWorkspace } from "../src/regions/artifacts.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CanvasDocument } from "../src/regions/app/canvasDocument.ts";
@@ -9,7 +8,7 @@ import {
   captureWorksheet,
   validateWorksheetReceipt,
 } from "../src/regions/worksheetHistory.ts";
-import { archive, restore } from "../src/regions/artifacts.ts";
+import { decodeWorkspace, archive, restore } from "../src/regions/artifacts.ts";
 import { canvasLocalStore } from "../src/regions/app/canvasLocalStore.ts";
 import * as f from "@manifold/foundation";
 const anonymous = new RegionSession(),

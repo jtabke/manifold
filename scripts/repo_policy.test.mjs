@@ -8,6 +8,7 @@ import {
   dependencyError,
   imports,
   ignoredTrackedFiles,
+  runtimeImports,
   runtimeCycles,
 } from "./check_repo.mjs";
 
@@ -80,6 +81,25 @@ test("type imports, reexports and dynamic imports cannot bypass the dependency g
       "fixture.ts",
     ),
     ["one", "two", "three", "four", "five"],
+  );
+});
+
+test("runtimeImports ignores type-only declarations and captures runtime edges", () => {
+  assert.deepEqual(
+    runtimeImports(
+      `
+    import type { A } from "./a";
+    import { type B, type C } from "./b";
+    export type { D } from "./d";
+    export { type E } from "./e";
+    import { type F, value } from "./f";
+    import "./side-effect";
+    export { g } from "./g";
+    const h = import("./h");
+  `,
+      "fixture.ts",
+    ),
+    ["./f", "./side-effect", "./g", "./h"],
   );
 });
 

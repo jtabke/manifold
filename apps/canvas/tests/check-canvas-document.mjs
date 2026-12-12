@@ -1,4 +1,3 @@
-import { decodeWorkspace } from "../src/regions/artifacts.ts";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
 import assert from "node:assert/strict";
 import { RegionSession, project } from "../src/regions/document.ts";
@@ -6,7 +5,7 @@ import {
   CanvasDocument,
   canvasPage,
 } from "../src/regions/app/canvasDocument.ts";
-import { archive, restore } from "../src/regions/artifacts.ts";
+import { decodeWorkspace, archive } from "../src/regions/artifacts.ts";
 import { stageWorkspaceFile } from "../src/regions/app/workspaceFiles.ts";
 const s = new RegionSession();
 const emptyRoot = s.document;

@@ -5,7 +5,7 @@ import {
   project,
   semanticKey,
 } from "../src/regions/document.ts";
-import { archive, restore } from "../src/regions/artifacts.ts";
+import { restore } from "../src/regions/artifacts.ts";
 import { mathSource } from "../src/regions/editing.ts";
 const session = new RegionSession();
 const add = (text) => {

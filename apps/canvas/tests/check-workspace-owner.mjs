@@ -1,10 +1,4 @@
-import {
-  testSession,
-  deliver,
-  recovery,
-  evidence as evidenceMap,
-} from "./sampling-test-helpers.mjs";
-import { decodeWorkspace } from "../src/regions/artifacts.ts";
+import { testSession, deliver, recovery } from "./sampling-test-helpers.mjs";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -15,9 +9,9 @@ import {
   semanticKey,
 } from "../src/regions/document.ts";
 import {
+  decodeWorkspace,
   archive,
   restore,
-  makeArtifact,
   prepare,
   acceptData,
 } from "../src/regions/artifacts.ts";

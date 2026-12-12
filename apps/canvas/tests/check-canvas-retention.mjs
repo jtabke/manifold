@@ -1,20 +1,15 @@
-import { decodeWorkspace } from "../src/regions/artifacts.ts";
 import {
   testSession,
   deliver,
-  recovery,
   evidence as evidenceMap,
 } from "./sampling-test-helpers.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as f from "@manifold/foundation";
+import { project, semanticKey } from "../src/regions/document.ts";
 import {
-  RegionSession,
-  project,
-  semanticKey,
-} from "../src/regions/document.ts";
-import {
+  decodeWorkspace,
   restore,
   prepare,
   acceptData,

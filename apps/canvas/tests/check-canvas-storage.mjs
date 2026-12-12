@@ -1,19 +1,10 @@
-import {
-  testSession,
-  deliver,
-  recovery,
-  evidence as evidenceMap,
-} from "./sampling-test-helpers.mjs";
+import { testSession, deliver } from "./sampling-test-helpers.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as f from "@manifold/foundation";
 import { canvasLocalStore } from "../src/regions/app/canvasLocalStore.ts";
-import {
-  RegionSession,
-  semanticKey,
-  project,
-} from "../src/regions/document.ts";
+import { semanticKey, project } from "../src/regions/document.ts";
 import {
   restore,
   decodeWorkspace,
@@ -177,30 +168,12 @@ const full = testSession(fullPage),
   empty = full.create();
 assert.equal(full.write(empty, "Beyond supported recovery").ok, false);
 assert.equal(full.document, accepted);
-// A snapshot larger than the configured recovery budget is rejected before any write.
-const largeBase = session(),
-  retired = f.SharedMap.from(
-    Array.from({ length: 75000 }, (_, i) => ["retired-revision:" + i, true]),
-  );
-const largeDocument = Object.freeze({
-  ...largeBase.document,
-  allocated: Object.freeze({
-    ...largeBase.document.allocated,
-    revisions: f.SharedMap.from([
-      ...largeBase.document.allocated.revisions.entries(),
-      ...retired.entries(),
-    ]),
-  }),
-});
-assert.throws(
-  () =>
-    testSession(largeBase.state, () => [], largeDocument, largeBase.artifacts),
-  /recovery budget/,
-  "oversize retained state rejects before live adoption, rather than at Save",
-);
+full.dispose();
+// Full 75k-revision recovery budget stress is covered in check-canvas-capacity.mjs.
 const bounded = resume(after),
   size = bounded.capture().storageUpperBytes,
   inventory = await backend.inspect();
+bounded.dispose();
 assert.ok(
   size >= inventory.after.bytes,
   "reachable payload bound covers the stored graph",

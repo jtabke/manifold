@@ -1,4 +1,3 @@
-import { decodeWorkspace } from "../src/regions/artifacts.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as f from "@manifold/foundation";
@@ -7,8 +6,13 @@ import {
   canvasSchemas,
   canvasMethods,
 } from "../src/regions/app/canvasDocument.ts";
-import { restore, archive, prepare } from "../src/regions/artifacts.ts";
-import { readSamplingPlan, samplingJob } from "../src/regions/samplingPlans.ts";
+import {
+  decodeWorkspace,
+  restore,
+  archive,
+  prepare,
+} from "../src/regions/artifacts.ts";
+import { samplingJob } from "../src/regions/samplingPlans.ts";
 import { canvasLocalStore } from "../src/regions/app/canvasLocalStore.ts";
 const legacy = restore(
     readFileSync(new URL("./canvas-v2.fixture.json", import.meta.url), "utf8"),

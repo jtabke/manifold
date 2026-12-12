@@ -8,7 +8,6 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as f from "@manifold/foundation";
-import { RegionSession } from "../src/regions/document.ts";
 import { CanvasDocument } from "../src/regions/app/canvasDocument.ts";
 import {
   prepare,
@@ -201,5 +200,5 @@ owner.compact(owner.reviewRetention());
 assert.equal(f.resolve(owner.document, pin).status, "missing");
 assert.equal(evidenceMap(owner).size, 0);
 console.log(
-  "Result snapshots: exact dependency closure, source-backed incremental writes, relevant source-version currency, legacy verification, pinned source retention/deletion/native V7 handoff and corrupt provenance rejection pass.",
+  "Result snapshots: exact dependency closure, source-backed incremental writes, relevant source-version currency, legacy verification, pinned source retention/deletion/native handoff and corrupt provenance rejection pass.",
 );

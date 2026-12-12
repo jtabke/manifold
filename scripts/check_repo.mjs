@@ -80,9 +80,23 @@ export function runtimeImports(source, file) {
   const specs = [];
   function visit(node) {
     let spec;
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      if (!node.importClause?.isTypeOnly && !node.isTypeOnly)
-        spec = node.moduleSpecifier;
+    if (ts.isImportDeclaration(node)) {
+      const clause = node.importClause;
+      const allNamedTypes =
+        clause &&
+        !clause.name &&
+        clause.namedBindings &&
+        ts.isNamedImports(clause.namedBindings) &&
+        clause.namedBindings.elements.length > 0 &&
+        clause.namedBindings.elements.every((el) => el.isTypeOnly);
+      if (!clause?.isTypeOnly && !allNamedTypes) spec = node.moduleSpecifier;
+    } else if (ts.isExportDeclaration(node)) {
+      const allNamedTypes =
+        node.exportClause &&
+        ts.isNamedExports(node.exportClause) &&
+        node.exportClause.elements.length > 0 &&
+        node.exportClause.elements.every((el) => el.isTypeOnly);
+      if (!node.isTypeOnly && !allNamedTypes) spec = node.moduleSpecifier;
     } else if (
       ts.isCallExpression(node) &&
       (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
