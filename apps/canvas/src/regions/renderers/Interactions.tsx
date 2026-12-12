@@ -1,3 +1,4 @@
+import { previewPlacement } from "./previewPlacement";
 import {
   numberScrubAttributes,
   useNumberScrub,
@@ -274,10 +275,15 @@ export function useAnchor(anchor?: Element, input?: string) {
         top = r.top - gap - (maxHeight ?? height);
       } else maxHeight = Math.max(1, below);
     }
+    const free = panel.classList.contains("er-exploration-controls")
+      ? previewPlacement(target, width, height)
+      : undefined;
     const next = {
-      left: Math.max(margin, Math.min(right - width, left)),
-      top: Math.max(topEdge, Math.min(bottom - (maxHeight ?? height), top)),
-      maxHeight,
+      left: free?.left ?? Math.max(margin, Math.min(right - width, left)),
+      top:
+        free?.top ??
+        Math.max(topEdge, Math.min(bottom - (maxHeight ?? height), top)),
+      maxHeight: free ? undefined : maxHeight,
     };
     setAt((previous) =>
       previous.left === next.left &&

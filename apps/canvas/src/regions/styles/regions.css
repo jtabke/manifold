@@ -2305,10 +2305,10 @@
 .er-exploration-controls {
   position: fixed;
   z-index: 46;
-  width: min(350px, calc(100vw - 24px));
+  width: min(330px, calc(100vw - 24px));
   max-height: calc(100vh - 90px);
   overflow: auto;
-  padding: 14px;
+  padding: 10px;
   border: 1px solid var(--canvas-border, #e2dce9);
   border-radius: 10px;
   background: var(--canvas-surface, #fff);

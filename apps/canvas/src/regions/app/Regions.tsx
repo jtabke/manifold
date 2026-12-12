@@ -3651,11 +3651,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       setMessage((error as Error).message);
     }
   };
+  const showSelectionTools =
+    !editing && !variation && !marquee && !spatial.moving();
   const quickContext =
     selectionBounds &&
-    !editing &&
-    !marquee &&
-    !spatial.moving() &&
+    showSelectionTools &&
     canvasSelection.length === 1 &&
     page.regions.some((r) => r.id === canvasSelection[0])
       ? commandContextFor(canvasSelection[0])
@@ -6610,7 +6610,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                 />
               )}
             </div>
-            {selectionBounds && !editing && !marquee && !spatial.moving() && (
+            {selectionBounds && showSelectionTools && (
               <CanvasSelectionToolbar
                 bounds={selectionBounds}
                 obstacles={spatial.frames.filter(
