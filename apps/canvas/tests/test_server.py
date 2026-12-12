@@ -178,10 +178,16 @@ class ServerTests(unittest.TestCase):
 
     def test_assistant_connect_does_not_log_or_save_configuration(self):
         body = {"provider": "test", "model": "small", "apiKey": "test-key-not-a-secret"}
-        with patch.object(self.server.assistant, "request", return_value=(200, {"url": "ws://127.0.0.1:1/"})) as request:
+        logged = []
+        with TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"PI_CODING_AGENT_DIR": directory}), \
+                patch("server.Handler.log_message", side_effect=lambda fmt, *a: logged.append(fmt % a)), \
+                patch.object(self.server.assistant, "request", return_value=(200, {"url": "ws://127.0.0.1:1/"})) as request:
             status, _ = self.request("POST", "/api/assistant/connect", body)
             self.assertEqual(status, 200)
             request.assert_called_once_with("connect", body, None)
+            self.assertFalse(any("test-key-not-a-secret" in line for line in logged))
+            self.assertEqual(list(Path(directory).iterdir()), [])
 
     def test_assistant_rejects_cross_origin_before_startup(self):
         with patch.object(self.server.assistant, "request") as request:
@@ -196,6 +202,10 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(status, 503)
             self.assertIn("Node.js", result["error"])
         self.assertEqual(self.request("GET", "/api/health")[0], 200)
+        with patch.object(self.server.assistant, "request", return_value=(200, {"providers": []})):
+            status, result = self.request("GET", "/api/assistant/configuration")
+            self.assertEqual(status, 200)
+            self.assertEqual(result, {"providers": []})
 
     def test_custom_dev_port_preserves_exact_origin_checks(self):
         server = CanvasServer(("127.0.0.1", 0), dev_port=58411)
@@ -227,3 +237,44 @@ class ServerTests(unittest.TestCase):
         for method in ("GET", "POST"):
             status, _ = self.request(method, "/api/unknown", {})
             self.assertEqual(status, 404)
+
+    def test_static_path_traversal_is_blocked(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            dist = root / "dist"
+            dist.mkdir()
+            (dist / "index.html").write_text("<html>ok</html>", encoding="utf-8")
+            (root / "secret.txt").write_text("top-secret", encoding="utf-8")
+            with patch("server.ROOT", root):
+                for bad_path in ("/../secret.txt", "/assets/../../secret.txt", "/%2e%2e/secret.txt"):
+                    conn = HTTPConnection(*self.server.server_address, timeout=5)
+                    try:
+                        conn.request("GET", bad_path)
+                        res = conn.getresponse()
+                        body = res.read().decode("utf-8", errors="replace")
+                        self.assertNotIn("top-secret", body)
+                        self.assertIn(res.status, (200, 403, 404))
+                    finally:
+                        conn.close()
+
+    def test_malformed_and_oversized_api_bodies_rejected(self):
+        conn = HTTPConnection(*self.server.server_address, timeout=5)
+        try:
+            conn.request("POST", "/api/artifact-sample", b"{not-json", {"Content-Type": "application/json"})
+            res = conn.getresponse()
+            self.assertEqual(res.status, 400)
+            res.read()
+        finally:
+            conn.close()
+        conn = HTTPConnection(*self.server.server_address, timeout=5)
+        try:
+            conn.request("POST", "/api/assistant/connect", b"x" * 17000, {"Content-Type": "application/json"})
+            res = conn.getresponse()
+            self.assertEqual(res.status, 400)
+            res.read()
+        finally:
+            conn.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

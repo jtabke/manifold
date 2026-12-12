@@ -2,7 +2,8 @@
 import { performance } from "node:perf_hooks";
 import { cpus, platform, release, arch } from "node:os";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import * as f from "../src/index.ts";
 import {
@@ -199,7 +200,7 @@ const result = {
   date: new Date().toISOString(),
   sourceDigest: execFileSync(
     process.execPath,
-    ["packages/foundation/test/source-digest.mjs"],
+    [fileURLToPath(new URL("source-digest.mjs", import.meta.url))],
     { encoding: "utf8" },
   ).trim(),
   environment: {
@@ -226,6 +227,9 @@ const result = {
     retainedAlternatives: sourceWorkspace.reader.read().alternatives.size,
   },
 };
+mkdirSync(new URL("../../../evidence/current/foundation/", import.meta.url), {
+  recursive: true,
+});
 writeFileSync(
   new URL(
     "../../../evidence/current/foundation/retention-results.json",

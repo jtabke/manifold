@@ -6,12 +6,20 @@ import { typedBrowserProbe } from "./typed-browser-probe.mjs";
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, writeFile, mkdir, rm } from "node:fs/promises";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-const root = fileURLToPath(new URL("../../..", import.meta.url)),
-  port = 58318,
-  url = "http://127.0.0.1:" + port;
+const root = fileURLToPath(new URL("../../..", import.meta.url));
+const port = await new Promise((resolve, reject) => {
+  const probe = createServer();
+  probe.once("error", reject);
+  probe.listen(0, "127.0.0.1", () => {
+    const p = probe.address().port;
+    probe.close((err) => (err ? reject(err) : resolve(p)));
+  });
+});
+const url = "http://127.0.0.1:" + port;
 const server = spawn(
   process.execPath,
   [
@@ -23,6 +31,7 @@ const server = spawn(
   ],
   { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
 );
+const serverClosed = new Promise((resolve) => server.once("close", resolve));
 let log = "",
   browser;
 for (const s of [server.stdout, server.stderr]) s.on("data", (c) => (log += c));
@@ -1025,6 +1034,11 @@ try {
   console.log(JSON.stringify(result, null, 2));
 } finally {
   await browser?.close();
-  server.kill("SIGTERM");
+  if (server.exitCode === null) {
+    server.kill("SIGTERM");
+    const timer = setTimeout(() => server.kill("SIGKILL"), 5000);
+    await serverClosed;
+    clearTimeout(timer);
+  }
   await rm(dir, { recursive: true, force: true });
 }

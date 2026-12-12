@@ -26,19 +26,36 @@ const initial = Object.freeze({
 test("configuration respects supported Pi thinking defaults without rewriting them", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "manifold-pi-thinking-defaults-"));
   try {
+    const module = fileURLToPath(new URL("../src/pi.mjs", import.meta.url));
+    const probe = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const {assistantConfiguration}=await import(${JSON.stringify(module)});const c=await assistantConfiguration();for(const p of c.providers){const m=p.models.find(m=>m.thinkingLevels.includes('high'));if(m){console.log(JSON.stringify({provider:p.id,model:m.id}));break;}}`,
+      ],
+      {
+        cwd,
+        env: { ...process.env, PI_CODING_AGENT_DIR: cwd },
+        encoding: "utf8",
+        timeout: 15000,
+      },
+    );
+    assert.equal(probe.status, 0, probe.stderr);
+    const chosen = JSON.parse(probe.stdout);
+    const key = `${chosen.provider}/${chosen.model}`;
     const path = join(cwd, "settings.json"),
       source = JSON.stringify({
         defaultThinkingLevel: "low",
-        modelThinkingLevels: { "openai/gpt-6.1-sol": "high" },
+        modelThinkingLevels: { [key]: "high" },
       });
     await writeFile(path, source);
-    const module = fileURLToPath(new URL("../src/pi.mjs", import.meta.url));
     const child = spawnSync(
       process.execPath,
       [
         "--input-type=module",
         "-e",
-        `const {assistantConfiguration}=await import(${JSON.stringify(module)});const c=await assistantConfiguration();console.log(JSON.stringify(c.providers.find(p=>p.id==='openai').models.find(m=>m.id==='gpt-6.1-sol')));`,
+        `const {assistantConfiguration}=await import(${JSON.stringify(module)});const c=await assistantConfiguration();console.log(JSON.stringify(c.providers.find(p=>p.id===${JSON.stringify(chosen.provider)}).models.find(m=>m.id===${JSON.stringify(chosen.model)})));`,
       ],
       {
         cwd,
@@ -83,6 +100,18 @@ function client(url) {
 test("canvas settings reject incomplete, unknown and unsupported permission values", () => {
   assert.deepEqual(canvasSettings(initial), initial);
   assert(Object.isFrozen(canvasSettings(initial)));
+  const direct = canvasSettings({ ...initial, permissions: "direct-edits" });
+  assert.equal(direct.permissions, "direct-edits");
+  const directTools = canvasTools(async () => ({}), {
+    permissions: "direct-edits",
+  });
+  const reviewedTools = canvasTools(async () => ({}), {
+    permissions: "reviewed-edits",
+  });
+  assert.deepEqual(
+    directTools.map((t) => t.name).sort(),
+    reviewedTools.map((t) => t.name).sort(),
+  );
   for (const invalid of [
     null,
     [],
@@ -509,17 +538,20 @@ test(
   },
 );
 
-test("standalone CLI exposes and validates thinking/permission flags without model calls", () => {
-  const script = new URL("../src/main.mjs", import.meta.url);
+test("standalone CLI exposes and validates thinking/permission/port/origin flags without model calls", () => {
+  const script = fileURLToPath(new URL("../src/main.mjs", import.meta.url));
   const run = (...args) =>
-    spawnSync(process.execPath, [script.pathname, ...args], {
+    spawnSync(process.execPath, [script, ...args], {
       encoding: "utf8",
       timeout: 10000,
     });
   const help = run("--help");
   assert.equal(help.status, 0);
   assert.match(help.stdout, /--thinking LEVEL/);
-  assert.match(help.stdout, /--permissions read-only\|reviewed-edits/);
+  assert.match(
+    help.stdout,
+    /--permissions read-only\|reviewed-edits\|direct-edits/,
+  );
   for (const args of [
     ["--thinking", "automatic"],
     ["--permissions", "full-control"],
@@ -528,4 +560,22 @@ test("standalone CLI exposes and validates thinking/permission flags without mod
     assert.equal(invalid.status, 1);
     assert.match(invalid.stderr, /valid provider, model, thinking level/);
   }
+  assert.equal(run().status, 1);
+  assert.match(run().stderr, /Specify --provider and --model/);
+  assert.equal(run("--managed", "--permissions", "direct-edits").status, 1);
+  assert.match(
+    run("--provider", "test", "--model", "one", "--port", "80").stderr,
+    /1024 to 65535/,
+  );
+  assert.match(
+    run(
+      "--provider",
+      "test",
+      "--model",
+      "one",
+      "--origin",
+      "https://example.com",
+    ).stderr,
+    /local HTTP origins/,
+  );
 });

@@ -2,7 +2,8 @@
 import { performance } from "node:perf_hooks";
 import { cpus, platform, release, arch } from "node:os";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import * as f from "../src/index.ts";
 import {
@@ -222,7 +223,7 @@ const report = {
   date: new Date().toISOString(),
   sourceDigest: execFileSync(
     process.execPath,
-    [new URL("source-digest.mjs", import.meta.url).pathname],
+    [fileURLToPath(new URL("source-digest.mjs", import.meta.url))],
     { encoding: "utf8" },
   ).trim(),
   environment: {
@@ -237,6 +238,9 @@ const report = {
   rows,
   receiptRows,
 };
+mkdirSync(new URL("../../../evidence/current/foundation/", import.meta.url), {
+  recursive: true,
+});
 writeFileSync(
   new URL(
     "../../../evidence/current/foundation/storage-results.json",

@@ -94,7 +94,9 @@ test("MCP discovery, explicit connection, schemas and correlated tools", async (
   const response = call("inspect_canvas", { limit: 1 });
   const message = JSON.parse((await received)[0].toString());
   ws.send(JSON.stringify({ id: "wrong", result: "must be ignored" }));
-  assert((await call("validate")).isError, "concurrent calls are rejected");
+  const busy = await call("validate");
+  assert(busy.isError, "concurrent calls are rejected");
+  assert.equal(text(busy).error.code, "BUSY");
   ws.send(
     JSON.stringify({ id: message.id, result: { documentId: "reviewed" } }),
   );
@@ -112,18 +114,36 @@ test("MCP discovery, explicit connection, schemas and correlated tools", async (
 });
 
 test("timeout cancels browser authority and disconnect releases a call", async (t) => {
-  const { app, call } = await fixture(t, { timeoutMs: 40 });
-  const ws = await open(app.endpoint);
-  t.after(() => ws.terminate());
-  const request = once(ws, "message");
-  const response = call("validate");
+  const { app: shortApp, call: shortCall } = await fixture(t, {
+    timeoutMs: 40,
+  });
+  const shortWs = await open(shortApp.endpoint);
+  t.after(() => shortWs.terminate());
+  const request = once(shortWs, "message");
+  const response = shortCall("validate");
   const id = JSON.parse((await request)[0].toString()).id;
-  const cancelled = once(ws, "message");
+  const cancelled = once(shortWs, "message");
   assert.equal(text(await response).error.code, "TIMEOUT");
   assert.deepEqual(JSON.parse((await cancelled)[0].toString()), {
     type: "cancel",
     id,
   });
+
+  const { app, call, client } = await fixture(t, { timeoutMs: 5000 });
+  const ws = await open(app.endpoint);
+  t.after(() => ws.terminate());
+  // Malformed WS frames and invalid grant payloads are ignored without crashing.
+  ws.send("{not-json");
+  ws.send(JSON.stringify({ type: "grant", scopes: "not-an-array" }));
+  const oversized = await call("inspect_canvas", {
+    regionId: "x".repeat(101_000),
+  });
+  assert.equal(oversized.isError, true);
+  assert.equal(text(oversized).error.code, "INVALID_ARGUMENTS");
+  await assert.rejects(
+    client.readResource({ uri: "ui://manifold/does-not-exist" }),
+    /Unknown preview resource/i,
+  );
   const next = once(ws, "message");
   const disconnected = call("inspect_workspace");
   await next;

@@ -15,12 +15,19 @@ import {
   root,
 } from "./dev-config.mjs";
 
-async function freePort() {
-  const server = createServer();
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = server.address().port;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+async function freePortPair() {
+  const s1 = createServer(),
+    s2 = createServer();
+  await Promise.all([
+    new Promise((resolve) => s1.listen(0, "127.0.0.1", resolve)),
+    new Promise((resolve) => s2.listen(0, "127.0.0.1", resolve)),
+  ]);
+  const ports = [s1.address().port, s2.address().port];
+  await Promise.all([
+    new Promise((resolve) => s1.close(resolve)),
+    new Promise((resolve) => s2.close(resolve)),
+  ]);
+  return ports;
 }
 async function until(predicate, detail, timeout = 15000) {
   const deadline = Date.now() + timeout;
@@ -28,7 +35,8 @@ async function until(predicate, detail, timeout = 15000) {
     if (await predicate()) return;
     await delay(50);
   }
-  throw Error(`Timed out: ${detail}`);
+  const message = typeof detail === "function" ? detail() : detail;
+  throw Error(`Timed out: ${message}`);
 }
 
 async function fixture(t, options = {}) {
@@ -39,8 +47,7 @@ async function fixture(t, options = {}) {
   await mkdir(assistantSourceDir);
   await writeFile(join(sourceDir, "server.py"), "# version one\n");
   await writeFile(join(assistantSourceDir, "main.mjs"), "// version one\n");
-  const apiPort = await freePort(),
-    devPort = await freePort();
+  const [apiPort, devPort] = await freePortPair();
   const pidLog = join(directory, "pids");
   const service = join(directory, "service.mjs");
   await writeFile(
@@ -86,9 +93,13 @@ try {
     child.once("close", (code, signal) => resolve({ code, signal })),
   );
   t.after(async () => {
-    if (child.exitCode === null && child.signalCode === null)
+    let killTimer;
+    if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGTERM");
+      killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
+    }
     await done;
+    clearTimeout(killTimer);
     await rm(directory, { recursive: true, force: true });
   });
   return {

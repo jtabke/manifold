@@ -10,12 +10,19 @@ import { chromium } from "@playwright/test";
 import { browserOptions } from "./browser.mjs";
 import { root, assertPortFree } from "./dev-config.mjs";
 
-async function freePort() {
-  const server = createServer();
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = server.address().port;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+async function freePortPair() {
+  const s1 = createServer(),
+    s2 = createServer();
+  await Promise.all([
+    new Promise((resolve) => s1.listen(0, "127.0.0.1", resolve)),
+    new Promise((resolve) => s2.listen(0, "127.0.0.1", resolve)),
+  ]);
+  const ports = [s1.address().port, s2.address().port];
+  await Promise.all([
+    new Promise((resolve) => s1.close(resolve)),
+    new Promise((resolve) => s2.close(resolve)),
+  ]);
+  return ports;
 }
 async function until(predicate, detail) {
   const deadline = Date.now() + 30000;
@@ -25,8 +32,7 @@ async function until(predicate, detail) {
   }
   throw Error(`Timed out waiting for ${detail}`);
 }
-const apiPort = await freePort(),
-  devPort = await freePort();
+const [apiPort, devPort] = await freePortPair();
 const id = randomUUID().replaceAll("-", "");
 const modulePath = join(root, `apps/canvas/src/dx_probe_${id}.ts`);
 const pythonPath = join(root, `apps/canvas/dx_probe_${id}.py`);
@@ -36,31 +42,34 @@ window.__dxValue = value;
 if (import.meta.hot) import.meta.hot.accept((next) => { if (next) window.__dxValue = next.value; });
 `;
 let browser,
+  child,
+  done,
   output = "",
   result;
-await writeFile(modulePath, moduleSource(1));
-const child = spawn(process.execPath, ["scripts/dev.mjs"], {
-  cwd: root,
-  env: {
-    ...process.env,
-    MANIFOLD_API_PORT: String(apiPort),
-    MANIFOLD_DEV_PORT: String(devPort),
-  },
-  stdio: ["ignore", "pipe", "pipe"],
-});
-child.stdout.on("data", (data) => {
-  output += data;
-});
-child.stderr.on("data", (data) => {
-  output += data;
-});
-const done = new Promise((resolve) =>
-  child.once("close", (code, signal) => {
-    result = { code, signal };
-    resolve(result);
-  }),
-);
+const pageErrors = [];
 try {
+  await writeFile(modulePath, moduleSource(1));
+  child = spawn(process.execPath, ["scripts/dev.mjs"], {
+    cwd: root,
+    env: {
+      ...process.env,
+      MANIFOLD_API_PORT: String(apiPort),
+      MANIFOLD_DEV_PORT: String(devPort),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (data) => {
+    output += data;
+  });
+  child.stderr.on("data", (data) => {
+    output += data;
+  });
+  done = new Promise((resolve) =>
+    child.once("close", (code, signal) => {
+      result = { code, signal };
+      resolve(result);
+    }),
+  );
   await until(
     () => output.includes("Manifold development:") || result,
     "development startup",
@@ -68,6 +77,7 @@ try {
   assert.equal(result, undefined, output);
   browser = await chromium.launch({ ...browserOptions(), headless: true });
   const page = await browser.newPage();
+  page.on("pageerror", (error) => pageErrors.push(error.message));
   await page.goto(`http://127.0.0.1:${devPort}/`);
   assert.match(await page.title(), /^Manifold(?:\s|$)/);
   const health = await page.evaluate(() =>
@@ -105,6 +115,11 @@ try {
     "retained",
     "Python restart leaves frontend running",
   );
+  assert.deepEqual(
+    pageErrors,
+    [],
+    "No uncaught page errors during dev session",
+  );
   console.log(
     "Development browser acceptance passed: real HMR, API proxy and Python restart.",
   );
@@ -113,10 +128,12 @@ try {
   throw error;
 } finally {
   await browser?.close();
-  child.kill("SIGTERM");
-  const deadline = setTimeout(() => child.kill("SIGKILL"), 12000);
-  await done;
-  clearTimeout(deadline);
+  if (child && child.exitCode === null) {
+    child.kill("SIGTERM");
+    const deadline = setTimeout(() => child.kill("SIGKILL"), 12000);
+    await done;
+    clearTimeout(deadline);
+  }
   await Promise.all([
     rm(modulePath, { force: true }),
     rm(pythonPath, { force: true }),

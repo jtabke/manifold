@@ -30,15 +30,23 @@ class AssistantBridgeTests(unittest.TestCase):
                     ))
                     process = bridge.process
                     self.assertIsNone(process.poll())
+                    chosen_provider = next(
+                        p for p in config["providers"]
+                        if any("high" in m["thinkingLevels"] for m in p["models"])
+                    )
+                    chosen_model = next(
+                        m for m in chosen_provider["models"]
+                        if "high" in m["thinkingLevels"]
+                    )
                     status, result = bridge.request("connect", {
-                        "provider": "openai", "model": "gpt-6.1-sol",
+                        "provider": chosen_provider["id"], "model": chosen_model["id"],
                         "thinking": "high", "permissions": "read-only",
                         "apiKey": "manifold-test-key-not-a-real-credential",
                     })
                     self.assertEqual(status, 200)
                     self.assertIn("ticket=", result["url"])
                     self.assertEqual(result["settings"], {
-                        "provider": "openai", "model": "gpt-6.1-sol",
+                        "provider": chosen_provider["id"], "model": chosen_model["id"],
                         "thinking": "high", "permissions": "read-only",
                     })
                     self.assertNotIn("manifold-test-key", result["url"])
@@ -54,12 +62,23 @@ class AssistantBridgeTests(unittest.TestCase):
                     bridge.request("configuration")
 
     def test_start_failure_can_be_retried_without_leaking_a_process(self):
-        bridge = AssistantBridge(58310)
-        try:
-            with patch("assistant_bridge.subprocess.Popen", side_effect=OSError("private local path")):
-                with self.assertRaises(AssistantUnavailable) as caught:
-                    bridge.request("configuration")
-                self.assertNotIn("private local path", str(caught.exception))
-                self.assertIsNone(bridge.process)
-        finally:
-            bridge.close()
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(os.environ, {"PI_CODING_AGENT_DIR": directory}):
+                bridge = AssistantBridge(58310)
+                try:
+                    with patch("assistant_bridge.subprocess.Popen", side_effect=OSError("private local path")):
+                        with self.assertRaises(AssistantUnavailable) as caught:
+                            bridge.request("configuration")
+                        self.assertNotIn("private local path", str(caught.exception))
+                        self.assertIsNone(bridge.process)
+                    # Retry after failure must succeed cleanly.
+                    status, config = bridge.request("configuration")
+                    self.assertEqual(status, 200)
+                    self.assertTrue(config["providers"])
+                    self.assertIsNotNone(bridge.process)
+                finally:
+                    bridge.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

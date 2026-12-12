@@ -20,6 +20,7 @@ class HostTests(unittest.TestCase):
         host = OptimizerHost()
         tokens = [str(uuid.uuid4()) for _ in range(3)]
         entered = [threading.Event(), threading.Event()]
+        saw_cancel = threading.Event()
         released = threading.Event()
         results = []
 
@@ -28,6 +29,8 @@ class HostTests(unittest.TestCase):
             entered[index].set()
             while not cancelled():
                 time.sleep(.001)
+            if index == 0:
+                saw_cancel.set()
             # Cancellation alone must not release admission until reap has finished.
             released.wait(3)
             return {"code": "cancelled"}
@@ -39,6 +42,7 @@ class HostTests(unittest.TestCase):
             workers = [threading.Thread(target=run, args=(token,), name=token) for token in tokens[:2]]
             for worker in workers:
                 worker.start()
+            closing = None
             try:
                 for event in entered:
                     self.assertTrue(event.wait(3))
@@ -47,16 +51,25 @@ class HostTests(unittest.TestCase):
                 with self.assertRaises(OptimizerBusy):
                     host.capability()
                 host.cancel(tokens[0])
+                self.assertTrue(saw_cancel.wait(3))
                 with self.assertRaises(OptimizerBusy):
                     host.optimize(tokens[2], {})
-                closing = threading.Thread(target=host.close)
+                closing_started = threading.Event()
+                def close_host():
+                    closing_started.set()
+                    host.close()
+                closing = threading.Thread(target=close_host, daemon=True)
                 closing.start()
+                self.assertTrue(closing_started.wait(3))
+                # Close must remain blocked while workers have not settled.
+                closing.join(0.05)
                 self.assertTrue(closing.is_alive())
             finally:
                 released.set()
                 for worker in workers:
                     worker.join(3)
-                closing.join(3)
+                if closing is not None:
+                    closing.join(3)
             self.assertFalse(closing.is_alive())
             self.assertEqual(len(results), 2)
             self.assertEqual(host.jobs, {})
@@ -103,7 +116,7 @@ class RouteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.server = CanvasServer(("127.0.0.1", 0))
-        cls.thread = threading.Thread(target=cls.server.serve_forever)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
 
     @classmethod
@@ -126,7 +139,10 @@ class RouteTests(unittest.TestCase):
         for action, body in [("capability", None), ("cancel", {"token": str(uuid.uuid4())}), ("optimize", {})]:
             self.assertEqual(self.request(action, body, Origin="https://evil.example")[0], 403)
             self.assertEqual(self.request(action, body, Host="evil.example")[0], 403)
-        self.assertEqual(self.request("cancel", {"token": str(uuid.uuid4())}, Origin="http://127.0.0.1:58311")[0], 200)
+        with patch.object(self.server.optimizer, "cancel") as cancel:
+            token = str(uuid.uuid4())
+            self.assertEqual(self.request("cancel", {"token": token}, Origin="http://127.0.0.1:58311")[0], 200)
+            cancel.assert_called_once_with(token)
 
     def test_raw_body_cap_and_exact_wrapper(self):
         self.assertEqual(self.request("optimize", {"padding": "x" * 66001})[0], 400)

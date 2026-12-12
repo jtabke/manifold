@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import { cpus, platform, release, arch } from "node:os";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import * as f from "../src/index.ts";
 import { captureSelection, guardSelection } from "../src/selection.ts";
 // Algorithm from document.ts/runtime.ts at foundation 0.9 digest aa60d4...; not runtime code.
@@ -197,7 +198,7 @@ const report = {
   date: new Date().toISOString(),
   sourceDigest: execFileSync(
     process.execPath,
-    ["packages/foundation/test/source-digest.mjs"],
+    [fileURLToPath(new URL("source-digest.mjs", import.meta.url))],
     { encoding: "utf8" },
   ).trim(),
   baselineSourceDigest:
@@ -213,6 +214,9 @@ const report = {
     "Same immutable wide reference graph, 10/100/1000/10000 scalar leaves. Preserved 0.9 selection/guard algorithms compared with shared engine; resolver reused unchanged. Five warmups +30 captures and preview-plus-guard constructions; exact logical contexts/guards must agree. Reference-declaration calls counted separately. Legacy AVL allocations instrumented; shared bulk entries count the entries built once by SharedMap.from, not process heap. Setup, UI, storage, resource parsing, opaque states, declaration side effects and native migration excluded. Root-pin fix separately covered by tests. Order/JIT/device diagnostics are not product latency/capacity acceptance.",
   rows,
 };
+mkdirSync(new URL("../../../evidence/current/foundation/", import.meta.url), {
+  recursive: true,
+});
 writeFileSync(
   new URL(
     "../../../evidence/current/foundation/selection-results.json",

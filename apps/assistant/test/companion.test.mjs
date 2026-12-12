@@ -341,29 +341,43 @@ test(
   "tool cancellation, timeouts and dropped connections release pending work",
   { timeout: 15000 },
   async () => {
-    const companion = await startCompanion({
+    const createSession = async (call) => ({
+      subscribe() {},
+      async prompt() {
+        await call("inspect_workspace", {}, undefined);
+      },
+      async abort() {},
+      dispose() {},
+    });
+    const timingOut = await startCompanion({
       port: 0,
       toolTimeoutMs: 20,
-      createSession: async (call) => ({
-        subscribe() {},
-        async prompt() {
-          await call("inspect_workspace", {}, undefined);
-        },
-        async abort() {},
-        dispose() {},
-      }),
+      createSession,
     });
-    const c = client(companion.url);
+    const cTimeout = client(timingOut.url);
     try {
-      await c.next();
-      c.send({
+      await cTimeout.next();
+      cTimeout.send({
         type: "prompt",
         requestId: "timeout",
         text: "Inspect",
         selection: [],
       });
-      assert.equal((await c.next()).type, "tool");
-      assert.match((await c.next()).message, /timed out/);
+      assert.equal((await cTimeout.next()).type, "tool");
+      assert.match((await cTimeout.next()).message, /timed out/);
+      await cTimeout.close();
+    } finally {
+      cTimeout.ws.terminate();
+      await timingOut.close();
+    }
+    const companion = await startCompanion({
+      port: 0,
+      toolTimeoutMs: 5000,
+      createSession,
+    });
+    const c = client(companion.url);
+    try {
+      await c.next();
       c.send({
         type: "prompt",
         requestId: "cancel",
