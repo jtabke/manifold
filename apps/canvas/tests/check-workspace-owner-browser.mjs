@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import { chromium, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
@@ -96,7 +97,7 @@ try {
     .getByRole("button", { name: "Download workspace copy", exact: true })
     .click();
   const download = await downloadEvent,
-    exported = await readAsync(await download.path(), "utf8"),
+    exported = await readDownload(download, "utf8"),
     kept = await decodeWorkspace(exported);
   expect(kept.page.contexts).toHaveLength(2);
   expect(kept.artifacts[0].compareContext).toBe("original");

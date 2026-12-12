@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import { captureEvidence } from "./browser-evidence.mjs";
 import assert from "node:assert/strict";
@@ -277,7 +278,7 @@ try {
     .click();
   const download = await downloadPromise;
   assert.equal(download.suggestedFilename(), "manifold-shortcuts.json");
-  const exported = await readFile(await download.path(), "utf8");
+  const exported = await readDownload(download, "utf8");
   assert.deepEqual(
     parseShortcutConfiguration(exported),
     parseShortcutConfiguration(swapped),

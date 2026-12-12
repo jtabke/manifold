@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -683,7 +684,7 @@ try {
     .getByRole("button", { name: "Download workspace copy", exact: true })
     .click();
   const opened = await stageWorkspaceFile(
-    await readFile(await (await downloading).path(), "utf8"),
+    await readDownload(downloading, "utf8"),
   );
   assert(
     drawings(opened.document).some(

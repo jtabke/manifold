@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
@@ -75,7 +76,7 @@ try {
   expect(download.suggestedFilename()).toBe(
     "manifold-saved-workspace.manifold",
   );
-  const text = await readFile(await download.path(), "utf8"),
+  const text = await readDownload(download, "utf8"),
     envelope = JSON.parse(text);
   const recovered = await f.decode(
     JSON.stringify(envelope.foundation),
@@ -107,7 +108,7 @@ try {
     .getByRole("button", { name: "Save recovered file", exact: true })
     .click();
   assert.equal(
-    await readFile(await (await legacyDownload).path(), "utf8"),
+    await readDownload(legacyDownload, "utf8"),
     text,
     "unadopted backup rescue preserves the original bytes",
   );

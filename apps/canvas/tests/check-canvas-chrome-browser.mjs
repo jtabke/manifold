@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import { chromium, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
@@ -85,7 +86,7 @@ try {
   await title.press("ControlOrMeta+s");
   const download = await downloading;
   expect(download.suggestedFilename()).toBe("Pump sizing.manifold");
-  const bytes = await readFile(await download.path());
+  const bytes = await readDownload(download);
   expect((await decodeWorkspace(bytes.toString())).page.title).toBe(
     "Pump sizing",
   );

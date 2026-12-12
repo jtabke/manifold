@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { chromium, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { launchBrowser } from "../../../scripts/browser.mjs";
@@ -102,7 +103,7 @@ try {
   await page
     .getByRole("button", { name: "Download file", exact: true })
     .click();
-  const bytes = await readFile(await (await downloading).path());
+  const bytes = await readDownload(downloading);
   const decoded = await decodeWorkspace(bytes.toString());
   expect(
     decoded.page.regions.find((region) => region.id === measurement.id).source,

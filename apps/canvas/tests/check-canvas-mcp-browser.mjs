@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { startWriting } from "./browser-workspace.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -508,7 +509,7 @@ try {
     .click();
   const download = await downloading;
   assert.equal(download.suggestedFilename(), map.filename);
-  assert.equal(await readFile(await download.path(), "utf8"), mapBytes);
+  assert.equal(await readDownload(download, "utf8"), mapBytes);
   await expect(
     page
       .getByRole("status")

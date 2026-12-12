@@ -76,3 +76,14 @@ export async function paint(page) {
       ),
   );
 }
+
+/** Read a Playwright Download (or Promise<Download>) over either local launch or pooled connect(). */
+export async function readDownload(download, encoding) {
+  const resolved = await download;
+  const stream = await resolved.createReadStream();
+  if (!stream) throw Error("Download failed: " + (await resolved.failure()));
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  const buffer = Buffer.concat(chunks);
+  return encoding ? buffer.toString(encoding) : buffer;
+}

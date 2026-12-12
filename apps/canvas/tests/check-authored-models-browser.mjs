@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
@@ -139,7 +140,7 @@ try {
   await page
     .getByRole("button", { name: "Download workspace copy", exact: true })
     .click();
-  const text = await readFile(await (await download).path(), "utf8");
+  const text = await readDownload(download, "utf8");
   const verified = await stageWorkspaceFile(text);
   assert.equal(verified.computations.diagnostics().running, 0);
   verified.dispose();

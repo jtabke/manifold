@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -155,7 +156,7 @@ try {
   await page
     .getByRole("button", { name: "Download workspace copy", exact: true })
     .click();
-  const bytes = await readFile(await (await downloading).path(), "utf8");
+  const bytes = await readDownload(downloading, "utf8");
   const portable = await decodeWorkspace(bytes);
   assert.deepEqual(readScene(portable.document), readScene(baseline.document));
   const recipient = await browser.newContext({

@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import { chromium, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
@@ -85,9 +86,7 @@ try {
     .getByRole("button", { name: "Save workspace file", exact: true })
     .click();
   const download = await event,
-    exported = await decodeWorkspace(
-      await readFile(await download.path(), "utf8"),
-    );
+    exported = await decodeWorkspace(await readDownload(download, "utf8"));
   expect(
     exported.page.regions.some(
       (r) => r.text === "Second writer remains in memory",
@@ -137,9 +136,7 @@ try {
   expect(b.url()).toBe(conflictedURL);
   const freshExport = b.waitForEvent("download");
   await b.getByRole("button", { name: "Download file", exact: true }).click();
-  const latest = await decodeWorkspace(
-    await readFile(await (await freshExport).path(), "utf8"),
-  );
+  const latest = await decodeWorkspace(await readDownload(freshExport, "utf8"));
   expect(
     latest.page.regions.some(
       (r) => r.text === "A later edit must also be exported",

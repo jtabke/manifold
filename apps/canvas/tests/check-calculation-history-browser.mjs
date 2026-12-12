@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import { captureEvidence } from "./browser-evidence.mjs";
 import { chromium, expect } from "@playwright/test";
@@ -155,7 +156,7 @@ try {
   const event = page.waitForEvent("download");
   await command(page, "Download workspace copy");
   const download = await event,
-    bytes = await readFile(await download.path(), "utf8"),
+    bytes = await readDownload(download, "utf8"),
     decoded = await decodeWorkspace(bytes);
   expect(JSON.parse(bytes).version).toBe(9);
   expect(
@@ -207,7 +208,7 @@ try {
   await panel
     .getByRole("button", { name: "Download original CSV", exact: true })
     .click();
-  expect(await readFile(await (await sourceDownload).path(), "utf8")).toBe(csv);
+  expect(await readDownload(sourceDownload, "utf8")).toBe(csv);
   const bounds = await panel.boundingBox();
   expect(bounds.width).toBeLessThanOrEqual(390);
   await captureEvidence(receiver, {

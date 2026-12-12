@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import { chromium, expect } from "@playwright/test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -185,7 +186,7 @@ try {
   await page
     .getByRole("button", { name: "Download workspace copy", exact: true })
     .click();
-  const wire = await readFile(await (await download).path(), "utf8"),
+  const wire = await readDownload(download, "utf8"),
     portable = await decodeWorkspace(wire),
     fresh = new RegionSession(
       portable.page,

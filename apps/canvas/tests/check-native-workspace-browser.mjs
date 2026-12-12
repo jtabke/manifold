@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
@@ -71,10 +72,7 @@ try {
   // Save from the editor finishes its buffer, without relying on browser autosave.
   const shortcutDownload = page.waitForEvent("download");
   await editor.press("Control+s");
-  const shortcutBytes = await readFile(
-    await (await shortcutDownload).path(),
-    "utf8",
-  );
+  const shortcutBytes = await readDownload(shortcutDownload, "utf8");
   expect((await decodeWorkspace(shortcutBytes)).page.regions).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ text: "Keep this previous work" }),
@@ -158,7 +156,7 @@ try {
     .click();
   const download = await downloadEvent;
   expect(download.suggestedFilename()).toBe("shared.manifold");
-  const bytes = await readFile(await download.path(), "utf8");
+  const bytes = await readDownload(download, "utf8");
   expect(JSON.parse(bytes).version).toBe(9);
   expect((await decodeWorkspace(bytes)).document.document).toBe(
     opened.document.document,

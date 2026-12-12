@@ -1,3 +1,4 @@
+import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -82,7 +83,7 @@ try {
   const downloading = page.waitForEvent("download");
   await command(page, "Download workspace copy");
   const exported = await decodeWorkspace(
-    await readFile(await (await downloading).path(), "utf8"),
+    await readDownload(downloading, "utf8"),
   );
   assert.equal(exported.artifacts[0].code, undefined);
   assert.equal(jobs, 0);
@@ -170,9 +171,7 @@ try {
   await expect(text).toHaveValue("x := 2 mm");
   const saving = pane.waitForEvent("download");
   await command(pane, "Download workspace copy");
-  const accepted = await decodeWorkspace(
-    await readFile(await (await saving).path(), "utf8"),
-  );
+  const accepted = await decodeWorkspace(await readDownload(saving, "utf8"));
   assert.equal(
     accepted.page.regions.find((r) => r.id === input).text,
     "x := 2 mm",
