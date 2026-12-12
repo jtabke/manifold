@@ -475,6 +475,21 @@ plot opens immediately. When several inputs are eligible, select the named
 response to plot. The curve follows the worksheet definitions and current scenario;
 opening or reading it does not run Python.
 
+On a live response plot, **Explore** opens **Vary** for the horizontal input.
+While open, dragging the curve previews a value. Review the effects and choose
+**Accept value**, **Keep as alternative** or **Cancel**. Outside a preview,
+dragging the curve edits the active scenario on release. **Esc** cancels a drag
+and **Undo** reverses a committed edit. Plot drags use six significant digits in
+the input’s authored units when rounding stays within 0.01 screen pixel. Type
+the exact input when precision matters.
+
+Agents can use `inspect_plot` to find the input ID, source, editability and
+accepted results. For editable worksheet inputs, review a what-if change using
+`prepare_edit` with `updateEquation` in **proposal-only** mode and inspect its
+diff before applying. Interactive pointer motion and unaccepted previews are
+temporary UI state. The agent can also edit a separate native file candidate to
+retain both versions.
+
 Use **Edit lines** to add up to three equations that depend on the same input and
 have compatible output units. The lines share one y-axis. Stroke patterns
 distinguish the lines without relying on color. The legend, curves, and markers

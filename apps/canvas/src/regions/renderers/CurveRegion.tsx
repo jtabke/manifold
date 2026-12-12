@@ -46,6 +46,8 @@ export function CurveRegion({
   cancelLayout,
   comparisonContext,
   previewOnMove,
+  previewOnRelease,
+  vary,
   finishInput,
   commands,
   quiet,
@@ -71,6 +73,8 @@ export function CurveRegion({
   workingPage: import("../document").Page;
   comparisonContext?: string;
   previewOnMove: boolean;
+  previewOnRelease: boolean;
+  vary: (input: string, anchor: Element) => void;
   finishInput: () => void;
   commands: () => void;
   quiet: boolean;
@@ -109,7 +113,7 @@ export function CurveRegion({
   const matchShortcut = useShortcutMatcher();
   const scrub = useValueGesture<{ x: number; y: number; domain: Plot }>({
     preview: ({ domain }, sample, target, final) => {
-      const value = point(sample.clientX, target, domain);
+      const value = dragValue(sample.clientX, target, domain);
       if (!final) setPreview(value);
       if (final || previewOnMove) setInput(plot.input, value, target);
     },
@@ -273,6 +277,24 @@ export function CurveRegion({
       ),
     );
     return domain.low * (1 - fraction) + domain.high * fraction;
+  }
+  function dragValue(clientX: number, target: Element, domain: Plot) {
+    const value = point(clientX, target, domain);
+    if (!inputUnit || value === domain.low || value === domain.high)
+      return value;
+    // Plot drags pick the displayed six significant digits in authored units.
+    // Preserve fine ranges where rounding would move the point on screen.
+    const rounded = inputUnit.toBase(
+      Number(inputUnit.fromBase(value).toPrecision(6)),
+    );
+    const tolerance =
+      (domain.high - domain.low) / ((right - left) * zoom * 100);
+    return Number.isFinite(rounded) &&
+      rounded >= domain.low &&
+      rounded <= domain.high &&
+      Math.abs(rounded - value) <= tolerance
+      ? rounded
+      : value;
   }
   const hasValues = values.length > 0;
   useLayoutEffect(() => {
@@ -529,7 +551,7 @@ export function CurveRegion({
               return;
             select();
             probe.setHover(undefined);
-            setPreview(point(e.clientX, e.currentTarget, domain));
+            setPreview(dragValue(e.clientX, e.currentTarget, domain));
           }}
           onPointerLeave={() => probe.setHover(undefined)}
           onPointerMove={(e) => {
@@ -705,12 +727,43 @@ export function CurveRegion({
           outputs={sampleOutputs}
         />
       )}
+      {hasValues &&
+        input &&
+        previewOnMove &&
+        p.kinds[plot.input] === "quantity" && (
+          <button
+            type="button"
+            className="er-plot-vary"
+            data-canvas-controls
+            aria-label={`Explore ${input.name} on plot`}
+            title={`Preview ${input.name} without changing the current scenario`}
+            onClick={(event) => {
+              event.stopPropagation();
+              const button = event.currentTarget;
+              vary(plot.input, button.closest(".er-plot") ?? button);
+              if (event.detail === 0)
+                requestAnimationFrame(() => {
+                  if (document.activeElement === button)
+                    button
+                      .closest(".er-app")
+                      ?.querySelector<HTMLInputElement>(
+                        '.er-exploration-controls input[type="range"]',
+                      )
+                      ?.focus({ preventScroll: true });
+                });
+            }}
+          >
+            <span>Explore {input.name}</span>
+          </button>
+        )}
       <div className="er-plot-readout">
-        {preview !== undefined ? "Varying " : "Drag to vary "}
-        {input?.name}{" "}
-        {!quiet &&
+        {hasValues &&
+          (previewOnRelease
+            ? "Drag to preview only"
+            : "Drag to edit · Release applies")}
+        {(!quiet || scrub.moving) &&
           guide !== undefined &&
-          `= ${format(inputUnit?.fromBase(guide) ?? guide, 4)}`}{" "}
+          ` · ${input?.name} = ${inputUnit?.format(guide) ?? format(guide)}`}{" "}
         {compare && comparisonContext && (
           <span>
             Original {coloredComparison ? "(dashed)" : <i />}{" "}

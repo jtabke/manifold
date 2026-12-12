@@ -912,6 +912,21 @@
   stroke-width: 1px;
   stroke-dasharray: 3 4;
 }
+.er-app .er-plot-vary {
+  position: absolute;
+  bottom: 1px;
+  left: 132px;
+  max-width: calc(100% - 260px);
+  padding: 2px 6px;
+  font-size: 11px;
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+}
+.er-plot-vary span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .er-plot-readout {
   position: absolute;
   bottom: -22px;

@@ -168,6 +168,7 @@ try {
   const schema = call("capabilities", {}).editSchema.properties.edits.items
     .oneOf;
   for (const operation of [
+    "updateEquation",
     "createPlot",
     "setPlotOutputs",
     "setPlotLineColor",
@@ -310,6 +311,29 @@ try {
   });
   assert.ok(inspection.range.high > 0.2);
   assert.equal(inspection.series[1].points.at(-1).y, 3 * inspection.range.high);
+  // Agents can review the same what-if change without manipulating a UI slider.
+  assert.equal(inspection.input.id, input);
+  assert.equal(inspection.input.editable, true);
+  const vary = (region) =>
+    call("prepare_edit", {
+      explanation: "Preview length at 250 mm.",
+      batch: {
+        expectedDocumentId: inspection.documentId,
+        edits: [
+          { operation: "updateEquation", region, text: "length := 250 mm" },
+        ],
+      },
+    });
+  assert.throws(() => vary(plotId), /region|equation/i);
+  const trial = vary(inspection.input.id);
+  assert.equal(trial.status, "pending");
+  assert.equal(
+    trial.diff.regions.find((change) => change.id === first).after.quantity
+      .value,
+    0.5,
+  );
+  assert.equal(call("inspect_plot", { id: plotId }).input.quantity.value, 0.2);
+  assistant.dismiss(trial.id);
   assistant.end("plot-review");
   session.undo();
   assert.deepEqual(session.state, before);

@@ -267,6 +267,52 @@ try {
     });
     return { ...at, ...(await holdPointer(page, chart, at)) };
   };
+  const explore = plot.getByRole("button", {
+    name: "Explore length on plot",
+    exact: true,
+  });
+  const controls = page.getByLabel("Explore length", { exact: true });
+  await expect(plot).toContainText("Release applies");
+  await explore.press("Enter");
+  await expect(controls).toBeVisible();
+  await expect(controls.getByRole("slider")).toBeFocused();
+  await expect(plot).toContainText("Drag to preview");
+  const preview = await startCurve();
+  await pointerBurst(chart, preview, [], {
+    type: "pointerup",
+    dx: preview.quarter,
+  });
+  await page.mouse.up();
+  await expect(displayed).toHaveText("Preview= 53 mm");
+  await expect(controls.getByLabel("Exploration value length")).toHaveValue(
+    "26.5",
+  );
+  expect((await readWorkspace(page)).page).toEqual(baseline);
+  await controls.getByRole("button", { name: "Cancel" }).click();
+  await expect(displayed).toHaveText("= 40 mm");
+  await expect(plot).toContainText("Release applies");
+  await explore.click();
+  await controls.getByLabel("Exploration value length").fill("25");
+  await controls.getByRole("button", { name: "Keep as alternative" }).click();
+  await expect(displayed).toHaveText("= 50 mm");
+  expect((await readWorkspace(page)).page.contexts).toHaveLength(2);
+  await page.getByLabel("Undo", { exact: true }).click();
+  await expect(displayed).toHaveText("= 40 mm");
+  expect((await readWorkspace(page)).page).toEqual(baseline);
+
+  // Picking an arbitrary screen pixel should keep readable digits in authored units.
+  const fractional = await startCurve();
+  await pointerBurst(chart, fractional, [], {
+    type: "pointerup",
+    dx: fractional.quarter / 3,
+  });
+  await page.mouse.up();
+  await expect(displayed).toHaveText("= 44.3334 mm");
+  expect((await readWorkspace(page)).page.regions[0].text).toBe(
+    "length := 22.1667 mm",
+  );
+  await page.getByLabel("Undo", { exact: true }).click();
+  await expect(displayed).toHaveText("= 40 mm");
   const scrub = await startCurve();
   const offsets = Array.from({ length: 36 }, (_, i) => ({
     dx: (-scrub.quarter * (i + 1)) / 36,

@@ -6242,6 +6242,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           cancelLayout={spatial.cancel}
                           comparisonContext={comparisonContext}
                           previewOnMove={trials.scrub}
+                          previewOnRelease={
+                            trials.scrub && (explicit || !!variation)
+                          }
+                          vary={startVariation}
                           finishInput={finishValue}
                           commands={() => paletteOpen("search")}
                           quiet={quiet}
