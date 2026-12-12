@@ -122,6 +122,7 @@ try {
         true,
       );
       for (const name of [
+        "Insert",
         "Pen",
         "Open canvas actions",
         "Zoom",

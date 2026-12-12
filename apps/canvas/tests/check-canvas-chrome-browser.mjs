@@ -127,6 +127,7 @@ try {
     for (const name of [
       "File",
       "View",
+      "Insert",
       "Shapes",
       "More drawing tools",
       "Zoom",
@@ -150,6 +151,7 @@ try {
       "Search objects and commands",
       "Ask assistant",
       "Download file",
+      "Insert",
       "Select / Edit",
       "Pan canvas",
       "Zoom",
@@ -168,6 +170,41 @@ try {
   await button("View").click();
   await title.click();
   await expect(button("View")).toHaveAttribute("aria-expanded", "false");
+
+  // Insert hands off to the standard worksheet writer, even from Pan or Pen.
+  await button("Pen").click();
+  await button("Pan canvas").click();
+  await button("Insert").click();
+  await page.keyboard.press("Tab");
+  await expect(button("Equation or note")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(writer).toBeFocused();
+  await expect(button("Pan canvas")).toHaveAttribute("aria-pressed", "false");
+  await expect(button("Select / Edit")).toHaveAttribute("aria-pressed", "true");
+  await writer.fill("total = 2*mass");
+  await writer.press("Escape");
+  await expect(page.locator('[data-result-for="total"]')).toContainText("4 kg");
+  await button("Undo").click();
+  await expect(page.locator('[data-result-for="total"]')).toHaveCount(0);
+
+  await button("Insert").click();
+  const chooser = page.waitForEvent("filechooser");
+  await button("Import CSV…").click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "sample.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("mass [kg]\n2"),
+  });
+  await expect(page.getByLabel("Data source sample.csv")).toBeVisible();
+  await button("Undo").click();
+  await expect(page.getByLabel("Data source sample.csv")).toHaveCount(0);
+  await button("Insert").click();
+  await button("External reference…").click();
+  await expect(page.getByLabel("Reference name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("Reference name")).toHaveCount(0);
 
   // A legacy browser-only title is migrated into the portable document once.
   const migrated = await browser.newContext();

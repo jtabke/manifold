@@ -20,7 +20,18 @@ For the equivalent commands without Make and frontend development, see the
 ## Equations and data
 
 With the default **Select / Edit** pointer, click blank canvas to place the writer, or
-start typing on the focused canvas. There is no separate Write tool or toolbar button.
+start typing on the focused canvas.
+**Insert → Equation or note** opens the same writer in free space and returns
+the pointer to **Select / Edit**. **Insert** also offers **Import CSV…** and
+**External reference…**. You can open the menu, Tab to an action and press
+Enter, or use Escape to close it. Inactive drawing tools use compact icons
+with names available on hover.
+
+The menu invokes existing commands. Agents can use `createEquation` and
+`createNote` directly. File picking stays with the user. External reference
+entry is currently manual, since the agent edit schema has no reference
+command.
+
 The inline source field grows with your text instead of opening a
 fixed-width panel. Enter continues below, Escape finishes, Shift+Enter adds a line and `@`
 offers references. Arithmetic such as `1+1` evaluates without a variable name.

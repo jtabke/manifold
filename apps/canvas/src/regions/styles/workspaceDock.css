@@ -100,6 +100,8 @@
 :is(.wc-toolbar-left, .wc-toolbar-right) .drawing-toolbar-host {
   flex: none;
   order: 0;
+  flex-direction: column;
+  align-items: stretch;
 }
 :is(.wc-toolbar-left, .wc-toolbar-right) .er-view-tools {
   margin: 0;
@@ -110,7 +112,7 @@
 :is(.wc-toolbar-left, .wc-toolbar-right)
   :is(
     .drawing-primary-tools > button,
-    .drawing-toolbar .er-command-menu > button,
+    .drawing-toolbar-host .er-command-menu > button,
     .er-history-tools > button:last-child
   ) {
   flex-direction: column;

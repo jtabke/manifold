@@ -4,6 +4,14 @@
 .er-paper[data-drawing-mode] > :is(.er-empty, .er-selection-tools) {
   display: none;
 }
+.drawing-toolbar-host:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.drawing-toolbar-host > .er-command-menu > button {
+  font-weight: 600;
+}
 .drawing-toolbar {
   display: flex;
   align-items: center;
@@ -20,6 +28,18 @@
 }
 .drawing-primary-tools > button {
   font-size: 12px;
+}
+.drawing-primary-tools > button:first-child {
+  margin-right: 5px;
+}
+.drawing-primary-tools > button:not(:first-child),
+.drawing-toolbar .er-command-menu > button {
+  color: var(--canvas-muted);
+  padding-inline: 6px;
+}
+.drawing-primary-tools > button:not(:first-child)[aria-pressed="false"] > span,
+.drawing-primary-tools > .er-command-menu > button[data-active="false"] > span {
+  display: none;
 }
 .drawing-icon-menu {
   flex-shrink: 0;
@@ -38,7 +58,9 @@
   outline-offset: -2px;
 }
 .drawing-toolbar button[aria-pressed="true"],
-.drawing-toolbar button[data-active="true"] {
+.drawing-toolbar
+  .er-command-menu
+  > button:is([data-active="true"], [aria-expanded="true"]) {
   background: var(--canvas-accent-tint);
   color: var(--canvas-accent);
   border-color: var(--canvas-border);
@@ -294,8 +316,19 @@
   color: var(--canvas-error, #b42318);
 }
 @media (max-width: 600px) {
+  .drawing-toolbar-host:not([hidden]),
+  .drawing-toolbar,
+  .drawing-primary-tools {
+    gap: 2px;
+  }
+  .drawing-toolbar-host > .er-command-menu > button > svg:last-child,
+  .drawing-primary-tools > .er-command-menu > button > svg:last-child,
   .drawing-primary-tools > button > span {
     display: none;
+  }
+  .drawing-primary-tools > button:first-child {
+    padding-inline: 6px;
+    margin-right: 0;
   }
 }
 @media (max-width: 900px) {

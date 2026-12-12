@@ -37,6 +37,10 @@ import {
   MoreHorizontal,
   Ruler,
   Spline,
+  Plus,
+  SquareFunction,
+  Table2,
+  ExternalLink,
 } from "lucide-react";
 import { isCurve, MAX_SPLINE_POINTS } from "../drawingCurves";
 import {
@@ -899,6 +903,30 @@ function useDrawingCanvas(
   };
 }
 type Controller = ReturnType<typeof useDrawingCanvas>;
+const insertActions = [
+  ["canvas.write", "Equation or note", SquareFunction],
+  ["data.import", "Import CSV…", Table2],
+  ["reference.add", "External reference…", ExternalLink],
+] as const;
+type InsertAction = (typeof insertActions)[number][0];
+
+function InsertMenu({ insert }: { insert: (id: InsertAction) => void }) {
+  return (
+    <CanvasCommandMenu
+      label="Insert"
+      icon={<Plus size={16} />}
+      description="Insert an equation, note, CSV or reference"
+    >
+      {insertActions.map(([id, name, Icon]) => (
+        <button key={id} type="button" onClick={() => insert(id)}>
+          <Icon size={16} />
+          <span>{name}</span>
+        </button>
+      ))}
+      <small>Or start typing on the canvas to write an equation or note.</small>
+    </CanvasCommandMenu>
+  );
+}
 function DrawingToolbar({
   drawing: d,
   onChooseTool,
@@ -941,7 +969,7 @@ function DrawingToolbar({
       aria-label={name}
       title={
         tool === "text"
-          ? "Text label for diagrams · Equations and notes use the default pointer"
+          ? "Diagram label · Use Select to write equations and notes"
           : name
       }
       aria-pressed={!hand && d.tool === tool}
@@ -1106,6 +1134,7 @@ function DrawingToolbar({
 type DrawingActions = Omit<Parameters<typeof useDrawingCanvas>[6], "ids"> & {
   report: (message: string) => void;
   onChooseTool: () => void;
+  onInsert: (id: InsertAction) => void;
   onShortcut: (action: ShortcutAction) => void;
   point: (x: number, y: number) => Point;
   activate: () => boolean;
@@ -1233,11 +1262,24 @@ export const DrawingCanvas = memo(function DrawingCanvas({
     <>
       {toolbar &&
         createPortal(
-          <DrawingToolbar
-            drawing={d}
-            onChooseTool={() => actions.current.onChooseTool()}
-            hand={hand}
-          />,
+          <>
+            <InsertMenu
+              insert={(id) => {
+                if (d.preview || d.pathDraft) {
+                  report("Finish or cancel the drawing gesture first.");
+                  return;
+                }
+                if (!d.choose("select")) return;
+                actions.current.onChooseTool();
+                actions.current.onInsert(id);
+              }}
+            />
+            <DrawingToolbar
+              drawing={d}
+              onChooseTool={() => actions.current.onChooseTool()}
+              hand={hand}
+            />
+          </>,
           toolbar,
         )}
       <svg

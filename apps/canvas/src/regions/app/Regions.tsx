@@ -3863,6 +3863,12 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     allIds: () => canvasSelection,
     report: setMessage,
     onChooseTool: () => navigation.setHand(false),
+    onInsert: (id) => {
+      const command = resolveCommands(commandContextFor(), dispatchCommand).find(
+        (item) => item.id === id,
+      );
+      if (command) executeCommand(command);
+    },
     onShortcut: performShortcut,
     point: canvasPoint,
     activate: () => {
