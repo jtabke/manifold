@@ -23,6 +23,7 @@ import {
   type Mark,
 } from "./drawing.ts";
 import { positions } from "./pageLayout.ts";
+import { numericCell, readCsv } from "./dataSources.ts";
 import {
   deleteSelection,
   selectionDeletionBlockers,
@@ -134,6 +135,18 @@ const mark = {
   additionalProperties: false,
 };
 const definitions = {
+  defineMeasurement: {
+    properties: {
+      dataset: string,
+      row: { type: "integer", minimum: 1, maximum: 10000 },
+      column: { type: "string", minLength: 1, maxLength: 100 },
+      name: string,
+      unit: { type: "string", minLength: 1, maxLength: 80 },
+      at: point,
+      as: string,
+    },
+    required: ["dataset", "row", "column", "name", "unit", "at"],
+  },
   createDrawing: {
     properties: { mark, at: point, as: string },
     required: ["mark", "at"],
@@ -268,6 +281,8 @@ export function assistantCapabilities() {
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
       plots:
         "createPlot creates a live worksheet plot with one input, a primary output and optional extraOutputs. setPlotOutputs replaces the additional lines on an existing worksheet plot; [] leaves only the primary. Each additional output must use the same input and have compatible units. Use setPlotLineColor with the plot ID, output ID and a six-digit hex color (or null to reset); inspect_plot reports the color override on each series. Use deletePlot to remove a redundant worksheet plot in the same batch; it does not delete equations. Inspect IDs and series before editing; these edits do not target checked artifacts or model analyses.",
+      measurements:
+        "Use inspect_canvas to discover datasets. Request measurement: {dataset, row} for numeric cells in one 1-based data row. Treat headers as data. defineMeasurement creates a worksheet quantity from one cell with retained provenance. Use the dataset ID, exact column header, 1-based row, worksheet name, explicit unit (1 for dimensionless) and at. Review the unit and all uses before resolving a missing name. Existing definitions cannot be replaced. Inspect objects[].measurement for source details.",
       deletion:
         "Use deleteObjects to remove a selection of worksheet regions, drawing objects (use drawings[].id, not view), and live worksheet plots in one edit. Live dependencies outside the selection block the batch. Pass deletionIds to inspect_canvas to list the blockers before proposing a change. Do not use it to delete computed evidence or collapse a view.",
       worksheetPresentation:
@@ -308,11 +323,37 @@ export function assistantCapabilities() {
 
 export function inspectCanvas(session: RegionSession) {
   const page = session.state;
+  const datasets = new Map(
+    page.regions.flatMap((r) => (r.data ? [[r.id, r.data] as const] : [])),
+  );
+  const measurements = new Map(
+    page.regions.flatMap(({ id, source }) => {
+      if (!source) return [];
+      const data = datasets.get(source.dataset);
+      if (!data) return [];
+      return [
+        [
+          id,
+          {
+            dataset: source.dataset,
+            row: source.row + 1,
+            column: readCsv(data).headers[source.column],
+            raw: source.raw,
+            unit: source.unit || "1",
+          },
+        ] as const,
+      ];
+    }),
+  );
   return freeze({
     documentId: session.document.id,
     coordinates: "canvas/world pixels",
     objects: [
-      ...Object.entries(positions(page)).map(([id, at]) => ({ id, at })),
+      ...Object.entries(positions(page)).map(([id, at]) => ({
+        id,
+        at,
+        ...(measurements.has(id) ? { measurement: measurements.get(id) } : {}),
+      })),
       ...[...session.document.views.entries()].map(([id, view]) => ({
         id,
         object: view.reference.item,
@@ -369,7 +410,30 @@ export function inspectCanvas(session: RegionSession) {
 
 export function summarizeCanvas(session: RegionSession, args: unknown) {
   const options = object(args);
-  fields(options, ["offset", "limit", "deletionIds"]);
+  fields(options, ["offset", "limit", "deletionIds", "measurement"]);
+  let measurement;
+  if (Object.hasOwn(options, "measurement")) {
+    const request = object(options.measurement);
+    fields(request, ["dataset", "row"]);
+    const dataset = text(request.dataset);
+    const data = session.state.regions.find((r) => r.id === dataset)?.data;
+    if (!data) throw Error("Unknown measurement dataset.");
+    const table = readCsv(data),
+      row = request.row;
+    if (
+      typeof row !== "number" ||
+      !Number.isInteger(row) ||
+      !table.rows[row - 1]
+    )
+      throw Error("Choose a 1-based data row from this dataset.");
+    measurement = {
+      dataset,
+      row,
+      cells: table.rows[row - 1].flatMap((raw, i) =>
+        numericCell(raw) ? [{ column: table.headers[i], raw }] : [],
+      ),
+    };
+  }
   let deletion;
   if (Object.hasOwn(options, "deletionIds")) {
     if (
@@ -407,6 +471,19 @@ export function summarizeCanvas(session: RegionSession, args: unknown) {
   return freeze({
     ...snapshot,
     objects,
+    datasets: session.state.regions.flatMap(({ id, data }) => {
+      if (!data || !ids.has(id)) return [];
+      const table = readCsv(data);
+      return [
+        {
+          id,
+          name: data.name,
+          headers: table.headers,
+          rowCount: table.rows.length,
+        },
+      ];
+    }),
+    ...(measurement ? { measurement } : {}),
     ...(deletion ? { deletion } : {}),
     pagination: {
       offset,
@@ -695,7 +772,24 @@ export function editCanvas(session: RegionSession, payload: unknown) {
     for (const required of definition.required)
       if (!Object.hasOwn(edit, required)) throw Error(`Missing ${required}`);
     let created: string | undefined;
-    if (operation === "createDrawing")
+    if (operation === "defineMeasurement") {
+      const dataset = target(edit.dataset);
+      const data = session.state.regions.find((r) => r.id === dataset)?.data;
+      if (!data) throw Error("Unknown measurement dataset.");
+      if (typeof edit.row !== "number" || !Number.isInteger(edit.row))
+        throw Error("Choose a 1-based data row from this dataset.");
+      const column = readCsv(data).headers.indexOf(text(edit.column));
+      const unit = text(edit.unit);
+      if (!unit.trim()) throw Error("Use 1 for dimensionless measurements.");
+      created = session.quantityFromCell(
+        dataset,
+        edit.row - 1,
+        column,
+        text(edit.name),
+        unit,
+        at(edit.at),
+      );
+    } else if (operation === "createDrawing")
       created = createDrawing(
         session,
         drawingMark(edit.mark, session, target),

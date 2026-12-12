@@ -103,6 +103,24 @@ reconnect after a reload; a reload creates a **new recovery session**.
 | `capabilities`         | Supported edit operations and exact batch JSON Schema.                                                                                                                                    |
 | `validate`             | Diagnostics and computation currency without execution.                                                                                                                                   |
 
+For a worksheet input from an imported CSV, use `inspect_canvas` to discover
+`datasets` on the current object page. Request `{"measurement":{"dataset":"<id>","row":2}}`
+to read the numeric cells in the second data row. Counting starts at 1 after
+the header. Treat headers as data. Review the exact column, value, unit and
+worksheet uses of the name. The following edit in a guarded batch creates a
+source-linked definition and can resolve an unbound worksheet input.
+
+```json
+{"operation":"defineMeasurement","dataset":"<id>","row":2,"column":"force [N]","unit":"N","name":"force","at":{"x":120,"y":340}}
+```
+
+Use an explicit unit (`1` for dimensionless) and the exact, case-sensitive header.
+An existing definition cannot be overwritten. Inspect `objects[].measurement`
+for the original dataset ID, row, column, raw value and declared unit. Use
+`inspect_equation` for the current value. This operation reads a single cell
+already present in the canvas. File import and separate row-wise tables remain
+available through **Import CSV** and **Calculate rows…** in the canvas.
+
 Dependency inspection follows current worksheet bindings and registered local semantic
 follow references. Pinned history, cross-document references and visual connectors are
 not traversed; dependency edges are not invented from visual proximity. Equation inspection

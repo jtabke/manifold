@@ -561,6 +561,18 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     output?: string,
     at?: Point,
   ) => {
+    // Prefer an open side of the source so the selected cell remains visible.
+    const node = canvas.current,
+      camera = viewportScroll(node),
+      scale = canvasZoom(node, zoom),
+      left = camera.x / scale + 16,
+      right = (camera.x + (node?.clientWidth || 0)) / scale - 420 - 16,
+      source = readCanvasFrames(new Set([dataset]))[0],
+      beside =
+        source &&
+        [source.x + source.width + 28, source.x - 420 - 28].find(
+          (x) => x >= left && x <= right,
+        );
     setDataReview({
       dataset,
       columns,
@@ -568,8 +580,8 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       output,
       kind: dataSelection?.kind,
       at: at || {
-        x: viewportScroll(canvas.current).x / zoom + 80,
-        y: viewportScroll(canvas.current).y / zoom + 45,
+        x: beside ?? Math.max(left, right),
+        y: camera.y / scale + 20,
       },
     });
   };
@@ -5855,10 +5867,43 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                     )}
                     {dataReview && (
                       <DatasetReview
-                        key={`${dataReview.dataset}-${dataReview.output || "pick"}`}
+                        key={JSON.stringify(dataReview)}
                         page={page}
                         {...dataReview}
                         close={() => setDataReview(undefined)}
+                        define={(row, column, name, unit) => {
+                          const dataset = dataReview.dataset,
+                            at = places[dataset];
+                          const frames = readCanvasFrames();
+                          const spot = {
+                            x: at.x,
+                            y:
+                              (frames.find((f) => f.id === dataset)?.height ||
+                                250) +
+                              at.y +
+                              45,
+                          };
+                          for (const f of frames)
+                            if (
+                              f.id !== dataset &&
+                              spot.x < f.x + f.width &&
+                              spot.x + 500 > f.x &&
+                              spot.y < f.y + f.height &&
+                              spot.y + 80 > f.y
+                            )
+                              spot.y = f.y + f.height + 25;
+                          const id = session.quantityFromCell(
+                            dataset,
+                            row,
+                            column,
+                            name,
+                            unit,
+                            spot,
+                          );
+                          setSelected(id);
+                          setAreaSelection(id);
+                          setDataReview(undefined);
+                        }}
                         accept={(relation, placement, review) => {
                           try {
                             const frames = readCanvasFrames(),
@@ -6190,36 +6235,6 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           setSelected(id);
                           setAreaSelection(id);
                           revealWorksheetObject(id);
-                        },
-                        define: (dataset, row, column, name, unit, at) => {
-                          const frames = readCanvasFrames();
-                          const spot = {
-                            x: at.x,
-                            y:
-                              (frames.find((f) => f.id === dataset)?.height ||
-                                250) +
-                              at.y +
-                              45,
-                          };
-                          for (const f of frames)
-                            if (
-                              f.id !== dataset &&
-                              spot.x < f.x + f.width &&
-                              spot.x + 500 > f.x &&
-                              spot.y < f.y + f.height &&
-                              spot.y + 80 > f.y
-                            )
-                              spot.y = f.y + f.height + 25;
-                          const id = session.quantityFromCell(
-                            dataset,
-                            row,
-                            column,
-                            name,
-                            unit,
-                            spot,
-                          );
-                          setSelected(id);
-                          setAreaSelection(id);
                         },
                         clear: () => {
                           setDataSelection(undefined);

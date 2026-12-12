@@ -493,6 +493,88 @@ try {
   } finally {
     restricted.close();
   }
+  const measurements = new RegionSession();
+  const reviewer = createCanvasAssistant(measurements);
+  try {
+    const at = { x: 700, y: 150 };
+    measurements.importData("bench.csv", "force [N],label\n20,A\n24,B", at);
+    const power = measurements.create();
+    measurements.write(power, "P = force*speed");
+    measurements.write(measurements.create(), "speed = 3 m/s");
+    reviewer.begin("source");
+    const run = (tool, args = {}) => reviewer.tool("source", tool, args);
+    const commands =
+      run("capabilities").editSchema.properties.edits.items.oneOf;
+    assert(
+      commands.some(
+        (c) => c.properties.operation.const === "defineMeasurement",
+      ),
+    );
+    const baseline = run("inspect_canvas");
+    const [{ id: dataset, rowCount }] = baseline.datasets;
+    assert.equal(rowCount, 2);
+    const source = run("inspect_canvas", {
+      measurement: { dataset, row: 2 },
+    }).measurement;
+    assert.deepEqual(source.cells, [{ column: "force [N]", raw: "24" }]);
+    assert.throws(() =>
+      run("inspect_canvas", { measurement: { dataset, row: 0 } }),
+    );
+    const edit = {
+      operation: "defineMeasurement",
+      dataset,
+      row: source.row,
+      column: source.cells[0].column,
+      name: "force",
+      unit: "N",
+      at: { x: 120, y: 300 },
+    };
+    const prepare = (...edits) =>
+      run("prepare_edit", {
+        explanation: "Use the force measured on row 2.",
+        batch: { expectedDocumentId: baseline.documentId, edits },
+      });
+    for (const invalid of [
+      { column: "unknown" },
+      { column: "label" },
+      { row: 3 },
+      { row: "2" },
+      { unit: "2*N" },
+      { name: "speed" },
+      { dataset: power },
+      { raw: "99" },
+    ]) {
+      assert.throws(() =>
+        prepare(
+          { operation: "createNote", text: "rollback" },
+          { ...edit, ...invalid },
+        ),
+      );
+      assert.equal(measurements.document.id, baseline.documentId);
+    }
+    const proposal = prepare(edit);
+    assert.equal(measurements.document.id, baseline.documentId);
+    reviewer.apply(proposal.id);
+    const added = run("inspect_canvas").objects.find((o) => o.measurement);
+    assert.deepEqual(added.measurement, {
+      dataset,
+      row: 2,
+      column: "force [N]",
+      raw: "24",
+      unit: "N",
+    });
+    assert.equal(
+      run("inspect_workspace").worksheet.regions.find((r) => r.id === power)
+        .quantity.value,
+      72,
+    );
+    measurements.undo();
+    assert.deepEqual(run("inspect_canvas").objects, baseline.objects);
+    reviewer.end("source");
+  } finally {
+    reviewer.close();
+    measurements.dispose();
+  }
   console.log(
     "Canvas assistant: live inspection, staged drawing/connector/group/layout/plot/analysis edits, derived and checked plot reads, no implicit execution, exact commands, atomic Apply/Undo/Redo, stale/dismissed/duplicate rejection, cancellation authority and enforced read-only proposal/application revocation pass.",
   );

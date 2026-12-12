@@ -42,7 +42,7 @@ try {
     .getByRole("button", { name: "Select column power [V*A]", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Connect to equation…", exact: true })
+    .getByRole("button", { name: "Calculate rows…", exact: true })
     .click();
   const review = page.getByRole("dialog", { name: "Connect dataset to model" });
   await expect(review).toContainText("2 W");
@@ -66,7 +66,7 @@ try {
     .getByRole("button", { name: "Use row 1, power [V*A]", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Reference value", exact: true })
+    .getByRole("button", { name: "Use as input…", exact: true })
     .click();
   const form = page.getByRole("form", { name: "Define measurement quantity" });
   await form.getByLabel("Measurement quantity name").fill("power");
@@ -123,6 +123,88 @@ try {
   );
   await fresh.close();
   await page.close();
+
+  // Selecting one value should support varying the other worksheet inputs,
+  // even when the CSV contains a column of the same name as another input.
+  const bench = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  bench.on("pageerror", (error) => errors.push(error.message));
+  bench.setDefaultTimeout(10000);
+  await bench.goto(base);
+  await startWriting(bench);
+  const entryField = bench.getByLabel("Write an engineering region", {
+    exact: true,
+  });
+  for (const text of ["P = force*speed", "speed = 3 m/s"]) {
+    await entryField.fill(text);
+    await entryField.press("Enter");
+  }
+  await entryField.press("Escape");
+  await bench.getByLabel("Import CSV file").setInputFiles({
+    name: "bench.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("force [N],speed [m/s]\n20,3\n24,4"),
+  });
+  const button = (name) => bench.getByRole("button", { name, exact: true });
+  await button("Use row 2, force [N]").click();
+  const savedBench = async () => (await readWorkspace(bench)).page;
+  const initialBench = await savedBench();
+  await button("Use as input…").click();
+  const inputReview = bench.getByRole("form", {
+    name: "Define measurement quantity",
+  });
+  await expect(inputReview.getByLabel("Measurement quantity name")).toHaveValue(
+    "force",
+  );
+  const selectedCell = await button("Use row 2, force [N]").boundingBox();
+  const reviewBox = await bench.getByRole("dialog").boundingBox();
+  expect(reviewBox.x).toBeGreaterThan(selectedCell.x + selectedCell.width);
+  expect(reviewBox.x + reviewBox.width).toBeLessThanOrEqual(1280);
+  await expect(inputReview).toContainText("Row 2");
+  await expect(inputReview).toContainText("72 W");
+  await button("Separate table & plot").click();
+  await expect(bench.getByRole("dialog")).toContainText(
+    "Worksheet inputs stay unchanged",
+  );
+  await expect(bench.getByRole("radio", { name: "Row 2 only" })).toBeChecked();
+  await button("Cancel").click();
+  expect(await savedBench()).toEqual(initialBench);
+  await bench
+    .getByLabel("Drag selected value to equation")
+    .dragTo(bench.locator('[data-kind="equation"] math'));
+  await expect(inputReview).toContainText("72 W");
+  await button("Define quantity").click();
+  const result = bench.locator('[data-result-for="P"]');
+  await expect(result).toContainText("72 W");
+  await expect(bench.locator("[data-data-relation-id]")).toHaveCount(0);
+  const acceptedBench = await savedBench();
+  expect(acceptedBench.regions.find((r) => r.source).source).toMatchObject({
+    row: 1,
+    column: 0,
+    raw: "24",
+    unit: "N",
+  });
+  const speed = acceptedBench.regions.find((r) => r.text === "speed = 3 m/s");
+  await bench
+    .locator(`[data-region-id="${speed.id}"] [data-symbol="speed"]`)
+    .click();
+  await bench
+    .locator('[data-command-id="quantity.vary"]:visible')
+    .first()
+    .click();
+  const speedValue = bench.getByLabel("Exploration value speed", {
+    exact: true,
+  });
+  await speedValue.fill("4");
+  await speedValue.press("Enter");
+  await expect(result).toContainText("96 W");
+  expect(await savedBench()).toEqual(acceptedBench);
+  await button("Keep as alternative").click();
+  await expect(result).toContainText("96 W");
+  await button("Original").click();
+  await expect(result).toContainText("72 W");
+  await bench.close();
 
   // Vary must not reinterpret the ampere in a canonical voltage label as the
   // independently authored area variable A when it writes a new value.

@@ -131,53 +131,30 @@
   cursor: pointer;
 }
 .er-cell-definition {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 8px;
-  padding: 12px;
-  margin-top: 12px;
-  background: var(--canvas-accent-tint, #f6f3f9);
-  border-radius: 5px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.er-cell-definition label input {
+  flex: 1;
+}
+.er-cell-definition .er-cell-reference {
+  color: var(--canvas-muted, #817589);
   font-size: 12px;
 }
-.er-cell-definition small {
-  width: 100%;
+.er-cell-reference b {
+  color: var(--canvas-text, #34353e);
 }
-.er-cell-definition label {
+.er-data-intent {
   display: flex;
-  flex-direction: column;
   gap: 4px;
-  color: var(--canvas-muted, #817589);
-  font-size: 10px;
+  margin: 4px 0 12px;
 }
-.er-cell-definition input {
-  width: 130px;
-  font:
-    12px "DM Sans Variable",
-    sans-serif;
-  border: 1px solid var(--canvas-border, #ddd4e8);
-  border-radius: 4px;
-  padding: 6px;
-  background: var(--canvas-surface, white);
+.er-data-intent button {
+  flex: 1;
 }
-.er-cell-definition button {
-  font-size: 11px;
-  cursor: pointer;
-}
-.er-cell-definition button[type="submit"] {
-  background: var(--canvas-accent-tint, #ece6f5);
+.er-data-intent button[aria-pressed="true"] {
   color: var(--canvas-accent, #725395);
-}
-.er-cell-definition p {
-  width: 100%;
-  color: var(--canvas-warning, #995d30);
-  margin: 0;
-}
-.er-cell-value {
-  font-size: 16px;
-  align-self: center;
-  padding-top: 10px;
+  background: var(--canvas-accent-tint, #ece6f5);
 }
 .er-source-caption {
   font-size: 10px !important;

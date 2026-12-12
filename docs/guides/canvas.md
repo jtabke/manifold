@@ -53,6 +53,24 @@ connections to mathematical quantities require explicit review. Plot responses a
 compare alternatives through the existing quantities. The command palette opens
 with Ctrl/Cmd+K.
 
+To use **one measurement in the worksheet**, select a numeric cell and choose
+**Use as input…**, or drag the cell’s link handle to an equation. In **Worksheet
+input**, review the file, row, column, value and units. An exact column name match
+suggests a missing input. You can choose another missing name or enter a new name.
+The preview shows up to three directly affected equations. **Define quantity** adds
+one source-linked input for every unbound use of that name. It preserves the CSV
+and other worksheet inputs. Undo removes the definition.
+
+For example, with `P = force*speed` and `speed = 3 m/s`, using 24 N as `force`
+gives 72 W. Varying `speed` to 4 m/s previews 96 W. A speed column in the CSV
+doesn't change the worksheet speed.
+
+For a **separate table and plot**, select column headers and choose **Calculate
+rows…**, or switch to **Separate table & plot** in the cell review. Check which
+columns and rows to use. **Connect & calculate** evaluates the equation for those
+records, leaving worksheet inputs unchanged. Even a one-row result belongs to
+the table. To resolve a missing worksheet input, use **Worksheet input** instead.
+
 Measurement unit fields accept supported unit names, products, quotients and numeric
 powers, such as `V*A`, `V/A`, `cm^2` and `1/s`. Use `1` for dimensionless data and
 keep numeric scale factors in the measurement cells. Scalar references and whole-column

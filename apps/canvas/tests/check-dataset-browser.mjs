@@ -52,10 +52,10 @@ try {
   checks.push(
     "Columns drag onto an existing unresolved equation and preview all paired records without modifying scalar definitions",
   );
-  await dialog.getByRole("radio", { name: "Selected record (scalar)" }).check();
+  await dialog.getByRole("radio", { name: "Row 2 only" }).check();
   await expect(dialog).toContainText("1 record → P");
   await expect(dialog).not.toContainText("60 W");
-  await dialog.getByRole("radio", { name: "All 2 rows (vector)" }).check();
+  await dialog.getByRole("radio", { name: "All 2 rows" }).check();
   const beforeInvalidUnits = await model();
   await dialog.getByLabel("Units for speed [m/s]", { exact: true }).fill("kg");
   await expect(dialog).toContainText(
@@ -293,7 +293,7 @@ try {
     .getByRole("button", { name: "Select column speed [m/s]", exact: true })
     .click();
   await large
-    .getByRole("button", { name: "Connect to equation…", exact: true })
+    .getByRole("button", { name: "Calculate rows…", exact: true })
     .click();
   const largeReview = large.getByRole("dialog", {
     name: "Connect dataset to model",

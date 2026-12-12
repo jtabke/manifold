@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { GripVertical, X, Link2, Maximize2 } from "lucide-react";
 import { display, references, unitLabel } from "../../notebook/math";
 import { project, type Page, type Point } from "../document";
-import { readCsv } from "../dataSources";
+import { numericCell, readCsv } from "../dataSources";
+import { MeasurementInputReview } from "./MeasurementInputReview";
 import type {
   DataRecord,
   DatasetComputation,
@@ -128,6 +129,7 @@ export function DatasetReview({
   at,
   close,
   accept,
+  define,
   kind,
 }: {
   page: Page;
@@ -138,6 +140,7 @@ export function DatasetReview({
   kind?: DataSelection["kind"];
   at: Point;
   close: () => void;
+  define: (row: number, column: number, name: string, unit: string) => void;
   accept: (
     r: DatasetComputation,
     placement: "model" | "source",
@@ -147,6 +150,11 @@ export function DatasetReview({
   const source = page.regions.find((r) => r.id === dataset)!.data!,
     table = readCsv(source),
     p = project(page);
+  const single =
+    rows.length === 1 &&
+    columns.length === 1 &&
+    numericCell(table.rows[rows[0]]?.[columns[0]] || "");
+  const [asInput, setAsInput] = useState(single && kind === "cell");
   const models = [...p.statements].filter(
     ([id, s]) => s.relation === "=" && p.kinds[id] === "equation",
   );
@@ -194,8 +202,8 @@ export function DatasetReview({
     scope: scope === "all" ? { kind: "all" } : { kind: "records", rows },
     paired: true,
   };
-  const review = useDatasetStates(page, [relation])[relation.id];
-  const { result, error, pending } = review;
+  const review = useDatasetStates(page, asInput ? [] : [relation])[relation.id];
+  const { result, error, pending } = review || {};
   return (
     <aside
       className="er-link-popover er-dataset-review"
@@ -207,7 +215,13 @@ export function DatasetReview({
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === "Escape") close();
-        if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && result && paired) {
+        if (
+          !asInput &&
+          (e.metaKey || e.ctrlKey) &&
+          e.key === "Enter" &&
+          result &&
+          paired
+        ) {
           e.preventDefault();
           accept(relation, placement, review);
         }
@@ -220,160 +234,205 @@ export function DatasetReview({
           <X size={15} />
         </button>
       </header>
-      <label>
-        Relationship
-        <select
-          aria-label="Dataset model"
-          autoFocus
-          value={target}
-          onChange={(e) => {
-            setTarget(e.target.value);
-            setMapping({});
-          }}
+      {single && (
+        <div
+          className="er-data-intent"
+          role="group"
+          aria-label="Use measurement"
         >
-          <option value="">Choose equation</option>
-          {models.map(([id, s]) => (
-            <option key={id} value={id}>
-              {s.raw}
-            </option>
-          ))}
-        </select>
-      </label>
-      <span className="er-link-kind">
-        Computation · paired records → calculated dataset
-      </span>
-      <div className="er-column-map er-map-head">
-        <span>CSV column</span>
-        <span>Model input</span>
-        <span>Units</span>
-      </div>
-      {columns.map((c) => (
-        <div className="er-column-map" key={c}>
-          <span>{table.headers[c]} →</span>
-          <select
-            aria-label={`Bind ${table.headers[c]} to input`}
-            value={mapping[c] || ""}
-            onChange={(e) => setMapping({ ...mapping, [c]: e.target.value })}
-          >
-            <option value="">Choose input</option>
-            {symbols.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-          <input
-            aria-label={`Units for ${table.headers[c]}`}
-            value={units[c] || ""}
-            placeholder="Units, or 1"
-            onChange={(e) => setUnits({ ...units, [c]: e.target.value })}
-          />
+          <button aria-pressed={asInput} onClick={() => setAsInput(true)}>
+            Worksheet input
+          </button>
+          <button aria-pressed={!asInput} onClick={() => setAsInput(false)}>
+            Separate table & plot
+          </button>
         </div>
-      ))}
-      <fieldset>
-        <legend>Use</legend>
-        <label>
-          <input
-            type="radio"
-            name="dataset-scope"
-            checked={scope === "records"}
-            disabled={!rows.length}
-            onChange={() => setScope("records")}
-          />
-          {rows.length === 1
-            ? "Selected record (scalar)"
-            : `Selected records (${rows.length})`}
-        </label>
-        <label>
-          <input
-            type="radio"
-            name="dataset-scope"
-            checked={scope === "all"}
-            onChange={() => setScope("all")}
-          />
-          All {table.rows.length} rows (vector)
-        </label>
-      </fieldset>
-      <label className="er-pair-confirm">
-        <input
-          type="checkbox"
-          checked={paired}
-          onChange={(e) => setPaired(e.target.checked)}
-        />
-        These columns describe paired measurements in the same row.
-      </label>
-      {pending ? (
-        <p role="status">Calculating measurements…</p>
-      ) : error ? (
-        <p className="er-link-error" role="status">
-          {error}
-        </p>
-      ) : (
-        result && (
-          <div
-            className="er-dataset-preview"
-            aria-label="Dataset calculation preview"
-          >
-            <div className="er-mapping-outcome" aria-label="Connection outcome">
-              <span>Units compatible · no unresolved inputs</span>
-              <span>
-                {paired ? "Pairing confirmed" : "Confirm pairing by record"}
-              </span>
-              <span>Produces a linked {result.output} plot and table</span>
-            </div>
-            <strong>
-              {result.records.length}{" "}
-              {result.records.length === 1 ? "record" : "records"} →{" "}
-              {result.output}
-            </strong>
-            {result.records.slice(0, 3).map((r) => (
-              <span key={r.row}>
-                Row {r.row + 1} <b>{display(r.value)}</b>
-                {r.pass !== undefined && (
-                  <em className={r.pass ? "is-pass" : "is-fail"}>
-                    {r.pass ? "Within limit" : "Outside limit"}
-                  </em>
-                )}
-              </span>
-            ))}
-            {result.records.length > 3 && (
-              <small>… {result.records.length - 3} more, all validated</small>
-            )}
-            <details>
-              <summary>Model context & assumptions</summary>
-              <p>
-                {page.contexts.find((c) => c.id === page.active)?.label}; same
-                equation applied to each row. No interpolation or fitting.
-              </p>
-              {result.assumptions.map((a, i) => (
-                <code key={i}>{a}</code>
-              ))}
-              <p>
-                {result.requirements.map((r) => r.text).join(" · ") ||
-                  "No requirement on this output."}
-              </p>
-            </details>
-          </div>
-        )
       )}
-      <label className="er-data-placement">
-        Place result
-        <select
-          aria-label="Place calculated result"
-          value={placement}
-          onChange={(e) => setPlacement(e.target.value as "model" | "source")}
-        >
-          <option value="model">Near equation</option>
-          <option value="source">Near source data</option>
-        </select>
-      </label>
-      <footer>
-        <button onClick={close}>Cancel</button>
-        <button
-          disabled={!result || !paired}
-          onClick={() => accept(relation, placement, review)}
-        >
-          Connect & calculate
-        </button>
-      </footer>
+      {asInput ? (
+        <MeasurementInputReview
+          page={page}
+          source={source}
+          row={rows[0]}
+          column={columns[0]}
+          output={output}
+          close={close}
+          define={define}
+        />
+      ) : (
+        <>
+          <label>
+            Equation
+            <select
+              aria-label="Dataset model"
+              autoFocus
+              value={target}
+              onChange={(e) => {
+                setTarget(e.target.value);
+                setMapping({});
+              }}
+            >
+              <option value="">Choose equation</option>
+              {models.map(([id, s]) => (
+                <option key={id} value={id}>
+                  {s.raw}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="er-link-kind">
+            Calculates a separate table and plot. Worksheet inputs stay
+            unchanged.
+          </span>
+          <div className="er-column-map er-map-head">
+            <span>CSV column</span>
+            <span>Model input</span>
+            <span>Units</span>
+          </div>
+          {columns.map((c) => (
+            <div className="er-column-map" key={c}>
+              <span>{table.headers[c]} →</span>
+              <select
+                aria-label={`Bind ${table.headers[c]} to input`}
+                value={mapping[c] || ""}
+                onChange={(e) =>
+                  setMapping({ ...mapping, [c]: e.target.value })
+                }
+              >
+                <option value="">Choose input</option>
+                {symbols.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+              <input
+                aria-label={`Units for ${table.headers[c]}`}
+                value={units[c] || ""}
+                placeholder="Units, or 1"
+                onChange={(e) => setUnits({ ...units, [c]: e.target.value })}
+              />
+            </div>
+          ))}
+          <fieldset>
+            <legend>Use</legend>
+            <label>
+              <input
+                type="radio"
+                name="dataset-scope"
+                checked={scope === "records"}
+                disabled={!rows.length}
+                onChange={() => setScope("records")}
+              />
+              {rows.length === 1
+                ? `Row ${rows[0] + 1} only`
+                : `Selected records (${rows.length})`}
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="dataset-scope"
+                checked={scope === "all"}
+                onChange={() => setScope("all")}
+              />
+              All {table.rows.length} rows
+            </label>
+          </fieldset>
+          <label className="er-pair-confirm">
+            <input
+              type="checkbox"
+              checked={paired}
+              onChange={(e) => setPaired(e.target.checked)}
+            />
+            {columns.length === 1
+              ? "Use only this column. Keep other inputs from the worksheet."
+              : "These columns describe paired measurements in the same row."}
+          </label>
+          {pending ? (
+            <p role="status">Calculating measurements…</p>
+          ) : error ? (
+            <p className="er-link-error" role="status">
+              {error}
+            </p>
+          ) : (
+            result && (
+              <div
+                className="er-dataset-preview"
+                aria-label="Dataset calculation preview"
+              >
+                <div
+                  className="er-mapping-outcome"
+                  aria-label="Connection outcome"
+                >
+                  <span>All inputs resolved for these rows</span>
+                  <span>
+                    {columns.length === 1
+                      ? table.headers[columns[0]]
+                      : paired
+                        ? "Pairing confirmed"
+                        : "Confirm pairing by record"}
+                  </span>
+                  <span>Produces a linked {result.output} plot and table</span>
+                </div>
+                <strong>
+                  {result.records.length}{" "}
+                  {result.records.length === 1 ? "record" : "records"} →{" "}
+                  {result.output}
+                </strong>
+                {result.records.slice(0, 3).map((r) => (
+                  <span key={r.row}>
+                    Row {r.row + 1} <b>{display(r.value)}</b>
+                    {r.pass !== undefined && (
+                      <em className={r.pass ? "is-pass" : "is-fail"}>
+                        {r.pass ? "Within limit" : "Outside limit"}
+                      </em>
+                    )}
+                  </span>
+                ))}
+                {result.records.length > 3 && (
+                  <small>
+                    … {result.records.length - 3} more, all validated
+                  </small>
+                )}
+                <details>
+                  <summary>Model context & assumptions</summary>
+                  <p>
+                    {page.contexts.find((c) => c.id === page.active)?.label};
+                    same equation applied to each row. No interpolation or
+                    fitting.
+                  </p>
+                  {result.assumptions.map((a, i) => (
+                    <code key={i}>{a}</code>
+                  ))}
+                  <p>
+                    {result.requirements.map((r) => r.text).join(" · ") ||
+                      "No requirement on this output."}
+                  </p>
+                </details>
+              </div>
+            )
+          )}
+          <label className="er-data-placement">
+            Place result
+            <select
+              aria-label="Place calculated result"
+              value={placement}
+              onChange={(e) =>
+                setPlacement(e.target.value as "model" | "source")
+              }
+            >
+              <option value="model">Near equation</option>
+              <option value="source">Near source data</option>
+            </select>
+          </label>
+          <footer>
+            <button onClick={close}>Cancel</button>
+            <button
+              disabled={!result || !paired}
+              onClick={() => accept(relation, placement, review)}
+            >
+              Connect & calculate
+            </button>
+          </footer>
+        </>
+      )}
     </aside>
   );
 }

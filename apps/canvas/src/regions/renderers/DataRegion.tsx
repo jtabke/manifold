@@ -7,7 +7,6 @@ export function DataRegion({
   bound,
   select,
   selected,
-  define,
   dataset,
   selection,
   choose,
@@ -33,13 +32,8 @@ export function DataRegion({
   bound: { row: number; column: number; id: string; name: string }[];
   select: (id: string) => void;
   selected?: string;
-  define: (row: number, column: number, name: string, unit: string) => void;
 }) {
   const table = readCsv(data),
-    [cell, setCell] = useState<{ row: number; column: number }>(),
-    [name, setName] = useState(""),
-    [unit, setUnit] = useState(""),
-    [error, setError] = useState(""),
     [start, setStart] = useState(0);
   const picked =
     selection?.dataset === dataset
@@ -53,31 +47,21 @@ export function DataRegion({
           .map((_, c) => c)
           .filter((c) => numericCell(table.rows[picked.rows[0]]?.[c] || ""))
       : picked.columns;
-  const openCell = () => {
-    const row = picked.rows[0],
-      column = picked.columns[0];
-    if (row === undefined || column === undefined) return;
-    setCell({ row, column });
-    setUnit(table.headers[column].match(/\[([^\]]+)\]/)?.[1] || "");
-    setName(
-      table.headers[column]
-        .replace(/\[[^\]]*\]/g, "")
-        .trim()
-        .replace(/[^A-Za-z_0-9]/g, "_")
-        .replace(/^[^A-Za-z_]+/, "") + "_measured",
-    );
-    setError("");
-  };
   useEffect(() => {
     if (picked.rows.length === 1)
       setStart(Math.floor(picked.rows[0] / 40) * 40);
-    setCell(undefined);
   }, [
     selection?.dataset,
     selection?.rows.join(","),
     selection?.columns.join(","),
     selection?.kind,
   ]);
+  const input =
+    kind === "cell"
+      ? bound.find(
+          (b) => b.row === picked.rows[0] && b.column === picked.columns[0],
+        )
+      : undefined;
   return (
     <div
       className="er-data"
@@ -264,75 +248,18 @@ export function DataRegion({
               <Link2 size={14} />
             </button>
           )}
-          {kind === "cell" ? (
-            <button
-              onClick={() => {
-                const existing = bound.find(
-                  (b) =>
-                    b.row === picked.rows[0] && b.column === picked.columns[0],
-                );
-                if (existing) select(existing.id);
-                else openCell();
-              }}
-            >
-              Reference value
-            </button>
+          {input ? (
+            <button onClick={() => select(input.id)}>Show {input.name}</button>
           ) : (
             <button onClick={() => connect(linkColumns, picked.rows)}>
-              {kind === "record" && trace
-                ? "Show calculation"
-                : "Connect to equation…"}
+              {kind === "cell"
+                ? "Use as input…"
+                : kind === "record" && trace
+                  ? "Show calculation"
+                  : "Calculate rows…"}
             </button>
           )}
         </div>
-      )}
-      {cell && (
-        <form
-          className="er-cell-definition"
-          aria-label="Define measurement quantity"
-          onSubmit={(e) => {
-            e.preventDefault();
-            try {
-              define(cell.row, cell.column, name, unit);
-              setCell(undefined);
-              setError("");
-            } catch (e) {
-              setError((e as Error).message);
-            }
-          }}
-        >
-          <small>
-            Row {cell.row + 1} · {table.headers[cell.column]}
-          </small>
-          <label>
-            Quantity
-            <input
-              aria-label="Measurement quantity name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              autoFocus
-            />
-          </label>
-          <label>
-            Units
-            <input
-              aria-label="Measurement units"
-              placeholder="1 for dimensionless"
-              value={unit}
-              onChange={(e) =>
-                setUnit(e.target.value === "1" ? "" : e.target.value)
-              }
-            />
-          </label>
-          <span className="er-cell-value">
-            {table.rows[cell.row][cell.column]}
-          </span>
-          <button type="button" onClick={() => setCell(undefined)}>
-            Cancel
-          </button>
-          <button type="submit">Define quantity</button>
-          {error && <p role="status">{error}</p>}
-        </form>
       )}
     </div>
   );

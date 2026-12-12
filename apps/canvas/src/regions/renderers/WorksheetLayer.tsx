@@ -124,14 +124,6 @@ type SheetData = {
   review: (id: string, columns: number[], rows: number[]) => void;
   show: (id: string) => void;
   selectQuantity: (id: string) => void;
-  define: (
-    dataset: string,
-    row: number,
-    column: number,
-    name: string,
-    unit: string,
-    at: Point,
-  ) => void;
   clear: () => void;
   follow: (relation: DatasetComputation, row: number) => void;
 };
@@ -460,9 +452,6 @@ export function WorksheetLayer({
                 name: p.statements.get(r.id)?.name || r.id,
               }))}
             select={data.selectQuantity}
-            define={(row, column, name, unit) =>
-              data.define(id, row, column, name, unit, at)
-            }
           />
         ) : region.external ? (
           <ExternalReferenceView
