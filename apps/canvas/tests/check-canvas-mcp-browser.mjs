@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { MCP_MUTATIONS } from "../src/regions/mcpProtocol.ts";
 import { openHeadlessWorkspace } from "../src/headless.ts";
 
@@ -16,7 +16,7 @@ const transport = new StdioClientTransport({
   stderr: "pipe",
 });
 const client = new Client({ name: "canvas-browser-test", version: "1" });
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
 const errors = [];
 let sessionId;

@@ -1,7 +1,7 @@
 import { browserOptions } from "../../../scripts/browser.mjs";
 /** Diagnostic workload of the shipped UI, not a hardware or latency acceptance claim. */
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import {
   bundleRanges,
   summarize,
@@ -721,6 +721,9 @@ const report = {
     "Fresh headless Chrome process per 100/1000/1999 admitted mixed-mark fixture, at 1600×1100 and Fit all; one existing 8192-point stroke plus 64-point ordinary ink. Drawing temporarily reaches 2000 marks in the largest row. Real trusted pointer input: one warmup plus two measured drawing, whole-scene lasso/resize/translation, and single-shape move gestures. Twelve moves per draw/move/resize, waiting two RAFs per move; lasso uses twelve moves over four edges. Event-to-two-RAF is a page-side rendering opportunity, not compositor paint latency. Page-side release-to-two-RAF includes synchronous publication/render opportunities but not necessarily durable saving; pointer-up-to-Saved-and-two-RAF includes automation and IndexedDB. Source owner timings isolate accepted full-scene resize/Undo (one warmup plus two samples), excluding geometry lowering and storage. Source geometry timings are Node CPU diagnostics (three warmups plus twelve samples), include preview bounds queries (the legacy materializeMs field measures a cold bounds pass, not necessarily point materialization) and an 8192-point stroke near-miss without early successful hit, and exclude JSX/SVG/paint. Forced-GC browser heap before and after includes twelve accepted/undone edits and retained revisions, not a leak-isolation experiment. Long tasks cover the whole measured interaction period, including saves and test probes. Per-phase/per-store IndexedDB get counts and maximum pending requests use an identical lightweight get wrapper on before/after runs; getAll/cursors are not instrumented. Timing/heap values are device-specific diagnostics, not universal SLOs; deterministic assertions cover admitted capacity, actual full-scene resizing, Undo and no computation jobs. This is not the combinatorial 2000×8192-point case or physical tablet evidence.",
   rows,
 };
+await mkdir(new URL("../../../evidence/current/canvas/", import.meta.url), {
+  recursive: true,
+});
 await writeFile(
   new URL(
     trace

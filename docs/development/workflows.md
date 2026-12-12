@@ -28,10 +28,13 @@ parallelized by this option. The runner reports per-file elapsed time. On failur
 queuing work, cancels active siblings and retains stdout/stderr logs in the reported temporary
 directory; successful-run logs are removed. POSIX cancellation/timeout terminates the child
 process group, including descendant CLI processes; Windows uses direct-child termination.
-Default execution budgets are 60 seconds per local check, five minutes per browser check,
-and fifteen minutes for the drawing diagnostic. Set `MANIFOLD_CHECK_TIMEOUT_MS` to a positive
-integer to override the per-file budget for a slower environment or investigation. An expired
-budget is a failed check, never a pass. SIGINT/SIGTERM also stop workers and owned servers.
+Default execution budgets are 60 seconds per local check (120 seconds for `check-agent-cli`),
+five minutes per browser check, and fifteen minutes for diagnostic workloads (`--diagnostic`
+or `MANIFOLD_DIAGNOSTIC=1` for multi-scale heap/timing benchmarks). Regular `--browser` runs
+reuse one runner-owned Playwright browser server (`MANIFOLD_BROWSER_WS_ENDPOINT`) with an
+isolated `BrowserContext` per check; diagnostic workloads still launch fresh browser processes.
+Set `MANIFOLD_CHECK_TIMEOUT_MS` to a positive integer to override the per-file budget for a
+slower environment or investigation. An expired budget is a failed check, never a pass. SIGINT/SIGTERM also stop workers and owned servers.
 An occupied default server port is rejected; an explicit `MANIFOLD_BASE_URL` is never killed.
 
 Success screenshots and screenshot-only staging are disabled by default. Set

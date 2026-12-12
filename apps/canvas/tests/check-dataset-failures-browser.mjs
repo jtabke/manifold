@@ -1,11 +1,11 @@
 import { chromium, expect } from "@playwright/test";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { RegionSession } from "../src/regions/document.ts";
 import { archive } from "../src/regions/artifacts.ts";
 import { readWorkspace, readWorkspaceBytes } from "./browser-workspace.mjs";
 
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const errors = [];
 async function openFixture(count, force) {
   // A legitimate imported region ID may be "all"; filter modes must never

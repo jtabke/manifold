@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { project, RegionSession } from "../src/regions/document.ts";
 import { documentKey } from "../src/regions/workspaceMemory.ts";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
@@ -13,7 +13,7 @@ import { chromium, expect } from "@playwright/test";
 import { holdPointer, pointerBurst } from "./browser-pointer-frames.mjs";
 
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const errors = [];
 try {
   const context = await browser.newContext({

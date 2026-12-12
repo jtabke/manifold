@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
@@ -7,7 +7,7 @@ import { RegionSession } from "../src/regions/document.ts";
 import { archive } from "../src/regions/artifacts.ts";
 import { stageWorkspaceFile } from "../src/regions/app/workspaceFiles.ts";
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 try {
   const context = await browser.newContext({
     viewport: { width: 1700, height: 1100 },
@@ -147,6 +147,7 @@ try {
     viewport: { width: 1700, height: 1100 },
   });
   const fresh = await recipient.newPage();
+  fresh.on("pageerror", (e) => errors.push(e.message));
   let jobs = 0;
   fresh.on("request", (r) => {
     if (r.url().endsWith("/api/artifact-sample")) jobs++;

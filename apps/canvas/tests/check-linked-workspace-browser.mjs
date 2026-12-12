@@ -1,5 +1,5 @@
 import { chromium, expect } from "@playwright/test";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -60,7 +60,7 @@ try {
   await update("second.manifold", "third.manifold", second, "span := 8000 mm");
   run("create", "--output", "unrelated.manifold");
 
-  browser = await chromium.launch({ ...browserOptions(), headless: true });
+  browser = await launchBrowser(chromium);
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));

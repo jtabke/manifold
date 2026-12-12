@@ -148,7 +148,9 @@ export const checks = names.map((name) => {
     name.endsWith("-browser.mjs") || name === "check-equation-editing.mjs"
       ? "browser"
       : "local";
-  const diagnostic = name === "check-drawing-performance-browser.mjs";
+  const diagnostic =
+    name === "check-drawing-performance-browser.mjs" ||
+    name === "check-canvas-scene-performance-browser.mjs";
   return {
     name,
     mode,
@@ -531,7 +533,7 @@ async function main() {
     throw Error(
       "MANIFOLD_CHECK_TIMEOUT_MS must be an integer from 1 to 2147483647",
     );
-  let server, serverEnded, runResults;
+  let server, serverEnded, browserServer, runResults;
   const controller = new AbortController();
   let interrupted;
   const onSignal = (signal) => {
@@ -544,11 +546,23 @@ async function main() {
   process.on("SIGTERM", onTerm);
   try {
     let baseURL = process.env.MANIFOLD_BASE_URL;
+    let browserWsEndpoint = process.env.MANIFOLD_BROWSER_WS_ENDPOINT;
     if (mode === "browser")
       await mkdir(
         new URL("../../../evidence/current/canvas/", import.meta.url),
         { recursive: true },
       );
+    if (mode === "browser" && !diagnostic && !browserWsEndpoint) {
+      const [{ chromium }, { browserOptions }] = await Promise.all([
+        import("@playwright/test"),
+        import("../../../scripts/browser.mjs"),
+      ]);
+      browserServer = await chromium.launchServer({
+        ...browserOptions(),
+        headless: true,
+      });
+      browserWsEndpoint = browserServer.wsEndpoint();
+    }
     if (mode === "browser" && !baseURL) {
       if (await occupied(58312))
         throw Error(
@@ -605,6 +619,9 @@ async function main() {
         env: {
           ...process.env,
           ...(baseURL ? { MANIFOLD_BASE_URL: baseURL } : {}),
+          ...(browserWsEndpoint
+            ? { MANIFOLD_BROWSER_WS_ENDPOINT: browserWsEndpoint }
+            : {}),
         },
       });
     } catch (error) {
@@ -620,6 +637,7 @@ async function main() {
       label: `Canvas ${diagnostic ? "diagnostic" : mode} checks${shard ? ` (shard ${shard})` : ""}`,
       results: runResults,
     });
+    if (browserServer) await browserServer.close();
     if (server) {
       terminate(server, "SIGTERM");
       const timer = setTimeout(() => terminate(server, "SIGKILL"), 1000);

@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -12,10 +12,12 @@ import {
   timeWorksheetInteraction,
 } from "./worksheet-timing.mjs";
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
+const diagnostic = process.env.MANIFOLD_DIAGNOSTIC === "1";
+const sizes = diagnostic ? [64, 256] : [64];
 const rows = [];
 try {
-  for (const count of [64, 256]) {
+  for (const count of sizes) {
     const fixture = {
       regions: Array.from({ length: count }, (_, i) => ({
         id: "render-" + i,
@@ -140,8 +142,8 @@ try {
 
     // Keep trusted Playwright correctness actions above; these repeated timing probes
     // dispatch DOM events through the same real handlers entirely on the page clock.
-    const warmups = 5,
-      observations = 30,
+    const warmups = diagnostic ? 5 : 1,
+      observations = diagnostic ? 30 : 2,
       edits = [],
       variations = [];
     let current = 2;

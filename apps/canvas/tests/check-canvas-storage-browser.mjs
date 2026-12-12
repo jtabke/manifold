@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { chromium, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -15,7 +15,7 @@ const fixture = readFileSync(
 );
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310",
   key = "manifold.artifact-experiment.v1";
-const browser = await chromium.launch({ ...browserOptions(), headless: true }),
+const browser = await launchBrowser(chromium),
   errors = [];
 try {
   const context = await browser.newContext({
@@ -187,6 +187,7 @@ try {
   for (const unavailable of [false, true]) {
     const missing = await browser.newContext();
     const page = await missing.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(
       ({ key, fixture, unavailable }) => {
         localStorage.setItem(key, fixture);

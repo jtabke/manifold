@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium, expect as playwrightExpect } from "@playwright/test";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { cpus, release } from "node:os";
 import { project } from "../src/regions/document.ts";
@@ -56,7 +56,7 @@ editDrawings(
 );
 const source = archive(session.native());
 session.dispose();
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const errors = [];
 try {
   const page = await browser.newPage({

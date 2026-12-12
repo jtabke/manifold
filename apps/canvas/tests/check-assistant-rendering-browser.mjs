@@ -1,6 +1,6 @@
 /** Real assistant rendering and adversarial content, without provider calls. */
 import { chromium, expect } from "@playwright/test";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { startCompanion } from "../../assistant/src/server.mjs";
 import { readWorkspace } from "./browser-workspace.mjs";
 
@@ -79,20 +79,23 @@ const companion = await startCompanion({
     };
   },
 });
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
-const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
-const errors = [],
-  externalRequests = [],
-  libraryRequests = [];
-page.on("pageerror", (error) => errors.push(error.message));
-page.on("request", (request) => {
-  if (request.url().includes("diagram.invalid"))
-    externalRequests.push(request.url());
-  if (/\/assets\/mermaid[^/]*\.js/.test(request.url()))
-    libraryRequests.push(request.url());
-});
-page.setDefaultTimeout(20000);
+let browser;
 try {
+  browser = await launchBrowser(chromium);
+  const page = await browser.newPage({
+    viewport: { width: 1500, height: 1000 },
+  });
+  const errors = [],
+    externalRequests = [],
+    libraryRequests = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (request) => {
+    if (request.url().includes("diagram.invalid"))
+      externalRequests.push(request.url());
+    if (/\/assets\/mermaid[^/]*\.js/.test(request.url()))
+      libraryRequests.push(request.url());
+  });
+  page.setDefaultTimeout(20000);
   await page.route("**/api/assistant/configuration", (route) =>
     route.fulfill({
       json: {
@@ -259,6 +262,6 @@ try {
     "Assistant rendering: lazy bounded Mermaid flowcharts/sequences, unchanged Markdown/KaTeX/code, source/copy fallback, malformed/streamed updates, cleanup and adversarial configuration/encoded content/CSS resource isolation pass.",
   );
 } finally {
-  await browser.close();
+  await browser?.close();
   await companion.close();
 }

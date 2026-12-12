@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { startCompanion } from "../../assistant/src/server.mjs";
 import { readWorkspace, readWorkspaceBytes } from "./browser-workspace.mjs";
 
@@ -169,7 +169,7 @@ const companion = await startCompanion({
     };
   },
 });
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 try {
   const page = await browser.newPage({
     viewport: { width: 1450, height: 1000 },

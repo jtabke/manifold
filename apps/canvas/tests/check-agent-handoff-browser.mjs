@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -292,10 +292,7 @@ try {
     1,
   );
 
-  browser = await chromium.launch({
-    ...browserOptions(),
-    headless: true,
-  });
+  browser = await launchBrowser(chromium);
   const row = (page, id) => page.locator(`[data-region-id="${id}"]`);
   const model = (page) =>
     page.locator(`[data-independent-model="${spring.id}"]`);

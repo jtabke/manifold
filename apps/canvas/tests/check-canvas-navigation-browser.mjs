@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { chromium, expect } from "@playwright/test";
 import { archive } from "../src/regions/artifacts.ts";
 import { createDrawing } from "../src/regions/drawing.ts";
@@ -6,7 +6,7 @@ import { readWorkspace, readWorkspaceBytes } from "./browser-workspace.mjs";
 import { sceneFixture } from "./scene-fixture.mjs";
 
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 try {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 960 },

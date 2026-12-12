@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
@@ -14,7 +14,7 @@ session.setArtifacts((items) =>
 );
 const source = archive(session.native());
 session.dispose();
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const errors = [];
 try {
   const page = await browser.newPage({

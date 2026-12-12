@@ -2,16 +2,18 @@ import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 
 const base = new URL(process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310");
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const client = new Client({ name: "unlisted-mcp-client", version: "1" });
 try {
+  const pageErrors = [];
   const page = await browser.newPage({
     viewport: { width: 1440, height: 960 },
     permissions: ["clipboard-read", "clipboard-write"],
   });
+  page.on("pageerror", (error) => pageErrors.push(error.message));
   const response = await page.request.get(
     new URL("/api/agent-setup", base).href,
   );
@@ -255,6 +257,7 @@ try {
   await expect(external).toBeFocused();
   assert(!(await call("inspect_workspace")).isError);
   assert.equal(piConnections, 0, "External setup must not connect to Pi");
+  assert.deepEqual(pageErrors, []);
   console.log(
     "External agent setup: settings discovery, keyboard entry, detection, copy, override, generic stdio, handoff recovery, and read-only scope confirmation pass.",
   );

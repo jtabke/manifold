@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { RegionSession } from "../src/regions/document.ts";
 import { archive } from "../src/regions/artifacts.ts";
 import { readWorkspace } from "./browser-workspace.mjs";
@@ -44,7 +44,7 @@ const fixture = {
 const session = new RegionSession(fixture);
 const native = archive(session.native());
 session.dispose();
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const errors = [];
 try {
   for (const width of [1440, 838]) {

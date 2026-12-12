@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { chromium, expect } from "@playwright/test";
 import { startCompanion } from "../../assistant/src/server.mjs";
 import { readWorkspace } from "./browser-workspace.mjs";
@@ -307,12 +307,15 @@ const companion = await startCompanion({
     };
   },
 });
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
-const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
-const errors = [];
-page.on("pageerror", (error) => errors.push(error.message));
-page.setDefaultTimeout(15000);
+let browser;
 try {
+  browser = await launchBrowser(chromium);
+  const page = await browser.newPage({
+    viewport: { width: 1500, height: 1000 },
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.setDefaultTimeout(15000);
   const configurations = [];
   let failNextConnection = false;
   let delayedConnection;
@@ -1350,6 +1353,6 @@ try {
     "Canvas assistant browser: cursor/model context, real companion transport, bounded viewport/object images, drawing/plot/layout review, exact Apply/Undo/Redo, derived plot reads, human drafts, stale/dismiss, Stop, cancelled setup and saved continuity pass (deterministic agent; no paid calls).",
   );
 } finally {
-  await browser.close();
+  await browser?.close();
   await companion.close();
 }

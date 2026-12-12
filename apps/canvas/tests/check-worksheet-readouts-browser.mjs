@@ -2,12 +2,12 @@ import { chromium, expect } from "@playwright/test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { readWorkspace, startWriting } from "./browser-workspace.mjs";
 import { workspaceStorage } from "../src/regions/workspaceStorage.ts";
 import { RegionSession } from "../src/regions/document.ts";
 import { archive } from "../src/regions/artifacts.ts";
-const browser = await chromium.launch({ ...browserOptions(), headless: true }),
+const browser = await launchBrowser(chromium),
   dir = await mkdtemp(join(tmpdir(), "manifold-live-readouts-"));
 try {
   const page = await browser.newPage({

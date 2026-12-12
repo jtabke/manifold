@@ -2,7 +2,7 @@ import { browserOptions } from "../../../scripts/browser.mjs";
 /** Input/render/retention observations of the shipped application, with isolated browser processes. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { platform, arch, cpus } from "node:os";
 import { chromium, expect } from "@playwright/test";
 import { sceneFixture } from "./scene-fixture.mjs";
@@ -216,6 +216,9 @@ const report = {
     "Fresh Chrome process per 1/8/24-tool row at 1800×1100, one model, one pinned named layout, one 900,014-byte CSV and checked 201-point receipt. Real model-scope navigation; five warmups +30 alternating trusted tool drags of three pointer moves, one accepted revision each. Event-to-two-RAF measures page-side rendering opportunities, not compositor paint latency; pointer-up-to-Saved includes automation and IndexedDB. Times are device distributions, not product latency SLOs. Forced-GC page JS before/after 35 edits gates 128 MiB and 8 MiB retained growth; DOM gates 80 descendants per tool. Browser CDP process list plus ps summed RSS is diagnostic, may double-count shared memory and is not unique physical memory or a product capacity promise. Open/reload starts no execution. Workload does not represent all document sizes, source parsers, renderers or tools.",
   rows,
 };
+await mkdir(new URL("../../../evidence/current/canvas/", import.meta.url), {
+  recursive: true,
+});
 await writeFile(
   new URL(
     "../../../evidence/current/canvas/canvas-scene-browser-results.json",

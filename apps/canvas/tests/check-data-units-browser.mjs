@@ -1,6 +1,6 @@
 import { chromium, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { RegionSession, project } from "../src/regions/document.ts";
 import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
@@ -11,7 +11,7 @@ import {
 } from "./browser-workspace.mjs";
 
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const errors = [];
 try {
   const page = await browser.newPage({

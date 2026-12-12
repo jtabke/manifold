@@ -1,7 +1,7 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { RegionSession } from "../src/regions/document.ts";
 import { archive } from "../src/regions/artifacts.ts";
 import { stageWorkspaceFile } from "../src/regions/app/workspaceFiles.ts";
@@ -25,7 +25,7 @@ const source = {
   outputs: ["power"],
 };
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const open = (page, text) =>
   page.getByLabel("Open workspace file", { exact: true }).setInputFiles({
     name: "analysis.manifold",
@@ -252,6 +252,7 @@ try {
       viewport: { width: 1800, height: 1100 },
     }),
     fresh = await recipient.newPage();
+  fresh.on("pageerror", (e) => errors.push(e.message));
   await fresh.goto(base);
   await open(fresh, saved);
   await expect(fresh.locator("[data-model-analysis]")).toHaveCount(2);
@@ -270,8 +271,9 @@ try {
   assert.deepEqual(errors, []);
   await recipient.close();
   await context.close();
+  const diagnostic = process.env.MANIFOLD_DIAGNOSTIC === "1";
   const rows = [];
-  for (const count of [1, 8, 16]) {
+  for (const count of diagnostic ? [1, 8, 16] : [1, 4]) {
     const fixture = new RegionSession(),
       definition = publishModel(fixture, "Drive", source),
       model = instantiateModel(
@@ -327,6 +329,9 @@ try {
     });
     await context.close();
   }
+  await mkdir(new URL("../../../evidence/current/canvas/", import.meta.url), {
+    recursive: true,
+  });
   await writeFile(
     new URL(
       "../../../evidence/current/canvas/model-analyses-browser-results.json",

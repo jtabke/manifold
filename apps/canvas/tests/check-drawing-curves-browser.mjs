@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { chooseDrawingTool, readWorkspace } from "./browser-workspace.mjs";
 import { drawings } from "../src/regions/drawing.ts";
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const errors = [];
 try {
   const page = await browser.newPage({

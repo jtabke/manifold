@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
@@ -12,7 +12,7 @@ const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
 const { session } = await sceneFixture(8, true);
 const source = archive(session.native());
 session.dispose();
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const errors = [];
 let debugPage;
 try {

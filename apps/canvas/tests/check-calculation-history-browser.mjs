@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { captureEvidence } from "./browser-evidence.mjs";
 import { chromium, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
@@ -17,7 +17,7 @@ s.write(input, "x := 1 mm");
 const output = s.create({ x: 100, y: 370 });
 s.write(output, "F := k*x");
 const file = archive(s.native()),
-  browser = await chromium.launch({ ...browserOptions(), headless: true }),
+  browser = await launchBrowser(chromium),
   errors = [];
 const command = async (page, label) => {
   await page

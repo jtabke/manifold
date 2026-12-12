@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { stageWorkspaceFile } from "../src/regions/app/workspaceFiles.ts";
@@ -11,7 +11,7 @@ import {
   chooseDrawingTool,
 } from "./browser-workspace.mjs";
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const errors = [];
 try {
   const context = await browser.newContext({
@@ -699,6 +699,7 @@ try {
     viewport: { width: 1440, height: 1000 },
   });
   const desktopPage = await desktop.newPage();
+  desktopPage.on("pageerror", (error) => errors.push(error.message));
   await desktopPage.goto(base);
   await chooseDrawingTool(desktopPage, "Rectangle");
   const desktopCanvas = await desktopPage.locator(".er-canvas").boundingBox();

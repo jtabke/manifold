@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
@@ -41,7 +41,7 @@ const artifact = makeArtifact(
 );
 artifact.at = { x: 700, y: 120 };
 const legacy = legacyWorkspace(s.state, [artifact]);
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const errors = [];
 try {
   const context = await browser.newContext({
@@ -170,6 +170,7 @@ try {
     viewport: { width: 1440, height: 1000 },
   });
   const receiver = await fresh.newPage();
+  receiver.on("pageerror", (error) => errors.push(error.message));
   let receiverRuns = 0;
   receiver.on("request", (r) => {
     if (r.url().endsWith("/api/artifact-sample")) receiverRuns++;

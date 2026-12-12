@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { chromium, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { readFile as readAsync } from "node:fs/promises";
@@ -13,7 +13,7 @@ const fixture = readFileSync(
   new URL("./canvas-v2.fixture.json", import.meta.url),
   "utf8",
 );
-const browser = await chromium.launch({ ...browserOptions(), headless: true }),
+const browser = await launchBrowser(chromium),
   errors = [];
 try {
   const context = await browser.newContext({
@@ -105,6 +105,7 @@ try {
   // A fresh reader receives the complete Keep, without executing loaded code.
   const receiverContext = await browser.newContext(),
     receiver = await receiverContext.newPage();
+  receiver.on("pageerror", (e) => errors.push(e.message));
   let receiverRuns = 0;
   receiver.on("request", (r) => {
     if (r.url().endsWith("/api/artifact-sample")) receiverRuns++;

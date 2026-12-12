@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import * as f from "@manifold/foundation";
@@ -47,7 +47,7 @@ const data = s.importData("x.csv", "x\n1\n", { x: 0, y: 700 });
 applyModelConnection(s, reviewModelCsv(s, instance, "x", data, 0, 0, "1"));
 const native = archive(s.native());
 s.dispose();
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const open = (page, text = native) =>
   page.getByLabel("Open workspace file", { exact: true }).setInputFiles({
     name: "optimization.manifold",

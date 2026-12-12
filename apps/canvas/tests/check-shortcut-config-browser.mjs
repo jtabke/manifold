@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { captureEvidence } from "./browser-evidence.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -29,7 +29,7 @@ const json = (rows = []) =>
       keys,
     })),
   });
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const errors = [];
 try {
   const page = await browser.newPage({
@@ -300,35 +300,39 @@ try {
   // A late file read cannot replace a newer reset, even when it returns to the same defaults.
   await page.evaluate(() => {
     window.__delayedShortcutSettled = false;
+    window.__delayedShortcutStarted = false;
+    window.__releaseDelayedShortcut = null;
     const original = File.prototype.text;
     File.prototype.text = function () {
       if (this.name === "read-failure.json")
         return Promise.reject("File read rejected");
-      return this.name === "delayed-shortcuts.json"
-        ? new Promise((resolve, reject) =>
-            setTimeout(
-              () =>
-                original
-                  .call(this)
-                  .then(resolve, reject)
-                  .finally(() => {
-                    setTimeout(() => {
-                      window.__delayedShortcutSettled = true;
-                    }, 0);
-                  }),
-              300,
-            ),
-          )
-        : original.call(this);
+      if (this.name === "delayed-shortcuts.json") {
+        window.__delayedShortcutStarted = true;
+        return new Promise((resolve, reject) => {
+          window.__releaseDelayedShortcut = () => {
+            original
+              .call(this)
+              .then(resolve, reject)
+              .finally(() => {
+                setTimeout(() => {
+                  window.__delayedShortcutSettled = true;
+                }, 0);
+              });
+          };
+        });
+      }
+      return original.call(this);
     };
   });
   await importJSON(
     json([["help.shortcuts", ["F1"]]]),
     "delayed-shortcuts.json",
   );
+  await page.waitForFunction(() => window.__delayedShortcutStarted === true);
   await dialog
     .getByRole("button", { name: "Reset all shortcuts", exact: true })
     .click();
+  await page.evaluate(() => window.__releaseDelayedShortcut());
   await page.waitForFunction(() => window.__delayedShortcutSettled === true);
   assert.equal(await stored(), null);
   await expect(dialog.getByRole("status")).toContainText("Default");

@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { chromium, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { RegionSession } from "../src/regions/document.ts";
@@ -6,7 +6,7 @@ import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
 import { readWorkspace } from "./browser-workspace.mjs";
 
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const errors = [];
 try {
   const context = await browser.newContext({
@@ -171,6 +171,7 @@ try {
   // A legacy browser-only title is migrated into the portable document once.
   const migrated = await browser.newContext();
   const older = await migrated.newPage();
+  older.on("pageerror", (error) => errors.push(error.message));
   await older.addInitScript(() =>
     localStorage.setItem("manifold.canvas-title.v1", "Legacy study"),
   );

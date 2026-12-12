@@ -1,5 +1,5 @@
 import { chromium, expect } from "@playwright/test";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { drawings } from "../src/regions/drawing.ts";
 import { drawingGeometry } from "../src/regions/drawingGeometry.ts";
 import {
@@ -7,7 +7,7 @@ import {
   readWorkspaceBytes,
   chooseDrawingTool,
 } from "./browser-workspace.mjs";
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 const errors = [];
 try {
   const page = await browser.newPage({

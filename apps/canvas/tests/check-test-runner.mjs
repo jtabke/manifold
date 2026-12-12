@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { checks, selectChecks, runChecks } from "../tools/run-checks.mjs";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { browserOptions, launchBrowser } from "../../../scripts/browser.mjs";
 
 assert.deepEqual(browserOptions({}), { channel: "chromium" });
 assert.deepEqual(browserOptions({ MANIFOLD_BROWSER_EXECUTABLE: "" }), {
@@ -16,6 +16,38 @@ assert.deepEqual(
   browserOptions({ MANIFOLD_BROWSER_EXECUTABLE: "/usr/bin/chromium" }),
   { executablePath: "/usr/bin/chromium" },
 );
+{
+  const calls = [];
+  const fakeChromium = {
+    connect: async (endpoint) => {
+      calls.push(["connect", endpoint]);
+      return "connected";
+    },
+    launch: async (opts) => {
+      calls.push(["launch", opts]);
+      return "launched";
+    },
+  };
+  assert.equal(
+    await launchBrowser(fakeChromium, {
+      env: { MANIFOLD_BROWSER_WS_ENDPOINT: "ws://127.0.0.1:9999/abc" },
+    }),
+    "connected",
+  );
+  assert.equal(await launchBrowser(fakeChromium, { env: {} }), "launched");
+  assert.equal(
+    await launchBrowser(fakeChromium, {
+      env: { MANIFOLD_BROWSER_WS_ENDPOINT: "ws://127.0.0.1:9999/abc" },
+      args: ["--flag"],
+    }),
+    "launched",
+  );
+  assert.deepEqual(calls, [
+    ["connect", "ws://127.0.0.1:9999/abc"],
+    ["launch", { channel: "chromium", headless: true }],
+    ["launch", { channel: "chromium", headless: true, args: ["--flag"] }],
+  ]);
+}
 
 const directory = await mkdtemp(join(tmpdir(), "manifold-runner-contract-"));
 const logs = [];
@@ -214,7 +246,10 @@ try {
     assert.equal(list.status, 0);
     assert.deepEqual(
       JSON.parse(list.stdout).map((check) => check.name),
-      ["check-drawing-performance-browser.mjs"],
+      [
+        "check-drawing-performance-browser.mjs",
+        "check-canvas-scene-performance-browser.mjs",
+      ],
     );
 
     const evidenceHelper = new URL("./browser-evidence.mjs", import.meta.url)

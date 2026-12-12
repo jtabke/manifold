@@ -1,4 +1,4 @@
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { chromium, expect } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,10 +9,7 @@ import {
   startWriting,
 } from "./browser-workspace.mjs";
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
-const browser = await chromium.launch({
-  ...browserOptions(),
-  headless: true,
-});
+const browser = await launchBrowser(chromium);
 const files = await mkdtemp(join(tmpdir(), "manifold-scientific-browser-"));
 const errors = [];
 try {

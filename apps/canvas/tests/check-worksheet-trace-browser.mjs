@@ -1,5 +1,5 @@
 import { chromium, expect } from "@playwright/test";
-import { browserOptions } from "../../../scripts/browser.mjs";
+import { launchBrowser } from "../../../scripts/browser.mjs";
 import { readWorkspace, startWriting } from "./browser-workspace.mjs";
 // Measure the actual painted paths against independently read notation. An
 // endpoint on the correct name is not enough if the wire cut through another row.
@@ -27,7 +27,7 @@ function inkCrossings(page) {
     return [...hits];
   });
 }
-const browser = await chromium.launch({ ...browserOptions(), headless: true });
+const browser = await launchBrowser(chromium);
 try {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 1000 },
