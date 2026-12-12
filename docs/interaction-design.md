@@ -282,6 +282,11 @@ can reveal its engineering state; a supported manipulation can propose a paramet
 edit through an explicit binding. A generated view receives no automatic authority
 to edit the model or external files.
 
+A plot can be the working surface. Keep the current result, adjustable inputs
+and failed checks visible. Let the author fold the supporting derivation and
+return directly to the original definitions for inspection or manual editing.
+Use the same equations, bindings and history for human and agent edits.
+
 Code should be inspectable and editable when supported, without being mandatory for
 ordinary interaction. Prefer deterministic native operations for filtering, changing
 axes and switching representations. AI-generated computation needs inspectable code,

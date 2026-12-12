@@ -60,6 +60,7 @@ type CommandPorts = {
     write: (at: Point) => void;
   };
   plots: {
+    toggleMath: (id: string) => void;
     choose: (source: string) => void;
     live: (output: string, input: string) => void;
     checked: (
@@ -182,6 +183,9 @@ export function dispatchCanvasCommand(
           "Explore without changing the baseline. Accept the value, keep an alternative, or cancel.",
         );
       }
+      return;
+    case "response.toggle-math":
+      if (target.view) plots.toggleMath(target.view);
       return;
     case "response.choose-plot":
       plots.choose(command.source);

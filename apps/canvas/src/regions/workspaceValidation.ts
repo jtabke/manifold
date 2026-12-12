@@ -284,6 +284,7 @@ export function validateWorkspaceData(
             q.extraOutputs.every(
               (output) => id(output) && output !== q.output && ids.has(output),
             ))) &&
+        (q.mathFolded === undefined || q.mathFolded === true) &&
         (q.lineColors === undefined || validPlotColors(q, q.lineColors)) &&
         Number.isFinite(q.low + q.high) &&
         q.low < q.high &&

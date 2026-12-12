@@ -12,7 +12,7 @@ const attributes = [
   "data-tool-id",
 ];
 const chrome = [
-  "button:not(.er-result, .er-response-key)",
+  "button:not(.er-result, .er-response-key, .er-folded-value)",
   ".er-live-plot-controls",
   "dialog",
   "iframe",

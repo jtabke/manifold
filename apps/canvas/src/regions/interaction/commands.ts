@@ -49,6 +49,7 @@ type SimpleOperation =
   | "quantity.trace-values"
   | "quantity.pin-result"
   | "context.compare"
+  | "response.toggle-math"
   | "dataset.inspect"
   | "dataset.connect"
   | "dataset.collapse"
@@ -357,17 +358,47 @@ export function resolveCommands(
       "edit",
       "edit",
       {
-        toolbar: ["result", "plot"].includes(t.kind)
-          ? undefined
-          : t.kind === "term"
-            ? "Edit definition"
-            : t.kind === "quantity"
-              ? "Edit value"
-              : "Edit",
+        toolbar:
+          t.kind === "plot"
+            ? "Edit source"
+            : t.kind === "result"
+              ? undefined
+              : t.kind === "term"
+                ? "Edit definition"
+                : t.kind === "quantity"
+                  ? "Edit value"
+                  : "Edit",
         unavailable: missing,
         undo: editUndo,
       },
     );
+    const livePlot =
+      t.kind === "plot" && page.plots.find((plot) => plot.id === t.view);
+    if (livePlot) {
+      add(
+        "response.toggle-math",
+        livePlot.mathFolded ? "Show plot math" : "Fold plot math",
+        "layers",
+        undefined,
+        {
+          view: livePlot.id,
+          keywords: [
+            "hide",
+            "show",
+            "equations",
+            "collapse",
+            "expand",
+            "formulas",
+          ],
+          preview:
+            "Toggle resolved supporting equations on the canvas. Inputs remain editable.",
+          undo: undoEffect(
+            "document",
+            "Undo restores the previous plot presentation.",
+          ),
+        },
+      );
+    }
     if (t.kind !== "note") {
       const scalar =
         (t.kind === "quantity" || t.kind === "term") &&
@@ -508,8 +539,9 @@ export function resolveCommands(
           preview:
             "Keep this value or requirement in the Results panel while working elsewhere.",
         });
-      if (t.kind !== "plot")
+      if (t.kind !== "plot" || livePlot)
         add("quantity.trace-values", "Trace values", "inspect", undefined, {
+          toolbar: livePlot ? "Trace" : undefined,
           unavailable: !p.statements.has(
             (t.kind === "term" ? t.owner : t.id) ?? "",
           )
@@ -760,13 +792,15 @@ export function markingCommands(commands: CanvasCommand[]) {
 }
 export function toolbarCommands(commands: CanvasCommand[], kind: CommandKind) {
   const order =
-    kind === "result" || kind === "plot"
-      ? ["quantity.trace", "response.plot", "context.compare"]
-      : kind === "quantity" || kind === "term"
-        ? ["definition.edit", "quantity.vary", "quantity.trace"]
-        : kind === "dataset"
-          ? ["dataset.inspect", "dataset.connect", "dataset.visualize"]
-          : ["definition.edit", "response.plot", "quantity.trace"];
+    kind === "plot" && commands.some((c) => c.id === "response.toggle-math")
+      ? ["definition.edit", "quantity.trace-values"]
+      : kind === "result" || kind === "plot"
+        ? ["quantity.trace", "response.plot", "context.compare"]
+        : kind === "quantity" || kind === "term"
+          ? ["definition.edit", "quantity.vary", "quantity.trace"]
+          : kind === "dataset"
+            ? ["dataset.inspect", "dataset.connect", "dataset.visualize"]
+            : ["definition.edit", "response.plot", "quantity.trace"];
   return order
     .flatMap((id) =>
       commands.filter((command) => command.id === id && command.toolbarLabel),

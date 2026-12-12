@@ -21,6 +21,7 @@ import {
   canvasObjectSelector,
   canvasSelectorFor,
 } from "./useCanvasOverlaps";
+import { plotMath } from "../plotMath";
 import { measureCanvasObjects } from "./canvasMeasurements";
 import { DrawingCanvas, useDrawingActions } from "../renderers/DrawingCanvas";
 import { CanvasCommandMenu } from "../renderers/CanvasCommandMenu";
@@ -1283,9 +1284,44 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   useEffect(() => {
     if (traceRequest && !valueTrace) setTraceRequest(undefined);
   }, [traceRequest, valueTrace]);
+  const math = useMemo(
+    () => plotMath(page, spatial.scene),
+    [page, spatial.scene],
+  );
+  // Navigating to an equation or tracing a path reveals it temporarily, even
+  // when the saved presentation is folded. A writer must never disappear.
+  const foldedRows = new Set(math.folded);
+  if (editing) foldedRows.delete(editing);
+  if (selected) foldedRows.delete(selected);
+  for (const id of valueTrace?.rows.keys() ?? []) foldedRows.delete(id);
+  const closeValueTrace = () => {
+    setTraceRequest(undefined);
+    if (!valueTrace || !math.folded.has(valueTrace.root)) return;
+    const plot = page.plots.find(
+      (plot) => plot.output === valueTrace.root && plot.mathFolded,
+    );
+    if (!plot) {
+      if (selected === valueTrace.root) setSelected(undefined);
+      return;
+    }
+    requestAnimationFrame(() => {
+      const node = canvas.current?.querySelector<HTMLElement>(
+        `[data-plot-id="${CSS.escape(plot.id)}"]`,
+      );
+      (node?.querySelector<HTMLElement>(".er-folded-value") ?? node)?.focus({
+        preventScroll: true,
+      });
+      revealCommandObject(plot.id);
+    });
+  };
   const hiddenObjects = new Set(
     spatial.objectFrames
-      .filter((f) => spatial.hidden.has(f.id) || !hierarchy.visible(f.id))
+      .filter(
+        (f) =>
+          foldedRows.has(f.id) ||
+          spatial.hidden.has(f.id) ||
+          !hierarchy.visible(f.id),
+      )
       .map((f) => f.id),
   );
 
@@ -1796,7 +1832,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
               ...drawingFrames,
               ...spatial.frames
                 .filter(
-                  (f) => hierarchy.visible(f.id) && !spatial.closed.has(f.id),
+                  (f) =>
+                    !foldedRows.has(f.id) &&
+                    hierarchy.visible(f.id) &&
+                    !spatial.closed.has(f.id),
                 )
                 .map((f) => ({ ...f, ...places[f.id] })),
               ...(attachmentAnchor
@@ -1848,6 +1887,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       ? ids.filter(
           (id) =>
             hierarchy.visible(id) &&
+            !foldedRows.has(id) &&
             !spatial.hidden.has(id) &&
             !spatial.closed.has(id) &&
             !!spatial.frame(id),
@@ -2157,7 +2197,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         return;
       }
       if (valueTrace && !exploration && !palette) {
-        setTraceRequest(undefined);
+        closeValueTrace();
         return;
       }
       if (canvasSelection.length) {
@@ -3356,6 +3396,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       .join(",");
     revealAreaCanvas.current?.();
     if (relationshipNav.focus) relationshipNav.restore();
+    if (foldedRows.has(id)) setSelected(id);
     if (!hierarchy.visible(id)) hierarchy.reveal(id);
     const group = spatial.scene.groups.find((group) =>
       group.members.some((member) => targets.includes(member)),
@@ -3462,6 +3503,8 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     setAreaSelection(id);
     setSelected(id);
     if (systemActive) followSystemQuantity(id);
+    else if (foldedRows.has(id))
+      requestAnimationFrame(() => revealCommandObject(id));
     else revealCommandObject(id);
     setTraceRequest((old) => ({
       root: id,
@@ -3484,6 +3527,28 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         ? ids
         : [...ids.filter((key) => page.regions.some((r) => r.id === key)), id],
     );
+  };
+  const togglePlotMath = (id: string) => {
+    const plot = page.plots.find((p) => p.id === id);
+    if (exploration) {
+      setMessage(
+        "Accept or revert the current preview before changing plot math.",
+      );
+      return;
+    }
+    if (!plot || !finishCommandEdit()) return;
+    try {
+      session.setPlotMathFolded(id, !plot.mathFolded);
+    } catch (error) {
+      setMessage((error as Error).message);
+      return;
+    }
+    setTraceRequest(undefined);
+    setSelectionDetail(undefined);
+    setCanvasSelection([id]);
+    setSelected(id);
+    if (plot.mathFolded)
+      requestAnimationFrame(() => revealCommandObject(plot.output));
   };
   const createLivePlot = (output: string, input: string, at?: Point) => {
     if (exploration) {
@@ -3573,6 +3638,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         write: fresh,
       },
       plots: {
+        toggleMath: togglePlotMath,
         choose: choosePlot,
         live: createLivePlot,
         checked: createArtifact,
@@ -3665,12 +3731,19 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   };
   const showSelectionTools =
     !editing && !variation && !marquee && !spatial.moving();
-  const quickContext =
-    selectionBounds &&
-    showSelectionTools &&
-    canvasSelection.length === 1 &&
-    page.regions.some((r) => r.id === canvasSelection[0])
-      ? commandContextFor(canvasSelection[0])
+  const single =
+    selectionBounds && showSelectionTools && canvasSelection.length === 1
+      ? canvasSelection[0]
+      : undefined;
+  const quickPlot = single && page.plots.find((plot) => plot.id === single);
+  const quickContext = quickPlot
+    ? commandContextFor(quickPlot.output, {
+        owner: quickPlot.output,
+        kind: "plot",
+        view: quickPlot.id,
+      })
+    : single && page.regions.some((r) => r.id === single)
+      ? commandContextFor(single)
       : undefined;
   const quickCommands = quickContext
     ? toolbarCommands(
@@ -3678,6 +3751,20 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         quickContext.target.kind,
       )
     : [];
+  const selectionDelete = (
+    <button
+      title={
+        deleteReason ||
+        (quickPlot
+          ? "Remove plot and keep its equations"
+          : "Delete selected objects · Delete / Backspace · Undo restores them")
+      }
+      disabled={!!deleteReason}
+      onClick={deleteSelected}
+    >
+      Delete
+    </button>
+  );
   const selectionEdits = (
     <>
       <button
@@ -3687,16 +3774,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       >
         Duplicate
       </button>
-      <button
-        title={
-          deleteReason ||
-          "Delete selected objects · Delete / Backspace · Undo restores them"
-        }
-        disabled={!!deleteReason}
-        onClick={deleteSelected}
-      >
-        Delete
-      </button>
+      {selectionDelete}
     </>
   );
   const selectedContext = palette
@@ -3876,9 +3954,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     report: setMessage,
     onChooseTool: () => navigation.setHand(false),
     onInsert: (id) => {
-      const command = resolveCommands(commandContextFor(), dispatchCommand).find(
-        (item) => item.id === id,
-      );
+      const command = resolveCommands(
+        commandContextFor(),
+        dispatchCommand,
+      ).find((item) => item.id === id);
       if (command) executeCommand(command);
     },
     onShortcut: performShortcut,
@@ -6304,6 +6383,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                               ? "Accept or revert the current preview before plotting."
                               : undefined
                           }
+                          mathCount={math.equations.get(plot.id)?.length ?? 0}
+                          traceOutput={openValueTrace}
+                          toggleMath={() => togglePlotMath(plot.id)}
                           inspect={() => begin(plot.output)}
                           branch={branch}
                           reveal={() => {
@@ -6627,7 +6709,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   pin={() => pinResult(valueTrace.root)}
                   close={() => {
                     revertExploration();
-                    setTraceRequest(undefined);
+                    closeValueTrace();
                   }}
                   scrubFor={scrubFor}
                   version={acceptedDocument}
@@ -6689,6 +6771,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                       </button>
                     ))
                   : selectionEdits}
+                {quickPlot && selectionDelete}
                 {selectedFrames.length > 1 && (
                   <button onClick={groupSelection}>Group</button>
                 )}
@@ -6708,7 +6791,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                     >
                       Fit selection
                     </button>
-                    {quickContext && selectionEdits}
+                    {quickContext && !quickPlot && selectionEdits}
                     {selectedFrames.length > 1 && (
                       <button onClick={organizeSelection}>
                         <LayoutGrid size={14} /> Organize

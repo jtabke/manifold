@@ -148,6 +148,25 @@ for Automatic). These settings do not change the source, dependencies, or quanti
 Plot and analysis creation never implicitly compute. Declared model input units govern
 numeric edits; worksheet projections may use different solver units.
 
+For a live worksheet plot, `inspect_plot` reports `math.folded`, `math.equationIds`
+(resolved equations in the plot's model) and `math.hiddenIds` (the subset folded
+in the saved presentation). Selecting, tracing or editing a definition may reveal
+it temporarily. Use `inspect_equation` or `updateEquation` on the original IDs.
+A batch can create a plot and fold its supporting equations in one Undo step.
+Replace the example input and output IDs with IDs from worksheet inspection.
+
+```json
+[
+  { "operation": "createPlot", "input": "input-id", "output": "result-id", "as": "curve" },
+  { "operation": "setPlotMathFolded", "plot": "$curve", "folded": true }
+]
+```
+
+Pass this array as `batch.edits`. Set `folded` to `false` with an existing plot ID
+to expand it. Inputs, errors, grouped rows, dataset calculations and definitions
+needed by expanded plots stay visible. Use the live canvas connection for this
+operation. File CLI commands do not control plot disclosure.
+
 **Every accepted-state mutation** (`edit_canvas`, `apply_proposal`, `undo`, `redo`, `compute`,
 `start_compute`, `cancel_compute`) requires:
 

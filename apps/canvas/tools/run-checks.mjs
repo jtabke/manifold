@@ -90,6 +90,8 @@ const names = [
   "check-progressive-links.mjs",
   "check-regions.mjs",
   "check-response-presentation.mjs",
+  "check-plot-math.mjs",
+  "check-plot-math-browser.mjs",
   "check-relationship-navigation.mjs",
   "check-workspace-polish.mjs",
   "check-blank-canvas-browser.mjs",

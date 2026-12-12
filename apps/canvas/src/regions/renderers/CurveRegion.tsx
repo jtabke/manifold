@@ -65,6 +65,9 @@ export function CurveRegion({
   branch,
   reveal,
   setInput,
+  mathCount,
+  traceOutput,
+  toggleMath,
 }: {
   session: RegionSession;
   zoom: number;
@@ -92,6 +95,9 @@ export function CurveRegion({
   branch: () => void;
   reveal: () => void;
   setInput: (id: string, x: number, anchor?: Element) => void;
+  mathCount: number;
+  traceOutput: (id: string) => void;
+  toggleMath: () => void;
 }) {
   const page = workingPage,
     p = project(page),
@@ -392,11 +398,29 @@ export function CurveRegion({
       </div>
       <header>
         <span>
-          {multiple ? "Responses" : output?.name || "?"}{" "}
+          {multiple ? (
+            "Responses"
+          ) : plot.mathFolded && designs[0] ? (
+            <button
+              className="er-folded-value"
+              aria-label={`Trace ${outputName(plot.output)} from plot`}
+              title="Trace the current result to its inputs"
+              disabled={page !== session.state}
+              onClick={(e) => {
+                e.stopPropagation();
+                traceOutput(plot.output);
+              }}
+            >
+              {outputName(plot.output)} ={" "}
+              {displayWorksheetValue(designs[0].result, displayUnit)}
+            </button>
+          ) : (
+            output?.name || "?"
+          )}{" "}
           <span className="er-vs">against</span> {input?.name || "?"}
         </span>
         <small>
-          Live response ·{" "}
+          {page !== session.state ? "Preview" : "Live response"} ·{" "}
           {page.contexts.find((c) => c.id === page.active)?.label}
         </small>
       </header>
@@ -429,7 +453,12 @@ export function CurveRegion({
                       <line x1="0" x2="24" y1="4" y2="4" />
                     </svg>
                   </i>
-                  <span>{name}</span>
+                  <span>
+                    {name}
+                    {plot.mathFolded &&
+                      enabled &&
+                      ` = ${displayWorksheetValue(responseQuantity(p, id), displayUnit)}`}
+                  </span>
                   {!enabled && <small>Unavailable</small>}
                 </button>
               </li>
@@ -756,6 +785,26 @@ export function CurveRegion({
             <span>Explore {input.name}</span>
           </button>
         )}
+      {(mathCount > 0 || plot.mathFolded) && (
+        <button
+          className="er-plot-math"
+          type="button"
+          data-canvas-controls
+          disabled={page !== session.state}
+          aria-expanded={!plot.mathFolded}
+          title={
+            page !== session.state
+              ? "Finish the preview before changing plot math"
+              : plot.mathFolded
+                ? "Show the supporting equations for editing"
+                : "Fold calculated equations. Inputs, errors and math shared with expanded plots stay visible."
+          }
+          onClick={toggleMath}
+        >
+          {plot.mathFolded ? "Show math" : "Fold math"}
+          {mathCount > 0 && <span aria-hidden="true">{mathCount}</span>}
+        </button>
+      )}
       <div className="er-plot-readout">
         {hasValues &&
           (previewOnRelease

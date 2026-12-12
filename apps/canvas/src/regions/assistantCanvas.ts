@@ -22,6 +22,7 @@ import {
   validateMark,
   type Mark,
 } from "./drawing.ts";
+import { plotMath } from "./plotMath.ts";
 import { positions } from "./pageLayout.ts";
 import { numericCell, readCsv } from "./dataSources.ts";
 import {
@@ -214,6 +215,10 @@ const definitions = {
     properties: { plot: string, extraOutputs },
     required: ["plot", "extraOutputs"],
   },
+  setPlotMathFolded: {
+    properties: { plot: string, folded: { type: "boolean" } },
+    required: ["plot", "folded"],
+  },
   setPlotLineColor: {
     properties: {
       plot: string,
@@ -280,7 +285,7 @@ export function assistantCapabilities() {
       coordinates:
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
       plots:
-        "createPlot creates a live worksheet plot with one input, a primary output and optional extraOutputs. setPlotOutputs replaces the additional lines on an existing worksheet plot; [] leaves only the primary. Each additional output must use the same input and have compatible units. Use setPlotLineColor with the plot ID, output ID and a six-digit hex color (or null to reset); inspect_plot reports the color override on each series. Use deletePlot to remove a redundant worksheet plot in the same batch; it does not delete equations. Inspect IDs and series before editing; these edits do not target checked artifacts or model analyses.",
+        "createPlot creates a live worksheet plot with one input, a primary output and optional extraOutputs. setPlotOutputs replaces the additional lines on an existing worksheet plot; [] leaves only the primary. Each additional output must use the same input and have compatible units. Use setPlotMathFolded with the plot ID and folded: true to tuck resolved worksheet equations behind the plot, or false to show them. inspect_plot returns math.folded, equationIds and hiddenIds. Inputs, errors, grouped rows and equations shared with expanded plots remain available. Use setPlotLineColor with the plot ID, output ID and a six-digit hex color (or null to reset); inspect_plot reports the color override on each series. Use deletePlot to remove a redundant worksheet plot in the same batch; it does not delete equations. Inspect IDs and series before editing; these edits do not target checked artifacts or model analyses.",
       measurements:
         "Use inspect_canvas to discover datasets. Request measurement: {dataset, row} for numeric cells in one 1-based data row. Treat headers as data. defineMeasurement creates a worksheet quantity from one cell with retained provenance. Use the dataset ID, exact column header, 1-based row, worksheet name, explicit unit (1 for dimensionless) and at. Review the unit and all uses before resolving a missing name. Existing definitions cannot be replaced. Inspect objects[].measurement for source details.",
       deletion:
@@ -526,6 +531,8 @@ export function inspectPlot(session: RegionSession, args: unknown) {
       const worksheet = summarizeWorksheet(workspace);
       const { low, high } = scaledResponsePlot(page, plot);
       const outputs = plotOutputs(plot);
+      const math = plotMath(page, session.scene);
+      const equationIds = math.equations.get(plot.id) ?? [];
       const samples = sweep(page, { input: plot.input, outputs, low, high });
       const projection = project(page);
       const axis = responseQuantity(projection, plot.output) ?? samples[0].unit;
@@ -549,6 +556,11 @@ export function inspectPlot(session: RegionSession, args: unknown) {
         documentId: session.document.id,
         id,
         status: "derived-not-checked",
+        math: {
+          folded: !!plot.mathFolded,
+          equationIds,
+          hiddenIds: equationIds.filter((id) => math.folded.has(id)),
+        },
         contextId: page.active,
         plot,
         range: { low, high },
@@ -905,6 +917,10 @@ export function editCanvas(session: RegionSession, payload: unknown) {
       if (edit.at !== undefined) session.arrange({ [created]: at(edit.at) });
     } else if (operation === "setPlotOutputs") {
       session.setPlotOutputs(target(edit.plot), extraLines(edit.extraOutputs));
+    } else if (operation === "setPlotMathFolded") {
+      if (typeof edit.folded !== "boolean")
+        throw Error("Choose true or false for folded.");
+      session.setPlotMathFolded(target(edit.plot), edit.folded);
     } else if (operation === "setPlotLineColor") {
       if (edit.color !== null && !isResponseColor(edit.color))
         throw Error("Use a six-digit hex color, or null to reset.");

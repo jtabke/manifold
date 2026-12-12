@@ -849,12 +849,17 @@
 }
 .er-plot > header {
   position: absolute;
+  right: 26px;
   top: 0;
   left: 45px;
   z-index: 1;
   pointer-events: none;
 }
 .er-plot > header > span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font:
     19px "Cambria Math",
     Georgia,
@@ -911,6 +916,37 @@
   stroke: var(--canvas-accent, #ae99c8);
   stroke-width: 1px;
   stroke-dasharray: 3 4;
+}
+.er-app button.er-folded-value {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  font: inherit;
+  color: var(--canvas-text);
+  border: 0;
+  border-bottom: 1px dotted var(--canvas-muted);
+  border-radius: 0;
+  padding: 0;
+  pointer-events: auto;
+  white-space: nowrap;
+}
+.er-app .er-plot-math {
+  position: absolute;
+  bottom: 1px;
+  right: 22px;
+  padding: 2px 6px;
+  font-size: 11px;
+  gap: 6px;
+  color: var(--canvas-muted);
+}
+.er-plot-math span {
+  font-variant-numeric: tabular-nums;
+}
+.er-app .er-plot-math[aria-expanded="false"] {
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
 }
 .er-app .er-plot-vary {
   position: absolute;

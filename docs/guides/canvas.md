@@ -36,8 +36,7 @@ The inline source field grows with your text instead of opening a
 fixed-width panel. Enter continues below, Escape finishes, Shift+Enter adds a line and `@`
 offers references. Arithmetic such as `1+1` evaluates without a variable name.
 Single-click an equation or note to select it; double-click or press Enter to edit.
-Enter in the source field continues below and Escape finishes editing. Unresolved
-expressions remain editable. Mathematical source-range selection, Alt-click term
+Unresolved expressions remain editable. Mathematical source-range selection, Alt-click term
 inspection and dedicated number-exploration controls retain their own gestures.
 
 Equations display as typeset mathematics after editing: `sqrt(...)` becomes a radical,
@@ -492,6 +491,19 @@ or **Plot** in its toolbar. When the equation has one eligible input, the live
 plot opens immediately. When several inputs are eligible, select the named
 response to plot. The curve follows the worksheet definitions and current scenario;
 opening or reading it does not run Python.
+
+Use **Fold math** to work from a live plot. The count includes the resolved
+equations behind its lines in this model. Inputs, notes, requirements, errors,
+grouped rows, dataset calculations and equations shared with an expanded plot
+stay visible. The plot keeps updating as you edit inputs. A single-line plot
+shows its current result in the heading. Click that value to trace it back
+to its inputs. Multiple lines show values in the legend.
+
+Select the plot and choose **Edit source** to edit its primary equation directly.
+Use **Show math** to bring the whole derivation back in its original positions.
+Folding is saved per plot, supports Undo and leaves the calculation unchanged.
+New plots start expanded. You can ask the assistant to fold the math when
+creating a plot. Removing a plot keeps the worksheet equations.
 
 On a live response plot, **Explore** opens **Vary** for the horizontal input.
 While open, dragging the curve previews a value. Review the effects and choose

@@ -132,6 +132,7 @@ export type Plot = {
   output: string;
   extraOutputs?: string[];
   lineColors?: Record<string, string>;
+  mathFolded?: true;
   input: string;
   low: number;
   high: number;
@@ -1443,6 +1444,17 @@ export class RegionSession {
       )
     )
       this.apply(edit.page);
+  }
+  setPlotMathFolded(id: string, folded: boolean) {
+    if (typeof folded !== "boolean")
+      throw Error("Choose true or false for folded.");
+    const edit = new PageEdit(this.state),
+      plot = edit.plot(id);
+    if (!plot) throw Error("Choose an existing worksheet plot.");
+    if (!!plot.mathFolded === folded) return;
+    if (folded) plot.mathFolded = true;
+    else delete plot.mathFolded;
+    this.apply(edit.page);
   }
   setPlotLineColor(id: string, output: string, color: string | null) {
     const edit = new PageEdit(this.state),
