@@ -147,8 +147,9 @@ try {
       edits = [],
       variations = [];
     let current = 2;
+    const startEdit = diagnostic ? 10 : 42;
     for (let sample = 0; sample < warmups + observations; sample++) {
-      const next = 10 + sample;
+      const next = startEdit + sample;
       await r0
         .getByRole("button", { name: `Edit value ${current}`, exact: true })
         .dblclick();
