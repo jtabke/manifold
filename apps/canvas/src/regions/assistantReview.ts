@@ -1,0 +1,237 @@
+import { ownedRenderer } from "./canvasSchemas.ts";
+import type { AssistantProposal } from "./assistant.ts";
+import type { Point } from "./document.ts";
+import { sameJson } from "./immutableJson.ts";
+import { plotOutputs } from "./responsePlot.ts";
+import { displayWorksheetValue } from "./worksheetDisplayUnit.ts";
+
+export type AssistantReviewChange = {
+  id: string;
+  kind: string;
+  label: string;
+  before: string | null;
+  after: string | null;
+  input?: string;
+  at?: Point;
+  previousAt?: Point;
+};
+
+type Diff = AssistantProposal["diff"];
+type Region = NonNullable<Diff["regions"][number]["before"]>;
+type Input = NonNullable<Diff["models"][number]["before"]>["inputs"][number];
+
+const short = (text: string) => {
+  const line = text.trim().replace(/\s+/g, " ");
+  return line.length > 100 ? line.slice(0, 99) + "…" : line;
+};
+const position = ({ x, y }: Point) => `(${Math.round(x)}, ${Math.round(y)})`;
+const inputValue = (input: Input) => {
+  if (input.binding?.kind === "reference")
+    return "Linked to " + input.binding.reference.item;
+  const value =
+    input.binding?.kind === "value" ? input.binding.value : input.defaultValue;
+  return value == null ? "Not set" : `${value} ${input.unit || ""}`.trim();
+};
+function worksheetValue(row: Region, other: Region | null) {
+  if (row.text !== other?.text) return row.text;
+  if (
+    row.equationDisplay !== other.equationDisplay ||
+    row.equationWidth !== other.equationWidth
+  )
+    return `${row.equationDisplay || "full"} · ${row.equationWidth ? row.equationWidth + " px" : "auto width"}`;
+  if (row.diagnostic) return row.diagnostic;
+  if (row.constraint) return row.constraint.pass ? "Passes" : "Fails";
+  if (row.quantity) return displayWorksheetValue(row.quantity, row.displayUnit);
+  return row.text;
+}
+
+/** Project the frozen proposal only. Captions can use known names, but never
+ * infer identity from a name or rerun a computation on the current document. */
+export function assistantReviewChanges(
+  { diff }: AssistantProposal,
+  name?: (id: string) => string | undefined,
+): AssistantReviewChange[] {
+  const { canvas } = diff;
+  const changes = new Map<string, AssistantReviewChange>();
+  function add<T>(
+    id: string,
+    kind: string,
+    label: string,
+    before: T | null,
+    after: T | null,
+    describe: (value: T, other: T | null) => string,
+  ) {
+    const change: AssistantReviewChange = {
+      id,
+      kind,
+      label: short(label) || kind,
+      before: before ? short(describe(before, after)) : null,
+      after: after ? short(describe(after, before)) : null,
+    };
+    changes.set(id, change);
+    return change;
+  }
+  const downstream = new Set<string>();
+  const symbols = new Map(
+    diff.regions.map(({ id, before, after }) => [
+      id,
+      after?.name ?? before?.name,
+    ]),
+  );
+  const symbol = (id: string) => symbols.get(id) || name?.(id);
+  for (const { id, before, after } of diff.regions) {
+    const row = after ?? before!;
+    if (
+      before &&
+      after &&
+      before.text === after.text &&
+      (!sameJson(before.quantity, after.quantity) ||
+        !sameJson(before.constraint, after.constraint) ||
+        before.diagnostic !== after.diagnostic)
+    )
+      downstream.add(id);
+    const kind =
+      row.kind === "quantity"
+        ? "input"
+        : row.kind === "constraint"
+          ? "check"
+          : row.kind;
+    const change = add(
+      id,
+      kind,
+      row.name || row.text,
+      before,
+      after,
+      worksheetValue,
+    );
+    if (before) change.previousAt = before.position;
+    if (after) change.at = after.position;
+  }
+  for (const { id, before, after } of diff.models) {
+    const prior = new Map(before?.inputs.map((input) => [input.id, input]));
+    const inputs = (after ?? before!).inputs.filter(
+      (item) => !after || !sameJson(item, prior.get(item.id)),
+    );
+    const label = (after ?? before!).label;
+    const selected = new Set(inputs.map((input) => input.id));
+    const change = add(id, "scalar model", label, before, after, (model) => {
+      if (!inputs.length)
+        return (
+          model.requests.map((r) => r.result.status).join(" · ") || model.label
+        );
+      return model.inputs
+        .filter((input) => selected.has(input.id))
+        .map((input) => input.label + " " + inputValue(input))
+        .join(" · ");
+    });
+    if (inputs.length === 1) change.input = inputs[0].id;
+  }
+  for (const { id, before, after } of canvas.plots) {
+    const plot = after ?? before!;
+    const x = symbol(plot.input),
+      y = symbol(plot.output);
+    add(
+      id,
+      "plot",
+      x && y ? `${y} vs ${x}` : name?.(id) || "Response plot",
+      before,
+      after,
+      (p) => {
+        const lines = plotOutputs(p).map((key, i) =>
+          [symbol(key) || "Line " + (i + 1), p.lineColors?.[key]]
+            .filter(Boolean)
+            .join(" "),
+        );
+        return (
+          lines.join(", ") + (p.mathFolded ? " · Math folded" : " · Math shown")
+        );
+      },
+    );
+  }
+  for (const { id, before, after } of canvas.worksheetModels) {
+    add(id, "model", (after ?? before!).name, before, after, (m) => {
+      const passing = m.checks.filter((c) => c.pass).length;
+      return [
+        m.folded ? "Folded" : "Expanded",
+        m.appearance.exterior.kind,
+        m.appearance.icon,
+        m.appearance.shape,
+        m.checks.length ? `${passing}/${m.checks.length} checks passed` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    });
+  }
+  for (const { id, before, after } of canvas.drawings) {
+    const mark = (after ?? before!).mark;
+    add(id, "drawing", mark.text || mark.kind, before, after, ({ mark }) =>
+      [mark.kind, mark.color, mark.width + " px", mark.text]
+        .filter(Boolean)
+        .join(" · "),
+    );
+  }
+  for (const { before, after } of canvas.analyses) {
+    const item = after ?? before!;
+    add(
+      item.object,
+      "analysis",
+      item.label || "Analysis",
+      before,
+      after,
+      (m) => m.label || "Analysis",
+    );
+  }
+  if (canvas.scene) {
+    const left = new Map(canvas.scene.before.groups.map((g) => [g.id, g]));
+    const right = new Map(canvas.scene.after.groups.map((g) => [g.id, g]));
+    for (const id of new Set([...left.keys(), ...right.keys()])) {
+      const a = left.get(id) ?? null,
+        b = right.get(id) ?? null;
+      if (!sameJson(a, b))
+        add(
+          id,
+          "group",
+          (b ?? a!).name,
+          a,
+          b,
+          (g) => `${g.members.length} members · ${g.layout}`,
+        );
+    }
+  }
+  // Placement entries use representation IDs, including for a newly added
+  // drawing or independent model. Merge them into the semantic object once.
+  for (const { before, after } of canvas.objects) {
+    const item = after ?? before!;
+    // Worksheet positions are already included under their semantic IDs.
+    if (
+      "renderer" in item &&
+      typeof item.renderer === "string" &&
+      ownedRenderer(item.renderer)
+    )
+      continue;
+    const id =
+      "object" in item && typeof item.object === "string"
+        ? item.object
+        : item.id;
+    const change =
+      changes.get(id) ??
+      add(id, "placement", name?.(id) || "Canvas object", before, after, (m) =>
+        position(m.at),
+      );
+    if (before) change.previousAt = before.at;
+    if (after) change.at = after.at;
+  }
+  for (const change of changes.values()) {
+    if (change.before !== change.after) continue;
+    const moved =
+      change.at && change.previousAt && !sameJson(change.at, change.previousAt);
+    change.before = moved
+      ? position(change.previousAt!)
+      : "Current " + change.kind;
+    change.after = moved ? position(change.at!) : "Updated " + change.kind;
+  }
+  // Show the editable source first, then additions and downstream effects.
+  const priority = (change: AssistantReviewChange) =>
+    downstream.has(change.id) ? 2 : change.before === null ? 1 : 0;
+  return [...changes.values()].sort((a, b) => priority(a) - priority(b));
+}

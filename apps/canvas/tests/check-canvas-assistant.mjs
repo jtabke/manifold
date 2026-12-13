@@ -24,6 +24,13 @@ try {
   const original = workspace.export();
   assistant.begin("one");
   assert.throws(() => assistant.begin("two"), /already running/);
+  const review = assistant.tool("one", "capabilities", {}).canvas.editReview;
+  assert.match(review, /prepare_edit.*pending/);
+  assert.match(
+    review,
+    /diff\.regions.*diff\.models.*diff\.canvas.*validation\.issues/,
+  );
+  assert.match(review, /Only the user can apply or dismiss/);
   const inspected = assistant.tool("one", "inspect_workspace", {});
   assert.equal(inspected.documentId, initial.id);
   const displacementReference = inspected.references.find(
@@ -72,6 +79,34 @@ try {
     "preparing neither accepts nor saves changes",
   );
   assert.equal(proposal.status, "pending");
+  const inputChange = proposal.diff.regions.find((entry) => entry.id === x);
+  assert.equal(inputChange.before.text, "x := 2 mm");
+  assert.equal(inputChange.after.text, "x := 4 mm");
+  assert.equal(proposal.diff.models[0].id, model);
+  for (const tool of ["apply_proposal", "dismiss"])
+    assert.throws(
+      () => assistant.tool("one", tool, { id: proposal.id }),
+      /Unsupported assistant tool/,
+    );
+  assert.throws(
+    () =>
+      assistant.tool("one", "prepare_edit", {
+        explanation: "Skip review",
+        batch: {
+          expectedDocumentId: initial.id,
+          edits: [{ operation: "createNote", text: "Must not publish" }],
+        },
+        apply: true,
+      }),
+    /Expected an explanation/,
+  );
+  assert.equal(assistant.proposals().length, 1);
+  assert.equal(assistant.proposals()[0].status, "pending");
+  assert.deepEqual(
+    assistant.tool("one", "inspect_workspace", {}),
+    inspected,
+    "the highlighted review leaves the inspected document unchanged",
+  );
   assert.equal(
     proposal.diff.models[0].after.inputs.find((i) => i.id === "displacement")
       .binding.value,
@@ -117,6 +152,12 @@ try {
   assert(workspace.worksheet().regions.some((r) => r.id === created));
 
   assistant.begin("two");
+  const accepted = assistant.tool("two", "inspect_workspace", {});
+  assert.equal(accepted.documentId, workspace.read().id);
+  assert.equal(
+    accepted.worksheet.regions.find((entry) => entry.id === x).text,
+    inputChange.after.text,
+  );
   const payload = {
     explanation: "Update x",
     batch: {

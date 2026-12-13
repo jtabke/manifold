@@ -1,0 +1,161 @@
+import { expect } from "@playwright/test";
+import { startCompanion } from "../../assistant/src/server.mjs";
+import {
+  baseUrl,
+  openCanvasPage,
+  withCanvasBrowser,
+} from "./browser-harness.mjs";
+import { readWorkspace } from "./browser-workspace.mjs";
+import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
+import { RegionSession } from "../src/regions/document.ts";
+
+await withCanvasBrowser(async (browser) => {
+  const session = new RegionSession();
+  const [supply, , , power] = [
+    "supply = 12 V",
+    "resistance = 8 ohm",
+    "current = supply / resistance",
+    "power = supply * current",
+    "power <= 24 W",
+  ].map((text, i) => {
+    const id = session.create({ x: 55, y: 50 + i * 78 });
+    expect(session.write(id, text).ok).toBe(true);
+    return id;
+  });
+  const plot = session.addPlot(power, supply);
+  session.move(plot, { x: 500, y: 60 });
+  const model = session.createModelFromPlot(plot, {
+    name: "Heater power",
+    at: { x: 250, y: 65 },
+  });
+  const storage = legacyWorkspace(session.state, []);
+  session.dispose();
+  const companion = await startCompanion({
+    port: 0,
+    origins: [new URL(baseUrl()).origin],
+    createSession: async (call) => ({
+      configureCanvas(settings) {
+        return settings;
+      },
+      subscribe() {},
+      async abort() {},
+      dispose() {},
+      async prompt(text) {
+        const state = await call("inspect_workspace", {}, undefined);
+        const volts = text.startsWith("Try 13") ? 13 : 16;
+        await call(
+          "prepare_edit",
+          {
+            explanation:
+              "Change the supply voltage to " +
+              volts +
+              " V and check the resulting power against the 24 W limit.",
+            batch: {
+              expectedDocumentId: state.documentId,
+              edits: [
+                {
+                  operation: "updateEquation",
+                  region: supply,
+                  text: "supply = " + volts + " V",
+                },
+              ],
+            },
+          },
+          undefined,
+        );
+      },
+    }),
+  });
+  try {
+    const { page, errors } = await openCanvasPage(browser, {
+      url: null,
+      storage,
+      viewport: { width: 1280, height: 900 },
+    });
+    await page.route("**/api/assistant/configuration", (route) =>
+      route.fulfill({
+        json: {
+          defaultProvider: "test",
+          defaultModel: "test",
+          providers: [
+            {
+              id: "test",
+              name: "Test",
+              configured: true,
+              models: [{ id: "test", name: "Test" }],
+            },
+          ],
+        },
+      }),
+    );
+    await page.route("**/api/assistant/connect", (route) =>
+      route.fulfill({ json: { url: companion.url } }),
+    );
+    await page.goto(baseUrl());
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const panel = page.locator(".canvas-assistant");
+    const preview = page.getByRole("region", { name: "Agent edit preview" });
+    const action = (name) => preview.getByRole("button", { name, exact: true });
+    const card = page.locator('[data-model-id="' + model + '"]:visible');
+    const highlighted = page.locator('[data-agent-highlight="' + supply + '"]');
+    const ask = async (text) => {
+      const input = panel.getByRole("textbox", {
+        name: "Ask about or edit the canvas",
+      });
+      await input.fill(text);
+      await input.press("Enter");
+      await expect(action("Apply edit")).toBeEnabled();
+    };
+    await button("Ask agent about Heater power").click();
+    const before = await readWorkspace(page);
+    await ask("Try 16 V");
+    await expect(preview).toContainText("supply = 16 V");
+    await button("Hide chat").click();
+    await expect(highlighted).toBeVisible();
+    await expect(card).toHaveAttribute("data-folded", "true");
+    await expect(card).toContainText("18 W");
+    await action("Review changes").click();
+    await expect(preview).toContainText("32 W");
+    await expect(preview).toContainText("Fails");
+    await action("Hide changes").click();
+    await button("New dashboard").click();
+    await expect
+      .poll(async () => {
+        const rect = await card.boundingBox(),
+          marker = await highlighted.boundingBox();
+        return (
+          rect &&
+          marker &&
+          Math.abs(rect.x - marker.x) < 8 &&
+          Math.abs(rect.y - marker.y) < 8
+        );
+      })
+      .toBeTruthy();
+    expect((await readWorkspace(page)).document.id).toBe(before.document.id);
+    await button("Restore canvas assistant").click();
+    await ask("Try 13 V instead");
+    await action("Next proposal").click();
+    await expect(preview).toContainText("supply = 13 V");
+    await action("Previous proposal").click();
+    await expect(preview).toContainText("supply = 16 V");
+    await action("Dismiss").click();
+    await expect(preview).toContainText("supply = 13 V");
+    await action("Apply edit").click();
+    await expect(preview).toHaveCount(0);
+    await expect
+      .poll(
+        async () =>
+          (await readWorkspace(page)).page.regions.find((r) => r.id === supply)
+            .text,
+      )
+      .toBe("supply = 13 V");
+    await button("Undo").click();
+    await expect(card).toContainText("18 W");
+    expect(errors).toEqual([]);
+  } finally {
+    await companion.close();
+  }
+});
+console.log(
+  "Agent review tracks a folded model across tabs, compares pending edits, and applies only the chosen batch.",
+);

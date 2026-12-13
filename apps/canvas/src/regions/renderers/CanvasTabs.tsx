@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type Ref, type ReactNode } from "react";
 import {
   Columns2,
   LayoutDashboard,
@@ -12,11 +12,13 @@ import { tabLimit } from "../canvasTabs";
 import "../styles/canvasTabs.css";
 
 export function CanvasPanes({
+  panesRef,
   controls: c,
   children,
   comparison,
   dashboard,
 }: {
+  panesRef: Ref<HTMLDivElement>;
   controls: CanvasTabControls;
   children: ReactNode;
   comparison?: ReactNode;
@@ -38,7 +40,7 @@ export function CanvasPanes({
   const name = current.name;
   return (
     <>
-      <div className="canvas-panes">
+      <div className="canvas-panes" ref={panesRef}>
         <div
           className="canvas-primary"
           id={dashboard ? undefined : "active-canvas-tab"}

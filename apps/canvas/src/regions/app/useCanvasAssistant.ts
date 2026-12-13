@@ -724,8 +724,10 @@ export function useCanvasAssistant(
       setError("");
       sync();
     } catch (failure) {
-      setError((failure as Error).message);
+      const message = (failure as Error).message;
+      setError(message);
       sync();
+      return message;
     }
   };
 

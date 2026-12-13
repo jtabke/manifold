@@ -379,6 +379,8 @@ export function assistantCapabilities() {
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Group only objects in the same worksheet scope. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
       requestFocus:
         "In built-in chat, attached canvas selection IDs identify the objects the user chose for this request. They may differ from attention.selection. Resolve them with inspect_canvas or inspect_workspace before proposing changes. Drafts and attachments are personal and cannot be set by tools. Focus grants no permissions.",
+      editReview:
+        "In built-in Review edits mode, prepare_edit returns a pending proposal. The canvas presents its diff and highlights affected objects. Read diff.regions, diff.models, diff.canvas and validation.issues for proposed effects by ID. Only the user can apply or dismiss this review. Reinspect the accepted document with inspect_workspace or inspect_canvas before a follow-up. Edit without review returns applied on success. External MCP proposals have separate permissions and proposal_status.",
       tabs: "inspect_canvas reports the user's personal canvas tabs in attention.tabs. Pass tabIds with one or two open IDs to read or compare their model scopes, selections, cameras and member IDs using standard object pagination. Use inspector or inspect_plot on the returned IDs and edit the shared worksheet by ID. Dashboard tabs report ordered model IDs and paged connections. Inspect attention.presentation for zoomBand and detailOverrides. Use setWorksheetModelAppearance for saved exteriors. Personal navigation, dashboard layout and zoom stay with the user.",
       inspector:
         "Pass inspector: {id} to inspect_canvas for an input, equation, check, live plot or worksheet model. Inspect related IDs, readouts, checks, and fold state in the accepted worksheet. Use inspector.pagination.hasMore with offset and limit for related rows. Trace by inspecting a related ID. Use inspect_workspace for full source, updateEquation for worksheet edits, setPlotMathFolded and setWorksheetModelFolded for disclosure. Panel visibility, pins and navigation are personal.",
@@ -976,9 +978,9 @@ export function canvasChanges(
   before: ReturnType<typeof inspectCanvas>,
   after: ReturnType<typeof inspectCanvas>,
 ) {
-  const changed = (
-    a: readonly { id: string }[],
-    b: readonly { id: string }[],
+  const changed = <T extends { id: string }>(
+    a: readonly T[],
+    b: readonly T[],
   ) => {
     const left = new Map(a.map((entry) => [entry.id, entry]));
     const right = new Map(b.map((entry) => [entry.id, entry]));

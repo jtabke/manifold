@@ -173,8 +173,10 @@ The assistant is optional: the canvas works without it. Start Manifold normally 
    **Enter** sends; **Shift+Enter** inserts a newline. The first request connects automatically
    using the detected Pi provider, default model and credentials. Opening the panel alone does
    not send a model request.
-3. In the default **Review edits** mode, review the proposed changes and diagnostics.
-   **Apply edit** accepts the exact transaction as one Undo step; **Dismiss** changes nothing.
+3. In the default **Review edits** mode, the canvas highlights affected objects and
+   summarizes the proposed changes. You can hide chat and still review the edit on the canvas.
+   **Apply edit** accepts the entire batch as one Undo step. **Dismiss** leaves the worksheet
+   unchanged.
 
 The panel offers questions specific to the attached object. Choosing one fills an editable
 draft. Type `@` at the start of a word or click **@** to find objects by name or type, including
@@ -226,11 +228,15 @@ in that request, not guesses based on names; the panel displays the inspected la
 removed or unavailable targets report the limitation instead of navigating elsewhere. These links
 are navigation aids, not evidence that a claim or numerical result has been validated.
 
-Proposal cards show input changes such as **Displacement: 2 mm → 3 mm**, changed constraint
-outcomes, and whether a computation result is not current. **Review changes and diagnostics** opens
-source diffs and validation findings. Proposal validation does not run computation or assess physical
-validity. **Show on canvas** highlights an existing target without applying the edit. In
-Review edits mode, new content appears after you choose **Apply edit**.
+Choose **Review changes** on the canvas to inspect the same batch as the proposal in
+chat. For example, if the assistant proposes changing displacement from 2 mm to 3 mm,
+the original input stays at 2 mm until you apply the batch. If an intervening edit
+changes the worksheet, **Apply edit** becomes unavailable. Ask for a refreshed proposal.
+
+In chat, proposal cards show input changes, changed constraint outcomes and whether a
+computation result is current. **Review changes and diagnostics** opens source diffs and
+validation findings. **Show on canvas** locates an existing target without applying the edit.
+Proposal validation does not run computation or assess physical validity.
 
 Each turn shows its current phase and keeps a collapsible record of its canvas actions, including
 failures. **Waiting for model** is the default; **Model is reasoning** appears only if Pi reports that
@@ -320,12 +326,12 @@ No shell/file tools or automatic computation are enabled.
 Derived values are not current checked computation evidence; compute explicitly through
 normal canvas controls when needed. Validation does not certify engineering safety.
 
-You can keep editing while the agent works. Finish/cancel unaccepted editor drafts before
-sending a request or applying edits, including direct edits. Authored changes invalidate older proposals: ask for
-a refreshed proposal rather than overwriting newer work. **Stop request** revokes further
-tool access for that request; it does not undo applied changes. Closing the panel or disconnecting
-discards pending proposals and the in-memory conversation connection, but preserves accepted
-changes and normal saving. Chat/proposals are not saved in native workspace files.
+You can keep editing while the agent works. Finish or cancel drafts in canvas editors before
+sending a request or applying edits, including direct edits. If you change the worksheet,
+ask for a fresh proposal based on your latest work. **Stop request** revokes further
+tool access for that request and preserves applied changes. **Hide chat** keeps pending
+proposals available. Disconnecting discards pending proposals and preserves accepted changes.
+Native workspace files do not include chat or proposals.
 
 The managed bridge accepts the local canvas server and Vite origins (`127.0.0.1` or
 `localhost`). This is a local HTTP integration, not a hosted/HTTPS assistant or general

@@ -23,6 +23,8 @@ const names = [
   "check-canvas-assistant.mjs",
   "check-assistant-diagrams.mjs",
   "check-assistant-focus.mjs",
+  "check-assistant-review.mjs",
+  "check-assistant-review-browser.mjs",
   "check-assistant-focus-browser.mjs",
   "check-canvas-mcp.mjs",
   "check-json-canvas-export.mjs",

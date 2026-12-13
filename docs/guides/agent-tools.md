@@ -89,7 +89,8 @@ Choose Claude Code or Codex to copy a setup command, or choose **Other client** 
 stdio configuration to add in any compatible MCP client. You run the command or edit the
 client settings yourself; Manifold does not start, install, sign in to, or configure a client.
 **Setup instructions copied** means the instructions are on your clipboard, not that the
-client is configured. The built-in Pi assistant stays separate and approval-only.
+client is configured. The built-in Pi assistant has separate permissions and defaults to
+**Review edits**.
 For in-chat MCP App previews from a source checkout, build the optional preview with
 `npm --workspace manifold-assistant run build:preview`.
 

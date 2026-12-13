@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import { CanvasAgentReview } from "./CanvasAgentReview";
 import { AssistantFocusPicker } from "./AssistantFocusPicker";
 import { assistantFocusStarters } from "../assistantFocus";
 import { useAssistantDraftFocus } from "../app/useAssistantDraftFocus";
@@ -73,6 +75,8 @@ const starters = [
 
 export function CanvasAssistant({
   session,
+  reviewHost,
+  scope,
   selection,
   edits,
   endChat,
@@ -98,6 +102,8 @@ export function CanvasAssistant({
   canvas: AssistantCanvasPort;
   anchor: Point & { focus?: string[] };
   session: RegionSession;
+  scope?: string;
+  reviewHost: React.RefObject<HTMLDivElement | null>;
   selection: string[];
   edits: WorkspaceEdits;
   endChat: () => boolean;
@@ -355,6 +361,20 @@ export function CanvasAssistant({
   ).length;
   return (
     <>
+      {proposals.length > 0 &&
+        reviewHost.current &&
+        createPortal(
+          <CanvasAgentReview
+            proposals={proposals}
+            session={session}
+            scope={scope}
+            objects={focus.objects}
+            busy={busy || connection !== "ready"}
+            resolve={resolve}
+            reveal={reveal}
+          />,
+          reviewHost.current,
+        )}
       {minimized && (
         <button
           id="assistant-restore"

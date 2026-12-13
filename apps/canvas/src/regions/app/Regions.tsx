@@ -316,6 +316,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         : [],
     [assistantOpen, assistantPresentation],
   );
+  const reviewHost = useRef<HTMLDivElement>(null);
   const [assistantAnchor, setAssistantAnchor] = useState<
     Point & { focus?: string[] }
   >({
@@ -4825,6 +4826,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         <WorkspaceDock
           canvasShell={(children) => (
             <CanvasPanes
+              panesRef={reviewHost}
               controls={tabViews}
               dashboard={
                 dashboard && (
@@ -5015,6 +5017,8 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             ),
             assistant: (assistantOpen || keepAssistantMounted) && (
               <CanvasAssistant
+                reviewHost={reviewHost}
+                scope={hierarchy.scope}
                 key={acceptedDocument.document}
                 floating={assistantPresentation.floating}
                 minimized={!assistantOpen || assistantPresentation.minimized}

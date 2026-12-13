@@ -289,7 +289,11 @@ const companion = await startCompanion({
                   input: "displacement",
                   value: 3,
                 },
-                { operation: "createNote", text: "Assume a linear spring" },
+                {
+                  operation: "createNote",
+                  text: "Assume a linear spring",
+                  at: { x: 620, y: 100 },
+                },
               ],
             },
           },
@@ -588,6 +592,30 @@ try {
     /1 selected object\(s\) will be attached/,
   );
   const before = await readWorkspace(page);
+  const spring = before.document.items
+    .entries()
+    .find(([, item]) => item.label === "Spring")[0];
+  const preview = page.getByRole("region", {
+    name: "Agent edit preview",
+    exact: true,
+  });
+  const previewAction = (name) =>
+    preview.getByRole("button", { name, exact: true });
+  const highlight = page.locator(`[data-agent-highlight="${spring}"]`);
+  const expectSpringHighlight = async () => {
+    await expect(highlight).toBeVisible();
+    // The preview should track the live card as the chat dock opens and closes.
+    await expect(async () => {
+      const target = await model
+        .locator('[data-model-input="displacement"]')
+        .boundingBox();
+      const frame = await highlight.boundingBox();
+      expect(frame.x).toBeLessThan(target.x + target.width);
+      expect(frame.x + frame.width).toBeGreaterThan(target.x);
+      expect(frame.y).toBeLessThan(target.y + target.height);
+      expect(frame.y + frame.height).toBeGreaterThan(target.y);
+    }).toPass({ timeout: 5000 });
+  };
   const ask = async (text) => {
     const turns = await panel.locator(".assistant-turn").count();
     await input.fill(text);
@@ -631,6 +659,12 @@ try {
     .getByRole("article", { name: "Proposed canvas edit" })
     .last();
   await expect(proposal).toContainText("Not applied");
+  await expect(preview).toBeInViewport();
+  await expect(preview).toContainText("2 changes");
+  await expect(
+    page.locator('[data-agent-highlight][data-change="add"]'),
+  ).toHaveCount(1);
+  await expectSpringHighlight();
   await expect(proposal).toContainText(
     "No computation run. Physical validity not assessed.",
   );
@@ -811,20 +845,45 @@ try {
     "New content appears after approval",
   );
   expect((await readWorkspace(page)).document.id).toBe(before.document.id);
-  expect(requests[0]).toContain(
-    before.document.items
-      .entries()
-      .find(([, item]) => item.label === "Spring")[0],
-  );
-  await proposal
-    .getByRole("button", { name: "Apply edit", exact: true })
-    .click();
-  await expect(proposal.getByText("Applied", { exact: true })).toBeVisible();
+  expect(requests[0]).toContain(spring);
+  // Review and accept the entire transaction directly on the canvas.
+  await hideButton.click();
+  await expect(panel).toHaveCount(0);
+  await expectSpringHighlight();
+  await previewAction("Minimize agent edit preview").click();
+  await expect(highlight).toHaveCount(0);
+  await expect(previewAction("Apply edit")).toHaveCount(0);
+  await previewAction("Show agent edit preview").click();
+  await expectSpringHighlight();
+  await previewAction("Locate Spring on canvas").click();
+  await previewAction("Review changes").click();
+  for (const detail of [
+    "Displacement",
+    "2 mm",
+    "3 mm",
+    "Assume a linear spring",
+  ])
+    await expect(preview).toContainText(detail);
+  await expect(
+    model.getByLabel("Spring Displacement", { exact: true }),
+  ).toHaveValue("2");
+  expect((await readWorkspace(page)).document.id).toBe(before.document.id);
+  await previewAction("Apply edit").click();
+  await expect(preview).toHaveCount(0);
+  await expect(highlight).toHaveCount(0);
   await expect(
     model.getByLabel("Spring Displacement", { exact: true }),
   ).toHaveValue("3");
   await expect(model.getByLabel("Model force")).toHaveText("30 N");
   await expect(model.locator(".im-status")).not.toContainText("current");
+  expect(
+    (await readWorkspace(page)).page.regions.filter(
+      (r) => r.text === "Assume a linear spring",
+    ),
+  ).toHaveLength(1);
+  await restore.click();
+  await expect(proposal.getByText("Applied", { exact: true })).toBeVisible();
+  await expect(input).toHaveValue("Preserve through float and minimize");
   // Panel keyboard events cannot trigger canvas Undo; the canvas remains usable outside it.
   await input.fill("Preserve this draft");
   await input.press("Control+z");
@@ -853,6 +912,9 @@ try {
   const displacement = model.getByLabel("Spring Displacement", { exact: true });
   await displacement.fill("4");
   // An unaccepted renderer draft blocks Apply without implicitly accepting it.
+  await previewAction("Apply edit").click();
+  await expect(preview.getByRole("alert")).toContainText("Finish or cancel");
+  await expect(displacement).toHaveValue("4");
   await stale.getByRole("button", { name: "Apply edit", exact: true }).click();
   await expect(panel.getByRole("alert")).toContainText("Finish or cancel");
   await expectThemeToken(panel.getByRole("alert"), "color", "--canvas-danger");
@@ -867,12 +929,26 @@ try {
     .getByRole("button", { name: "Use value", exact: true })
     .click();
   await expect(stale.getByText("Stale", { exact: true })).toBeVisible();
+  await expect(highlight).toHaveCount(0);
+  await expect(preview).toContainText("Canvas changed");
+  await expect(previewAction("Apply edit")).toBeDisabled();
   await expect(
     stale.getByRole("button", { name: "Apply edit", exact: true }),
   ).toBeDisabled();
   await stale.getByRole("button", { name: "Dismiss", exact: true }).click();
   await expect(stale.getByText("Dismissed", { exact: true })).toBeVisible();
+  await expect(preview).toHaveCount(0);
   await expect(displacement).toHaveValue("4");
+
+  const manual = await readWorkspace(page);
+  await ask("Prepare a change to dismiss");
+  await expectSpringHighlight();
+  await previewAction("Dismiss").click();
+  await expect(preview).toHaveCount(0);
+  await expect(highlight).toHaveCount(0);
+  await expect(proposal.getByText("Dismissed", { exact: true })).toBeVisible();
+  await expect(displacement).toHaveValue("4");
+  expect((await readWorkspace(page)).document.id).toBe(manual.document.id);
 
   await input.fill("Wait until stopped");
   await panel
@@ -898,6 +974,8 @@ try {
   await expect(panel.getByRole("article").last()).toContainText("Not applied");
   await endAndClearChat(panel);
   await expect(panel).toHaveCount(0);
+  await expect(preview).toHaveCount(0);
+  await expect(highlight).toHaveCount(0);
   await expect.poll(() => disposed).toBe(1);
   await expect(displacement).toHaveValue("4");
   await page.reload();
@@ -1050,13 +1128,17 @@ try {
   expect(configurations).toHaveLength(4);
   expect(requests).toHaveLength(inferenceCount);
   expect(disposed).toBe(2);
-  expect(tools).toBe(9, "configuration and Connect must not request the model");
+  expect(tools).toBe(
+    12,
+    "configuration and Connect must not request the model",
+  );
   delayedConnection = undefined;
   await page
     .getByRole("button", { name: "Ask assistant", exact: true })
     .click();
   const beforeCanvas = await readWorkspace(page);
   await ask("Use canvas tools to annotate, organize and plot");
+  await expect(preview).toBeInViewport();
   const canvasProposal = panel
     .getByRole("article", { name: "Proposed canvas edit" })
     .last();
@@ -1119,6 +1201,7 @@ try {
   await canvasProposal
     .getByRole("button", { name: "Apply edit", exact: true })
     .click();
+  await expect(preview).toHaveCount(0);
   await expect(page.locator('[data-drawing-kind="rectangle"]')).toHaveCount(1);
   expect((await readWorkspace(page)).page.plots).toHaveLength(1);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -1399,10 +1482,10 @@ try {
   await page.reload();
   await expect(page.locator('[data-drawing-kind="rectangle"]')).toHaveCount(1);
   expect((await readWorkspace(page)).page.plots).toHaveLength(1);
-  expect(tools).toBe(18);
+  expect(tools).toBe(21);
   expect(errors).toEqual([]);
   console.log(
-    "Canvas assistant browser: cursor/model context, real companion transport, bounded viewport/object images, drawing/plot/layout review, exact Apply/Undo/Redo, derived plot reads, human drafts, stale/dismiss, Stop, cancelled setup and saved continuity pass (deterministic agent; no paid calls).",
+    "Canvas assistant browser: cursor/model context, real companion transport, bounded viewport/object images, canvas highlights and hidden-chat approval, drawing/plot/layout review, exact Apply/Undo/Redo, derived plot reads, human drafts, stale/dismiss, Stop, cancelled setup and saved continuity pass (deterministic agent; no paid calls).",
   );
 } finally {
   await browser?.close();

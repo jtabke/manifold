@@ -74,7 +74,13 @@ MCP annotations. Change scopes by disconnecting, selecting the new scope and rec
 agents must never enable or escalate their own permissions. Proposal-only approval uses the
 exact prepared commands and rejects stale work. `proposal_status` lets an agent check whether
 a human applied, dismissed or invalidated its proposal. Proposals are connection-scoped.
-The built-in Pi assistant remains approval-only regardless of the MCP scope.
+
+The built-in Pi assistant has separate permissions. Its default **Review edits** mode shows
+pending changes on the canvas even when chat is hidden. Only the user can apply or dismiss
+that review. The built-in assistant can inspect the proposed effects by ID in the
+`prepare_edit` response (`diff.regions`, `diff.models`, `diff.canvas` and `validation.issues`).
+It can use `inspect_workspace` or `inspect_canvas` to check the accepted state afterward.
+External MCP clients can only query their own connection's proposals with `proposal_status`.
 
 Connected `connect_canvas` responses include the actual `scope` and tab recovery `sessionId`.
 Client names are self-reported labels, not verified identities. All read-capable scopes can
