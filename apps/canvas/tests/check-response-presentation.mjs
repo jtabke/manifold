@@ -9,7 +9,14 @@ import {
   project,
   semanticKey,
 } from "../src/regions/document.ts";
-import { createWorksheetProjection } from "../src/regions/worksheetProjection.ts";
+import {
+  createResponseView,
+  responsePath,
+} from "../src/regions/comparisonResponse.ts";
+import {
+  createWorksheetProjection,
+  worksheetProjection,
+} from "../src/regions/worksheetProjection.ts";
 import {
   plotOutputs,
   scaledResponsePlot,
@@ -77,6 +84,7 @@ assert.throws(
         blocker.id === plotId && blocker.kind === "Live response plot",
     ),
 );
+const original = session.state;
 const plot = session.state.plots[0];
 assert.equal(scaledResponsePlot(session.state, plot), plot);
 assert.ok(session.write(input, "length = 200 mm").ok);
@@ -102,6 +110,50 @@ assert.equal(
   "outputs share a single sweep",
 );
 
+// Compare a proposed worksheet without changing the accepted page or its plot.
+const readResponse = createResponseView();
+const compare = (proposal) =>
+  readResponse(original, plot, [original.active], proposal);
+const movedInput = compare(session.state);
+assert.equal(movedInput.domain.high, domain.high);
+assert.equal(movedInput.overlays.length, 2);
+assert.equal(movedInput.overlays[0].x, 0.2);
+assert.equal(movedInput.overlays[0].y, 0.4);
+assert.deepEqual(movedInput.overlays[0].points, movedInput.series[0].points);
+const changed = (id, text) => ({
+  ...original,
+  regions: original.regions.map((r) => (r.id === id ? { ...r, text } : r)),
+});
+const larger = changed(first, "span = 12*length");
+const shifted = compare(larger);
+assert.deepEqual(
+  shifted.overlays.map((l) => l.id),
+  [first],
+);
+assert.equal(shifted.overlays[0].points[80].y, 12 * plot.high);
+assert.equal(Math.max(...shifted.values), 12 * plot.high);
+assert.equal(shifted.series[0].points[80].y, 2 * plot.high);
+const samples = worksheetProjection.diagnostics().curveSamples;
+compare(larger);
+assert.equal(worksheetProjection.diagnostics().curveSamples, samples);
+assert.deepEqual(compare(original).overlays, []);
+assert.deepEqual(
+  compare(changed(incompatible, "area = 2*length^2")).overlays,
+  [],
+);
+assert.deepEqual(compare(changed(first, "span = length^2")).overlays, []);
+assert.deepEqual(compare(changed(input, "length = 30 s")).overlays, []);
+assert.deepEqual(compare({ ...larger, plots: [] }).overlays, []);
+assert.deepEqual(compare(undefined).domain, plot);
+assert.equal(
+  responsePath(
+    [{ x: 0, y: 1 }, { x: 1 }, { x: 2, y: 3 }],
+    "y",
+    (x) => x,
+    (y) => y,
+  ),
+  "M0,1  M2,3",
+);
 const decoded = await decodeWorkspace(archive(session.native()));
 assert.equal(
   decoded.page.regions.find((r) => r.id === first).displayUnit,

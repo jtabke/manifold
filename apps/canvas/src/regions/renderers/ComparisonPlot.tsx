@@ -1,4 +1,4 @@
-import { memo, useId, useMemo, type ReactNode } from "react";
+import { memo, useContext, useId, useMemo, type ReactNode } from "react";
 import { unitLabel } from "../../notebook/math";
 import type { Page, Plot } from "../document";
 import {
@@ -6,14 +6,16 @@ import {
   RESPONSE_COLORS,
   responseQuantity,
   sameResponseUnits,
-  scaledResponsePlot,
 } from "../responsePlot";
 import {
   displayWorksheetValue,
   preferredWorksheetUnit,
 } from "../worksheetDisplayUnit";
 import { worksheetInputUnit } from "../worksheetInputUnit";
-import { project, worksheetProjection } from "../worksheetProjection";
+import { project } from "../worksheetProjection";
+import { createResponseView, responsePath } from "../comparisonResponse";
+import { ProposedResponse } from "./ProposedResponse";
+import { ProposedPage } from "./ProposedPage";
 
 const format = (n: number) => Number(n.toPrecision(4));
 
@@ -35,20 +37,15 @@ export const ComparisonPlot = memo(function ComparisonPlot({
   const gradient = useId();
   const outputs = plotOutputs(plot);
   const input = responseQuantity(p, plot.input);
-  const { low, high } = scaledResponsePlot(page, plot);
-  const readSweep = useMemo(() => worksheetProjection.createSweepView(), []);
-  const series = readSweep(page, { input: plot.input, outputs, low, high }, [
-    page.active,
-  ]);
-  const axis = responseQuantity(p, plot.output) ?? series[0]?.unit;
-  const lines = series.filter((s) => sameResponseUnits(axis, s.unit));
-  const values = lines.flatMap((s) =>
-    s.points.flatMap((pt) =>
-      [pt.y, pt.limit].filter(
-        (n): n is number => n !== undefined && Number.isFinite(n),
-      ),
-    ),
-  );
+  const proposed = useContext(ProposedPage);
+  const readView = useMemo(createResponseView, []);
+  const {
+    domain: { low, high },
+    series: lines,
+    values,
+    axis,
+    overlays,
+  } = readView(page, plot, [page.active], inspect ? proposed : undefined);
   if (!input || !axis || !values.length)
     return (
       <>
@@ -177,23 +174,8 @@ export const ComparisonPlot = memo(function ComparisonPlot({
           {name(plot.input)} {xUnit.label && `(${xUnit.label})`}
         </text>
         {lines.map(({ index, points }) => {
-          const path = (field: "y" | "limit") => {
-            let start = true;
-            return points
-              .map((pt) => {
-                const value = pt[field];
-                if (value === undefined || !Number.isFinite(value)) {
-                  start = true;
-                  return "";
-                }
-                const cmd = start ? "M" : "L";
-                start = false;
-                return `${cmd}${x(pt.x)} ${y(value)}`;
-              })
-              .join(" ");
-          };
           const q = responseQuantity(p, outputs[index]);
-          const trace = path("y");
+          const trace = responsePath(points, "y", x, y);
           return (
             <g key={index} stroke={color(index)} fill="none">
               {inspect &&
@@ -207,7 +189,10 @@ export const ComparisonPlot = memo(function ComparisonPlot({
                   />
                 )}
               {points.some((pt) => pt.limit !== undefined) && (
-                <path d={path("limit")} strokeDasharray="5 4" />
+                <path
+                  d={responsePath(points, "limit", x, y)}
+                  strokeDasharray="5 4"
+                />
               )}
               <path
                 d={trace}
@@ -227,6 +212,16 @@ export const ComparisonPlot = memo(function ComparisonPlot({
             </g>
           );
         })}
+        {overlays.length > 0 && (
+          <ProposedResponse
+            lines={overlays}
+            x={x}
+            y={y}
+            top={15}
+            right={421}
+            color={outputs.length > 1 ? color : undefined}
+          />
+        )}
       </svg>
     </div>
   );

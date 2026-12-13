@@ -1,3 +1,4 @@
+import { ProposedOutputs } from "./ProposedResponse";
 import { AskAgentButton } from "./AskAgentButton";
 import { isDialogEvent } from "../interaction/modalInput";
 import {
@@ -695,6 +696,7 @@ export function ModelObject({
             ))}
         </div>
       )}
+      <ProposedOutputs page={page} model={model.id} outputs={model.outputs} />
       {checkSummary}
       {!dashboard && (
         <footer>

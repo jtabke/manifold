@@ -1,3 +1,4 @@
+import { ProposedOutputs } from "./ProposedResponse";
 import {
   ArrowUpRight,
   GripVertical,
@@ -204,6 +205,7 @@ export function SystemModel({
           </button>
         )
       )}
+      <ProposedOutputs page={page} model={model.id} outputs={model.outputs} />
       <div
         className="sx-model-state"
         aria-label="Model computation"

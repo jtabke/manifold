@@ -1,0 +1,30 @@
+.er-app {
+  --proposed-ink: light-dark(#0e6e7f, #73d6e9);
+}
+.er-app .proposed-response text {
+  fill: var(--proposed-ink);
+  font-weight: 550;
+}
+.proposed-outputs {
+  display: flex;
+  align-items: baseline;
+  gap: 3px 10px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  margin: 5px 0;
+  background: color-mix(
+    in srgb,
+    var(--proposed-ink) 11%,
+    var(--canvas-surface)
+  );
+  color: var(--proposed-ink);
+  border-radius: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.proposed-outputs strong {
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+}

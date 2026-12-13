@@ -1,6 +1,7 @@
 import { AskAgentButton } from "./AskAgentButton";
 import { zoomBand } from "../semanticZoom";
 import {
+  useContext,
   useId,
   useLayoutEffect,
   useMemo,
@@ -10,7 +11,9 @@ import {
 import { ChartSpline, GripVertical, MoreHorizontal, Play } from "lucide-react";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { unitLabel } from "../../notebook/math";
-import { worksheetProjection } from "../worksheetProjection";
+import { createResponseView, responsePath } from "../comparisonResponse";
+import { ProposedResponse, proposedColor } from "./ProposedResponse";
+import { ProposedCaption, ProposedPage } from "./ProposedPage";
 import {
   canAddResponseOutput,
   MAX_RESPONSE_LINES,
@@ -18,7 +21,6 @@ import {
   RESPONSE_COLORS,
   responseQuantity,
   sameResponseUnits,
-  scaledResponsePlot,
 } from "../responsePlot";
 import {
   displayWorksheetValue,
@@ -163,27 +165,18 @@ export function CurveRegion({
   const acceptedInput = responseQuantity(project(session.state), plot.input);
   const outputs = plotOutputs(plot);
   const multiple = outputs.length > 1;
-  const domain =
-    scrub.pointer()?.data.domain ??
-    scaledResponsePlot(page, plot, ids, [acceptedInput?.value]);
-  const { low, high } = domain;
-  const readSweep = useMemo(() => worksheetProjection.createSweepView(), []);
-  const rawSeries = readSweep(
+  const proposed = useContext(ProposedPage);
+  const caption = useContext(ProposedCaption);
+  const readView = useMemo(createResponseView, []);
+  const { domain, series, values, axis, overlays } = readView(
     page,
-    { input: plot.input, outputs, low, high },
+    plot,
     ids,
+    response ? proposed : undefined,
+    scrub.pointer()?.data.domain,
+    acceptedInput?.value,
   );
-  const axis =
-    responseQuantity(p, plot.output) ??
-    rawSeries.find((s) => s.index === 0 && s.unit)?.unit;
-  const series = rawSeries.filter(
-    (s) =>
-      sameResponseUnits(axis, s.unit) &&
-      sameResponseUnits(
-        q,
-        responseQuantity(project(page, s.context), plot.input),
-      ),
-  );
+  const { low, high } = domain;
   const available = new Set(
     series
       .filter((line) =>
@@ -217,13 +210,6 @@ export function CurveRegion({
         ]
       : [];
   });
-  const values = series.flatMap((s) =>
-    s.points.flatMap((pt) =>
-      [pt.y, pt.limit].filter(
-        (v): v is number => v !== undefined && Number.isFinite(v),
-      ),
-    ),
-  );
   const min = values.length
       ? Math.min(...values, ...designs.map((d) => d.value))
       : 0,
@@ -268,13 +254,15 @@ export function CurveRegion({
   const sampleOutputs =
     probe.index === undefined
       ? []
-      : series.flatMap((line) => {
+      : [...series, ...overlays].flatMap((line) => {
           const value = line.points[probe.index!]?.y;
           if (value === undefined || !Number.isFinite(value)) return [];
           const context =
-            ids.length > 1
-              ? page.contexts.find((c) => c.id === line.context)?.label
-              : undefined;
+            "changedLimit" in line
+              ? caption
+              : ids.length > 1
+                ? page.contexts.find((c) => c.id === line.context)?.label
+                : undefined;
           const axisValue = format(yValue(value), 6);
           return [
             {
@@ -284,7 +272,10 @@ export function CurveRegion({
                 (context ? ` (${context})` : ""),
               value: `${axisValue} ${axisUnit}`.trim(),
               y: y(value),
-              color: lineColor(line.index),
+              color:
+                "changedLimit" in line
+                  ? proposedColor(multiple ? lineColor(line.index) : undefined)
+                  : lineColor(line.index),
             },
           ];
         });
@@ -322,23 +313,6 @@ export function CurveRegion({
     if (!hasValues) scrub.cancel();
   }, [hasValues]);
   const guide = preview ?? q?.value;
-  const path = (
-    points: readonly { x: number; y?: number; limit?: number }[],
-    field: "y" | "limit",
-  ) => {
-    let open = false;
-    return points
-      .map((pt) => {
-        if (pt[field] === undefined || !Number.isFinite(pt[field])) {
-          open = false;
-          return "";
-        }
-        const segment = `${open ? "L" : "M"}${x(pt.x)},${y(pt[field]!)}`;
-        open = true;
-        return segment;
-      })
-      .join(" ");
-  };
   return (
     <section
       className={`er-plot ${width < 400 ? "is-narrow" : ""} ${multiple ? "er-multi-response" : ""} ${selected ? "is-selected" : ""}`}
@@ -615,6 +589,11 @@ export function CurveRegion({
               viewBox={`0 0 ${width} ${height}`}
               role="img"
               aria-label="Live response curve"
+              aria-description={
+                overlays.length
+                  ? `${caption} responses are dashed with hollow design points. Read points to compare sampled values.`
+                  : undefined
+              }
               onPointerDown={(e) => {
                 // Shift-click toggles membership in the canvas selection, not the input.
                 if (e.shiftKey) return;
@@ -712,10 +691,13 @@ export function CurveRegion({
                       : "er-alternative-series"
                   } ${dim(s.index) ? "er-response-muted" : ""} ${customColor(s.index) ? "er-custom-response" : ""}`}
                 >
-                  <path className="er-response-line" d={path(s.points, "y")} />
+                  <path
+                    className="er-response-line"
+                    d={responsePath(s.points, "y", x, y)}
+                  />
                   <path
                     className="er-requirement-line"
-                    d={path(s.points, "limit")}
+                    d={responsePath(s.points, "limit", x, y)}
                   />
                 </g>
               ))}
@@ -772,6 +754,17 @@ export function CurveRegion({
                 {multiple ? "Output" : output?.name}
                 {axisUnit ? ` (${axisUnit})` : ""}
               </text>
+              {overlays.length > 0 && (
+                <ProposedResponse
+                  lines={overlays}
+                  x={x}
+                  y={y}
+                  top={top - 12}
+                  right={right}
+                  color={multiple ? lineColor : undefined}
+                  dim={dim}
+                />
+              )}
               {sampleX !== undefined && (
                 <PlotProbeGuide
                   x={x(sampleX)}
