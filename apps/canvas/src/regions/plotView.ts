@@ -1,3 +1,5 @@
+import type { Quantity } from "../notebook/math.ts";
+import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import type { Page, Plot } from "./document.ts";
 import {
   measurementSeries,
@@ -91,6 +93,28 @@ export function plotSettings(page: Page, plot: Plot): PlotSettings {
     extraOutputs: plot.extraOutputs?.slice() ?? [],
     view: structuredClone(plot.view ?? null),
   };
+}
+
+/** Preserve physical limits when the shared worksheet display unit changes. */
+export function convertedRange(
+  range: [number, number],
+  q: Quantity,
+  before?: string,
+  after?: string,
+): [number, number] {
+  const source = preferredWorksheetUnit(q, before),
+    target = preferredWorksheetUnit(q, after);
+  const offset = q.absolute ? 273.15 : 0;
+  const convert = (n: number) => {
+    const base = source?.toBase(n) ?? n + offset;
+    return target?.fromBase(base) ?? base - offset;
+  };
+  const result: [number, number] = [convert(range[0]), convert(range[1])];
+  if (!validBounds(...result))
+    throw Error(
+      "These vertical limits cannot be represented in the selected unit.",
+    );
+  return result;
 }
 
 /** Editor preview and committed edits use exactly the same conversion and validation. */

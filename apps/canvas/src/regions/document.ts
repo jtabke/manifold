@@ -19,6 +19,7 @@ export {
 } from "./worksheetProjection.ts";
 import {
   configuredPlot,
+  convertedRange,
   type PlotSettings,
   type PlotView,
 } from "./plotView.ts";
@@ -1392,6 +1393,19 @@ export class RegionSession {
     );
     this.emit();
   }
+  private convertPlotLimits(edit: PageEdit, id: string, unit?: string) {
+    const before = this.state.regions.find((r) => r.id === id)?.displayUnit;
+    if (before === unit) return;
+    for (const plot of this.state.plots) {
+      if (plot.output !== id || !plot.view?.yRange) continue;
+      const q = responseQuantity(project(this.state), id);
+      if (!q) continue;
+      const yRange = convertedRange(plot.view.yRange, q, before, unit);
+      if (plot.view.yScale && yRange[0] <= 0)
+        throw Error("Choose positive limits for the logarithmic plot.");
+      edit.plot(plot.id)!.view = { ...plot.view, yRange };
+    }
+  }
   setEquationDisplay(id: string, changes: EquationDisplayEdit) {
     const { mode, width, unit } = changes;
     if (mode === undefined && width === undefined && unit === undefined)
@@ -1430,6 +1444,7 @@ export class RegionSession {
         worksheetDisplayUnit(quantity, label);
         region.displayUnit = label;
       } else delete region.displayUnit;
+      this.convertPlotLimits(edit, id, region.displayUnit);
     }
     if (
       old.equationDisplay !== region.equationDisplay ||
@@ -1450,6 +1465,7 @@ export class RegionSession {
       worksheetDisplayUnit(quantity, unit);
       region.displayUnit = unit;
     } else delete region.displayUnit;
+    this.convertPlotLimits(edit, id, region.displayUnit);
     if (
       this.state.regions.find((r) => r.id === id)?.displayUnit !==
       region.displayUnit

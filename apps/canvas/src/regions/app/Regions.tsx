@@ -6876,7 +6876,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           vary={(input, anchor, value) =>
                             startVariation(input, anchor, undefined, value)
                           }
-                          configure={(settings) => {
+                          configure={(settings, units) => {
                             if (
                               !beforeModelAction() ||
                               session.document !== acceptedDocument
@@ -6884,7 +6884,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                               throw Error(
                                 "Finish the current edit, then reopen this plot.",
                               );
-                            session.configurePlot(plot.id, settings);
+                            session.atomic((staged) => {
+                              for (const [id, unit] of Object.entries(units))
+                                staged.setResultDisplayUnit(id, unit);
+                              staged.configurePlot(plot.id, settings);
+                            });
                           }}
                           finishInput={finishValue}
                           commands={() => paletteOpen("search")}

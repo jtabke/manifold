@@ -245,6 +245,19 @@ try {
     assert.equal(saved.series[1].axisUnit, "kW");
     assert.deepEqual(saved.settings.view.yRange, [0.001, 0.2]);
     assert.equal(saved.series[1].panel, 0);
+    const compared = await mcpCall("inspect_plot", {
+      id,
+      compareSamples: { from: 0, to: 80 },
+    });
+    assert.equal(compared.interval.outputs[0].unit, "kW");
+    assert.equal(compared.interval.outputs[0].delta, 0.12);
+    session.setResultDisplayUnit(power, "W");
+    assert.deepEqual(inspectViaSession().view.yRange, [1, 200]);
+    session.setEquationDisplay(power, { unit: "kW" });
+    assert.deepEqual(inspectViaSession().view.yRange, [0.001, 0.2]);
+    function inspectViaSession() {
+      return session.state.plots.find((p) => p.id === id);
+    }
   } finally {
     mcp.close();
   }

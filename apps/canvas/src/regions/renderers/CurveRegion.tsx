@@ -106,7 +106,7 @@ export function CurveRegion({
   previewOnMove: boolean;
   previewOnRelease: boolean;
   vary: (input: string, anchor: Element, value?: number) => void;
-  configure: (settings: PlotSettings) => void;
+  configure: (settings: PlotSettings, units: Record<string, string>) => void;
   finishInput: () => void;
   commands: () => void;
   askAgent: (at: Point) => void;
@@ -398,12 +398,12 @@ export function CurveRegion({
           contexts={ids}
           proposed={proposed}
           close={() => setEditor(undefined)}
-          save={(settings) => {
+          save={(settings, units) => {
             if (session.document !== editor || page !== session.state)
               throw Error(
                 "The worksheet changed. Close and reopen the plot to review current values.",
               );
-            configure(settings);
+            configure(settings, units);
           }}
         />
       )}

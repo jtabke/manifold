@@ -677,7 +677,9 @@ as one edit, including the visible horizontal range. Undo restores the prior plo
   a different unit dimension automatically stacks the outputs.
 - Enter horizontal limits in the input’s authored unit. For a shared vertical
   axis, clear **Automatic limits** to set bounds in the primary output’s display
-  unit. Logarithmic axes require positive limits. A log X plot uses 81
+  unit. Use **Display units** to preview compatible output units. Applying them
+  updates the same worksheet results and converts their manual plot limits.
+  Clear a unit field to restore automatic units. Logarithmic axes require positive limits. A log X plot uses 81
   geometrically spaced samples. Nonpositive log values and undefined samples
   leave gaps. Zooming into a region resamples the equations.
 - For measured points, import a CSV with units in brackets at the end of each

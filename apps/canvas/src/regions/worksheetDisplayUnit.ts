@@ -16,7 +16,8 @@ export function worksheetDisplayUnit(q: Quantity, label: string) {
     (value - (unit.absolute ? 273.15 : 0)) / scale;
   if (!Number.isFinite(fromBase(q.value)))
     throw Error("The result is out of range in this unit.");
-  return { label, fromBase };
+  const toBase = (n: number) => n * scale + (unit.absolute ? 273.15 : 0);
+  return { label, fromBase, toBase };
 }
 
 /** Stored preferences can become incompatible after a formula edit. */

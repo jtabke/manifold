@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowLeft,
@@ -17,6 +17,7 @@ import { unitLabel } from "../../notebook/math";
 import {
   canStackOutput,
   configuredPlot,
+  convertedRange,
   plotSettings,
   type PlotSettings,
   type PlotView,
@@ -28,7 +29,10 @@ import {
   responseQuantity,
   scaledResponsePlot,
 } from "../responsePlot";
-import { preferredWorksheetUnit } from "../worksheetDisplayUnit";
+import {
+  worksheetDisplayUnit,
+  preferredWorksheetUnit,
+} from "../worksheetDisplayUnit";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { project } from "../worksheetProjection";
 import { plotInterval } from "../plotInterval";
@@ -41,13 +45,13 @@ type Props = {
   plot: Plot;
   contexts: [string] | [string, string];
   proposed?: Page;
-  save: (settings: PlotSettings) => void;
+  save: (settings: PlotSettings, units: Record<string, string>) => void;
   close: () => void;
 };
 const rounded = (n: number) => Number(n.toPrecision(10));
 
 export function PlotEditor({
-  page,
+  page: sourcePage,
   plot,
   contexts,
   proposed,
@@ -55,6 +59,24 @@ export function PlotEditor({
   close,
 }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
+  const rangeLabel = useRef(
+    sourcePage.regions.find((r) => r.id === plot.output)?.displayUnit,
+  );
+  const [units, setUnits] = useState<Record<string, string>>({});
+  const page = useMemo(
+    () =>
+      Object.keys(units).length
+        ? {
+            ...sourcePage,
+            regions: sourcePage.regions.map((r) =>
+              Object.hasOwn(units, r.id)
+                ? { ...r, displayUnit: units[r.id].trim() || undefined }
+                : r,
+            ),
+          }
+        : sourcePage,
+    [sourcePage, units],
+  );
   const [initial] = useState(() =>
     plotSettings(page, scaledResponsePlot(page, plot, contexts)),
   );
@@ -88,10 +110,18 @@ export function PlotEditor({
     view = draft.view ?? {},
     m = view.measurements;
   const table = tables.find((t) => t.dataset === m?.dataset);
-  const settings = auto ? { ...draft, view: null } : draft;
+  const settings: PlotSettings = auto ? { ...draft, view: null } : draft;
+  const axes = view.layout ? [plot.output, ...extraOutputs] : [plot.output];
+  const appliedUnits = Object.fromEntries(
+    Object.entries(units).filter(([id]) => axes.includes(id)),
+  );
   let preview: Plot | undefined,
     error = "";
   try {
+    for (const [id, unit] of Object.entries(appliedUnits)) {
+      const q = responseQuantity(p, id);
+      if (unit.trim() && q) worksheetDisplayUnit(q, unit.trim());
+    }
     preview = configuredPlot(page, plot, settings);
   } catch (e) {
     error = (e as Error).message;
@@ -488,6 +518,58 @@ export function PlotEditor({
                 </label>
               )}
               {view.yRange && rangeFields(false)}
+              <details className="pe-units">
+                <summary>Display units</summary>
+                {axes.map((id) => {
+                  const q = responseQuantity(p, id);
+                  if (!q) return null;
+                  const original = sourcePage.regions.find(
+                    (r) => r.id === id,
+                  )?.displayUnit;
+                  return (
+                    <label key={id}>
+                      {name(id)}
+                      <input
+                        type="text"
+                        aria-label={"Display unit for " + name(id)}
+                        maxLength={60}
+                        placeholder={unitLabel(q) || "Automatic"}
+                        value={units[id] ?? original ?? ""}
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          if (id === plot.output) {
+                            const label = value.trim();
+                            // Retain the last valid scale while the text field is incomplete.
+                            if (!label || preferredWorksheetUnit(q, label)) {
+                              if (view.yRange) {
+                                try {
+                                  change({
+                                    yRange: convertedRange(
+                                      view.yRange,
+                                      q,
+                                      rangeLabel.current,
+                                      label,
+                                    ),
+                                  });
+                                } catch (e) {
+                                  message((e as Error).message);
+                                  return;
+                                }
+                              }
+                              rangeLabel.current = label;
+                            }
+                          }
+                          setUnits({ ...units, [id]: value });
+                        }}
+                      />
+                    </label>
+                  );
+                })}
+                <p>
+                  Also updates the worksheet result. Clear a field for automatic
+                  units.
+                </p>
+              </details>
               <label className="pe-check">
                 <input
                   type="checkbox"
@@ -575,6 +657,10 @@ export function PlotEditor({
                   ),
                   view: {},
                 });
+                setUnits({});
+                rangeLabel.current = sourcePage.regions.find(
+                  (r) => r.id === plot.output,
+                )?.displayUnit;
                 setPins(undefined);
                 setAuto(true);
                 setSelect(false);
@@ -599,7 +685,7 @@ export function PlotEditor({
           disabled={!preview}
           onClick={() => {
             try {
-              save(settings);
+              save(settings, appliedUnits);
               dismiss();
             } catch (e) {
               message((e as Error).message);

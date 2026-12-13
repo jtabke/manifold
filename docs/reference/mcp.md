@@ -488,6 +488,9 @@ to retain. You can also use a prior `createPlot` alias in the same batch.
 - Set `xScale` or `yScale` inside `view` to `"log"` for a logarithmic axis.
   Omit either for linear scaling. Only a shared axis accepts
   `yRange: [minimum, maximum]` in `outputUnit`. Log limits must be positive.
+  To change the display unit, use `setResultDisplayUnit` with the output
+  `region` and `unit` before `configurePlot` in the same batch. This also changes
+  the worksheet display and converts existing fixed vertical limits.
 - Choose a dataset and two distinct zero-based column indices from
   `measurementOptions.items[].x` and `.y`. Match the physical meanings of the
   columns to the input and primary output. The CSV headers must include

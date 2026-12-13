@@ -323,3 +323,26 @@
     font-size: 11px;
   }
 }
+.pe-units summary {
+  cursor: pointer;
+  color: var(--canvas-accent);
+  padding: 4px 0;
+}
+.pe-units label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  margin-block: 6px;
+  overflow-wrap: anywhere;
+}
+.pe-units input {
+  width: 45%;
+  min-width: 70px;
+  border-radius: 6px;
+  border: 1px solid var(--canvas-border);
+  padding: 6px 8px;
+  background: var(--canvas-bg);
+  color: var(--canvas-text);
+  font: inherit;
+}
