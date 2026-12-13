@@ -56,7 +56,9 @@ await withCanvasBrowser(async (browser) => {
   await page.keyboard.press("Escape");
   await expect(review).toBeHidden();
   expect(await state()).toEqual(before);
-  await open();
+  await curve.focus();
+  await button("Create model").click();
+  await expect(review).toBeVisible();
   await review.getByLabel("Model name").fill("Heater power");
   await review.getByLabel("Input resistance").uncheck();
   await review.getByText(/More outputs/).click();
@@ -94,7 +96,18 @@ await withCanvasBrowser(async (browser) => {
   expect(await state()).toEqual(before);
   await button("Redo").click();
   await expect(card).toBeVisible();
+  // Redo renders synchronously. Wait for the browser's storage transaction
+  // and verify the original model identity before reloading the document.
+  expect((await state()).models).toEqual([model]);
   await page.reload();
+  await expect(card).toBeVisible();
+  await button("New dashboard").click();
+  const board = page.getByRole("region", { name: "Model dashboard" });
+  await board.getByRole("slider", { name: "Adjust supply" }).press("End");
+  await expect(board).toContainText("Failed");
+  await board.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(board).toContainText("18 W");
+  await page.getByRole("tab", { name: "Overview", exact: true }).click();
   await button("Open calculations for Heater power").click();
   await expect(row(power)).toBeVisible();
   await expect(curve).toBeVisible();
