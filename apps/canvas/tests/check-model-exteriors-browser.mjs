@@ -67,6 +67,15 @@ await withCanvasBrowser(async (browser) => {
   await expect(menu).toBeHidden();
   await expect(card.locator(".mx-input").first()).toContainText("y");
   await expect(button("Inspect model output a")).toContainText("6 m");
+  await show("interface");
+  await button("Expand model Span").click();
+  await expect(
+    card.locator(".nm-brief-inputs [data-quantity-id]").first(),
+  ).toHaveAttribute("data-quantity-id", y);
+  await expect(
+    card.locator(".nm-outputs [data-quantity-id]").first(),
+  ).toHaveAttribute("data-quantity-id", a);
+  await button("Fold model Span").click();
   await show("results");
   await expect(card.locator(".mx-output").first()).toContainText("6 m");
   await expect(card.locator(".mx-output")).toHaveCount(2);

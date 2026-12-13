@@ -65,6 +65,11 @@ await withCanvasBrowser(async (browser) => {
   await expect(region(t)).not.toHaveAttribute("data-zoom-summary", "true");
   await expect(curve).toHaveAttribute("data-zoom-summary", "true");
   await expect(curve.locator("header")).toContainText("12 m");
+  await region(u).click({ position: { x: 2, y: 2 } });
+  await expect(region(u)).toHaveAttribute("data-equation-display", "full");
+  await expect(
+    region(u).getByRole("button", { name: "Edit u", exact: true }),
+  ).toBeVisible();
   await changeZoom("in", "detail");
   await expect(region(u)).toHaveAttribute("data-equation-display", "full");
   await expect(card.getByLabel("Model calculation preview")).toContainText("y");

@@ -20,6 +20,7 @@ import {
   type AppearanceChange,
 } from "./ModelAppearance";
 import { display } from "../../notebook/math";
+import { exteriorPortOrder } from "../modelExteriorView";
 import { ModelExteriorPreview } from "./ModelExteriorPreview";
 import {
   project,
@@ -389,7 +390,8 @@ export function ModelObject({
     checks = modelChecks(page, model),
     issues = checks.filter((c) => !c.pass),
     failed = issues.length > 0,
-    result = model.presentation?.primaryOutput || model.outputs[0],
+    ports = exteriorPortOrder(model),
+    result = ports.outputs[0],
     status = needsReview
       ? "Interface changed"
       : blocked
@@ -471,7 +473,7 @@ export function ModelObject({
   const outputRows = model.outputs.length > 0 && (
     <div className="nm-ports nm-outputs">
       <small>OUTPUTS</small>
-      {model.outputs.map((id) => (
+      {ports.outputs.map((id) => (
         <div key={id}>
           <button
             aria-label={`Inspect model output ${modelLabel(page, id)}`}
@@ -611,7 +613,7 @@ export function ModelObject({
               onDoubleClick={(e) => e.stopPropagation()}
             >
               <summary>Model ports</summary>
-              {inputRows(model.inputs)}
+              {inputRows(ports.inputs)}
               {outputRows}
             </details>
           )}
@@ -659,7 +661,7 @@ export function ModelObject({
           {model.inputs.length > 0 && (
             <div className="nm-ports">
               <small>INPUTS</small>
-              {inputRows(model.inputs)}
+              {inputRows(ports.inputs)}
             </div>
           )}
           {outputRows}

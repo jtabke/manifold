@@ -16,6 +16,16 @@ export const exteriorLabels = {
   response: "Response preview",
   artifact: "Selected artifact",
 };
+/** Presentation order only. The model's port order and bindings stay intact. */
+export function exteriorPortOrder(model: NestedModel) {
+  const first = (ids: string[], id?: string) =>
+    id && ids.includes(id) ? [id, ...ids.filter((i) => i !== id)] : ids;
+  return {
+    inputs: first(model.inputs, model.presentation?.exploreInput),
+    outputs: first(model.outputs, model.presentation?.primaryOutput),
+  };
+}
+
 export function exteriorNeedsSource(kind: ModelExterior["kind"]) {
   return kind === "equation" || kind === "response" || kind === "artifact";
 }

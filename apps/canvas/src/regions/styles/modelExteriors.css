@@ -80,6 +80,9 @@
 .nm-object[data-distant] .nm-check {
   font-size: 16px;
 }
+.nm-object[data-distant]:not(:hover, .is-selected, :focus-within) footer {
+  opacity: 0;
+}
 .nm-object[data-distant] footer {
   margin-top: 2px;
 }

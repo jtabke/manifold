@@ -7,7 +7,7 @@ import { ScrubNumber, type Scrub } from "./Interactions";
 import "../styles/modelExteriors.css";
 import { readCsv } from "../dataSources";
 import type { NestedModel } from "../models";
-import { exteriorSource } from "../modelExteriorView";
+import { exteriorSource, exteriorPortOrder } from "../modelExteriorView";
 import { ExternalReferenceView } from "./ExternalReferenceView";
 
 /** Each exterior uses the current worksheet projection and original source IDs. */
@@ -34,10 +34,7 @@ export function ModelExteriorPreview({
 }) {
   const view = model.presentation?.exterior;
   if (!view || view.kind === "interface") return null;
-  const first = (ids: string[], id?: string) =>
-    id && ids.includes(id) ? [id, ...ids.filter((i) => i !== id)] : ids;
-  const outputs = first(model.outputs, model.presentation?.primaryOutput);
-  const inputs = first(model.inputs, model.presentation?.exploreInput);
+  const { inputs, outputs } = exteriorPortOrder(model);
   const inputControl = (id: string) => {
     const control = scrub?.(id);
     return (
@@ -120,7 +117,7 @@ export function ModelExteriorPreview({
       <div className="mx-preview mx-unavailable" role="status">
         {view.source
           ? "Preview source unavailable"
-          : "Choose a preview source in Appearance"}
+          : "Choose a preview source in Model options"}
       </div>
     );
   const region = page.regions.find((r) => r.id === source.id),
