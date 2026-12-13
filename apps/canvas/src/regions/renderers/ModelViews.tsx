@@ -1,3 +1,4 @@
+import { AskAgentButton } from "./AskAgentButton";
 import { isDialogEvent } from "../interaction/modalInput";
 import {
   useEffect,
@@ -333,6 +334,7 @@ export function ModelObject({
   select,
   enter,
   openTab,
+  askAgent,
   inspect,
   openSource,
   connect,
@@ -361,6 +363,7 @@ export function ModelObject({
   select: () => void;
   enter: () => void;
   openTab?: () => void;
+  askAgent?: (at: Point) => void;
   inspect: (id: string) => void;
   openSource: (id: string) => void;
   connect: (id: string) => void;
@@ -559,6 +562,7 @@ export function ModelObject({
         )}
         <ModelGlyph model={model} />
         <h2>{system ? shortName(model.name) : model.name}</h2>
+        {askAgent && <AskAgentButton name={model.name} ask={askAgent} />}
         <ModelAppearance page={page} model={model} change={changeAppearance} />
         {openTab && (
           <button

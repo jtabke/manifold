@@ -22,6 +22,8 @@ const names = [
   "check-agent.mjs",
   "check-canvas-assistant.mjs",
   "check-assistant-diagrams.mjs",
+  "check-assistant-focus.mjs",
+  "check-assistant-focus-browser.mjs",
   "check-canvas-mcp.mjs",
   "check-json-canvas-export.mjs",
   "check-agent-cli.mjs",

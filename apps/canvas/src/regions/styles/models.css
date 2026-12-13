@@ -532,3 +532,9 @@
     serif;
   color: var(--canvas-text, #38303f);
 }
+
+@media (hover: hover) {
+  .nm-object:not(:hover, :focus-within, .is-selected) .er-ask-object {
+    opacity: 0;
+  }
+}

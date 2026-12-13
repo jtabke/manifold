@@ -148,6 +148,12 @@ for Automatic). These settings do not change the source, dependencies, or quanti
 Plot and analysis creation never implicitly compute. Declared model input units govern
 numeric edits; worksheet projections may use different solver units.
 
+In built-in chat, a request can include stable object IDs chosen in the composer. These IDs
+can differ from the live selection in `inspect_canvas` → `attention.selection`. Resolve the
+request IDs with `inspect_canvas` or `inspect_workspace` and use the existing validated edits.
+Attaching an object grants no additional access. External clients can use the live selection
+or IDs supplied by the user. Drafts and their attachment controls stay private to the composer.
+
 For canvas tabs, read `inspect_canvas` → `attention.tabs`. The active ID,
 optional comparison ID and tab list describe the user's local views of one
 live worksheet. Each item includes its camera, selection and model scope

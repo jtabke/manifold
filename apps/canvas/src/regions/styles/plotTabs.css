@@ -131,3 +131,10 @@
 .er-plot-samples tr:hover {
   background: var(--canvas-accent-tint);
 }
+
+.er-app .er-live-plot-controls button.er-ask-object {
+  color: var(--canvas-accent);
+}
+.er-app .er-plot.is-narrow .er-live-plot-controls button {
+  padding-inline: 1px;
+}

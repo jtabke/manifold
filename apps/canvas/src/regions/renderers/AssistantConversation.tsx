@@ -497,7 +497,11 @@ export function AssistantConversation({
   connection: AssistantConnectionState;
   resolve: (proposal: AssistantProposal, apply: boolean) => void;
   reveal: (id: string, input?: string) => Promise<boolean>;
-  editPrompt: (value: string, images: AssistantTurn["images"]) => void;
+  editPrompt: (
+    value: string,
+    images: AssistantTurn["images"],
+    ids: string[],
+  ) => void;
   hasDraft: boolean;
 }) {
   if (!turns.length) return null;
@@ -572,7 +576,9 @@ export function AssistantConversation({
                         ? "Your current draft is preserved"
                         : "Load the prompt into the composer without sending"
                     }
-                    onClick={() => editPrompt(turn.prompt, turn.images)}
+                    onClick={() =>
+                      editPrompt(turn.prompt, turn.images, turn.selection)
+                    }
                   >
                     Edit and resend
                   </button>

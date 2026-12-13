@@ -1,3 +1,6 @@
+import { AssistantFocusPicker } from "./AssistantFocusPicker";
+import { assistantFocusStarters } from "../assistantFocus";
+import { useAssistantDraftFocus } from "../app/useAssistantDraftFocus";
 import {
   useEffect,
   useEffectEvent,
@@ -13,6 +16,8 @@ import {
   useAssistantSetup,
 } from "./AssistantConnection";
 import {
+  AtSign,
+  Sparkles,
   ArrowDown,
   ArrowUp,
   MessageSquare,
@@ -91,7 +96,7 @@ export function CanvasAssistant({
   }) => void;
   reveal: (id: string, input?: string) => Promise<boolean>;
   canvas: AssistantCanvasPort;
-  anchor: Point;
+  anchor: Point & { focus?: string[] };
   session: RegionSession;
   selection: string[];
   edits: WorkspaceEdits;
@@ -135,15 +140,19 @@ export function CanvasAssistant({
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const windowControls = useAssistantWindow(anchor);
   const movable = floating && !windowControls.compact;
-  const [excluded, setExcluded] = useState<string[]>([]);
+  const [picking, setPicking] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
-  const attached = selection.filter((id) => !excluded.includes(id));
-  const contextName = (id: string) =>
-    session.document.items.get(id)?.label ||
-    session.state.regions
-      .find((region) => region.id === id)
-      ?.text.slice(0, 60) ||
-    "Canvas object";
+  const hasDraft =
+    !!prompt.trim() || screenshots.length > 0 || preparingScreenshots;
+  const focus = useAssistantDraftFocus(session, selection, anchor, hasDraft);
+  const { attached, name: contextName } = focus;
+  const closePicker = () => {
+    setPicking(false);
+    requestInput.current?.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    if (minimized) setPicking(false);
+  }, [minimized]);
   const holdReading = () => {
     changingPresentation.current = false;
     readingHold.current = true;
@@ -236,7 +245,8 @@ export function CanvasAssistant({
       document.removeEventListener("selectionchange", selectedHistory);
   }, [minimized]);
   const focusComposer = useEffectEvent(() => {
-    if (!minimized && !externalAgentSetupOpen) requestInput.current?.focus();
+    if (!minimized && !externalAgentSetupOpen && !picking)
+      requestInput.current?.focus();
   });
   const hideConnectedSettings = useEffectEvent(() => {
     if (connection === "ready" && !externalAgentSetupOpen)
@@ -261,11 +271,15 @@ export function CanvasAssistant({
   const waitingToDispatch = !busy && !!queue.messages.length && !queue.paused;
   const connecting =
     submitting || setup.starting || connection === "connecting";
-  const hasDraft =
-    !!prompt.trim() || screenshots.length > 0 || preparingScreenshots;
+  const suggested = focus.primary
+    ? assistantFocusStarters(focus.primary, readOnly)
+    : [];
+  const contextual = suggested.length > 0;
+  const draftRevision = useRef(0);
   const requiresImageModel =
     screenshots.length > 0 && setup.acceptsImages === false;
   const canSend =
+    !focus.warning &&
     !setup.loading &&
     !waitingToDispatch &&
     !preparingScreenshots &&
@@ -307,6 +321,7 @@ export function CanvasAssistant({
   const send = async () => {
     if (connecting || !canSend) return;
     const text = prompt;
+    const revision = draftRevision.current;
     const images = screenshots;
     cancelledSend.current = false;
     readingHold.current = false;
@@ -324,6 +339,7 @@ export function CanvasAssistant({
       setup.preferences,
     );
     if (sent) {
+      if (draftRevision.current === revision) focus.release();
       setPrompt((draft) => (draft === text ? "" : draft));
       setScreenshots((draft) =>
         draft.filter((image) => !images.includes(image)),
@@ -369,6 +385,10 @@ export function CanvasAssistant({
           if (event.key === "Escape" && !event.nativeEvent.isComposing) {
             event.preventDefault();
             event.stopPropagation();
+            if (picking) {
+              closePicker();
+              return;
+            }
             if (windowControls.cancel()) return;
             if (readingExpanded) setReadingExpanded(false);
             else hideChat();
@@ -551,16 +571,22 @@ export function CanvasAssistant({
                 className="assistant-welcome"
                 aria-label="Get started with the assistant"
               >
-                <span className="assistant-welcome-icon">
-                  <MessageSquare size={24} aria-hidden="true" />
-                </span>
-                <h3>Work through this canvas</h3>
+                <div className="assistant-focus-heading">
+                  <Sparkles size={16} aria-hidden="true" />
+                  {contextual ? focus.primary?.kind : "Canvas"}
+                </div>
+                <h3>
+                  {contextual
+                    ? focus.primary?.label
+                    : "Work through this canvas"}
+                </h3>
                 <p>
-                  Ask about an equation, check an assumption, or propose a
-                  change. You decide what gets applied.
+                  {contextual
+                    ? "Choose a question to edit, or write your own."
+                    : "Ask about a calculation or check an assumption. Type @ to include specific objects."}
                 </p>
                 <div className="assistant-starters">
-                  {starters.map((starter) => (
+                  {(contextual ? suggested : starters).map((starter) => (
                     <button
                       key={starter.label}
                       type="button"
@@ -585,7 +611,8 @@ export function CanvasAssistant({
                 resolve={resolve}
                 reveal={reveal}
                 hasDraft={hasDraft}
-                editPrompt={(value, images) => {
+                editPrompt={(value, images, ids) => {
+                  focus.pin(ids);
                   setPrompt(value);
                   setScreenshots(images);
                   setScreenshotError("");
@@ -654,6 +681,7 @@ export function CanvasAssistant({
                       onClick={() => {
                         const queued = takeQueued(message.id);
                         if (queued) {
+                          focus.pin(queued.selection);
                           setPrompt(queued.prompt);
                           setScreenshots(queued.images);
                           setScreenshotError("");
@@ -689,35 +717,67 @@ export function CanvasAssistant({
             }}
           >
             <div className="assistant-composer-surface">
-              {selection.length > 0 && (
-                <div
-                  className="assistant-context assistant-context-chips"
-                  aria-label="Canvas context"
-                  role="group"
+              <div
+                className="assistant-context assistant-context-chips"
+                aria-label="Canvas context"
+                role="group"
+              >
+                <button
+                  type="button"
+                  className="assistant-add-focus"
+                  aria-label="Add canvas context"
+                  title="Add canvas context · @"
+                  data-assistant-picker-trigger=""
+                  aria-haspopup="listbox"
+                  aria-expanded={picking}
+                  disabled={connecting || attached.length >= focus.limit}
+                  onClick={() => (picking ? closePicker() : setPicking(true))}
                 >
-                  {attached.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className="assistant-context-chip"
-                      aria-label={`Remove ${contextName(id)} from request focus`}
-                      title="Remove from request focus; worksheet remains inspectable"
-                      onClick={() => setExcluded((prior) => [...prior, id])}
-                    >
-                      <span>{contextName(id)}</span>
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  ))}
-                  {attached.length < selection.length && (
-                    <button
-                      type="button"
-                      className="assistant-context-chip"
-                      onClick={() => setExcluded([])}
-                    >
-                      Use selection
-                    </button>
-                  )}
-                </div>
+                  <AtSign size={14} aria-hidden="true" />
+                  {!attached.length && "Add context"}
+                </button>
+                {attached.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="assistant-context-chip"
+                    data-missing={!focus.available(id) || undefined}
+                    disabled={connecting}
+                    aria-label={`Remove ${contextName(id)} from request focus`}
+                    title={`Remove ${contextName(id)} from this request`}
+                    onClick={() => focus.remove(id)}
+                  >
+                    <span>{contextName(id)}</span>
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                ))}
+                {focus.different && selection.length > 0 && (
+                  <button
+                    type="button"
+                    className="assistant-use-selection"
+                    disabled={connecting}
+                    title="Replace the attached objects with the current selection"
+                    onClick={() => focus.pin(selection)}
+                  >
+                    Use selection
+                  </button>
+                )}
+              </div>
+              {focus.warning && (
+                <p role="alert" className="assistant-error">
+                  {focus.warning}
+                </p>
+              )}
+              {picking && !minimized && (
+                <AssistantFocusPicker
+                  objects={focus.objects}
+                  attached={attached}
+                  add={(id) => {
+                    focus.add(id);
+                    closePicker();
+                  }}
+                  close={() => setPicking(false)}
+                />
               )}
               <span
                 className="assistant-visually-hidden"
@@ -747,7 +807,10 @@ export function CanvasAssistant({
                   ref={requestInput}
                   maxLength={10000}
                   value={prompt}
-                  onChange={(event) => setPrompt(event.target.value)}
+                  onChange={(event) => {
+                    draftRevision.current++;
+                    setPrompt(event.target.value);
+                  }}
                   onPaste={(event) => {
                     const images = Array.from(event.clipboardData.files).filter(
                       (file) => file.type.startsWith("image/"),
@@ -763,9 +826,26 @@ export function CanvasAssistant({
                       ? "Queue a follow-up…"
                       : readOnly
                         ? "Ask about the canvas…"
-                        : "Ask about or edit the canvas…"
+                        : "Ask a question or type @…"
                   }
                   onKeyDown={(event) => {
+                    if (
+                      event.key === "@" &&
+                      !event.nativeEvent.isComposing &&
+                      !connecting &&
+                      attached.length < focus.limit
+                    ) {
+                      const field = event.currentTarget;
+                      if (
+                        field.selectionStart === field.selectionEnd &&
+                        (!field.selectionStart ||
+                          /\s/.test(field.value[field.selectionStart - 1]))
+                      ) {
+                        event.preventDefault();
+                        setPicking(true);
+                        return;
+                      }
+                    }
                     if (
                       event.key === "Enter" &&
                       !event.shiftKey &&

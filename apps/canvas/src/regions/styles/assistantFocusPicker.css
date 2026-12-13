@@ -1,0 +1,100 @@
+.canvas-assistant .assistant-focus-picker {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  background: var(--canvas-surface);
+  color: var(--canvas-text);
+  border: 1px solid var(--canvas-border);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px var(--canvas-shadow);
+  font: inherit;
+  overflow: hidden;
+}
+.assistant-focus-picker:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.assistant-focus-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px 7px 14px;
+  color: var(--canvas-muted);
+  border-bottom: 1px solid var(--canvas-border);
+}
+.assistant-focus-search:focus-within > svg {
+  color: var(--canvas-accent);
+}
+.canvas-assistant .assistant-focus-search input {
+  background: transparent;
+  padding: 6px 0;
+  font-size: 13px;
+  border: 0;
+  outline: none;
+  flex: 1;
+}
+.canvas-assistant .assistant-focus-search input::placeholder {
+  color: var(--canvas-muted);
+}
+.canvas-assistant .assistant-focus-picker button {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 6px;
+  display: grid;
+  align-items: center;
+}
+.assistant-focus-picker [role="listbox"] {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 5px;
+  scroll-padding: 5px;
+}
+.assistant-focus-picker [role="listbox"]:empty {
+  display: none;
+}
+.canvas-assistant .assistant-focus-picker [role="option"] {
+  text-align: left;
+  width: 100%;
+  grid-template-columns: 16px minmax(0, 1fr) auto 14px;
+  gap: 9px;
+  padding: 8px 9px;
+  line-height: 1.45;
+}
+.canvas-assistant .assistant-focus-picker [aria-selected="true"],
+.canvas-assistant
+  .assistant-focus-picker
+  [aria-selected="true"]:hover:not(:disabled) {
+  background: var(--canvas-accent-tint);
+}
+.assistant-focus-picker [role="option"] svg {
+  color: var(--canvas-accent);
+}
+.assistant-focus-picker [role="option"] :is(strong, small) {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.assistant-focus-picker strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.assistant-focus-kind {
+  color: var(--canvas-muted);
+  font-size: 11px;
+  text-transform: capitalize;
+}
+.canvas-assistant .assistant-focus-picker [aria-disabled="true"] {
+  cursor: default;
+  color: var(--canvas-muted);
+}
+.canvas-assistant .assistant-focus-picker p {
+  margin: 0;
+  padding: 15px;
+  color: var(--canvas-muted);
+  text-align: center;
+}

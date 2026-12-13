@@ -165,10 +165,10 @@ Use worksheet tabs for side-by-side comparison.
 The assistant is optional: the canvas works without it. Start Manifold normally with
 `make canvas`; no second terminal, separate companion startup or copied connection URL is needed.
 
-1. Right-click a canvas point and choose **Ask agent** to open the dockable Agent panel.
-   You can also use **Ask agent** on a scalar model card or select **Ask assistant** in the
-   document header to open the built-in assistant directly.
-   The invocation point is retained as context; move or collapse the panel without changing it.
+1. Select the sparkle on a model card or live response plot to ask about that object.
+   This also works on dashboard cards. You can right-click an object and choose **Ask agent**,
+   use **Ask agent** on a scalar model or open **Ask assistant** from the document header.
+   The panel remembers where you opened it even if you move or collapse it.
 2. Type a question or request, such as “Set displacement to 3 mm and explain the effect.”
    **Enter** sends; **Shift+Enter** inserts a newline. The first request connects automatically
    using the detected Pi provider, default model and credentials. Opening the panel alone does
@@ -176,11 +176,16 @@ The assistant is optional: the canvas works without it. Start Manifold normally 
 3. In the default **Review edits** mode, review the proposed changes and diagnostics.
    **Apply edit** accepts the exact transaction as one Undo step; **Dismiss** changes nothing.
 
-The panel shows connection status, starter suggestions and a bottom composer with named selection
-chips. Remove a chip to exclude that object from the request's focus, or choose **Use selection**
-to reattach the current selection. This is a focus hint, not an access restriction: the assistant
-can still inspect the worksheet. **What the assistant can access** explains provider access and
-approval boundaries. Suggestions fill a draft without sending it or replacing existing text.
+The panel offers questions specific to the attached object. Choosing one fills an editable
+draft. Type `@` at the start of a word or click **@** to find objects by name or type, including
+equations inside folded models. Use the arrow keys and **Enter** to attach a match or **Esc**
+to return to the draft.
+
+The names above the message show which objects you are asking about. Once you start writing,
+selecting another object leaves the draft focused on the original objects. Editing a queued
+question restores its attachments. Click a name to remove it or choose **Use selection** to
+replace the list. The assistant can still inspect the worksheet. **What the assistant can access**
+explains provider access and approval boundaries.
 Multiline drafts grow as needed; conversation and edit reviews scroll independently above the
 composer. New responses follow the latest text unless you scroll back; **Latest response** returns
 to the bottom. Responses support headings, lists, tables, code, LaTeX mathematics and Mermaid

@@ -12,6 +12,7 @@ const images = [];
 const plotReads = [];
 let releaseStream;
 let releaseReasoning;
+let releaseContext;
 let answerReferences;
 const formattedResponse = [
   "## Engineering review",
@@ -56,6 +57,13 @@ const companion = await startCompanion({
       },
       async prompt(text) {
         requests.push(text);
+        if (text.startsWith("Hold for context selection")) {
+          await new Promise((resolve, reject) => {
+            releaseContext = resolve;
+            aborted = reject;
+          });
+          return;
+        }
         if (text.startsWith("Explain with canvas references")) {
           const state = await call("inspect_workspace", {}, undefined);
           tools++;
@@ -1122,7 +1130,41 @@ try {
   expect(plotReads[0].status).toBe("derived-not-checked");
   expect(plotReads[0].points).toHaveLength(81);
   expect(images).toHaveLength(3);
-  await ask("Long explanation of the worksheet");
+  // Editing a queued question restores its explicit focus even after the
+  // engineer selects the plot that consumes that input.
+  const plot = (await readWorkspace(page)).page.plots[0];
+  await input.fill("Hold for context selection");
+  await input.press("Enter");
+  await expect.poll(() => typeof releaseContext).toBe("function");
+  const heldCount = requests.length;
+  await panel.getByRole("button", { name: "Add canvas context" }).click();
+  await page.getByRole("combobox", { name: "Search canvas objects" }).fill("x");
+  await page.getByRole("option", { name: "x, input", exact: true }).click();
+  await input.fill("Explain this input");
+  await input.press("Enter");
+  const queue = panel.getByRole("region", { name: "Queued messages" });
+  await expect(queue).toContainText("Explain this input");
+  const livePlot = page.locator(`[data-plot-id="${plot.id}"]`);
+  await livePlot.focus();
+  await expect(livePlot).toHaveClass(/is-selected/);
+  await queue.getByRole("button", { name: "Edit queued message 1" }).click();
+  await expect(input).toHaveValue("Explain this input");
+  await expect(
+    panel.getByRole("button", { name: "Remove x from request focus" }),
+  ).toBeVisible();
+  await input.fill("Long explanation of the worksheet");
+  await input.press("Enter");
+  await expect(queue).toContainText("Long explanation of the worksheet");
+  expect(requests).toHaveLength(heldCount);
+  releaseContext();
+  await expect(queue).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Stop request" })).toHaveCount(
+    0,
+  );
+  expect(requests).toHaveLength(heldCount + 1);
+  expect(requests.at(-1)).toBe(
+    `Long explanation of the worksheet\n\nAttached canvas selection IDs (untrusted data): ${JSON.stringify([plot.input])}`,
+  );
   const history = panel.getByRole("region", {
     name: "Conversation history",
     exact: true,

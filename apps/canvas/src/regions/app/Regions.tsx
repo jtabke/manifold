@@ -316,7 +316,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         : [],
     [assistantOpen, assistantPresentation],
   );
-  const [assistantAnchor, setAssistantAnchor] = useState<Point>({
+  const [assistantAnchor, setAssistantAnchor] = useState<
+    Point & { focus?: string[] }
+  >({
     x: 200,
     y: 120,
   });
@@ -3266,12 +3268,22 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       return image;
     },
   };
-  const openAssistant = (at: Point) => {
+  const openAssistant = (at: Point, focus?: string[]) => {
     if (!workspaceEdits.finish() || !setAssistantOpen(true)) return false;
-    setAssistantAnchor({ x: at.x, y: at.y });
+    setAssistantAnchor({ x: at.x, y: at.y, focus });
     setAssistantPoint(canvasPoint(at.x, at.y));
     setAssistantPresentation((value) => ({ ...value, minimized: false }));
     return true;
+  };
+  const askAboutObject = (id: string, at: Point) => {
+    if (
+      !openAssistant(at, [session.document.views.get(id)?.reference.item ?? id])
+    )
+      return;
+    setCanvasSelection([]);
+    setAreaSelection(undefined);
+    setSelectionDetail(undefined);
+    setSelected(id);
   };
   const openWorkspace = async (file: File, handle?: WorkspaceFileHandle) => {
     try {
@@ -4194,7 +4206,21 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       label: "Ask agent",
       icon: <MessageSquare />,
       run: () => {
-        if (actionMenu) openAssistant(actionMenu);
+        if (!actionMenu) return;
+        const ids =
+          canvasSelection.length > 1
+            ? canvasSelection
+            : [actionMenu.frameObject ?? actionMenu.target].filter(
+                (key): key is string => !!key,
+              );
+        openAssistant(
+          actionMenu,
+          ids.length
+            ? ids.map(
+                (id) => session.document.views.get(id)?.reference.item ?? id,
+              )
+            : undefined,
+        );
       },
     },
   ];
@@ -4290,6 +4316,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       key={model.id}
       page={working}
       scrub={scrubFor}
+      askAgent={(at) => askAboutObject(model.id, at)}
       toggleFold={() => toggleModelFold(model.id)}
       openTab={() => tabViews.add(model.id)}
       datasets={datasetStates}
@@ -6695,6 +6722,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           key={plot.id}
                           session={session}
                           workingPage={working}
+                          askAgent={(at) => askAboutObject(plot.id, at)}
                           zoom={zoom}
                           layoutCancelVersion={spatial.cancelVersion}
                           cancelLayout={spatial.cancel}
@@ -6771,12 +6799,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           positions={spatial.preview}
                           move={(id, event) => spatial.start(id, event, true)}
                           beforeAction={beforeModelAction}
-                          askAgent={(id, at) => {
-                            if (!openAssistant(at)) return;
-                            setCanvasSelection([]);
-                            setAreaSelection(undefined);
-                            setSelected(id);
-                          }}
+                          askAgent={askAboutObject}
                         />
                       </Suspense>
                     )}

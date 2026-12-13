@@ -1,3 +1,4 @@
+import { AskAgentButton } from "./AskAgentButton";
 import { zoomBand } from "../semanticZoom";
 import {
   useId,
@@ -58,6 +59,7 @@ export function CurveRegion({
   vary,
   finishInput,
   commands,
+  askAgent,
   quiet,
   revert,
   plot,
@@ -88,6 +90,7 @@ export function CurveRegion({
   vary: (input: string, anchor: Element) => void;
   finishInput: () => void;
   commands: () => void;
+  askAgent: (at: Point) => void;
   quiet: boolean;
   revert: () => void;
   plot: Plot;
@@ -398,6 +401,10 @@ export function CurveRegion({
       />
       {response && (
         <div className="er-live-plot-controls">
+          <AskAgentButton
+            name={`${outputs.map(outputName).join(", ")} vs ${input?.name || "input"}`}
+            ask={askAgent}
+          />
           <button
             aria-label="Edit lines"
             title="Edit lines and colors"
