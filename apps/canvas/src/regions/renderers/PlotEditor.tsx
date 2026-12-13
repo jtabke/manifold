@@ -8,6 +8,7 @@ import {
   Plus,
   RotateCcw,
   Scan,
+  Ruler,
   Settings2,
   X,
 } from "lucide-react";
@@ -30,6 +31,8 @@ import {
 import { preferredWorksheetUnit } from "../worksheetDisplayUnit";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { project } from "../worksheetProjection";
+import { plotInterval } from "../plotInterval";
+import { linkedScale } from "./linkedScale";
 import { LinkedPlot } from "./LinkedPlot";
 import "../styles/plotEditor.css";
 
@@ -61,6 +64,8 @@ export function PlotEditor({
   }));
   const [show, setShow] = useState(true);
   const [select, setSelect] = useState(false);
+  const [pins, setPins] = useState<[number, number]>();
+  const [activePin, setActivePin] = useState<0 | 1>(0);
   const [feedback, message] = useState("");
   const [auto, setAuto] = useState(false);
   const p = project(page),
@@ -92,6 +97,7 @@ export function PlotEditor({
     error = (e as Error).message;
   }
   function patch(changes: Partial<PlotSettings>) {
+    setPins(undefined);
     message("");
     setAuto(false);
     set({ ...draft, ...changes });
@@ -151,6 +157,22 @@ export function PlotEditor({
     );
   };
   const stack = !!view.layout;
+  const chart =
+    preview && auto ? scaledResponsePlot(page, preview, contexts) : preview;
+  let comparison: ReturnType<typeof plotInterval> | undefined;
+  if (pins && chart) {
+    try {
+      comparison = plotInterval(page, chart, ...pins);
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+  function movePin(i: 0 | 1, n: number) {
+    if (!pins || !Number.isInteger(n) || n < 0 || n > 80) return;
+    setPins(i === 0 ? [n, pins[1]] : [pins[0], n]);
+  }
+  const format = (n: number | null) =>
+    n === null ? "—" : Number(n.toPrecision(6)).toString();
   return createPortal(
     <dialog
       className="plot-editor"
@@ -219,7 +241,13 @@ export function PlotEditor({
             >
               <ArrowRight size={15} />
             </button>
-            <button aria-pressed={select} onClick={() => setSelect(!select)}>
+            <button
+              aria-pressed={select}
+              onClick={() => {
+                setPins(undefined);
+                setSelect(!select);
+              }}
+            >
               <Scan size={14} />
               Zoom to range
             </button>
@@ -232,13 +260,40 @@ export function PlotEditor({
               <RotateCcw size={14} />
               Reset
             </button>
+            <button
+              aria-pressed={!!pins}
+              disabled={!preview}
+              onClick={() => {
+                setSelect(false);
+                setActivePin(0);
+                setPins(pins ? undefined : [20, 60]);
+              }}
+            >
+              <Ruler size={15} /> Measure
+            </button>
           </div>
           <div className="pe-chart">
-            {preview ? (
+            {chart ? (
               <LinkedPlot
                 page={page}
-                plot={
-                  auto ? scaledResponsePlot(page, preview, contexts) : preview
+                plot={chart}
+                pins={pins}
+                onValue={
+                  pins && input
+                    ? (n) => {
+                        const scale = linkedScale(
+                          input.fromBase(chart.low),
+                          input.fromBase(chart.high),
+                          !!view.xScale,
+                        );
+                        if (!scale) return;
+                        movePin(
+                          activePin,
+                          Math.round(80 * scale.fraction(input.fromBase(n))),
+                        );
+                        setActivePin(activePin === 0 ? 1 : 0);
+                      }
+                    : undefined
                 }
                 contexts={contexts}
                 proposed={proposed}
@@ -258,10 +313,83 @@ export function PlotEditor({
               <p role="alert">{error}</p>
             )}
           </div>
+          {pins && (
+            <div className="pe-measure">
+              <div className="pe-markers">
+                {([0, 1] as const).map((i) => {
+                  const mark = i ? "B" : "A",
+                    n = comparison?.input[i ? "b" : "a"];
+                  return (
+                    <div key={mark}>
+                      <button
+                        aria-label={"Move marker " + mark}
+                        aria-pressed={activePin === i}
+                        onClick={() => setActivePin(i)}
+                      >
+                        {mark}
+                      </button>
+                      <input
+                        type="range"
+                        aria-label={"Sample " + mark}
+                        min="0"
+                        max="80"
+                        value={pins[i]}
+                        onFocus={() => setActivePin(i)}
+                        onChange={(e) => movePin(i, e.target.valueAsNumber)}
+                      />
+                      <b>
+                        {n === undefined ? "—" : format(n)} {input?.label}
+                      </b>
+                    </div>
+                  );
+                })}
+              </div>
+              {comparison ? (
+                <table aria-label="Sample differences">
+                  <thead>
+                    <tr>
+                      <th>Response</th>
+                      <th>A</th>
+                      <th>B</th>
+                      <th>Δ</th>
+                      <th title="Change in output per unit change in input">
+                        Slope
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {comparison.outputs.map((r) => (
+                      <tr key={r.output}>
+                        <th scope="row">
+                          {name(r.output)} {r.unit && "(" + r.unit + ")"}
+                        </th>
+                        <td>{format(r.a)}</td>
+                        <td>{format(r.b)}</td>
+                        <td>{format(r.delta)}</td>
+                        <td>
+                          {format(r.slope)}{" "}
+                          {r.slope !== null &&
+                            (r.unit || "1") +
+                              "/" +
+                              (comparison.input.unit || "1")}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <small role="alert">{error}</small>
+              )}
+            </div>
+          )}
           <p className="pe-caption">
-            {select
-              ? "Drag horizontally across a plot to zoom in."
-              : "Preview · Changes stay here until you apply them."}
+            {pins
+              ? "Click the chart to place " +
+                (activePin ? "B" : "A") +
+                " · Δ = B − A · Slope uses the two sampled endpoints."
+              : select
+                ? "Drag horizontally across a plot to zoom in."
+                : "Preview · Changes stay here until you apply them."}
           </p>
         </section>
         {show && (
@@ -447,6 +575,7 @@ export function PlotEditor({
                   ),
                   view: {},
                 });
+                setPins(undefined);
                 setAuto(true);
                 setSelect(false);
                 message("");

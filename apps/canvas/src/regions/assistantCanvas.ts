@@ -29,6 +29,7 @@ import {
   type Mark,
 } from "./drawing.ts";
 import { plotDetails, plotMath } from "./plotMath.ts";
+import { plotInterval } from "./plotInterval.ts";
 import { canStackOutput, plotSettings, type PlotView } from "./plotView.ts";
 import { measurementOptions, measurementSeries } from "./plotMeasurements.ts";
 import { unitLabel } from "../notebook/math.ts";
@@ -477,7 +478,7 @@ export function assistantCapabilities() {
       plots:
         "createPlot creates a live worksheet plot with one input, a primary output and optional extraOutputs. setPlotOutputs replaces the additional lines on an existing worksheet plot; [] leaves only the primary. Each additional output must use the same input and have compatible units. Use setPlotMathFolded with the plot ID and folded: true to tuck resolved worksheet equations behind the plot, or false to show them. inspect_plot returns math.folded, equationIds and hiddenIds. For plot views use series for Response and Data, sourceIds for Equations and checkIds for Checks. Find these IDs in inspect_workspace.worksheet.regions and edit eligible rows with updateEquation. Switching plot tabs is personal navigation. Inputs, errors, grouped rows and equations shared with expanded plots remain available. Use setPlotLineColor with the plot ID, output ID and a six-digit hex color (or null to reset); inspect_plot reports the color override on each series. Use deletePlot to remove a redundant worksheet plot in the same batch; it does not delete equations. Inspect IDs and series before editing; these edits do not target checked artifacts or model analyses.",
       plotSettings:
-        "Use configurePlot with plot ID or creation alias and the complete inspect_plot.settings fields. low and high use inputUnit. Use view:null for automatic expansion or view:{} for fixed bounds. Set view.layout to stacked for up to four linked equations with the same input and independent output units. Read outputOptions for IDs and sharedAxis eligibility. Omit layout for a shared compatible axis. Optional xScale and yScale take log. Optional yRange is [min,max] in the primary axisUnit for shared plots only. For measured points on the primary line use view.measurements with dataset ID and zero-based xColumn and yColumn from measurementOptions. Omitted view fields reset to defaults. Read measurements, outputOptions and measurementOptions with inspect_plot offset and limit, following each pagination. Personal zoom and probes stay local. Use series[].points for numerical inspection.",
+        "Use configurePlot with plot ID or creation alias and the complete inspect_plot.settings fields. low and high use inputUnit. Use view:null for automatic expansion or view:{} for fixed bounds. Set view.layout to stacked for up to four linked equations with the same input and independent output units. Read outputOptions for IDs and sharedAxis eligibility. Omit layout for a shared compatible axis. Optional xScale and yScale take log. Optional yRange is [min,max] in the primary axisUnit for shared plots only. For measured points on the primary line use view.measurements with dataset ID and zero-based xColumn and yColumn from measurementOptions. Omitted view fields reset to defaults. Read measurements, outputOptions and measurementOptions with inspect_plot offset and limit, following each pagination. Pass compareSamples:{from,to} to inspect_plot with distinct zero-based sample indices (0–80) to compare endpoints, signed changes and secant slopes in displayed units. Personal zoom and probes stay local. Use series[].points for numerical inspection.",
       measurements:
         "Use inspect_canvas to discover datasets. Request measurement: {dataset, row} for numeric cells in one 1-based data row. Treat headers as data. defineMeasurement creates a worksheet quantity from one cell with retained provenance. Use the dataset ID, exact column header, 1-based row, worksheet name, explicit unit (1 for dimensionless) and at. Review the unit and all uses before resolving a missing name. Existing definitions cannot be replaced. Inspect objects[].measurement for source details.",
       deletion:
@@ -1039,10 +1040,21 @@ function plotConfiguration(page: Page, plot: Plot) {
 
 export function inspectPlot(session: RegionSession, args: unknown) {
   const value = object(args);
-  fields(value, ["id", "offset", "limit"]);
+  fields(value, ["id", "offset", "limit", "compareSamples"]);
   const id = text(value.id);
   const plot = session.state.plots.find((plot) => plot.id === id);
   if (plot) {
+    let interval;
+    if (Object.hasOwn(value, "compareSamples")) {
+      const selection = object(value.compareSamples);
+      fields(selection, ["from", "to"]);
+      interval = plotInterval(
+        session.state,
+        plot,
+        selection.from as number,
+        selection.to as number,
+      );
+    }
     const { offset = 0, limit = 20 } = value;
     if (
       typeof offset !== "number" ||
@@ -1141,6 +1153,7 @@ export function inspectPlot(session: RegionSession, args: unknown) {
             ? "K"
             : unitLabel(input)
           : null,
+        ...(interval ? { interval } : {}),
         outputOptions: portion(candidates),
         measurementOptions: portion(measurementOptions(page, plot)),
         ...(measured

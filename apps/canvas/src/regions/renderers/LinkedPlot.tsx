@@ -34,6 +34,7 @@ type Props = {
   onValue?: (x: number, anchor: Element) => void;
   onRange?: (low: number, high: number) => void;
   proposed?: Page;
+  pins?: [number, number];
 };
 type View = ReturnType<ReturnType<typeof createResponseView>>;
 type Scale = NonNullable<ReturnType<typeof linkedScale>>;
@@ -122,9 +123,10 @@ function Panel({
   probe,
   selection,
   setSelection,
+  pins,
   onValue,
   onRange,
-}: Pick<Props, "page" | "plot" | "compact" | "onValue" | "onRange"> & {
+}: Pick<Props, "page" | "plot" | "compact" | "onValue" | "onRange" | "pins"> & {
   view: View;
   ids: string[];
   measurements: Measurements;
@@ -458,6 +460,44 @@ function Panel({
                     )
                   );
                 })}
+              {pins?.map((k, i) => {
+                const pt = base?.[k];
+                if (!pt) return null;
+                const px = x(pt.x);
+                return (
+                  <g data-plot-pin={i ? "B" : "A"} key={i} pointerEvents="none">
+                    <line
+                      x1={px}
+                      x2={px}
+                      y1={top}
+                      y2={bottom}
+                      stroke="var(--canvas-text)"
+                      opacity=".8"
+                    />
+                    <text
+                      x={px + (px > right - 20 ? -12 : 5)}
+                      y={top + 12}
+                      fontWeight={700}
+                    >
+                      {i ? "B" : "A"}
+                    </text>
+                    {active.map((l) => {
+                      const n = l.points[k]?.y;
+                      return n !== undefined && inRange(n) ? (
+                        <circle
+                          key={l.index}
+                          cx={px}
+                          cy={y(n)}
+                          r={4}
+                          fill={lineColor(l.index)}
+                          stroke="var(--canvas-surface)"
+                          strokeWidth={1.5}
+                        />
+                      ) : null;
+                    })}
+                  </g>
+                );
+              })}
               {selection && (
                 <rect
                   x={x(selection[0])}
@@ -484,6 +524,7 @@ export function LinkedPlot({
   contexts,
   compact,
   proposed,
+  pins,
   onRange,
   onValue,
 }: Props) {
@@ -580,6 +621,7 @@ export function LinkedPlot({
             probe={probe}
             selection={selection}
             setSelection={setSelection}
+            pins={pins}
             onValue={onValue}
             onRange={onRange}
           />

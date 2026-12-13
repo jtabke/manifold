@@ -509,6 +509,13 @@ Calculated samples remain distinct from observations and checked evidence.
 Personal zoom, expansion and cursor positions stay local. Use returned
 samples for numerical comparisons and `configurePlot` for persistent changes.
 
+To compare two live response samples, pass `compareSamples: {"from": 20, "to": 60}`
+to `inspect_plot`. Use distinct zero-based indices from 0 through 80. Read
+`interval.input` and `interval.outputs` for the two displayed values, their units
+and signed changes (B minus A). Output `slope` is the change per displayed input
+unit between endpoints. Missing endpoints give null differences and slopes.
+This read leaves personal markers and the worksheet unchanged.
+
 ## Nonblocking computations
 
 | Tool             | Contract                                                                                                    |

@@ -692,6 +692,10 @@ as one edit, including the visible horizontal range. Undo restores the prior plo
   check failures. A gap or unshaded interval does not establish a continuous
   guarantee. On the canvas, selecting a position opens a temporary **Vary**
   preview. Folded response models and dashboards show the same saved settings.
+- In the expanded plot, choose **Measure**. Use the A and B sliders or select a
+  marker and click a curve. The markers snap to calculated samples. Read the
+  endpoint values, signed change and average slope for each response. Missing
+  endpoints show a dash. Markers are temporary and clear on reconfiguration.
 - **Restore automatic plot** previews a return to the original expanding
   range behavior. It clears measurements, logarithmic scales and fixed limits,
   keeping only additional lines compatible with the primary axis. Apply to confirm.

@@ -73,6 +73,22 @@ await withCanvasBrowser(async (browser) => {
     .toBeGreaterThan(8);
   await field("X minimum").fill("8");
   await field("X maximum").fill("20");
+  await button("Measure").click();
+  await expect(editor.locator("[data-plot-pin]")).toHaveCount(4);
+  const differences = editor.getByRole("table", { name: "Sample differences" });
+  await expect(differences).toContainText("3.5 W/V");
+  await expect(differences).toContainText("0.125 A/V");
+  await field("Sample A").press("Home");
+  await field("Sample B").press("End");
+  await expect(
+    differences.getByRole("row").nth(1).getByRole("cell"),
+  ).toHaveText(["8", "50", "42", "3.5 W/V"]);
+  await field("Sample B").press("Home");
+  await expect(editor.getByRole("alert")).toContainText("distinct");
+  await graph.click({ position: { x: rect.width * 0.7, y: 45 } });
+  await expect(differences).toBeVisible();
+  await field("Sample A").fill("20");
+  await field("Sample B").fill("60");
   await page.evaluate(() => document.fonts.ready);
   expect(await read()).toEqual(before);
   await button("Apply to plot").click();

@@ -123,11 +123,20 @@ export function canvasTools(
       name: "inspect_plot",
       label: "Read plot data",
       description:
-        "Read worksheet plot series and the actual sampled range (Response and Data), sourceIds (Equations), checkIds (Checks), or retained analysis/sampling outcomes and their evidence currency. Read settings for configurePlot. For live worksheet plots, offset and limit page outputOptions, measurementOptions and measured points independently. Never runs a computation. Discover the ID with inspect_canvas.",
+        "Read worksheet plot series and the actual sampled range (Response and Data), sourceIds (Equations), checkIds (Checks), or retained analysis/sampling outcomes and their evidence currency. Use compareSamples with two distinct zero-based indices from 0 to 80 for endpoint differences and slopes. Read settings for configurePlot. For live worksheet plots, offset and limit page outputOptions, measurementOptions and measured points independently. Never runs a computation. Discover the ID with inspect_canvas.",
       parameters: {
         type: "object",
         properties: {
           id: { type: "string", minLength: 1, maxLength: 160 },
+          compareSamples: {
+            type: "object",
+            properties: {
+              from: { type: "integer", minimum: 0, maximum: 80 },
+              to: { type: "integer", minimum: 0, maximum: 80 },
+            },
+            required: ["from", "to"],
+            additionalProperties: false,
+          },
           offset: { type: "integer", minimum: 0 },
           limit: { type: "integer", minimum: 1, maximum: 100 },
         },

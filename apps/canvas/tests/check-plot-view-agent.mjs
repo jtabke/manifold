@@ -63,6 +63,11 @@ try {
   );
   assert.equal(tool.inputSchema.properties.limit.maximum, 100);
 
+  assert.equal(
+    tool.inputSchema.properties.compareSamples.properties.to.maximum,
+    80,
+  );
+  assert.match(caps.canvas.plotSettings, /compareSamples/);
   const original = session.state;
   const discovered = inspect();
   assert.equal(discovered.settings.view, null);
@@ -140,6 +145,26 @@ try {
   assert.match(change.after, /Stacked.*8–32 V.*Log x.*heater.csv/);
   assert.equal(session.state, original);
   assistant.apply(preview.id);
+  const accepted = session.document;
+  const interval = inspect({ compareSamples: { from: 0, to: 80 } }).interval;
+  assert.deepEqual(interval.input, { a: 8, b: 32, delta: 24, unit: "V" });
+  assert.deepEqual(
+    interval.outputs.map((r) => [r.a, r.b, r.delta, r.slope]),
+    [
+      [8, 128, 120, 5],
+      [1, 4, 3, 0.125],
+    ],
+  );
+  for (const compareSamples of [
+    { from: -1, to: 2 },
+    { from: 1, to: 81 },
+    { from: 0, to: 1.5 },
+    { from: 0, to: 0 },
+    { from: 0, to: 2, extra: true },
+    null,
+  ])
+    assert.throws(() => inspect({ compareSamples }));
+  assert.equal(session.document, accepted);
   const read = inspect({ limit: 1 });
   assert.deepEqual(read.settings, {
     low: 8,
