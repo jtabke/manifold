@@ -148,6 +148,9 @@ export type Page = {
   contexts: Context[];
   active: string;
   layout: Record<string, Point>;
+  /** Explicit coordinates produced by the app that can be composed again.
+   * Existing placements without provenance stay fixed. */
+  autoLayout?: string[];
   plots: Plot[];
   origin: Point;
   links?: Record<string, Record<string, string>>;
@@ -200,6 +203,16 @@ function freeze<T>(value: T): T {
   }
   return value;
 }
+function markAutomatic(page: Page, ids: Iterable<string>, automatic: boolean) {
+  const eligible = new Set(page.autoLayout);
+  for (const id of ids) {
+    if (automatic) eligible.add(id);
+    else eligible.delete(id);
+  }
+  if (eligible.size) page.autoLayout = [...eligible];
+  else delete page.autoLayout;
+}
+
 // An unused writing cursor is presentation, not authored content. Retain any
 // region that still has a definition in another context or a native plot binding.
 function withoutEmpty(page: Page, retained: readonly string[] = []): Page {
@@ -250,6 +263,7 @@ function withoutEmpty(page: Page, retained: readonly string[] = []): Page {
       delete context.overrides[id];
     }
   }
+  if (next.autoLayout) markAutomatic(next, empty, false);
   if (!next.regions.length) next.origin = { x: 110, y: 110 };
   return next;
 }
@@ -283,6 +297,7 @@ export class RegionSession {
   private cursors: {
     region: Region;
     index: number;
+    automatic?: boolean;
     at?: Point;
     scope?: string;
   }[] = [];
@@ -307,6 +322,7 @@ export class RegionSession {
         cursor.region,
       );
       if (cursor.at) next.layout[cursor.region.id] = cursor.at;
+      if (cursor.automatic) markAutomatic(next, [cursor.region.id], true);
       if (cursor.scope) {
         next.models = next.models?.map((model) =>
           model.id === cursor.scope
@@ -713,6 +729,7 @@ export class RegionSession {
         : [
             {
               region: freeze(clone(region)),
+              automatic: next.autoLayout?.includes(region.id),
               index,
               ...(next.layout[region.id]
                 ? { at: freeze(clone(next.layout[region.id])) }
@@ -741,7 +758,7 @@ export class RegionSession {
   get canRedo() {
     return this.documentOwner.canRedo;
   }
-  create(at?: Point, scope?: string): string {
+  create(at?: Point, scope?: string, automatic = !at): string {
     if (scope && !at) {
       const current = positions(this.state),
         members = this.state.models?.find((m) => m.id === scope)?.members || [];
@@ -759,7 +776,10 @@ export class RegionSession {
       next = edit.page,
       id = `region-${crypto.randomUUID()}`;
     if (!next.regions.length && at) next.origin = at;
-    else if (at) edit.layout[id] = at;
+    if (at && (next.regions.length || !automatic)) {
+      edit.layout[id] = at;
+      if (automatic) markAutomatic(next, [id], true);
+    }
     next.regions = [...next.regions, { id, text: "", mathVersion: 3 }];
     if (scope) edit.model(scope)?.members.push(id);
     this.apply(next);
@@ -878,6 +898,7 @@ export class RegionSession {
     if (blockers.length) throw new DeletionBlocked(blockers);
     const next = clone(this.state);
     next.regions = next.regions.filter((r) => !removed.has(r.id));
+    markAutomatic(next, removed, false);
     for (const id of removed) {
       delete next.layout[id];
       if (next.links) delete next.links[id];
@@ -1256,6 +1277,7 @@ export class RegionSession {
             width: 500,
             height: regionAdvance(r.text) - 16,
           }));
+        markAutomatic(next, [nextId], true);
         edit.layout[nextId] = freeRegionPosition(
           { x: at.x, y: at.y + regionAdvance(text) },
           REGION_STEP,
@@ -1558,6 +1580,7 @@ export class RegionSession {
           : {}),
       },
     ];
+    if (occupied) markAutomatic(next, [id], true);
     const parent = modelParent(next, output);
     if (parent) edit.model(parent)?.members.push(id);
     this.apply(next);
@@ -1618,6 +1641,7 @@ export class RegionSession {
       if (!sameJson(scene, nextScene)) staged.setScene(nextScene);
       const edit = new PageEdit(staged.state);
       edit.page.plots = edit.page.plots.filter((plot) => plot.id !== id);
+      markAutomatic(edit.page, [id], false);
       if (Object.hasOwn(edit.page.layout, id)) delete edit.layout[id];
       for (const model of edit.page.models || [])
         if (model.members.includes(id))
@@ -1756,16 +1780,17 @@ export class RegionSession {
     this.apply(next, true);
     return id;
   }
-  move(id: string, at: Point) {
+  move(id: string, at: Point, automatic = false) {
     if (!Number.isFinite(at.x) || !Number.isFinite(at.y)) return;
     const edit = new PageEdit(this.state),
       next = edit.page,
       plot = edit.plot(id);
     if (plot) plot.at = at;
     else edit.layout[id] = at;
+    markAutomatic(next, [id], automatic);
     this.apply(next);
   }
-  createWorksheetModel(model: NestedModel, at: Point) {
+  createWorksheetModel(model: NestedModel, at?: Point, automatic = !at) {
     const artifacts = this.artifacts;
     validateWorksheetInterface(this.state, model, artifacts);
     const members = new Set(model.members);
@@ -1787,8 +1812,12 @@ export class RegionSession {
     }
     this.makeModel(
       model,
-      at,
+      at ??
+        positions(this.state)[model.members[0]] ??
+        this.state.layout[model.members[0]] ??
+        this.state.origin,
       artifacts.flatMap((a) => [a.id, ...(a.views ?? []).map((v) => v.id)]),
+      automatic,
     );
   }
   setWorksheetModelFolded(id: string, folded: boolean) {
@@ -1806,7 +1835,12 @@ export class RegionSession {
     validateModelPresentation(model);
     this.apply(edit.page);
   }
-  makeModel(model: NestedModel, at: Point, representations: string[] = []) {
+  makeModel(
+    model: NestedModel,
+    at: Point,
+    representations: string[] = [],
+    automatic = false,
+  ) {
     if (
       this.state.models?.some((m) => m.id === model.id) ||
       !model.name.trim() ||
@@ -1834,6 +1868,17 @@ export class RegionSession {
     for (const r of next.regions) edit.layout[r.id] = { ...current[r.id] };
     for (const p of next.plots) edit.plot(p.id)!.at = { ...current[p.id] };
     edit.layout[model.id] = at;
+    markAutomatic(
+      next,
+      [
+        ...next.regions
+          .filter((r) => !this.state.layout[r.id])
+          .map((r) => r.id),
+        ...this.state.plots.filter((p) => !p.at).map((p) => p.id),
+        ...(automatic ? [model.id] : []),
+      ],
+      true,
+    );
     validateModels(next, representations);
     this.apply(next);
   }
@@ -1882,6 +1927,45 @@ export class RegionSession {
     validateModelPresentation(model);
     this.apply(next);
   }
+  /** Publish exactly the reviewed coordinates without converting a column
+   * into a different worksheet order or moving an implicitly anchored plot. */
+  applyWorkspaceLayout(placements: Record<string, Point>) {
+    const ids = Object.keys(placements);
+    if (!ids.length) return;
+    const edit = new PageEdit(this.state);
+    const positionsBefore = positions(this.state);
+    const auto = new Set(this.state.autoLayout);
+    const scene = this.scene;
+    const grouped = new Set(scene.groups.flatMap((group) => group.members));
+    const closed = new Set(scene.closed);
+    const movable = new Set([
+      ...this.state.regions
+        .filter((r) => !r.data && !r.external)
+        .map((r) => r.id),
+      ...(this.state.models ?? []).map((model) => model.id),
+    ]);
+    for (const [id, at] of Object.entries(placements)) {
+      const plot = edit.plot(id);
+      if (
+        !Number.isFinite(at.x + at.y) ||
+        Math.abs(at.x) + Math.abs(at.y) >= 1e12 ||
+        grouped.has(id) ||
+        closed.has(id) ||
+        (!auto.has(id) && (plot?.at || this.state.layout[id])) ||
+        (!plot && !movable.has(id))
+      )
+        throw Error("The layout contains an unavailable or fixed object.");
+      if (plot) plot.at = at;
+      else edit.layout[id] = at;
+    }
+    for (const plot of this.state.plots) {
+      if (plot.at || placements[plot.id] || !placements[plot.output]) continue;
+      edit.plot(plot.id)!.at = positionsBefore[plot.id];
+      ids.push(plot.id);
+    }
+    markAutomatic(edit.page, ids, true);
+    this.apply(edit.page);
+  }
   arrange(
     placements: Record<string, Point>,
     checkpoint = false,
@@ -1916,20 +2000,9 @@ export class RegionSession {
       )
         edit.layout[id] = at;
     }
-    // A whole calculation arranged in one column remains a writing flow,
-    // rather than turning each equation into a fixed obstacle to Enter.
-    const column = next.regions
-      .filter((r) => placements[r.id])
-      .sort((a, b) => placements[a.id].y - placements[b.id].y);
-    if (
-      column.length &&
-      column.length === next.regions.length &&
-      column.every((r) => placements[r.id].x === placements[column[0].id].x)
-    ) {
-      next.origin = placements[column[0].id];
-      next.regions = column;
-      for (const r of column) delete edit.layout[r.id];
-    }
+    if (next.autoLayout) markAutomatic(next, Object.keys(placements), false);
+    // Explicit placements remain fixed even when the entire selection happens
+    // to share an x coordinate. Stack is the explicit return to flowing rows.
     this.apply(next, false, undo);
   }
   resize(id: string, width: number, height: number) {
@@ -1942,7 +2015,9 @@ export class RegionSession {
     this.apply(next);
   }
   stack() {
-    this.apply({ ...this.state, layout: {} });
+    const next = { ...this.state, layout: {} };
+    markAutomatic(next, Object.keys(this.state.layout), false);
+    this.apply(next);
   }
   redo() {
     if (!this.canRedo) return;

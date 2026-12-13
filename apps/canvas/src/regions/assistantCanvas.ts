@@ -23,6 +23,7 @@ import {
   type Mark,
 } from "./drawing.ts";
 import { plotMath } from "./plotMath.ts";
+import { planWorkspace } from "./workspaceLayout.ts";
 import {
   modelBoundary,
   modelChecks,
@@ -147,7 +148,12 @@ const mark = {
   required: ["kind", "color", "width", "points", "text", "start", "end"],
   additionalProperties: false,
 };
+const layoutOptions = {
+  scope: string,
+  width: { type: "number", minimum: 320, maximum: 5000 },
+};
 const definitions = {
+  organizeWorkspace: { properties: layoutOptions, required: [] },
   defineMeasurement: {
     properties: {
       dataset: string,
@@ -210,7 +216,7 @@ const definitions = {
       folded: { type: "boolean" },
       as: string,
     },
-    required: ["name", "members", "inputs", "outputs", "at"],
+    required: ["name", "members", "inputs", "outputs"],
   },
   setWorksheetModelFolded: {
     properties: { model: string, folded: { type: "boolean" } },
@@ -312,8 +318,10 @@ export function assistantCapabilities() {
     canvas: {
       coordinates:
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Group only objects in the same worksheet scope. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
+      layout:
+        "Pass layout: {} to inspect_canvas for a read-only preview of organizeWorkspace. Pass the same optional scope (worksheet model ID, omitted for root) and width (320–5000 world pixels) to either. layout.items follows object pagination and includes role, fixed, current geometry and proposed coordinates for each move. Inspect every page. Items with folded: true stay hidden and are arranged after visible details. Manually placed objects and groups stay fixed. Omit at when creating movable equations, notes, plots and worksheet models. Finish a new composition with organizeWorkspace in the same batch. Use placeObjects for explicit coordinates.",
       worksheetModels:
-        "Discover nested worksheet models in inspect_canvas.worksheetModels. Use createWorksheetModel to give members in one scope a named interface. Keep visual groups together. For artifact members use the artifact ID. List the main result first in outputs. Supply member IDs, explicit input and output IDs including all crossing dependencies, and at for the model position. Each check has pass true, false or null for unresolved. Use folded: true for a compact exterior. setWorksheetModelFolded accepts an existing worksheet model ID and a boolean. Inspect and edit the original worksheet regions by ID in either presentation. These operations do not create or change independent scalar model instances.",
+        "Discover nested worksheet models in inspect_canvas.worksheetModels. Use createWorksheetModel to give members in one scope a named interface. Keep visual groups together. For artifact members use the artifact ID. List the main result first in outputs. Supply member IDs and explicit input and output IDs including all crossing dependencies. An optional at fixes the model position. Each check has pass true, false or null for unresolved. Use folded: true for a compact exterior. setWorksheetModelFolded accepts an existing worksheet model ID and a boolean. Inspect and edit the original worksheet regions by ID in either presentation. These operations do not create or change independent scalar model instances.",
       plots:
         "createPlot creates a live worksheet plot with one input, a primary output and optional extraOutputs. setPlotOutputs replaces the additional lines on an existing worksheet plot; [] leaves only the primary. Each additional output must use the same input and have compatible units. Use setPlotMathFolded with the plot ID and folded: true to tuck resolved worksheet equations behind the plot, or false to show them. inspect_plot returns math.folded, equationIds and hiddenIds. Inputs, errors, grouped rows and equations shared with expanded plots remain available. Use setPlotLineColor with the plot ID, output ID and a six-digit hex color (or null to reset); inspect_plot reports the color override on each series. Use deletePlot to remove a redundant worksheet plot in the same batch; it does not delete equations. Inspect IDs and series before editing; these edits do not target checked artifacts or model analyses.",
       measurements:
@@ -471,9 +479,27 @@ export function inspectCanvas(session: RegionSession) {
   });
 }
 
-export function summarizeCanvas(session: RegionSession, args: unknown) {
+function workspacePlan(
+  session: RegionSession,
+  request: Record<string, unknown>,
+  inspect?: AssistantCanvasPort["inspect"],
+  resolve: (value: unknown) => string = text,
+) {
+  const scope =
+    request.scope === undefined ? undefined : resolve(request.scope);
+  const width = request.width;
+  if (width !== undefined && typeof width !== "number")
+    throw Error("Use a numeric workspace width in canvas pixels.");
+  return planWorkspace(session, { scope, width, context: inspect?.() });
+}
+
+export function summarizeCanvas(
+  session: RegionSession,
+  args: unknown,
+  inspect?: AssistantCanvasPort["inspect"],
+) {
   const options = object(args);
-  fields(options, ["offset", "limit", "deletionIds", "measurement"]);
+  fields(options, ["offset", "limit", "deletionIds", "measurement", "layout"]);
   let measurement;
   if (Object.hasOwn(options, "measurement")) {
     const request = object(options.measurement);
@@ -531,6 +557,31 @@ export function summarizeCanvas(session: RegionSession, args: unknown) {
     Number(offset) + Number(limit),
   );
   const ids = new Set(objects.map((object) => object.id));
+  let layout;
+  if (Object.hasOwn(options, "layout")) {
+    const request = object(options.layout);
+    fields(request, Object.keys(layoutOptions));
+    const plan = workspacePlan(session, request, inspect);
+    const drawingViews = new Map(
+      snapshot.drawings.map(({ id, view }) => [id, view]),
+    );
+    layout = {
+      scope: plan.scope ?? null,
+      width: plan.width,
+      moveCount: Object.keys(plan.placements).length,
+      items: plan.items.flatMap((item) => {
+        const view = drawingViews.get(item.id);
+        if (!ids.has(view ?? item.id)) return [];
+        return [
+          {
+            ...item,
+            ...(view ? { view } : {}),
+            proposed: plan.placements[item.id] ?? null,
+          },
+        ];
+      }),
+    };
+  }
   return freeze({
     ...snapshot,
     objects,
@@ -547,6 +598,7 @@ export function summarizeCanvas(session: RegionSession, args: unknown) {
       ];
     }),
     ...(measurement ? { measurement } : {}),
+    ...(layout ? { layout } : {}),
     ...(deletion ? { deletion } : {}),
     pagination: {
       offset,
@@ -759,7 +811,11 @@ function drawingMark(
 }
 
 /** Called only within a RegionSession staging owner; no new state or mutation engine. */
-export function editCanvas(session: RegionSession, payload: unknown) {
+export function editCanvas(
+  session: RegionSession,
+  payload: unknown,
+  inspect?: AssistantCanvasPort["inspect"],
+) {
   json(payload);
   const batch = object(payload);
   fields(batch, ["expectedDocumentId", "edits"]);
@@ -884,6 +940,9 @@ export function editCanvas(session: RegionSession, payload: unknown) {
           { entry, mark: drawingMark(edit.mark, session, target) },
         ]);
       else deleteDrawings(session, [entry.id]);
+    } else if (operation === "organizeWorkspace") {
+      const plan = workspacePlan(session, edit, inspect, target);
+      session.applyWorkspaceLayout(plan.placements);
     } else if (operation === "placeObjects") {
       if (
         !Array.isArray(edit.placements) ||
@@ -990,7 +1049,7 @@ export function editCanvas(session: RegionSession, payload: unknown) {
           outputs: modelIds(edit.outputs),
           ...(edit.folded ? { presentation: { folded: true } } : {}),
         },
-        at(edit.at),
+        edit.at === undefined ? undefined : at(edit.at),
       );
     } else if (operation === "setWorksheetModelFolded") {
       if (typeof edit.folded !== "boolean")

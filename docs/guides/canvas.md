@@ -500,7 +500,7 @@ shows its current result in the heading. Click that value to trace it back
 to its inputs. Multiple lines show values in the legend.
 
 Select the plot and choose **Edit source** to edit its primary equation directly.
-Use **Show math** to bring the whole derivation back in its original positions.
+Use **Show math** to bring the whole derivation back at its saved positions.
 Folding is saved per plot, supports Undo and leaves the calculation unchanged.
 New plots start expanded. You can ask the assistant to fold the math when
 creating a plot. Removing a plot keeps the worksheet equations.
@@ -591,6 +591,30 @@ A group header moves the group; an individual grip previews leaving it and closi
 Escape restores the starting layout and one Undo reverses the accepted drop. Keyboard/context
 menu grouping remains available without a hover gesture.
 Enter finds room for the next line without moving explicitly placed work.
+
+### Organize workspace
+
+Open **View → Organize workspace** or search for it with **Ctrl/Cmd+K**.
+Switch between **Current** and **Proposed** to compare layouts. Open
+**Review moves** for the individual positions, including folded equations.
+Choose **Apply layout** to accept the moves together. **Cancel** or **Esc**
+leaves the layout alone. One **Undo** restores the previous positions.
+
+With enough room, the layout puts inputs on the left, plots and worksheet
+models in the middle, and results and checks on the right. It combines columns
+or stacks them to fit narrower views. Notes and intermediate calculations go
+below. Folded equations stay folded, with space below the visible work for
+**Show math**. Open a worksheet model to organize just its contents.
+
+Drag an object into place to keep it there on future passes. The preview
+marks fixed objects with dashed outlines. Groups, drawings, data sources,
+checked calculations and explicit positions from older files also stay put.
+Use **Organize** on a selection to reposition those objects explicitly.
+Organizing never rewrites equations or changes their evaluation order.
+
+Agents can preview the same layout with `inspect_canvas` and apply it using
+[`organizeWorkspace`](../reference/mcp.md). The planner estimates the sizes of
+new objects until the canvas can measure them.
 
 ### Fold a worksheet model
 

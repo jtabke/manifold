@@ -238,7 +238,9 @@ export function useCanvasAssistant(
       const current: Bridge = {
         id: crypto.randomUUID(),
         socket,
-        assistant: createCanvasAssistant(session),
+        assistant: createCanvasAssistant(session, () =>
+          canvasPort.current.inspect(),
+        ),
         activeTools: new Set(),
       };
       current.assistant.setPermissions(permission.current);

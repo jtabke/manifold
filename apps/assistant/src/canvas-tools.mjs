@@ -23,12 +23,20 @@ export function canvasTools(
       name: "inspect_canvas",
       label: "Inspect canvas objects",
       description:
-        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Discover datasets and linked measurement sources. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or execution.",
+        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Pass layout: {} to preview organizeWorkspace or specify layout.scope (worksheet model ID) or layout.width (320–5000 canvas pixels). Discover datasets and linked measurement sources. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or execution.",
       parameters: {
         type: "object",
         properties: {
           offset: { type: "integer", minimum: 0 },
           limit: { type: "integer", minimum: 1, maximum: 100 },
+          layout: {
+            type: "object",
+            properties: {
+              scope: { type: "string", minLength: 1, maxLength: 160 },
+              width: { type: "number", minimum: 320, maximum: 5000 },
+            },
+            additionalProperties: false,
+          },
           measurement: {
             type: "object",
             properties: {

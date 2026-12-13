@@ -94,7 +94,7 @@ export function createMcpCanvas(
     journals.set(session, journal);
   }
   const state = journal;
-  const assistant = createCanvasAssistant(session);
+  const assistant = createCanvasAssistant(session, () => canvas.inspect());
   const workspace = bindLiveWorkspace(session);
   let closed = false;
   let active:
@@ -437,7 +437,7 @@ export function createMcpCanvas(
                   "Expected 1–50 bounded edits",
                 );
               const result = session.atomic((staged) =>
-                editCanvas(staged, batch),
+                editCanvas(staged, batch, () => canvas.inspect()),
               );
               return {
                 operationId: args.operationId,

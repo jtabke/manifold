@@ -35,7 +35,10 @@ export type AssistantProposal = Readonly<{
   validation: ReturnType<typeof validateWorkspace>;
 }>;
 
-export function createCanvasAssistant(session: RegionSession) {
+export function createCanvasAssistant(
+  session: RegionSession,
+  inspect?: () => unknown,
+) {
   const workspace = bindLiveWorkspace(session);
   let closed = false;
   let request: string | undefined;
@@ -151,7 +154,7 @@ export function createCanvasAssistant(session: RegionSession) {
         });
       }
       if (name === "inspect_canvas") {
-        const snapshot = summarizeCanvas(session, args);
+        const snapshot = summarizeCanvas(session, args, inspect);
         return freeze({
           ...snapshot,
           references: [
@@ -237,7 +240,7 @@ export function createCanvasAssistant(session: RegionSession) {
           "Proposal limit reached; reconnect to start a new conversation",
         );
       const plan = session.prepare((staged) => {
-        editCanvas(staged, batch);
+        editCanvas(staged, batch, inspect);
         // A disposable candidate reader reuses the normal result-currency implementation.
         // It has no transport, storage, UI history or execution authority; the live owner is untouched.
         const inspection = new RegionSession(

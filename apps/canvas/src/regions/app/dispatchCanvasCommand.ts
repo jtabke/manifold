@@ -31,6 +31,7 @@ type ShellAction =
   | "workspace.export"
   | "workspace.download"
   | "workspace.export-json-canvas"
+  | "workspace.organize"
   | "workspace.cleanup"
   | "system.explore"
   | "marking.open";

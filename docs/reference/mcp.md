@@ -148,6 +148,29 @@ for Automatic). These settings do not change the source, dependencies, or quanti
 Plot and analysis creation never implicitly compute. Declared model input units govern
 numeric edits; worksheet projections may use different solver units.
 
+To preview **Organize workspace** without changing the document, call
+`inspect_canvas` with `{"layout":{}}`. Use the same `offset` and `limit` as
+for object inspection. Each page's `layout.items` reports IDs, roles, current
+rectangles and whether each object is fixed. The `proposed` point is `null`
+for objects that stay put. Items marked `folded: true` stay hidden. Movable
+folded equations are positioned below the visible work for **Show math**.
+The total `layout.moveCount` covers the whole scope.
+Drawing obstacles include both their drawing object `id` and the `view` ID
+used for pagination.
+Omit `scope` for the root canvas or supply a worksheet model ID to organize
+its interior. The optional `width` is in canvas pixels (320–5000). For example,
+preview a 1280-pixel layout using `{"layout":{"width":1280}}`, then include
+`{"operation":"organizeWorkspace","width":1280}` in `batch.edits`.
+
+Use `prepare_edit` to review the exact placements before applying them.
+The planner uses live canvas measurements when available and estimates sizes
+for newly created content. Explicit placements and grouped objects stay fixed.
+When creating a new plot-oriented workspace, omit `at` on rows, plots and
+worksheet models to allow automatic layout. Finish the batch with
+`organizeWorkspace` so one Undo reverses the whole edit. Use `placeObjects`
+for deliberate positioning. Organizing leaves the source equations, bindings
+and values intact and runs no external computation.
+
 For a live worksheet plot, `inspect_plot` reports `math.folded`, `math.equationIds`
 (resolved equations in the plot's model) and `math.hiddenIds` (the subset folded
 in the saved presentation). Selecting, tracing or editing a definition may reveal
@@ -158,7 +181,8 @@ Replace the example input and output IDs with IDs from worksheet inspection.
 ```json
 [
   { "operation": "createPlot", "input": "input-id", "output": "result-id", "as": "curve" },
-  { "operation": "setPlotMathFolded", "plot": "$curve", "folded": true }
+  { "operation": "setPlotMathFolded", "plot": "$curve", "folded": true },
+  { "operation": "organizeWorkspace" }
 ]
 ```
 
@@ -183,8 +207,10 @@ within one scope, keeping parent cards separate from their members. Use the arti
 ID for membership when including a checked artifact with multiple views. Put
 the main result first in `outputs` to feature it when folded. The following
 `batch.edits` creates a model whose force input comes from outside the boundary.
-Replace the example IDs with inspected IDs. Place the model using `at` in canvas
-coordinates. The original definitions keep their positions inside it.
+Replace the example IDs with inspected IDs. Supply `at` to fix the model at
+canvas coordinates or omit it for automatic arrangement. The original
+definitions keep their positions inside it. To organize the interior in the
+same batch, add `{"operation":"organizeWorkspace","scope":"$drive"}`.
 
 ```json
 [

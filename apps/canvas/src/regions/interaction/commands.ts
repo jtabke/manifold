@@ -80,6 +80,7 @@ type SimpleOperation =
   | "workspace.export"
   | "workspace.download"
   | "workspace.export-json-canvas"
+  | "workspace.organize"
   | "workspace.cleanup"
   | "system.explore"
   | "marking.open";
@@ -735,6 +736,15 @@ export function workspaceCommands(
     ],
     ["overlay.dependencies", "Reveal dependencies", "inspect"],
     ["overlay.requirements", "Reveal requirements", "inspect"],
+    [
+      "workspace.organize",
+      "Organize workspace",
+      "organize",
+      undoEffect(
+        "document",
+        "Preview the layout first. Undo restores the previous positions.",
+      ),
+    ],
     [
       "canvas.stack",
       "Stack regions",

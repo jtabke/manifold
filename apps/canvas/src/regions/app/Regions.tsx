@@ -86,6 +86,8 @@ import {
   useState,
 } from "react";
 import CalculationHistory from "../renderers/CalculationHistory";
+import { OrganizeWorkspaceDialog } from "../renderers/OrganizeWorkspaceDialog";
+import { planWorkspace, type WorkspacePlan } from "../workspaceLayout";
 import CanvasCleanupDialog from "../renderers/CanvasCleanupDialog";
 import {
   ArrowUpRight,
@@ -274,6 +276,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   const artifactMode = params.has("artifacts") || !params.has("trial");
   const [saved] = useState(initial);
   const [storageError, setStorageError] = useState(saved?.error || "");
+  const [layoutReview, setLayoutReview] = useState<{
+    plan: WorkspacePlan;
+    document: RegionSession["document"];
+  }>();
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [pngTarget, setPngTarget] = useState<CommandTarget>();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -1706,7 +1712,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     if (editing && !commit()) return;
     setCanvasSelection([]);
     revertExploration();
-    const id = session.create(at, hierarchy.scope);
+    const id = session.create(at, hierarchy.scope, !at || !!text);
     setSelected(id);
     setEditing(id);
     setDraft(text);
@@ -1760,6 +1766,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
               REGION_STEP,
               occupied,
             ),
+            true,
           );
         }
         return result;
@@ -3032,6 +3039,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       !!(
         exploration ||
         gestureActive ||
+        layoutReview ||
         cleanupOpen ||
         authoringModel ||
         referenceEditor ||
@@ -3649,6 +3657,28 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         ),
     );
   };
+  const organizeWorkspace = () => {
+    if (exploration || gestureActive || spatial.moving()) {
+      setMessage("Finish the current preview or move before organizing.");
+      return;
+    }
+    if (systemActive || spatial.focus || relationshipNav.focus) {
+      setMessage("Return to the worksheet before organizing this workspace.");
+      return;
+    }
+    if (!finishCommandEdit()) return;
+    try {
+      setLayoutReview({
+        document: session.document,
+        plan: planWorkspace(session, {
+          scope: hierarchy.scope,
+          context: agentCanvas.inspect(),
+        }),
+      });
+    } catch (error) {
+      setMessage((error as Error).message);
+    }
+  };
   const dispatchCommand = (command: CommandRequest) =>
     dispatchCanvasCommand(command, {
       session,
@@ -3719,6 +3749,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       },
       shell: {
         "selection.organize": organizeSelection,
+        "workspace.organize": organizeWorkspace,
         "selection.group": groupSelection,
         "canvas.fit": fitAll,
         "canvas.new": newCanvas,
@@ -4241,6 +4272,13 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           <CanvasCommandMenu label="View">
             <WorkspaceControls workspace={chrome} />
             <span className="er-command-heading">Canvas</span>
+            <button
+              onClick={organizeWorkspace}
+              disabled={!page.regions.length && !page.models?.length}
+            >
+              <LayoutGrid size={16} />
+              <span>Organize workspace</span>
+            </button>
             <label className="er-zoom-preference">
               <span>Zoom speed</span>
               <select
@@ -7123,7 +7161,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           at.y + 480 > f.y,
                       ),
                   ) || candidates.at(-1)!;
-                session.createWorksheetModel(model, at);
+                session.createWorksheetModel(model, at, true);
                 requestAnimationFrame(() => revealCommandObject(model.id));
               }
               setModelReview(undefined);
@@ -7280,6 +7318,23 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           <PngBackgroundDialog
             close={() => setPngTarget(undefined)}
             choose={(background) => exportPng(pngTarget, background)}
+          />
+        )}
+        {layoutReview && (
+          <OrganizeWorkspaceDialog
+            review={layoutReview}
+            session={session}
+            close={() => setLayoutReview(undefined)}
+            apply={() => {
+              setLayoutReview(undefined);
+              setCanvasSelection([]);
+              setSelected(undefined);
+              revealAreaCanvas.current?.();
+              setFeedback({
+                text: "Workspace organized. Undo restores the previous layout.",
+                transient: true,
+              });
+            }}
           />
         )}
         {cleanupOpen && (

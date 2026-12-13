@@ -128,8 +128,10 @@ try {
   await expect
     .poll(async () => (await read()).layout[thermalId])
     .not.toEqual(state.layout[thermalId]);
-  const { layout: oldLayout, ...oldMeaning } = state,
-    { layout: newLayout, ...newMeaning } = await read();
+  const { layout: oldLayout, autoLayout: oldAuto, ...oldMeaning } = state,
+    { layout: newLayout, autoLayout: newAuto, ...newMeaning } = await read();
+  expect(oldAuto).toContain(thermalId);
+  expect(newAuto).toEqual(oldAuto.filter((id) => id !== thermalId));
   expect(newMeaning).toEqual(oldMeaning);
   for (const id of [...state.regions.map((r) => r.id), plot])
     expect(newLayout[id]).toEqual(oldLayout[id]);

@@ -373,5 +373,17 @@ export function validateWorkspaceData(
   ]);
   if (new Set(viewIds).size !== viewIds.length) fail();
   validateModels(p as Page, viewIds);
+  if (p.autoLayout !== undefined) {
+    const eligible = new Set(
+      [...p.regions, ...p.plots, ...(p.models ?? [])].map((r) => r.id),
+    );
+    if (
+      !Array.isArray(p.autoLayout) ||
+      p.autoLayout.length > eligible.size ||
+      new Set(p.autoLayout).size !== p.autoLayout.length ||
+      !p.autoLayout.every((key) => id(key) && eligible.has(key))
+    )
+      fail();
+  }
   return { page: p as Page, artifacts: value.artifacts as Artifact[] };
 }
