@@ -94,7 +94,7 @@ worksheet expressions, group compound unit suffixes explicitly, for example
 ## Configure the workspace
 
 **View** in the document header is always available, even when the toolbar is hidden.
-Use its **Panels** controls to show or hide Relationships, Results, Table and Agent.
+Use its **Panels** controls to show or hide Inspector, Relationships, Results, Table and Agent.
 Panels share a tab group when docked on the same edge. Drag a panel tab to a labelled
 left, right or bottom destination, or use its position selector without dragging.
 Arrow Left/Right and Home/End switch focused tabs. Collapse a dock to a narrow strip;
@@ -114,6 +114,37 @@ A save failure leaves the live layout unchanged and reports the problem. Invalid
 preferences remain untouched until an explicit Reset. Docking is in-app only;
 separate OS windows and arbitrary editor splits are not included. The Agent panel also supports
 an in-app floating presentation; other panels remain docked.
+
+### Canvas tabs and comparison
+
+Use **+** in the bottom strip to open another view of the same worksheet.
+Each tab keeps its model scope, zoom, pan, selection and Back history. To
+work inside a model and keep its parent handy, use **Open in new tab** in
+the model header. Double-clicking the model body enters it in the current
+tab. Changes to an equation or input update every view.
+
+Double-click a tab name or press **F2** to rename it. **Left**, **Right**,
+**Home** and **End** switch tabs when the strip has focus. Close a tab
+with its **×** or **Delete**. The last tab stays open. Up to 12 tabs per
+document are remembered in this browser. Tab navigation leaves the file
+and Undo history unchanged. Edits made before switching still use Undo.
+
+**Compare tabs** shows the previous tab beside the editing canvas. With
+one tab it creates a second view. You can also drag a tab onto the right
+side of the canvas to compare it. The panes stack when space is tight.
+Pan or zoom the read-only pane independently, or use its arrow keys,
+**+**, **−** and **Home** to pan, zoom and fit. Click an object in the
+comparison to bring it to the editing side, or choose **Swap panes**.
+Specialized tools, datasets and checked calculations have compact
+representations there. **Close comparison** keeps both tabs.
+
+**View → Panels → Inspector** follows a single selected input, equation,
+check, plot or worksheet model. Use it to follow inputs and consumers,
+trace a value, edit its source, inspect checks, pin a result or open a
+model in a tab. The available actions depend on the selection.
+
+The experimental tiled editor still opens saved arrangements through the
+**Editor arrangement** selector. New installations start with one canvas.
 
 ## Ask the canvas assistant (experimental)
 
@@ -395,7 +426,7 @@ views and recent commands for the current session, along with engineering object
 
 Click a calculated result, or choose **Trace values** from a worksheet region’s commands.
 Trace opens on **Symbols** with one direct input selected. Pick another input in the
-inspector or click its symbol without replacing the equation. The wire runs through clear
+trace panel or click its symbol without replacing the equation. The wire runs through clear
 space to the actual term, approaching from above or below as the notation allows. For
 example, a source above a fraction can point down to its numerator. A wire breaks briefly
 at a square-root bar instead of painting over it. Repeated terms such as `I × I` share
@@ -406,11 +437,11 @@ Choose **Values** for the numeric working, **Definition** to follow a calculated
 or **Show uses** for the places a source feeds directly. Connections stay in the list
 when offscreen or when no clear route fits. Unresolved names never get guessed wires.
 
-Drag a literal input in the inspector or its highlighted value in the equation to vary the
+Drag a literal input in the trace panel or its highlighted value in the equation to vary the
 source. Left and right arrows nudge it; Shift makes finer adjustments. On the default
 canvas, release to accept once, or press Escape during the gesture to cancel. One Undo
 restores the original value. Calculated results and CSV measurements are read-only here.
-Closing the inspector restores ordinary equation editing; tracing creates no links.
+Closing the trace panel restores ordinary equation editing; tracing creates no links.
 
 ### Fit an equation or show only its result
 
@@ -491,6 +522,18 @@ or **Plot** in its toolbar. When the equation has one eligible input, the live
 plot opens immediately. When several inputs are eligible, select the named
 response to plot. The curve follows the worksheet definitions and current scenario;
 opening or reading it does not run Python.
+
+Each live plot has four tabs in the same frame. **Response** shows the
+interactive curve. **Equations** shows its inputs and source equations in
+worksheet order, including folded math. **Data** lists the plotted samples
+in the axis units. **Checks** shows the current values and status of limits
+on the plotted outputs. Use the pencil next to an editable equation or check
+to open its original worksheet definition. Finish a preview before editing.
+
+With a plot tab focused, use **Left** and **Right** to switch, or **Home**
+and **End** to jump to the first and last views. Switching tabs leaves
+worksheet positions, folding and Undo history unchanged. The selected plot
+tab is temporary and starts at **Response** when the plot reopens.
 
 Use **Fold math** to work from a live plot. The count includes the resolved
 equations behind its lines in this model. Inputs, notes, requirements, errors,
@@ -662,7 +705,7 @@ The document name is authored metadata and travels inside `.manifold` files. Ope
 an older unnamed file uses its filename without the extension. An embedded name takes
 precedence over the transport filename. Enter or blur keeps a rename; Escape cancels it;
 Undo/Redo restores accepted renames. Legacy browser-only names migrate into the document.
-Files currently contain one page, not a tabbed multi-page document.
+Each file contains one worksheet. Canvas tabs are personal views of that worksheet.
 
 - **Save file…** in the header (Ctrl/Cmd+S) lets you choose a folder and filename for a
   portable `.manifold` copy in browsers that support the save picker. Once you choose a

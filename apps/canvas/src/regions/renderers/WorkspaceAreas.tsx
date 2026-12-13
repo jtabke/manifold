@@ -344,15 +344,17 @@ function WorkspaceAreasInner({
       >
         <nav className="mw-workspaces" aria-label="Saved workspaces">
           <Columns2 size={15} />
-          {layouts.workspaces.map((w) => (
-            <button
-              key={w.id}
-              aria-pressed={w.id === workspace.id}
-              onClick={() => selectWorkspace(w.id)}
-            >
-              {w.name}
-            </button>
-          ))}
+          <select
+            aria-label="Editor arrangement"
+            value={workspace.id}
+            onChange={(e) => selectWorkspace(e.target.value)}
+          >
+            {layouts.workspaces.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name}
+              </option>
+            ))}
+          </select>
           <button
             aria-label="Workspace actions"
             aria-expanded={menu}

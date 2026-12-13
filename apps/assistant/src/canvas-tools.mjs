@@ -23,12 +23,27 @@ export function canvasTools(
       name: "inspect_canvas",
       label: "Inspect canvas objects",
       description:
-        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Pass layout: {} to preview organizeWorkspace or specify layout.scope (worksheet model ID) or layout.width (320–5000 canvas pixels). Discover datasets and linked measurement sources. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or execution.",
+        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Pass tabIds with one or two IDs from attention.tabs to read or compare worksheet scopes. Pass inspector: {id} for worksheet values, dependencies, checks and fold state. Pass layout: {} to preview organizeWorkspace or specify layout.scope (worksheet model ID) or layout.width (320–5000 canvas pixels). Discover datasets and linked measurement sources. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or execution.",
       parameters: {
         type: "object",
         properties: {
           offset: { type: "integer", minimum: 0 },
           limit: { type: "integer", minimum: 1, maximum: 100 },
+          tabIds: {
+            type: "array",
+            minItems: 1,
+            maxItems: 2,
+            uniqueItems: true,
+            items: { type: "string", minLength: 1, maxLength: 80 },
+          },
+          inspector: {
+            type: "object",
+            properties: {
+              id: { type: "string", minLength: 1, maxLength: 160 },
+            },
+            required: ["id"],
+            additionalProperties: false,
+          },
           layout: {
             type: "object",
             properties: {
@@ -61,7 +76,7 @@ export function canvasTools(
       name: "inspect_plot",
       label: "Read plot data",
       description:
-        "Read all worksheet plot series and the actual sampled range, or retained analysis/sampling outcomes and their evidence currency. Never runs a computation. Discover the ID with inspect_canvas.",
+        "Read worksheet plot series and the actual sampled range (Response and Data), sourceIds (Equations), checkIds (Checks), or retained analysis/sampling outcomes and their evidence currency. Never runs a computation. Discover the ID with inspect_canvas.",
       parameters: {
         type: "object",
         properties: { id: { type: "string", minLength: 1, maxLength: 160 } },

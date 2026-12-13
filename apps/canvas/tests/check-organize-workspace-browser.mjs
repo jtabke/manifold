@@ -89,9 +89,15 @@ await withCanvasBrowser(async (browser) => {
   await expect(result).toBeHidden();
   await button("Show math").click();
   await expect(result).toContainText("9 m");
+  // Show math scrolls to the source. Compare both rectangles in the same frame.
   const note = await page
     .getByText("Keep this note", { exact: true })
-    .boundingBox();
-  expect((await result.boundingBox()).y).toBeGreaterThan(note.y + note.height);
+    .elementHandle();
+  const gap = await result.evaluate(
+    (node, above) =>
+      node.getBoundingClientRect().top - above.getBoundingClientRect().bottom,
+    note,
+  );
+  expect(gap).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });

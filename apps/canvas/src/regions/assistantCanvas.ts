@@ -22,8 +22,9 @@ import {
   validateMark,
   type Mark,
 } from "./drawing.ts";
-import { plotMath } from "./plotMath.ts";
+import { plotDetails, plotMath } from "./plotMath.ts";
 import { planWorkspace } from "./workspaceLayout.ts";
+import { inspectSelection } from "./canvasInspector.ts";
 import {
   modelBoundary,
   modelChecks,
@@ -318,12 +319,15 @@ export function assistantCapabilities() {
     canvas: {
       coordinates:
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Group only objects in the same worksheet scope. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
+      tabs: "inspect_canvas reports the user's personal canvas tabs in attention.tabs. Pass tabIds with one or two open IDs to read or compare their model scopes, selections, cameras and member IDs using standard object pagination. Use inspector or inspect_plot on the returned IDs and edit the shared worksheet by ID. Opening, switching, splitting, renaming and closing personal tabs stay with the user.",
+      inspector:
+        "Pass inspector: {id} to inspect_canvas for an input, equation, check, live plot or worksheet model. Inspect related IDs, readouts, checks, and fold state in the accepted worksheet. Use inspector.pagination.hasMore with offset and limit for related rows. Trace by inspecting a related ID. Use inspect_workspace for full source, updateEquation for worksheet edits, setPlotMathFolded and setWorksheetModelFolded for disclosure. Panel visibility, pins and navigation are personal.",
       layout:
         "Pass layout: {} to inspect_canvas for a read-only preview of organizeWorkspace. Pass the same optional scope (worksheet model ID, omitted for root) and width (320–5000 world pixels) to either. layout.items follows object pagination and includes role, fixed, current geometry and proposed coordinates for each move. Inspect every page. Items with folded: true stay hidden and are arranged after visible details. Manually placed objects and groups stay fixed. Omit at when creating movable equations, notes, plots and worksheet models. Finish a new composition with organizeWorkspace in the same batch. Use placeObjects for explicit coordinates.",
       worksheetModels:
         "Discover nested worksheet models in inspect_canvas.worksheetModels. Use createWorksheetModel to give members in one scope a named interface. Keep visual groups together. For artifact members use the artifact ID. List the main result first in outputs. Supply member IDs and explicit input and output IDs including all crossing dependencies. An optional at fixes the model position. Each check has pass true, false or null for unresolved. Use folded: true for a compact exterior. setWorksheetModelFolded accepts an existing worksheet model ID and a boolean. Inspect and edit the original worksheet regions by ID in either presentation. These operations do not create or change independent scalar model instances.",
       plots:
-        "createPlot creates a live worksheet plot with one input, a primary output and optional extraOutputs. setPlotOutputs replaces the additional lines on an existing worksheet plot; [] leaves only the primary. Each additional output must use the same input and have compatible units. Use setPlotMathFolded with the plot ID and folded: true to tuck resolved worksheet equations behind the plot, or false to show them. inspect_plot returns math.folded, equationIds and hiddenIds. Inputs, errors, grouped rows and equations shared with expanded plots remain available. Use setPlotLineColor with the plot ID, output ID and a six-digit hex color (or null to reset); inspect_plot reports the color override on each series. Use deletePlot to remove a redundant worksheet plot in the same batch; it does not delete equations. Inspect IDs and series before editing; these edits do not target checked artifacts or model analyses.",
+        "createPlot creates a live worksheet plot with one input, a primary output and optional extraOutputs. setPlotOutputs replaces the additional lines on an existing worksheet plot; [] leaves only the primary. Each additional output must use the same input and have compatible units. Use setPlotMathFolded with the plot ID and folded: true to tuck resolved worksheet equations behind the plot, or false to show them. inspect_plot returns math.folded, equationIds and hiddenIds. For plot views use series for Response and Data, sourceIds for Equations and checkIds for Checks. Find these IDs in inspect_workspace.worksheet.regions and edit eligible rows with updateEquation. Switching plot tabs is personal navigation. Inputs, errors, grouped rows and equations shared with expanded plots remain available. Use setPlotLineColor with the plot ID, output ID and a six-digit hex color (or null to reset); inspect_plot reports the color override on each series. Use deletePlot to remove a redundant worksheet plot in the same batch; it does not delete equations. Inspect IDs and series before editing; these edits do not target checked artifacts or model analyses.",
       measurements:
         "Use inspect_canvas to discover datasets. Request measurement: {dataset, row} for numeric cells in one 1-based data row. Treat headers as data. defineMeasurement creates a worksheet quantity from one cell with retained provenance. Use the dataset ID, exact column header, 1-based row, worksheet name, explicit unit (1 for dimensionless) and at. Review the unit and all uses before resolving a missing name. Existing definitions cannot be replaced. Inspect objects[].measurement for source details.",
       deletion:
@@ -499,7 +503,15 @@ export function summarizeCanvas(
   inspect?: AssistantCanvasPort["inspect"],
 ) {
   const options = object(args);
-  fields(options, ["offset", "limit", "deletionIds", "measurement", "layout"]);
+  fields(options, [
+    "offset",
+    "limit",
+    "deletionIds",
+    "measurement",
+    "layout",
+    "inspector",
+    "tabIds",
+  ]);
   let measurement;
   if (Object.hasOwn(options, "measurement")) {
     const request = object(options.measurement);
@@ -551,12 +563,80 @@ export function summarizeCanvas(
     Number(limit) > 100
   )
     throw Error("Use an offset ≥0 and a limit of 1–100 objects");
+  let inspector;
+  if (Object.hasOwn(options, "inspector")) {
+    const request = object(options.inspector);
+    fields(request, ["id"]);
+    const details = inspectSelection(
+      session.state,
+      project(session.state),
+      text(request.id),
+    );
+    if (!details)
+      throw Error(
+        "Choose an existing worksheet input, equation, check, plot or model.",
+      );
+    inspector = {
+      ...details,
+      related: details.related.slice(
+        Number(offset),
+        Number(offset) + Number(limit),
+      ),
+      pagination: {
+        offset,
+        limit,
+        total: details.related.length,
+        hasMore: Number(offset) + Number(limit) < details.related.length,
+      },
+    };
+  }
   const snapshot = inspectCanvas(session);
   const objects = snapshot.objects.slice(
     Number(offset),
     Number(offset) + Number(limit),
   );
   const ids = new Set(objects.map((object) => object.id));
+  let tabViews;
+  if (Object.hasOwn(options, "tabIds")) {
+    const request = options.tabIds;
+    if (
+      !Array.isArray(request) ||
+      request.length < 1 ||
+      request.length > 2 ||
+      new Set(request).size !== request.length
+    )
+      throw Error("Choose one or two distinct open canvas tabs.");
+    const attention = inspect?.() as
+      | { tabs?: Pick<import("./canvasTabs.ts").CanvasTabs, "items"> }
+      | undefined;
+    const tools = session.scene.tools;
+    tabViews = request.map((key) => {
+      const tab = attention?.tabs?.items.find((t) => t.id === key);
+      if (
+        typeof key !== "string" ||
+        !tab ||
+        (tab.scope && !session.state.models?.some((m) => m.id === tab.scope))
+      )
+        throw Error("Choose an open canvas tab from attention.tabs.");
+      return {
+        id: tab.id,
+        name: tab.name,
+        scope: tab.scope ?? null,
+        camera: tab.camera,
+        selected: tab.selected ?? null,
+        selection: tab.selection,
+        objectIds: objects
+          .filter(
+            ({ id }) =>
+              modelParent(
+                session.state,
+                worksheetMemberId(id, session.artifacts, tools),
+              ) === tab.scope,
+          )
+          .map(({ id }) => id),
+      };
+    });
+  }
   let layout;
   if (Object.hasOwn(options, "layout")) {
     const request = object(options.layout);
@@ -598,6 +678,8 @@ export function summarizeCanvas(
       ];
     }),
     ...(measurement ? { measurement } : {}),
+    ...(tabViews ? { tabViews } : {}),
+    ...(inspector ? { inspector } : {}),
     ...(layout ? { layout } : {}),
     ...(deletion ? { deletion } : {}),
     pagination: {
@@ -669,6 +751,7 @@ export function inspectPlot(session: RegionSession, args: unknown) {
         documentId: session.document.id,
         id,
         status: "derived-not-checked",
+        ...plotDetails(page, plot),
         math: {
           folded: !!plot.mathFolded,
           equationIds,

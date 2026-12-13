@@ -148,6 +148,32 @@ for Automatic). These settings do not change the source, dependencies, or quanti
 Plot and analysis creation never implicitly compute. Declared model input units govern
 numeric edits; worksheet projections may use different solver units.
 
+For canvas tabs, read `inspect_canvas` → `attention.tabs`. The active ID,
+optional comparison ID and tab list describe the user's local views of one
+live worksheet. Each item includes its camera, selection and model scope
+when inside a model. To inspect one scope or compare two, call
+`inspect_canvas` with `{"tabIds":["first-id","second-id"]}`, replacing
+the examples with distinct open IDs. The returned `tabViews[].objectIds`
+cover members of each scope on the current object page, including offscreen
+and folded definitions. Use the top-level pagination to read further pages.
+Use `inspect_plot` or the Inspector with those stable IDs, then edit the
+original definitions through the usual reviewed operations. Personal
+navigation, split state, tab names and panel visibility stay under the
+user's control. Reading another tab leaves their camera and editor intact.
+
+For the **Inspector**, call `inspect_canvas` with
+`{"inspector":{"id":"worksheet-object-id"}}`. It accepts a worksheet input,
+equation, check, live plot or worksheet model and returns the accepted scenario,
+source ID where applicable, displayed value, and fold state where applicable.
+`inspector.related` includes inputs, outputs, checks and direct consumers.
+Use `offset` and `limit` with `inspector.pagination.hasMore` to page through
+these links. Follow a traceable ID with another inspection. Labels and errors
+are abbreviated to 240 characters. Read full worksheet source with
+`inspect_workspace`, then use `updateEquation`, `setPlotMathFolded` or
+`setWorksheetModelFolded` in a reviewed edit. Inspector visibility, navigation,
+pins and unaccepted local previews remain personal. Inspecting an ID leaves
+the user's selection and panels unchanged.
+
 To preview **Organize workspace** without changing the document, call
 `inspect_canvas` with `{"layout":{}}`. Use the same `offset` and `limit` as
 for object inspection. Each page's `layout.items` reports IDs, roles, current
@@ -170,6 +196,13 @@ worksheet models to allow automatic layout. Finish the batch with
 `organizeWorkspace` so one Undo reverses the whole edit. Use `placeObjects`
 for deliberate positioning. Organizing leaves the source equations, bindings
 and values intact and runs no external computation.
+
+For a live plot, `inspect_plot` exposes all four views together. Read `series`
+for Response and Data, `sourceIds` for Equations (inputs and source definitions
+in worksheet order), and `checkIds` for Checks (constraints on plotted outputs).
+Resolve these IDs with `inspect_equation` or `inspect_workspace` and use
+`updateEquation` on editable rows. The active plot tab is temporary personal
+navigation. Agents can read each view directly without switching the user's tab.
 
 For a live worksheet plot, `inspect_plot` reports `math.folded`, `math.equationIds`
 (resolved equations in the plot's model) and `math.hiddenIds` (the subset folded

@@ -94,8 +94,28 @@ try {
   const pane = await context.newPage();
   pane.setDefaultTimeout(10000);
   pane.on("pageerror", (e) => errors.push(e.message));
+  // A previously saved tiled editor arrangement remains available after the workflow presets retire.
   const layouts = initialLayouts();
-  layouts.active = layouts.workspaces.find((w) => w.name === "Model").id;
+  const editor = (kind) => ({
+    id: crypto.randomUUID(),
+    editor: kind,
+    weight: 1,
+  });
+  const model = {
+    id: crypto.randomUUID(),
+    name: "Model",
+    columns: [
+      { id: crypto.randomUUID(), width: 650, areas: [editor("equations")] },
+      {
+        id: crypto.randomUUID(),
+        width: 600,
+        areas: [editor("response"), editor("dependencies")],
+      },
+      { id: crypto.randomUUID(), width: 500, areas: [editor("python")] },
+    ],
+  };
+  layouts.workspaces.push(model);
+  layouts.active = model.id;
   await pane.addInitScript(
     ({ source, layouts }) => {
       if (!localStorage.getItem("manifold.artifact-experiment.v1"))

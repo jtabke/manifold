@@ -200,6 +200,16 @@ export function useModels(o: {
     canonical,
     at,
     go,
+    restoreTab: (
+      tab: import("../canvasTabs").CanvasTab,
+      fit: boolean,
+      object?: string,
+    ) => {
+      cameras.current = new Map(Object.entries(tab.cameras));
+      setHistory(tab.history);
+      o.restoreView?.(tab.view || "canvas");
+      apply(tab.scope, fit ? undefined : tab.camera, object);
+    },
     viewpoint: (target: string | undefined, camera: Camera) =>
       go(target, undefined, camera),
     back,

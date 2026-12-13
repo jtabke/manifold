@@ -21,6 +21,7 @@ export function useWorkspaceMemory(o: {
   selected?: string;
   selection: string[];
   pinnedResults: string[];
+  tabs: WorkspaceMemory["tabs"];
   cameras: Map<string, Camera>;
   history: WorkspaceMemory["history"];
   initial?: WorkspaceMemory;
@@ -64,6 +65,7 @@ export function useWorkspaceMemory(o: {
           zoom: canvasZoom(node, next.zoom),
         },
         selected: next.selected,
+        tabs: next.tabs,
         selection: next.selection,
         ...(next.pinnedResults.length
           ? { pinnedResults: next.pinnedResults }
@@ -117,6 +119,7 @@ export function useWorkspaceMemory(o: {
       o.selected,
       o.selection,
       o.pinnedResults,
+      o.tabs,
       o.history,
       o.stable,
       o.system?.open,

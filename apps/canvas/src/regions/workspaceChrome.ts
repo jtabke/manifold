@@ -5,6 +5,7 @@ export const panelNames = {
   response: "Results",
   table: "Table",
   assistant: "Agent",
+  inspector: "Inspector",
 } as const;
 export type PanelId = keyof typeof panelNames;
 export const dockSides = ["left", "right", "bottom"] as const;
@@ -75,7 +76,7 @@ function validLayout(value: unknown): value is ChromeLayout {
     if (
       !object(group) ||
       !Array.isArray(group.tabs) ||
-      group.tabs.length > 4 ||
+      group.tabs.length > Object.keys(panelNames).length ||
       typeof group.collapsed !== "boolean" ||
       typeof group.size !== "number" ||
       !Number.isFinite(group.size) ||

@@ -1,5 +1,11 @@
-import { useLayoutEffect, useMemo, useState, type CSSProperties } from "react";
-import { GripVertical, MoreHorizontal } from "lucide-react";
+import {
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+} from "react";
+import { ChartSpline, GripVertical, MoreHorizontal, Play } from "lucide-react";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { unitLabel } from "../../notebook/math";
 import { worksheetProjection } from "../worksheetProjection";
@@ -16,6 +22,7 @@ import {
   displayWorksheetValue,
   preferredWorksheetUnit,
 } from "../worksheetDisplayUnit";
+import { PlotTabs, PlotData, PlotRows, type PlotTab } from "./PlotTabs";
 import { DisplaySettings } from "./DisplaySettings";
 import {
   nearestPlotSample,
@@ -88,7 +95,7 @@ export function CurveRegion({
   select: () => void;
   move: (at: Point) => void;
   resize: (w: number, h: number) => void;
-  inspect: () => void;
+  inspect: (id?: string) => void;
   runChecked?: () => void;
   checkedUnavailable?: string;
   setOutputs: (outputs: string[], colors: Record<string, string>) => void;
@@ -112,6 +119,9 @@ export function CurveRegion({
     complete: (geometry, resizing) =>
       resizing ? resize(geometry.width, geometry.height) : move(geometry.at),
   });
+  const [tab, setTab] = useState<PlotTab>("Response");
+  const panel = useId();
+  const response = tab === "Response";
   const [preview, setPreview] = useState<number>();
   const [lineDraft, setLineDraft] = useState<string[]>();
   const [colorDraft, setColorDraft] = useState<Record<string, string>>({});
@@ -326,7 +336,7 @@ export function CurveRegion({
   };
   return (
     <section
-      className={`er-plot ${multiple ? "er-multi-response" : ""} ${selected ? "is-selected" : ""}`}
+      className={`er-plot ${width < 400 ? "is-narrow" : ""} ${multiple ? "er-multi-response" : ""} ${selected ? "is-selected" : ""}`}
       data-plot-id={plot.id}
       tabIndex={0}
       aria-label={`Response of ${outputs.map(outputName).join(", ")} to ${input?.name || "input"}`}
@@ -368,34 +378,48 @@ export function CurveRegion({
       )}
       {selected && !quiet && (
         <div className="er-region-actions">
-          <button onClick={inspect}>Edit definition</button>
+          <button onClick={() => inspect()}>Edit definition</button>
           <button onClick={branch}>Try alternative</button>
           <button onClick={reveal}>Reveal dependencies</button>
         </div>
       )}
-      <div className="er-live-plot-controls">
-        <button
-          title="Choose outputs and line colors"
-          onClick={() => {
-            setColorDraft({ ...plot.lineColors });
-            setLineDraft([...outputs.slice(1)]);
-          }}
-        >
-          Edit lines
-        </button>
-        {runChecked && (
+      <PlotTabs
+        tab={tab}
+        panel={panel}
+        change={(next) => {
+          if (!scrub.pointer()) {
+            setTab(next);
+            probe.setHover(undefined);
+          }
+        }}
+      />
+      {response && (
+        <div className="er-live-plot-controls">
           <button
-            disabled={!!checkedUnavailable}
-            title={
-              checkedUnavailable ||
-              "Sample the primary response with the checked Python calculation"
-            }
-            onClick={runChecked}
+            aria-label="Edit lines"
+            title="Edit lines and colors"
+            onClick={() => {
+              setColorDraft({ ...plot.lineColors });
+              setLineDraft([...outputs.slice(1)]);
+            }}
           >
-            Run checked calculation
+            <ChartSpline size={15} />
           </button>
-        )}
-      </div>
+          {runChecked && (
+            <button
+              aria-label="Run checked calculation"
+              disabled={!!checkedUnavailable}
+              title={
+                checkedUnavailable ||
+                "Sample the primary response with the checked Python calculation"
+              }
+              onClick={runChecked}
+            >
+              <Play size={14} />
+            </button>
+          )}
+        </div>
+      )}
       <header>
         <span>
           {multiple ? (
@@ -424,7 +448,7 @@ export function CurveRegion({
           {page.contexts.find((c) => c.id === page.active)?.label}
         </small>
       </header>
-      {multiple && (
+      {response && multiple && (
         <ul className="er-response-legend" aria-label="Response lines">
           {outputs.map((id, index) => {
             const name = outputName(id);
@@ -568,181 +592,241 @@ export function CurveRegion({
           </fieldset>
         </DisplaySettings>
       )}
-      {hasValues ? (
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          role="img"
-          aria-label="Live response curve"
-          onPointerDown={(e) => {
-            // Shift-click toggles membership in the canvas selection, not the input.
-            if (e.shiftKey) return;
-            if (!scrub.startPointer(e, { x: e.clientX, y: e.clientY, domain }))
-              return;
-            select();
-            probe.setHover(undefined);
-            setPreview(dragValue(e.clientX, e.currentTarget, domain));
-          }}
-          onPointerLeave={() => probe.setHover(undefined)}
-          onPointerMove={(e) => {
-            const active = scrub.pointer();
-            if (!active) {
-              const pos = plotPointer(e);
-              probe.setHover(
-                pos &&
-                  pos.x >= left &&
-                  pos.x <= right &&
-                  pos.y >= top &&
-                  pos.y <= bottom
-                  ? nearestPlotSample(
-                      samplePoints,
-                      point(e.clientX, e.currentTarget, domain),
-                      (p) => p.x,
-                    )
-                  : undefined,
-              );
-            } else if (
-              active.id === e.pointerId &&
-              (active.moved ||
-                Math.hypot(
-                  e.clientX - active.data.x,
-                  e.clientY - active.data.y,
-                ) > 4)
-            ) {
-              scrub.movePointer(e, pointerValue(e));
-            }
-          }}
-          onPointerUp={(e) => {
-            const active = scrub.pointer(e);
-            if (!active) return;
-            setPreview(undefined);
-            scrub.finishPointer(
-              e,
-              pointerValue(e),
-              Math.hypot(e.clientX - active.data.x, e.clientY - active.data.y) >
-                4,
-            );
-          }}
-          onPointerCancel={scrub.cancel}
-          onLostPointerCapture={scrub.cancel}
+      {response ? (
+        <div
+          role="tabpanel"
+          id={panel}
+          aria-labelledby={panel + tab}
+          className="er-curve-panel"
+          data-plot-detail
         >
-          {[0, 1, 2, 3].map((i) => {
-            const value = min - pad + ((max - min + 2 * pad) * i) / 3;
-            return (
-              <g key={i}>
-                <line
-                  className="er-gridline"
-                  x1={left}
-                  x2={right}
-                  y1={y(value)}
-                  y2={y(value)}
-                />
-                <text x={left - 9} y={y(value) + 4} textAnchor="end">
-                  {format(yValue(value), 3)}
-                </text>
-              </g>
-            );
-          })}
-          <path
-            className="er-response-axes"
-            d={`M${left},${top}V${bottom}H${right}`}
-          />
-          {[low, low / 2 + high / 2, high].map((value) => (
-            <text key={value} x={x(value)} y={bottom + 22} textAnchor="middle">
-              {format(inputUnit?.fromBase(value) ?? value, 3)}
-            </text>
-          ))}
-          {series.map((s) => (
-            <g
-              key={`${s.context}:${s.index}`}
-              style={lineStyle(s.index)}
-              className={`${
-                s.context === "original"
-                  ? `er-original-series ${ids.length > 1 ? "er-compared-original" : ""}`
-                  : "er-alternative-series"
-              } ${dim(s.index) ? "er-response-muted" : ""} ${customColor(s.index) ? "er-custom-response" : ""}`}
+          {hasValues ? (
+            <svg
+              viewBox={`0 0 ${width} ${height}`}
+              role="img"
+              aria-label="Live response curve"
+              onPointerDown={(e) => {
+                // Shift-click toggles membership in the canvas selection, not the input.
+                if (e.shiftKey) return;
+                if (
+                  !scrub.startPointer(e, { x: e.clientX, y: e.clientY, domain })
+                )
+                  return;
+                select();
+                probe.setHover(undefined);
+                setPreview(dragValue(e.clientX, e.currentTarget, domain));
+              }}
+              onPointerLeave={() => probe.setHover(undefined)}
+              onPointerMove={(e) => {
+                const active = scrub.pointer();
+                if (!active) {
+                  const pos = plotPointer(e);
+                  probe.setHover(
+                    pos &&
+                      pos.x >= left &&
+                      pos.x <= right &&
+                      pos.y >= top &&
+                      pos.y <= bottom
+                      ? nearestPlotSample(
+                          samplePoints,
+                          point(e.clientX, e.currentTarget, domain),
+                          (p) => p.x,
+                        )
+                      : undefined,
+                  );
+                } else if (
+                  active.id === e.pointerId &&
+                  (active.moved ||
+                    Math.hypot(
+                      e.clientX - active.data.x,
+                      e.clientY - active.data.y,
+                    ) > 4)
+                ) {
+                  scrub.movePointer(e, pointerValue(e));
+                }
+              }}
+              onPointerUp={(e) => {
+                const active = scrub.pointer(e);
+                if (!active) return;
+                setPreview(undefined);
+                scrub.finishPointer(
+                  e,
+                  pointerValue(e),
+                  Math.hypot(
+                    e.clientX - active.data.x,
+                    e.clientY - active.data.y,
+                  ) > 4,
+                );
+              }}
+              onPointerCancel={scrub.cancel}
+              onLostPointerCapture={scrub.cancel}
             >
-              <path className="er-response-line" d={path(s.points, "y")} />
+              {[0, 1, 2, 3].map((i) => {
+                const value = min - pad + ((max - min + 2 * pad) * i) / 3;
+                return (
+                  <g key={i}>
+                    <line
+                      className="er-gridline"
+                      x1={left}
+                      x2={right}
+                      y1={y(value)}
+                      y2={y(value)}
+                    />
+                    <text x={left - 9} y={y(value) + 4} textAnchor="end">
+                      {format(yValue(value), 3)}
+                    </text>
+                  </g>
+                );
+              })}
               <path
-                className="er-requirement-line"
-                d={path(s.points, "limit")}
+                className="er-response-axes"
+                d={`M${left},${top}V${bottom}H${right}`}
               />
-            </g>
-          ))}
-          {!multiple && series[0]?.points.at(-1)?.limit !== undefined && (
-            <text
-              x={right}
-              y={y(series[0].points.at(-1)!.limit!) - 7}
-              textAnchor="end"
-            >
-              Limit {format(yValue(series[0].points.at(-1)!.limit!), 4)}
-            </text>
+              {[low, low / 2 + high / 2, high].map((value) => (
+                <text
+                  key={value}
+                  x={x(value)}
+                  y={bottom + 22}
+                  textAnchor="middle"
+                >
+                  {format(inputUnit?.fromBase(value) ?? value, 3)}
+                </text>
+              ))}
+              {series.map((s) => (
+                <g
+                  key={`${s.context}:${s.index}`}
+                  style={lineStyle(s.index)}
+                  className={`${
+                    s.context === "original"
+                      ? `er-original-series ${ids.length > 1 ? "er-compared-original" : ""}`
+                      : "er-alternative-series"
+                  } ${dim(s.index) ? "er-response-muted" : ""} ${customColor(s.index) ? "er-custom-response" : ""}`}
+                >
+                  <path className="er-response-line" d={path(s.points, "y")} />
+                  <path
+                    className="er-requirement-line"
+                    d={path(s.points, "limit")}
+                  />
+                </g>
+              ))}
+              {!multiple && series[0]?.points.at(-1)?.limit !== undefined && (
+                <text
+                  x={right}
+                  y={y(series[0].points.at(-1)!.limit!) - 7}
+                  textAnchor="end"
+                >
+                  Limit {format(yValue(series[0].points.at(-1)!.limit!), 4)}
+                </text>
+              )}
+              {guide !== undefined && inDomain(guide) && (
+                <line
+                  className="er-guide"
+                  x1={x(guide)}
+                  x2={x(guide)}
+                  y1={top}
+                  y2={bottom}
+                />
+              )}
+              {q &&
+                inDomain(q.value) &&
+                designs.map(({ id, index, result, value }) => (
+                  <circle
+                    key={id}
+                    className={`er-design-point ${dim(index) ? "er-response-muted" : ""} ${customColor(index) ? "er-custom-response" : ""}`}
+                    style={lineStyle(index)}
+                    cx={x(q.value)}
+                    cy={y(value)}
+                    r={7}
+                  >
+                    <title>
+                      {input?.name} ={" "}
+                      {inputUnit?.format(q.value) ?? format(q.value)} ·{" "}
+                      {outputName(id)} ={" "}
+                      {displayWorksheetValue(result, displayUnit)} · drag
+                      horizontally
+                    </title>
+                  </circle>
+                ))}
+              {acceptedInput &&
+                guide !== acceptedInput.value &&
+                inDomain(acceptedInput.value) && (
+                  <line
+                    className="er-accepted-guide"
+                    x1={x(acceptedInput.value)}
+                    x2={x(acceptedInput.value)}
+                    y1={top}
+                    y2={bottom}
+                  />
+                )}
+              <text x={left} y={top - 12}>
+                {multiple ? "Output" : output?.name}
+                {axisUnit ? ` (${axisUnit})` : ""}
+              </text>
+              {sampleX !== undefined && (
+                <PlotProbeGuide
+                  x={x(sampleX)}
+                  xValue={format(inputUnit?.fromBase(sampleX) ?? sampleX, 6)}
+                  left={left}
+                  right={right}
+                  top={top}
+                  bottom={bottom}
+                  outputs={sampleOutputs}
+                />
+              )}
+              <text x={(left + right) / 2} y={height - 34} textAnchor="middle">
+                {input?.name}
+                {inputUnit?.label ? ` (${inputUnit.label})` : ""}
+              </text>
+            </svg>
+          ) : (
+            <p className="er-plot-blocked">
+              Resolve the plotted quantities before calculating this response.
+            </p>
           )}
-          {guide !== undefined && inDomain(guide) && (
-            <line
-              className="er-guide"
-              x1={x(guide)}
-              x2={x(guide)}
-              y1={top}
-              y2={bottom}
-            />
-          )}
-          {q &&
-            inDomain(q.value) &&
-            designs.map(({ id, index, result, value }) => (
-              <circle
-                key={id}
-                className={`er-design-point ${dim(index) ? "er-response-muted" : ""} ${customColor(index) ? "er-custom-response" : ""}`}
-                style={lineStyle(index)}
-                cx={x(q.value)}
-                cy={y(value)}
-                r={7}
-              >
-                <title>
-                  {input?.name} ={" "}
-                  {inputUnit?.format(q.value) ?? format(q.value)} ·{" "}
-                  {outputName(id)} ={" "}
-                  {displayWorksheetValue(result, displayUnit)} · drag
-                  horizontally
-                </title>
-              </circle>
-            ))}
-          {acceptedInput &&
-            guide !== acceptedInput.value &&
-            inDomain(acceptedInput.value) && (
-              <line
-                className="er-accepted-guide"
-                x1={x(acceptedInput.value)}
-                x2={x(acceptedInput.value)}
-                y1={top}
-                y2={bottom}
-              />
-            )}
-          <text x={left} y={top - 12}>
-            {multiple ? "Output" : output?.name}
-            {axisUnit ? ` (${axisUnit})` : ""}
-          </text>
-          {sampleX !== undefined && (
-            <PlotProbeGuide
-              x={x(sampleX)}
-              xValue={format(inputUnit?.fromBase(sampleX) ?? sampleX, 6)}
-              left={left}
-              right={right}
-              top={top}
-              bottom={bottom}
-              outputs={sampleOutputs}
-            />
-          )}
-          <text x={(left + right) / 2} y={height - 34} textAnchor="middle">
-            {input?.name}
-            {inputUnit?.label ? ` (${inputUnit.label})` : ""}
-          </text>
-        </svg>
+        </div>
       ) : (
-        <p className="er-plot-blocked">
-          Resolve the plotted quantities before calculating this response.
-        </p>
+        <div
+          key={tab}
+          role="tabpanel"
+          id={panel}
+          aria-label={tab}
+          className="er-plot-detail"
+          data-plot-detail
+          data-canvas-controls
+          tabIndex={0}
+        >
+          {tab === "Data" ? (
+            <PlotData
+              input={
+                (input?.name ?? "Input") +
+                (inputUnit?.label ? " (" + inputUnit.label + ")" : "")
+              }
+              columns={series.map((line) => ({
+                label: [
+                  outputName(outputs[line.index]),
+                  axisUnit ? "(" + axisUnit + ")" : "",
+                  ids.length > 1
+                    ? page.contexts.find((c) => c.id === line.context)?.label
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join(" "),
+                points: line.points,
+              }))}
+              x={(value) => format(inputUnit?.fromBase(value) ?? value, 6)}
+              y={(value) => format(yValue(value), 6)}
+            />
+          ) : (
+            <PlotRows
+              page={page}
+              plot={plot}
+              checks={tab === "Checks"}
+              edit={page === session.state ? inspect : undefined}
+            />
+          )}
+        </div>
       )}
-      {hasValues && (
+      {response && hasValues && (
         <PlotProbeReadout
           probe={probe}
           input={
@@ -756,7 +840,8 @@ export function CurveRegion({
           outputs={sampleOutputs}
         />
       )}
-      {hasValues &&
+      {response &&
+        hasValues &&
         input &&
         previewOnMove &&
         p.kinds[plot.input] === "quantity" && (
@@ -785,41 +870,44 @@ export function CurveRegion({
             <span>Explore {input.name}</span>
           </button>
         )}
-      {(mathCount > 0 || plot.mathFolded) && (
-        <button
-          className="er-plot-math"
-          type="button"
-          data-canvas-controls
-          disabled={page !== session.state}
-          aria-expanded={!plot.mathFolded}
-          title={
-            page !== session.state
-              ? "Finish the preview before changing plot math"
-              : plot.mathFolded
-                ? "Show the supporting equations for editing"
-                : "Fold calculated equations. Inputs, errors and math shared with expanded plots stay visible."
-          }
-          onClick={toggleMath}
-        >
-          {plot.mathFolded ? "Show math" : "Fold math"}
-          {mathCount > 0 && <span aria-hidden="true">{mathCount}</span>}
-        </button>
-      )}
-      <div className="er-plot-readout">
-        {hasValues &&
-          (previewOnRelease
-            ? "Drag to preview only"
-            : "Drag to edit · Release applies")}
-        {(!quiet || scrub.moving) &&
-          guide !== undefined &&
-          ` · ${input?.name} = ${inputUnit?.format(guide) ?? format(guide)}`}{" "}
-        {compare && comparisonContext && (
-          <span>
-            Original {coloredComparison ? "(dashed)" : <i />}{" "}
-            <b>Alternative {coloredComparison ? "(solid)" : <i />}</b>
-          </span>
+      {(response || tab === "Equations") &&
+        (mathCount > 0 || plot.mathFolded) && (
+          <button
+            className="er-plot-math"
+            type="button"
+            data-canvas-controls
+            disabled={page !== session.state}
+            aria-expanded={!plot.mathFolded}
+            title={
+              page !== session.state
+                ? "Finish the preview before changing plot math"
+                : plot.mathFolded
+                  ? "Show the supporting equations for editing"
+                  : "Fold calculated equations. Inputs, errors and math shared with expanded plots stay visible."
+            }
+            onClick={toggleMath}
+          >
+            {plot.mathFolded ? "Show math" : "Fold math"}
+            {mathCount > 0 && <span aria-hidden="true">{mathCount}</span>}
+          </button>
         )}
-      </div>
+      {response && (
+        <div className="er-plot-readout">
+          {hasValues &&
+            (previewOnRelease
+              ? "Drag to preview only"
+              : "Drag to edit · Release applies")}
+          {(!quiet || scrub.moving) &&
+            guide !== undefined &&
+            ` · ${input?.name} = ${inputUnit?.format(guide) ?? format(guide)}`}{" "}
+          {compare && comparisonContext && (
+            <span>
+              Original {coloredComparison ? "(dashed)" : <i />}{" "}
+              <b>Alternative {coloredComparison ? "(solid)" : <i />}</b>
+            </span>
+          )}
+        </div>
+      )}
       <button
         className="er-resize"
         aria-label="Resize response plot"

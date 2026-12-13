@@ -9,6 +9,7 @@ import {
 import {
   ArrowLeft,
   ArrowUpRight,
+  PanelTopOpen,
   ChevronDown,
   ChevronRight,
   GripVertical,
@@ -327,6 +328,7 @@ export function ModelObject({
   selected,
   select,
   enter,
+  openTab,
   inspect,
   openSource,
   connect,
@@ -352,6 +354,7 @@ export function ModelObject({
   selected: boolean;
   select: () => void;
   enter: () => void;
+  openTab?: () => void;
   inspect: (id: string) => void;
   openSource: (id: string) => void;
   connect: (id: string) => void;
@@ -431,6 +434,15 @@ export function ModelObject({
         <ModelGlyph model={model} />
         <h2>{system ? shortName(model.name) : model.name}</h2>
         <ModelAppearance page={page} model={model} change={changeAppearance} />
+        {openTab && (
+          <button
+            aria-label={`Open ${model.name} in new tab`}
+            title="Open model in new tab"
+            onClick={openTab}
+          >
+            <PanelTopOpen size={15} />
+          </button>
+        )}
         <button aria-label={`Enter model ${model.name}`} onClick={enter}>
           <ArrowUpRight size={17} />
         </button>

@@ -1,0 +1,203 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Columns2, Layers2, Pencil, Plus, X } from "lucide-react";
+import type { CanvasTabControls } from "../app/useCanvasTabs";
+import { tabLimit } from "../canvasTabs";
+import "../styles/canvasTabs.css";
+
+export function CanvasPanes({
+  controls: c,
+  children,
+  comparison,
+}: {
+  controls: CanvasTabControls;
+  children: ReactNode;
+  comparison?: ReactNode;
+}) {
+  const { tabs, current } = c;
+  const [rename, setRename] = useState<string>();
+  const list = useRef<HTMLDivElement>(null);
+  const focus = (index: number) =>
+    list.current
+      ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+      [index]?.focus({ preventScroll: true });
+  useEffect(() => {
+    list.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    setRename(undefined);
+  }, [tabs.active]);
+  const name = current.name;
+  return (
+    <>
+      <div className="canvas-panes">
+        <div
+          className="canvas-primary"
+          id="active-canvas-tab"
+          role="tabpanel"
+          aria-label={name}
+        >
+          {children}
+          {c.dragging && tabs.items.length > 1 && (
+            <div
+              className="canvas-split-target"
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                c.split(c.dragging);
+              }}
+            >
+              <Columns2 size={19} />
+              Compare here
+            </div>
+          )}
+        </div>
+        {comparison}
+      </div>
+      <div
+        className="canvas-tabs"
+        onKeyDown={(e) => {
+          if (e.key !== "Tab") e.stopPropagation();
+        }}
+      >
+        <div ref={list} role="tablist" aria-label="Canvas tabs">
+          {tabs.items.map((t, i) => {
+            const active = t.id === tabs.active;
+            return (
+              <div
+                className="canvas-tab"
+                key={t.id}
+                data-current={active || undefined}
+                data-comparing={t.id === tabs.compare || undefined}
+              >
+                {active && rename !== undefined ? (
+                  <input
+                    autoFocus
+                    maxLength={60}
+                    aria-label="Canvas tab name"
+                    value={rename}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => setRename(e.target.value)}
+                    onBlur={() => {
+                      c.rename(t.id, rename);
+                      setRename(undefined);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        setRename(undefined);
+                      }
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    role="tab"
+                    tabIndex={active ? 0 : -1}
+                    aria-selected={active}
+                    aria-controls={active ? "active-canvas-tab" : undefined}
+                    title={t.name + " · Double-click to rename"}
+                    draggable={tabs.items.length > 1}
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData(
+                        "application/x-manifold-canvas-tab",
+                        t.id,
+                      );
+                      c.setDragging(t.id);
+                    }}
+                    onDragEnd={() => c.setDragging(undefined)}
+                    onClick={() => {
+                      if (!active) c.select(t.id);
+                    }}
+                    onDoubleClick={() => setRename(t.name)}
+                    onKeyDown={(e) => {
+                      if (e.key === "F2") {
+                        e.preventDefault();
+                        setRename(t.name);
+                        return;
+                      }
+                      if (e.key === "Delete" && tabs.items.length > 1) {
+                        e.preventDefault();
+                        c.close(t.id);
+                        requestAnimationFrame(() =>
+                          focus(Math.min(i, tabs.items.length - 2)),
+                        );
+                        return;
+                      }
+                      const index =
+                        e.key === "Home"
+                          ? 0
+                          : e.key === "End"
+                            ? tabs.items.length - 1
+                            : e.key === "ArrowLeft"
+                              ? (i + tabs.items.length - 1) % tabs.items.length
+                              : e.key === "ArrowRight"
+                                ? (i + 1) % tabs.items.length
+                                : -1;
+                      if (index < 0) return;
+                      e.preventDefault();
+                      c.select(tabs.items[index].id);
+                      focus(index);
+                    }}
+                  >
+                    {t.id === tabs.compare ? (
+                      <Columns2 size={13} />
+                    ) : t.scope ? (
+                      <Layers2 size={13} />
+                    ) : null}
+                    <span>{t.name}</span>
+                  </button>
+                )}
+                {tabs.items.length > 1 && (
+                  <button
+                    aria-label={"Close canvas tab " + t.name}
+                    title="Close tab"
+                    className="canvas-tab-close"
+                    onClick={() => c.close(t.id)}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <button
+          aria-label="New canvas tab"
+          title="New view of this canvas"
+          disabled={tabs.items.length >= tabLimit}
+          onClick={() => c.add()}
+        >
+          <Plus size={16} />
+        </button>
+        <div className="canvas-tabs-spacer" />
+        <button
+          aria-label="Rename canvas tab"
+          title="Rename tab (F2)"
+          onClick={() => setRename(name)}
+        >
+          <Pencil size={14} />
+        </button>
+        <button
+          aria-label="Compare tabs"
+          aria-pressed={!!tabs.compare}
+          title={
+            tabs.compare
+              ? "End comparison"
+              : "Compare with the previous tab or drag a tab onto the canvas"
+          }
+          onClick={() => c.split()}
+        >
+          <Columns2 size={16} />
+        </button>
+      </div>
+    </>
+  );
+}

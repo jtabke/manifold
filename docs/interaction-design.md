@@ -222,8 +222,10 @@ The intended Make model sequence is:
 **Zoom changes visual detail. Entering changes working scope.** Semantic zoom may
 simplify a detailed view into an interface or compact result. Manual expansion and
 collapse remain available. Breadcrumbs, search across scopes, direct link following
-and navigation history keep hierarchy from becoming a maze. Multiple simultaneous
-views of different levels are a target, not a requirement of the present prototype.
+and navigation history keep hierarchy from becoming a maze. Personal canvas tabs keep a camera and
+navigation history for each view of the shared worksheet. An optional
+read-only comparison pane keeps a parent summary visible while the user
+edits a nested model. Swapping panes transfers editing focus.
 
 An explicitly folded worksheet model keeps its live summary at every zoom.
 The summary exposes key adjustable inputs, a primary result and any failed or

@@ -1,0 +1,133 @@
+.er-plot > header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.er-plot > header small {
+  flex: none;
+  max-width: 44%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0 0 0 auto;
+  font-size: 11px;
+}
+.er-plot-tabs {
+  z-index: 2;
+  position: absolute;
+  top: 25px;
+  left: 40px;
+  display: flex;
+  gap: 4px;
+}
+.er-app .er-plot-tabs button {
+  padding: 3px 6px;
+  font-size: 11px;
+  color: var(--canvas-muted);
+  border: none;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.er-app .er-plot-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--canvas-accent);
+  color: var(--canvas-text);
+}
+.er-plot .er-live-plot-controls {
+  top: 25px;
+  right: 20px;
+  gap: 2px;
+}
+@media (hover: hover) {
+  .er-plot:not(:hover, :focus-within, .is-selected) .er-live-plot-controls {
+    opacity: 0;
+  }
+}
+.er-plot.is-narrow .er-plot-tabs {
+  left: 23px;
+  gap: 0;
+}
+.er-app .er-plot.is-narrow .er-plot-tabs button {
+  padding-inline: 4px;
+}
+.er-plot.is-narrow .er-live-plot-controls {
+  right: 8px;
+}
+.er-app .er-plot.is-narrow .er-live-plot-controls button {
+  padding-inline: 3px;
+}
+.er-plot-detail {
+  position: absolute;
+  inset: 56px 22px 3px 44px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  color: var(--canvas-text);
+  font-size: 13px;
+}
+.er-plot-detail[aria-label="Equations"] {
+  bottom: 28px;
+}
+.er-plot-detail > p {
+  color: var(--canvas-muted);
+  line-height: 1.55;
+}
+.er-plot-sources {
+  display: grid;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.er-plot-sources li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border-block-start: 1px solid var(--canvas-border);
+  padding-block: 6px;
+}
+.er-plot-formula {
+  flex: 1;
+  font-size: 18px;
+}
+.er-plot-sources output {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--canvas-accent);
+}
+.er-plot-pass {
+  color: var(--canvas-success);
+  white-space: nowrap;
+}
+.er-plot-warning {
+  color: var(--canvas-warning);
+  overflow-wrap: anywhere;
+}
+.er-app .er-plot-sources button {
+  padding: 5px;
+  color: var(--canvas-muted);
+}
+.er-plot-samples {
+  width: 100%;
+  border-spacing: 0;
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.er-plot-samples :is(th, td) {
+  white-space: nowrap;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--canvas-border);
+}
+.er-plot-samples thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--canvas-surface);
+  font-weight: 500;
+}
+.er-plot-samples tbody th {
+  font-weight: 400;
+  color: var(--canvas-muted);
+}
+.er-plot-samples tr:hover {
+  background: var(--canvas-accent-tint);
+}

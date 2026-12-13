@@ -40,31 +40,13 @@ const column = (width: number, areas: Area[]): Column => ({
   width,
   areas,
 });
-export function starter(name: string): Arrangement {
-  return {
-    id: uid(),
-    name,
-    columns:
-      name === "Model"
-        ? [
-            column(650, [area("equations")]),
-            column(600, [area("response"), area("dependencies")]),
-            column(500, [area("python")]),
-          ]
-        : name === "Explore"
-          ? [column(600, [area("equations")]), column(740, [area("response")])]
-          : name === "Review"
-            ? [
-                column(550, [area("equations")]),
-                column(600, [area("response")]),
-                column(600, [area("response", { context: "original" })]),
-              ]
-            : [column(900, [area("canvas")])],
-  };
-}
 export function initialLayouts(): Layouts {
-  const workspaces = ["Think", "Model", "Explore", "Review"].map(starter);
-  return { version: 1, active: workspaces[0].id, workspaces };
+  const canvas = {
+    id: uid(),
+    name: "Canvas",
+    columns: [column(900, [area("canvas")])],
+  };
+  return { version: 1, active: canvas.id, workspaces: [canvas] };
 }
 export function restoreLayouts(raw: string): Layouts {
   const value = JSON.parse(raw) as Layouts;

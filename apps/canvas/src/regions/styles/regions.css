@@ -878,7 +878,10 @@
   color: var(--canvas-muted, #626875);
   margin-top: 5px;
 }
-.er-plot > svg {
+.er-curve-panel {
+  height: 100%;
+}
+.er-curve-panel > svg {
   display: block;
   width: 100%;
   height: 100%;

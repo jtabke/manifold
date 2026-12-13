@@ -20,6 +20,18 @@ assert.equal(panelSide(layout, "response"), "right");
 layout = movePanel(layout, "response");
 assert.equal(panelSide(layout, "response"), undefined);
 assert.equal(layout.groups.right.active, undefined);
+const all = [
+  "relationships",
+  "response",
+  "table",
+  "assistant",
+  "inspector",
+].reduce((next, id) => movePanel(next, id, "right"), original);
+assert.deepEqual(
+  restoreChrome(JSON.stringify({ version: 1, layout: all, presets: [] }))
+    .layout,
+  all,
+);
 const preferences = {
   version: 1,
   layout,

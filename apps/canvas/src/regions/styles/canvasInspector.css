@@ -1,0 +1,108 @@
+.ci-empty {
+  padding: 24px 16px;
+  color: var(--canvas-muted);
+  text-align: center;
+  line-height: 1.5;
+}
+.canvas-inspector {
+  padding: 10px;
+  line-height: 1.4;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.canvas-inspector :is(header, .ci-title, .ci-actions, h3) {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.canvas-inspector :is(header, .ci-title) {
+  justify-content: space-between;
+}
+.canvas-inspector header {
+  color: var(--canvas-muted);
+}
+.canvas-inspector small {
+  font-size: 12px;
+}
+.canvas-inspector .ci-title {
+  margin: 6px 0 10px;
+}
+.canvas-inspector h2 {
+  margin: 0;
+  font-weight: 600;
+  font-size: 19px;
+}
+.canvas-inspector strong {
+  color: var(--canvas-accent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.canvas-inspector .ci-title strong {
+  font-size: 18px;
+}
+.canvas-inspector [data-pass="true"] {
+  color: var(--canvas-success);
+}
+.canvas-inspector :is([data-pass="false"], .ci-error) {
+  color: var(--canvas-danger);
+}
+.canvas-inspector .ci-preview {
+  color: var(--canvas-warning);
+}
+.canvas-inspector code {
+  display: block;
+  max-height: 7em;
+  overflow: auto;
+  font-size: 13px;
+  white-space: pre-wrap;
+  padding: 9px 10px;
+  background: var(--canvas-bg);
+  border-radius: 5px;
+}
+.canvas-inspector .ci-actions {
+  margin: 12px 0;
+}
+.canvas-inspector .ci-actions button {
+  border-color: var(--canvas-border);
+  font-size: 12px;
+}
+.canvas-inspector .ci-actions button:first-child {
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+  border-color: transparent;
+}
+.canvas-inspector h3 {
+  font-size: 13px;
+  margin: 16px 0 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--canvas-border);
+}
+.canvas-inspector h3 span {
+  font-weight: 400;
+  color: var(--canvas-muted);
+}
+.canvas-inspector ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.canvas-inspector li :is(button, div) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 2px;
+  display: grid;
+  grid-template-columns: 1fr auto 13px;
+  text-align: left;
+  align-items: center;
+  gap: 6px;
+}
+.canvas-inspector li svg,
+.canvas-inspector summary {
+  color: var(--canvas-muted);
+}
+.canvas-inspector summary {
+  cursor: pointer;
+  font-size: 12px;
+  padding: 6px 0;
+}

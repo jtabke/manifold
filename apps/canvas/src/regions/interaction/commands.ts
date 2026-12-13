@@ -54,6 +54,7 @@ type SimpleOperation =
   | "dataset.connect"
   | "dataset.collapse"
   | "model.enter"
+  | "model.open-tab"
   | "model.detail"
   | "model.toggle-fold"
   | "selection.fold-model"
@@ -81,6 +82,8 @@ type SimpleOperation =
   | "workspace.download"
   | "workspace.export-json-canvas"
   | "workspace.organize"
+  | "workspace.new-tab"
+  | "workspace.compare-tabs"
   | "workspace.cleanup"
   | "system.explore"
   | "marking.open";
@@ -605,6 +608,9 @@ export function resolveCommands(
     );
   } else if (t.kind === "model") {
     add("model.enter", "Enter model", "enter", "edit");
+    add("model.open-tab", "Open model in new tab", "layers", undefined, {
+      undo: undoEffect("navigation", "Close the tab to return."),
+    });
     const folded = page.models?.find((m) => m.id === t.id)?.presentation
       ?.folded;
     add(
@@ -733,6 +739,18 @@ export function workspaceCommands(
       "Keyboard shortcuts",
       "inspect",
       undoEffect("none", "Opening help changes no saved work or history."),
+    ],
+    [
+      "workspace.new-tab",
+      "New canvas tab",
+      "layers",
+      undoEffect("navigation", "Close the tab to return."),
+    ],
+    [
+      "workspace.compare-tabs",
+      "Toggle tab comparison",
+      "layers",
+      undoEffect("view", "Toggle again to close comparison."),
     ],
     ["overlay.dependencies", "Reveal dependencies", "inspect"],
     ["overlay.requirements", "Reveal requirements", "inspect"],

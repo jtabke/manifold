@@ -207,6 +207,10 @@ import {
 } from "../renderers/ModelViews";
 import "../styles/investigation.css";
 import { ArtifactView } from "../renderers/ArtifactView";
+import { CanvasInspector } from "../renderers/CanvasInspector";
+import { CanvasComparison } from "../renderers/CanvasComparison";
+import { CanvasPanes } from "../renderers/CanvasTabs";
+import { useCanvasTabs } from "./useCanvasTabs";
 import WorkspaceAreas from "../renderers/WorkspaceAreas";
 import { WorkspaceDock, WorkspaceControls } from "../renderers/WorkspaceDock";
 import { useWorkspaceChrome } from "./useWorkspaceChrome";
@@ -2288,7 +2292,54 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  const tabViews = useCanvasTabs({
+    initial: resume?.tabs,
+    page,
+    current: () => ({
+      scope: hierarchy.scope,
+      camera: {
+        ...viewportScroll(canvas.current),
+        zoom: canvasZoom(canvas.current, zoom),
+      },
+      view: systemActive ? "system" : "canvas",
+      selected,
+      selection: canvasSelection,
+      history: hierarchy.history,
+      cameras: Object.fromEntries(hierarchy.cameras),
+    }),
+    message: setMessage,
+    prepare: () => {
+      if (
+        exploration ||
+        gestureActive ||
+        spatial.moving() ||
+        relationshipNav.focus ||
+        spatial.focus
+      ) {
+        setMessage(
+          "Finish the current preview, move or focused view before switching tabs.",
+        );
+        return false;
+      }
+      return workspaceEdits.finish();
+    },
+    restore: (tab, fit, object) => {
+      revealAreaCanvas.current?.();
+      setSelectionDetail(undefined);
+      setAreaSelection(undefined);
+      hierarchy.restoreTab(tab, fit, object);
+      const visible = (id: string) =>
+        hierarchy.owner(id) === tab.scope && !!spatial.frame(id);
+      setSelected(
+        object ??
+          (tab.selected && visible(tab.selected) ? tab.selected : undefined),
+      );
+      setCanvasSelection(object ? [] : tab.selection.filter(visible));
+    },
+  });
+  const comparedTab = tabViews.comparison;
   useWorkspaceMemory({
+    tabs: tabViews.tabs,
     document: session.document.document,
     enabled: artifactMode && !saved?.blocked,
     canvas,
@@ -3096,6 +3147,23 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           ).filter((id): id is string => !!id),
         ),
       ],
+      tabs: {
+        active: tabViews.tabs.active,
+        compare: tabViews.tabs.compare,
+        items: tabViews
+          .live()
+          .items.map(
+            ({ id, name, scope, camera, view, selected, selection }) => ({
+              id,
+              name,
+              scope,
+              camera,
+              view,
+              selected,
+              selection: selection.slice(0, 256),
+            }),
+          ),
+      },
       point: assistantPoint,
       scope: hierarchy.scope,
       viewport: {
@@ -3738,6 +3806,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         views: independentViews,
         author: (source, at) => setAuthoringModel({ source, at }),
         enter: (id) => navigateAfterEditing(() => hierarchy.go(id)),
+        openTab: (id) => tabViews.add(id),
         detail: (id) => hierarchy.setDetail((d) => ({ ...d, [id]: "detail" })),
         toggleFold: toggleModelFold,
         group: prepareModel,
@@ -3750,6 +3819,8 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       shell: {
         "selection.organize": organizeSelection,
         "workspace.organize": organizeWorkspace,
+        "workspace.new-tab": () => tabViews.add(),
+        "workspace.compare-tabs": () => tabViews.split(),
         "selection.group": groupSelection,
         "canvas.fit": fitAll,
         "canvas.new": newCanvas,
@@ -4542,6 +4613,37 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         )}
 
         <WorkspaceDock
+          canvasShell={(children) => (
+            <CanvasPanes
+              controls={tabViews}
+              comparison={
+                comparedTab && (
+                  <CanvasComparison
+                    key={comparedTab.id}
+                    name={comparedTab.name}
+                    scope={comparedTab.scope}
+                    selected={comparedTab.selected}
+                    camera={comparedTab.camera}
+                    page={working}
+                    scene={spatial.scene}
+                    frames={spatial.frames}
+                    drawing={spatial.drawing}
+                    artifacts={artifacts}
+                    preview={working !== page}
+                    zoomSpeed={navigation.zoomSpeed}
+                    onCamera={(camera) =>
+                      tabViews.moveComparison(comparedTab.id, camera)
+                    }
+                    onEdit={(id) => tabViews.select(comparedTab.id, id)}
+                    onSwap={() => tabViews.select(comparedTab.id)}
+                    onClose={() => tabViews.split()}
+                  />
+                )
+              }
+            >
+              {children}
+            </CanvasPanes>
+          )}
           detachedPanels={detachedPanels}
           workspace={chrome}
           toolbar={
@@ -4641,6 +4743,25 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             </div>
           }
           panels={{
+            inspector: panelSide(chrome.preferences.layout, "inspector") && (
+              <CanvasInspector
+                page={working}
+                projection={p}
+                id={
+                  canvasSelection.length > 1
+                    ? undefined
+                    : (canvasSelection[0] ?? viewSelection ?? selected)
+                }
+                preview={working !== page}
+                edit={begin}
+                trace={openValueTrace}
+                pin={pinResult}
+                enter={(id) => navigateAfterEditing(() => hierarchy.go(id))}
+                openTab={(id) => tabViews.add(id)}
+                foldModel={toggleModelFold}
+                foldPlot={togglePlotMath}
+              />
+            ),
             relationships: (
               <AreaEditor
                 {...canvasEditors}
@@ -4924,7 +5045,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   directObject &&
                   canvasSelection.includes(directObject) &&
                   !(e.target as Element).closest(
-                    "button,a,summary,input,textarea,select,[role=button]:not(.er-note),[role=slider],[contenteditable],[data-link-source],.er-actions,.er-editable-math,.er-term,.er-note-reference,.er-result,.er-plot > svg",
+                    "button,a,summary,input,textarea,select,[role=button]:not(.er-note),[role=slider],[contenteditable],[data-link-source],.er-actions,.er-editable-math,.er-term,.er-note-reference,.er-result,.er-plot > svg,[data-plot-detail]",
                   )
                 ) {
                   e.preventDefault();
@@ -5475,6 +5596,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                             model.presentation?.folded ? scrubFor : undefined
                           }
                           toggleFold={() => toggleModelFold(model.id)}
+                          openTab={() => tabViews.add(model.id)}
                           datasets={datasetStates}
                           model={model}
                           at={places[model.id] || hierarchy.at(model.id)}
@@ -6497,7 +6619,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           mathCount={math.equations.get(plot.id)?.length ?? 0}
                           traceOutput={openValueTrace}
                           toggleMath={() => togglePlotMath(plot.id)}
-                          inspect={() => begin(plot.output)}
+                          inspect={(id) => begin(id ?? plot.output)}
                           branch={branch}
                           reveal={() => {
                             setSelected(plot.id);

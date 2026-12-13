@@ -36,7 +36,11 @@ try {
     await page.goto(base);
 
     // Opening and cancelling the menu is presentation only, even at an edge.
-    await openBlank(width - 4, 950);
+    const canvasEdge = await page.locator(".er-canvas").boundingBox();
+    await openBlank(
+      canvasEdge.x + canvasEdge.width - 4,
+      canvasEdge.y + canvasEdge.height - 10,
+    );
     const bounds = await menu.boundingBox();
     expect(bounds.x).toBeGreaterThanOrEqual(0);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);

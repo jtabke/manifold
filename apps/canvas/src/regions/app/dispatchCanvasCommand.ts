@@ -32,6 +32,8 @@ type ShellAction =
   | "workspace.download"
   | "workspace.export-json-canvas"
   | "workspace.organize"
+  | "workspace.new-tab"
+  | "workspace.compare-tabs"
   | "workspace.cleanup"
   | "system.explore"
   | "marking.open";
@@ -85,6 +87,7 @@ type CommandPorts = {
     views: readonly Point[];
     author: (source: ModelSource, at: Point) => void;
     enter: (id: string) => void;
+    openTab: (id: string) => void;
     detail: (id: string) => void;
     toggleFold: (id: string) => void;
     group: (ids: string[], folded?: boolean) => void;
@@ -285,6 +288,9 @@ export function dispatchCanvasCommand(
       return;
     case "dataset.collapse":
       if (id) datasets.collapse(id);
+      return;
+    case "model.open-tab":
+      if (id) models.openTab(id);
       return;
     case "model.enter":
       if (id) models.enter(id);

@@ -1,3 +1,4 @@
+import { restoreTabs, type CanvasTabs } from "./canvasTabs.ts";
 import { canonical, type Json } from "@manifold/foundation";
 import { workspaceStorage } from "./workspaceStorage.ts";
 import type { Page } from "./document.ts";
@@ -14,6 +15,7 @@ export type WorkspaceMemory = ModelLocation & {
   selected?: string;
   selection: string[];
   pinnedResults?: string[];
+  tabs?: CanvasTabs;
   cameras: Record<string, Camera>;
   history: ModelLocation[];
   system?: {
@@ -67,7 +69,7 @@ export function restoreMemory(
   document?: string,
 ): WorkspaceMemory | undefined {
   try {
-    if (!raw || raw.length > 64000) return;
+    if (!raw || raw.length > 512000) return;
     const value = JSON.parse(raw);
     const camera = (c: Camera) =>
       c &&
@@ -104,6 +106,9 @@ export function restoreMemory(
       document: document ?? documentKey(page),
       camera: value.camera,
       scope: value.scope,
+      ...(value.tabs
+        ? { tabs: restoreTabs(value.tabs, (id) => !!scope(id), ids) }
+        : {}),
       selected:
         typeof value.selected === "string" && ids.has(value.selected)
           ? value.selected

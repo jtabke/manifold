@@ -1,0 +1,205 @@
+.wc-canvas:has(.canvas-comparison) {
+  container: comparison-panes / inline-size;
+}
+.canvas-comparison {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  border-left: 1px solid var(--canvas-border);
+  color: var(--canvas-text);
+  background: var(--canvas-bg);
+  container-type: inline-size;
+}
+.canvas-comparison > header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--canvas-border);
+  background: var(--canvas-surface);
+  color: var(--canvas-muted);
+  font-size: 12px;
+}
+.canvas-comparison > header strong {
+  font-weight: 600;
+  color: var(--canvas-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.canvas-comparison > header span {
+  white-space: nowrap;
+  font-size: 11px;
+  margin-inline-start: 4px;
+}
+.canvas-comparison > header button {
+  flex: none;
+  padding: 4px;
+  gap: 4px;
+}
+.canvas-comparison > header button:first-of-type {
+  margin-inline-start: auto;
+}
+.cc-viewport {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: clip;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.cc-viewport:active {
+  cursor: grabbing;
+}
+.er-app .cc-viewport:focus-visible {
+  outline-offset: -2px;
+}
+.cc-world {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+}
+.cc-world > svg {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+}
+.cc-world .cc-item {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  overflow: hidden;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.cc-world .cc-item:is(:hover, :focus-visible, [data-selected="true"]) {
+  border-color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+}
+.cc-item > div {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+.cc-note {
+  margin: 0 4px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.cc-equation {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  font:
+    22px "STIX Two Math",
+    math;
+  white-space: nowrap;
+}
+.cc-equation .er-typeset-math {
+  font-size: 24px;
+}
+.cc-item small {
+  font:
+    13px "DM Sans Variable",
+    sans-serif;
+  color: var(--canvas-warning);
+}
+.cc-item small[data-pass="true"] {
+  color: var(--canvas-success);
+}
+.cc-item small[data-pass="false"] {
+  color: var(--canvas-danger);
+}
+.cc-model,
+.cc-plot {
+  align-self: flex-start;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  box-sizing: border-box;
+}
+.cc-group {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  box-sizing: border-box;
+  width: 270px;
+  height: 74px;
+  padding: 14px;
+  border-radius: 8px;
+  color: var(--canvas-accent);
+}
+.cc-model,
+.cc-group {
+  background: var(--canvas-surface);
+  border: 1px solid var(--canvas-border);
+  border-radius: 8px;
+}
+.cc-model strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--canvas-accent);
+}
+.cc-model span {
+  display: flex;
+  justify-content: space-between;
+}
+.cc-model b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.cc-plot {
+  height: 100%;
+  justify-content: center;
+}
+.cc-plot > div {
+  display: flex;
+  gap: 6px 15px;
+  flex-wrap: wrap;
+}
+.cc-plot svg {
+  width: 100%;
+  min-height: 0;
+  font-size: 13px;
+  fill: var(--canvas-muted);
+}
+.cc-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: var(--canvas-muted);
+}
+.cc-empty button {
+  pointer-events: auto;
+}
+@container (width < 355px) {
+  .canvas-comparison > header span {
+    display: none;
+  }
+}
+@container comparison-panes (width <= 800px) {
+  .canvas-panes:has(> .canvas-comparison) {
+    flex-direction: column;
+  }
+  .canvas-comparison {
+    border-left: 0;
+    border-top: 1px solid var(--canvas-border);
+  }
+}

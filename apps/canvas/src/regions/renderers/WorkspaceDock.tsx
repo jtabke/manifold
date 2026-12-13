@@ -102,9 +102,11 @@ export function WorkspaceDock({
   toolbar,
   panels,
   detachedPanels = [],
+  canvasShell,
   children,
 }: {
   detachedPanels?: readonly PanelId[];
+  canvasShell?: (children: ReactNode) => ReactNode;
   workspace: WorkspaceChromeState;
   toolbar: ReactNode;
   panels: Record<PanelId, ReactNode>;
@@ -498,7 +500,9 @@ export function WorkspaceDock({
         {toolbarSlot("left")}
         <div className="wc-layout">
           {groupView("left")}
-          <div className="wc-canvas">{children}</div>
+          <div className="wc-canvas">
+            {canvasShell ? canvasShell(children) : children}
+          </div>
           {groupView("right")}
           {groupView("bottom")}
         </div>
