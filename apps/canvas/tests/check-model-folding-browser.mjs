@@ -41,7 +41,25 @@ await withCanvasBrowser(async (browser) => {
   await expect
     .poll(async () => (await current()).models?.[0]?.outputs)
     .toEqual([ids[2], ids[0], ids[1]]);
+  // Undo the model creation from its own tab. The removed model cannot
+  // survive in either pane or break restoration of the parent canvas.
+  await button("Open Length calculation in new tab").click();
+  await expect(row(ids[0])).toBeVisible();
+  await button("Compare tabs").click();
+  await expect(
+    page.getByRole("region", { name: "Comparison canvas" }),
+  ).toBeVisible();
   await page.getByLabel("Undo", { exact: true }).click();
+  await expect(
+    page.getByRole("tab", { name: "Length calculation" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(
+    page.getByRole("region", { name: "Comparison canvas" }),
+  ).toHaveCount(0);
   await expect(card).toBeHidden();
   for (const id of ids) await expect(row(id)).toBeVisible();
   await button("Redo").click();

@@ -91,23 +91,29 @@ export function useCanvasTabs(o: Options) {
     }
     setTabs({ ...tabs, compare: id ?? prev.id });
   };
-  // Undo or an external revision can remove a model a background tab pointed at.
+  // Undo can remove the model in either pane. Prefer a surviving tab and
+  // its exact camera. With no survivor, useModels already returns to the root.
   useEffect(() => {
     const exists = (id?: string) =>
       !id || o.page.models?.some((m) => m.id === id);
-    setTabs((prev) => {
-      const items = prev.items.filter(
-        (t) => t.id === prev.active || exists(t.scope),
-      );
-      return items.length === prev.items.length
-        ? prev
-        : {
-            ...prev,
-            items,
-            compare: items.some((t) => t.id === prev.compare)
-              ? prev.compare
-              : undefined,
-          };
+    const scope = o.current().scope;
+    const survivors = tabs.items.filter((t) =>
+      exists(t.id === tabs.active ? scope : t.scope),
+    );
+    if (survivors.length === tabs.items.length) return;
+    if (!survivors.length) {
+      setTabs(firstTab());
+      return;
+    }
+    const active =
+      survivors.find((t) => t.id === tabs.active) ?? survivors.at(-1)!;
+    if (active.id !== tabs.active) o.restore(active, false);
+    setTabs({
+      items: survivors,
+      active: active.id,
+      compare: survivors.some((t) => t.id === tabs.compare && t !== active)
+        ? tabs.compare
+        : undefined,
     });
   }, [o.page.models]);
   return {

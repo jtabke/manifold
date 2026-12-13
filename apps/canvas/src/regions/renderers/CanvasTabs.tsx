@@ -59,6 +59,7 @@ export function CanvasPanes({
       </div>
       <div
         className="canvas-tabs"
+        data-canvas-controls
         onKeyDown={(e) => {
           if (e.key !== "Tab") e.stopPropagation();
         }}

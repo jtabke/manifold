@@ -206,7 +206,11 @@ export function useModels(o: {
       object?: string,
     ) => {
       cameras.current = new Map(Object.entries(tab.cameras));
-      setHistory(tab.history);
+      setHistory(
+        tab.history.filter(
+          (h) => !h.scope || o.page.models?.some((m) => m.id === h.scope),
+        ),
+      );
       o.restoreView?.(tab.view || "canvas");
       apply(tab.scope, fit ? undefined : tab.camera, object);
     },

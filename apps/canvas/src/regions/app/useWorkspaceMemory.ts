@@ -1,3 +1,4 @@
+import { withCurrent } from "../canvasTabs";
 import {
   canvasScroll,
   canvasZoom,
@@ -65,7 +66,6 @@ export function useWorkspaceMemory(o: {
           zoom: canvasZoom(node, next.zoom),
         },
         selected: next.selected,
-        tabs: next.tabs,
         selection: next.selection,
         ...(next.pinnedResults.length
           ? { pinnedResults: next.pinnedResults }
@@ -74,6 +74,16 @@ export function useWorkspaceMemory(o: {
         history: next.history,
         ...(next.system ? { system: next.system } : {}),
       };
+      if (next.tabs)
+        memory.tabs = withCurrent(next.tabs, {
+          scope: memory.scope,
+          camera: memory.camera,
+          selection: memory.selection,
+          selected: memory.selected,
+          history: memory.history,
+          cameras: memory.cameras,
+          view: next.system?.open && !memory.scope ? "system" : "canvas",
+        });
       try {
         const serialized = JSON.stringify(memory);
         if (serialized === saved) return;

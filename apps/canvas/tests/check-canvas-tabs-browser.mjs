@@ -100,6 +100,19 @@ await withCanvasBrowser(async (browser) => {
   await button("New canvas tab").click();
   await settled();
   await expect(tab("View 2")).toHaveAttribute("aria-selected", "true");
+  // The split target appears only while dragging a canvas tab.
+  const source = await tab("Overview").boundingBox();
+  const pane = await page.locator(".canvas-primary").boundingBox();
+  await page.mouse.move(source.x + 10, source.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(source.x + 16, source.y - 20, { steps: 5 });
+  await expect(page.getByText("Compare here", { exact: true })).toBeVisible();
+  await page.mouse.move(pane.x + pane.width * 0.8, pane.y + 140, { steps: 8 });
+  await page.mouse.up();
+  await expect(
+    page.getByRole("region", { name: "Comparison canvas" }),
+  ).toBeVisible();
+  await button("Close comparison").click();
   await tab("View 2").press("Delete");
   await settled();
   await expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
