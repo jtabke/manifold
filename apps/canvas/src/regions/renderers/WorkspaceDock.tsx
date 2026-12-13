@@ -1,4 +1,5 @@
 import {
+  createContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -7,7 +8,15 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronLeft, GripVertical, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  GripVertical,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
+  X,
+} from "lucide-react";
 import type { WorkspaceChromeState } from "../app/useWorkspaceChrome";
 import {
   dockSides,
@@ -92,6 +101,101 @@ export function WorkspaceControls({
       ))}
       <button onClick={workspace.reset}>Reset workspace</button>
     </>
+  );
+}
+
+// A docked assistant uses its own title row for the dock controls. The
+// workspace remains the owner of panel placement and saved preferences.
+export const AssistantDockTitle = createContext<ReactNode>(null);
+
+function AgentDockMenu({
+  side,
+  shared,
+  move,
+  collapse,
+  close,
+  start,
+  end,
+}: {
+  side: DockSide;
+  shared: boolean;
+  move: (side: DockSide) => void;
+  collapse: () => void;
+  close: () => void;
+  start: (event: React.DragEvent) => void;
+  end: () => void;
+}) {
+  const menu = useRef<HTMLDivElement>(null);
+  const choose = (action: () => void) => {
+    menu.current?.hidePopover();
+    action();
+  };
+  return (
+    <div
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && menu.current?.matches(":popover-open"))
+          event.stopPropagation();
+      }}
+    >
+      <button
+        type="button"
+        className="wc-agent-title"
+        id="wc-agent-title"
+        aria-label="Agent panel options"
+        title="Agent panel options · Drag to dock"
+        popoverTarget="wc-agent-options"
+        draggable
+        onDragStart={start}
+        onDragEnd={end}
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          const panel = menu.current!;
+          panel.style.left =
+            Math.max(8, Math.min(rect.left, innerWidth - 208)) + "px";
+          panel.style.top =
+            Math.max(8, Math.min(rect.bottom + 5, innerHeight - 232)) + "px";
+        }}
+      >
+        {shared ? "Chat" : "Agent"} <ChevronDown size={14} aria-hidden="true" />
+      </button>
+      <div
+        id="wc-agent-options"
+        ref={menu}
+        popover="auto"
+        role="group"
+        aria-label="Agent panel options"
+      >
+        <strong>Dock panel</strong>
+        {dockSides.map((position) => {
+          const Icon =
+            position === "left"
+              ? PanelLeft
+              : position === "right"
+                ? PanelRight
+                : PanelBottom;
+          return (
+            <button
+              key={position}
+              type="button"
+              aria-pressed={position === side}
+              onClick={() => choose(() => move(position))}
+            >
+              <Icon size={15} aria-hidden="true" />
+              Dock {position}
+            </button>
+          );
+        })}
+        <hr />
+        <button type="button" onClick={() => choose(collapse)}>
+          <ChevronLeft size={15} aria-hidden="true" />
+          Collapse {side} dock
+        </button>
+        <button type="button" onClick={() => choose(close)}>
+          <X size={15} aria-hidden="true" />
+          Close Agent panel
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -228,7 +332,10 @@ export function WorkspaceDock({
   const move = (id: PanelId, side: DockSide) => {
     workspace.move(id, side);
     requestAnimationFrame(() =>
-      document.getElementById(`wc-tab-${id}`)?.focus({ preventScroll: true }),
+      (
+        document.getElementById(`wc-tab-${id}`) ??
+        document.getElementById("wc-agent-title")
+      )?.focus({ preventScroll: true }),
     );
   };
   const dropProps = (side: string) => ({
@@ -267,6 +374,42 @@ export function WorkspaceDock({
         [side]: { ...l.groups[side], size: Math.max(160, Math.min(600, size)) },
       },
     }));
+  const toggleDock = (side: DockSide) => {
+    workspace.update((l) => ({
+      ...l,
+      groups: {
+        ...l.groups,
+        [side]: { ...l.groups[side], collapsed: !l.groups[side].collapsed },
+      },
+    }));
+  };
+  const closePanel = (id: PanelId) => {
+    workspace.show(id, false);
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLButtonElement>(
+          '.er-header button[aria-label="View"]',
+        )
+        ?.focus(),
+    );
+  };
+  const agentSide = dockSides.find(
+    (side) =>
+      layout.groups[side].active === "assistant" &&
+      !layout.groups[side].collapsed,
+  );
+  const soloAgent = !!agentSide && layout.groups[agentSide].tabs.length === 1;
+  const agentTitle = agentSide ? (
+    <AgentDockMenu
+      side={agentSide}
+      shared={!soloAgent}
+      move={(side) => move("assistant", side)}
+      collapse={() => toggleDock(agentSide)}
+      close={() => closePanel("assistant")}
+      start={(event) => startDrag(event, "assistant")}
+      end={endDrag}
+    />
+  ) : null;
   const groupView = (side: DockSide) => {
     const group = layout.groups[side];
     if (!group.tabs.length) return null;
@@ -283,115 +426,107 @@ export function WorkspaceDock({
         }
         {...dropProps(side)}
       >
-        <div className="wc-tabs" role="tablist" aria-label={`${side} panels`}>
-          {group.tabs.map((id) => (
-            <button
-              key={id}
-              id={`wc-tab-${id}`}
-              role="tab"
-              aria-selected={group.active === id && !group.collapsed}
-              aria-controls={`wc-panel-${id}`}
-              tabIndex={group.active === id ? 0 : -1}
-              draggable
-              onDragStart={(e) => startDrag(e, id)}
-              onDragEnd={endDrag}
-              title={`Drag ${panelNames[id]} to dock, or use the position control`}
-              onClick={() =>
-                workspace.update((l) => ({
-                  ...l,
-                  groups: {
-                    ...l.groups,
-                    [side]: { ...l.groups[side], active: id, collapsed: false },
-                  },
-                }))
-              }
-              onKeyDown={(e) => {
-                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
-                  return;
-                e.preventDefault();
-                const index = group.tabs.indexOf(id);
-                const next =
-                  group.tabs[
-                    e.key === "Home"
-                      ? 0
-                      : e.key === "End"
-                        ? group.tabs.length - 1
-                        : (index +
-                            (e.key === "ArrowRight" ? 1 : -1) +
-                            group.tabs.length) %
-                          group.tabs.length
-                  ];
-                workspace.update((l) => ({
-                  ...l,
-                  groups: {
-                    ...l.groups,
-                    [side]: {
-                      ...l.groups[side],
-                      active: next,
-                      collapsed: false,
+        {!(soloAgent && side === agentSide) && (
+          <div className="wc-tabs" role="tablist" aria-label={`${side} panels`}>
+            {group.tabs.map((id) => (
+              <button
+                key={id}
+                id={`wc-tab-${id}`}
+                role="tab"
+                aria-selected={group.active === id && !group.collapsed}
+                aria-controls={`wc-panel-${id}`}
+                tabIndex={group.active === id ? 0 : -1}
+                draggable
+                onDragStart={(e) => startDrag(e, id)}
+                onDragEnd={endDrag}
+                title={`Drag ${panelNames[id]} to dock, or use the position control`}
+                onClick={() =>
+                  workspace.update((l) => ({
+                    ...l,
+                    groups: {
+                      ...l.groups,
+                      [side]: {
+                        ...l.groups[side],
+                        active: id,
+                        collapsed: false,
+                      },
                     },
-                  },
-                }));
-                document.getElementById(`wc-tab-${next}`)?.focus();
-              }}
-            >
-              {panelNames[id]}
-            </button>
-          ))}
-        </div>
-        <div className="wc-group-actions">
-          {!group.collapsed && (
-            <select
-              aria-label={`Move ${panelNames[group.active!]} panel`}
-              value={side}
-              onChange={(e) => move(group.active!, e.target.value as DockSide)}
-            >
-              {dockSides.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            aria-label={`${group.collapsed ? "Expand" : "Collapse"} ${side} dock`}
-            onClick={() =>
-              workspace.update((l) => ({
-                ...l,
-                groups: {
-                  ...l.groups,
-                  [side]: {
-                    ...l.groups[side],
-                    collapsed: !l.groups[side].collapsed,
-                  },
-                },
-              }))
-            }
-          >
-            {group.collapsed ? (
-              <ChevronDown size={14} />
-            ) : (
-              <ChevronLeft size={14} />
+                  }))
+                }
+                onKeyDown={(e) => {
+                  if (
+                    !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)
+                  )
+                    return;
+                  e.preventDefault();
+                  const index = group.tabs.indexOf(id);
+                  const next =
+                    group.tabs[
+                      e.key === "Home"
+                        ? 0
+                        : e.key === "End"
+                          ? group.tabs.length - 1
+                          : (index +
+                              (e.key === "ArrowRight" ? 1 : -1) +
+                              group.tabs.length) %
+                            group.tabs.length
+                    ];
+                  workspace.update((l) => ({
+                    ...l,
+                    groups: {
+                      ...l.groups,
+                      [side]: {
+                        ...l.groups[side],
+                        active: next,
+                        collapsed: false,
+                      },
+                    },
+                  }));
+                  document.getElementById(`wc-tab-${next}`)?.focus();
+                }}
+              >
+                {panelNames[id]}
+              </button>
+            ))}
+          </div>
+        )}
+        {side !== agentSide && (
+          <div className="wc-group-actions">
+            {!group.collapsed && (
+              <select
+                aria-label={`Move ${panelNames[group.active!]} panel`}
+                value={side}
+                onChange={(e) =>
+                  move(group.active!, e.target.value as DockSide)
+                }
+              >
+                {dockSides.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
             )}
-          </button>
-          {!group.collapsed && (
             <button
-              aria-label={`Close ${panelNames[group.active!]} panel`}
-              onClick={() => {
-                workspace.show(group.active!, false);
-                requestAnimationFrame(() =>
-                  document
-                    .querySelector<HTMLButtonElement>(
-                      '.er-header button[aria-label="View"]',
-                    )
-                    ?.focus(),
-                );
-              }}
+              aria-label={`${group.collapsed ? "Expand" : "Collapse"} ${side} dock`}
+              onClick={() => toggleDock(side)}
             >
-              <X size={14} />
+              {group.collapsed ? (
+                <ChevronDown size={14} />
+              ) : (
+                <ChevronLeft size={14} />
+              )}
             </button>
-          )}
-        </div>
+            {!group.collapsed && (
+              <button
+                aria-label={`Close ${panelNames[group.active!]} panel`}
+                onClick={() => closePanel(group.active!)}
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        )}
         <div
           className="wc-group-content"
           hidden={group.collapsed}
@@ -531,22 +666,28 @@ export function WorkspaceDock({
         </>,
         hosts.toolbar,
       )}
-      {(Object.keys(panelNames) as PanelId[]).map((id) =>
-        createPortal(
+      {(Object.keys(panelNames) as PanelId[]).map((id) => {
+        const tabbed =
+          !detachedPanels.includes(id) && !(id === "assistant" && soloAgent);
+        return createPortal(
           <div
-            role={detachedPanels.includes(id) ? undefined : "tabpanel"}
+            role={tabbed ? "tabpanel" : undefined}
             id={`wc-panel-${id}`}
-            aria-labelledby={
-              detachedPanels.includes(id) ? undefined : `wc-tab-${id}`
-            }
+            aria-labelledby={tabbed ? `wc-tab-${id}` : undefined}
             className="wc-panel"
           >
-            {panels[id]}
+            {id === "assistant" ? (
+              <AssistantDockTitle value={agentTitle}>
+                {panels[id]}
+              </AssistantDockTitle>
+            ) : (
+              panels[id]
+            )}
           </div>,
           hosts.panels[id],
           id,
-        ),
-      )}
+        );
+      })}
       {dragging && (
         <div className="wc-drop-overlay">
           {(dragging === "toolbar" ? ["top", ...dockSides] : dockSides).map(

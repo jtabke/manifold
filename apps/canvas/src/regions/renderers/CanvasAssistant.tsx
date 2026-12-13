@@ -1,9 +1,11 @@
 import { createPortal } from "react-dom";
+import { AssistantDockTitle } from "./WorkspaceDock";
 import { CanvasAgentReview } from "./CanvasAgentReview";
 import { AssistantFocusPicker } from "./AssistantFocusPicker";
 import { assistantFocusStarters } from "../assistantFocus";
 import { useAssistantDraftFocus } from "../app/useAssistantDraftFocus";
 import {
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -110,6 +112,7 @@ export function CanvasAssistant({
   externalAgentSetupOpen: boolean;
   openExternalAgentSetup: (trigger: HTMLButtonElement) => void;
 }) {
+  const dockTitle = useContext(AssistantDockTitle);
   const assistant = useCanvasAssistant(session, edits, canvas);
   const {
     connection,
@@ -277,6 +280,11 @@ export function CanvasAssistant({
   const waitingToDispatch = !busy && !!queue.messages.length && !queue.paused;
   const connecting =
     submitting || setup.starting || connection === "connecting";
+  const connectionLabel = connecting
+    ? "Connecting…"
+    : connection === "ready"
+      ? "Connected"
+      : "Connects when you send";
   const suggested = focus.primary
     ? assistantFocusStarters(focus.primary, readOnly)
     : [];
@@ -403,7 +411,7 @@ export function CanvasAssistant({
         ref={popup}
         className={`canvas-assistant ${floating ? "is-floating" : "is-embedded"}${readingExpanded ? " is-reading" : ""}`}
         style={floating && !readingExpanded ? windowControls.bounds : undefined}
-        aria-labelledby="canvas-assistant-title"
+        aria-label="Canvas assistant Pi · experimental"
         onKeyDown={(event) => {
           if (event.key === "Escape" && !event.nativeEvent.isComposing) {
             event.preventDefault();
@@ -436,25 +444,20 @@ export function CanvasAssistant({
             }
           >
             {movable && !readingExpanded ? (
-              <Move size={18} aria-hidden="true" />
+              <Move size={16} aria-hidden="true" />
             ) : (
-              <MessageSquare size={18} aria-hidden="true" />
+              <Sparkles size={16} aria-hidden="true" />
             )}
-            <div>
-              <h2 id="canvas-assistant-title">
-                Canvas assistant{" "}
-                <small className="assistant-visually-hidden">
-                  Pi · experimental
-                </small>
-              </h2>
-              <span className={`assistant-connection-state is-${connection}`}>
-                {connecting
-                  ? "Connecting…"
-                  : connection === "ready"
-                    ? "Connected"
-                    : "Connects when you send"}
+            {dockTitle ?? <h2>Agent</h2>}
+            <span
+              className={`assistant-connection-state is-${connection}`}
+              title={connectionLabel}
+              role="status"
+            >
+              <span className="assistant-visually-hidden">
+                {connectionLabel}
               </span>
-            </div>
+            </span>
           </div>
           <div className="assistant-inline-actions">
             <button

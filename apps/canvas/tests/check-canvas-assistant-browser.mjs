@@ -477,12 +477,15 @@ try {
   await expect(input).toBeFocused();
   const dock = page.getByLabel("right dock", { exact: true });
   await expect(dock).toBeVisible();
+  await expect(dock.getByRole("tablist")).toHaveCount(0);
   await expect(
-    dock.getByRole("tab", { name: "Agent", exact: true }),
-  ).toHaveAttribute("aria-selected", "true");
+    dock.getByRole("button", { name: "Agent panel options" }),
+  ).toBeVisible();
   const dockBounds = await dock.boundingBox();
   const panelBounds = await panel.boundingBox();
   expect(panelBounds.x).toBeGreaterThanOrEqual(dockBounds.x);
+  expect(panelBounds.y - dockBounds.y).toBeLessThan(3);
+  await expect(dock.getByLabel("Move Agent panel")).toHaveCount(0);
   expect(panelBounds.x + panelBounds.width).toBeLessThanOrEqual(
     dockBounds.x + dockBounds.width,
   );
@@ -526,9 +529,9 @@ try {
     });
     await input.fill("");
   };
-  await expect(
-    panel.getByText("Connects when you send", { exact: true }),
-  ).toBeVisible();
+  const connection = panel.locator(".assistant-connection-state");
+  await expect(connection).toHaveAttribute("title", "Connects when you send");
+  await expect(connection).toHaveText("Connects when you send");
   await expect(panel.locator(".assistant-context")).toContainText("Spring");
   await panel
     .getByRole("button", {
@@ -651,7 +654,8 @@ try {
     },
   ]);
   await expect(settings).toHaveAttribute("aria-expanded", "false");
-  await expect(panel.getByText("Connected", { exact: true })).toBeVisible();
+  await expect(connection).toHaveAttribute("title", "Connected");
+  await expect(connection).toHaveText("Connected");
   await expect(
     panel.getByRole("region", { name: "Get started with the assistant" }),
   ).toHaveCount(0);
@@ -813,9 +817,10 @@ try {
     .getByRole("button", { name: "Dock assistant panel", exact: true })
     .click();
   await expect(panel).toHaveClass(/is-embedded/);
+  await expect(dock.getByRole("tablist")).toHaveCount(0);
   await expect(
-    dock.getByRole("tab", { name: "Agent", exact: true }),
-  ).toHaveAttribute("aria-selected", "true");
+    dock.getByRole("button", { name: "Agent panel options" }),
+  ).toBeVisible();
   await expect(input).toHaveValue("Preserve through float and minimize");
   expect(configurations).toHaveLength(1);
   expect(disposed).toBe(0);
@@ -1069,11 +1074,15 @@ try {
   });
   await expect(contextualInput).toBeFocused();
   const edge = await contextual.boundingBox();
-  expect(edge.x + edge.width).toBeLessThanOrEqual(1492);
-  expect(edge.y + edge.height).toBeLessThanOrEqual(992);
+  expect(edge.x + edge.width).toBeLessThanOrEqual(
+    dockBounds.x + dockBounds.width,
+  );
+  expect(edge.y + edge.height).toBeLessThanOrEqual(
+    dockBounds.y + dockBounds.height,
+  );
   await expect(
-    page.getByRole("tab", { name: "Agent", exact: true }),
-  ).toHaveAttribute("aria-selected", "true");
+    dock.getByRole("button", { name: "Agent panel options" }),
+  ).toBeVisible();
   await contextual
     .getByRole("button", { name: "Float assistant panel", exact: true })
     .click();

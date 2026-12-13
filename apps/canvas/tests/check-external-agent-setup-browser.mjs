@@ -210,7 +210,12 @@ try {
     "call connect_canvas again",
   );
   await expect(indicator).toHaveAttribute("data-status", "connection failed");
-
+  // The connection details can overlap the compact settings panel. Close
+  // them without discarding the connection request before retrying.
+  await permissionPanel
+    .getByRole("button", { name: "Close agent connection details" })
+    .click();
+  await expect(permissionPanel).toBeHidden();
   await openSetup();
   await linkInput.fill(link);
   await linkInput.press("Enter");

@@ -175,7 +175,23 @@ try {
     name: "Ask about or edit the canvas",
   });
   await prompt.fill("Draft request — do not send");
-  await page.getByLabel("Move Agent panel").selectOption("left");
+  const options = button("Agent panel options");
+  await options.click();
+  await expect(button("Dock right")).toHaveAttribute("aria-pressed", "true");
+  await options.press("Escape");
+  await expect(button("Dock left")).toBeHidden();
+  await expect(prompt).toBeVisible();
+  await options.click();
+  await button("Dock left").click();
+  await expect(
+    page.getByLabel("left dock", { exact: true }).getByRole("tablist"),
+  ).toHaveCount(0);
+  await expect(options).toBeFocused();
+  await options.click();
+  await button("Collapse left dock").click();
+  await expect(prompt).toBeHidden();
+  await button("Expand left dock").click();
+  await expect(prompt).toBeVisible();
   await expect(prompt).toHaveValue("Draft request — do not send");
   await view();
   await page.getByLabel("Results", { exact: true }).check();
@@ -214,6 +230,7 @@ try {
     page.getByRole("tab", { name: "Agent", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
   await expect(prompt).toHaveValue("Draft request — do not send");
+  await options.click();
   await button("Close Agent panel").click();
   await expect(prompt).toBeHidden();
   await button("Ask assistant").click();

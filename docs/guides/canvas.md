@@ -200,11 +200,18 @@ Raw HTML, remote images and executable links are
 not enabled. Follow source footnotes within the conversation without opening another canvas.
 Settings, messages, diagnostics and source diffs use the workspace palette, including its dark theme.
 
-Use **Float assistant panel** to work beside a canvas object, and **Dock assistant panel** to return
-to its saved dock side. Drag the floating header to move it or the corner grip to resize it; both
-controls also accept arrow keys, with Shift for larger steps. **Escape** during a pointer gesture
-cancels that gesture. Floating geometry stays within the viewport and is transient; on small screens
-the floating panel becomes a bottom sheet rather than a movable window.
+The docked panel has one header. Open **Agent panel options** with the arrow beside **Agent**
+(or **Chat** in a shared dock) to move the panel, collapse the dock or close the panel.
+You can also drag the title to a dock edge. Shared docks retain their tabs and keyboard navigation.
+Hover over the dot beside the title to check connection status. The permission mode stays visible
+below the composer.
+
+Use **Float assistant panel** to work beside a canvas object and **Dock assistant panel** to return
+to its saved dock side. Drag the floating header to move it or the corner grip to resize it.
+Both controls accept arrow keys, with Shift for larger steps. **Escape** cancels a pointer gesture.
+Floating geometry is temporary. On small screens the floating panel becomes a bottom sheet.
+Panel placement and visibility are personal preferences. Agents can inspect the worksheet
+without moving or opening the panel and cannot change its position or your permissions.
 
 Use **Expand chat** for a wider transcript or diff, then **Exit expanded chat** (or **Escape**) to
 return without changing where the panel is docked. **Hide chat** (or **Escape** from the normal
