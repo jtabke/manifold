@@ -48,6 +48,7 @@ await withCanvasBrowser(async (browser) => {
   await expect.poll(read).toEqual(before);
   await button("Redo").click();
   await expect(plot.locator("[data-design-output]")).toHaveCount(2);
+  await expect.poll(async () => (await read()).view?.designs).toBe(true);
   await page.reload();
   await plot.getByRole("tab", { name: "Data" }).click();
   const table = plot.getByRole("table", { name: "Design values" });

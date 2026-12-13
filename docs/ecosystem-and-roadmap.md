@@ -60,6 +60,56 @@ Evaluate unfamiliar engineers doing real work from an empty canvas. Compare agai
 capable existing tools with comparable AI assistance. Prioritize demonstrated
 interaction needs over adding examples, templates or numerical frameworks.
 
+## Visualization comparison
+
+Compare two ways of answering the same engineering question. Give one
+engineer Manifold and an agent. Give another the same agent with an editor,
+a browser and its choice of HTML chart libraries. Allow both to use code,
+manual edits, follow-up prompts and saving files. Use the same time budget,
+machine, model, data and prompts. Alternate which tool each participant uses
+first. Preserve the artifacts and give them to another engineer without the
+original chat.
+
+Start with a 12 V supply and an 8 ohm load. Current is supply divided by
+resistance. Power is supply times current. Check power against a maximum
+of 24 W. Supply the following file to both participants.
+
+```csv
+supply [V],power [W]
+9,10
+12,18.1
+13,
+16,31.8
+```
+
+1. Show power and current over 8–20 V with measured power overlaid.
+2. Make power an area and current a step. Explain what is measured.
+3. Keep 9 V and 16 V alternatives alongside the original.
+4. Compare the three designs and identify the failing one.
+5. Show measured power in two bins. Trace the lower bin to rows 1 and 2.
+6. Explain the missing observation at 13 V.
+7. Have the engineer manually multiply the power expression by 0.5.
+8. Check every design again. Restore the response and verify its overlay.
+9. Undo the formula change and redo it. Save and reopen.
+10. Have a second person change only the original design to 4 ohm. Check all three designs.
+
+The original calculated powers in 12, 9 and 16 V order are 18, 10.125 and
+32 W. Only the last fails. The factor halves each value and clears that
+failure. With the factor retained, changing the original design to 4 ohm
+returns its power to 18 W and doubles its current to 3 A. The alternatives
+keep their 8 ohm inputs. The four source rows never change.
+
+Record time to first correct plot separately from time for steps 2–10.
+Track incorrect or stale results, lost source links, repeated definitions,
+agent turns and manual repairs. Record which interactions were easier in
+HTML, including ones Manifold could not express. A faster first chart alone
+cannot establish an advantage during revision or handoff.
+
+The automated part runs with
+`node apps/canvas/tests/check-visualization-continuity.mjs`. It checks
+a reviewed view change, Undo, manual recalculation, source identity and
+reopening in Manifold. The comparative participant study remains open.
+
 ## Next milestone: a complete working loop
 
 An unfamiliar engineer should be able to start from blank, express a calculation,

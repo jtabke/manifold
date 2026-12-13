@@ -100,6 +100,7 @@ contexts require retained identity, and a reliable Keep/Undo requires one owner.
 
 | [0043: Personal dockable workspace chrome](0043-personal-workspace-chrome.md) | Device-local panel docks/tabs and toolbar preferences with stable canvas hosts, bounded presets and explicit recovery; separate from authored layouts. | Accepted for the in-app canvas shell. |
 | [0044: Personal canvas tabs and comparison](0044-canvas-navigation-tabs.md) | Local tab navigation and a live comparison pane over one worksheet session. | Proposed. |
+| [0045: Linked visualizations](0045-linked-visualizations.md) | Shared view choices over worksheet outputs, scenarios and original CSV rows. | Proposed. |
 
 ## Record lifecycle and template
 

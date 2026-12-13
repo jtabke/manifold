@@ -350,7 +350,11 @@ export function CurveRegion({
       data-plot-id={plot.id}
       data-zoom-summary={overview || undefined}
       tabIndex={0}
-      aria-label={`Response of ${outputs.map(outputName).join(", ")} to ${input?.name || "input"}`}
+      aria-label={
+        plot.view?.designs
+          ? `Compare designs for ${outputs.map(outputName).join(", ")}`
+          : `Response of ${outputs.map(outputName).join(", ")} to ${input?.name || "input"}`
+      }
       onFocus={select}
       onKeyDown={(e) => {
         if (e.key === "Enter" && e.target === e.currentTarget) {
@@ -489,8 +493,12 @@ export function CurveRegion({
           )}
         </span>
         <small>
-          {page !== session.state ? "Preview" : "Live response"} ·{" "}
-          {page.contexts.find((c) => c.id === page.active)?.label}
+          {page !== session.state
+            ? "Preview"
+            : plot.view?.designs
+              ? "Active"
+              : "Live response"}{" "}
+          · {page.contexts.find((c) => c.id === page.active)?.label}
         </small>
       </header>
       {response && multiple && !linked && (

@@ -8,7 +8,15 @@ import { csvBinRows, csvChart } from "../src/regions/csvVisualization.ts";
 import { plotSettings } from "../src/regions/plotView.ts";
 import { createCanvasAssistant } from "../src/regions/assistant.ts";
 
-const { session: s, dataset, id, current, power, settings } = heater();
+const {
+  session: s,
+  dataset,
+  id,
+  resistance,
+  current,
+  power,
+  settings,
+} = heater();
 const assistant = createCanvasAssistant(s);
 try {
   const before = s.state;
@@ -60,6 +68,9 @@ try {
   s.redo();
   assert.deepEqual(s.state, compared);
   assert.ok(s.write(power, "power = supply * current * 0.5").ok);
+  s.undo();
+  assert.deepEqual(values(s.state), values(compared));
+  s.redo();
   const reopened = (await decodeWorkspace(archive(s.native()))).page;
   assert.deepEqual(values(reopened)[0], [
     [9, true],
@@ -73,6 +84,20 @@ try {
   assert.deepEqual(s.state.plots, before.plots);
   assert.deepEqual(csv(s.state), csv(before));
   assert.deepEqual(values(s.state), values(reopened));
+  // The equation is shared, but a load change in Original leaves kept inputs alone.
+  assert.ok(s.write(resistance, "resistance = 4 ohm").ok);
+  assert.deepEqual(values(s.state), [
+    [
+      [18, true],
+      [5.0625, true],
+      [16, true],
+    ],
+    [
+      [3, null],
+      [1.125, null],
+      [2, null],
+    ],
+  ]);
   for (const mutate of [
     (p) => (p.plots[0].view.marks[dataset] = "line"),
     (p) => (p.plots[0].view.marks[current] = "unknown"),

@@ -32,6 +32,12 @@ rules out of the feature inventory and implementation progress out of the vision
 connect measurements, explore a change, preserve an alternative, and trace the
 result. See the working-loop brief (internal design note) for scope and readiness.
 
+Use [linked visualizations](design/decisions/0045-linked-visualizations.md)
+to let engineers change the question without recreating the calculation.
+Prioritize views that make an engineering decision easier to check, revise
+or hand off. Compare them with [an agent building interactive HTML](ecosystem-and-roadmap.md#visualization-comparison)
+before investing in a wider chart catalog.
+
 The shared application foundation and existing-canvas migration (internal design note)
 is achieved and verified. Independent canvas model scopes, shared scalar/sampler evidence,
 portable authored layouts, recovery and tested extension patterns are implemented within
