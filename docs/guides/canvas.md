@@ -664,6 +664,43 @@ to its curve at the same x.
 Focus **Read points** and use Left or Right to step through samples, or Home and
 End to jump to the ends of the sampled range.
 
+### Compare outputs and measurements in a linked plot
+
+Select a live response plot and choose **Expand plot**. Hide **Settings** for a
+larger chart. You can pan, zoom, or choose **Zoom to range** and drag horizontally
+across any panel. **Reset** restores the opening horizontal bounds. Use **Cancel**
+or Escape to leave the worksheet unchanged. **Apply to plot** saves the preview
+as one edit, including the visible horizontal range. Undo restores the prior plot.
+
+- Select up to three other equations driven by the same input. Use **Shared axis**
+  for compatible outputs or **Stacked** for independent vertical scales. Selecting
+  a different unit dimension automatically stacks the outputs.
+- Enter horizontal limits in the input’s authored unit. For a shared vertical
+  axis, clear **Automatic limits** to set bounds in the primary output’s display
+  unit. Logarithmic axes require positive limits. A log X plot uses 81
+  geometrically spaced samples. Nonpositive log values and undefined samples
+  leave gaps. Zooming into a region resamples the equations.
+- For measured points, import a CSV with units in brackets at the end of each
+  header, for example `supply [V],power [W]`. Use `[1]` for dimensionless data.
+  In **Measurements**, select the file and check both column mappings. Matching
+  dimensions alone cannot tell you which measurement a column represents.
+  Observations overlay the primary response. The plot retains up to 512 valid
+  pairs, including extrema. It reports invalid or omitted rows. **Data** lists
+  the retained measurements with source row numbers separately from predictions.
+- Move across a plot or focus **Read points** and use arrow keys to compare all
+  panels at one input. A dashed limit and shading indicate sampled worksheet
+  check failures. A gap or unshaded interval does not establish a continuous
+  guarantee. On the canvas, selecting a position opens a temporary **Vary**
+  preview. Folded response models and dashboards show the same saved settings.
+- **Restore automatic plot** previews a return to the original expanding
+  range behavior. It clears measurements, logarithmic scales and fixed limits,
+  keeping only additional lines compatible with the primary axis. Apply to confirm.
+
+The agent can inspect compatible outputs, columns and sampled values, then
+propose the same configuration with [configurePlot](../reference/mcp.md#configure-linked-plots-and-measured-points).
+These settings apply to live worksheet plots. Checked calculations and their
+retained samples remain separate.
+
 ### Experimental marking menu
 
 An optional experimental marking menu opens with Shift+Space. Its four equation

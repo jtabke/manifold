@@ -49,6 +49,7 @@ export function createResponseView() {
     const spec = {
       input: plot.input,
       outputs,
+      logX: plot.view?.xScale === "log",
       low: domain.low,
       high: domain.high,
     };

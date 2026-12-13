@@ -1,8 +1,15 @@
 import { Pencil } from "lucide-react";
 import type { Page, Plot } from "../document";
-import { project } from "../worksheetProjection";
+import { unitLabel } from "../../notebook/math";
+import { measurementSeries } from "../plotMeasurements";
+import { preferredWorksheetUnit } from "../worksheetDisplayUnit";
+import { project, sweep } from "../worksheetProjection";
 import { plotDetails } from "../plotMath";
-import { responseQuantity } from "../responsePlot";
+import {
+  responseQuantity,
+  plotOutputs,
+  sameResponseUnits,
+} from "../responsePlot";
 import { displayWorksheetValue } from "../worksheetDisplayUnit";
 import { MathLine } from "./MathLine";
 import "../styles/plotTabs.css";
@@ -181,7 +188,7 @@ export function PlotData({
   y,
 }: {
   input: string;
-  columns: { label: string; points: Samples }[];
+  columns: { label: string; points: Samples; format?: (n: number) => string }[];
   x: (n: number) => string;
   y: (n: number) => string;
 }) {
@@ -204,11 +211,13 @@ export function PlotData({
         {points.map((point, i) => (
           <tr key={i}>
             <th scope="row">{x(point.x)}</th>
-            {columns.map(({ points }, j) => {
+            {columns.map(({ points, format }, j) => {
               const n = points[i]?.y;
               return (
                 <td key={j}>
-                  {n === undefined || !Number.isFinite(n) ? "—" : y(n)}
+                  {n === undefined || !Number.isFinite(n)
+                    ? "—"
+                    : (format ?? y)(n)}
                 </td>
               );
             })}
@@ -216,5 +225,102 @@ export function PlotData({
         ))}
       </tbody>
     </table>
+  );
+}
+
+export function LinkedPlotData({
+  page,
+  plot,
+  contexts,
+  input,
+  x,
+}: {
+  page: Page;
+  plot: Plot;
+  contexts: string[];
+  input: string;
+  x: (n: number) => string;
+}) {
+  const p = project(page),
+    outputs = plotOutputs(plot);
+  const format = (n: number) => Number(n.toPrecision(6)).toString();
+  const columns = contexts.flatMap((context) => {
+    const samples = sweep(
+      page,
+      {
+        input: plot.input,
+        outputs,
+        low: plot.low,
+        high: plot.high,
+        logX: !!plot.view?.xScale,
+      },
+      context,
+    );
+    return samples.map((line, i) => {
+      const id = outputs[i],
+        axisId = plot.view?.layout ? id : plot.output;
+      const axis =
+        responseQuantity(p, axisId) ?? samples[plot.view?.layout ? i : 0].unit;
+      const pref =
+        axis &&
+        preferredWorksheetUnit(
+          axis,
+          page.regions.find((r) => r.id === axisId)?.displayUnit,
+        );
+      const unit = pref?.label ?? (axis ? unitLabel(axis) : "");
+      const label = [
+        p.statements.get(id)?.name ?? p.texts[id],
+        unit ? "(" + unit + ")" : "",
+        contexts.length > 1
+          ? page.contexts.find((c) => c.id === context)?.label
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return {
+        label,
+        points: sameResponseUnits(axis, line.unit) ? line.points : [],
+        format: (n: number) =>
+          format(pref?.fromBase(axis?.absolute ? n + 273.15 : n) ?? n),
+      };
+    });
+  });
+  const measured = measurementSeries(page, plot);
+  return (
+    <>
+      {measured && (
+        <details className="pe-data">
+          <summary>Measurements · {measured.label}</summary>
+          {measured.error ? (
+            <p>{measured.error}</p>
+          ) : (
+            <>
+              {measured.skipped ? (
+                <p>{measured.skipped} source rows omitted from this overlay.</p>
+              ) : null}
+              <table className="er-plot-samples" aria-label="Measured points">
+                <thead>
+                  <tr>
+                    <th>Row</th>
+                    <th>{input}</th>
+                    <th>{columns[0].label}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {measured.points.map((pt) => (
+                    <tr key={pt.row}>
+                      <th scope="row">{pt.row}</th>
+                      <td>{x(pt.x)}</td>
+                      <td>{columns[0].format(pt.y)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+        </details>
+      )}
+      <PlotData input={input} columns={columns} x={x} y={format} />
+    </>
   );
 }

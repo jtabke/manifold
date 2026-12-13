@@ -1,0 +1,156 @@
+.linked-plot,
+.cc-plot > .linked-plot {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-flow: column nowrap;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--canvas-muted);
+  font-variant-numeric: tabular-nums;
+}
+.linked-plot[data-compact] {
+  height: auto;
+}
+.lp-panels {
+  min-height: 0;
+  flex: 1 1 auto;
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.lp-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.lp-info,
+.lp-key,
+.lp-info > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.lp-info,
+.lp-key {
+  gap: 10px;
+  min-height: 17px;
+}
+.lp-key {
+  justify-content: space-between;
+  padding-inline: 2px;
+}
+.lp-key b,
+.lp-info b {
+  font-weight: 550;
+  color: var(--canvas-text);
+}
+.lp-info small,
+.lp-empty {
+  font-size: 11px;
+}
+.lp-info > span > span,
+.lp-key > span,
+.lp-key > b {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.lp-info > span > i {
+  display: inline-block;
+  height: 3px;
+  width: 12px;
+  border-radius: 3px;
+  flex: none;
+}
+.lp-info b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lp-info small:first-of-type {
+  margin-left: auto;
+}
+.lp-info small {
+  white-space: nowrap;
+}
+.linked-plot .lp-warning {
+  color: var(--canvas-warning);
+}
+.linked-plot .lp-limit {
+  color: var(--canvas-danger);
+}
+.lp-key .lp-proposed {
+  color: var(--proposed-ink);
+}
+.lp-original::before,
+.lp-limit::before,
+.lp-proposed::before,
+.lp-data::before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  width: 14px;
+  border-top: 2px dashed currentColor;
+  margin: 0 5px 2px 0;
+}
+.lp-data::before {
+  width: 7px;
+  height: 7px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--canvas-success);
+}
+.lp-key .lp-x {
+  flex-shrink: 0;
+  max-width: 45%;
+}
+.lp-key .er-plot-probe {
+  flex: none;
+}
+.lp-chart {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+}
+[data-compact] .lp-chart {
+  min-height: 77px;
+}
+[data-compact] .lp-panel:only-child .lp-chart {
+  min-height: 115px;
+}
+.lp-chart svg,
+.cc-plot .lp-chart svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  display: block;
+  overflow: hidden;
+}
+.lp-chart svg[data-interactive] {
+  cursor: crosshair;
+  touch-action: none;
+}
+.lp-chart svg text,
+.er-plot .lp-chart svg text {
+  font-size: 10.5px;
+  fill: var(--canvas-muted);
+  font-variant-numeric: tabular-nums;
+}
+.lp-grid {
+  stroke: var(--canvas-border);
+  stroke-width: 1;
+  opacity: 0.58;
+}
+.lp-empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--canvas-muted);
+}

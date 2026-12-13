@@ -122,7 +122,11 @@ export function worksheetDeletionReferences(
         plot.id,
         "Live response plot",
         `${plotOutputs(plot).map(regionLabel).join(", ")} vs ${regionLabel(plot.input)}`,
-        [plot.input, ...plotOutputs(plot)],
+        [
+          plot.input,
+          ...plotOutputs(plot),
+          ...(plot.view?.measurements ? [plot.view.measurements.dataset] : []),
+        ],
         true,
       );
     for (const relation of page.dataRelations ?? [])

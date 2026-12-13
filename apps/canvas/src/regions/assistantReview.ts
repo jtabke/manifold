@@ -153,7 +153,13 @@ export function assistantReviewChanges(
         : Object.values(assignments ?? {}).join(" · ") || "Saved alternative",
     );
   }
-  for (const { id, before, after } of canvas.plots) {
+  for (const {
+    id,
+    before,
+    after,
+    previousSettings,
+    nextSettings,
+  } of canvas.plots) {
     const plot = after ?? before!;
     const x = symbol(plot.input),
       y = symbol(plot.output);
@@ -169,9 +175,41 @@ export function assistantReviewChanges(
             .filter(Boolean)
             .join(" "),
         );
-        return (
-          lines.join(", ") + (p.mathFolded ? " · Math folded" : " · Math shown")
-        );
+        const configuration = p === after ? nextSettings : previousSettings;
+        const summary: string[] = [];
+        if (configuration) {
+          const {
+            settings: { low, high, view },
+            inputUnit,
+          } = configuration;
+          const range = (a: number, b: number, unit: string | null) =>
+            `${a}–${b} ${unit || ""}`.trim();
+          summary.push(
+            view?.layout === "stacked"
+              ? "Stacked"
+              : view
+                ? "Shared"
+                : "Auto-fit",
+          );
+          summary.push("x " + range(low, high, inputUnit));
+          if (view?.xScale) summary.push("Log x");
+          if (view?.yScale) summary.push("Log y");
+          if (view?.yRange)
+            summary.push(
+              "y " + range(...view.yRange, configuration.outputUnit),
+            );
+          if (view?.measurements) {
+            const { dataset, xColumn, yColumn } = view.measurements;
+            summary.push(
+              `${configuration.datasetName || symbol(dataset) || "CSV"} columns ${xColumn + 1}, ${yColumn + 1}`,
+            );
+          }
+        }
+        return [
+          ...summary,
+          lines.join(", "),
+          p.mathFolded ? "Math folded" : "Math shown",
+        ].join(" · ");
       },
     );
   }

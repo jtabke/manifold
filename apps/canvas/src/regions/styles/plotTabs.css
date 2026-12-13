@@ -138,3 +138,12 @@
 .er-app .er-plot.is-narrow .er-live-plot-controls button {
   padding-inline: 1px;
 }
+.er-linked-frame {
+  position: absolute;
+  inset: 54px 16px 29px 20px;
+}
+.pe-data summary {
+  color: var(--canvas-accent);
+  cursor: pointer;
+  padding-block: 6px;
+}

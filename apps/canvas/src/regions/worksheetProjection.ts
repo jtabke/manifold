@@ -108,6 +108,7 @@ type SampledLine = Readonly<{
 }>;
 type ViewLine = SampledLine & Readonly<{ context: string; index: number }>;
 type Sweep = {
+  logX?: boolean;
   input: string;
   outputs: readonly string[];
   low: number;
@@ -144,12 +145,23 @@ function sample(
     p.sources[input.name]?.length === 1 &&
     series.some((s) => s.output)
   ) {
+    // Absolute temperatures are displayed in Celsius. Other unit conversions
+    // are multiplicative and preserve a geometric progression.
+    const offset = quantity.absolute ? 273.15 : 0;
+    const logarithmic = plot.logX && plot.low > offset;
     for (let i = 0; i <= 80; i++) {
       const t = i / 80;
       const span = plot.high - plot.low;
-      const x = Number.isFinite(span * i)
-        ? plot.low + (span * i) / 80
-        : (1 - t) * plot.low + t * plot.high;
+      const x =
+        logarithmic && i > 0 && i < 80
+          ? offset +
+            Math.exp(
+              (1 - t) * Math.log(plot.low - offset) +
+                t * Math.log(plot.high - offset),
+            )
+          : Number.isFinite(span * i)
+            ? plot.low + (span * i) / 80
+            : (1 - t) * plot.low + t * plot.high;
       state = solvePrepared(
         rows,
         { [input.name]: { ...quantity, value: x } },
@@ -436,6 +448,7 @@ export function createWorksheetProjection() {
     const key = JSON.stringify([
         plot.input,
         plot.outputs,
+        !!plot.logX,
         Object.is(plot.low, -0) ? "-0" : plot.low,
         Object.is(plot.high, -0) ? "-0" : plot.high,
       ]),
@@ -469,6 +482,7 @@ export function createWorksheetProjection() {
             old.context === context &&
             old.derivation === entry.key &&
             old.plot.input === plot.input &&
+            !!old.plot.logX === !!plot.logX &&
             Object.is(old.plot.low, plot.low) &&
             Object.is(old.plot.high, plot.high) &&
             old.plot.outputs.length === plot.outputs.length &&

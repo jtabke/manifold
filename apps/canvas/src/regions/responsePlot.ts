@@ -58,6 +58,7 @@ export function scaledResponsePlot(
   contexts = [page.active],
   extra: readonly (number | undefined)[] = [],
 ) {
+  if (plot.view) return plot;
   const active = responseQuantity(project(page), plot.input);
   return includeResponseInputs(plot, [
     active?.value,

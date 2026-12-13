@@ -19,7 +19,7 @@ import {
 import { compareScenarios } from "./designScenarios.ts";
 import { dashboardConnections } from "./dashboardConnections.ts";
 import { sameJson } from "./immutableJson.ts";
-import type { Point, RegionSession } from "./document.ts";
+import type { Page, Plot, Point, RegionSession } from "./document.ts";
 import {
   createDrawing,
   drawings,
@@ -29,6 +29,11 @@ import {
   type Mark,
 } from "./drawing.ts";
 import { plotDetails, plotMath } from "./plotMath.ts";
+import { canStackOutput, plotSettings, type PlotView } from "./plotView.ts";
+import { measurementOptions, measurementSeries } from "./plotMeasurements.ts";
+import { unitLabel } from "../notebook/math.ts";
+import { worksheetInputUnit } from "./worksheetInputUnit.ts";
+import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import { modelParameterControls } from "./modelParameterControls.ts";
 import { planWorkspace } from "./workspaceLayout.ts";
 import { inspectSelection } from "./canvasInspector.ts";
@@ -335,6 +340,45 @@ const definitions = {
     properties: { plot: string, extraOutputs },
     required: ["plot", "extraOutputs"],
   },
+  configurePlot: {
+    properties: {
+      plot: string,
+      extraOutputs,
+      low: { type: "number" },
+      high: { type: "number" },
+      view: {
+        anyOf: [
+          { type: "null" },
+          {
+            type: "object",
+            properties: {
+              layout: { const: "stacked" },
+              xScale: { const: "log" },
+              yScale: { const: "log" },
+              yRange: {
+                type: "array",
+                minItems: 2,
+                maxItems: 2,
+                items: { type: "number" },
+              },
+              measurements: {
+                type: "object",
+                properties: {
+                  dataset: string,
+                  xColumn: { type: "integer", minimum: 0, maximum: 11 },
+                  yColumn: { type: "integer", minimum: 0, maximum: 11 },
+                },
+                required: ["dataset", "xColumn", "yColumn"],
+                additionalProperties: false,
+              },
+            },
+            additionalProperties: false,
+          },
+        ],
+      },
+    },
+    required: ["plot", "extraOutputs", "low", "high", "view"],
+  },
   setPlotMathFolded: {
     properties: { plot: string, folded: { type: "boolean" } },
     required: ["plot", "folded"],
@@ -432,6 +476,8 @@ export function assistantCapabilities() {
         "Discover nested worksheet models in inspect_canvas.worksheetModels. Use createWorksheetModel to give members in one scope a named interface. Keep visual groups together. For artifact members use the artifact ID. List the main result first in outputs. Supply member IDs and explicit input and output IDs including all crossing dependencies. An optional at fixes the model position. Each check has pass true, false or null for unresolved. Use folded: true for a compact exterior. setWorksheetModelFolded accepts an existing worksheet model ID and a boolean. Inspect and edit the original worksheet regions by ID in either presentation. These operations do not create or change independent scalar model instances.",
       plots:
         "createPlot creates a live worksheet plot with one input, a primary output and optional extraOutputs. setPlotOutputs replaces the additional lines on an existing worksheet plot; [] leaves only the primary. Each additional output must use the same input and have compatible units. Use setPlotMathFolded with the plot ID and folded: true to tuck resolved worksheet equations behind the plot, or false to show them. inspect_plot returns math.folded, equationIds and hiddenIds. For plot views use series for Response and Data, sourceIds for Equations and checkIds for Checks. Find these IDs in inspect_workspace.worksheet.regions and edit eligible rows with updateEquation. Switching plot tabs is personal navigation. Inputs, errors, grouped rows and equations shared with expanded plots remain available. Use setPlotLineColor with the plot ID, output ID and a six-digit hex color (or null to reset); inspect_plot reports the color override on each series. Use deletePlot to remove a redundant worksheet plot in the same batch; it does not delete equations. Inspect IDs and series before editing; these edits do not target checked artifacts or model analyses.",
+      plotSettings:
+        "Use configurePlot with plot ID or creation alias and the complete inspect_plot.settings fields. low and high use inputUnit. Use view:null for automatic expansion or view:{} for fixed bounds. Set view.layout to stacked for up to four linked equations with the same input and independent output units. Read outputOptions for IDs and sharedAxis eligibility. Omit layout for a shared compatible axis. Optional xScale and yScale take log. Optional yRange is [min,max] in the primary axisUnit for shared plots only. For measured points on the primary line use view.measurements with dataset ID and zero-based xColumn and yColumn from measurementOptions. Omitted view fields reset to defaults. Read measurements, outputOptions and measurementOptions with inspect_plot offset and limit, following each pagination. Personal zoom and probes stay local. Use series[].points for numerical inspection.",
       measurements:
         "Use inspect_canvas to discover datasets. Request measurement: {dataset, row} for numeric cells in one 1-based data row. Treat headers as data. defineMeasurement creates a worksheet quantity from one cell with retained provenance. Use the dataset ID, exact column header, 1-based row, worksheet name, explicit unit (1 for dimensionless) and at. Review the unit and all uses before resolving a missing name. Existing definitions cannot be replaced. Inspect objects[].measurement for source details.",
       deletion:
@@ -941,7 +987,12 @@ export function summarizeCanvas(
         pointsTruncated: entry.mark.points.length > 64,
         mark: { ...entry.mark, points: entry.mark.points.slice(0, 64) },
       })),
-    plots: snapshot.plots.filter((entry) => ids.has(entry.id)),
+    plots: snapshot.plots
+      .filter((entry) => ids.has(entry.id))
+      .map((plot) => ({
+        ...plot,
+        ...plotConfiguration(session.state, plot),
+      })),
     worksheetModels: snapshot.worksheetModels.filter((entry) =>
       ids.has(entry.id),
     ),
@@ -959,12 +1010,60 @@ export function summarizeCanvas(
   });
 }
 
+function plotConfiguration(page: Page, plot: Plot) {
+  const p = project(page);
+  const input = responseQuantity(p, plot.input);
+  const output = responseQuantity(p, plot.output);
+  const displayUnit = page.regions.find(
+    (r) => r.id === plot.output,
+  )?.displayUnit;
+  const source = plot.view?.measurements;
+  return {
+    settings: plotSettings(page, plot),
+    fixedRange: !!plot.view,
+    inputUnit: input
+      ? worksheetInputUnit(p.statements.get(plot.input), input).label
+      : null,
+    outputUnit: output
+      ? (preferredWorksheetUnit(output, displayUnit)?.label ??
+        unitLabel(output))
+      : null,
+    ...(source
+      ? {
+          datasetName: page.regions.find((r) => r.id === source.dataset)?.data
+            ?.name,
+        }
+      : {}),
+  };
+}
+
 export function inspectPlot(session: RegionSession, args: unknown) {
   const value = object(args);
-  fields(value, ["id"]);
+  fields(value, ["id", "offset", "limit"]);
   const id = text(value.id);
   const plot = session.state.plots.find((plot) => plot.id === id);
   if (plot) {
+    const { offset = 0, limit = 20 } = value;
+    if (
+      typeof offset !== "number" ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      typeof limit !== "number" ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    )
+      throw Error("Use a nonnegative whole offset and a limit of 1–100.");
+    const pagination = (total: number) => ({
+      offset,
+      limit,
+      total,
+      hasMore: offset + limit < total,
+    });
+    const portion = <T>(values: readonly T[]) => ({
+      items: values.slice(offset, offset + limit),
+      pagination: pagination(values.length),
+    });
     const workspace = bindLiveWorkspace(session);
     try {
       const page = session.state;
@@ -973,14 +1072,43 @@ export function inspectPlot(session: RegionSession, args: unknown) {
       const outputs = plotOutputs(plot);
       const math = plotMath(page, session.scene);
       const equationIds = math.equations.get(plot.id) ?? [];
-      const samples = sweep(page, { input: plot.input, outputs, low, high });
+      const samples = sweep(page, {
+        input: plot.input,
+        outputs,
+        low,
+        high,
+        logX: plot.view?.xScale === "log",
+      });
       const projection = project(page);
+      const input = responseQuantity(projection, plot.input);
       const axis = responseQuantity(projection, plot.output) ?? samples[0].unit;
+      const stacked = plot.view?.layout === "stacked";
+      const axisLabel = (id: string, q: typeof axis) => {
+        if (!q) return null;
+        const label = page.regions.find((r) => r.id === id)?.displayUnit;
+        return preferredWorksheetUnit(q, label)?.label ?? unitLabel(q);
+      };
+      const candidates = page.regions.flatMap(({ id }) => {
+        if (!canStackOutput(projection, plot, id)) return [];
+        const q = responseQuantity(projection, id);
+        return [
+          {
+            id,
+            name: projection.statements.get(id)?.name,
+            axisUnit: axisLabel(id, q),
+            sharedAxis: sameResponseUnits(axis, q),
+          },
+        ];
+      });
+      const measured = measurementSeries(page, plot);
       const series = outputs.map((outputId, index) => {
         const output = worksheet.regions.find(
           (region) => region.id === outputId,
         );
         const line = samples[index];
+        const panelAxis = stacked
+          ? (responseQuantity(projection, outputId) ?? line.unit)
+          : axis;
         return {
           outputId,
           output,
@@ -988,7 +1116,10 @@ export function inspectPlot(session: RegionSession, args: unknown) {
           ...(outputs.length > 1
             ? { color: plot.lineColors?.[outputId] ?? RESPONSE_COLORS[index] }
             : {}),
-          visible: sameResponseUnits(axis, line.unit),
+          panel: stacked ? index : 0,
+          axisUnit: axisLabel(stacked ? outputId : plot.output, panelAxis),
+          sampleUnit: line.unit ? unitLabel(line.unit) : null,
+          visible: sameResponseUnits(panelAxis, line.unit),
           ...line,
         };
       });
@@ -1004,6 +1135,23 @@ export function inspectPlot(session: RegionSession, args: unknown) {
         },
         contextId: page.active,
         plot,
+        ...plotConfiguration(page, plot),
+        sampleInputUnit: input
+          ? input.absolute
+            ? "K"
+            : unitLabel(input)
+          : null,
+        outputOptions: portion(candidates),
+        measurementOptions: portion(measurementOptions(page, plot)),
+        ...(measured
+          ? {
+              measurements: {
+                ...measured,
+                points: measured.points.slice(offset, offset + limit),
+                pagination: pagination(measured.points.length),
+              },
+            }
+          : {}),
         range: { low, high },
         input: worksheet.regions.find((region) => region.id === plot.input),
         output: series[0].output,
@@ -1014,6 +1162,7 @@ export function inspectPlot(session: RegionSession, args: unknown) {
       workspace.dispose();
     }
   }
+  fields(value, ["id"]);
   const view = [...session.document.views.entries()]
     .map(([, view]) => view)
     .find(
@@ -1104,7 +1253,21 @@ export function canvasChanges(
     })),
     objects: changed(before.objects, after.objects),
     drawings: changed(before.drawings, after.drawings),
-    plots: changed(before.plots, after.plots),
+    plots: changed(before.plots, after.plots).map((change) => {
+      const { before: a, after: b } = change;
+      const changedSettings =
+        (!!a && !!b && (a.low !== b.low || a.high !== b.high)) ||
+        !sameJson(a?.view, b?.view);
+      return {
+        ...change,
+        ...(changedSettings && a
+          ? { previousSettings: plotConfiguration(previous, a) }
+          : {}),
+        ...(changedSettings && b
+          ? { nextSettings: plotConfiguration(page, b) }
+          : {}),
+      };
+    }),
     worksheetModels: changed(before.worksheetModels, after.worksheetModels),
     analyses: changed(before.analyses, after.analyses),
     scene: sameJson(before.scene, after.scene)
@@ -1497,6 +1660,20 @@ export function editCanvas(
           : [],
       );
       if (edit.at !== undefined) session.arrange({ [created]: at(edit.at) });
+    } else if (operation === "configurePlot") {
+      // Resolve stable IDs first. The same domain validator used by the editor
+      // checks every view field, including nested keys and measurement units.
+      const view = edit.view === null ? null : { ...object(edit.view) };
+      if (view && Object.hasOwn(view, "measurements")) {
+        const source = object(view.measurements);
+        view.measurements = { ...source, dataset: target(source.dataset) };
+      }
+      session.configurePlot(target(edit.plot), {
+        low: edit.low as number,
+        high: edit.high as number,
+        extraOutputs: extraLines(edit.extraOutputs),
+        view: view as PlotView | null,
+      });
     } else if (operation === "setPlotOutputs") {
       session.setPlotOutputs(target(edit.plot), extraLines(edit.extraOutputs));
     } else if (operation === "setPlotMathFolded") {

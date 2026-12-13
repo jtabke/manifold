@@ -459,6 +459,56 @@ session. IDs are never silently evicted. `OPERATION_LIMIT` rejects new mutations
 status reads and existing exact retries remain available. Export/checkpoint before explicitly
 reloading into a new recovery lifetime.
 
+## Configure linked plots and measured points
+
+Use `inspect_canvas.plots` to discover a worksheet plot. Call `inspect_plot` with
+its `id` and copy all four fields from `settings` into a `configurePlot` edit.
+The operation replaces the plot settings. Keep the existing fields you want
+to retain. You can also use a prior `createPlot` alias in the same batch.
+
+```json
+{
+  "operation": "configurePlot",
+  "plot": "plot-id",
+  "low": 8,
+  "high": 20,
+  "extraOutputs": ["current-id"],
+  "view": {
+    "layout": "stacked",
+    "measurements": { "dataset": "csv-id", "xColumn": 0, "yColumn": 1 }
+  }
+}
+```
+
+- Use increasing bounds in `inputUnit`. A `null` view allows the range to
+  expand around the operating point. An empty object fixes the bounds.
+- Choose up to three additional equations from `outputOptions.items`. All
+  depend on the plotted input. A shared axis requires `sharedAxis: true`.
+  Use `layout: "stacked"` inside `view` for independent vertical axes.
+- Set `xScale` or `yScale` inside `view` to `"log"` for a logarithmic axis.
+  Omit either for linear scaling. Only a shared axis accepts
+  `yRange: [minimum, maximum]` in `outputUnit`. Log limits must be positive.
+- Choose a dataset and two distinct zero-based column indices from
+  `measurementOptions.items[].x` and `.y`. Match the physical meanings of the
+  columns to the input and primary output. The CSV headers must include
+  bracketed units such as `Supply [V]` and `Power [W]`. Use `[1]` for unitless
+  data. Omitting `measurements` removes the overlay.
+
+For live plots, `inspect_plot` accepts `offset` and `limit` (default 20, maximum
+100). Follow the separate `pagination.hasMore` flags on `outputOptions`,
+`measurementOptions` and `measurements`. The measured `points` list contains
+up to 512 retained observations. Check `invalid`, `thinned` and `error` when
+present. Use a point's one-based `row` with `inspect_canvas.measurement` to
+inspect the original CSV record.
+
+Every response returns the complete calculated `series[].points` for the
+accepted design. `range` and point coordinates use `sampleInputUnit` for x
+and each series' `sampleUnit` for y. Measured points use the primary series'
+units. `panel` is zero-based and `axisUnit` describes the displayed scale.
+Calculated samples remain distinct from observations and checked evidence.
+Personal zoom, expansion and cursor positions stay local. Use returned
+samples for numerical comparisons and `configurePlot` for persistent changes.
+
 ## Nonblocking computations
 
 | Tool             | Contract                                                                                                    |

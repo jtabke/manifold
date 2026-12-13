@@ -1,5 +1,6 @@
 /** Full application validation for Page + Artifact payloads during import/recovery. */
 import { deeplyFrozen } from "@manifold/foundation";
+import { validPlotView } from "./plotView.ts";
 import { MAX_RESPONSE_LINES, validPlotColors } from "./responsePlot.ts";
 import { validArtifactReceipt } from "./artifactRecords.ts";
 import { validateKeptCalculation } from "./worksheetHistory.ts";
@@ -284,6 +285,18 @@ export function validateWorkspaceData(
             q.extraOutputs.every(
               (output) => id(output) && output !== q.output && ids.has(output),
             ))) &&
+        (q.view === undefined ||
+          (validPlotView(q.view) &&
+            (!q.view.measurements ||
+              p.regions.some((r) => {
+                const m = q.view!.measurements!;
+                return (
+                  r.id === m.dataset &&
+                  r.data &&
+                  Math.max(m.xColumn, m.yColumn) <
+                    validateStoredCsv(r.data).headers.length
+                );
+              })))) &&
         (q.mathFolded === undefined || q.mathFolded === true) &&
         (q.lineColors === undefined || validPlotColors(q, q.lineColors)) &&
         Number.isFinite(q.low + q.high) &&

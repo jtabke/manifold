@@ -1,3 +1,6 @@
+import { LinkedPlot } from "./LinkedPlot";
+import { PlotEditor } from "./PlotEditor";
+import type { PlotSettings } from "../plotView";
 import { AskAgentButton } from "./AskAgentButton";
 import { zoomBand } from "../semanticZoom";
 import {
@@ -8,7 +11,13 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { ChartSpline, GripVertical, MoreHorizontal, Play } from "lucide-react";
+import {
+  Maximize2,
+  ChartSpline,
+  GripVertical,
+  MoreHorizontal,
+  Play,
+} from "lucide-react";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { unitLabel } from "../../notebook/math";
 import { createResponseView, responsePath } from "../comparisonResponse";
@@ -26,7 +35,13 @@ import {
   displayWorksheetValue,
   preferredWorksheetUnit,
 } from "../worksheetDisplayUnit";
-import { PlotTabs, PlotData, PlotRows, type PlotTab } from "./PlotTabs";
+import {
+  LinkedPlotData,
+  PlotTabs,
+  PlotData,
+  PlotRows,
+  type PlotTab,
+} from "./PlotTabs";
 import { DisplaySettings } from "./DisplaySettings";
 import {
   nearestPlotSample,
@@ -73,6 +88,7 @@ export function CurveRegion({
   inspect,
   runChecked,
   checkedUnavailable,
+  configure,
   setOutputs,
   branch,
   reveal,
@@ -89,7 +105,8 @@ export function CurveRegion({
   comparisonContext?: string;
   previewOnMove: boolean;
   previewOnRelease: boolean;
-  vary: (input: string, anchor: Element) => void;
+  vary: (input: string, anchor: Element, value?: number) => void;
+  configure: (settings: PlotSettings) => void;
   finishInput: () => void;
   commands: () => void;
   askAgent: (at: Point) => void;
@@ -125,6 +142,7 @@ export function CurveRegion({
     complete: (geometry, resizing) =>
       resizing ? resize(geometry.width, geometry.height) : move(geometry.at),
   });
+  const [editor, setEditor] = useState<typeof session.document>();
   const [tab, setTab] = useState<PlotTab>("Response");
   const panel = useId();
   const response = tab === "Response";
@@ -373,8 +391,32 @@ export function CurveRegion({
           }
         }}
       />
+      {editor && (
+        <PlotEditor
+          page={page}
+          plot={plot}
+          contexts={ids}
+          proposed={proposed}
+          close={() => setEditor(undefined)}
+          save={(settings) => {
+            if (session.document !== editor || page !== session.state)
+              throw Error(
+                "The worksheet changed. Close and reopen the plot to review current values.",
+              );
+            configure(settings);
+          }}
+        />
+      )}
       {response && (
         <div className="er-live-plot-controls">
+          <button
+            aria-label="Expand plot"
+            title="Expand plot and edit axes, panels and measurements"
+            disabled={page !== session.state}
+            onClick={() => setEditor(session.document)}
+          >
+            <Maximize2 size={14} />
+          </button>
           <AskAgentButton
             name={`${outputs.map(outputName).join(", ")} vs ${input?.name || "input"}`}
             ask={askAgent}
@@ -432,7 +474,7 @@ export function CurveRegion({
           {page.contexts.find((c) => c.id === page.active)?.label}
         </small>
       </header>
-      {response && multiple && (
+      {response && multiple && !plot.view && (
         <ul className="er-response-legend" aria-label="Response lines">
           {outputs.map((id, index) => {
             const name = outputName(id);
@@ -584,7 +626,21 @@ export function CurveRegion({
           className="er-curve-panel"
           data-plot-detail
         >
-          {hasValues ? (
+          {plot.view ? (
+            <div className="er-linked-frame">
+              <LinkedPlot
+                page={page}
+                plot={plot}
+                contexts={ids}
+                proposed={proposed}
+                onValue={
+                  previewOnMove && page === session.state
+                    ? (x, anchor) => vary(plot.input, anchor, x)
+                    : undefined
+                }
+              />
+            </div>
+          ) : hasValues ? (
             <svg
               viewBox={`0 0 ${width} ${height}`}
               role="img"
@@ -798,7 +854,18 @@ export function CurveRegion({
           data-canvas-controls
           tabIndex={0}
         >
-          {tab === "Data" ? (
+          {tab === "Data" && plot.view ? (
+            <LinkedPlotData
+              page={page}
+              plot={plot}
+              contexts={ids}
+              input={
+                (input?.name ?? "Input") +
+                (inputUnit?.label ? " (" + inputUnit.label + ")" : "")
+              }
+              x={(value) => format(inputUnit?.fromBase(value) ?? value, 6)}
+            />
+          ) : tab === "Data" ? (
             <PlotData
               input={
                 (input?.name ?? "Input") +
@@ -829,7 +896,7 @@ export function CurveRegion({
           )}
         </div>
       )}
-      {response && hasValues && (
+      {response && hasValues && !plot.view && (
         <PlotProbeReadout
           probe={probe}
           input={
@@ -894,7 +961,7 @@ export function CurveRegion({
             {mathCount > 0 && <span aria-hidden="true">{mathCount}</span>}
           </button>
         )}
-      {response && (
+      {response && !plot.view && (
         <div className="er-plot-readout">
           {hasValues &&
             (previewOnRelease

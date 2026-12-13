@@ -115,6 +115,7 @@ export function useCanvasExploration({
     id: string,
     anchor?: Element,
     requested?: VariationRange,
+    initial?: number,
   ) => {
     if (variation?.input === id && exploration) return;
     const statement = accepted.statements.get(id);
@@ -127,11 +128,21 @@ export function useCanvasExploration({
     )
       return;
     previewAnchor.current = anchor;
-    const range = requested ?? variationRange(statement, quantity);
+    const defaults = variationRange(statement, quantity);
+    const range =
+      requested ??
+      (initial === undefined
+        ? defaults
+        : {
+            ...defaults,
+            low: Math.min(defaults.low, initial),
+            high: Math.max(defaults.high, initial),
+          });
     setVariation({ input: id, range, focusRange: !!requested });
     exploreValue(
       id,
-      requested ? boundedValue(quantity.value, range) : quantity.value,
+      initial ??
+        (requested ? boundedValue(quantity.value, range) : quantity.value),
       anchor,
     );
     setGestureActive(false);

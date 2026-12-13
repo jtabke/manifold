@@ -1,3 +1,4 @@
+import { LinkedPlot } from "./LinkedPlot";
 import { memo, useContext, useId, useMemo, type ReactNode } from "react";
 import { unitLabel } from "../../notebook/math";
 import type { Page, Plot } from "../document";
@@ -46,7 +47,7 @@ export const ComparisonPlot = memo(function ComparisonPlot({
     axis,
     overlays,
   } = readView(page, plot, [page.active], inspect ? proposed : undefined);
-  if (!input || !axis || !values.length)
+  if (!input || (!plot.view && (!axis || !values.length)))
     return (
       <>
         <span>Response unavailable</span>
@@ -61,9 +62,9 @@ export const ComparisonPlot = memo(function ComparisonPlot({
   };
   const unit = (id: string) =>
     page.regions.find((r) => r.id === id)?.displayUnit;
-  const display = preferredWorksheetUnit(axis, unit(plot.output));
+  const display = axis && preferredWorksheetUnit(axis, unit(plot.output));
   const yTick = (n: number) =>
-    format(display?.fromBase(axis.absolute ? n + 273.15 : n) ?? n);
+    format(display?.fromBase(axis?.absolute ? n + 273.15 : n) ?? n);
   const xUnit = worksheetInputUnit(p.statements.get(plot.input), input);
   const color = (i: number) =>
     plot.lineColors?.[outputs[i]] ??
@@ -95,7 +96,7 @@ export const ComparisonPlot = memo(function ComparisonPlot({
             const i = outputs.indexOf(id);
             const q = responseQuantity(p, id);
             const reading =
-              q && sameResponseUnits(q, axis)
+              q && (plot.view?.layout || sameResponseUnits(q, axis))
                 ? displayWorksheetValue(q, unit(id))
                 : "Unavailable";
             if (inspect)
@@ -120,109 +121,119 @@ export const ComparisonPlot = memo(function ComparisonPlot({
         </div>
         {action}
       </div>
-      <svg viewBox="0 0 450 220" aria-hidden="true">
-        {inspect && (
-          <>
-            <defs>
-              <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
-                <stop offset="0" stopColor={color(0)} stopOpacity=".23" />
-                <stop offset="1" stopColor={color(0)} stopOpacity=".01" />
-              </linearGradient>
-            </defs>
-            <path
-              d="M71 38H421M71 103H421M71 168H421"
-              stroke="currentColor"
-              opacity=".13"
-            />
-            <path
-              d={`M${x(input.value)} 24V184`}
-              stroke="currentColor"
-              opacity=".38"
-              strokeDasharray="4 4"
-            />
-          </>
-        )}
-        <path
-          d="M71 22V184H421"
-          fill="none"
-          stroke="currentColor"
-          opacity={0.45}
+      {plot.view ? (
+        <LinkedPlot
+          compact
+          page={page}
+          plot={plot}
+          contexts={[page.active]}
+          proposed={inspect ? proposed : undefined}
         />
-        <text x={71} y={15}>
-          {display?.label ?? unitLabel(axis)}
-        </text>
-        <text x={61} y={max === min ? 107 : 42} textAnchor="end">
-          {yTick(max)}
-        </text>
-        {inspect && max !== min && (
-          <text x={61} y={107} textAnchor="end">
-            {yTick(min / 2 + max / 2)}
+      ) : (
+        <svg viewBox="0 0 450 220" aria-hidden="true">
+          {inspect && (
+            <>
+              <defs>
+                <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
+                  <stop offset="0" stopColor={color(0)} stopOpacity=".23" />
+                  <stop offset="1" stopColor={color(0)} stopOpacity=".01" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M71 38H421M71 103H421M71 168H421"
+                stroke="currentColor"
+                opacity=".13"
+              />
+              <path
+                d={`M${x(input.value)} 24V184`}
+                stroke="currentColor"
+                opacity=".38"
+                strokeDasharray="4 4"
+              />
+            </>
+          )}
+          <path
+            d="M71 22V184H421"
+            fill="none"
+            stroke="currentColor"
+            opacity={0.45}
+          />
+          <text x={71} y={15}>
+            {display?.label ?? unitLabel(axis!)}
           </text>
-        )}
-        {max !== min && (
-          <text x={61} y={172} textAnchor="end">
-            {yTick(min)}
+          <text x={61} y={max === min ? 107 : 42} textAnchor="end">
+            {yTick(max)}
           </text>
-        )}
-        <text x={71} y={202}>
-          {format(xUnit.fromBase(low))}
-        </text>
-        <text x={421} y={202} textAnchor="end">
-          {format(xUnit.fromBase(high))}
-        </text>
-        <text x={246} y={213} textAnchor="middle">
-          {name(plot.input)} {xUnit.label && `(${xUnit.label})`}
-        </text>
-        {lines.map(({ index, points }) => {
-          const q = responseQuantity(p, outputs[index]);
-          const trace = responsePath(points, "y", x, y);
-          return (
-            <g key={index} stroke={color(index)} fill="none">
-              {inspect &&
-                lines.length === 1 &&
-                points.length > 1 &&
-                points.every((pt) => Number.isFinite(pt.y)) && (
+          {inspect && max !== min && (
+            <text x={61} y={107} textAnchor="end">
+              {yTick(min / 2 + max / 2)}
+            </text>
+          )}
+          {max !== min && (
+            <text x={61} y={172} textAnchor="end">
+              {yTick(min)}
+            </text>
+          )}
+          <text x={71} y={202}>
+            {format(xUnit.fromBase(low))}
+          </text>
+          <text x={421} y={202} textAnchor="end">
+            {format(xUnit.fromBase(high))}
+          </text>
+          <text x={246} y={213} textAnchor="middle">
+            {name(plot.input)} {xUnit.label && `(${xUnit.label})`}
+          </text>
+          {lines.map(({ index, points }) => {
+            const q = responseQuantity(p, outputs[index]);
+            const trace = responsePath(points, "y", x, y);
+            return (
+              <g key={index} stroke={color(index)} fill="none">
+                {inspect &&
+                  lines.length === 1 &&
+                  points.length > 1 &&
+                  points.every((pt) => Number.isFinite(pt.y)) && (
+                    <path
+                      d={`${trace}L${x(points.at(-1)!.x)} 184L${x(points[0].x)} 184Z`}
+                      fill={`url(#${gradient})`}
+                      stroke="none"
+                    />
+                  )}
+                {points.some((pt) => pt.limit !== undefined) && (
                   <path
-                    d={`${trace}L${x(points.at(-1)!.x)} 184L${x(points[0].x)} 184Z`}
-                    fill={`url(#${gradient})`}
-                    stroke="none"
+                    d={responsePath(points, "limit", x, y)}
+                    strokeDasharray="5 4"
                   />
                 )}
-              {points.some((pt) => pt.limit !== undefined) && (
                 <path
-                  d={responsePath(points, "limit", x, y)}
-                  strokeDasharray="5 4"
+                  d={trace}
+                  strokeWidth={inspect ? 3 : 2}
+                  strokeDasharray={["none", "7 3", "2 3", "7 3 2 3"][index]}
                 />
-              )}
-              <path
-                d={trace}
-                strokeWidth={inspect ? 3 : 2}
-                strokeDasharray={["none", "7 3", "2 3", "7 3 2 3"][index]}
-              />
-              {q && sameResponseUnits(q, axis) && (
-                <circle
-                  cx={x(input.value)}
-                  cy={y(q.absolute ? q.value - 273.15 : q.value)}
-                  r={inspect ? 6 : 4}
-                  fill={color(index)}
-                  stroke={inspect ? "var(--canvas-surface)" : undefined}
-                  strokeWidth={inspect ? 2 : undefined}
-                />
-              )}
-            </g>
-          );
-        })}
-        {overlays.length > 0 && (
-          <ProposedResponse
-            lines={overlays}
-            x={x}
-            y={y}
-            top={15}
-            right={421}
-            color={outputs.length > 1 ? color : undefined}
-          />
-        )}
-      </svg>
+                {q && sameResponseUnits(q, axis) && (
+                  <circle
+                    cx={x(input.value)}
+                    cy={y(q.absolute ? q.value - 273.15 : q.value)}
+                    r={inspect ? 6 : 4}
+                    fill={color(index)}
+                    stroke={inspect ? "var(--canvas-surface)" : undefined}
+                    strokeWidth={inspect ? 2 : undefined}
+                  />
+                )}
+              </g>
+            );
+          })}
+          {overlays.length > 0 && (
+            <ProposedResponse
+              lines={overlays}
+              x={x}
+              y={y}
+              top={15}
+              right={421}
+              color={outputs.length > 1 ? color : undefined}
+            />
+          )}
+        </svg>
+      )}
     </div>
   );
 });

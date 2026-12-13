@@ -3,6 +3,7 @@ import type { CanvasScene } from "./canvasScene.ts";
 import type { Page, Point } from "./document.ts";
 import { worksheetDeletionReferences } from "./deletionReferences.ts";
 import { modelBoundary, modelParent, worksheetMemberId } from "./models.ts";
+import { canStackOutput } from "./plotView.ts";
 import { plotDetails } from "./plotMath.ts";
 import {
   canAddResponseOutput,
@@ -41,7 +42,16 @@ export function planModelFromPlot(
     p.kinds[plot.output] !== "equation" ||
     !responseQuantity(p, plot.output) ||
     !ancestors(p, plot.output).includes(plot.input) ||
-    lines.slice(1).some((line) => !canAddResponseOutput(p, plot, line))
+    lines
+      .slice(1)
+      .some(
+        (line) =>
+          !(plot.view?.layout ? canStackOutput : canAddResponseOutput)(
+            p,
+            plot,
+            line,
+          ),
+      )
   )
     throw Error(
       "Resolve the plot input and response equations before creating a model.",

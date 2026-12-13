@@ -6873,7 +6873,19 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           previewOnRelease={
                             trials.scrub && (explicit || !!variation)
                           }
-                          vary={startVariation}
+                          vary={(input, anchor, value) =>
+                            startVariation(input, anchor, undefined, value)
+                          }
+                          configure={(settings) => {
+                            if (
+                              !beforeModelAction() ||
+                              session.document !== acceptedDocument
+                            )
+                              throw Error(
+                                "Finish the current edit, then reopen this plot.",
+                              );
+                            session.configurePlot(plot.id, settings);
+                          }}
                           finishInput={finishValue}
                           commands={() => paletteOpen("search")}
                           quiet={quiet}

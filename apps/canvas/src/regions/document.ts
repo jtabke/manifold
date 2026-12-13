@@ -17,6 +17,11 @@ export {
   curve,
   type Projection,
 } from "./worksheetProjection.ts";
+import {
+  configuredPlot,
+  type PlotSettings,
+  type PlotView,
+} from "./plotView.ts";
 import { sameJson } from "./immutableJson.ts";
 import { noteReferences } from "./noteReferences.ts";
 import { PageEdit } from "./pageEdits.ts";
@@ -132,6 +137,7 @@ export type Context = {
   overrides: Record<string, string>;
 };
 export type Plot = {
+  view?: PlotView;
   id: string;
   output: string;
   extraOutputs?: string[];
@@ -1449,6 +1455,15 @@ export class RegionSession {
       region.displayUnit
     )
       this.apply(edit.page);
+  }
+  configurePlot(id: string, settings: PlotSettings) {
+    const current = this.state.plots.find((p) => p.id === id);
+    if (!current) throw Error("Choose an existing worksheet plot.");
+    const next = configuredPlot(this.state, current, settings);
+    if (sameJson(current, next)) return;
+    const edit = new PageEdit(this.state);
+    edit.page.plots = this.state.plots.map((p) => (p.id === id ? next : p));
+    this.apply(edit.page);
   }
   setPlotOutputs(
     id: string,
