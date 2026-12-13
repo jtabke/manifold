@@ -12,6 +12,8 @@ export type AssistantReviewChange = {
   before: string | null;
   after: string | null;
   input?: string;
+  effect?: boolean;
+  failedCheck?: string;
   at?: Point;
   previousAt?: Point;
 };
@@ -40,7 +42,12 @@ function worksheetValue(row: Region, other: Region | null) {
   )
     return `${row.equationDisplay || "full"} · ${row.equationWidth ? row.equationWidth + " px" : "auto width"}`;
   if (row.diagnostic) return row.diagnostic;
-  if (row.constraint) return row.constraint.pass ? "Passes" : "Fails";
+  if (row.constraint) {
+    const outcome = row.constraint.pass ? "Passes" : "Fails";
+    return row.constraint.pass === other.constraint?.pass && row.quantity
+      ? outcome + " · " + displayWorksheetValue(row.quantity, row.displayUnit)
+      : outcome;
+  }
   if (row.quantity) return displayWorksheetValue(row.quantity, row.displayUnit);
   return row.text;
 }
@@ -71,7 +78,7 @@ export function assistantReviewChanges(
     changes.set(id, change);
     return change;
   }
-  const downstream = new Set<string>();
+
   const symbols = new Map(
     diff.regions.map(({ id, before, after }) => [
       id,
@@ -81,15 +88,6 @@ export function assistantReviewChanges(
   const symbol = (id: string) => symbols.get(id) || name?.(id);
   for (const { id, before, after } of diff.regions) {
     const row = after ?? before!;
-    if (
-      before &&
-      after &&
-      before.text === after.text &&
-      (!sameJson(before.quantity, after.quantity) ||
-        !sameJson(before.constraint, after.constraint) ||
-        before.diagnostic !== after.diagnostic)
-    )
-      downstream.add(id);
     const kind =
       row.kind === "quantity"
         ? "input"
@@ -99,11 +97,25 @@ export function assistantReviewChanges(
     const change = add(
       id,
       kind,
-      row.name || row.text,
+      kind === "check" ? row.text : row.name || row.text,
       before,
       after,
       worksheetValue,
     );
+    if (
+      before &&
+      after &&
+      before.text === after.text &&
+      before.displayUnit === after.displayUnit &&
+      (!sameJson(before.quantity, after.quantity) ||
+        !sameJson(before.constraint, after.constraint) ||
+        before.diagnostic !== after.diagnostic)
+    )
+      change.effect = true;
+    if (after?.constraint?.pass === false)
+      change.failedCheck = after.quantity
+        ? displayWorksheetValue(after.quantity, after.displayUnit)
+        : "Fails";
     if (before) change.previousAt = before.position;
     if (after) change.at = after.position;
   }
@@ -149,6 +161,15 @@ export function assistantReviewChanges(
     );
   }
   for (const { id, before, after } of canvas.worksheetModels) {
+    // A changed check on a folded card is already listed against the original
+    // requirement. It does not mean the model interface itself was edited.
+    if (
+      before &&
+      after &&
+      sameJson({ ...before, checks: after.checks }, after) &&
+      after.checks.some((check) => changes.has(check.id))
+    )
+      continue;
     add(id, "model", (after ?? before!).name, before, after, (m) => {
       const passing = m.checks.filter((c) => c.pass).length;
       return [
@@ -232,6 +253,6 @@ export function assistantReviewChanges(
   }
   // Show the editable source first, then additions and downstream effects.
   const priority = (change: AssistantReviewChange) =>
-    downstream.has(change.id) ? 2 : change.before === null ? 1 : 0;
+    change.effect ? 2 : change.before === null ? 1 : 0;
   return [...changes.values()].sort((a, b) => priority(a) - priority(b));
 }

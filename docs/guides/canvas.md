@@ -230,8 +230,12 @@ are navigation aids, not evidence that a claim or numerical result has been vali
 
 Choose **Review changes** on the canvas to inspect the same batch as the proposal in
 chat. For example, if the assistant proposes changing displacement from 2 mm to 3 mm,
-the original input stays at 2 mm until you apply the batch. If an intervening edit
-changes the worksheet, **Apply edit** becomes unavailable. Ask for a refreshed proposal.
+the original input stays at 2 mm until you apply the batch. The preview distinguishes
+edits from their calculated effects and flags failing checks. Changes inside a folded model
+highlight its card. Use the locate button beside a change to see where it belongs.
+When several proposals are pending, use the arrows to review each one separately.
+If an intervening edit changes the worksheet, **Apply edit** becomes unavailable.
+Ask for a refreshed proposal.
 
 In chat, proposal cards show input changes, changed constraint outcomes and whether a
 computation result is current. **Review changes and diagnostics** opens source diffs and

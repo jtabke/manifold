@@ -110,14 +110,33 @@ await withCanvasBrowser(async (browser) => {
     const before = await readWorkspace(page);
     await ask("Try 16 V");
     await expect(preview).toContainText("supply = 16 V");
+    await expect(preview).toContainText("1 edit · 3 effects");
+    await expect(preview).toContainText(
+      "Check would fail · power <= 24 W · 32 W",
+    );
     await button("Hide chat").click();
     await expect(highlighted).toBeVisible();
     await expect(card).toHaveAttribute("data-folded", "true");
     await expect(card).toContainText("18 W");
     await action("Review changes").click();
+    await expect
+      .poll(async () => {
+        const a = await card.boundingBox(),
+          b = await preview.boundingBox();
+        return b.x >= a.x + a.width;
+      })
+      .toBe(true);
     await expect(preview).toContainText("32 W");
     await expect(preview).toContainText("Fails");
+    await page.setViewportSize({ width: 390, height: 720 });
+    await expect(action("Apply edit")).toBeInViewport({ ratio: 1 });
+    const tools = await page
+      .getByRole("group", { name: "Canvas tools", exact: true })
+      .boundingBox();
+    const restore = await button("Restore canvas assistant").boundingBox();
+    expect(restore.y).toBeGreaterThanOrEqual(tools.y + tools.height);
     await action("Hide changes").click();
+    await page.setViewportSize({ width: 1280, height: 900 });
     await button("New dashboard").click();
     await expect
       .poll(async () => {
@@ -136,10 +155,14 @@ await withCanvasBrowser(async (browser) => {
     await ask("Try 13 V instead");
     await action("Next proposal").click();
     await expect(preview).toContainText("supply = 13 V");
+    await expect(preview).not.toContainText("Check would fail");
     await action("Previous proposal").click();
     await expect(preview).toContainText("supply = 16 V");
     await action("Dismiss").click();
     await expect(preview).toContainText("supply = 13 V");
+    await button("Hide chat").click();
+    await action("Review changes").click();
+    await expect(preview).toContainText("Passes · 21.125 W");
     await action("Apply edit").click();
     await expect(preview).toHaveCount(0);
     await expect

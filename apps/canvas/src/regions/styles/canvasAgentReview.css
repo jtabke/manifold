@@ -92,6 +92,27 @@
   box-shadow: 0 6px 28px var(--canvas-shadow);
   border-radius: 14px;
 }
+.ar-limit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--canvas-danger-tint);
+  color: var(--canvas-danger);
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ar-limit svg {
+  flex: none;
+}
+.ar-summary ins.ar-failed {
+  color: var(--canvas-danger);
+}
+.ar-details li[data-effect] .ar-number {
+  background: var(--canvas-surface-soft);
+  color: var(--canvas-muted);
+}
 .ar-panel[data-collapsed="true"] {
   width: auto;
   padding: 6px 10px;
@@ -243,9 +264,14 @@
   }
 }
 @media (max-width: 970px) {
+  .canvas-panes:has(.ar-panel) {
+    anchor-name: --agent-review-panes;
+  }
   .er-app:has(.ar-panel) .assistant-restore {
+    position-anchor: --agent-review-panes;
     bottom: auto;
-    top: 114px;
+    top: 152px;
+    top: calc(anchor(top) + 10px);
     right: 10px;
     padding: 8px;
   }

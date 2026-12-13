@@ -43,7 +43,9 @@ function Summary({ change: c }: { change: AssistantReviewChange }) {
         {c.after === null ? (
           <span className="ar-remove">Remove {c.kind}</span>
         ) : (
-          <ins>{c.after}</ins>
+          <ins className={c.failedCheck ? "ar-failed" : undefined}>
+            {c.after}
+          </ins>
         )}
       </span>
     </span>
@@ -69,7 +71,9 @@ function Highlights({
   const page = session.state;
   useLayoutEffect(() => {
     const overlay = layer.current!;
-    const panes = overlay.parentElement!.parentElement!;
+    const panes = overlay.closest(".canvas-panes")!;
+    const panel =
+      overlay.parentElement!.querySelector<HTMLElement>(".ar-panel")!;
     const math = plotMath(page, session.scene);
     const modelChanges = proposal.diff.canvas.worksheetModels;
     const updates = changes.map((c, i) => ({ c, i })).slice(0, 8);
@@ -127,7 +131,9 @@ function Highlights({
       const origin = paper?.getBoundingClientRect();
       const scale = canvasZoom(paper?.closest(".er-canvas") ?? null, 1);
       const seen = new Set<Element>();
-      const next = new Set<Element>([root]);
+      const next = new Set<Element>([root, panel]);
+      let anchor: DOMRect | undefined;
+      let added = false;
       for (const { c, marker, owners, newOwner } of items) {
         marker.hidden = true;
         let rect:
@@ -135,6 +141,7 @@ function Highlights({
           | undefined;
         if (c.before === null) {
           if (!c.at || !origin || scope !== newOwner) continue;
+          added = true;
           rect = {
             left: origin.left + c.at.x * scale,
             top: origin.top + c.at.y * scale,
@@ -159,7 +166,9 @@ function Highlights({
           if (seen.has(target)) continue;
           seen.add(target);
           next.add(target);
-          rect = target.getBoundingClientRect();
+          const box = target.getBoundingClientRect();
+          if (!anchor) anchor = box;
+          rect = box;
           if (!rect.width && !rect.height) continue;
         }
         const left = rect.left - bounds.left,
@@ -171,6 +180,44 @@ function Highlights({
           height: rect.height + 8 + "px",
         });
         marker.hidden = false;
+      }
+      // Keep a single affected card visible alongside its details when space
+      // permits. With multiple targets, leave the review at the canvas edge.
+      const width = panel.offsetWidth;
+      const beside =
+        anchor &&
+        !added &&
+        seen.size === 1 &&
+        anchor.bottom > bounds.top &&
+        anchor.top < bounds.bottom &&
+        anchor.right > bounds.left &&
+        anchor.left < bounds.right;
+      const x =
+        beside && anchor
+          ? anchor.right + width + 44 <= bounds.right
+            ? anchor.right + 22
+            : anchor.left - width - 44 >= bounds.left
+              ? anchor.left - width - 22
+              : undefined
+          : undefined;
+      if (x !== undefined && anchor) {
+        panel.style.position = "absolute";
+        panel.style.margin = "0";
+        panel.style.left = x - base.left + "px";
+        panel.style.top =
+          Math.max(
+            12,
+            Math.min(
+              anchor.top - base.top,
+              base.height - panel.offsetHeight - 14,
+            ),
+          ) + "px";
+      } else {
+        panel.style.position =
+          panel.style.margin =
+          panel.style.left =
+          panel.style.top =
+            "";
       }
       for (const el of tracked)
         if (!next.has(el)) {
@@ -203,6 +250,11 @@ function Highlights({
       panes.removeEventListener("scroll", schedule, true);
       panes.removeEventListener("canvaszoom", schedule, true);
       overlay.replaceChildren();
+      panel.style.position =
+        panel.style.margin =
+        panel.style.left =
+        panel.style.top =
+          "";
     };
   }, [changes, selected, session, page, scope, proposal.diff]);
   return <div ref={layer} aria-hidden="true" className="ar-highlights" />;
@@ -273,6 +325,13 @@ function Review({
   const stale = proposal.status === "stale";
   const issues = proposal.validation.issues;
   const active = changes[selected];
+  const effects = changes.filter((c) => c.effect).length;
+  const failures = changes.filter((c) => c.failedCheck);
+  const otherIssues = issues.filter(
+    (issue) =>
+      issue.kind !== "constraint-failed" ||
+      !failures.some((c) => c.id === issue.target),
+  );
   const locate = async (c: AssistantReviewChange, i: number) => {
     select(i);
     const panes = panel.current?.closest(".canvas-panes");
@@ -318,8 +377,10 @@ function Review({
     );
     if (found) setExpanded(false);
   };
-  const count =
-    changes.length + " " + (changes.length === 1 ? "change" : "changes");
+  const edits = changes.length - effects;
+  const count = effects
+    ? `${edits} ${edits === 1 ? "edit" : "edits"} · ${effects} ${effects === 1 ? "effect" : "effects"}`
+    : changes.length + " " + (changes.length === 1 ? "change" : "changes");
   return (
     <div className="ar-layer">
       {!stale && !collapsed && (
@@ -356,10 +417,11 @@ function Review({
             {collapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
           {navigation}
-          {!collapsed && issues.length > 0 && (
+          {!collapsed && otherIssues.length > 0 && (
             <span className="ar-issues">
               <CircleAlert size={13} />
-              {issues.length} {issues.length === 1 ? "finding" : "findings"}
+              {otherIssues.length}{" "}
+              {otherIssues.length === 1 ? "finding" : "findings"}
             </span>
           )}
         </header>
@@ -370,12 +432,28 @@ function Review({
                 Ask for a refreshed proposal before applying changes.
               </p>
             )}
+            {!stale && failures.length > 0 && (
+              <div className="ar-limit" role="status">
+                <CircleAlert size={15} aria-hidden="true" />
+                <span>
+                  <strong>
+                    {failures.length === 1
+                      ? "Check would fail"
+                      : failures.length + " checks would fail"}
+                  </strong>
+                  {" · "}
+                  {failures[0].label}
+                  {" · "}
+                  {failures[0].failedCheck}
+                </span>
+              </div>
+            )}
             {expanded ? (
               <div className="ar-details">
                 <p>{proposal.explanation}</p>
                 <ol>
                   {changes.map((c, i) => (
-                    <li key={c.id}>
+                    <li key={c.id} data-effect={c.effect}>
                       <span className="ar-number">{i + 1}</span>
                       <Summary change={c} />
                       {!stale && (
@@ -391,7 +469,7 @@ function Review({
                     </li>
                   ))}
                 </ol>
-                {issues.map((issue, i) => (
+                {otherIssues.map((issue, i) => (
                   <p key={i} className="ar-issues">
                     {issue.message}
                   </p>
