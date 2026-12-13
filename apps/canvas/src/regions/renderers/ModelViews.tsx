@@ -9,6 +9,7 @@ import {
 import {
   ArrowLeft,
   ArrowUpRight,
+  ChevronDown,
   ChevronRight,
   GripVertical,
 } from "lucide-react";
@@ -27,7 +28,9 @@ import {
   type ConnectionEdit,
 } from "../document";
 import {
+  defaultFoldedOutputs,
   modelBoundary,
+  modelChecks,
   modelContents,
   modelPath,
   type NestedModel,
@@ -118,6 +121,7 @@ export function ModelReview({
   members,
   representations,
   existing,
+  folded = false,
   close,
   save,
 }: {
@@ -126,19 +130,33 @@ export function ModelReview({
   members: string[];
   representations: ModelRepresentation[];
   existing?: NestedModel;
+  folded?: boolean;
   close: () => void;
   save: (m: NestedModel) => void;
 }) {
   useReviewKeyboard(close);
   const boundary = modelBoundary(page, members, representations),
     [name, setName] = useState(existing?.name || "New model"),
-    [inputs, setInputs] = useState(existing?.inputs || boundary.inputs),
-    [outputs, setOutputs] = useState(
-      existing?.outputs ||
-        (boundary.requiredOutputs.length
+    [startFolded, setStartFolded] = useState(!existing && folded),
+    // Crossings added since the prior review are locked on in the form.
+    // Keep existing order so accepting them preserves the primary output.
+    [inputs, setInputs] = useState(() =>
+      existing
+        ? [...new Set([...existing.inputs, ...boundary.requiredInputs])]
+        : boundary.inputs,
+    ),
+    [chosenOutputs, setOutputs] = useState(() =>
+      existing
+        ? [...new Set([...existing.outputs, ...boundary.requiredOutputs])]
+        : undefined,
+    ),
+    outputs =
+      chosenOutputs ??
+      (startFolded
+        ? defaultFoldedOutputs(page, members, representations)
+        : boundary.requiredOutputs.length
           ? boundary.requiredOutputs
           : boundary.outputs),
-    ),
     [error, setError] = useState("");
   const initial = useState(
     () => semanticKey(page) + JSON.stringify(page.models),
@@ -179,6 +197,7 @@ export function ModelReview({
               members,
               inputs,
               outputs,
+              ...(startFolded && { presentation: { folded: true } }),
             });
           } catch (e) {
             setError((e as Error).message);
@@ -213,6 +232,23 @@ export function ModelReview({
           {members.length} objects · Definitions, references and internal
           positions stay intact.
         </p>
+        {!existing && (
+          <label className="nm-start-folded">
+            <input
+              type="checkbox"
+              aria-label="Start folded"
+              checked={startFolded}
+              onChange={(e) => setStartFolded(e.target.checked)}
+            />
+            <span>
+              Start folded
+              <small>
+                Show key inputs, the main result and checks. Enter the model to
+                edit its equations.
+              </small>
+            </span>
+          </label>
+        )}
         <div className="nm-interface-review">
           {(["inputs", "outputs"] as const).map((kind) => (
             <fieldset key={kind}>
@@ -285,7 +321,8 @@ export function ModelObject({
   datasets,
   model,
   at,
-  level,
+  level: preferredLevel,
+  toggleFold,
   override,
   selected,
   select,
@@ -310,6 +347,7 @@ export function ModelObject({
   model: NestedModel;
   at: Point;
   level: string;
+  toggleFold?: () => void;
   override: string;
   selected: boolean;
   select: () => void;
@@ -328,22 +366,19 @@ export function ModelObject({
   followModel?: (id: string) => void;
   tone?: "available" | "required" | "both" | "condition";
 }) {
-  const p = project(page),
-    inside = modelContents(page, model.members),
+  const folded = !system && model.presentation?.folded === true,
+    level = folded ? "compact" : preferredLevel,
+    p = project(page),
     boundary = modelBoundary(page, model.members),
+    inside = boundary.inside,
     needsReview =
       boundary.requiredInputs.some((id) => !model.inputs.includes(id)) ||
       boundary.requiredOutputs.some((id) => !model.outputs.includes(id)),
     exterior = modelExterior(page, model, datasets),
     blocked = exterior.computation === "incomplete",
-    checks = [...p.solved.constraints].filter(
-      ([id]) =>
-        inside.has(id) ||
-        Object.values(p.bindings[id] || {}).some((source) =>
-          model.outputs.includes(source),
-        ),
-    ),
-    failed = checks.some(([, c]) => !c.pass),
+    checks = modelChecks(page, model).filter((c) => folded || c.pass !== null),
+    issues = checks.filter((c) => !c.pass),
+    failed = issues.length > 0,
     result = model.presentation?.primaryOutput || model.outputs[0],
     status = needsReview
       ? "Interface changed"
@@ -358,14 +393,25 @@ export function ModelObject({
     0,
     system ? 3 : 2,
   );
+  const portTitle = (id: string) =>
+    p.statements.has(id) ? quantityTitle(id, page) : modelLabel(page, id);
+  const portValue = (id: string) =>
+    p.statements.has(id)
+      ? engineeringValue(page, id)
+      : modelValue(page, id, datasets);
+  const moreInputs = model.inputs.length - briefInputs.length;
+  const moreOutputs = model.outputs.length - 1;
   const destinations = [...new Set(exterior.feeds.map((f) => f.model))];
   const shortName = (name: string) => name.replace(/^\d+\s*·\s*/, "");
   return (
     <section
       className={`nm-object sx-shape-${model.presentation?.shape || "plain"} is-${level} ${system ? "is-system-exterior" : ""} ${tone ? `tone-${tone}` : ""} ${related === true ? "is-related" : related === false ? "is-unrelated" : ""} ${selected ? "is-selected" : ""}`}
       data-model-id={model.id}
+      data-folded={folded || undefined}
       data-detail={level}
-      data-exterior={model.presentation?.exterior?.kind || "interface"}
+      data-exterior={
+        folded ? "interface" : model.presentation?.exterior?.kind || "interface"
+      }
       data-causal-role={tone}
       aria-label={`Model ${model.name}`}
       style={{ left: at.x, top: at.y }}
@@ -394,8 +440,26 @@ export function ModelObject({
           {status}
         </span>
         <small>{page.contexts.find((c) => c.id === page.active)?.label}</small>
+        {toggleFold && (
+          <button
+            type="button"
+            className="nm-fold-toggle"
+            aria-label={`${folded ? "Expand" : "Fold"} model ${model.name}`}
+            aria-expanded={!folded}
+            title={
+              folded
+                ? "Restore the model exterior"
+                : "Keep key inputs, the main result and checks visible"
+            }
+            onClick={toggleFold}
+          >
+            {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+            {folded ? "Expand" : "Fold"}
+          </button>
+        )}
       </div>
-      {model.presentation?.exterior &&
+      {!folded &&
+      model.presentation?.exterior &&
       model.presentation.exterior.kind !== "interface" ? (
         <>
           <ModelExteriorPreview
@@ -451,7 +515,7 @@ export function ModelObject({
                     aria-label={`Inspect model input ${modelLabel(page, id)}`}
                     onClick={() => inspect(id)}
                   >
-                    {quantityTitle(id, page)}
+                    {portTitle(id)}
                   </button>
                   <ScrubNumber
                     name={`${scrub?.(id) ? "Vary" : "Inspect"} ${modelLabel(page, id)}`}
@@ -463,14 +527,14 @@ export function ModelObject({
                     scrub={scrub?.(id)}
                     edit={() => inspect(id)}
                   >
-                    {engineeringValue(page, id)}
+                    {portValue(id)}
                   </ScrubNumber>
                 </div>
               ))}
             </div>
           )}
           <small className="nm-result-label">
-            {result ? quantityTitle(result, page) : "Model"}
+            {result ? portTitle(result) : "Model"}
           </small>
           <button
             className="nm-key-result"
@@ -483,10 +547,20 @@ export function ModelObject({
             aria-pressed={!!result && result === highlight}
             onClick={() => (result ? inspect(result) : enter())}
           >
-            {result
-              ? engineeringValue(page, result)
-              : `${model.members.length} objects`}
+            {result ? portValue(result) : `${model.members.length} objects`}
           </button>
+          {folded && (moreInputs > 0 || moreOutputs > 0) && (
+            <small className="nm-extra-ports">
+              {[
+                moreInputs > 0 &&
+                  `${moreInputs} more input${moreInputs === 1 ? "" : "s"}`,
+                moreOutputs > 0 &&
+                  `${moreOutputs} more output${moreOutputs === 1 ? "" : "s"}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </small>
+          )}
           {destinations.length > 0 && (
             <div className="nm-feeds">
               <span>Feeds </span>
@@ -508,13 +582,29 @@ export function ModelObject({
               ))}
             </div>
           )}
-          {!!checks.length && (
-            <div className={`nm-check ${failed ? "is-fail" : ""}`}>
-              {failed ? "Check " : "Modeled checks pass"}
-              {failed &&
-                checks
-                  .filter(([, c]) => !c.pass)
-                  .map(([id]) => (
+          {folded && checks.length > 0 ? (
+            <div
+              className={`nm-check ${failed ? "is-fail" : ""}`}
+              aria-label="Model checks"
+            >
+              {failed
+                ? issues.map(({ id, pass }) => (
+                    <button
+                      type="button"
+                      key={id}
+                      onClick={() => openSource(id)}
+                    >
+                      {pass === null ? "Unresolved" : "Failed"} · {p.texts[id]}
+                    </button>
+                  ))
+                : `${checks.length} check${checks.length === 1 ? "" : "s"} passed`}
+            </div>
+          ) : (
+            !!checks.length && (
+              <div className={`nm-check ${failed ? "is-fail" : ""}`}>
+                {failed ? "Check " : "Modeled checks pass"}
+                {failed &&
+                  issues.map(({ id }) => (
                     <button key={id} onClick={() => inspect(id)}>
                       {quantityTitle(
                         p.statements.get(id)?.name || "unresolved condition",
@@ -522,7 +612,8 @@ export function ModelObject({
                       )}
                     </button>
                   ))}
-            </div>
+              </div>
+            )
           )}
         </div>
       ) : (
@@ -585,14 +676,14 @@ export function ModelObject({
           )}
           {!!checks.length && (
             <div className={`nm-check ${failed ? "is-fail" : ""}`}>
-              {checks.filter(([, c]) => c.pass).length}/{checks.length}{" "}
-              conditions satisfied
+              {checks.length - issues.length}/{checks.length} conditions
+              satisfied
             </div>
           )}
         </>
       )}
       <footer>
-        {!system && (
+        {!system && !folded && (
           <select
             aria-label={`Detail for ${model.name}`}
             value={override}

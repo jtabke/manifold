@@ -87,6 +87,8 @@ const names = [
   "check-incremental-worksheet.mjs",
   "check-worksheet-diagnostics.mjs",
   "check-models.mjs",
+  "check-model-folding.mjs",
+  "check-model-folding-browser.mjs",
   "check-progressive-links.mjs",
   "check-regions.mjs",
   "check-response-presentation.mjs",

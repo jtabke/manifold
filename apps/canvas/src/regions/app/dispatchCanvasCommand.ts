@@ -85,7 +85,8 @@ type CommandPorts = {
     author: (source: ModelSource, at: Point) => void;
     enter: (id: string) => void;
     detail: (id: string) => void;
-    group: (ids: string[]) => void;
+    toggleFold: (id: string) => void;
+    group: (ids: string[], folded?: boolean) => void;
   };
   fitSelection: (ids: readonly string[]) => void;
   selectionPng: (target: CommandTarget, copy: boolean) => void;
@@ -290,8 +291,15 @@ export function dispatchCanvasCommand(
     case "model.detail":
       if (id) models.detail(id);
       return;
+    case "model.toggle-fold":
+      if (id) models.toggleFold(id);
+      return;
+    case "selection.fold-model":
     case "selection.model":
-      models.group(target.ids || []);
+      models.group(
+        target.ids || [],
+        command.operation === "selection.fold-model",
+      );
       return;
     case "canvas.write":
       worksheet.write(

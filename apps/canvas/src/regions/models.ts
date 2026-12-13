@@ -43,6 +43,8 @@ export type NestedModel = {
   outputs: string[];
   /** Optional visual annotations. They never classify physics or establish bindings. */
   presentation?: {
+    /** A persistent compact exterior. Entering the model still opens its worksheet. */
+    folded?: true;
     icon?: (typeof MODEL_ICONS)[number];
     shape?: (typeof MODEL_SHAPES)[number];
     description?: string;
@@ -56,6 +58,7 @@ export type ModelRepresentation = {
   id: string;
   input?: string;
   output?: string;
+  extraOutputs?: string[];
 };
 export const modelParent = (page: Page, id: string) =>
   page.models?.find((m) => m.members.includes(id))?.id;
@@ -111,7 +114,7 @@ export function modelBoundary(
       { source: r.output, target: r.id, kind: "computation" },
     );
   for (const r of [...page.plots, ...representations])
-    for (const source of [r.input, r.output])
+    for (const source of [r.input, r.output, ...(r.extraOutputs ?? [])])
       if (source) edges.push({ source, target: r.id, kind: "representation" });
   const crossing = edges.filter(
     (e) => inside.has(e.source) !== inside.has(e.target),
@@ -146,6 +149,62 @@ export function modelBoundary(
     inputs: [...new Set([...incoming, ...assigned])],
     outputs: [...new Set([...outgoing, ...results, ...assigned])],
   };
+}
+/** Prefer computed endpoints over intermediate steps or assigned values.
+ * Required crossing ports are retained even if another equation uses them. */
+export function defaultFoldedOutputs(
+  page: Page,
+  members: string[],
+  representations: ModelRepresentation[] = [],
+) {
+  const boundary = modelBoundary(page, members, representations);
+  const p = project(page);
+  const consumed = new Set<string>();
+  for (const id of boundary.inside) {
+    if (p.kinds[id] !== "equation") continue;
+    for (const source of Object.values(p.bindings[id] ?? {}))
+      consumed.add(source);
+  }
+  const results = boundary.outputs.filter(
+    (id) =>
+      (p.kinds[id] === "equation" && !consumed.has(id)) ||
+      page.dataRelations?.some((r) => r.id === id),
+  );
+  return [...new Set([...results, ...boundary.requiredOutputs])];
+}
+
+/** A failed or unresolved requirement must survive the change of representation. */
+export function modelChecks(page: Page, model: NestedModel) {
+  const p = project(page);
+  const inside = modelContents(page, model.members);
+  return page.regions.flatMap(({ id }) =>
+    p.kinds[id] === "constraint" &&
+    (inside.has(id) ||
+      Object.values(p.bindings[id] ?? {}).some((source) =>
+        model.outputs.includes(source),
+      ))
+      ? [{ id, pass: p.solved.constraints.get(id)?.pass ?? null }]
+      : [],
+  );
+}
+
+/** Validate at creation. Later edits can leave a visible interface review pending. */
+export function validateWorksheetInterface(
+  page: Page,
+  model: NestedModel,
+  representations: ModelRepresentation[] = [],
+) {
+  const boundary = modelBoundary(page, model.members, representations);
+  for (const kind of ["inputs", "outputs"] as const) {
+    const required =
+      kind === "inputs" ? boundary.requiredInputs : boundary.requiredOutputs;
+    if (required.some((id) => !model[kind].includes(id)))
+      throw Error(`Keep all crossing ${kind} exposed on the worksheet model.`);
+    if (model[kind].some((id) => !boundary[kind].includes(id)))
+      throw Error(
+        `Choose worksheet model ${kind} from the proposed interface.`,
+      );
+  }
 }
 export function validateModels(page: Page, representationIds: string[] = []) {
   const models = page.models;
@@ -220,6 +279,7 @@ export function validateModelPresentation(m: NestedModel) {
     (!visual ||
       typeof visual !== "object" ||
       Array.isArray(visual) ||
+      (visual.folded !== undefined && visual.folded !== true) ||
       (visual.icon !== undefined && !MODEL_ICONS.includes(visual.icon)) ||
       (visual.shape !== undefined && !MODEL_SHAPES.includes(visual.shape)) ||
       (visual.exterior !== undefined &&

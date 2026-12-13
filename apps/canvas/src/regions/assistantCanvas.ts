@@ -23,6 +23,7 @@ import {
   type Mark,
 } from "./drawing.ts";
 import { plotMath } from "./plotMath.ts";
+import { modelBoundary, modelChecks, modelParent } from "./models.ts";
 import { positions } from "./pageLayout.ts";
 import { numericCell, readCsv } from "./dataSources.ts";
 import {
@@ -66,6 +67,12 @@ export type AssistantCanvasPort = {
   capture: (args: unknown) => Promise<CanvasImage>;
 };
 const string = { type: "string", minLength: 1, maxLength: 160 };
+const worksheetModelIds = {
+  type: "array",
+  maxItems: 256,
+  uniqueItems: true,
+  items: string,
+};
 const extraOutputs = {
   type: "array",
   maxItems: MAX_RESPONSE_LINES - 1,
@@ -188,6 +195,22 @@ const definitions = {
     required: ["name", "members", "layout"],
   },
   ungroupObjects: { properties: { group: string }, required: ["group"] },
+  createWorksheetModel: {
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 80 },
+      members: { ...worksheetModelIds, minItems: 1 },
+      inputs: worksheetModelIds,
+      outputs: worksheetModelIds,
+      at: point,
+      folded: { type: "boolean" },
+      as: string,
+    },
+    required: ["name", "members", "inputs", "outputs", "at"],
+  },
+  setWorksheetModelFolded: {
+    properties: { model: string, folded: { type: "boolean" } },
+    required: ["model", "folded"],
+  },
   createAnalysis: {
     properties: {
       model: string,
@@ -284,6 +307,8 @@ export function assistantCapabilities() {
     canvas: {
       coordinates:
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
+      worksheetModels:
+        "Discover nested worksheet models in inspect_canvas.worksheetModels. Use createWorksheetModel to give members in one scope a named interface. Keep visual groups together. For artifact members use the artifact ID. List the main result first in outputs. Supply member IDs, explicit input and output IDs including all crossing dependencies, and at for the model position. Each check has pass true, false or null for unresolved. Use folded: true for a compact exterior. setWorksheetModelFolded accepts an existing worksheet model ID and a boolean. Inspect and edit the original worksheet regions by ID in either presentation. These operations do not create or change independent scalar model instances.",
       plots:
         "createPlot creates a live worksheet plot with one input, a primary output and optional extraOutputs. setPlotOutputs replaces the additional lines on an existing worksheet plot; [] leaves only the primary. Each additional output must use the same input and have compatible units. Use setPlotMathFolded with the plot ID and folded: true to tuck resolved worksheet equations behind the plot, or false to show them. inspect_plot returns math.folded, equationIds and hiddenIds. Inputs, errors, grouped rows and equations shared with expanded plots remain available. Use setPlotLineColor with the plot ID, output ID and a six-digit hex color (or null to reset); inspect_plot reports the color override on each series. Use deletePlot to remove a redundant worksheet plot in the same batch; it does not delete equations. Inspect IDs and series before editing; these edits do not target checked artifacts or model analyses.",
       measurements:
@@ -328,6 +353,29 @@ export function assistantCapabilities() {
 
 export function inspectCanvas(session: RegionSession) {
   const page = session.state;
+  const worksheetModels = (page.models ?? []).map((model) => {
+    const { id, name, members, inputs, outputs } = model;
+    const { inside, requiredInputs, requiredOutputs } = modelBoundary(
+      page,
+      members,
+      session.artifacts,
+    );
+    const p = project(page);
+    return {
+      id,
+      name,
+      parent: modelParent(page, id) ?? null,
+      members,
+      inputs,
+      outputs,
+      folded: !!model.presentation?.folded,
+      primaryOutput: model.presentation?.primaryOutput ?? outputs[0] ?? null,
+      requiredInputs,
+      requiredOutputs,
+      unresolvedIds: [...inside].filter((key) => p.errors.has(key)),
+      checks: modelChecks(page, model),
+    };
+  });
   const datasets = new Map(
     page.regions.flatMap((r) => (r.data ? [[r.id, r.data] as const] : [])),
   );
@@ -359,6 +407,10 @@ export function inspectCanvas(session: RegionSession) {
         at,
         ...(measurements.has(id) ? { measurement: measurements.get(id) } : {}),
       })),
+      ...worksheetModels.map(({ id }) => ({
+        id,
+        at: page.layout[id] ?? { x: 120, y: 140 },
+      })),
       ...[...session.document.views.entries()].map(([id, view]) => ({
         id,
         object: view.reference.item,
@@ -388,6 +440,7 @@ export function inspectCanvas(session: RegionSession) {
       mark,
     })),
     plots: page.plots,
+    worksheetModels,
     analyses: [...session.document.views.entries()]
       .filter(([, view]) => view.renderer === ANALYSIS_RENDERER)
       .map(([id, view]) => ({
@@ -505,6 +558,9 @@ export function summarizeCanvas(session: RegionSession, args: unknown) {
         mark: { ...entry.mark, points: entry.mark.points.slice(0, 64) },
       })),
     plots: snapshot.plots.filter((entry) => ids.has(entry.id)),
+    worksheetModels: snapshot.worksheetModels.filter((entry) =>
+      ids.has(entry.id),
+    ),
     analyses: snapshot.analyses.filter((entry) => ids.has(entry.id)),
     artifacts: snapshot.artifacts.filter(
       (entry) =>
@@ -639,6 +695,7 @@ export function canvasChanges(
     objects: changed(before.objects, after.objects),
     drawings: changed(before.drawings, after.drawings),
     plots: changed(before.plots, after.plots),
+    worksheetModels: changed(before.worksheetModels, after.worksheetModels),
     analyses: changed(before.analyses, after.analyses),
     scene: sameJson(before.scene, after.scene)
       ? null
@@ -754,6 +811,11 @@ export function editCanvas(session: RegionSession, payload: unknown) {
       throw Error(
         `Expected at most ${MAX_RESPONSE_LINES - 1} additional output IDs`,
       );
+    return value.map(target);
+  };
+  const modelIds = (value: unknown) => {
+    if (!Array.isArray(value) || value.length > worksheetModelIds.maxItems)
+      throw Error("Expected a list of up to 256 worksheet IDs.");
     return value.map(target);
   };
   for (const raw of batch.edits) {
@@ -893,6 +955,31 @@ export function editCanvas(session: RegionSession, payload: unknown) {
         ...scene,
         groups: scene.groups.filter((group) => group.id !== id),
       }));
+    } else if (operation === "createWorksheetModel") {
+      if (
+        typeof edit.name !== "string" ||
+        !edit.name.trim() ||
+        edit.name.length > 80
+      )
+        throw Error("Choose a worksheet model name of 1–80 characters.");
+      if (edit.folded !== undefined && typeof edit.folded !== "boolean")
+        throw Error("Choose true or false for folded.");
+      created = `model-${crypto.randomUUID()}`;
+      session.createWorksheetModel(
+        {
+          id: created,
+          name: edit.name.trim(),
+          members: modelIds(edit.members),
+          inputs: modelIds(edit.inputs),
+          outputs: modelIds(edit.outputs),
+          ...(edit.folded ? { presentation: { folded: true } } : {}),
+        },
+        at(edit.at),
+      );
+    } else if (operation === "setWorksheetModelFolded") {
+      if (typeof edit.folded !== "boolean")
+        throw Error("Choose true or false for folded.");
+      session.setWorksheetModelFolded(target(edit.model), edit.folded);
     } else if (operation === "createAnalysis") {
       created = createModelAnalysis(
         session,

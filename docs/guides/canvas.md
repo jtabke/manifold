@@ -591,8 +591,32 @@ A group header moves the group; an individual grip previews leaving it and closi
 Escape restores the starting layout and one Undo reverses the accepted drop. Keyboard/context
 menu grouping remains available without a hover gesture.
 Enter finds room for the next line without moving explicitly placed work.
-Model boundaries organize existing work and expose
-reviewed interfaces; evaluation currently uses globally unique symbols.
+
+### Fold a worksheet model
+
+Shift-click the inputs, calculations and checks you want to keep together.
+Choose **Fold model** in the selection toolbar or search for **Fold into model**.
+Name the model and review its inputs and outputs. Manifold suggests final
+calculated results and keeps any ports needed by outside work. A selected
+visual group must stay together. Choose **Create model** to replace the
+selection on the parent canvas with a live summary. Undo restores the original
+selection's objects in place.
+
+The folded model shows up to two inputs, the main result and the status of its
+checks. Drag an adjustable value or use the left and right arrow keys to see the
+result change. Click a value to trace it or a failed or unresolved check to open
+its source. Choose **Enter model** to edit the original worksheet, then use
+the back arrow to return. The model stays folded while you work inside it.
+
+Use **Fold** or **Expand** on an existing model to switch between the summary
+and its usual exterior. Zooming leaves the saved fold in place. **Edit ports**
+changes which quantities are exposed. **More → Make model** also offers
+**Start folded**. Each nested model has its own setting. Worksheet symbols
+remain globally unique. Independent scalar instances use separate controls.
+
+The live assistant can inspect these boundaries with `inspect_canvas` and use
+`createWorksheetModel` or `setWorksheetModelFolded` with the original IDs.
+See [the MCP guide](../reference/mcp.md) for agent payloads.
 
 ## Save, open and share
 
@@ -699,7 +723,10 @@ reserved for their editing and inspection actions; use the move handle there.
 Double-click a label to edit it without switching to label creation; Enter
 accepts, Shift+Enter adds a line, and Escape cancels.
 
-For multiple objects, the selection toolbar offers Duplicate, Delete and Group. Organize, Connect and Make model are behind **More**. Mixed worksheet-region
+The selection toolbar offers **Delete** and **Group** for multiple objects.
+With worksheet objects selected, **Fold model** is beside them and **Duplicate**
+is under **More**, alongside **Organize**, **Connect** and **Make model**.
+Selections containing drawings keep **Duplicate** in the toolbar. Mixed worksheet-region
 and drawing duplication uses fresh identities and unique symbol names; internal
 bindings follow the copied definitions. **Delete** or **Backspace** removes selected
 worksheet regions, drawings and live response plots in one Undo step. Deleting a

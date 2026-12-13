@@ -55,6 +55,8 @@ type SimpleOperation =
   | "dataset.collapse"
   | "model.enter"
   | "model.detail"
+  | "model.toggle-fold"
+  | "selection.fold-model"
   | "selection.organize"
   | "selection.group"
   | "selection.model"
@@ -602,7 +604,25 @@ export function resolveCommands(
     );
   } else if (t.kind === "model") {
     add("model.enter", "Enter model", "enter", "edit");
-    add("model.detail", "Show detail", "layers", "inspect");
+    const folded = page.models?.find((m) => m.id === t.id)?.presentation
+      ?.folded;
+    add(
+      "model.toggle-fold",
+      folded ? "Expand model" : "Fold model",
+      "layers",
+      folded ? "inspect" : undefined,
+      {
+        keywords: ["compact", "collapse", "expand", "ports"],
+        preview: folded
+          ? "Return to the model interface."
+          : "Keep the main result, key inputs and checks on the canvas.",
+        undo: undoEffect(
+          "document",
+          "Undo restores the previous model presentation.",
+        ),
+      },
+    );
+    if (!folded) add("model.detail", "Show detail", "layers", "inspect");
     add("canvas.fit", "Fit all", "focus", "explore", {
       keywords: ["fit canvas", "fit page", "zoom"],
     });
@@ -614,6 +634,14 @@ export function resolveCommands(
       undo: undoEffect(
         "view",
         "Detach the visual group to restore independent arrangement.",
+      ),
+    });
+    add("selection.fold-model", "Fold into model", "model", undefined, {
+      preview: "Review inputs and outputs, then fold this work into one model.",
+      keywords: ["compact", "collapse", "equations"],
+      undo: undoEffect(
+        "document",
+        "Undo restores the original worksheet layout.",
       ),
     });
     add("selection.model", "Make model", "model", undefined, {

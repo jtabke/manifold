@@ -81,6 +81,7 @@ import {
   modelParent,
   validateModels,
   validateModelPresentation,
+  validateWorksheetInterface,
   type NestedModel,
   type ModelAppearancePatch,
 } from "./models.ts";
@@ -1762,6 +1763,44 @@ export class RegionSession {
     if (plot) plot.at = at;
     else edit.layout[id] = at;
     this.apply(next);
+  }
+  createWorksheetModel(model: NestedModel, at: Point) {
+    const artifacts = this.artifacts;
+    validateWorksheetInterface(this.state, model, artifacts);
+    const members = new Set(model.members);
+    const views = new Map(
+      artifacts.flatMap((a) =>
+        (a.views ?? []).map((v) => [v.id, a.id] as const),
+      ),
+    );
+    if (model.members.some((id) => views.has(id)))
+      throw Error("Choose the artifact ID instead of an individual view.");
+    for (const group of this.scene.groups) {
+      const ids = group.members.map((id) => views.get(id) ?? id);
+      if (
+        ids.some((id) => members.has(id)) &&
+        !ids.every((id) => members.has(id))
+      )
+        throw Error(
+          "Select the entire group or ungroup it before making a model.",
+        );
+    }
+    this.makeModel(model, at, [...artifacts.map((a) => a.id), ...views.keys()]);
+  }
+  setWorksheetModelFolded(id: string, folded: boolean) {
+    if (typeof folded !== "boolean")
+      throw Error("Choose true or false for folded.");
+    const edit = new PageEdit(this.state);
+    const model = edit.model(id);
+    if (!model) throw Error("Choose an existing worksheet model.");
+    if (!!model.presentation?.folded === folded) return;
+    if (folded) model.presentation = { ...model.presentation, folded: true };
+    else if (model.presentation) {
+      delete model.presentation.folded;
+      if (!Object.keys(model.presentation).length) delete model.presentation;
+    }
+    validateModelPresentation(model);
+    this.apply(edit.page);
   }
   makeModel(model: NestedModel, at: Point, representations: string[] = []) {
     if (

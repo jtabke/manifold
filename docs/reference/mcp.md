@@ -97,7 +97,7 @@ reconnect after a reload; a reload creates a **new recovery session**.
 | `inspect_equation`     | One worksheet region `id`, including source, quantity, units, diagnostic and constraint.                                                                                                  |
 | `inspect_dependencies` | Bounded graph for region/semantic item `id`; `direction` is upstream (default) or downstream, `depth` 1–8 (default 2), `limit` 1–100 (default 50). Reports truncation; at most 500 edges. |
 | `inspect_selection`    | Focused facts for explicit `ids` (at most 50), or the human's current canvas selection if omitted. Missing selections are reported per object.                                            |
-| `inspect_canvas`       | Paged objects, drawings, plots/groups and viewport/selection/frame context. `offset` and `limit` (1–100); long strokes retain full point counts but only 64 preview points. Optional `deletionIds` (1–128 object IDs) lists references that block deleting those objects. |
+| `inspect_canvas`       | Paged objects, drawings, plots, groups, worksheet models and viewport/selection/frame context. `offset` and `limit` (1–100); long strokes retain full point counts but only 64 preview points. Optional `deletionIds` (1–128 object IDs) lists references that block deleting those objects. |
 | `inspect_plot`         | For live plots, derives samples and range for the accepted active scenario (`contextId`), not a transient preview or comparison. For computed plots, reads retained evidence and its actual currency without recomputing it.                                                                                        |
 | `look_at_canvas`       | Bounded native MCP JPEG image of the canvas, one visible representation (`id`), or up to 16 visible representations in their canvas arrangement (`ids`). For object capture, optionally set `background` to `white` (default) or `dark`. Clipboard and PNG downloads remain local user actions. |
 | `capabilities`         | Supported edit operations and exact batch JSON Schema.                                                                                                                                    |
@@ -166,6 +166,45 @@ Pass this array as `batch.edits`. Set `folded` to `false` with an existing plot 
 to expand it. Inputs, errors, grouped rows, dataset calculations and definitions
 needed by expanded plots stay visible. Use the live canvas connection for this
 operation. File CLI commands do not control plot disclosure.
+
+For nested worksheet models, read `inspect_canvas.worksheetModels` on each page of
+objects. Each entry reports the model ID, name, parent ID (`null` at the root),
+direct members, exposed inputs and outputs, `primaryOutput` and saved `folded` state. Compare
+`requiredInputs` and `requiredOutputs` with the exposed ports after editing
+dependencies. Inspect `unresolvedIds` and `checks` for the active worksheet.
+Each check has an ID and a `pass` value of `true`, `false` or `null` for unresolved.
+Checks include internal requirements and those that reference exposed outputs.
+Use the original region IDs to inspect or update equations in either presentation.
+Independent scalar model instances have a separate `inspect_model` interface.
+
+To create a folded worksheet model, choose members from a single scope, keep
+visual groups together and expose all crossing dependencies. Use the artifact
+ID for membership when including a checked artifact with multiple views. Put
+the main result first in `outputs` to feature it when folded. The following
+`batch.edits` creates a model whose force input comes from outside the boundary.
+Replace the example IDs with inspected IDs. Place the model using `at` in canvas
+coordinates. The original definitions keep their positions inside it.
+
+```json
+[
+  {
+    "operation": "createWorksheetModel",
+    "name": "Drive power",
+    "members": ["speed-id", "power-id"],
+    "inputs": ["force-id", "speed-id"],
+    "outputs": ["power-id"],
+    "at": { "x": 240, "y": 180 },
+    "folded": true,
+    "as": "drive"
+  }
+]
+```
+
+Use `{"operation":"setWorksheetModelFolded","model":"model-id","folded":false}`
+to expand a model or `true` to fold it. A later edit in the same batch can
+refer to the new model as `$drive`. These live canvas operations preserve
+worksheet bindings, scenario values and approval rules. File CLI commands do
+not edit nested worksheet model presentation.
 
 **Every accepted-state mutation** (`edit_canvas`, `apply_proposal`, `undo`, `redo`, `compute`,
 `start_compute`, `cancel_compute`) requires:

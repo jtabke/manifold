@@ -225,6 +225,12 @@ collapse remain available. Breadcrumbs, search across scopes, direct link follow
 and navigation history keep hierarchy from becoming a maze. Multiple simultaneous
 views of different levels are a target, not a requirement of the present prototype.
 
+An explicitly folded worksheet model keeps its live summary at every zoom.
+The summary exposes key adjustable inputs, a primary result and any failed or
+unresolved checks. Expanding restores the exterior. Entering reveals the
+original definitions in their working scope. Each nested model owns its fold
+independently so returning from a manual edit preserves the parent view.
+
 Grouping must preserve numerical meaning and existing links. A model hierarchy does
 not by itself define numerical namespaces, reusable instances or execution boundaries.
 The current evaluator uses globally unique symbols; independent reusable model

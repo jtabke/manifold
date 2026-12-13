@@ -1119,6 +1119,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   const [modelReview, setModelReview] = useState<{
     members: string[];
     existing?: NestedModel;
+    folded?: boolean;
   }>();
   const [modelTrace, setModelTrace] = useState<string>();
   const [modelConnection, setModelConnection] = useState<string>();
@@ -1267,11 +1268,28 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     input: a.input,
     output: a.output,
   }));
-  const prepareModel = (ids: string[]) => {
+  const prepareModel = (ids: string[], folded = false) => {
+    if (exploration) {
+      setMessage("Finish the current preview before creating a model.");
+      return;
+    }
     if (editing && !commit()) return;
     const members = [...new Set(ids.map(hierarchy.canonical))];
     if (!members.length) return;
-    setModelReview({ members });
+    if (
+      members.some(
+        (id) =>
+          !page.regions.some((r) => r.id === id) &&
+          !page.plots.some((p) => p.id === id) &&
+          !page.models?.some((m) => m.id === id) &&
+          !page.dataRelations?.some((r) => r.id === id) &&
+          !artifacts.some((a) => a.id === id),
+      )
+    ) {
+      setMessage("Select worksheet content or nested models to make a model.");
+      return;
+    }
+    setModelReview({ members, folded });
   };
   const traceAvailable = !editing && !systemActive && areaCanvasVisible;
   const valueTrace = useMemo(
@@ -1637,6 +1655,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       editor.current?.focus({ preventScroll: true });
       return;
     }
+    // A plot can stay on the parent canvas while its source is inside a model.
+    // Open that scope before mounting the writer, keeping Back available.
+    if (!hierarchy.visible(id) && page.regions.some((r) => r.id === id))
+      hierarchy.reveal(id);
     if (page.regions.find((r) => r.id === id)?.external) {
       setReferenceEditor(id);
       return;
@@ -2222,7 +2244,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      if (selectedId || selected) begin(selectedId || selected!);
+      if (selected && page.models?.some((model) => model.id === selected))
+        hierarchy.go(selected);
+      else if (selectedId || selected) begin(selectedId || selected!);
       else fresh();
     }
     if (
@@ -3361,7 +3385,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     }
     revealCanvasElement(
       canvas.current?.querySelector(
-        `[data-region-id="${id}"],[data-view-id="${id}"],[data-plot-id="${id}"],[data-data-relation-id="${id}"]`,
+        `[data-region-id="${id}"],[data-view-id="${id}"],[data-plot-id="${id}"],[data-model-id="${id}"],[data-data-relation-id="${id}"]`,
       ),
       { block: "nearest", inline: "nearest" },
     );
@@ -3528,6 +3552,26 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         : [...ids.filter((key) => page.regions.some((r) => r.id === key)), id],
     );
   };
+  const toggleModelFold = (id: string) => {
+    const model = page.models?.find((m) => m.id === id);
+    if (!model || !finishCommandEdit()) return;
+    if (exploration) {
+      setMessage("Finish the current preview before changing the model view.");
+      return;
+    }
+    const expand = !!model.presentation?.folded;
+    try {
+      session.setWorksheetModelFolded(id, !expand);
+      setModelTrace(undefined);
+      setCanvasSelection([]);
+      setSelected(id);
+      if (expand && hierarchy.level(id) === "compact")
+        hierarchy.chooseDetail(id, "interface");
+      else requestAnimationFrame(() => revealCommandObject(id));
+    } catch (error) {
+      setMessage((error as Error).message);
+    }
+  };
   const togglePlotMath = (id: string) => {
     const plot = page.plots.find((p) => p.id === id);
     if (exploration) {
@@ -3665,6 +3709,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         author: (source, at) => setAuthoringModel({ source, at }),
         enter: (id) => navigateAfterEditing(() => hierarchy.go(id)),
         detail: (id) => hierarchy.setDetail((d) => ({ ...d, [id]: "detail" })),
+        toggleFold: toggleModelFold,
         group: prepareModel,
       },
       fitSelection,
@@ -3765,15 +3810,37 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       Delete
     </button>
   );
+  const foldSelection =
+    selectedFrames.length > 1 &&
+    selectedFrames.every((f) => f.kind !== "drawing");
+  const selectionDuplicate = (
+    <button
+      title={selectionReason || "Duplicate selected objects · Ctrl/Cmd+D"}
+      disabled={!!selectionReason}
+      onClick={duplicateSelected}
+    >
+      Duplicate
+    </button>
+  );
   const selectionEdits = (
     <>
-      <button
-        title={selectionReason || "Duplicate selected objects · Ctrl/Cmd+D"}
-        disabled={!!selectionReason}
-        onClick={duplicateSelected}
-      >
-        Duplicate
-      </button>
+      {foldSelection ? (
+        <button
+          data-command-id="selection.fold-model"
+          aria-label="Fold into model"
+          title="Fold into model"
+          onClick={() =>
+            prepareModel(
+              selectedFrames.map((f) => f.id),
+              true,
+            )
+          }
+        >
+          Fold model
+        </button>
+      ) : (
+        selectionDuplicate
+      )}
       {selectionDelete}
     </>
   );
@@ -5090,8 +5157,8 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                     name="Canvas"
                     path={hierarchy.path}
                     canBack={hierarchy.canBack}
-                    back={hierarchy.back}
-                    go={hierarchy.go}
+                    back={() => navigateAfterEditing(hierarchy.back)}
+                    go={(id) => navigateAfterEditing(() => hierarchy.go(id))}
                   />
                   {systemOpen && hierarchy.scope && systemInput && (
                     <div className="sx-focus-context">
@@ -5365,7 +5432,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                             session.styleModel(id, patch)
                           }
                           key={model.id}
-                          page={page}
+                          page={working}
+                          scrub={
+                            model.presentation?.folded ? scrubFor : undefined
+                          }
+                          toggleFold={() => toggleModelFold(model.id)}
                           datasets={datasetStates}
                           model={model}
                           at={places[model.id] || hierarchy.at(model.id)}
@@ -5374,7 +5445,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           selected={selected === model.id}
                           highlight={modelTrace}
                           select={() => setSelected(model.id)}
-                          enter={() => hierarchy.go(model.id)}
+                          enter={() =>
+                            navigateAfterEditing(() => hierarchy.go(model.id))
+                          }
                           inspect={setModelTrace}
                           openSource={hierarchy.reveal}
                           connect={setModelConnection}
@@ -6792,6 +6865,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                       Fit selection
                     </button>
                     {quickContext && !quickPlot && selectionEdits}
+                    {foldSelection && selectionDuplicate}
                     {selectedFrames.length > 1 && (
                       <button onClick={organizeSelection}>
                         <LayoutGrid size={14} /> Organize
@@ -7013,6 +7087,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             page={page}
             members={modelReview.members}
             existing={modelReview.existing}
+            folded={modelReview.folded}
             representations={hierarchyRepresentations}
             close={() => setModelReview(undefined)}
             save={(model) => {
@@ -7048,14 +7123,8 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           at.y + 480 > f.y,
                       ),
                   ) || candidates.at(-1)!;
-                session.makeModel(
-                  model,
-                  at,
-                  artifacts.flatMap((a) => [
-                    a.id,
-                    ...(a.views || []).map((v) => v.id),
-                  ]),
-                );
+                session.createWorksheetModel(model, at);
+                requestAnimationFrame(() => revealCommandObject(model.id));
               }
               setModelReview(undefined);
               setCanvasSelection([]);

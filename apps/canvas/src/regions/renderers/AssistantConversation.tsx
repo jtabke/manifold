@@ -92,6 +92,10 @@ function ProposalReview({
       ...change,
       kind: "Plot",
     })),
+    ...(proposal.diff.canvas.worksheetModels ?? []).map((change) => ({
+      ...change,
+      kind: "Worksheet model",
+    })),
     ...proposal.diff.canvas.analyses.map((change) => ({
       ...change,
       kind: "Analysis",

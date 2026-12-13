@@ -22,6 +22,7 @@
   font-weight: 600;
   margin: 0;
   flex: 1;
+  overflow-wrap: anywhere;
 }
 .er-app .nm-object button {
   font-size: 12px;
@@ -49,6 +50,25 @@
 }
 .nm-state .is-blocked {
   color: var(--canvas-warning, #a66e43);
+}
+.nm-state:has(.nm-fold-toggle) {
+  align-items: center;
+  margin: 4px 0 8px;
+}
+.nm-state:has(.nm-fold-toggle) small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.er-app .nm-object .nm-fold-toggle {
+  flex: none;
+  margin-left: auto;
+  padding: 3px 6px;
+  gap: 3px;
+  font-size: 11px;
+}
+.nm-fold-toggle[aria-expanded="false"] {
+  background: var(--canvas-accent-tint, #eee5f5);
 }
 .nm-ports > small {
   display: block;
@@ -200,6 +220,7 @@
   font: inherit;
 }
 .nm-review p {
+  margin: 12px 0;
   font-size: 12px;
   line-height: 1.7;
   color: var(--canvas-muted, #807287);
@@ -455,6 +476,70 @@
 }
 .nm-object.is-compact .mx-source {
   font-size: 14px;
+}
+.nm-object[data-folded] {
+  padding: 11px 14px;
+  overflow-wrap: anywhere;
+}
+.nm-object[data-folded] h2 {
+  font-size: 16px;
+}
+.nm-object[data-folded] .nm-state {
+  font-size: 11px;
+}
+.nm-object[data-folded] .nm-behavior {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(72%);
+  gap: 3px 10px;
+  align-items: center;
+}
+.nm-object[data-folded] .nm-behavior > :not(.nm-key-result, .nm-result-label) {
+  grid-column: 1 / -1;
+}
+.nm-object[data-folded] .nm-brief-inputs {
+  margin: 0;
+  gap: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--canvas-border, #e7dfec);
+}
+.nm-object[data-folded] .nm-brief-inputs .er-number {
+  white-space: normal;
+}
+.nm-object[data-folded] .nm-result-label {
+  font-size: 13px;
+  margin: 0 3px;
+  color: var(--canvas-text);
+}
+.nm-object[data-folded] .nm-key-result {
+  font-size: 24px !important;
+  justify-self: end;
+  text-align: right;
+}
+.nm-extra-ports {
+  font-size: 11px;
+  color: var(--canvas-muted);
+}
+.nm-object[data-folded] .nm-check {
+  margin: 3px 0;
+  max-height: 96px;
+  overflow: auto;
+}
+.nm-object[data-folded] .nm-check button {
+  display: block;
+  text-align: left;
+  color: inherit !important;
+}
+.nm-object[data-folded] footer {
+  opacity: 1;
+  margin-top: 4px;
+}
+.nm-start-folded {
+  align-items: flex-start;
+}
+.nm-start-folded small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
 }
 .mx-response-labels {
   display: flex;

@@ -175,6 +175,9 @@ export function createCanvasAssistant(session: RegionSession) {
                       ? object.object
                       : object.id,
                   )?.label ||
+                  snapshot.worksheetModels.find(
+                    (model) => model.id === object.id,
+                  )?.name ||
                   region?.label ||
                   region?.text.slice(0, 80) ||
                   drawing?.mark.text.slice(0, 80) ||
