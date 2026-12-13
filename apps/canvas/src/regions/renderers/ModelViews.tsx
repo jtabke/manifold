@@ -1,7 +1,9 @@
+import { ProposedPage } from "./ProposedPage";
 import { ProposedOutputs } from "./ProposedResponse";
 import { AskAgentButton } from "./AskAgentButton";
 import { isDialogEvent } from "../interaction/modalInput";
 import {
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -504,6 +506,7 @@ export function ModelObject({
       ))}
     </div>
   );
+  const checkPrefix = useContext(ProposedPage) ? "Current · " : "";
   const checkSummary = checks.length > 0 && (
     <div
       className={`nm-check ${failed ? "is-fail" : ""}`}
@@ -518,18 +521,20 @@ export function ModelObject({
       {failed ? (
         far ? (
           <button onClick={() => openSource(issues[0].id)}>
+            {checkPrefix}
             {issues.length}{" "}
             {issues.length === 1 ? "check needs" : "checks need"} attention
           </button>
         ) : (
           issues.map(({ id, pass }) => (
             <button type="button" key={id} onClick={() => openSource(id)}>
+              {checkPrefix}
               {pass === null ? "Unresolved" : "Failed"} · {p.texts[id]}
             </button>
           ))
         )
       ) : (
-        `${checks.length} check${checks.length === 1 ? "" : "s"} passed`
+        `${checkPrefix}${checks.length} check${checks.length === 1 ? "" : "s"} passed`
       )}
     </div>
   );

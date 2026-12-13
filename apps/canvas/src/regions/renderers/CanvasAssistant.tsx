@@ -78,6 +78,9 @@ const starters = [
 export function CanvasAssistant({
   session,
   reviewHost,
+  setPreview,
+  showDesign,
+  exploring,
   scope,
   selection,
   edits,
@@ -106,6 +109,9 @@ export function CanvasAssistant({
   session: RegionSession;
   scope?: string;
   reviewHost: React.RefObject<HTMLDivElement | null>;
+  setPreview: (page: RegionSession["state"] | null | undefined) => void;
+  showDesign: (id: string) => void;
+  exploring: boolean;
   selection: string[];
   edits: WorkspaceEdits;
   endChat: () => boolean;
@@ -373,6 +379,10 @@ export function CanvasAssistant({
         reviewHost.current &&
         createPortal(
           <CanvasAgentReview
+            preview={assistant.preview}
+            setPreview={setPreview}
+            showDesign={showDesign}
+            exploring={exploring}
             proposals={proposals}
             session={session}
             scope={scope}
@@ -657,6 +667,7 @@ export function CanvasAssistant({
               </section>
             ) : (
               <AssistantConversation
+                startExploration={canvas.startExploration}
                 turns={turns}
                 proposals={proposals}
                 busy={busy}

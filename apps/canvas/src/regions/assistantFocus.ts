@@ -126,6 +126,11 @@ export function assistantFocusStarters(
   item: AssistantFocusObject,
   readOnly: boolean,
 ): { label: string; prompt: string }[] {
+  const explore = {
+    label: "Explore a range",
+    prompt:
+      "Offer an interactive exploration of the attached input, or the main adjustable input driving this response. Use the existing worksheet and explain how the output and checks change across the range.",
+  };
   switch (item.kind) {
     case "plot":
       return [
@@ -134,6 +139,7 @@ export function assistantFocusStarters(
           prompt:
             "Explain the attached plot at its current operating point. Trace the response back to its inputs and equations.",
         },
+        explore,
         {
           label: "Check the limits",
           prompt:
@@ -156,6 +162,7 @@ export function assistantFocusStarters(
           prompt:
             "Walk through the attached model from inputs to results. Link to the governing equations.",
         },
+        explore,
         {
           label: "Review model checks",
           prompt:
@@ -187,6 +194,7 @@ export function assistantFocusStarters(
           prompt:
             "Trace the attached input to the results, plots and checks it affects.",
         },
+        explore,
         {
           label: "Review this assumption",
           prompt:

@@ -12,6 +12,11 @@ import {
   summarizeWorksheet,
 } from "../agent.ts";
 import { bindLiveWorkspace } from "../headless.ts";
+import {
+  inspectExploration,
+  type AssistantExploration,
+} from "./assistantExploration.ts";
+import { compareScenarios } from "./designScenarios.ts";
 import { dashboardConnections } from "./dashboardConnections.ts";
 import { sameJson } from "./immutableJson.ts";
 import type { Point, RegionSession } from "./document.ts";
@@ -82,6 +87,7 @@ export type CanvasImage = {
   targets?: string[];
 };
 export type AssistantCanvasPort = {
+  startExploration?: (request: AssistantExploration) => string | undefined;
   inspect: () => unknown;
   capture: (args: unknown) => Promise<CanvasImage>;
 };
@@ -194,6 +200,27 @@ const appearanceFields = {
   shape: { enum: MODEL_SHAPES },
 };
 const definitions = {
+  saveScenario: {
+    properties: {
+      name: worksheetModelName,
+      inputs: {
+        type: "array",
+        maxItems: 50,
+        items: {
+          type: "object",
+          properties: {
+            region: string,
+            text: { type: "string", minLength: 1, maxLength: 5000 },
+          },
+          required: ["region", "text"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["name", "inputs"],
+  },
+  promoteScenario: { properties: { scenario: string }, required: ["scenario"] },
+  selectScenario: { properties: { scenario: string }, required: ["scenario"] },
   organizeWorkspace: { properties: layoutOptions, required: [] },
   defineMeasurement: {
     properties: {
@@ -375,6 +402,8 @@ export function assistantCapabilities() {
   return freeze({
     ...base,
     canvas: {
+      designScenarios:
+        "inspect_canvas lists scenarios and the active ID. Pass compareScenarios: {left,right} using distinct IDs to inspect changed values, checks and margins. saveScenario takes a unique name and inputs [{region,text}] with up to 50 compatible worksheet assignments. The active design stays unchanged. selectScenario switches the working scenario. promoteScenario copies compatible inputs to Original, activates Original and retains the named scenario. Use the reviewed edit workflow. In chat only the user can switch visual overlays, keep a proposal, apply or dismiss it.",
       coordinates:
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Group only objects in the same worksheet scope. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
       requestFocus:
@@ -388,6 +417,8 @@ export function assistantCapabilities() {
         "Pass layout: {} to inspect_canvas for a read-only preview of organizeWorkspace. Pass the same optional scope (worksheet model ID, omitted for root) and width (320–5000 world pixels) to either. layout.items follows object pagination and includes role, fixed, current geometry and proposed coordinates for each move. Inspect every page. Items with folded: true stay hidden and are arranged after visible details. Manually placed objects and groups stay fixed. Omit at when creating movable equations, notes, plots and worksheet models. Finish a new composition with organizeWorkspace in the same batch. Use placeObjects for explicit coordinates.",
       plotModel:
         "Preview a live plot's proposed model with inspect_canvas and plotModel: {plot}. Review members, equations, checks, shared sources left outside and required ports. createModelFromPlot takes the plot ID or creation alias and creates a folded worksheet model with the original plot as its response exterior. Omit name, inputs, outputs and at to use the plan. Supply complete port lists when overriding them. Use as for a model alias.",
+      exploration:
+        "Pass exploration: {input,low,high,step?,unit?,output?} to inspect_canvas for a temporary worksheet range. Use stable worksheet IDs and the input’s authored units. An optional downstream equation selects the response. Read derived response points and gaps, never infer safety or a continuous guarantee from samples. In built-in chat the last valid range in a completed turn offers the user an Explore button. Only the user can open, accept, keep or cancel this preview. attention.exploration reports the active slider separately from accepted values. For a requested persistent change use updateEquation through the existing edit workflow.",
       modelControls:
         "Use inspect_canvas with modelControls: {model} for adjustable inputs on response and parameter exteriors. Read items and follow modelControls.pagination with offset and limit. Values and suggested low, high and step use the displayed input units. Inspect the original input ID with inspect_workspace and edit its assignment using updateEquation, preserving its name and units. Drag previews are temporary.",
       modelAppearance:
@@ -502,6 +533,11 @@ export function inspectCanvas(session: RegionSession) {
   return freeze({
     documentId: session.document.id,
     coordinates: "canvas/world pixels",
+    scenarios: page.contexts.map((c) => ({
+      id: c.id,
+      label: c.label,
+      active: c.id === page.active,
+    })),
     objects: [
       ...Object.entries(positions(page)).map(([id, at]) => ({
         id,
@@ -591,14 +627,26 @@ export function summarizeCanvas(
     "offset",
     "limit",
     "deletionIds",
+    "compareScenarios",
     "measurement",
     "layout",
     "inspector",
     "plotModel",
     "modelControls",
+    "exploration",
     "exteriorSources",
     "tabIds",
   ]);
+  let comparison;
+  if (Object.hasOwn(options, "compareScenarios")) {
+    const pair = object(options.compareScenarios);
+    fields(pair, ["left", "right"]);
+    comparison = compareScenarios(
+      session.state,
+      text(pair.left),
+      text(pair.right),
+    );
+  }
   let measurement;
   if (Object.hasOwn(options, "measurement")) {
     const request = object(options.measurement);
@@ -655,6 +703,26 @@ export function summarizeCanvas(
     const request = object(options.plotModel);
     fields(request, ["plot"]);
     plotModel = session.planModelFromPlot(text(request.plot));
+  }
+  let exploration;
+  if (Object.hasOwn(options, "exploration")) {
+    const request = object(options.exploration);
+    fields(request, ["input", "output", "low", "high", "step", "unit"]);
+    if (
+      typeof request.low !== "number" ||
+      typeof request.high !== "number" ||
+      (request.step !== undefined && typeof request.step !== "number") ||
+      (request.unit !== undefined && typeof request.unit !== "string")
+    )
+      throw Error("Provide a numeric range in the worksheet input’s unit.");
+    exploration = inspectExploration(session.state, session.document.id, {
+      input: text(request.input),
+      low: request.low,
+      high: request.high,
+      step: request.step,
+      unit: request.unit,
+      output: request.output === undefined ? undefined : text(request.output),
+    });
   }
   let modelControls;
   if (Object.hasOwn(options, "modelControls")) {
@@ -834,9 +902,27 @@ export function summarizeCanvas(
       ];
     }),
     ...(measurement ? { measurement } : {}),
+    ...(comparison
+      ? {
+          comparison: {
+            ...comparison,
+            rows: comparison.rows.slice(
+              Number(offset),
+              Number(offset) + Number(limit),
+            ),
+            pagination: {
+              offset,
+              limit,
+              total: comparison.rows.length,
+              hasMore: Number(offset) + Number(limit) < comparison.rows.length,
+            },
+          },
+        }
+      : {}),
     ...(tabViews ? { tabViews } : {}),
     ...(plotModel ? { plotModel } : {}),
     ...(modelControls ? { modelControls } : {}),
+    ...(exploration ? { exploration } : {}),
     ...(choices ? { exteriorSources: choices } : {}),
     ...(inspector ? { inspector } : {}),
     ...(layout ? { layout } : {}),
@@ -977,6 +1063,8 @@ export function inspectPlot(session: RegionSession, args: unknown) {
 export function canvasChanges(
   before: ReturnType<typeof inspectCanvas>,
   after: ReturnType<typeof inspectCanvas>,
+  previous: RegionSession["state"],
+  page: RegionSession["state"],
 ) {
   const changed = <T extends { id: string }>(
     a: readonly T[],
@@ -990,7 +1078,30 @@ export function canvasChanges(
         : [{ id, before: left.get(id) ?? null, after: right.get(id) ?? null }],
     );
   };
+  // Promoting the active alternative can leave every displayed value unchanged.
+  // Include the underlying Original edits so review distinguishes it from selection.
+  const replacements: string[] = [];
+  if (previous.active !== "original" && page.active === "original") {
+    const old = project(previous, "original"),
+      next = project(page);
+    for (const { id } of page.regions) {
+      if (next.kinds[id] === "quantity" && old.texts[id] !== next.texts[id])
+        replacements.push(next.texts[id]);
+    }
+  }
   return freeze({
+    scenarios: changed(before.scenarios, after.scenarios).map((change) => ({
+      ...(change.id === "original" && replacements.length
+        ? { replacements }
+        : {}),
+      ...change,
+      ...(!change.before
+        ? {
+            assignments: page.contexts.find((c) => c.id === change.id)
+              ?.overrides,
+          }
+        : {}),
+    })),
     objects: changed(before.objects, after.objects),
     drawings: changed(before.drawings, after.drawings),
     plots: changed(before.plots, after.plots),
@@ -1194,7 +1305,25 @@ export function editCanvas(
     for (const required of definition.required)
       if (!Object.hasOwn(edit, required)) throw Error(`Missing ${required}`);
     let created: string | undefined;
-    if (operation === "defineMeasurement") {
+    if (operation === "saveScenario") {
+      if (typeof edit.name !== "string" || !Array.isArray(edit.inputs))
+        throw Error("Choose a scenario name and assigned inputs.");
+      const inputs = edit.inputs.map((value) => {
+        const input = object(value);
+        fields(input, ["region", "text"]);
+        if (typeof input.text !== "string" || input.text.length > 5000)
+          throw Error("Choose a valid input assignment.");
+        return { region: target(input.region), text: input.text };
+      });
+      session.saveScenario(edit.name, inputs);
+    } else if (operation === "promoteScenario")
+      session.promoteScenario(text(edit.scenario));
+    else if (operation === "selectScenario") {
+      const id = text(edit.scenario);
+      if (!session.state.contexts.some((c) => c.id === id))
+        throw Error("Unknown design scenario.");
+      session.switchContext(id);
+    } else if (operation === "defineMeasurement") {
       const dataset = target(edit.dataset);
       const data = session.state.regions.find((r) => r.id === dataset)?.data;
       if (!data) throw Error("Unknown measurement dataset.");

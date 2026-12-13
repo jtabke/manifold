@@ -244,6 +244,26 @@ When several proposals are pending, use the arrows to review each one separately
 If an intervening edit changes the worksheet, **Apply edit** becomes unavailable.
 Ask for a refreshed proposal.
 
+Use **Current** to hide the proposal and **Proposed** to show its effects. Existing
+worksheet plots draw compatible lines on the same axes with a dashed overlay and a
+hollow proposed point. Changing only the swept input can move the point along the same
+curve. Model cards show changed outputs next to accepted results. Review shows how
+the margin changes for each affected check. These are worksheet projections. The
+preview does not run external calculations or replace checked evidence.
+
+For proposals that only update compatible assigned worksheet inputs, **Keep as
+alternative** saves the proposed inputs under a name without switching your working
+design. Equations and layout remain shared. A proposal that also changes relationships,
+model structure, drawings, or other content must be reviewed as one batch.
+The worksheet supports 16 scenarios including Original.
+
+Open **Compare designs** on the scenario bar and select two designs to compare
+changed inputs, results, and check margins side by side. If one of them is the active
+design, compatible plots show the other design as a dashed overlay. **Promote to
+Original** copies the right-hand design’s inputs into Original after confirmation,
+switches to Original, and retains the saved option. One Undo restores the prior design.
+Named alternatives travel with the workspace file.
+
 In chat, proposal cards show input changes, changed constraint outcomes and whether a
 computation result is current. **Review changes and diagnostics** opens source diffs and
 validation findings. **Show on canvas** locates an existing target without applying the edit.
@@ -535,6 +555,18 @@ or click it or press **Enter** to type an exact value.
 
 Dragging the equation text still selects source. Calculated results have no drag
 handle; use **Trace values** to find an assigned input instead.
+
+From a model, plot or assigned input, open **Ask agent** and choose **Explore a range**.
+You can also ask “How does power change from 12 to 20 V?” The agent can return a
+sampled response with an **Explore** button. Red samples indicate a failed worksheet
+check. A gap indicates an undefined response. The samples do not establish what
+happens between them.
+
+Click **Explore** to open the existing **Vary** controls with the suggested bounds.
+If the current value falls outside the range, the preview starts at the nearer endpoint.
+Curves and controls follow the preview, including on folded cards. Accepting a value
+preserves the original plot bounds. Cancel to clear the preview. If the worksheet has
+changed since the response, ask for an updated range.
 
 Choose **Vary** on an assigned quantity to explore without changing saved values.
 Drag the value, use arrow keys, or use the contextual slider and value field. Set

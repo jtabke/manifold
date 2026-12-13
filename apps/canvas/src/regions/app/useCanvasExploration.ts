@@ -41,6 +41,7 @@ export function useCanvasExploration({
   const [variation, setVariation] = useState<{
     input: string;
     range: VariationRange;
+    focusRange?: boolean;
   }>();
   const proposalRef = useRef<Exploration | undefined>(undefined);
   const previewAnchor = useRef<Element | undefined>(undefined);
@@ -53,10 +54,19 @@ export function useCanvasExploration({
     anchor?: Element;
   }>();
   const version = session.document;
-  const working = useMemo(
-    () => previewPage(page, exploration),
-    [page, exploration],
-  );
+  const working = useMemo(() => {
+    const preview = previewPage(page, exploration);
+    if (preview === page || !variation?.focusRange) return preview;
+    // Scope an offered domain to this preview. Accept only the chosen input,
+    // preserving the worksheet's saved plot bounds on both Accept and Cancel.
+    const { low, high } = variation.range;
+    return {
+      ...preview,
+      plots: preview.plots.map((plot) =>
+        plot.input === variation.input ? { ...plot, low, high } : plot,
+      ),
+    };
+  }, [page, exploration, variation]);
   const p = useMemo(() => project(working), [working]);
   const immediate = !explicit && !variation;
   function revertExploration() {
@@ -101,7 +111,11 @@ export function useCanvasExploration({
       message((e as Error).message);
     }
   };
-  const startVariation = (id: string, anchor?: Element) => {
+  const startVariation = (
+    id: string,
+    anchor?: Element,
+    requested?: VariationRange,
+  ) => {
     if (variation?.input === id && exploration) return;
     const statement = accepted.statements.get(id);
     const quantity = statement && accepted.solved.values.get(statement.name);
@@ -113,8 +127,13 @@ export function useCanvasExploration({
     )
       return;
     previewAnchor.current = anchor;
-    setVariation({ input: id, range: variationRange(statement, quantity) });
-    exploreValue(id, quantity.value, anchor);
+    const range = requested ?? variationRange(statement, quantity);
+    setVariation({ input: id, range, focusRange: !!requested });
+    exploreValue(
+      id,
+      requested ? boundedValue(quantity.value, range) : quantity.value,
+      anchor,
+    );
     setGestureActive(false);
   };
   const scrubFor = (id: string): Scrub | undefined => {

@@ -109,6 +109,40 @@ reconnect after a reload; a reload creates a **new recovery session**.
 | `capabilities`         | Supported edit operations and exact batch JSON Schema.                                                                                                                                    |
 | `validate`             | Diagnostics and computation currency without execution.                                                                                                                                   |
 
+Read `inspect_canvas.scenarios` for saved design IDs, labels, and the active design.
+Pass `{"compareScenarios":{"left":"original","right":"alternative-id"}}` to
+`inspect_canvas` for changed worksheet values and requirement margins. Use
+`comparison.pagination` with the usual offset and limit. The selected comparison
+or proposal preview is personal canvas state, reported in `attention.presentation.comparison`.
+Review overlays and approval controls belong to the user. Tools can inspect the
+prepared diff, including `diff.margins`, without changing the accepted worksheet.
+
+Use the existing validated edit batch for design changes. A `saveScenario` edit
+takes a unique `name` (1–80 characters) and `inputs`, an array of up to 50 objects
+with a worksheet `region` ID and complete assignment `text`. It preserves the active
+design while snapshotting its assigned inputs with the specified changes. Mathematical
+relationships remain shared. Use `selectScenario` with a `scenario` ID to switch, or
+`promoteScenario` with a non-original `scenario` ID to copy compatible assignments
+to Original and activate it. Each requires normal edit authority and revision checks.
+Reinspect to obtain newly saved IDs and active values.
+
+Pass `{"exploration":{"input":"input-id","output":"equation-id","low":12,"high":20,"step":0.5,"unit":"V"}}`
+to `inspect_canvas` to sample a temporary worksheet range. Use an assigned input ID,
+finite increasing bounds and the input’s authored units. Optional `unit` must match.
+The optional positive `step` controls keyboard nudges and must fit within the range.
+Omit `output` to prefer an existing response plot, then a dependent equation.
+`exploration` reports the accepted value, bounded starting point, context and revision.
+When an output is available, `response.points` samples 81 positions independently
+of the step. Each `x` uses the input unit and each `y` uses `response.unit`.
+Missing `y` indicates a gap. A sampled check may add `limit` and `pass`.
+Results are derived worksheet values without checked computation evidence.
+
+Built-in chat offers the last successful range in a completed turn to the user.
+External clients can inspect the same samples. Opening, accepting, keeping or
+canceling the live slider remains a personal action. Read `attention.exploration`
+for active preview bounds and value. To request a persistent value, use
+`updateEquation` through the normal edit and approval workflow.
+
 For a worksheet input from an imported CSV, use `inspect_canvas` to discover
 `datasets` on the current object page. Request `{"measurement":{"dataset":"<id>","row":2}}`
 to read the numeric cells in the second data row. Counting starts at 1 after

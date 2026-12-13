@@ -118,6 +118,22 @@ await withCanvasBrowser(async (browser) => {
     await expect(highlighted).toBeVisible();
     await expect(card).toHaveAttribute("data-folded", "true");
     await expect(card).toContainText("18 W");
+    const curve = card.locator('[data-proposed-curve="' + power + '"]');
+    await expect(curve).toHaveAttribute("stroke-dasharray", /\d/);
+    await expect(
+      card.locator('[data-proposed-value="' + power + '"]'),
+    ).toContainText("32 W");
+    await expect(preview).toContainText("6 W margin → 8 W over");
+    const checks = card.getByLabel("Model checks");
+    await expect(checks).toContainText("Current · 1 check passed");
+    expect(
+      await checks.evaluate((el) => el.scrollHeight <= el.clientHeight + 1),
+    ).toBe(true);
+    await action("Current").click();
+    await expect(curve).toHaveCount(0);
+    await expect(card).not.toContainText("32 W");
+    await action("Proposed").click();
+    await expect(curve).toBeVisible();
     await action("Review changes").click();
     await expect
       .poll(async () => {
@@ -172,6 +188,31 @@ await withCanvasBrowser(async (browser) => {
             .text,
       )
       .toBe("supply = 13 V");
+    await button("Undo").click();
+    await expect(card).toContainText("18 W");
+    await button("Restore canvas assistant").click();
+    await ask("Try 13 V again");
+    await button("Hide chat").click();
+    await action("Keep as alternative").click();
+    await preview
+      .getByRole("textbox", { name: "Alternative name" })
+      .fill("Efficient heater");
+    await action("Save alternative").click();
+    const designs = page.getByRole("region", { name: "Compare designs" });
+    await expect(designs).toBeVisible();
+    await expect(designs).toContainText("21.125 W");
+    await expect(designs).toContainText("2.875 W margin");
+    await expect(card).toContainText("18 W");
+    const saved = (await readWorkspace(page)).page;
+    expect(saved.active).toBe("original");
+    expect(saved.contexts.at(-1).label).toBe("Efficient heater");
+    await page.reload();
+    await button("Compare designs").click();
+    await expect(designs).toContainText("21.125 W");
+    await button("Promote to Original").click();
+    await button("Confirm promotion").click();
+    await expect(designs).toHaveCount(0);
+    await expect(card).toContainText("21.125 W");
     await button("Undo").click();
     await expect(card).toContainText("18 W");
     expect(errors).toEqual([]);

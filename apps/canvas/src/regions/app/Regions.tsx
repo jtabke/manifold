@@ -8,6 +8,13 @@ import {
   shortcutLabel,
   type ShortcutAction,
 } from "../interaction/shortcutBindings";
+import { createPortal } from "react-dom";
+import { ProposedPage, ProposedCaption } from "../renderers/ProposedPage";
+import {
+  DesignComparison,
+  type DesignPair,
+} from "../renderers/DesignComparison";
+import { scenarioPage } from "../designScenarios";
 import { CanvasAssistant } from "../renderers/CanvasAssistant";
 import { captureAssistantCanvas } from "../renderers/assistantCapture";
 import { PngBackgroundDialog } from "../renderers/PngBackgroundDialog";
@@ -119,11 +126,13 @@ import {
   positions,
   project,
   type Point,
+  type Page,
   type ConnectionEdit,
 } from "../document";
 import { noteReferences } from "../noteReferences";
 import { mathematical } from "../worksheetProjection";
 import { responseFor } from "../exploration";
+import { activeExploration, explorationRange } from "../assistantExploration";
 import { ExplorationControls } from "../renderers/ExplorationControls";
 import {
   RelationshipExpansion,
@@ -394,6 +403,31 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   useSyncExternalStore(views.subscribe, session.notificationVersion);
   const page = session.state;
   const acceptedDocument = session.document;
+  const [agentPreview, setAgentPreview] = useState<Page | null>();
+  const [designs, setDesigns] = useState<DesignPair>();
+  const pair =
+    designs &&
+    page.contexts.some((c) => c.id === designs.left) &&
+    page.contexts.some((c) => c.id === designs.right)
+      ? designs
+      : undefined;
+  useEffect(() => {
+    if (designs && !pair) setDesigns(undefined);
+  }, [pair, designs]);
+  const comparisonId =
+    pair?.left === page.active
+      ? pair.right
+      : pair?.right === page.active
+        ? pair.left
+        : undefined;
+  const designPreview = useMemo(
+    () => (comparisonId ? scenarioPage(page, comparisonId) : undefined),
+    [page, comparisonId],
+  );
+  const showDesign = useCallback(
+    (id: string) => setDesigns({ left: session.state.active, right: id }),
+    [session],
+  );
   const {
     drawing,
     models: independentViews,
@@ -3198,7 +3232,64 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   useEffect(() => setFileNoticeDismissed(false), [fileLinkNotice]);
   const visibleFileNotice = !fileNoticeDismissed && fileLinkNotice;
   const agentCanvas: import("../assistantCanvas").AssistantCanvasPort = {
+    startExploration: (offer) => {
+      if (
+        session.document.id !== offer.documentId ||
+        session.state.active !== offer.contextId
+      )
+        return "The worksheet changed. Ask for a fresh exploration.";
+      if (
+        workspaceEdits.read().editing ||
+        exploration ||
+        gestureActive ||
+        spatial.moving() ||
+        session.foundation.preview()
+      )
+        return "Finish or cancel the current edit or preview first.";
+      const id = CSS.escape(offer.input);
+      const root = dashboard
+        ? reviewHost.current?.querySelector(".canvas-dashboard-pane")
+        : canvas.current;
+      const anchor =
+        root?.querySelector(
+          `[data-quantity-id="${id}"],[data-region-id="${id}"] .er-number`,
+        ) ?? undefined;
+      const { range } = explorationRange(page, offer);
+      setSelectionDetail(undefined);
+      startVariation(
+        offer.input,
+        anchor?.closest("[data-model-id]") ?? anchor,
+        range,
+      );
+      if (
+        window.innerWidth < 980 ||
+        assistantPresentation.floating ||
+        assistantPresentation.readingExpanded
+      )
+        setAssistantPresentation((value) => ({
+          ...value,
+          minimized: true,
+          readingExpanded: false,
+        }));
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLInputElement>(
+            '.er-exploration-controls input[type="range"]',
+          )
+          ?.focus({ preventScroll: true }),
+      );
+    },
     inspect: () => ({
+      ...(variation && exploration
+        ? {
+            exploration: activeExploration(
+              page,
+              exploration.input,
+              exploration.value,
+              variation.range,
+            ),
+          }
+        : {}),
       selection: [
         ...new Set(
           (canvasSelection.length
@@ -3241,6 +3332,12 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           ),
       },
       presentation: {
+        comparison:
+          agentPreview === undefined
+            ? (pair ?? null)
+            : agentPreview
+              ? "proposal"
+              : null,
         zoomBand: zoomBand(zoom),
         detailOverrides: hierarchy.detail,
       },
@@ -4365,7 +4462,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       }}
     />
   );
-  return createElement(
+  const content = createElement(
     ShortcutBindingsContext.Provider,
     { value: shortcutPreferences.bindings },
     <ArtifactComputationProvider session={session}>
@@ -4375,6 +4472,26 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         data-trial={trial || "combined"}
         data-interaction={explicit ? "A" : "B"}
       >
+        {pair &&
+          agentPreview === undefined &&
+          reviewHost.current &&
+          createPortal(
+            <DesignComparison
+              session={session}
+              pair={pair}
+              setPair={setDesigns}
+              editing={() =>
+                !!(
+                  workspaceEdits.read().editing ||
+                  exploration ||
+                  gestureActive ||
+                  session.foundation.preview() ||
+                  spatial.moving()
+                )
+              }
+            />,
+            reviewHost.current,
+          )}
         <CanvasMcp
           statusHost={mcpStatusHost}
           setupOpen={externalAgentSetupOpen}
@@ -4738,6 +4855,24 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                       </button>
                     ))
                   )}
+                  <button
+                    aria-pressed={!!pair}
+                    onClick={() =>
+                      setDesigns(
+                        pair
+                          ? undefined
+                          : {
+                              left: "original",
+                              right:
+                                page.active === "original"
+                                  ? contexts.at(-1)!.id
+                                  : page.active,
+                            },
+                      )
+                    }
+                  >
+                    Compare designs
+                  </button>
                   {(!artifactMode ||
                     !artifacts.length ||
                     page.plots.length > 0) && (
@@ -4755,7 +4890,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           });
                       }}
                     >
-                      Compare
+                      Overlay original
                     </button>
                   )}
                 </div>
@@ -5018,6 +5153,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             assistant: (assistantOpen || keepAssistantMounted) && (
               <CanvasAssistant
                 reviewHost={reviewHost}
+                setPreview={setAgentPreview}
+                showDesign={showDesign}
+                exploring={working !== page}
                 scope={hierarchy.scope}
                 key={acceptedDocument.document}
                 floating={assistantPresentation.floating}
@@ -6719,7 +6857,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           relationshipNav.follow(r, { kind: "source", row }),
                       }}
                     />
-                    {page.plots
+                    {working.plots
                       .filter((plot) => hierarchy.visible(plot.id))
                       .map((plot) => (
                         <CurveRegion
@@ -7648,5 +7786,20 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         )}
       </main>
     </ArtifactComputationProvider>,
+  );
+  return (
+    <ProposedCaption.Provider value={agentPreview ? "Proposed" : "Alternative"}>
+      <ProposedPage.Provider
+        value={
+          working === page
+            ? agentPreview === undefined
+              ? designPreview
+              : (agentPreview ?? undefined)
+            : undefined
+        }
+      >
+        {content}
+      </ProposedPage.Provider>
+    </ProposedCaption.Provider>
   );
 }

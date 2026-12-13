@@ -6,7 +6,9 @@ import {
   summarizeWorkspace,
   validateWorkspace,
 } from "../agent.ts";
-import { RegionSession } from "./document.ts";
+import { RegionSession, project, type Page } from "./document.ts";
+import { same } from "../notebook/math.ts";
+import { assessConstraint } from "./systemAssessment.ts";
 import { assistantObjectReference } from "./assistantReferences.ts";
 import {
   ASSISTANT_PERMISSIONS,
@@ -28,9 +30,12 @@ export type AssistantProposal = Readonly<{
   explanation: string;
   documentId: string;
   appliedDocumentId?: string;
-  status: "pending" | "applied" | "dismissed" | "stale";
+  status: "pending" | "applied" | "dismissed" | "stale" | "saved";
+  savedScenario?: string;
+  canSaveScenario?: boolean;
   diff: ReturnType<typeof compareWorkspaces> & {
     canvas: ReturnType<typeof canvasChanges>;
+    margins: { id: string; before: string | null; after: string | null }[];
   };
   validation: ReturnType<typeof validateWorkspace>;
 }>;
@@ -49,6 +54,8 @@ export function createCanvasAssistant(
     {
       proposal: AssistantProposal;
       plan: ReturnType<RegionSession["prepare"]>;
+      preview?: Page;
+      inputs?: { region: string; text: string }[];
     }
   >();
   const check = () => {
@@ -71,8 +78,10 @@ export function createCanvasAssistant(
     permissions = next;
     if (permissions === "read-only")
       for (const entry of proposals.values())
-        if (entry.proposal.status === "pending")
+        if (entry.proposal.status === "pending") {
+          entry.preview = undefined;
           entry.proposal = freeze({ ...entry.proposal, status: "dismissed" });
+        }
   };
   const view = (
     entry: typeof proposals extends Map<string, infer T> ? T : never,
@@ -94,6 +103,7 @@ export function createCanvasAssistant(
       );
     // Publish the exact prepared commands against the same baseline, with one Undo.
     session.atomic((staged) => staged.applyCommands(entry.plan.commands));
+    entry.preview = undefined;
     entry.proposal = freeze({
       ...entry.proposal,
       status: "applied",
@@ -239,8 +249,49 @@ export function createCanvasAssistant(
         throw Error(
           "Proposal limit reached; reconnect to start a new conversation",
         );
+      let preview: Page | undefined;
+      let inputs: { region: string; text: string }[] | undefined;
       const plan = session.prepare((staged) => {
         editCanvas(staged, batch, inspect);
+        // Only the local review surface gets the prepared worksheet. It is
+        // never serialized as part of a tool result or accepted as an edit.
+        const edits = (batch as { edits: { operation: string }[] }).edits;
+        if (permissions === "reviewed-edits") {
+          preview = staged.state;
+          if (edits.every((e) => e.operation === "updateEquation")) {
+            const current = project(session.state),
+              next = project(preview);
+            const rows = session.state.regions.filter(
+              (r) => current.texts[r.id] !== next.texts[r.id],
+            );
+            if (
+              rows.length &&
+              rows.length <= 50 &&
+              session.state.contexts.length < 16 &&
+              rows.every(({ id, source, external, data }) => {
+                const name = current.statements.get(id)?.name;
+                if (!name || source || external || data) return false;
+                const before = current.solved.values.get(name),
+                  after = next.solved.values.get(name);
+                return (
+                  before &&
+                  after &&
+                  same(before.dimension, after.dimension) &&
+                  !!before.absolute === !!after.absolute &&
+                  current.kinds[id] === "quantity" &&
+                  next.kinds[id] === "quantity" &&
+                  !current.errors.has(id) &&
+                  !next.errors.has(id) &&
+                  name === next.statements.get(id)?.name
+                );
+              })
+            )
+              inputs = rows.map(({ id }) => ({
+                region: id,
+                text: next.texts[id],
+              }));
+          }
+        }
         // A disposable candidate reader reuses the normal result-currency implementation.
         // It has no transport, storage, UI history or execution authority; the live owner is untouched.
         const inspection = new RegionSession(
@@ -262,12 +313,28 @@ export function createCanvasAssistant(
         );
         const candidate = bindLiveWorkspace(inspection);
         try {
+          const diff = compareWorkspaces(workspace, candidate);
+          const margins = diff.regions.flatMap(({ id, before, after }) =>
+            before?.constraint || after?.constraint
+              ? [
+                  {
+                    id,
+                    before:
+                      assessConstraint(session.state, id)?.summary ?? null,
+                    after: assessConstraint(staged.state, id)?.summary ?? null,
+                  },
+                ]
+              : [],
+          );
           return {
             diff: {
-              ...compareWorkspaces(workspace, candidate),
+              ...diff,
+              margins,
               canvas: canvasChanges(
                 inspectCanvas(session),
                 inspectCanvas(inspection),
+                session.state,
+                inspection.state,
               ),
             },
             validation: validateWorkspace(candidate),
@@ -283,9 +350,10 @@ export function createCanvasAssistant(
         explanation,
         documentId: plan.expected.id,
         status: "pending",
+        ...(inputs ? { canSaveScenario: true } : {}),
         ...plan.value,
       });
-      const entry = { proposal, plan };
+      const entry = { proposal, plan, preview, inputs };
       // Granting direct access never applies an older pending proposal.
       const result = permissions === "direct-edits" ? apply(entry) : proposal;
       proposals.set(proposal.id, entry);
@@ -294,6 +362,32 @@ export function createCanvasAssistant(
     proposals() {
       check();
       return [...proposals.values()].map(view);
+    },
+    preview(id: string) {
+      const entry = proposals.get(id);
+      return !closed && entry && view(entry).status === "pending"
+        ? entry.preview
+        : undefined;
+    },
+    keepScenario(id: string, name: string) {
+      check();
+      const entry = proposals.get(id);
+      if (
+        permissions === "read-only" ||
+        !entry?.inputs ||
+        view(entry).status !== "pending"
+      )
+        throw Error(
+          "Choose a current proposal that only changes assigned worksheet inputs.",
+        );
+      const savedScenario = session.saveScenario(name, entry.inputs);
+      entry.proposal = freeze({
+        ...entry.proposal,
+        status: "saved",
+        savedScenario,
+      });
+      entry.preview = undefined;
+      return savedScenario;
     },
     apply(id: string) {
       check();
@@ -309,8 +403,10 @@ export function createCanvasAssistant(
     dismiss(id: string) {
       check();
       const entry = proposals.get(id);
-      if (entry && entry.proposal.status === "pending")
+      if (entry && entry.proposal.status === "pending") {
+        entry.preview = undefined;
         entry.proposal = freeze({ ...entry.proposal, status: "dismissed" });
+      }
     },
     close() {
       closed = true;

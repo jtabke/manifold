@@ -6,7 +6,8 @@ export function previewPlacement(
   height: number,
 ) {
   const canvas =
-    target.closest(".er-canvas") ?? document.querySelector(".er-canvas");
+    target.closest(".er-canvas,.canvas-dashboard") ??
+    document.querySelector(".er-canvas");
   if (!canvas) return;
   const view = canvas.getBoundingClientRect(),
     gap = 9;
@@ -20,7 +21,7 @@ export function previewPlacement(
     rect,
     ...Array.from(
       canvas.querySelectorAll(
-        ".er-region math,.er-result,.er-condition,.er-note,.er-data,[data-plot-id],[data-view-id],[data-data-relation-id],.er-spatial-compare",
+        ".er-region math,.er-result,.er-condition,.er-note,.er-data,[data-plot-id],[data-model-id],[data-view-id],[data-data-relation-id],.er-spatial-compare",
       ),
       (node) => node.getBoundingClientRect(),
     ).filter(

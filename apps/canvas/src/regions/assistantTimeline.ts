@@ -1,3 +1,4 @@
+import type { AssistantExploration } from "./assistantExploration";
 import type { AssistantObjectReference } from "./assistantReferences";
 import type { AssistantScreenshot } from "./assistantScreenshots";
 import type { AssistantSettings } from "./assistantSettings";
@@ -8,6 +9,7 @@ export type AssistantTurn = {
   images: readonly AssistantScreenshot[];
   selection: string[];
   focusLabel?: string;
+  exploration?: AssistantExploration;
   answer: string;
   references: AssistantObjectReference[];
   settings?: AssistantSettings;

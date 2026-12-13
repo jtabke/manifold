@@ -29,7 +29,15 @@ type Props = {
   scope?: string;
   objects: readonly AssistantFocusObject[];
   busy: boolean;
-  resolve: (proposal: AssistantProposal, apply: boolean) => string | undefined;
+  preview: (id: string) => RegionSession["state"] | undefined;
+  setPreview: (page: RegionSession["state"] | null | undefined) => void;
+  showDesign: (id: string) => void;
+  exploring: boolean;
+  resolve: (
+    proposal: AssistantProposal,
+    apply: boolean,
+    scenarioName?: string,
+  ) => string | undefined;
   reveal: (id: string, input?: string) => Promise<boolean>;
 };
 
@@ -312,6 +320,10 @@ function Review({
   resolve,
   reveal,
   navigation,
+  preview,
+  setPreview,
+  exploring,
+  showDesign,
 }: Props & { proposal: AssistantProposal; navigation: React.ReactNode }) {
   const [expanded, setExpanded] = useState(false);
   const [selected, select] = useState(0);
@@ -323,6 +335,29 @@ function Review({
     return assistantReviewChanges(proposal, (id) => names.get(id));
   }, [proposal.diff, objects]);
   const stale = proposal.status === "stale";
+  const [showProposed, toggleProposed] = useState(true);
+  const [name, setName] = useState<string>();
+  const candidate =
+    !stale && !exploring && proposal.diff.regions.length
+      ? preview(proposal.id)
+      : undefined;
+  // A review in Current mode also hides the saved design comparison.
+  const visible = collapsed
+    ? undefined
+    : showProposed && candidate
+      ? candidate
+      : null;
+  useLayoutEffect(() => {
+    setPreview(visible);
+    return () => setPreview(undefined);
+  }, [visible, setPreview]);
+  const save = () => {
+    if (name === undefined || !name.trim() || busy || exploring || stale)
+      return;
+    const error = resolve(proposal, true, name);
+    if (error) setFeedback(error);
+    else showDesign(session.state.contexts.at(-1)!.id);
+  };
   const issues = proposal.validation.issues;
   const active = changes[selected];
   const effects = changes.filter((c) => c.effect).length;
@@ -383,7 +418,7 @@ function Review({
     : changes.length + " " + (changes.length === 1 ? "change" : "changes");
   return (
     <div className="ar-layer">
-      {!stale && !collapsed && (
+      {!stale && !collapsed && (!candidate || showProposed) && (
         <Highlights {...{ changes, session, scope, proposal, selected }} />
       )}
       <section
@@ -395,7 +430,8 @@ function Review({
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.stopPropagation();
-            if (expanded) setExpanded(false);
+            if (name !== undefined) setName(undefined);
+            else if (expanded) setExpanded(false);
             else setCollapsed(!collapsed);
           }
         }}
@@ -417,6 +453,28 @@ function Review({
             {collapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
           {navigation}
+          {candidate && !collapsed && (
+            <div
+              className="ar-preview-toggle"
+              role="group"
+              aria-label="Canvas preview"
+            >
+              <button
+                type="button"
+                aria-pressed={!showProposed}
+                onClick={() => toggleProposed(false)}
+              >
+                Current
+              </button>
+              <button
+                type="button"
+                aria-pressed={showProposed}
+                onClick={() => toggleProposed(true)}
+              >
+                Proposed
+              </button>
+            </div>
+          )}
           {!collapsed && otherIssues.length > 0 && (
             <span className="ar-issues">
               <CircleAlert size={13} />
@@ -446,6 +504,27 @@ function Review({
                   {" · "}
                   {failures[0].failedCheck}
                 </span>
+              </div>
+            )}
+            {!stale && proposal.diff.margins.length > 0 && (
+              <div className="ar-margins">
+                {proposal.diff.margins
+                  .slice(0, expanded ? undefined : 1)
+                  .map((m) => (
+                    <div key={m.id}>
+                      <span>
+                        {proposal.diff.margins.length > 1
+                          ? changes.find((c) => c.id === m.id)?.label
+                          : "Check margin"}
+                      </span>
+                      <span>
+                        {m.before ?? "—"} → {m.after ?? "—"}
+                      </span>
+                    </div>
+                  ))}
+                {!expanded && proposal.diff.margins.length > 1 && (
+                  <small>+{proposal.diff.margins.length - 1} more checks</small>
+                )}
               </div>
             )}
             {expanded ? (
@@ -510,33 +589,92 @@ function Review({
               <p>{proposal.explanation}</p>
             )}
             {feedback && !stale && <p role="alert">{feedback}</p>}
-            <footer>
-              <button
-                type="button"
-                aria-expanded={expanded}
-                onClick={() => {
-                  setExpanded(!expanded);
-                  setFeedback("");
+            {exploring && (
+              <p role="status">
+                Finish the current exploration to review this edit.
+              </p>
+            )}
+            {name !== undefined && !stale ? (
+              <form
+                className="ar-save"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  save();
                 }}
               >
-                {expanded ? "Hide changes" : "Review changes"}
-                {expanded ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-              </button>
-              <button type="button" onClick={() => resolve(proposal, false)}>
-                <X size={14} />
-                Dismiss
-              </button>
-              <button
-                type="button"
-                className="ar-apply"
-                disabled={stale || busy}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setFeedback(resolve(proposal, true) ?? "")}
-              >
-                <Check size={15} />
-                Apply edit
-              </button>
-            </footer>
+                <label>
+                  Alternative name
+                  <input
+                    autoFocus
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    maxLength={80}
+                    placeholder="e.g. Lower power"
+                  />
+                </label>
+                <small>
+                  Keep these inputs and leave the working design unchanged.
+                </small>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setName(undefined);
+                    setFeedback("");
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="ar-apply"
+                  disabled={!name.trim() || busy || exploring}
+                >
+                  Save alternative
+                </button>
+              </form>
+            ) : (
+              <footer>
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  onClick={() => {
+                    setExpanded(!expanded);
+                    setFeedback("");
+                  }}
+                >
+                  {expanded ? "Hide changes" : "Review changes"}
+                  {expanded ? (
+                    <ChevronDown size={14} />
+                  ) : (
+                    <ChevronUp size={14} />
+                  )}
+                </button>
+                {proposal.canSaveScenario && !stale && (
+                  <button
+                    type="button"
+                    className="ar-keep"
+                    disabled={busy || exploring}
+                    onClick={() => setName("")}
+                  >
+                    Keep as alternative
+                  </button>
+                )}
+                <button type="button" onClick={() => resolve(proposal, false)}>
+                  <X size={14} />
+                  Dismiss
+                </button>
+                <button
+                  type="button"
+                  className="ar-apply"
+                  disabled={stale || busy || exploring}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setFeedback(resolve(proposal, true) ?? "")}
+                >
+                  <Check size={15} />
+                  Apply edit
+                </button>
+              </footer>
+            )}
           </>
         )}
       </section>

@@ -457,6 +457,11 @@ export function useCanvasAssistant(
               current.activeTools.delete(id);
               updateTurn(requestId, (turn) => ({
                 ...turn,
+                ...(name === "inspect_canvas" &&
+                "exploration" in result &&
+                result.exploration
+                  ? { exploration: result.exploration }
+                  : {}),
                 references: references.length
                   ? [
                       ...new Map(
@@ -713,13 +718,20 @@ export function useCanvasAssistant(
       );
     }
   };
-  const resolve = (proposal: AssistantProposal, apply: boolean) => {
+  const resolve = (
+    proposal: AssistantProposal,
+    apply: boolean,
+    scenarioName?: string,
+  ) => {
     try {
       if (apply && edits.read().editing)
         throw Error(
           "Finish or cancel the current canvas edit before applying this proposal.",
         );
-      if (apply) bridge.current?.assistant.apply(proposal.id);
+      if (!bridge.current) throw Error("Reconnect to review this edit.");
+      if (apply && scenarioName !== undefined)
+        bridge.current.assistant.keepScenario(proposal.id, scenarioName);
+      else if (apply) bridge.current.assistant.apply(proposal.id);
       else bridge.current?.assistant.dismiss(proposal.id);
       setError("");
       sync();
@@ -735,6 +747,7 @@ export function useCanvasAssistant(
     connection,
     turns,
     proposals,
+    preview: (id: string) => bridge.current?.assistant.preview(id),
     busy,
     submitting,
     queue,

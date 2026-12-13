@@ -138,6 +138,21 @@ export function assistantReviewChanges(
     });
     if (inputs.length === 1) change.input = inputs[0].id;
   }
+  for (const {
+    id,
+    before,
+    after,
+    assignments,
+    replacements,
+  } of canvas.scenarios) {
+    add(id, "scenario", (after ?? before!).label, before, after, (s) =>
+      s.active
+        ? replacements
+          ? "Replace inputs · " + replacements.join(" · ")
+          : "Working design"
+        : Object.values(assignments ?? {}).join(" · ") || "Saved alternative",
+    );
+  }
   for (const { id, before, after } of canvas.plots) {
     const plot = after ?? before!;
     const x = symbol(plot.input),

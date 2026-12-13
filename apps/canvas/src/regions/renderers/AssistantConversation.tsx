@@ -1,3 +1,5 @@
+import { AssistantExplorationCard } from "./AssistantExplorationCard";
+import type { AssistantCanvasPort } from "../assistantCanvas";
 import { lazy, Suspense, useEffect, useState } from "react";
 import {
   Check,
@@ -84,6 +86,10 @@ function ProposalReview({
   );
   const nonCurrent = proposal.validation.issues.length - warnings.length;
   const canvasChanges = [
+    ...proposal.diff.canvas.scenarios.map((change) => ({
+      ...change,
+      kind: "Scenario",
+    })),
     ...proposal.diff.canvas.drawings.map((change) => ({
       ...change,
       kind: "Drawing",
@@ -113,6 +119,7 @@ function ProposalReview({
           {
             {
               pending: "Not applied",
+              saved: "Saved as alternative",
               applied: "Applied",
               dismissed: "Dismissed",
               stale: "Stale",
@@ -490,6 +497,7 @@ export function AssistantConversation({
   reveal,
   editPrompt,
   reuseFocus,
+  startExploration,
   hasDraft,
 }: {
   turns: AssistantTurn[];
@@ -499,6 +507,7 @@ export function AssistantConversation({
   resolve: (proposal: AssistantProposal, apply: boolean) => void;
   reveal: (id: string, input?: string) => Promise<boolean>;
   reuseFocus?: (ids: string[]) => void;
+  startExploration?: AssistantCanvasPort["startExploration"];
   editPrompt: (
     value: string,
     images: AssistantTurn["images"],
@@ -564,11 +573,22 @@ export function AssistantConversation({
                   reveal={reveal}
                 />
               </Suspense>
-            ) : turn.phase === "complete" && !reviews.length ? (
+            ) : turn.phase === "complete" &&
+              !reviews.length &&
+              !turn.exploration ? (
               <p className="assistant-empty-response">
                 The model finished without returning a written answer.
               </p>
             ) : null}
+            {turn.phase === "complete" &&
+              turn.exploration &&
+              startExploration && (
+                <AssistantExplorationCard
+                  offer={turn.exploration}
+                  start={startExploration}
+                  disabled={busy}
+                />
+              )}
             {interrupted && (
               <div className="assistant-turn-notice" data-phase={turn.phase}>
                 <p>

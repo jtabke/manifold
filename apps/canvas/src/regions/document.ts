@@ -1661,6 +1661,128 @@ export class RegionSession {
       staged.apply(edit.page);
     });
   }
+  /** Save a snapshot of assigned inputs without switching the working design.
+   * Relationships stay shared, just as they do for Vary and Keep. */
+  saveScenario(
+    name: string,
+    inputs: readonly { region: string; text: string }[],
+  ) {
+    const label = name.trim();
+    if (!label || name.length > 80 || /[\r\n]/.test(name))
+      throw Error("Choose a name of 1–80 characters on one line.");
+    if (
+      this.state.contexts.some(
+        (c) => c.label.trim().toLowerCase() === label.toLowerCase(),
+      )
+    )
+      throw Error("Choose a different name for this alternative.");
+    if (
+      inputs.length > 50 ||
+      new Set(inputs.map((i) => i.region)).size !== inputs.length
+    )
+      throw Error("Choose up to 50 distinct assigned inputs.");
+    return this.withDraft((staged) => {
+      const before = project(this.state);
+      const id = staged.branch();
+      for (const { region, text } of inputs) {
+        const source = this.state.regions.find((r) => r.id === region);
+        if (
+          !source ||
+          source.source ||
+          source.external ||
+          source.data ||
+          before.kinds[region] !== "quantity" ||
+          before.errors.has(region) ||
+          !text.trim()
+        )
+          throw Error("Choose a resolved, editable assigned input.");
+        const result = staged.write(region, text);
+        if (!result.ok) throw Error(result.error);
+      }
+      const after = project(staged.state);
+      if (
+        inputs.some(
+          ({ region }) =>
+            after.kinds[region] !== "quantity" ||
+            after.errors.has(region) ||
+            [...after.errors.keys()].some((key) =>
+              ancestors(after, key).includes(region),
+            ),
+        )
+      )
+        throw Error(
+          "Resolve the affected calculation before keeping an alternative.",
+        );
+      this.apply(
+        {
+          ...staged.state,
+          active: this.state.active,
+          contexts: staged.state.contexts.map((c) =>
+            c.id === id ? { ...c, label } : c,
+          ),
+        },
+        true,
+      );
+      return id;
+    });
+  }
+  /** Promote compatible assumptions in one publication. Preserve the saved
+   * scenario, authored equations, and all other scenarios. */
+  promoteScenario(id: string) {
+    const source = this.state.contexts.find((c) => c.id === id);
+    if (!source || id === "original")
+      throw Error("Choose a saved alternative.");
+    this.withDraft((staged) => {
+      staged.switchContext("original");
+      const current = project(staged.state);
+      const candidate = project(this.state, id);
+      const changed = this.state.regions.filter(
+        (r) => current.texts[r.id] !== candidate.texts[r.id],
+      );
+      for (const row of changed) {
+        const key = row.id;
+        const a = current.statements.get(key),
+          b = candidate.statements.get(key);
+        const old = a && current.solved.values.get(a.name),
+          next = b && candidate.solved.values.get(b.name);
+        if (
+          row.source ||
+          row.data ||
+          row.external ||
+          !a ||
+          !b ||
+          !old ||
+          !next ||
+          a.name !== b.name ||
+          current.kinds[key] !== "quantity" ||
+          candidate.kinds[key] !== "quantity" ||
+          current.errors.has(key) ||
+          candidate.errors.has(key) ||
+          !same(old.dimension, next.dimension) ||
+          !!old.absolute !== !!next.absolute
+        )
+          throw Error(
+            "This alternative no longer matches the original input names or units.",
+          );
+        const result = staged.write(key, candidate.texts[key]);
+        if (!result.ok) throw Error(result.error);
+      }
+      const after = project(staged.state);
+      if (
+        changed.some(
+          (r) =>
+            after.errors.has(r.id) ||
+            [...after.errors.keys()].some((key) =>
+              ancestors(after, key).includes(r.id),
+            ),
+        )
+      )
+        throw Error(
+          "Resolve the affected calculation before promoting this alternative.",
+        );
+      this.apply(staged.state, true);
+    });
+  }
   branch(): string {
     if (this.state.contexts.length >= 16)
       throw Error("This workspace supports up to 16 scenarios.");

@@ -1,0 +1,110 @@
+.design-comparison {
+  position: absolute;
+  z-index: 83;
+  top: 14px;
+  right: 14px;
+  width: min(450px, calc(100% - 28px));
+  box-sizing: border-box;
+  max-height: calc(100% - 28px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--canvas-border);
+  border-radius: 14px;
+  box-shadow: 0 8px 28px var(--canvas-shadow);
+  background: var(--canvas-surface);
+  color: var(--canvas-text);
+  font-size: 13px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.design-comparison header,
+.design-comparison footer {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.design-comparison header svg {
+  color: var(--canvas-accent);
+}
+.design-comparison header button {
+  margin-left: auto;
+}
+.design-comparison .design-values {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.design-comparison table {
+  font-size: 12px;
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+}
+.design-comparison :is(th, td) {
+  padding: 9px 5px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid var(--canvas-border);
+}
+.design-comparison th {
+  font-weight: 500;
+}
+.design-comparison thead {
+  position: sticky;
+  top: 0;
+  background: var(--canvas-surface);
+  color: var(--canvas-muted);
+}
+.design-comparison select {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  background: var(--canvas-bg);
+  border-radius: 6px;
+  border: 1px solid var(--canvas-border);
+  padding: 6px;
+  color: var(--canvas-text);
+}
+.design-comparison td small {
+  display: block;
+  font-size: 11px;
+}
+.design-comparison td[data-pass="false"] small,
+.design-comparison p[role="alert"] {
+  color: var(--canvas-danger);
+}
+.design-comparison td[data-pass="true"] small {
+  color: var(--canvas-success);
+}
+.design-comparison p {
+  font-size: 12px;
+  margin: 0;
+  color: var(--canvas-muted);
+  overflow-wrap: anywhere;
+}
+.design-comparison footer {
+  justify-content: flex-end;
+}
+.design-comparison footer button:last-child {
+  background: var(--canvas-accent-strong);
+  color: var(--canvas-on-accent);
+  border-radius: 7px;
+  padding: 7px 12px;
+}
+.er-app .er-contexts button {
+  max-width: min(210px, 38vw);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 600px) {
+  .design-comparison {
+    top: auto;
+    bottom: 10px;
+    max-height: 64%;
+    padding: 10px;
+  }
+}

@@ -1,0 +1,181 @@
+import { expect } from "@playwright/test";
+import { startCompanion } from "../../assistant/src/server.mjs";
+import {
+  baseUrl,
+  openCanvasPage,
+  withCanvasBrowser,
+} from "./browser-harness.mjs";
+import { readWorkspace } from "./browser-workspace.mjs";
+import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
+import { RegionSession } from "../src/regions/document.ts";
+
+await withCanvasBrowser(async (browser) => {
+  const session = new RegionSession();
+  const [supply, , , power] = [
+    "supply = 12 V",
+    "resistance = 8 ohm",
+    "current = supply / resistance",
+    "power = supply * current",
+    "power <= 24 W",
+  ].map((text, i) => {
+    const id = session.create({ x: 55, y: 50 + i * 78 });
+    expect(session.write(id, text).ok).toBe(true);
+    return id;
+  });
+  const plot = session.addPlot(power, supply);
+  session.move(plot, { x: 500, y: 60 });
+  const model = session.createModelFromPlot(plot, {
+    name: "Heater power",
+    at: { x: 250, y: 65 },
+  });
+  const storage = legacyWorkspace(session.state, []);
+  session.dispose();
+  let active,
+    rejected = false;
+  const companion = await startCompanion({
+    port: 0,
+    origins: [new URL(baseUrl()).origin],
+    createSession: async (call) => ({
+      configureCanvas(settings) {
+        return settings;
+      },
+      subscribe() {},
+      async abort() {},
+      dispose() {},
+      async prompt(text) {
+        if (text.startsWith("Inspect live")) {
+          active = (await call("inspect_canvas", {}, undefined)).attention
+            .exploration;
+          return;
+        }
+        if (text.startsWith("Invalid range")) {
+          try {
+            await call(
+              "inspect_canvas",
+              { exploration: { input: supply, low: 20, high: 12 } },
+              undefined,
+            );
+          } catch {
+            rejected = true;
+          }
+          return;
+        }
+        await call(
+          "inspect_canvas",
+          {
+            exploration: {
+              input: supply,
+              output: power,
+              low: 12,
+              high: 20,
+              step: 0.5,
+              unit: "V",
+            },
+          },
+          undefined,
+        );
+      },
+    }),
+  });
+  try {
+    const { page, errors } = await openCanvasPage(browser, {
+      url: null,
+      storage,
+      viewport: { width: 1280, height: 900 },
+    });
+    await page.route("**/api/assistant/configuration", (route) =>
+      route.fulfill({
+        json: {
+          defaultProvider: "test",
+          defaultModel: "test",
+          providers: [
+            {
+              id: "test",
+              name: "Test",
+              configured: true,
+              models: [{ id: "test", name: "Test" }],
+            },
+          ],
+        },
+      }),
+    );
+    await page.route("**/api/assistant/connect", (route) =>
+      route.fulfill({ json: { url: companion.url } }),
+    );
+    await page.goto(baseUrl());
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const panel = page.locator(".canvas-assistant");
+    const card = page.locator('[data-model-id="' + model + '"]:visible');
+    const input = panel.getByRole("textbox", {
+      name: "Ask about or edit the canvas",
+    });
+    const send = async (text) => {
+      await input.fill(text);
+      await input.press("Enter");
+    };
+    const start = button("Explore supply · 12–20 V");
+    const vary = page.getByRole("complementary", { name: "Explore supply" });
+    const slider = vary.getByRole("slider", { name: "Vary supply" });
+    await button("Ask agent about Heater power").click();
+    const before = await readWorkspace(page);
+    await button("Explore a range").click();
+    await expect(input).toHaveValue(/interactive exploration/);
+    await send("Invalid range");
+    await expect.poll(() => rejected).toBe(true);
+    await expect(start).toHaveCount(0);
+    await send("Explore 12 to 20 V");
+    await expect(start).toBeEnabled();
+    await expect(
+      panel.getByRole("region", { name: "Exploration of supply" }),
+    ).toContainText("18 W → 50 W");
+    await expect(vary).toHaveCount(0);
+    await start.click();
+    await expect(vary).toBeVisible();
+    await expect(slider).toHaveAttribute("min", "12");
+    await expect(slider).toHaveAttribute("max", "20");
+    await expect(vary.getByLabel("Exploration step")).toHaveValue("0.5");
+    await slider.press("ArrowRight");
+    await expect(vary.getByLabel("Exploration value supply")).toHaveValue(
+      "12.5",
+    );
+    await vary.getByLabel("Exploration value supply").fill("16");
+    await vary.getByLabel("Exploration value supply").press("Enter");
+    await expect(card).toContainText("32 W");
+    await expect(vary).toContainText("Fail");
+    const domain = card.locator(".mx-chart svg text");
+    await expect(domain.filter({ hasText: /^20$/ })).toHaveCount(1);
+    await expect(vary).toBeInViewport({ ratio: 1 });
+    await expect(card).toHaveAttribute("data-folded", "true");
+    expect((await readWorkspace(page)).document.id).toBe(before.document.id);
+    await send("Inspect live");
+    await expect
+      .poll(() => active)
+      .toEqual({
+        input: supply,
+        unit: "V",
+        value: 16,
+        low: 12,
+        high: 20,
+        step: 0.5,
+      });
+    await vary.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(card).toContainText("18 W");
+    await expect(domain.filter({ hasText: /^19.8$/ })).toHaveCount(1);
+    expect((await readWorkspace(page)).document.id).toBe(before.document.id);
+    await start.click();
+    await slider.press("ArrowRight");
+    await vary.getByRole("button", { name: "Accept value" }).click();
+    await expect(vary).toHaveCount(0);
+    await start.click();
+    await expect(panel.getByRole("alert")).toContainText("worksheet changed");
+    await expect(vary).toHaveCount(0);
+    await button("Undo").click();
+    await expect(card).toContainText("18 W");
+    expect(errors).toEqual([]);
+  } finally {
+    await companion.close();
+  }
+});
+console.log(
+  "Agent range card, explicit Vary, live folded response, preview inspection, cancellation, acceptance, stale refusal and Undo passed.",
+);
