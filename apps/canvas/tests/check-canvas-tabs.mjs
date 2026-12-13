@@ -26,6 +26,16 @@ s.createWorksheetModel({
   outputs: [y],
   presentation: { folded: true },
 });
+const z = s.create();
+assert.ok(s.write(z, "z = 3*y").ok);
+const receiver = "model-receiver";
+s.createWorksheetModel({
+  id: receiver,
+  name: "Receiver",
+  members: [z],
+  inputs: [y],
+  outputs: [z],
+});
 const initial = firstTab();
 const camera = { x: -22, y: 130, zoom: 0.85 };
 const root = withCurrent(initial, {
@@ -68,7 +78,23 @@ assert.equal(
     .items.length,
   1,
 );
-const inspect = () => ({ tabs });
+const board = {
+  ...root.items[0],
+  id: "dashboard",
+  name: "Dashboard",
+  dashboard: [receiver, model],
+};
+const withBoard = { ...tabs, items: [...tabs.items, board] };
+assert.equal(activateTab(withBoard, board.id).compare, undefined);
+assert.deepEqual(
+  restore({
+    ...withBoard,
+    items: [{ ...board, dashboard: [model, "missing", model] }],
+    active: board.id,
+  }).items[0].dashboard,
+  [model],
+);
+const inspect = () => ({ tabs: withBoard });
 const assistant = createCanvasAssistant(s, inspect);
 const mcp = createMcpCanvas(
   s,
@@ -88,6 +114,19 @@ try {
   );
   const discovery = await mcp.call("read", "inspect_canvas", {});
   assert.equal(discovery.attention.tabs.compare, detail.id);
+  const boardRequest = { tabIds: [board.id] };
+  const boardRead = await mcp.call("read", "inspect_canvas", boardRequest);
+  assert.deepEqual(read(boardRequest).tabViews, boardRead.tabViews);
+  assert.deepEqual(boardRead.tabViews[0].dashboard, [receiver, model]);
+  assert.deepEqual(boardRead.tabViews[0].objectIds, [receiver, model]);
+  assert.deepEqual(boardRead.tabViews[0].connections, [
+    { from: model, to: receiver, source: y, target: z },
+  ]);
+  assert.deepEqual(
+    read({ ...boardRequest, offset: 1 }).tabViews[0].connections,
+    [],
+  );
+  assert.throws(() => read({ ...boardRequest, dashboard: [] }));
   const request = { tabIds: [root.active, detail.id] };
   const { tabViews } = await mcp.call("read", "inspect_canvas", request);
   assert.deepEqual(read(request).tabViews, tabViews);

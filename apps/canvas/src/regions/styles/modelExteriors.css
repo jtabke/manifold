@@ -1,0 +1,263 @@
+/* Pick an exterior without obscuring it or resizing controls with the canvas. */
+.er-app .model-appearance-options[popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(314px, calc(100vw - 20px));
+  max-height: calc(100dvh - 20px);
+  overflow: auto;
+  gap: 10px;
+  padding: 16px;
+  font-family: var(--font-body, sans-serif);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--canvas-text);
+}
+.er-app .model-appearance-options[popover] label {
+  grid-template-columns: 80px minmax(0, 1fr);
+  color: var(--canvas-muted);
+}
+.er-app .model-appearance-options[popover] select {
+  width: 100%;
+  color: var(--canvas-text);
+  text-overflow: ellipsis;
+}
+.er-app .model-appearance-options[popover] small {
+  font-size: 12px;
+  color: var(--canvas-muted);
+}
+.er-app .model-appearance-options[popover] > button:last-child {
+  justify-self: end;
+}
+.er-app .model-appearance-trigger[aria-expanded="true"],
+.nm-object.is-selected .model-appearance-trigger {
+  opacity: 1;
+}
+.nm-object:not(.is-system-exterior) .nm-state[hidden] {
+  display: none;
+}
+.nm-object[data-dashboard] {
+  position: relative;
+  box-sizing: border-box;
+  align-self: start;
+  width: 100%;
+  min-width: 0;
+}
+.nm-object[data-dashboard] header > button:first-child {
+  opacity: 1;
+  margin-left: 0;
+}
+.nm-object[data-distant] {
+  width: 290px;
+  padding: 10px 14px;
+  background: var(--canvas-bg);
+  border-left: 2px solid var(--canvas-accent);
+}
+.nm-object[data-distant] .nm-silhouette {
+  display: grid;
+  gap: 3px;
+  margin-top: 10px;
+}
+.nm-silhouette .nm-result-label {
+  color: var(--canvas-muted);
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.nm-silhouette .nm-key-result {
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+  font-size: 35px !important;
+}
+.nm-object[data-distant] header > :is(button, .model-appearance) {
+  opacity: 0;
+}
+.nm-object[data-distant]:is(:hover, .is-selected, :focus-within)
+  header
+  > :is(button, .model-appearance) {
+  opacity: 1;
+}
+.nm-object[data-distant] .nm-check {
+  font-size: 16px;
+}
+.nm-object[data-distant] footer {
+  margin-top: 2px;
+}
+.nm-object[data-distant] footer > :is(button, select) {
+  font-size: 15px;
+  max-width: 155px;
+}
+.nm-object .nm-ports > .nm-brief-inputs {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+}
+.nm-object:not([data-dashboard]).is-compact:not(.is-system-exterior) {
+  width: 290px;
+}
+.nm-object .nm-check button {
+  display: block;
+  line-height: 1.35;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.nm-object .mx-ports,
+.mx-ports .mx-port-list {
+  display: grid;
+  gap: 6px;
+}
+.mx-ports .mx-port-list {
+  max-height: 280px;
+  overflow: auto;
+}
+.mx-ports small {
+  color: var(--canvas-muted);
+  font-size: 11px;
+}
+.mx-input,
+.er-app button.mx-output {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  color: var(--canvas-text);
+  padding: 4px 0;
+  text-align: left;
+  font-size: 14px;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+.mx-input > button:first-child,
+.mx-output > span {
+  color: var(--canvas-muted);
+  text-align: left;
+  min-width: 0;
+}
+.er-app .mx-input .er-number,
+.mx-output b {
+  color: var(--canvas-text);
+  font:
+    18px "Cambria Math",
+    Georgia,
+    serif;
+  white-space: normal;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.er-app .mx-parameters > .mx-output,
+.er-app .mx-results .mx-output:not(:first-child) {
+  border-top: 1px solid var(--canvas-border);
+  border-radius: 0;
+  padding-top: 9px;
+}
+.mx-results .mx-output:first-child b,
+.mx-parameters > .mx-output b {
+  font-size: 24px;
+}
+.mx-interface {
+  font-size: 12px;
+  margin-top: 8px;
+}
+.mx-interface summary {
+  color: var(--canvas-accent);
+  cursor: pointer;
+}
+.mx-preview .cc-plot {
+  padding: 0;
+  height: auto;
+  gap: 4px;
+  font-size: 13px;
+}
+.mx-preview .cc-plot svg {
+  display: block;
+  width: 100%;
+  font-size: 15px;
+  max-height: 170px;
+}
+.mx-preview .mx-source {
+  font-size: 11px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mx-preview .mx-input {
+  background: var(--canvas-surface);
+  border-radius: 5px;
+  padding: 3px 6px;
+  margin-top: 6px;
+}
+.mx-preview .mx-math {
+  font-size: 21px;
+}
+.nm-object[data-folded] .mx-preview {
+  margin: 4px 0;
+}
+.nm-object[data-folded] .mx-math {
+  font-size: 18px;
+}
+.nm-object[data-folded] .mx-evaluated {
+  margin: 0;
+}
+.nm-object[data-folded] .mx-source {
+  margin-top: 4px;
+}
+.mx-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22% minmax(0, 1fr);
+  margin: 6px 0;
+  align-items: stretch;
+}
+.mx-flow svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.mx-flow path {
+  stroke: var(--canvas-accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.mx-diagram-ports {
+  display: grid;
+  grid-auto-rows: 1fr;
+  align-items: center;
+}
+.er-app .mx-diagram-ports button {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 7px;
+  color: var(--canvas-muted);
+  background: var(--canvas-surface);
+  border: 1px solid var(--canvas-border);
+  border-radius: 6px;
+  font-size: 11px;
+  text-align: left;
+}
+.mx-diagram-ports button:is(:hover, :focus-visible) {
+  border-color: var(--canvas-accent);
+}
+.mx-diagram-ports button > * {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mx-diagram-ports b {
+  font-weight: 500;
+  color: var(--canvas-text);
+  font-size: 13px;
+}
+.mx-flow [data-muted] {
+  opacity: 0.28;
+}
+.mx-diagram small {
+  color: var(--canvas-muted);
+  font-size: 11px;
+}

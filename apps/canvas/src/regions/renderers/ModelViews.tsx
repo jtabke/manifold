@@ -338,6 +338,8 @@ export function ModelObject({
   math,
   highlight,
   system = false,
+  distant = false,
+  dashboard = false,
   related,
   scrub,
   followModel,
@@ -364,13 +366,18 @@ export function ModelObject({
   math: (id: string) => ReactNode;
   highlight?: string;
   system?: boolean;
+  distant?: boolean;
+  dashboard?: boolean;
   related?: boolean;
   scrub?: (id: string) => Scrub | undefined;
   followModel?: (id: string) => void;
   tone?: "available" | "required" | "both" | "condition";
 }) {
   const folded = !system && model.presentation?.folded === true,
-    level = folded ? "compact" : preferredLevel,
+    far = distant && !folded && !dashboard,
+    level = folded || far ? "compact" : preferredLevel,
+    kind = model.presentation?.exterior?.kind || "interface",
+    custom = kind !== "interface",
     p = project(page),
     boundary = modelBoundary(page, model.members),
     inside = boundary.inside,
@@ -379,7 +386,7 @@ export function ModelObject({
       boundary.requiredOutputs.some((id) => !model.outputs.includes(id)),
     exterior = modelExterior(page, model, datasets),
     blocked = exterior.computation === "incomplete",
-    checks = modelChecks(page, model).filter((c) => folded || c.pass !== null),
+    checks = modelChecks(page, model),
     issues = checks.filter((c) => !c.pass),
     failed = issues.length > 0,
     result = model.presentation?.primaryOutput || model.outputs[0],
@@ -392,10 +399,11 @@ export function ModelObject({
           : exterior.computation === "current"
             ? "Evaluated"
             : "Defined · not evaluated";
-  const briefInputs = exteriorPorts(page, model, highlight).slice(
-    0,
-    system ? 3 : 2,
-  );
+  const briefInputs = exteriorPorts(
+    page,
+    model,
+    highlight ?? model.presentation?.exploreInput,
+  ).slice(0, system ? 3 : 2);
   const portTitle = (id: string) =>
     p.statements.has(id) ? quantityTitle(id, page) : modelLabel(page, id);
   const portValue = (id: string) =>
@@ -406,18 +414,120 @@ export function ModelObject({
   const moreOutputs = model.outputs.length - 1;
   const destinations = [...new Set(exterior.feeds.map((f) => f.model))];
   const shortName = (name: string) => name.replace(/^\d+\s*·\s*/, "");
+  const keyResult = (
+    <>
+      <small className="nm-result-label">
+        {result ? portTitle(result) : "Model"}
+      </small>
+      <button
+        className="nm-key-result"
+        data-quantity-id={result}
+        aria-label={
+          result
+            ? `Inspect model output ${modelLabel(page, result)}`
+            : "Enter model"
+        }
+        aria-pressed={!!result && result === highlight}
+        onClick={() => (result ? inspect(result) : enter())}
+      >
+        {result ? portValue(result) : `${model.members.length} objects`}
+      </button>
+    </>
+  );
+  const inputRows = (ids: string[]) =>
+    ids.length > 0 && (
+      <div className="nm-brief-inputs" aria-label="Model inputs">
+        {ids.map((id) => {
+          const control = scrub?.(id);
+          return (
+            <div
+              key={id}
+              data-quantity-id={id}
+              className={id === highlight ? "is-highlighted" : ""}
+            >
+              <button
+                aria-label={`Inspect model input ${modelLabel(page, id)}`}
+                onClick={() => inspect(id)}
+              >
+                {portTitle(id)}
+              </button>
+              <ScrubNumber
+                name={`${control ? "Vary" : "Inspect"} ${modelLabel(page, id)}`}
+                title={
+                  control
+                    ? "Drag to vary · click for definition"
+                    : "Inspect definition"
+                }
+                scrub={control}
+                edit={() => inspect(id)}
+              >
+                {portValue(id)}
+              </ScrubNumber>
+            </div>
+          );
+        })}
+      </div>
+    );
+  const outputRows = model.outputs.length > 0 && (
+    <div className="nm-ports nm-outputs">
+      <small>OUTPUTS</small>
+      {model.outputs.map((id) => (
+        <div key={id}>
+          <button
+            aria-label={`Inspect model output ${modelLabel(page, id)}`}
+            data-quantity-id={id}
+            aria-pressed={id === highlight}
+            onClick={() => inspect(id)}
+          >
+            <span>{modelLabel(page, id)}</span>
+            <b>{modelValue(page, id, datasets)}</b>
+          </button>
+          <button
+            aria-label={`Connect model output ${modelLabel(page, id)}`}
+            title="Connect to an exposed input"
+            onClick={() => connect(id)}
+          >
+            ↗
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+  const checkSummary = checks.length > 0 && (
+    <div
+      className={`nm-check ${failed ? "is-fail" : ""}`}
+      aria-label="Model checks"
+    >
+      {failed ? (
+        far ? (
+          <button onClick={() => openSource(issues[0].id)}>
+            {issues.length}{" "}
+            {issues.length === 1 ? "check needs" : "checks need"} attention
+          </button>
+        ) : (
+          issues.map(({ id, pass }) => (
+            <button type="button" key={id} onClick={() => openSource(id)}>
+              {pass === null ? "Unresolved" : "Failed"} · {p.texts[id]}
+            </button>
+          ))
+        )
+      ) : (
+        `${checks.length} check${checks.length === 1 ? "" : "s"} passed`
+      )}
+    </div>
+  );
   return (
     <section
       className={`nm-object sx-shape-${model.presentation?.shape || "plain"} is-${level} ${system ? "is-system-exterior" : ""} ${tone ? `tone-${tone}` : ""} ${related === true ? "is-related" : related === false ? "is-unrelated" : ""} ${selected ? "is-selected" : ""}`}
       data-model-id={model.id}
       data-folded={folded || undefined}
       data-detail={level}
-      data-exterior={
-        folded ? "interface" : model.presentation?.exterior?.kind || "interface"
-      }
+      data-exterior={kind}
+      data-distant={far || undefined}
+      data-dashboard={dashboard || undefined}
       data-causal-role={tone}
       aria-label={`Model ${model.name}`}
-      style={{ left: at.x, top: at.y }}
+      style={dashboard ? undefined : { left: at.x, top: at.y }}
       onClick={(e) => {
         e.stopPropagation();
         select();
@@ -428,9 +538,11 @@ export function ModelObject({
       onPointerDown={(e) => e.stopPropagation()}
     >
       <header>
-        <button aria-label={`Move model ${model.name}`} onPointerDown={move}>
-          <GripVertical size={15} />
-        </button>
+        {!dashboard && (
+          <button aria-label={`Move model ${model.name}`} onPointerDown={move}>
+            <GripVertical size={15} />
+          </button>
+        )}
         <ModelGlyph model={model} />
         <h2>{system ? shortName(model.name) : model.name}</h2>
         <ModelAppearance page={page} model={model} change={changeAppearance} />
@@ -443,16 +555,24 @@ export function ModelObject({
             <PanelTopOpen size={15} />
           </button>
         )}
-        <button aria-label={`Enter model ${model.name}`} onClick={enter}>
+        <button
+          aria-label={`Enter model ${model.name}`}
+          onClick={enter}
+          title="Enter model"
+        >
           <ArrowUpRight size={17} />
         </button>
       </header>
-      <div className="nm-state">
+      <div className="nm-state" hidden={far && !blocked && !needsReview}>
         <span className={blocked || needsReview ? "is-blocked" : ""}>
           {status}
         </span>
-        <small>{page.contexts.find((c) => c.id === page.active)?.label}</small>
-        {toggleFold && (
+        {!far && page.contexts.length > 1 && (
+          <small>
+            {page.contexts.find((c) => c.id === page.active)?.label}
+          </small>
+        )}
+        {toggleFold && !far && (
           <button
             type="button"
             className="nm-fold-toggle"
@@ -470,9 +590,9 @@ export function ModelObject({
           </button>
         )}
       </div>
-      {!folded &&
-      model.presentation?.exterior &&
-      model.presentation.exterior.kind !== "interface" ? (
+      {far ? (
+        <div className="nm-silhouette">{keyResult}</div>
+      ) : custom ? (
         <>
           <ModelExteriorPreview
             page={page}
@@ -480,87 +600,26 @@ export function ModelObject({
             math={math}
             distant={level === "compact"}
             follow={openSource}
+            inspect={inspect}
+            scrub={scrub}
+            label={(id) => modelLabel(page, id)}
+            value={portValue}
           />
-          {selected && (
-            <div className="nm-ports" aria-label="Exterior interface">
-              {model.inputs.map((id) => (
-                <button
-                  key={id}
-                  aria-label={`Inspect model input ${modelLabel(page, id)}`}
-                  onClick={() => inspect(id)}
-                >
-                  <span>IN · {modelLabel(page, id)}</span>
-                  <b>{modelValue(page, id, datasets)}</b>
-                </button>
-              ))}
-              {model.outputs.map((id) => (
-                <div key={id}>
-                  <button
-                    aria-label={`Inspect model output ${modelLabel(page, id)}`}
-                    onClick={() => inspect(id)}
-                  >
-                    <span>OUT · {modelLabel(page, id)}</span>
-                    <b>{modelValue(page, id, datasets)}</b>
-                  </button>
-                  <button
-                    aria-label={`Connect model output ${modelLabel(page, id)}`}
-                    onClick={() => connect(id)}
-                  >
-                    ↗
-                  </button>
-                </div>
-              ))}
-            </div>
+          {selected && !dashboard && !folded && (
+            <details
+              className="mx-interface"
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              <summary>Model ports</summary>
+              {inputRows(model.inputs)}
+              {outputRows}
+            </details>
           )}
         </>
       ) : level === "compact" ? (
         <div className="nm-behavior">
-          {briefInputs.length > 0 && (
-            <div className="nm-brief-inputs" aria-label="Model input summary">
-              {briefInputs.map((id) => (
-                <div
-                  key={id}
-                  data-quantity-id={id}
-                  className={id === highlight ? "is-highlighted" : ""}
-                >
-                  <button
-                    aria-label={`Inspect model input ${modelLabel(page, id)}`}
-                    onClick={() => inspect(id)}
-                  >
-                    {portTitle(id)}
-                  </button>
-                  <ScrubNumber
-                    name={`${scrub?.(id) ? "Vary" : "Inspect"} ${modelLabel(page, id)}`}
-                    title={
-                      scrub?.(id)
-                        ? "Drag to vary · click for definition"
-                        : "Inspect definition"
-                    }
-                    scrub={scrub?.(id)}
-                    edit={() => inspect(id)}
-                  >
-                    {portValue(id)}
-                  </ScrubNumber>
-                </div>
-              ))}
-            </div>
-          )}
-          <small className="nm-result-label">
-            {result ? portTitle(result) : "Model"}
-          </small>
-          <button
-            className="nm-key-result"
-            data-quantity-id={result}
-            aria-label={
-              result
-                ? `Inspect model output ${modelLabel(page, result)}`
-                : "Enter model"
-            }
-            aria-pressed={!!result && result === highlight}
-            onClick={() => (result ? inspect(result) : enter())}
-          >
-            {result ? portValue(result) : `${model.members.length} objects`}
-          </button>
+          {inputRows(briefInputs)}
+          {keyResult}
           {folded && (moreInputs > 0 || moreOutputs > 0) && (
             <small className="nm-extra-ports">
               {[
@@ -594,122 +653,48 @@ export function ModelObject({
               ))}
             </div>
           )}
-          {folded && checks.length > 0 ? (
-            <div
-              className={`nm-check ${failed ? "is-fail" : ""}`}
-              aria-label="Model checks"
-            >
-              {failed
-                ? issues.map(({ id, pass }) => (
-                    <button
-                      type="button"
-                      key={id}
-                      onClick={() => openSource(id)}
-                    >
-                      {pass === null ? "Unresolved" : "Failed"} · {p.texts[id]}
-                    </button>
-                  ))
-                : `${checks.length} check${checks.length === 1 ? "" : "s"} passed`}
-            </div>
-          ) : (
-            !!checks.length && (
-              <div className={`nm-check ${failed ? "is-fail" : ""}`}>
-                {failed ? "Check " : "Modeled checks pass"}
-                {failed &&
-                  issues.map(({ id }) => (
-                    <button key={id} onClick={() => inspect(id)}>
-                      {quantityTitle(
-                        p.statements.get(id)?.name || "unresolved condition",
-                        page,
-                      )}
-                    </button>
-                  ))}
-              </div>
-            )
-          )}
         </div>
       ) : (
         <>
-          <div className="nm-ports">
-            <small>INPUTS</small>
-            {model.inputs.map((id) => (
-              <button
-                key={id}
-                data-quantity-id={id}
-                aria-pressed={id === highlight}
-                aria-label={`Inspect model input ${modelLabel(page, id)}`}
-                onClick={() => inspect(id)}
-              >
-                <span>◦ {modelLabel(page, id)}</span>
-                <b>{modelValue(page, id, datasets)}</b>
-              </button>
-            ))}
-          </div>
-          <div className="nm-ports nm-outputs">
-            <small>OUTPUTS</small>
-            {model.outputs.map((id) => (
-              <div key={id}>
-                <button
-                  aria-label={`Inspect model output ${modelLabel(page, id)}`}
-                  data-quantity-id={id}
-                  aria-pressed={id === highlight}
-                  onClick={() => inspect(id)}
-                >
-                  <span>{modelLabel(page, id)}</span>
-                  <b>{modelValue(page, id, datasets)}</b>
-                </button>
-                <button
-                  aria-label={`Connect model output ${modelLabel(page, id)}`}
-                  title="Connect to an exposed input"
-                  onClick={() => connect(id)}
-                >
-                  ↗
-                </button>
-              </div>
-            ))}
-          </div>
-          {level === "detail" && (
-            <div
-              className="nm-math-preview"
-              aria-label="Model calculation preview"
-            >
-              {[...inside]
-                .filter((id) => p.statements.has(id))
-                .slice(0, 5)
-                .map((id) => (
-                  <div inert key={id}>
-                    {math(id)}
-                  </div>
-                ))}
-              <button onClick={enter}>
-                Enter to work here <ChevronRight size={12} />
-              </button>
+          {model.inputs.length > 0 && (
+            <div className="nm-ports">
+              <small>INPUTS</small>
+              {inputRows(model.inputs)}
             </div>
           )}
-          {!!checks.length && (
-            <div className={`nm-check ${failed ? "is-fail" : ""}`}>
-              {checks.length - issues.length}/{checks.length} conditions
-              satisfied
-            </div>
-          )}
+          {outputRows}
         </>
       )}
-      <footer>
-        {!system && !folded && (
-          <select
-            aria-label={`Detail for ${model.name}`}
-            value={override}
-            onChange={(e) => setLevel(e.target.value as "auto")}
-          >
-            <option value="auto">Auto detail</option>
-            <option value="compact">Compact</option>
-            <option value="interface">Interface</option>
-            <option value="detail">Calculation detail</option>
-          </select>
-        )}
-        <button onClick={review}>Edit ports</button>
-        <button onClick={enter}>Enter model</button>
-      </footer>
+      {level === "detail" && (
+        <div className="nm-math-preview" aria-label="Model calculation preview">
+          {[...inside]
+            .filter((id) => p.statements.has(id))
+            .slice(0, 5)
+            .map((id) => (
+              <div inert key={id}>
+                {math(id)}
+              </div>
+            ))}
+        </div>
+      )}
+      {checkSummary}
+      {!dashboard && (
+        <footer>
+          {!system && !folded && (
+            <select
+              aria-label={`Detail for ${model.name}`}
+              value={override}
+              onChange={(e) => setLevel(e.target.value as "auto")}
+            >
+              <option value="auto">Auto detail</option>
+              <option value="compact">Compact</option>
+              <option value="interface">Interface</option>
+              <option value="detail">Calculation detail</option>
+            </select>
+          )}
+          <button onClick={review}>Edit ports</button>
+        </footer>
+      )}
     </section>
   );
 }

@@ -1,5 +1,6 @@
 /** Source-backed exterior choices. These queries never change containment or bindings. */
-import { project, type Page } from "./document.ts";
+import type { Page } from "./document.ts";
+import { project } from "./worksheetProjection.ts";
 import {
   modelContents,
   type NestedModel,
@@ -8,15 +9,22 @@ import {
 
 export const exteriorLabels = {
   interface: "Label / interface",
+  parameters: "Parameter controls",
+  results: "Results summary",
+  diagram: "Dependency diagram",
   equation: "Equation preview",
   response: "Response preview",
   artifact: "Selected artifact",
 };
+export function exteriorNeedsSource(kind: ModelExterior["kind"]) {
+  return kind === "equation" || kind === "response" || kind === "artifact";
+}
 export function exteriorSources(
   page: Page,
   model: NestedModel,
   kind: ModelExterior["kind"],
 ) {
+  if (!exteriorNeedsSource(kind)) return [];
   const p = project(page),
     inside = modelContents(page, model.members);
   const plots = page.plots.map((plot) => ({

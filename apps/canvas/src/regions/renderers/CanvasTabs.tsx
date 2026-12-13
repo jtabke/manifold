@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Columns2, Layers2, Pencil, Plus, X } from "lucide-react";
+import {
+  Columns2,
+  LayoutDashboard,
+  Layers2,
+  Pencil,
+  Plus,
+  X,
+} from "lucide-react";
 import type { CanvasTabControls } from "../app/useCanvasTabs";
 import { tabLimit } from "../canvasTabs";
 import "../styles/canvasTabs.css";
@@ -8,10 +15,12 @@ export function CanvasPanes({
   controls: c,
   children,
   comparison,
+  dashboard,
 }: {
   controls: CanvasTabControls;
   children: ReactNode;
   comparison?: ReactNode;
+  dashboard?: ReactNode;
 }) {
   const { tabs, current } = c;
   const [rename, setRename] = useState<string>();
@@ -32,7 +41,14 @@ export function CanvasPanes({
       <div className="canvas-panes">
         <div
           className="canvas-primary"
-          id="active-canvas-tab"
+          id={dashboard ? undefined : "active-canvas-tab"}
+          inert={!!dashboard}
+          aria-hidden={!!dashboard}
+          style={
+            dashboard
+              ? { position: "absolute", inset: 0, visibility: "hidden" }
+              : undefined
+          }
           role="tabpanel"
           aria-label={name}
         >
@@ -55,6 +71,16 @@ export function CanvasPanes({
             </div>
           )}
         </div>
+        {dashboard && (
+          <div
+            className="canvas-dashboard-pane"
+            id="active-canvas-tab"
+            role="tabpanel"
+            aria-label={name}
+          >
+            {dashboard}
+          </div>
+        )}
         {comparison}
       </div>
       <div
@@ -104,7 +130,11 @@ export function CanvasPanes({
                     aria-selected={active}
                     aria-controls={active ? "active-canvas-tab" : undefined}
                     title={t.name + " · Double-click to rename"}
-                    draggable={tabs.items.length > 1}
+                    draggable={
+                      !t.dashboard &&
+                      !current.dashboard &&
+                      tabs.items.length > 1
+                    }
                     onDragStart={(e) => {
                       e.dataTransfer.effectAllowed = "move";
                       e.dataTransfer.setData(
@@ -148,7 +178,9 @@ export function CanvasPanes({
                       focus(index);
                     }}
                   >
-                    {t.id === tabs.compare ? (
+                    {t.dashboard ? (
+                      <LayoutDashboard size={13} />
+                    ) : t.id === tabs.compare ? (
                       <Columns2 size={13} />
                     ) : t.scope ? (
                       <Layers2 size={13} />
@@ -178,6 +210,14 @@ export function CanvasPanes({
         >
           <Plus size={16} />
         </button>
+        <button
+          aria-label="New dashboard"
+          title="New dashboard of live model cards"
+          disabled={tabs.items.length >= tabLimit}
+          onClick={c.openDashboard}
+        >
+          <LayoutDashboard size={15} />
+        </button>
         <div className="canvas-tabs-spacer" />
         <button
           aria-label="Rename canvas tab"
@@ -188,6 +228,7 @@ export function CanvasPanes({
         </button>
         <button
           aria-label="Compare tabs"
+          disabled={!!current.dashboard}
           aria-pressed={!!tabs.compare}
           title={
             tabs.compare

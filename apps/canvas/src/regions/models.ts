@@ -24,6 +24,9 @@ export const MODEL_SHAPES = [
 ] as const;
 export const MODEL_EXTERIORS = [
   "interface",
+  "parameters",
+  "results",
+  "diagram",
   "equation",
   "response",
   "artifact",
@@ -36,7 +39,7 @@ export type ModelExterior = {
 export type ModelAppearancePatch = Pick<
   NonNullable<NestedModel["presentation"]>,
   "icon" | "shape" | "exterior"
->;
+> & { primaryOutput?: string | null; exploreInput?: string | null };
 export type NestedModel = {
   id: string;
   name: string;
@@ -304,6 +307,10 @@ export function validateModelPresentation(m: NestedModel) {
           typeof visual.exterior !== "object" ||
           Array.isArray(visual.exterior) ||
           !MODEL_EXTERIORS.includes(visual.exterior.kind) ||
+          (["parameters", "results", "diagram"].includes(
+            visual.exterior.kind,
+          ) &&
+            visual.exterior.source !== undefined) ||
           (visual.exterior.source !== undefined &&
             (typeof visual.exterior.source !== "string" ||
               !/^[a-z][a-z0-9-]{0,99}$/.test(visual.exterior.source) ||

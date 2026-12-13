@@ -1,3 +1,4 @@
+import { exteriorNeedsSource, exteriorSources } from "./modelExteriorView.ts";
 import { documentTitle } from "./documentTitle.ts";
 import {
   ancestors,
@@ -1925,13 +1926,28 @@ export class RegionSession {
     const edit = new PageEdit(this.state),
       next = edit.page,
       model = edit.model(id);
-    if (!model) return;
-    model.presentation = { ...model.presentation, ...patch };
-    if (
-      model.presentation.exterior?.source === undefined &&
-      model.presentation.exterior
-    )
-      delete model.presentation.exterior.source;
+    if (!model) throw Error("Choose an existing worksheet model.");
+    const presentation = { ...model.presentation };
+    if (patch.icon !== undefined) presentation.icon = patch.icon;
+    if (patch.shape !== undefined) presentation.shape = patch.shape;
+    if (patch.exterior !== undefined) {
+      const { kind, source } = patch.exterior;
+      if (
+        source !== undefined &&
+        (!exteriorNeedsSource(kind) ||
+          !exteriorSources(next, model, kind).some((s) => s.id === source))
+      )
+        throw Error("Choose an available source for this model exterior.");
+      presentation.exterior =
+        source === undefined ? { kind } : { kind, source };
+    }
+    for (const key of ["primaryOutput", "exploreInput"] as const) {
+      const value = patch[key];
+      if (value === null) delete presentation[key];
+      else if (value !== undefined) presentation[key] = value;
+    }
+    if (sameJson(presentation, model.presentation ?? {})) return;
+    model.presentation = presentation;
     validateModelPresentation(model);
     this.apply(next);
   }

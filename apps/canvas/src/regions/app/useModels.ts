@@ -1,3 +1,4 @@
+import { zoomBand } from "../semanticZoom";
 import { isDialogEvent } from "../interaction/modalInput";
 import {
   canvasScroll,
@@ -240,14 +241,14 @@ export function useModels(o: {
         }),
       );
     },
+    distant: (id: string) =>
+      zoomBand(o.zoom) === "overview" && (!detail[id] || detail[id] === "auto"),
     level: (id: string) =>
       detail[id] && detail[id] !== "auto"
         ? detail[id]
-        : o.zoom < 0.65 ||
-            (o.zoom <= 1.2 &&
-              (o.page.models?.find((m) => m.id === id)?.inputs.length || 0) > 4)
+        : zoomBand(o.zoom) === "overview"
           ? "compact"
-          : o.zoom > 1.2
+          : zoomBand(o.zoom) === "detail"
             ? "detail"
             : "interface",
   };

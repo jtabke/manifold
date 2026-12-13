@@ -82,6 +82,7 @@ type SimpleOperation =
   | "workspace.download"
   | "workspace.export-json-canvas"
   | "workspace.organize"
+  | "workspace.dashboard"
   | "workspace.new-tab"
   | "workspace.compare-tabs"
   | "workspace.cleanup"
@@ -739,6 +740,12 @@ export function workspaceCommands(
       "Keyboard shortcuts",
       "inspect",
       undoEffect("none", "Opening help changes no saved work or history."),
+    ],
+    [
+      "workspace.dashboard",
+      "New dashboard",
+      "layers",
+      undoEffect("navigation", "Close the dashboard tab to return."),
     ],
     [
       "workspace.new-tab",

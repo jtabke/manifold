@@ -1,3 +1,5 @@
+import { zoomBand } from "../semanticZoom";
+import "../styles/semanticZoom.css";
 import {
   ShortcutBindingsContext,
   useShortcutPreferences,
@@ -209,6 +211,8 @@ import "../styles/investigation.css";
 import { ArtifactView } from "../renderers/ArtifactView";
 import { CanvasInspector } from "../renderers/CanvasInspector";
 import { CanvasComparison } from "../renderers/CanvasComparison";
+import { firstTab } from "../canvasTabs";
+import { CanvasDashboard } from "../renderers/CanvasDashboard";
 import { CanvasPanes } from "../renderers/CanvasTabs";
 import { useCanvasTabs } from "./useCanvasTabs";
 import WorkspaceAreas from "../renderers/WorkspaceAreas";
@@ -430,6 +434,8 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       return;
     }
   });
+  const [tabs, setTabs] = useState(resume?.tabs ?? firstTab);
+  const dashboard = tabs.items.find((t) => t.id === tabs.active)?.dashboard;
   const [pinnedResults, setPinnedResults] = useState<string[]>(
     () => resume?.pinnedResults ?? [],
   );
@@ -798,7 +804,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     canvas,
     zoom,
     setZoom,
-    !artifactMode || areaCanvasVisible,
+    !dashboard && (!artifactMode || areaCanvasVisible),
     () => fitAll(),
   );
   const selectedPlot = page.plots.find((plot) => plot.id === selected),
@@ -1659,6 +1665,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     return ids;
   }, [page, selectedId, p]);
   const begin = (id: string, span?: { start: number; end: number }) => {
+    if (dashboard) tabViews.openWorksheet(hierarchy.owner(id), id);
     // Search can open over an active draft. Editing that same definition
     // should resume the draft, not replace it with the accepted text.
     if (editing === id || (editing && !commit())) {
@@ -1708,6 +1715,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     return at;
   };
   const fresh = (at?: Point, text = "") => {
+    if (dashboard) tabViews.openWorksheet();
     if (systemActive) closeSystem();
     setDataSelection(undefined);
     setAreaSelection(undefined);
@@ -2032,18 +2040,27 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       !event.isComposing;
     const fromSelectionToolbar =
       deleteKey && !!target.closest(".er-selection-tools");
-    if (!inTrace && !fromSelectionToolbar && isCanvasControlEvent(event))
+    const inDashboard =
+      dashboard &&
+      target.closest(".canvas-dashboard-pane") &&
+      !target.closest("input, textarea, select, [contenteditable=true]");
+    if (
+      !inTrace &&
+      !inDashboard &&
+      !fromSelectionToolbar &&
+      isCanvasControlEvent(event)
+    )
       return;
     const active = target.closest(
       'input,textarea,select,[role=separator],[contenteditable]:not([contenteditable="false"])',
     );
     const shortcut = shortcutPreferences.resolve(event);
-    if (shortcut) {
+    if (shortcut && !(dashboard && shortcut === "canvas.fit")) {
       event.preventDefault();
       performShortcut(shortcut);
       return;
     }
-    if (inTrace) return;
+    if (inTrace || dashboard) return;
     if (
       !active &&
       ((event.shiftKey &&
@@ -2298,7 +2315,8 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const tabViews = useCanvasTabs({
-    initial: resume?.tabs,
+    tabs,
+    setTabs,
     page,
     current: () => ({
       scope: hierarchy.scope,
@@ -3158,7 +3176,23 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         items: tabViews
           .live()
           .items.map(
-            ({ id, name, scope, camera, view, selected, selection }) => ({
+            ({
+              id,
+              name,
+              scope,
+              camera,
+              view,
+              selected,
+              selection,
+              dashboard,
+            }) => ({
+              ...(dashboard
+                ? {
+                    dashboard: dashboard.filter((key) =>
+                      page.models?.some((m) => m.id === key),
+                    ),
+                  }
+                : {}),
               id,
               name,
               scope,
@@ -3168,6 +3202,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
               selection: selection.slice(0, 256),
             }),
           ),
+      },
+      presentation: {
+        zoomBand: zoomBand(zoom),
+        detailOverrides: hierarchy.detail,
       },
       point: assistantPoint,
       scope: hierarchy.scope,
@@ -3181,6 +3219,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       frames: spatial.frames,
     }),
     capture: async (args) => {
+      if (dashboard)
+        throw Error(
+          "Dashboard capture is unavailable. Use inspect_canvas with the active tab ID in tabIds to inspect models and connections.",
+        );
       const root = canvas.current;
       if (!root) throw Error("Canvas is not visible");
       const expected = session.document;
@@ -3460,6 +3502,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     };
   };
   const revealCommandObject = (id: string) => {
+    if (dashboard) {
+      tabViews.openWorksheet(hierarchy.owner(id), id);
+      return;
+    }
     if (!hierarchy.visible(id) && page.regions.some((r) => r.id === id)) {
       hierarchy.reveal(id);
       return;
@@ -3731,6 +3777,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     );
   };
   const organizeWorkspace = () => {
+    if (dashboard) {
+      setMessage("Choose a worksheet tab to organize its layout.");
+      return;
+    }
     if (exploration || gestureActive || spatial.moving()) {
       setMessage("Finish the current preview or move before organizing.");
       return;
@@ -3810,7 +3860,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         selected: canvasSelection,
         views: independentViews,
         author: (source, at) => setAuthoringModel({ source, at }),
-        enter: (id) => navigateAfterEditing(() => hierarchy.go(id)),
+        enter: (id) =>
+          dashboard
+            ? tabViews.openWorksheet(id)
+            : navigateAfterEditing(() => hierarchy.go(id)),
         openTab: (id) => tabViews.add(id),
         detail: (id) => hierarchy.setDetail((d) => ({ ...d, [id]: "detail" })),
         toggleFold: toggleModelFold,
@@ -3824,6 +3877,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       shell: {
         "selection.organize": organizeSelection,
         "workspace.organize": organizeWorkspace,
+        "workspace.dashboard": tabViews.openDashboard,
         "workspace.new-tab": () => tabViews.add(),
         "workspace.compare-tabs": () => tabViews.split(),
         "selection.group": groupSelection,
@@ -4161,12 +4215,87 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       spatial.start(id, e, false, ids);
     },
   });
+  const historyButtons = (
+    <>
+      <button
+        aria-label="Undo"
+        title="Undo"
+        disabled={!session.canUndo && !exploration}
+        onClick={() => undo()}
+      >
+        <Undo2 size={16} />
+      </button>
+      <button
+        aria-label="Redo"
+        title="Redo"
+        disabled={!session.canRedo}
+        onClick={() => session.redo()}
+      >
+        <Undo2 size={16} style={{ transform: "scaleX(-1)" }} />
+      </button>
+    </>
+  );
+  const showSource = (id: string) =>
+    tabViews.openWorksheet(hierarchy.owner(id), id);
+  const renderCard = (model: NestedModel, inDashboard: boolean) => (
+    <ModelObject
+      changeAppearance={(id, patch) => session.styleModel(id, patch)}
+      key={model.id}
+      page={working}
+      scrub={scrubFor}
+      toggleFold={() => toggleModelFold(model.id)}
+      openTab={() => tabViews.add(model.id)}
+      datasets={datasetStates}
+      model={model}
+      at={places[model.id] || hierarchy.at(model.id)}
+      dashboard={inDashboard}
+      distant={!inDashboard && hierarchy.distant(model.id)}
+      level={inDashboard ? "interface" : hierarchy.level(model.id)}
+      override={hierarchy.detail[model.id] || "auto"}
+      selected={selected === model.id}
+      highlight={modelTrace}
+      select={() => setSelected(model.id)}
+      enter={() =>
+        inDashboard
+          ? tabViews.openWorksheet(model.id)
+          : navigateAfterEditing(() => hierarchy.go(model.id))
+      }
+      inspect={inDashboard ? showSource : setModelTrace}
+      openSource={inDashboard ? showSource : hierarchy.reveal}
+      connect={setModelConnection}
+      followModel={inDashboard ? tabViews.openWorksheet : hierarchy.go}
+      review={() =>
+        setModelReview({
+          members: model.members,
+          existing: model,
+        })
+      }
+      setLevel={(level) => hierarchy.chooseDetail(model.id, level)}
+      move={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        spatial.start(model.id, e, true);
+      }}
+      math={(id) => {
+        const st = p.statements.get(id);
+        return st ? (
+          <MathLine
+            statement={st}
+            text={p.texts[id]}
+            choose={() => {}}
+            edit={() => {}}
+          />
+        ) : null;
+      }}
+    />
+  );
   return createElement(
     ShortcutBindingsContext.Provider,
     { value: shortcutPreferences.bindings },
     <ArtifactComputationProvider session={session}>
       <main
-        className={`er-app ${actionMenu ? "is-command-open" : ""} ${exploration ? "is-exploring" : ""} ${linkDrag ? "is-linking" : ""}`}
+        className={`er-app ${dashboard ? "is-dashboard" : ""} ${actionMenu ? "is-command-open" : ""} ${exploration ? "is-exploring" : ""} ${linkDrag ? "is-linking" : ""}`}
         aria-busy={hierarchy.transitioning}
         data-trial={trial || "combined"}
         data-interaction={explicit ? "A" : "B"}
@@ -4350,7 +4479,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             <span className="er-command-heading">Canvas</span>
             <button
               onClick={organizeWorkspace}
-              disabled={!page.regions.length && !page.models?.length}
+              disabled={
+                !!dashboard || (!page.regions.length && !page.models?.length)
+              }
             >
               <LayoutGrid size={16} />
               <span>Organize workspace</span>
@@ -4621,6 +4752,18 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           canvasShell={(children) => (
             <CanvasPanes
               controls={tabViews}
+              dashboard={
+                dashboard && (
+                  <CanvasDashboard
+                    historyButtons={historyButtons}
+                    key={tabs.active}
+                    page={working}
+                    ids={dashboard}
+                    change={tabViews.setCards}
+                    renderModel={(m) => renderCard(m, true)}
+                  />
+                )
+              }
               comparison={
                 comparedTab && (
                   <CanvasComparison
@@ -4662,22 +4805,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                 role="group"
                 aria-label="Edit history and actions"
               >
-                <button
-                  aria-label="Undo"
-                  title="Undo"
-                  disabled={!session.canUndo && !exploration}
-                  onClick={() => undo()}
-                >
-                  <Undo2 size={16} />
-                </button>
-                <button
-                  aria-label="Redo"
-                  title="Redo"
-                  disabled={!session.canRedo}
-                  onClick={() => session.redo()}
-                >
-                  <Undo2 size={16} style={{ transform: "scaleX(-1)" }} />
-                </button>
+                {!dashboard && historyButtons}
                 <button
                   aria-label="Open canvas actions"
                   className="er-canvas-actions-trigger"
@@ -4761,7 +4889,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                 edit={begin}
                 trace={openValueTrace}
                 pin={pinResult}
-                enter={(id) => navigateAfterEditing(() => hierarchy.go(id))}
+                enter={(id) =>
+                  dashboard
+                    ? tabViews.openWorksheet(id)
+                    : navigateAfterEditing(() => hierarchy.go(id))
+                }
                 openTab={(id) => tabViews.add(id)}
                 foldModel={toggleModelFold}
                 foldPlot={togglePlotMath}
@@ -5587,64 +5719,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                       .filter(
                         (m) =>
                           !systemActive &&
+                          !dashboard &&
                           hierarchy.visible(m.id) &&
                           !hiddenObjects.has(m.id),
                       )
-                      .map((model) => (
-                        <ModelObject
-                          changeAppearance={(id, patch) =>
-                            session.styleModel(id, patch)
-                          }
-                          key={model.id}
-                          page={working}
-                          scrub={
-                            model.presentation?.folded ? scrubFor : undefined
-                          }
-                          toggleFold={() => toggleModelFold(model.id)}
-                          openTab={() => tabViews.add(model.id)}
-                          datasets={datasetStates}
-                          model={model}
-                          at={places[model.id] || hierarchy.at(model.id)}
-                          level={hierarchy.level(model.id) || "interface"}
-                          override={hierarchy.detail[model.id] || "auto"}
-                          selected={selected === model.id}
-                          highlight={modelTrace}
-                          select={() => setSelected(model.id)}
-                          enter={() =>
-                            navigateAfterEditing(() => hierarchy.go(model.id))
-                          }
-                          inspect={setModelTrace}
-                          openSource={hierarchy.reveal}
-                          connect={setModelConnection}
-                          followModel={hierarchy.go}
-                          review={() =>
-                            setModelReview({
-                              members: model.members,
-                              existing: model,
-                            })
-                          }
-                          setLevel={(level) =>
-                            hierarchy.chooseDetail(model.id, level)
-                          }
-                          move={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            e.currentTarget.setPointerCapture(e.pointerId);
-                            spatial.start(model.id, e, true);
-                          }}
-                          math={(id) => {
-                            const st = p.statements.get(id);
-                            return st ? (
-                              <MathLine
-                                statement={st}
-                                text={p.texts[id]}
-                                choose={() => {}}
-                                edit={() => {}}
-                              />
-                            ) : null;
-                          }}
-                        />
-                      ))}
+                      .map((model) => renderCard(model, false))}
                     {spatial.scene.groups.map((g) => {
                       if (!g.members.every(hierarchy.visible)) return null;
                       const bounds = frameBounds(
@@ -7238,7 +7317,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             paletteCommands={paletteCommands}
             recentCommands={recentCommands}
             executeCommand={executeCommand}
-            enterModel={(id) => navigateAfterEditing(() => hierarchy.go(id))}
+            enterModel={(id) =>
+              dashboard
+                ? tabViews.openWorksheet(id)
+                : navigateAfterEditing(() => hierarchy.go(id))
+            }
             revealRegion={(id) =>
               navigateAfterEditing(() => hierarchy.reveal(id))
             }

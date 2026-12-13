@@ -161,6 +161,22 @@ original definitions through the usual reviewed operations. Personal
 navigation, split state, tab names and panel visibility stay under the
 user's control. Reading another tab leaves their camera and editor intact.
 
+A dashboard tab includes `dashboard`, an ordered list of up to 24 model IDs.
+Pass its ID in `tabIds` to read that order, the model IDs on the current
+object page and `connections`. Each connection gives the supplying model
+(`from`), receiving model (`to`) and bound worksheet IDs (`source`, `target`).
+Use the same `offset` and `limit` for `connectionPagination`. A nested source
+belongs to its nearest displayed ancestor. Dashboard layout is personal.
+Use this structured inspection while a dashboard is active. Canvas image
+capture requires a worksheet tab. Change the underlying quantities with
+`updateEquation` or the card content with `setWorksheetModelAppearance`.
+
+`attention.presentation` reports the worksheet camera's `zoomBand`
+(`overview` below 65%, `interface` through 120%, then `detail`) and
+`detailOverrides` by model ID. Personal zoom and detail choices leave the
+worksheet unchanged. Saved folds take precedence. Dashboard cards use the
+model's saved presentation independently of worksheet zoom.
+
 For the **Inspector**, call `inspect_canvas` with
 `{"inspector":{"id":"worksheet-object-id"}}`. It accepts a worksheet input,
 equation, check, live plot or worksheet model and returns the accepted scenario,
@@ -256,6 +272,13 @@ same batch, add `{"operation":"organizeWorkspace","scope":"$drive"}`.
     "at": { "x": 240, "y": 180 },
     "folded": true,
     "as": "drive"
+  },
+  {
+    "operation": "setWorksheetModelAppearance",
+    "model": "$drive",
+    "exterior": { "kind": "parameters" },
+    "exploreInput": "speed-id",
+    "primaryOutput": "power-id"
   }
 ]
 ```
@@ -265,6 +288,49 @@ to expand a model or `true` to fold it. A later edit in the same batch can
 refer to the new model as `$drive`. These live canvas operations preserve
 worksheet bindings, scenario values and approval rules. File CLI commands do
 not edit nested worksheet model presentation.
+
+Read `worksheetModels[].appearance` for the saved exterior, optional icon and
+shape, and the `primaryOutput` and `exploreInput` overrides. A null override
+uses automatic selection. The model's top-level `primaryOutput` reports the
+effective result. Use `setWorksheetModelAppearance` with the model ID and at
+least one appearance field. Omitted fields stay unchanged. Pass an exposed
+output or input ID for its respective override, or `null` to clear it. Edit
+the actual input value separately with `updateEquation`. Appearance changes
+leave folding, ports, bindings and computation alone.
+
+Use `capabilities.canvas.modelExteriors` for labels and source requirements.
+The edit schema also lists the supported `icon` and `shape` values.
+
+| Exterior kind | Source |
+| --- | --- |
+| `interface`, `parameters`, `results`, `diagram` | Omit `source`. These use the model interface or its existing connections. |
+| `equation` | An eligible worksheet definition inside the model. |
+| `response` | A live worksheet plot for an output inside the model. |
+| `artifact` | An eligible existing plot, dataset or note. |
+
+For an existing model call `inspect_canvas` with
+`{"exteriorSources":{"model":"model-id","kind":"response"}}`.
+Use the returned `exteriorSources.items[].id` as the source. Labels are
+limited to 240 characters. Read subsequent pages with `offset` and `limit`
+while `exteriorSources.pagination.hasMore` is true. A saved
+`appearance.sourceAvailable` of `false` means the source is missing or
+ineligible. Choose another source or exterior. A null value means the
+exterior uses no source.
+
+A batch can also create the plot and use its alias as the source. Replace
+these sample IDs with inspected IDs. The input and output must support a
+live plot. Preview the result through `prepare_edit` before applying it.
+
+```json
+[
+  { "operation": "createPlot", "input": "speed-id", "output": "power-id", "as": "powerCurve" },
+  {
+    "operation": "setWorksheetModelAppearance",
+    "model": "model-id",
+    "exterior": { "kind": "response", "source": "$powerCurve" }
+  }
+]
+```
 
 **Every accepted-state mutation** (`edit_canvas`, `apply_proposal`, `undo`, `redo`, `compute`,
 `start_compute`, `cancel_compute`) requires:

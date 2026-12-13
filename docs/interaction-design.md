@@ -192,15 +192,11 @@ selection, inspection, connections, entry, collapse and source tracing. Do not
 standardize every model into a subsystem card, scalar result or pass/fail badge.
 A model's compact exterior is a chosen view of its useful information.
 
-Begin with a small reusable set of exterior types:
-
-- Label/interface view for identity, unresolved inputs and exposed quantities.
-- Equation preview for selected governing expressions.
-- Response preview for a selected plot or characteristic behavior.
-- User-selected artifact view referencing an existing plot, sketch, geometry or other artifact.
-
-These are implementation targets, not claims that all four are shipped. Existing
-icon and outline choices are cosmetic and do not establish this representation contract.
+Worksheet models offer seven exterior choices. The interface exposes ports.
+Parameter controls support tuning. A results summary lists outputs. A dependency
+diagram connects inputs to outputs. Equation and response previews reference
+their live sources. A selected artifact can show a plot, data table or note.
+The main result and lead input control the order of exposed quantities.
 Switching exterior preserves definitions, ports, source identity and evaluation context;
 missing or unsupported preview sources remain explicit. Avoid a renderer per discipline.
 
@@ -225,7 +221,9 @@ collapse remain available. Breadcrumbs, search across scopes, direct link follow
 and navigation history keep hierarchy from becoming a maze. Personal canvas tabs keep a camera and
 navigation history for each view of the shared worksheet. An optional
 read-only comparison pane keeps a parent summary visible while the user
-edits a nested model. Swapping panes transfers editing focus.
+edits a nested model. Swapping panes transfers editing focus. Dashboard tabs
+arrange live model exteriors in a responsive grid. Their local card order
+leaves the worksheet layout and model containment unchanged.
 
 An explicitly folded worksheet model keeps its live summary at every zoom.
 The summary exposes key adjustable inputs, a primary result and any failed or

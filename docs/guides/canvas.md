@@ -146,6 +146,20 @@ model in a tab. The available actions depend on the selection.
 The experimental tiled editor still opens saved arrangements through the
 **Editor arrangement** selector. New installations start with one canvas.
 
+### Live model dashboards
+
+Choose **New dashboard** in the tab strip to work with up to 24 live models.
+The dashboard starts with the top-level models. Add a nested model using
+**Add model**, or use **Arrange** to move or remove cards. **Connections**
+shows the values that one displayed model supplies to another. Select a
+model name there to jump to its card.
+
+Adjust a parameter and watch the results and checks update across cards.
+Open the model to edit its equations in a worksheet tab. **Undo** and
+**Redo** apply to worksheet edits. The card order and membership are personal
+to this browser, so removing a card leaves the model and its equations intact.
+Use worksheet tabs for side-by-side comparison.
+
 ## Ask the canvas assistant (experimental)
 
 The assistant is optional: the canvas works without it. Start Manifold normally with
@@ -669,7 +683,7 @@ visual group must stay together. Choose **Create model** to replace the
 selection on the parent canvas with a live summary. Undo restores the original
 selection's objects in place.
 
-The folded model shows up to two inputs, the main result and the status of its
+The default folded model shows up to two inputs, the main result and the status of its
 checks. Drag an adjustable value or use the left and right arrow keys to see the
 result change. Click a value to trace it or a failed or unresolved check to open
 its source. Choose **Enter model** to edit the original worksheet, then use
@@ -681,8 +695,27 @@ changes which quantities are exposed. **More → Make model** also offers
 **Start folded**. Each nested model has its own setting. Worksheet symbols
 remain globally unique. Independent scalar instances use separate controls.
 
+### Choose what a model shows
+
+Open **Model options** and choose a **Model exterior**. Keep the default
+interface, put adjustable parameters first, summarize several results, or
+show a diagram of input and output dependencies. For an equation, a live
+response plot or a selected artifact, choose the source to preview. Set
+**Main result** and **Lead input** to bring the most useful quantities to
+the front. These choices are saved with the worksheet. Folding keeps a
+compact version of your chosen exterior.
+
+With automatic detail, zoom below 65% to see each expanded model's name,
+main result and check status. Solved named equations with default sizing
+and display show their name and value. Select one for its expression.
+Response plots show the current result and reveal controls on hover or
+keyboard focus. From 65% through 120%, models show their chosen exterior.
+Above 120%, expanded models also preview calculations. A manual detail
+choice takes priority over zoom. A saved fold stays folded at every scale.
+
 The live assistant can inspect these boundaries with `inspect_canvas` and use
-`createWorksheetModel` or `setWorksheetModelFolded` with the original IDs.
+`createWorksheetModel`, `setWorksheetModelAppearance` or
+`setWorksheetModelFolded` with the original IDs.
 See [the MCP guide](../reference/mcp.md) for agent payloads.
 
 ## Save, open and share

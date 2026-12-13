@@ -17,6 +17,11 @@ the current edit through the existing edit guards. A comparison pane reads
 the same live worksheet projection and has an independent camera. Choosing a
 comparison object transfers editing to the existing primary canvas.
 
+Dashboard tabs store an ordered list of model IDs in the same local memory.
+They render live model exteriors and derive connections from worksheet bindings.
+They use the full pane and return to a worksheet tab for source editing.
+Agents can read the card order and connections through tab inspection.
+
 The optional Inspector uses the personal dock. A plot can reveal its sources,
 samples and checks within the plot frame using a temporary local selection.
 All editing still targets the original worksheet IDs. Agent inspection can

@@ -3,6 +3,7 @@ import type { ModelLocation } from "./workspaceMemory.ts";
 
 /** Personal navigation, never a second copy of worksheet content or layout. */
 export type CanvasTab = ModelLocation & {
+  dashboard?: string[];
   id: string;
   name: string;
   selected?: string;
@@ -15,6 +16,7 @@ export type CanvasTabs = {
   compare?: string;
   items: CanvasTab[];
 };
+export const dashboardLimit = 24;
 export const tabLimit = 12;
 export function firstTab(): CanvasTabs {
   const id = crypto.randomUUID();
@@ -49,7 +51,11 @@ export function activateTab(tabs: CanvasTabs, id: string): CanvasTabs {
   return {
     ...tabs,
     active: id,
-    compare: tabs.compare === id ? tabs.active : tabs.compare,
+    compare: tabs.items.find((t) => t.id === id)?.dashboard
+      ? undefined
+      : tabs.compare === id
+        ? tabs.active
+        : tabs.compare,
   };
 }
 export function closeTab(tabs: CanvasTabs, id: string): CanvasTabs {
@@ -64,7 +70,11 @@ export function closeTab(tabs: CanvasTabs, id: string): CanvasTabs {
     items,
     active,
     compare:
-      tabs.compare === id || tabs.compare === active ? undefined : tabs.compare,
+      items.find((t) => t.id === active)?.dashboard ||
+      tabs.compare === id ||
+      tabs.compare === active
+        ? undefined
+        : tabs.compare,
   };
 }
 export function restoreTabs(
@@ -103,6 +113,19 @@ export function restoreTabs(
     used.add(tab.id);
     items.push({
       ...location(tab),
+      ...(Array.isArray(tab.dashboard)
+        ? {
+            dashboard: [
+              ...new Set(
+                tab.dashboard.filter(
+                  (key) => typeof key === "string" && key && knownScope(key),
+                ),
+              ),
+            ].slice(0, dashboardLimit),
+            scope: undefined,
+            view: "canvas" as const,
+          }
+        : {}),
       id: tab.id,
       name: tab.name.trim().slice(0, 60),
       selection: Array.isArray(tab.selection)
@@ -127,7 +150,12 @@ export function restoreTabs(
     items,
     active: value.active,
     compare:
-      value.compare && used.has(value.compare) && value.compare !== value.active
+      !items.some(
+        (t) => t.dashboard && (t.id === value.active || t.id === value.compare),
+      ) &&
+      value.compare &&
+      used.has(value.compare) &&
+      value.compare !== value.active
         ? value.compare
         : undefined,
   };

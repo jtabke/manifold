@@ -1,90 +1,118 @@
-import { useMemo, type ReactNode } from "react";
-import { curve, project, type Page, type Plot } from "../document";
-import { display, unitLabel } from "../../notebook/math";
+import { type ReactNode } from "react";
+import { project, type Page } from "../document";
+import { engineeringValue, quantityTitle } from "../systemExploration";
+import { ComparisonPlot } from "./ComparisonPlot";
+import { ModelDependencyDiagram } from "./ModelDependencyDiagram";
+import { ScrubNumber, type Scrub } from "./Interactions";
+import "../styles/modelExteriors.css";
 import { readCsv } from "../dataSources";
 import type { NestedModel } from "../models";
 import { exteriorSource } from "../modelExteriorView";
 import { ExternalReferenceView } from "./ExternalReferenceView";
 
-function ResponsePreview({ page, plot }: { page: Page; plot: Plot }) {
-  const p = project(page),
-    input = p.statements.get(plot.input),
-    output = p.statements.get(plot.output);
-  const inputQuantity = input && p.solved.values.get(input.name);
-  const sample = useMemo(() => curve(page, plot, page.active), [page, plot]);
-  const points = sample.points.filter(
-    (p) => p.y !== undefined && Number.isFinite(p.y),
-  );
-  if (!points.length)
-    return (
-      <p className="mx-unavailable">
-        Resolve the response's inputs and definitions.
-      </p>
-    );
-  const low = Math.min(...points.map((p) => p.y!)),
-    high = Math.max(...points.map((p) => p.y!));
-  const y = (v: number) => 100 - ((v - low) / (high - low || 1)) * 80;
-  let open = false;
-  const path = sample.points
-    .map((p) => {
-      if (p.y === undefined || !Number.isFinite(p.y)) {
-        open = false;
-        return "";
-      }
-      const segment = `${open ? "L" : "M"}${20 + ((p.x - plot.low) / (plot.high - plot.low)) * 270},${y(p.y)}`;
-      open = true;
-      return segment;
-    })
-    .join(" ");
-  return (
-    <>
-      <div className="mx-response-labels">
-        <span>
-          {output?.name} · {sample.unit ? unitLabel(sample.unit) : ""}
-        </span>
-        <span>
-          {input?.name} · {inputQuantity ? unitLabel(inputQuantity) : ""}
-        </span>
-      </div>
-      <svg
-        className="mx-response"
-        viewBox="0 0 310 130"
-        role="img"
-        aria-label="Model response preview"
-      >
-        <path className="mx-axis" d="M20 12V104H295" />
-        <path className="mx-curve" d={path} />
-        <text x="20" y="123">
-          {plot.low}
-        </text>
-        <text x="290" y="123" textAnchor="end">
-          {plot.high}
-        </text>
-        <title>
-          Response from the original definitions in the active context; open
-          source for axes, units and manipulation.
-        </title>
-      </svg>
-    </>
-  );
-}
-
-/** A read-only view of an existing source, with explicit navigation back to it. */
+/** Each exterior uses the current worksheet projection and original source IDs. */
 export function ModelExteriorPreview({
   page,
   model,
   follow,
   math,
   distant = false,
+  scrub,
+  inspect = follow,
+  label = (id: string) => quantityTitle(id, page),
+  value = (id: string) => engineeringValue(page, id),
 }: {
   page: Page;
   model: NestedModel;
   follow: (id: string) => void;
   math?: (id: string) => ReactNode;
   distant?: boolean;
+  scrub?: (id: string) => Scrub | undefined;
+  inspect?: (id: string) => void;
+  label?: (id: string) => string;
+  value?: (id: string) => string;
 }) {
   const view = model.presentation?.exterior;
   if (!view || view.kind === "interface") return null;
+  const first = (ids: string[], id?: string) =>
+    id && ids.includes(id) ? [id, ...ids.filter((i) => i !== id)] : ids;
+  const outputs = first(model.outputs, model.presentation?.primaryOutput);
+  const inputs = first(model.inputs, model.presentation?.exploreInput);
+  const inputControl = (id: string) => {
+    const control = scrub?.(id);
+    return (
+      <div key={id} data-quantity-id={id} className="mx-input">
+        <button
+          aria-label={`Inspect model input ${label(id)}`}
+          onClick={() => inspect(id)}
+        >
+          {label(id)}
+        </button>
+        <ScrubNumber
+          name={`${control ? "Vary" : "Inspect"} ${label(id)}`}
+          scrub={control}
+          title={
+            control ? "Drag or use arrow keys to vary" : "Inspect definition"
+          }
+          edit={() => inspect(id)}
+        >
+          {value(id)}
+        </ScrubNumber>
+      </div>
+    );
+  };
+  const outputControl = (id: string) => (
+    <button
+      type="button"
+      key={id}
+      className="mx-output"
+      data-quantity-id={id}
+      aria-label={`Inspect model output ${label(id)}`}
+      onClick={() => inspect(id)}
+    >
+      <span>{label(id)}</span>
+      <b>{value(id)}</b>
+    </button>
+  );
+  if (view.kind === "diagram")
+    return (
+      <ModelDependencyDiagram
+        page={page}
+        inputs={inputs}
+        outputs={outputs}
+        inspect={inspect}
+        value={value}
+        label={label}
+      />
+    );
+  if (view.kind === "parameters" || view.kind === "results") {
+    const params = view.kind === "parameters";
+    const ids = params ? inputs : outputs;
+    const shown = distant ? ids.slice(0, 3) : ids;
+    return (
+      <div
+        className={`mx-ports mx-${view.kind}`}
+        role="group"
+        aria-label={params ? "Model parameters" : "Model results"}
+      >
+        {shown.length ? (
+          <div className="mx-port-list">
+            {shown.map(params ? inputControl : outputControl)}
+          </div>
+        ) : (
+          <p className="mx-unavailable">
+            Choose {params ? "inputs" : "outputs"} in Edit ports.
+          </p>
+        )}
+        {shown.length < ids.length && (
+          <small>
+            +{ids.length - shown.length} more {params ? "inputs" : "outputs"}
+          </small>
+        )}
+        {params && outputs[0] && outputControl(outputs[0])}
+      </div>
+    );
+  }
   const source = exteriorSource(page, model),
     p = project(page);
   if (!source)
@@ -98,7 +126,7 @@ export function ModelExteriorPreview({
   const region = page.regions.find((r) => r.id === source.id),
     plot = page.plots.find((p) => p.id === source.id);
   const statement = p.statements.get(source.id);
-  const value =
+  const resolved =
     statement?.relation === "=" && !p.errors.has(source.id)
       ? p.solved.values.get(statement.name)
       : undefined;
@@ -109,7 +137,12 @@ export function ModelExteriorPreview({
       data-exterior-source={source.id}
     >
       {plot ? (
-        <ResponsePreview page={page} plot={plot} />
+        <>
+          <div role="group" aria-label="Model response preview">
+            <ComparisonPlot page={page} plot={plot} />
+          </div>
+          {view.kind === "response" && inputControl(plot.input)}
+        </>
       ) : region?.external ? (
         <ExternalReferenceView
           name={region.label || region.text}
@@ -154,12 +187,12 @@ export function ModelExteriorPreview({
           {p.texts[source.id]}
         </p>
       )}
-      {view.kind === "equation" && value && (
+      {view.kind === "equation" && resolved && (
         <output
           className="mx-evaluated"
           aria-label={`Evaluated equation ${statement!.name}`}
         >
-          = {display(value)}
+          = {value(source.id)}
         </output>
       )}
       {p.errors.has(source.id) && (

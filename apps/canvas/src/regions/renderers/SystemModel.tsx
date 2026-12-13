@@ -174,6 +174,8 @@ export function SystemModel({
           page={page}
           model={model}
           follow={follow}
+          inspect={inspect}
+          scrub={scrub}
           distant={distant}
         />
       ) : (

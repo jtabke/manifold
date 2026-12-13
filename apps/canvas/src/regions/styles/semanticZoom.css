@@ -1,0 +1,14 @@
+.er-region[data-zoom-summary] .er-result {
+  font-size: 1.15em;
+  font-weight: 600;
+}
+.er-plot[data-zoom-summary]:not(:hover, :focus-within)
+  :is(
+    .er-plot-tabs,
+    .er-live-plot-controls,
+    .er-plot-vary,
+    .er-plot-math,
+    .er-plot-readout
+  ) {
+  opacity: 0;
+}

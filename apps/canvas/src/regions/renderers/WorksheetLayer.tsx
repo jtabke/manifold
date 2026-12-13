@@ -1,3 +1,4 @@
+import { zoomBand } from "../semanticZoom";
 import { useMemo, type ReactNode } from "react";
 import {
   ArrowLeftRight,
@@ -297,7 +298,23 @@ export function WorksheetLayer({
         dataRelation?.output !== id &&
         editing !== id &&
         !traceRow,
-      displayMode = hasDisplay ? (region.equationDisplay ?? "full") : "full",
+      overview =
+        zoomBand(zoom) === "overview" &&
+        kind === "equation" &&
+        hasDisplay &&
+        !region.equationDisplay &&
+        !region.equationWidth &&
+        !!q &&
+        !error &&
+        !s?.anonymous &&
+        selected !== id &&
+        expansionId !== id &&
+        overlay === "none" &&
+        !math.highlight &&
+        !attention.inspected.includes(id),
+      displayMode = hasDisplay
+        ? (region.equationDisplay ?? (overview ? "name-value" : "full"))
+        : "full",
       compact = displayMode !== "full",
       showName = displayMode === "name-value" && !s?.anonymous,
       width = hasDisplay
@@ -314,6 +331,7 @@ export function WorksheetLayer({
       <section
         key={id}
         data-region-id={id}
+        data-zoom-summary={overview || undefined}
         data-trace-row={traceRow ? "" : undefined}
         data-kind={kind}
         data-equation-display={hasDisplay ? displayMode : undefined}

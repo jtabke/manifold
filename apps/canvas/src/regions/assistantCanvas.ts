@@ -12,6 +12,7 @@ import {
   summarizeWorksheet,
 } from "../agent.ts";
 import { bindLiveWorkspace } from "../headless.ts";
+import { dashboardConnections } from "./dashboardConnections.ts";
 import { sameJson } from "./immutableJson.ts";
 import type { Point, RegionSession } from "./document.ts";
 import {
@@ -26,11 +27,21 @@ import { plotDetails, plotMath } from "./plotMath.ts";
 import { planWorkspace } from "./workspaceLayout.ts";
 import { inspectSelection } from "./canvasInspector.ts";
 import {
+  MODEL_EXTERIORS,
+  MODEL_ICONS,
+  MODEL_SHAPES,
+  type ModelAppearancePatch,
   modelBoundary,
   modelChecks,
   modelParent,
   worksheetMemberId,
 } from "./models.ts";
+import {
+  exteriorLabels,
+  exteriorNeedsSource,
+  exteriorSource,
+  exteriorSources,
+} from "./modelExteriorView.ts";
 import { positions } from "./pageLayout.ts";
 import { numericCell, readCsv } from "./dataSources.ts";
 import {
@@ -153,6 +164,33 @@ const layoutOptions = {
   scope: string,
   width: { type: "number", minimum: 320, maximum: 5000 },
 };
+const sourceKinds = MODEL_EXTERIORS.filter(exteriorNeedsSource);
+const appearanceFields = {
+  exterior: {
+    oneOf: [
+      {
+        type: "object",
+        properties: { kind: { enum: sourceKinds }, source: string },
+        required: ["kind", "source"],
+        additionalProperties: false,
+      },
+      {
+        type: "object",
+        properties: {
+          kind: {
+            enum: MODEL_EXTERIORS.filter((kind) => !exteriorNeedsSource(kind)),
+          },
+        },
+        required: ["kind"],
+        additionalProperties: false,
+      },
+    ],
+  },
+  primaryOutput: { anyOf: [string, { type: "null" }] },
+  exploreInput: { anyOf: [string, { type: "null" }] },
+  icon: { enum: MODEL_ICONS },
+  shape: { enum: MODEL_SHAPES },
+};
 const definitions = {
   organizeWorkspace: { properties: layoutOptions, required: [] },
   defineMeasurement: {
@@ -218,6 +256,13 @@ const definitions = {
       as: string,
     },
     required: ["name", "members", "inputs", "outputs"],
+  },
+  setWorksheetModelAppearance: {
+    properties: { model: string, ...appearanceFields },
+    required: ["model"],
+    anyOf: Object.keys(appearanceFields).map((field) => ({
+      required: [field],
+    })),
   },
   setWorksheetModelFolded: {
     properties: { model: string, folded: { type: "boolean" } },
@@ -319,11 +364,18 @@ export function assistantCapabilities() {
     canvas: {
       coordinates:
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Group only objects in the same worksheet scope. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
-      tabs: "inspect_canvas reports the user's personal canvas tabs in attention.tabs. Pass tabIds with one or two open IDs to read or compare their model scopes, selections, cameras and member IDs using standard object pagination. Use inspector or inspect_plot on the returned IDs and edit the shared worksheet by ID. Opening, switching, splitting, renaming and closing personal tabs stay with the user.",
+      tabs: "inspect_canvas reports the user's personal canvas tabs in attention.tabs. Pass tabIds with one or two open IDs to read or compare their model scopes, selections, cameras and member IDs using standard object pagination. Use inspector or inspect_plot on the returned IDs and edit the shared worksheet by ID. Dashboard tabs report ordered model IDs and paged connections. Inspect attention.presentation for zoomBand and detailOverrides. Use setWorksheetModelAppearance for saved exteriors. Personal navigation, dashboard layout and zoom stay with the user.",
       inspector:
         "Pass inspector: {id} to inspect_canvas for an input, equation, check, live plot or worksheet model. Inspect related IDs, readouts, checks, and fold state in the accepted worksheet. Use inspector.pagination.hasMore with offset and limit for related rows. Trace by inspecting a related ID. Use inspect_workspace for full source, updateEquation for worksheet edits, setPlotMathFolded and setWorksheetModelFolded for disclosure. Panel visibility, pins and navigation are personal.",
       layout:
         "Pass layout: {} to inspect_canvas for a read-only preview of organizeWorkspace. Pass the same optional scope (worksheet model ID, omitted for root) and width (320–5000 world pixels) to either. layout.items follows object pagination and includes role, fixed, current geometry and proposed coordinates for each move. Inspect every page. Items with folded: true stay hidden and are arranged after visible details. Manually placed objects and groups stay fixed. Omit at when creating movable equations, notes, plots and worksheet models. Finish a new composition with organizeWorkspace in the same batch. Use placeObjects for explicit coordinates.",
+      modelAppearance:
+        "Read inspect_canvas.worksheetModels[].appearance for saved settings. Use setWorksheetModelAppearance on an existing model ID or creation alias to change exterior, primaryOutput, exploreInput, icon or shape. Omit fields to retain them. Choose an exposed output or input ID for primaryOutput or exploreInput, or null for automatic. For source-backed kinds use inspect_canvas with exteriorSources: {model,kind} and follow exteriorSources.pagination with offset and limit. Use the eligible source ID or a matching creation alias in exterior: {kind,source}. Other kinds take exterior: {kind} only. Appearance preserves the fold setting, worksheet definitions and connections.",
+      modelExteriors: MODEL_EXTERIORS.map((kind) => ({
+        kind,
+        label: exteriorLabels[kind],
+        requiresSource: exteriorNeedsSource(kind),
+      })),
       worksheetModels:
         "Discover nested worksheet models in inspect_canvas.worksheetModels. Use createWorksheetModel to give members in one scope a named interface. Keep visual groups together. For artifact members use the artifact ID. List the main result first in outputs. Supply member IDs and explicit input and output IDs including all crossing dependencies. An optional at fixes the model position. Each check has pass true, false or null for unresolved. Use folded: true for a compact exterior. setWorksheetModelFolded accepts an existing worksheet model ID and a boolean. Inspect and edit the original worksheet regions by ID in either presentation. These operations do not create or change independent scalar model instances.",
       plots:
@@ -371,7 +423,8 @@ export function assistantCapabilities() {
 export function inspectCanvas(session: RegionSession) {
   const page = session.state;
   const worksheetModels = (page.models ?? []).map((model) => {
-    const { id, name, members, inputs, outputs } = model;
+    const { id, name, members, inputs, outputs, presentation } = model;
+    const exterior = presentation?.exterior ?? { kind: "interface" };
     const { inside, requiredInputs, requiredOutputs } = modelBoundary(
       page,
       members,
@@ -385,8 +438,18 @@ export function inspectCanvas(session: RegionSession) {
       members,
       inputs,
       outputs,
-      folded: !!model.presentation?.folded,
-      primaryOutput: model.presentation?.primaryOutput ?? outputs[0] ?? null,
+      folded: !!presentation?.folded,
+      primaryOutput: presentation?.primaryOutput ?? outputs[0] ?? null,
+      appearance: {
+        exterior,
+        sourceAvailable: exteriorNeedsSource(exterior.kind)
+          ? !!exteriorSource(page, model)
+          : null,
+        primaryOutput: presentation?.primaryOutput ?? null,
+        exploreInput: presentation?.exploreInput ?? null,
+        icon: presentation?.icon ?? null,
+        shape: presentation?.shape ?? null,
+      },
       requiredInputs,
       requiredOutputs,
       unresolvedIds: [...inside].filter((key) => p.errors.has(key)),
@@ -510,6 +573,7 @@ export function summarizeCanvas(
     "measurement",
     "layout",
     "inspector",
+    "exteriorSources",
     "tabIds",
   ]);
   let measurement;
@@ -563,6 +627,29 @@ export function summarizeCanvas(
     Number(limit) > 100
   )
     throw Error("Use an offset ≥0 and a limit of 1–100 objects");
+  let choices;
+  if (Object.hasOwn(options, "exteriorSources")) {
+    const request = object(options.exteriorSources);
+    fields(request, ["model", "kind"]);
+    const id = text(request.model);
+    const model = session.state.models?.find((m) => m.id === id);
+    if (!model) throw Error("Choose an existing worksheet model.");
+    const kind = choice(sourceKinds, request.kind, "source-backed exterior");
+    const sources = exteriorSources(session.state, model, kind);
+    choices = {
+      model: id,
+      kind,
+      items: sources
+        .slice(Number(offset), Number(offset) + Number(limit))
+        .map(({ id, label }) => ({ id, label: label.slice(0, 240) })),
+      pagination: {
+        offset,
+        limit,
+        total: sources.length,
+        hasMore: Number(offset) + Number(limit) < sources.length,
+      },
+    };
+  }
   let inspector;
   if (Object.hasOwn(options, "inspector")) {
     const request = object(options.inspector);
@@ -618,6 +705,27 @@ export function summarizeCanvas(
         (tab.scope && !session.state.models?.some((m) => m.id === tab.scope))
       )
         throw Error("Choose an open canvas tab from attention.tabs.");
+      if (tab.dashboard) {
+        const dashboard = tab.dashboard.filter((id) =>
+          session.state.models?.some((m) => m.id === id),
+        );
+        const connections = dashboardConnections(session.state, dashboard);
+        const start = Number(offset),
+          end = start + Number(limit);
+        return {
+          id: tab.id,
+          name: tab.name,
+          dashboard,
+          objectIds: dashboard.filter((id) => ids.has(id)),
+          connections: connections.slice(start, end),
+          connectionPagination: {
+            offset: start,
+            limit: Number(limit),
+            total: connections.length,
+            hasMore: end < connections.length,
+          },
+        };
+      }
       return {
         id: tab.id,
         name: tab.name,
@@ -679,6 +787,7 @@ export function summarizeCanvas(
     }),
     ...(measurement ? { measurement } : {}),
     ...(tabViews ? { tabViews } : {}),
+    ...(choices ? { exteriorSources: choices } : {}),
     ...(inspector ? { inspector } : {}),
     ...(layout ? { layout } : {}),
     ...(deletion ? { deletion } : {}),
@@ -855,6 +964,42 @@ function text(value: unknown): string {
   if (typeof value !== "string" || !value || value.length > 160)
     throw Error("Expected a bounded object ID");
   return value;
+}
+function choice<T extends string>(
+  choices: readonly T[],
+  value: unknown,
+  name: string,
+): T {
+  const selected = choices.find((option) => option === value);
+  if (!selected) throw Error(`Choose a valid ${name}.`);
+  return selected;
+}
+function modelAppearance(
+  edit: Record<string, unknown>,
+  target: (value: unknown) => string,
+): ModelAppearancePatch {
+  const patch: ModelAppearancePatch = {};
+  if (Object.hasOwn(edit, "exterior")) {
+    const view = object(edit.exterior);
+    const kind = choice(MODEL_EXTERIORS, view.kind, "worksheet model exterior");
+    if (exteriorNeedsSource(kind)) {
+      fields(view, ["kind", "source"]);
+      patch.exterior = { kind, source: target(view.source) };
+    } else {
+      fields(view, ["kind"]);
+      patch.exterior = { kind };
+    }
+  }
+  if (Object.hasOwn(edit, "icon"))
+    patch.icon = choice(MODEL_ICONS, edit.icon, "model icon");
+  if (Object.hasOwn(edit, "shape"))
+    patch.shape = choice(MODEL_SHAPES, edit.shape, "model shape");
+  for (const key of ["primaryOutput", "exploreInput"] as const)
+    if (Object.hasOwn(edit, key))
+      patch[key] = edit[key] === null ? null : target(edit[key]);
+  if (!Object.keys(patch).length)
+    throw Error("Choose at least one worksheet model appearance change.");
+  return patch;
 }
 function at(value: unknown): Point {
   const p = object(value);
@@ -1134,6 +1279,8 @@ export function editCanvas(
         },
         edit.at === undefined ? undefined : at(edit.at),
       );
+    } else if (operation === "setWorksheetModelAppearance") {
+      session.styleModel(target(edit.model), modelAppearance(edit, target));
     } else if (operation === "setWorksheetModelFolded") {
       if (typeof edit.folded !== "boolean")
         throw Error("Choose true or false for folded.");

@@ -1,0 +1,215 @@
+.canvas-dashboard {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 clamp(14px, 2.5vw, 42px) 36px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--canvas-text);
+  background: var(--canvas-bg);
+  container: dashboard / inline-size;
+  scroll-padding: 82px 0 20px;
+}
+.cd-toolbar,
+.cd-heading,
+.cd-order,
+.cd-link,
+.cd-links p,
+.cd-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cd-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 80;
+  background: var(--canvas-bg);
+  padding: 16px 0;
+  flex-wrap: wrap;
+}
+.cd-heading {
+  color: var(--canvas-accent);
+  margin-right: auto;
+}
+.cd-heading h2 {
+  margin: 0;
+  color: var(--canvas-text);
+  font-size: 16px;
+  font-weight: 600;
+}
+.cd-heading span,
+.cd-order span,
+.cd-links p {
+  color: var(--canvas-muted);
+  font-size: 12px;
+}
+.cd-heading span {
+  margin-left: 4px;
+}
+.er-app .cd-toolbar button,
+.cd-add,
+.er-app .cd-order button,
+.er-app .cd-links button {
+  color: var(--canvas-muted);
+  font-size: 12px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  line-height: 16px;
+}
+.er-app .cd-toolbar button[aria-pressed="true"],
+.cd-add {
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+}
+.cd-add {
+  position: relative;
+  border: 1px solid var(--canvas-border);
+  gap: 6px;
+}
+.cd-add:has(select:disabled) {
+  color: var(--canvas-muted);
+  background: transparent;
+}
+.cd-add:focus-within {
+  outline: 2px solid var(--canvas-accent);
+  outline-offset: 2px;
+}
+.cd-add select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  opacity: 0;
+}
+.cd-add select:disabled {
+  cursor: default;
+}
+.cd-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(370px, 100%), 1fr));
+  gap: 18px;
+  align-items: start;
+}
+.cd-grid:has(> :only-child) {
+  max-width: 620px;
+}
+.cd-grid:has(> :nth-child(2):last-child) {
+  max-width: 1258px;
+}
+.cd-tile {
+  border: 1px solid var(--canvas-border);
+  border-radius: 10px;
+  min-width: 0;
+  background: var(--canvas-surface);
+}
+.cd-tile:focus {
+  outline: 2px solid var(--canvas-accent);
+  outline-offset: 3px;
+}
+.cd-grid .cd-tile > .nm-object {
+  width: 100%;
+  padding: 16px 18px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.cd-tile .nm-object .nm-state {
+  flex-wrap: wrap;
+}
+.cd-tile .nm-object :is(.mx-data, .nm-ports, .mx-math) {
+  overflow-x: auto;
+}
+.cd-tile .nm-object h2 {
+  min-width: 0;
+}
+.cd-tile .nm-object footer {
+  flex-wrap: wrap;
+}
+.cd-tile .nm-object .model-appearance-trigger {
+  opacity: 1;
+}
+.cd-order {
+  gap: 2px;
+  background: var(--canvas-surface-soft);
+  border-radius: 10px 10px 0 0;
+  padding: 4px 8px 4px 18px;
+}
+.cd-order span {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.er-app .cd-order button:hover {
+  background: var(--canvas-surface);
+  color: var(--canvas-text);
+}
+.cd-links {
+  max-height: 28vh;
+  overflow: auto;
+  padding: 6px 8px;
+  margin-bottom: 18px;
+  border-block: 1px solid var(--canvas-border);
+}
+.cd-links p {
+  margin: 8px;
+}
+.er-app .cd-links button {
+  color: var(--canvas-accent);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.cd-link {
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.cd-link + .cd-link {
+  border-top: 1px solid
+    color-mix(in srgb, var(--canvas-border) 40%, transparent);
+}
+.cd-link svg {
+  color: var(--canvas-muted);
+}
+.cd-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  max-width: 410px;
+  margin: 12vh auto 0;
+  color: var(--canvas-muted);
+  line-height: 1.6;
+}
+.cd-empty h3 {
+  margin: 16px 0 4px;
+  color: var(--canvas-text);
+  font-size: 18px;
+  font-weight: 500;
+}
+.cd-empty p {
+  margin: 0;
+}
+.cd-empty svg {
+  color: var(--canvas-accent);
+}
+@container dashboard (max-width: 565px) {
+  .cd-heading {
+    flex-basis: 100%;
+  }
+  .cd-toolbar {
+    gap: 4px;
+    padding: 10px 0;
+  }
+  .cd-toolbar .cd-heading {
+    margin-bottom: 4px;
+  }
+  .er-app .cd-toolbar button,
+  .cd-add {
+    padding-inline: 6px;
+  }
+  .cd-grid .cd-tile > .nm-object {
+    padding: 12px;
+  }
+}

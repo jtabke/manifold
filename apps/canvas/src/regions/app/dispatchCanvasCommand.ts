@@ -32,6 +32,7 @@ type ShellAction =
   | "workspace.download"
   | "workspace.export-json-canvas"
   | "workspace.organize"
+  | "workspace.dashboard"
   | "workspace.new-tab"
   | "workspace.compare-tabs"
   | "workspace.cleanup"

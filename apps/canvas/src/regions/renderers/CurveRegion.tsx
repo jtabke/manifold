@@ -1,3 +1,4 @@
+import { zoomBand } from "../semanticZoom";
 import {
   useId,
   useLayoutEffect,
@@ -122,6 +123,7 @@ export function CurveRegion({
   const [tab, setTab] = useState<PlotTab>("Response");
   const panel = useId();
   const response = tab === "Response";
+  const overview = response && !selected && zoomBand(zoom) === "overview";
   const [preview, setPreview] = useState<number>();
   const [lineDraft, setLineDraft] = useState<string[]>();
   const [colorDraft, setColorDraft] = useState<Record<string, string>>({});
@@ -338,6 +340,7 @@ export function CurveRegion({
     <section
       className={`er-plot ${width < 400 ? "is-narrow" : ""} ${multiple ? "er-multi-response" : ""} ${selected ? "is-selected" : ""}`}
       data-plot-id={plot.id}
+      data-zoom-summary={overview || undefined}
       tabIndex={0}
       aria-label={`Response of ${outputs.map(outputName).join(", ")} to ${input?.name || "input"}`}
       onFocus={select}
@@ -424,7 +427,7 @@ export function CurveRegion({
         <span>
           {multiple ? (
             "Responses"
-          ) : plot.mathFolded && designs[0] ? (
+          ) : (plot.mathFolded || overview) && designs[0] ? (
             <button
               className="er-folded-value"
               aria-label={`Trace ${outputName(plot.output)} from plot`}

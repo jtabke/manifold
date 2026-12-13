@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import {
   activateTab,
   closeTab,
   firstTab,
+  dashboardLimit,
   tabLimit,
   withCurrent,
   type CanvasTab,
@@ -12,7 +13,8 @@ import type { Camera } from "../canvasScene";
 import type { Page } from "../document";
 
 type Options = {
-  initial?: CanvasTabs;
+  tabs: CanvasTabs;
+  setTabs: Dispatch<SetStateAction<CanvasTabs>>;
   page: Page;
   current: () => Omit<CanvasTab, "name" | "id">;
   prepare: () => boolean;
@@ -20,7 +22,7 @@ type Options = {
   message: (text: string) => void;
 };
 export function useCanvasTabs(o: Options) {
-  const [tabs, setTabs] = useState(o.initial ?? firstTab);
+  const { tabs, setTabs } = o;
   const [dragging, setDragging] = useState<string>();
   const live = () => withCurrent(tabs, o.current());
   const current = tabs.items.find((t) => t.id === tabs.active)!;
@@ -34,7 +36,7 @@ export function useCanvasTabs(o: Options) {
   };
   const select = (id: string, object?: string) =>
     navigate(activateTab(live(), id), false, object);
-  const add = (scope?: string, compare = false) => {
+  const add = (scope?: string, compare = false, object?: string) => {
     if (tabs.items.length >= tabLimit) {
       o.message("Close a canvas tab before opening another.");
       return;
@@ -56,7 +58,13 @@ export function useCanvasTabs(o: Options) {
           history: [],
           cameras: {},
         }
-      : { ...base, id, name: "View " + n };
+      : {
+          ...base,
+          dashboard: undefined,
+          id,
+          name: "View " + n,
+          selected: base.dashboard ? undefined : base.selected,
+        };
     navigate(
       {
         ...saved,
@@ -64,29 +72,83 @@ export function useCanvasTabs(o: Options) {
         ...(compare ? { compare: id } : { active: id }),
       },
       !!model && !base.cameras[model.id],
+      object,
     );
+  };
+  const openDashboard = () => {
+    if (tabs.items.length >= tabLimit) {
+      o.message("Close a canvas tab before opening a dashboard.");
+      return;
+    }
+    const saved = live(),
+      id = crypto.randomUUID();
+    let name = "Dashboard";
+    for (let n = 2; tabs.items.some((t) => t.name === name); n++)
+      name = "Dashboard " + n;
+    const members = new Set(o.page.models?.flatMap((m) => m.members));
+    const dashboard = (o.page.models ?? [])
+      .filter((m) => !members.has(m.id))
+      .slice(0, dashboardLimit)
+      .map((m) => m.id);
+    const tab: CanvasTab = {
+      id,
+      name,
+      dashboard,
+      camera: { x: 0, y: 0, zoom: 1 },
+      selection: [],
+      history: [],
+      cameras: {},
+    };
+    navigate({ items: [...saved.items, tab], active: id });
+  };
+  const setCards = (ids: string[]) => {
+    if (
+      ids.length > dashboardLimit ||
+      new Set(ids).size !== ids.length ||
+      ids.some((id) => !o.page.models?.some((m) => m.id === id))
+    )
+      return;
+    setTabs((prev) => ({
+      ...prev,
+      items: prev.items.map((t) =>
+        t.id === current.id && t.dashboard ? { ...t, dashboard: ids } : t,
+      ),
+    }));
+  };
+  const openWorksheet = (scope?: string, object?: string) => {
+    const existing = tabs.items.find(
+      (t) => !t.dashboard && t.scope === scope && t.id !== tabs.active,
+    );
+    if (existing) select(existing.id, object);
+    else add(scope, false, object);
   };
   const split = (id?: string) => {
     setDragging(undefined);
+    if (current.dashboard) {
+      o.message("Choose a worksheet tab to compare canvases.");
+      return;
+    }
     if (!id && tabs.compare) {
       setTabs({ ...tabs, compare: undefined });
       return;
     }
+    const worksheets = tabs.items.filter((t) => !t.dashboard);
     if (!o.prepare()) return;
-    if (tabs.items.length === 1) {
+    if (worksheets.length === 1) {
       add(undefined, true);
       return;
     }
     const prev =
-      tabs.items[
-        (tabs.items.findIndex((t) => t.id === tabs.active) +
-          tabs.items.length -
+      worksheets[
+        (worksheets.findIndex((t) => t.id === tabs.active) +
+          worksheets.length -
           1) %
-          tabs.items.length
+          worksheets.length
       ];
     if (id === tabs.active) {
       const next = activateTab(live(), prev.id);
-      navigate({ ...next, compare: id });
+      o.restore(prev, false);
+      setTabs({ ...next, compare: id });
       return;
     }
     setTabs({ ...tabs, compare: id ?? prev.id });
@@ -118,6 +180,9 @@ export function useCanvasTabs(o: Options) {
   }, [o.page.models]);
   return {
     tabs,
+    openDashboard,
+    setCards,
+    openWorksheet,
     current,
     comparison,
     live,
