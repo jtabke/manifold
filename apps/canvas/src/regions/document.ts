@@ -82,6 +82,7 @@ import {
   validateModels,
   validateModelPresentation,
   validateWorksheetInterface,
+  worksheetMemberId,
   type NestedModel,
   type ModelAppearancePatch,
 } from "./models.ts";
@@ -1768,15 +1769,14 @@ export class RegionSession {
     const artifacts = this.artifacts;
     validateWorksheetInterface(this.state, model, artifacts);
     const members = new Set(model.members);
-    const views = new Map(
-      artifacts.flatMap((a) =>
-        (a.views ?? []).map((v) => [v.id, a.id] as const),
-      ),
-    );
-    if (model.members.some((id) => views.has(id)))
-      throw Error("Choose the artifact ID instead of an individual view.");
-    for (const group of this.scene.groups) {
-      const ids = group.members.map((id) => views.get(id) ?? id);
+    const { tools, groups } = this.scene;
+    const canonical = (id: string) => worksheetMemberId(id, artifacts, tools);
+    if (model.members.some((id) => canonical(id) !== id))
+      throw Error(
+        "Choose the source object or artifact ID instead of its view or tool.",
+      );
+    for (const group of groups) {
+      const ids = group.members.map(canonical);
       if (
         ids.some((id) => members.has(id)) &&
         !ids.every((id) => members.has(id))
@@ -1785,7 +1785,11 @@ export class RegionSession {
           "Select the entire group or ungroup it before making a model.",
         );
     }
-    this.makeModel(model, at, [...artifacts.map((a) => a.id), ...views.keys()]);
+    this.makeModel(
+      model,
+      at,
+      artifacts.flatMap((a) => [a.id, ...(a.views ?? []).map((v) => v.id)]),
+    );
   }
   setWorksheetModelFolded(id: string, folded: boolean) {
     if (typeof folded !== "boolean")

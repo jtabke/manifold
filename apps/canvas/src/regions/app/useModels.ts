@@ -6,7 +6,7 @@ import {
 } from "../interaction/canvasViewport";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { WorkspaceMemory, ModelLocation } from "../workspaceMemory";
-import { modelParent, modelPath } from "../models";
+import { modelParent, modelPath, worksheetMemberId } from "../models";
 import { positions, type Page, type Point } from "../document";
 import type { Artifact } from "../artifacts";
 import type { CanvasTool, Camera } from "../canvasScene";
@@ -42,11 +42,7 @@ export function useModels(o: {
     y: canvasScroll(o.canvas.current).y,
     zoom: o.zoom,
   });
-  const canonical = (id: string) =>
-    o.artifacts.find((a) => a.views?.some((v) => v.id === id))?.id ||
-    o.tools.find((t) => t.id === id)?.artifact ||
-    o.tools.find((t) => t.id === id)?.object ||
-    id;
+  const canonical = (id: string) => worksheetMemberId(id, o.artifacts, o.tools);
   const owner = (id: string) => modelParent(o.page, canonical(id));
   const visible = (id: string) => owner(id) === scope;
   const apply = (

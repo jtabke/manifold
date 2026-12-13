@@ -2,6 +2,8 @@
  * Evaluation continues to use the worksheet's existing bindings and contexts. */
 import { project } from "./worksheetProjection.ts";
 import type { Page } from "./document.ts";
+import type { CanvasTool } from "./canvasScene.ts";
+import type { Artifact } from "./artifacts.ts";
 export const MODEL_ICONS = [
   "box",
   "clock",
@@ -60,6 +62,21 @@ export type ModelRepresentation = {
   output?: string;
   extraOutputs?: string[];
 };
+/** Additional views and attached tools travel with their source across scopes. */
+export function worksheetMemberId(
+  id: string,
+  artifacts: readonly Artifact[],
+  tools: readonly CanvasTool[],
+) {
+  const tool = tools.find((t) => t.id === id);
+  return (
+    artifacts.find((a) => a.views?.some((v) => v.id === id))?.id ??
+    tool?.artifact ??
+    tool?.object ??
+    id
+  );
+}
+
 export const modelParent = (page: Page, id: string) =>
   page.models?.find((m) => m.members.includes(id))?.id;
 export function modelPath(page: Page, id?: string): NestedModel[] {

@@ -23,7 +23,12 @@ import {
   type Mark,
 } from "./drawing.ts";
 import { plotMath } from "./plotMath.ts";
-import { modelBoundary, modelChecks, modelParent } from "./models.ts";
+import {
+  modelBoundary,
+  modelChecks,
+  modelParent,
+  worksheetMemberId,
+} from "./models.ts";
 import { positions } from "./pageLayout.ts";
 import { numericCell, readCsv } from "./dataSources.ts";
 import {
@@ -306,7 +311,7 @@ export function assistantCapabilities() {
     ...base,
     canvas: {
       coordinates:
-        "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
+        "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Group only objects in the same worksheet scope. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
       worksheetModels:
         "Discover nested worksheet models in inspect_canvas.worksheetModels. Use createWorksheetModel to give members in one scope a named interface. Keep visual groups together. For artifact members use the artifact ID. List the main result first in outputs. Supply member IDs, explicit input and output IDs including all crossing dependencies, and at for the model position. Each check has pass true, false or null for unresolved. Use folded: true for a compact exterior. setWorksheetModelFolded accepts an existing worksheet model ID and a boolean. Inspect and edit the original worksheet regions by ID in either presentation. These operations do not create or change independent scalar model instances.",
       plots:
@@ -923,6 +928,17 @@ export function editCanvas(session: RegionSession, payload: unknown) {
         );
       const members = edit.members.map((id) => representation(target(id)));
       const known = knownObjects().ids;
+      const { tools } = session.scene;
+      const owners = new Set(
+        members.map((id) =>
+          modelParent(
+            session.state,
+            worksheetMemberId(id, session.artifacts, tools),
+          ),
+        ),
+      );
+      if (owners.size !== 1)
+        throw Error("Choose group members from one working scope.");
       if (
         new Set(members).size !== members.length ||
         members.some(

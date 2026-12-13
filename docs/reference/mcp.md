@@ -178,7 +178,8 @@ Use the original region IDs to inspect or update equations in either presentatio
 Independent scalar model instances have a separate `inspect_model` interface.
 
 To create a folded worksheet model, choose members from a single scope, keep
-visual groups together and expose all crossing dependencies. Use the artifact
+visual groups together and expose all crossing dependencies. Create visual groups
+within one scope, keeping parent cards separate from their members. Use the artifact
 ID for membership when including a checked artifact with multiple views. Put
 the main result first in `outputs` to feature it when folded. The following
 `batch.edits` creates a model whose force input comes from outside the boundary.

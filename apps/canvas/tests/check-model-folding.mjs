@@ -160,6 +160,17 @@ try {
   session.undo();
   assert.deepEqual(inspect()[0].checks, [{ id: limit, pass: false }]);
   const foldedDocument = session.document;
+  assert.throws(
+    () =>
+      propose({
+        operation: "groupObjects",
+        members: [id, speed],
+        name: "Invalid parent and child",
+        layout: "row",
+      }),
+    /one working scope/,
+  );
+  assert.equal(session.document, foldedDocument);
   assert.throws(() => propose(toggle(id, "false")), /true or false/);
   assert.throws(() => propose(toggle(id, false), toggle(speed, true)));
   assert.equal(session.document, foldedDocument);
