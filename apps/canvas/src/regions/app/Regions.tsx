@@ -1751,7 +1751,12 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           Object.keys(draftLinks).length ? draftLinks : undefined,
         );
         if (!result.ok) throw Error(result.error || "Could not use this edit.");
-        if (continuation && result.next && page.layout[editing]) {
+        if (
+          continuation &&
+          result.next &&
+          page.layout[editing] &&
+          staged.state.layout[result.next]
+        ) {
           const at = places[editing];
           const advance = Math.max(
             regionAdvance(draft, regionHeights[editing]),

@@ -1261,7 +1261,15 @@ export class RegionSession {
           mathVersion: 3,
         });
       }
-      if (next.layout[id]) {
+      // A manually positioned first line can anchor the normal flowing column.
+      // Its successors need the rendered height of fractions and multiline notes.
+      const startsFlow =
+        index === 0 &&
+        !modelParent(next, id) &&
+        next.layout[id]?.x === next.origin.x &&
+        next.layout[id]?.y === next.origin.y &&
+        !next.layout[nextId];
+      if (next.layout[id] && !startsFlow) {
         const at = next.layout[id],
           scope = modelParent(next, id),
           current = positions(this.state);
@@ -2000,6 +2008,8 @@ export class RegionSession {
       )
         edit.layout[id] = at;
     }
+    if (next.regions.length === 1 && placements[next.regions[0].id])
+      next.origin = placements[next.regions[0].id];
     if (next.autoLayout) markAutomatic(next, Object.keys(placements), false);
     // Explicit placements remain fixed even when the entire selection happens
     // to share an x coordinate. Stack is the explicit return to flowing rows.
