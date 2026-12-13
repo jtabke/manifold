@@ -2,6 +2,7 @@ import { ownedRenderer } from "./canvasSchemas.ts";
 import type { AssistantProposal } from "./assistant.ts";
 import type { Point } from "./document.ts";
 import { sameJson } from "./immutableJson.ts";
+import { VISUALIZATIONS, responseMark } from "./visualization.ts";
 import { plotOutputs } from "./responsePlot.ts";
 import { displayWorksheetValue } from "./worksheetDisplayUnit.ts";
 
@@ -153,6 +154,29 @@ export function assistantReviewChanges(
         : Object.values(assignments ?? {}).join(" · ") || "Saved alternative",
     );
   }
+  for (const { id, before, after } of canvas.csvViews ?? []) {
+    add(
+      id,
+      "CSV view",
+      (after ?? before!).name,
+      before,
+      after,
+      ({ view, headers }) => {
+        if (!view) return "Table";
+        const kind = VISUALIZATIONS[view.kind].label;
+        const x = headers[view.xColumn];
+        if (view.kind === "histogram") {
+          const count =
+            view.bins === undefined
+              ? "Auto bins"
+              : view.bins + (view.bins === 1 ? " bin" : " bins");
+          return `${kind} · ${count} · Column ${view.xColumn + 1} · ${x}`;
+        }
+        const y = view.yColumn!;
+        return `${kind} · Columns ${y + 1} vs ${view.xColumn + 1} · ${headers[y]} vs ${x}`;
+      },
+    );
+  }
   for (const {
     id,
     before,
@@ -184,8 +208,20 @@ export function assistantReviewChanges(
           } = configuration;
           const range = (a: number, b: number, unit: string | null) =>
             `${a}–${b} ${unit || ""}`.trim();
+          if (view?.designs) summary.push("Designs · Scenario bars");
+          if (view?.mark || view?.marks) {
+            summary.push(VISUALIZATIONS[view.mark ?? "line"].label);
+            for (const [index, key] of plotOutputs(p).entries()) {
+              if (view.marks?.[key])
+                summary.push(
+                  (symbol(key) || "Series " + (index + 1)) +
+                    " " +
+                    VISUALIZATIONS[responseMark(p, key)].label,
+                );
+            }
+          }
           summary.push(
-            view?.layout === "stacked"
+            view?.layout === "stacked" || view?.designs
               ? "Stacked"
               : view
                 ? "Shared"

@@ -25,7 +25,6 @@ import {
 import { measurementOptions } from "../plotMeasurements";
 import {
   canAddResponseOutput,
-  MAX_RESPONSE_LINES,
   responseQuantity,
   scaledResponsePlot,
 } from "../responsePlot";
@@ -37,6 +36,12 @@ import { worksheetInputUnit } from "../worksheetInputUnit";
 import { project } from "../worksheetProjection";
 import { plotInterval } from "../plotInterval";
 import { linkedScale } from "./linkedScale";
+import {
+  RESPONSE_MARKS,
+  VISUALIZATIONS,
+  type ResponseMark,
+} from "../visualization";
+import { VisualizationPicker } from "./VisualizationPicker";
 import { LinkedPlot } from "./LinkedPlot";
 import "../styles/plotEditor.css";
 
@@ -111,7 +116,10 @@ export function PlotEditor({
     m = view.measurements;
   const table = tables.find((t) => t.dataset === m?.dataset);
   const settings: PlotSettings = auto ? { ...draft, view: null } : draft;
-  const axes = view.layout ? [plot.output, ...extraOutputs] : [plot.output];
+  const axes =
+    view.layout || view.designs
+      ? [plot.output, ...extraOutputs]
+      : [plot.output];
   const appliedUnits = Object.fromEntries(
     Object.entries(units).filter(([id]) => axes.includes(id)),
   );
@@ -137,6 +145,43 @@ export function PlotEditor({
     for (const k of Object.keys(next) as (keyof PlotView)[])
       if (next[k] === undefined) delete next[k];
     patch({ view: next });
+  }
+  function changeKind(kind: ResponseMark | "designs") {
+    setSelect(false);
+    if (kind === "designs") {
+      change({ designs: true });
+      return;
+    }
+    const mixed = extraOutputs.some((id) => !canAddResponseOutput(p, plot, id));
+    change({
+      mark: kind === "line" ? undefined : kind,
+      designs: undefined,
+      ...(view.designs && mixed
+        ? { layout: "stacked" as const, yRange: undefined }
+        : {}),
+    });
+  }
+  function styleSelect(id: string) {
+    if (view.designs || (!extraOutputs.length && !view.marks?.[id])) return;
+    return (
+      <select
+        aria-label={"Style for " + name(id)}
+        value={view.marks?.[id] ?? ""}
+        onChange={(e) => {
+          const marks = { ...view.marks };
+          if (e.target.value) marks[id] = e.target.value as ResponseMark;
+          else delete marks[id];
+          change({ marks: Object.keys(marks).length ? marks : undefined });
+        }}
+      >
+        <option value="">Default</option>
+        {RESPONSE_MARKS.map((mark) => (
+          <option value={mark} key={mark}>
+            {VISUALIZATIONS[mark].label}
+          </option>
+        ))}
+      </select>
+    );
   }
   function navigate(factor: number, pan = 0) {
     const encode = view.xScale ? Math.log : (x: number) => x;
@@ -187,6 +232,9 @@ export function PlotEditor({
     );
   };
   const stack = !!view.layout;
+  const autoOutputs = extraOutputs.filter((id) =>
+    canAddResponseOutput(p, plot, id),
+  );
   const chart =
     preview && auto ? scaledResponsePlot(page, preview, contexts) : preview;
   let comparison: ReturnType<typeof plotInterval> | undefined;
@@ -221,8 +269,14 @@ export function PlotEditor({
       <header>
         <ChartNoAxesCombined size={18} />
         <strong>
-          {[plot.output, ...extraOutputs].map(name).join(", ")} <span>vs</span>{" "}
-          {name(plot.input)}
+          {[plot.output, ...extraOutputs].map(name).join(", ")}{" "}
+          {view.designs ? (
+            <span>by design</span>
+          ) : (
+            <>
+              <span>vs</span> {name(plot.input)}
+            </>
+          )}
         </strong>
         <button
           aria-expanded={show}
@@ -238,70 +292,72 @@ export function PlotEditor({
       </header>
       <div className="pe-body">
         <section className="pe-stage">
-          <div className="pe-tools">
-            <button
-              title="Pan left"
-              aria-label="Pan left"
-              disabled={!preview}
-              onClick={() => navigate(1, -0.2)}
-            >
-              <ArrowLeft size={15} />
-            </button>
-            <button
-              title="Zoom out"
-              aria-label="Zoom out"
-              disabled={!preview}
-              onClick={() => navigate(2)}
-            >
-              <Minus size={15} />
-            </button>
-            <button
-              title="Zoom in"
-              aria-label="Zoom in"
-              disabled={!preview}
-              onClick={() => navigate(0.5)}
-            >
-              <Plus size={15} />
-            </button>
-            <button
-              title="Pan right"
-              aria-label="Pan right"
-              disabled={!preview}
-              onClick={() => navigate(1, 0.2)}
-            >
-              <ArrowRight size={15} />
-            </button>
-            <button
-              aria-pressed={select}
-              onClick={() => {
-                setPins(undefined);
-                setSelect(!select);
-              }}
-            >
-              <Scan size={14} />
-              Zoom to range
-            </button>
-            <button
-              onClick={() => {
-                setSelect(false);
-                patch({ low: initial.low, high: initial.high });
-              }}
-            >
-              <RotateCcw size={14} />
-              Reset
-            </button>
-            <button
-              aria-pressed={!!pins}
-              disabled={!preview}
-              onClick={() => {
-                setSelect(false);
-                setActivePin(0);
-                setPins(pins ? undefined : [20, 60]);
-              }}
-            >
-              <Ruler size={15} /> Measure
-            </button>
-          </div>
+          {!view.designs && (
+            <div className="pe-tools">
+              <button
+                title="Pan left"
+                aria-label="Pan left"
+                disabled={!preview}
+                onClick={() => navigate(1, -0.2)}
+              >
+                <ArrowLeft size={15} />
+              </button>
+              <button
+                title="Zoom out"
+                aria-label="Zoom out"
+                disabled={!preview}
+                onClick={() => navigate(2)}
+              >
+                <Minus size={15} />
+              </button>
+              <button
+                title="Zoom in"
+                aria-label="Zoom in"
+                disabled={!preview}
+                onClick={() => navigate(0.5)}
+              >
+                <Plus size={15} />
+              </button>
+              <button
+                title="Pan right"
+                aria-label="Pan right"
+                disabled={!preview}
+                onClick={() => navigate(1, 0.2)}
+              >
+                <ArrowRight size={15} />
+              </button>
+              <button
+                aria-pressed={select}
+                onClick={() => {
+                  setPins(undefined);
+                  setSelect(!select);
+                }}
+              >
+                <Scan size={14} />
+                Zoom to range
+              </button>
+              <button
+                onClick={() => {
+                  setSelect(false);
+                  patch({ low: initial.low, high: initial.high });
+                }}
+              >
+                <RotateCcw size={14} />
+                Reset
+              </button>
+              <button
+                aria-pressed={!!pins}
+                disabled={!preview}
+                onClick={() => {
+                  setSelect(false);
+                  setActivePin(0);
+                  setPins(pins ? undefined : [20, 60]);
+                }}
+              >
+                <Ruler size={15} /> Measure
+              </button>
+            </div>
+          )}
           <div className="pe-chart">
             {chart ? (
               <LinkedPlot
@@ -425,236 +481,290 @@ export function PlotEditor({
         {show && (
           <aside>
             <fieldset>
+              <legend>Visualization</legend>
+              <VisualizationPicker
+                kinds={[...RESPONSE_MARKS, "designs"] as const}
+                selected={view.designs ? "designs" : (view.mark ?? "line")}
+                onSelect={changeKind}
+              />
+              {view.designs ? (
+                <p>
+                  Compare current values for the same outputs across designs.
+                </p>
+              ) : view.marks ? (
+                <p>
+                  Individual styles override the default. Choose Default to
+                  follow the plot style.
+                </p>
+              ) : view.mark === "step" ? (
+                <p>Each sample holds its value until the next sample.</p>
+              ) : view.mark === "area" && view.yScale ? (
+                <p>Log areas fill to the lower edge of the axis.</p>
+              ) : null}
+            </fieldset>
+            <fieldset>
               <legend>Responses</legend>
-              <div className="pe-mode">
-                <button
-                  aria-pressed={!stack}
-                  onClick={() => change({ layout: undefined })}
-                >
-                  Shared axis
-                </button>
-                <button
-                  aria-pressed={stack}
-                  onClick={() =>
-                    change({ layout: "stacked", yRange: undefined })
-                  }
-                >
-                  Stacked
-                </button>
+              {!view.designs && (
+                <div className="pe-mode">
+                  <button
+                    aria-pressed={!stack}
+                    onClick={() => change({ layout: undefined })}
+                  >
+                    Shared axis
+                  </button>
+                  <button
+                    aria-pressed={stack}
+                    onClick={() =>
+                      change({ layout: "stacked", yRange: undefined })
+                    }
+                  >
+                    Stacked
+                  </button>
+                </div>
+              )}
+              <div className="pe-response">
+                <label className="pe-check">
+                  <input type="checkbox" checked disabled />
+                  {name(plot.output)}
+                  <small>Primary</small>
+                </label>
+                {styleSelect(plot.output)}
               </div>
-              <label className="pe-check">
-                <input type="checkbox" checked disabled />
-                {name(plot.output)}
-                <small>Primary</small>
-              </label>
               {choices.map(({ id }) => {
                 const selected = extraOutputs.includes(id);
                 const mixed = !canAddResponseOutput(p, plot, id);
                 return (
-                  <label className="pe-check" key={id}>
-                    <input
-                      type="checkbox"
-                      aria-label={"Show " + name(id)}
-                      checked={selected}
-                      disabled={
-                        !selected &&
-                        extraOutputs.length >= MAX_RESPONSE_LINES - 1
-                      }
-                      onChange={() => {
-                        const next = { ...view };
-                        if (!selected && mixed) {
-                          next.layout = "stacked";
-                          delete next.yRange;
-                        }
-                        patch({
-                          extraOutputs: selected
-                            ? extraOutputs.filter((i) => i !== id)
-                            : [...extraOutputs, id],
-                          view: next,
-                        });
-                      }}
-                    />
-                    {name(id)}
-                    {!selected && mixed && !stack && <small>Stacks</small>}
-                  </label>
+                  <div key={id} className="pe-response">
+                    <label className="pe-check">
+                      <input
+                        type="checkbox"
+                        aria-label={"Show " + name(id)}
+                        checked={selected}
+                        onChange={() => {
+                          const next = { ...view };
+                          if (!selected && mixed && !view.designs) {
+                            next.layout = "stacked";
+                            delete next.yRange;
+                          }
+                          if (selected && view.marks) {
+                            const marks = { ...view.marks };
+                            delete marks[id];
+                            if (Object.keys(marks).length) next.marks = marks;
+                            else delete next.marks;
+                          }
+                          patch({
+                            extraOutputs: selected
+                              ? extraOutputs.filter((i) => i !== id)
+                              : [...extraOutputs, id],
+                            view: next,
+                          });
+                        }}
+                      />
+                      {name(id)}
+                      {!selected && mixed && !stack && !view.designs && (
+                        <small>Stacks</small>
+                      )}
+                    </label>
+                    {selected && styleSelect(id)}
+                  </div>
                 );
               })}
             </fieldset>
-            <fieldset>
-              <legend>
-                Horizontal axis {input?.label && <span>· {input.label}</span>}
-              </legend>
-              {rangeFields(true)}
-              <label className="pe-check">
-                <input
-                  type="checkbox"
-                  checked={!!view.xScale}
-                  onChange={(e) =>
-                    change({ xScale: e.target.checked ? "log" : undefined })
-                  }
-                />
-                Logarithmic X
-              </label>
-            </fieldset>
-            <fieldset>
-              <legend>
-                Vertical {stack ? "axes" : "axis"}{" "}
-                {!stack && yUnit && <span>· {yUnit}</span>}
-              </legend>
-              {!stack && (
-                <label className="pe-check">
-                  <input
-                    type="checkbox"
-                    checked={!view.yRange}
-                    onChange={(e) =>
-                      change({
-                        yRange: e.target.checked
-                          ? undefined
-                          : [view.yScale ? 1 : 0, 10],
-                      })
-                    }
-                  />
-                  Automatic limits
-                </label>
-              )}
-              {view.yRange && rangeFields(false)}
-              <details className="pe-units">
-                <summary>Display units</summary>
-                {axes.map((id) => {
-                  const q = responseQuantity(p, id);
-                  if (!q) return null;
-                  const original = sourcePage.regions.find(
-                    (r) => r.id === id,
-                  )?.displayUnit;
-                  return (
-                    <label key={id}>
-                      {name(id)}
+            {!view.designs && (
+              <>
+                <fieldset>
+                  <legend>
+                    Horizontal axis{" "}
+                    {input?.label && <span>· {input.label}</span>}
+                  </legend>
+                  {rangeFields(true)}
+                  <label className="pe-check">
+                    <input
+                      type="checkbox"
+                      checked={!!view.xScale}
+                      onChange={(e) =>
+                        change({ xScale: e.target.checked ? "log" : undefined })
+                      }
+                    />
+                    Logarithmic X
+                  </label>
+                </fieldset>
+                <fieldset>
+                  <legend>
+                    Vertical {stack ? "axes" : "axis"}{" "}
+                    {!stack && yUnit && <span>· {yUnit}</span>}
+                  </legend>
+                  {!stack && (
+                    <label className="pe-check">
                       <input
-                        type="text"
-                        aria-label={"Display unit for " + name(id)}
-                        maxLength={60}
-                        placeholder={unitLabel(q) || "Automatic"}
-                        value={units[id] ?? original ?? ""}
-                        onChange={(e) => {
-                          const value = e.target.value;
-                          if (id === plot.output) {
-                            const label = value.trim();
-                            // Retain the last valid scale while the text field is incomplete.
-                            if (!label || preferredWorksheetUnit(q, label)) {
-                              if (view.yRange) {
-                                try {
-                                  change({
-                                    yRange: convertedRange(
-                                      view.yRange,
-                                      q,
-                                      rangeLabel.current,
-                                      label,
-                                    ),
-                                  });
-                                } catch (e) {
-                                  message((e as Error).message);
-                                  return;
+                        type="checkbox"
+                        checked={!view.yRange}
+                        onChange={(e) =>
+                          change({
+                            yRange: e.target.checked
+                              ? undefined
+                              : [view.yScale ? 1 : 0, 10],
+                          })
+                        }
+                      />
+                      Automatic limits
+                    </label>
+                  )}
+                  {view.yRange && rangeFields(false)}
+                  <details className="pe-units">
+                    <summary>Display units</summary>
+                    {axes.map((id) => {
+                      const q = responseQuantity(p, id);
+                      if (!q) return null;
+                      const original = sourcePage.regions.find(
+                        (r) => r.id === id,
+                      )?.displayUnit;
+                      return (
+                        <label key={id}>
+                          {name(id)}
+                          <input
+                            type="text"
+                            aria-label={"Display unit for " + name(id)}
+                            maxLength={60}
+                            placeholder={unitLabel(q) || "Automatic"}
+                            value={units[id] ?? original ?? ""}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              if (id === plot.output) {
+                                const label = value.trim();
+                                // Retain the last valid scale while the text field is incomplete.
+                                if (
+                                  !label ||
+                                  preferredWorksheetUnit(q, label)
+                                ) {
+                                  if (view.yRange) {
+                                    try {
+                                      change({
+                                        yRange: convertedRange(
+                                          view.yRange,
+                                          q,
+                                          rangeLabel.current,
+                                          label,
+                                        ),
+                                      });
+                                    } catch (e) {
+                                      message((e as Error).message);
+                                      return;
+                                    }
+                                  }
+                                  rangeLabel.current = label;
                                 }
                               }
-                              rangeLabel.current = label;
-                            }
-                          }
-                          setUnits({ ...units, [id]: value });
-                        }}
-                      />
-                    </label>
-                  );
-                })}
-                <p>
-                  Also updates the worksheet result. Clear a field for automatic
-                  units.
-                </p>
-              </details>
-              <label className="pe-check">
-                <input
-                  type="checkbox"
-                  checked={!!view.yScale}
-                  onChange={(e) =>
-                    change({ yScale: e.target.checked ? "log" : undefined })
-                  }
-                />
-                Logarithmic Y
-              </label>
-            </fieldset>
-            <fieldset>
-              <legend>Measurements</legend>
-              <select
-                aria-label="Measurement source"
-                value={m?.dataset ?? ""}
-                onChange={(e) => {
-                  const option = tables.find(
-                    (t) => t.dataset === e.target.value,
-                  );
-                  if (!option) return change({ measurements: undefined });
-                  const xColumn = option.x.find((a) =>
-                    option.y.some((b) => a.index !== b.index),
-                  )!.index;
-                  const yColumn = option.y.find(
-                    (b) => b.index !== xColumn,
-                  )!.index;
-                  change({
-                    measurements: { dataset: option.dataset, xColumn, yColumn },
-                  });
-                }}
-              >
-                <option value="">No overlay</option>
-                {tables.map((t) => (
-                  <option key={t.dataset} value={t.dataset}>
-                    {t.label}
-                  </option>
-                ))}
-                {m && !table && (
-                  <option value={m.dataset}>Unavailable source</option>
-                )}
-              </select>
-              {table &&
-                m &&
-                (["x", "y"] as const).map((axis) => (
-                  <label key={axis}>
-                    {axis === "x" ? name(plot.input) : name(plot.output)}
-                    <select
-                      aria-label={"Measured " + axis}
-                      value={m[axis === "x" ? "xColumn" : "yColumn"]}
+                              setUnits({ ...units, [id]: value });
+                            }}
+                          />
+                        </label>
+                      );
+                    })}
+                    <p>
+                      Also updates the worksheet result. Clear a field for
+                      automatic units.
+                    </p>
+                  </details>
+                  <label className="pe-check">
+                    <input
+                      type="checkbox"
+                      checked={!!view.yScale}
                       onChange={(e) =>
-                        change({
-                          measurements: {
-                            ...m,
-                            [axis === "x" ? "xColumn" : "yColumn"]: Number(
-                              e.target.value,
-                            ),
-                          },
-                        })
+                        change({ yScale: e.target.checked ? "log" : undefined })
                       }
-                    >
-                      {table[axis].map((c) => (
-                        <option key={c.index} value={c.index}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
+                    />
+                    Logarithmic Y
                   </label>
-                ))}
-              {!tables.length && (
-                <p>
-                  Import a CSV with matching units in the headers, such as{" "}
-                  {name(plot.input)} [{input?.label || "1"}] and{" "}
-                  {name(plot.output)} [{yUnit || "1"}].
-                </p>
-              )}
-            </fieldset>
+                </fieldset>
+                <fieldset>
+                  <legend>Measurements</legend>
+                  <select
+                    aria-label="Measurement source"
+                    value={m?.dataset ?? ""}
+                    onChange={(e) => {
+                      const option = tables.find(
+                        (t) => t.dataset === e.target.value,
+                      );
+                      if (!option) return change({ measurements: undefined });
+                      const xColumn = option.x.find((a) =>
+                        option.y.some((b) => a.index !== b.index),
+                      )!.index;
+                      const yColumn = option.y.find(
+                        (b) => b.index !== xColumn,
+                      )!.index;
+                      change({
+                        measurements: {
+                          dataset: option.dataset,
+                          xColumn,
+                          yColumn,
+                        },
+                      });
+                    }}
+                  >
+                    <option value="">No overlay</option>
+                    {tables.map((t) => (
+                      <option key={t.dataset} value={t.dataset}>
+                        {t.label}
+                      </option>
+                    ))}
+                    {m && !table && (
+                      <option value={m.dataset}>Unavailable source</option>
+                    )}
+                  </select>
+                  {table &&
+                    m &&
+                    (["x", "y"] as const).map((axis) => (
+                      <label key={axis}>
+                        {axis === "x" ? name(plot.input) : name(plot.output)}
+                        <select
+                          aria-label={"Measured " + axis}
+                          value={m[axis === "x" ? "xColumn" : "yColumn"]}
+                          onChange={(e) =>
+                            change({
+                              measurements: {
+                                ...m,
+                                [axis === "x" ? "xColumn" : "yColumn"]: Number(
+                                  e.target.value,
+                                ),
+                              },
+                            })
+                          }
+                        >
+                          {table[axis].map((c) => (
+                            <option key={c.index} value={c.index}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                  {!tables.length && (
+                    <p>
+                      Import a CSV with matching units in the headers, such as{" "}
+                      {name(plot.input)} [{input?.label || "1"}] and{" "}
+                      {name(plot.output)} [{yUnit || "1"}].
+                    </p>
+                  )}
+                </fieldset>
+              </>
+            )}
+            {autoOutputs.length < extraOutputs.length ? (
+              <p>
+                Restoring automatic axes removes{" "}
+                {extraOutputs
+                  .filter((id) => !autoOutputs.includes(id))
+                  .map(name)
+                  .join(", ")}{" "}
+                from this plot because the units differ.
+              </p>
+            ) : null}
             <button
               className="pe-restore"
               onClick={() => {
                 set({
                   ...initial,
-                  extraOutputs: extraOutputs.filter((id) =>
-                    canAddResponseOutput(p, plot, id),
-                  ),
+                  extraOutputs: autoOutputs,
                   view: {},
                 });
                 setUnits({});
@@ -675,9 +785,12 @@ export function PlotEditor({
       <footer>
         <small role="status">
           {feedback ||
-            (auto
-              ? "Auto-fit · Shared axis without overlays"
-              : "Fixed range · " + (stack ? "Stacked panels" : "Shared axis"))}
+            (view.designs
+              ? "Design comparison"
+              : auto
+                ? "Auto-fit · Shared axis without overlays"
+                : "Fixed range · " +
+                  (stack ? "Stacked panels" : "Shared axis"))}
         </small>
         <button onClick={dismiss}>Cancel</button>
         <button

@@ -1,3 +1,4 @@
+import { isResponseMark, type ResponseMark } from "./visualization.ts";
 import type { Quantity } from "../notebook/math.ts";
 import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import type { Page, Plot } from "./document.ts";
@@ -7,7 +8,6 @@ import {
 } from "./plotMeasurements.ts";
 import {
   canAddResponseOutput,
-  MAX_RESPONSE_LINES,
   plotOutputs,
   responseQuantity,
 } from "./responsePlot.ts";
@@ -16,6 +16,9 @@ import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 
 /** Presence opts into a fixed-domain view. Unconfigured plots continue to auto-fit. */
 export type PlotView = {
+  mark?: ResponseMark;
+  marks?: Record<string, ResponseMark>;
+  designs?: true;
   layout?: "stacked";
   xScale?: "log";
   yScale?: "log";
@@ -58,11 +61,27 @@ export function validBounds(low: number, high: number) {
 }
 
 // Structural checks also run when opening a document with unfinished equations.
-export function validPlotView(view: PlotView) {
-  if (!keys(view, ["layout", "xScale", "yScale", "yRange", "measurements"]))
+export function validPlotView(view: PlotView, outputs: readonly string[]) {
+  if (
+    !keys(view, [
+      "layout",
+      "xScale",
+      "yScale",
+      "yRange",
+      "measurements",
+      "mark",
+      "marks",
+      "designs",
+    ])
+  )
     return false;
   const { layout, xScale, yScale, yRange, measurements: m } = view;
   return (
+    (view.mark === undefined || isResponseMark(view.mark)) &&
+    (view.marks === undefined ||
+      (keys(view.marks, [...outputs]) &&
+        Object.values(view.marks).every(isResponseMark))) &&
+    (view.designs === undefined || view.designs === true) &&
     (layout === undefined || layout === "stacked") &&
     (xScale === undefined || xScale === "log") &&
     (yScale === undefined || yScale === "log") &&
@@ -125,7 +144,9 @@ export function configuredPlot(
 ): Plot {
   if (
     !keys(settings, ["extraOutputs", "low", "high", "view"]) ||
-    (settings.view !== null && !validPlotView(settings.view))
+    !Array.isArray(settings.extraOutputs) ||
+    (settings.view !== null &&
+      !validPlotView(settings.view, [plot.output, ...settings.extraOutputs]))
   )
     throw Error(
       "Check the layout, scales, measurement columns and vertical limits. Log limits must be positive.",
@@ -142,15 +163,15 @@ export function configuredPlot(
   const { extraOutputs: extras } = settings,
     view = settings.view ?? {};
   if (
-    !Array.isArray(extras) ||
-    extras.length >= MAX_RESPONSE_LINES ||
     new Set(extras).size !== extras.length ||
     extras.some((id) => typeof id !== "string" || !canStackOutput(p, plot, id))
   )
-    throw Error(
-      "Select up to four distinct equations driven by the same input.",
-    );
-  if (!view.layout && extras.some((id) => !canAddResponseOutput(p, plot, id)))
+    throw Error("Select distinct equations driven by the same input.");
+  if (
+    !view.layout &&
+    !view.designs &&
+    extras.some((id) => !canAddResponseOutput(p, plot, id))
+  )
     throw Error(
       "Shared axes need compatible output units. Use stacked panels for different units.",
     );

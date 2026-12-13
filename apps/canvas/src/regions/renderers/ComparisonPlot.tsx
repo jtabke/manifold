@@ -4,6 +4,8 @@ import { unitLabel } from "../../notebook/math";
 import type { Page, Plot } from "../document";
 import {
   plotOutputs,
+  linkedRenderer,
+  scaledResponsePlot,
   RESPONSE_COLORS,
   responseQuantity,
   sameResponseUnits,
@@ -36,6 +38,7 @@ export const ComparisonPlot = memo(function ComparisonPlot({
 }) {
   const p = project(page);
   const gradient = useId();
+  const linked = linkedRenderer(plot);
   const outputs = plotOutputs(plot);
   const input = responseQuantity(p, plot.input);
   const proposed = useContext(ProposedPage);
@@ -46,8 +49,16 @@ export const ComparisonPlot = memo(function ComparisonPlot({
     values,
     axis,
     overlays,
-  } = readView(page, plot, [page.active], inspect ? proposed : undefined);
-  if (!input || (!plot.view && (!axis || !values.length)))
+  } = linked
+    ? {
+        domain: scaledResponsePlot(page, plot),
+        series: [],
+        values: [] as number[],
+        axis: responseQuantity(p, plot.output),
+        overlays: [],
+      }
+    : readView(page, plot, [page.active], inspect ? proposed : undefined);
+  if (!input || (!linked && (!axis || !values.length)))
     return (
       <>
         <span>Response unavailable</span>
@@ -68,7 +79,7 @@ export const ComparisonPlot = memo(function ComparisonPlot({
   const xUnit = worksheetInputUnit(p.statements.get(plot.input), input);
   const color = (i: number) =>
     plot.lineColors?.[outputs[i]] ??
-    `var(--response-default-${i}, ${RESPONSE_COLORS[i]})`;
+    `var(--response-default-${i}, ${RESPONSE_COLORS[i % RESPONSE_COLORS.length]})`;
   for (const { index } of lines) {
     const q = responseQuantity(p, outputs[index]);
     if (q && sameResponseUnits(q, axis))
@@ -96,7 +107,10 @@ export const ComparisonPlot = memo(function ComparisonPlot({
             const i = outputs.indexOf(id);
             const q = responseQuantity(p, id);
             const reading =
-              q && (plot.view?.layout || sameResponseUnits(q, axis))
+              q &&
+              (plot.view?.layout ||
+                plot.view?.designs ||
+                sameResponseUnits(q, axis))
                 ? displayWorksheetValue(q, unit(id))
                 : "Unavailable";
             if (inspect)
@@ -121,11 +135,11 @@ export const ComparisonPlot = memo(function ComparisonPlot({
         </div>
         {action}
       </div>
-      {plot.view ? (
+      {linked ? (
         <LinkedPlot
           compact
           page={page}
-          plot={plot}
+          plot={scaledResponsePlot(page, plot)}
           contexts={[page.active]}
           proposed={inspect ? proposed : undefined}
         />

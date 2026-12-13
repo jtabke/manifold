@@ -331,6 +331,9 @@
   align-items: center;
 }
 .mx-chart-values {
+  max-height: 6em;
+  overflow: auto;
+  scrollbar-width: thin;
   display: flex;
   gap: 5px 16px;
   align-items: baseline;

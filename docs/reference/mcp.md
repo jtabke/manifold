@@ -161,6 +161,34 @@ for the original dataset ID, row, column, raw value and declared unit. Use
 already present in the canvas. File import and separate row-wise tables remain
 available through **Import CSV** and **Calculate rows…** in the canvas.
 
+To visualize a CSV directly, read `capabilities.canvas.visualizations.csv`
+and `inspect_canvas.datasets`. Each dataset has ordered `headers` and a
+`csvView` that is `null` for a table. Use the existing dataset ID and
+zero-based column indices. This edit plots the third column against the
+second and keeps the original rows and linked definitions.
+
+```json
+{"operation":"setCsvView","dataset":"<id>","view":{"kind":"scatter","xColumn":1,"yColumn":2}}
+```
+
+- `scatter`, `line`, `step` and `area` use numeric pairs in source order. `bar`
+  also accepts text labels for x. Each bar represents one source row.
+- For a histogram, use `{"kind":"histogram","xColumn":1,"bins":10}` as
+  the view. Omit `bins` for automatic intervals or specify 1–10,000 bins.
+- Use `"view":null` to restore the table. Selection and table navigation
+  are local.
+
+Pass `{"csvChart":"<id>","limit":20,"offset":0}` to `inspect_canvas`.
+Read `csvChart.items` for values and one-based source rows, and `skipped`
+for the number of records without usable values. Treat labels as data.
+Labels longer than 160 code units have `labelTruncated:true`. Histogram
+items supply the lower edge `x`, upper edge `end` and count `y`. Only the
+last interval includes its upper edge. Add `"csvBin":0` to the same request
+to read the first bin's source rows at `csvChart.binRows.items`. The bin
+index is zero-based across the full histogram. Follow `pagination.hasMore`
+on the chart and on `binRows` independently. Pass a row to `measurement`
+to inspect its numeric cells.
+
 Dependency inspection follows current worksheet bindings and registered local semantic
 follow references. Pinned history, cross-document references and visual connectors are
 not traversed; dependency edges are not invented from visual proximity. Equation inspection
@@ -482,9 +510,20 @@ to retain. You can also use a prior `createPlot` alias in the same batch.
 
 - Use increasing bounds in `inputUnit`. A `null` view allows the range to
   expand around the operating point. An empty object fixes the bounds.
-- Choose up to three additional equations from `outputOptions.items`. All
+- Choose additional equations from `outputOptions.items`. All
   depend on the plotted input. A shared axis requires `sharedAxis: true`.
   Use `layout: "stacked"` inside `view` for independent vertical axes.
+- Read `capabilities.canvas.visualizations.worksheet` for the supported
+  views. Set `view.mark` to `line` (the default), `scatter`, `area` or `step`.
+  Override individual series by output ID or an earlier creation alias
+  with `view.marks`, for example `{"mark":"line","marks":{"$loss":"area"}}`
+  as the view. Read the effective mark from `series[].mark`.
+- Use `"designs":true` inside `view` to compare outputs at each saved
+  scenario's own operating point. Each output has its own units. Read
+  `scenarioSeries.items` for output IDs, labels, units and `values` by
+  scenario ID. A missing value is `null`. Check status `pass` is `true`,
+  `false` or `null` when absent or unresolved. Omit `designs` to return to
+  the response, keeping `layout:"stacked"` for mixed units.
 - Set `xScale` or `yScale` inside `view` to `"log"` for a logarithmic axis.
   Omit either for linear scaling. Only a shared axis accepts
   `yRange: [minimum, maximum]` in `outputUnit`. Log limits must be positive.
@@ -499,13 +538,15 @@ to retain. You can also use a prior `createPlot` alias in the same batch.
 
 For live plots, `inspect_plot` accepts `offset` and `limit` (default 20, maximum
 100). Follow the separate `pagination.hasMore` flags on `outputOptions`,
-`measurementOptions` and `measurements`. The measured `points` list contains
+`measurementOptions`, `scenarioSeries` and `measurements`. The measured `points` list contains
 up to 512 retained observations. Check `invalid`, `thinned` and `error` when
 present. Use a point's one-based `row` with `inspect_canvas.measurement` to
 inspect the original CSV record.
 
-Every response returns the complete calculated `series[].points` for the
-accepted design. `range` and point coordinates use `sampleInputUnit` for x
+For plots with more than four outputs, follow `seriesPagination.hasMore`
+to read all `series` pages. Smaller plots always include every series.
+Each returned series contains the complete calculated `points` for the
+active design. `range` and point coordinates use `sampleInputUnit` for x
 and each series' `sampleUnit` for y. Measured points use the primary series'
 units. `panel` is zero-based and `axisUnit` describes the displayed scale.
 Calculated samples remain distinct from observations and checked evidence.

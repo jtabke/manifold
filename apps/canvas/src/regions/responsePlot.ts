@@ -2,7 +2,14 @@ import { same, type Quantity } from "../notebook/math.ts";
 import { ancestors, project, type Projection } from "./worksheetProjection.ts";
 import type { Page, Plot } from "./document.ts";
 
-export const MAX_RESPONSE_LINES = 4;
+/** Only the original inline legend needs a row budget. Larger selections
+ * automatically use the scrollable linked renderer with the same data. */
+export const INLINE_RESPONSE_LINES = 4;
+export function linkedRenderer(plot: Plot) {
+  return (
+    !!plot.view || (plot.extraOutputs?.length ?? 0) >= INLINE_RESPONSE_LINES
+  );
+}
 export const plotOutputs = (plot: Pick<Plot, "output" | "extraOutputs">) => [
   plot.output,
   ...(plot.extraOutputs ?? []),

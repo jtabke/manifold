@@ -1,3 +1,5 @@
+import { csvChart } from "./csvVisualization.ts";
+import type { CsvVisualization } from "./visualization.ts";
 import { planModelFromPlot, type PlotModelOptions } from "./plotModel.ts";
 import { exteriorNeedsSource, exteriorSources } from "./modelExteriorView.ts";
 import { documentTitle } from "./documentTitle.ts";
@@ -96,7 +98,6 @@ import {
 } from "./models.ts";
 import {
   canAddResponseOutput,
-  MAX_RESPONSE_LINES,
   isResponseColor,
   plotOutputs,
   validPlotColors,
@@ -122,6 +123,7 @@ export type Region = {
   equationDisplay?: EquationDisplayMode;
   equationWidth?: number;
   data?: CsvData;
+  csvView?: CsvVisualization;
   external?: ExternalReference;
   source?: {
     dataset: string;
@@ -923,6 +925,20 @@ export class RegionSession {
     }
     this.apply(next);
   }
+  setCsvView(id: string, view: CsvVisualization | null) {
+    const edit = new PageEdit(this.state);
+    const region = edit.region(id);
+    if (!region?.data) throw Error("Choose an imported CSV dataset.");
+    if (view === null) {
+      if (!region.csvView) return;
+      delete region.csvView;
+    } else {
+      csvChart(region.data, view);
+      if (sameJson(region.csvView, view)) return;
+      region.csvView = structuredClone(view);
+    }
+    this.apply(edit.page);
+  }
   importData(name: string, csv: string, at: Point, scope?: string): string {
     const data = { name, csv };
     readCsv(data);
@@ -1493,6 +1509,15 @@ export class RegionSession {
     if (extras.length) plot.extraOutputs = [...extras];
     else delete plot.extraOutputs;
     const outputs = plotOutputs(plot);
+    if (plot.view?.marks) {
+      const marks = Object.fromEntries(
+        Object.entries(plot.view.marks).filter(([output]) =>
+          outputs.includes(output),
+        ),
+      );
+      plot.view = { ...plot.view, marks };
+      if (!Object.keys(marks).length) delete plot.view.marks;
+    }
     this.assignPlotColors(
       plot,
       lineColors ??
@@ -1558,16 +1583,11 @@ export class RegionSession {
   }
   private validatePlotOutputs(
     p: Projection,
-    plot: Pick<Plot, "input" | "output" | "extraOutputs">,
+    plot: Pick<Plot, "input" | "output" | "extraOutputs" | "view">,
     extras: readonly string[],
   ) {
-    if (
-      extras.length >= MAX_RESPONSE_LINES ||
-      new Set(extras).size !== extras.length
-    )
-      throw Error(
-        `Choose up to ${MAX_RESPONSE_LINES} distinct lines per plot.`,
-      );
+    if (new Set(extras).size !== extras.length)
+      throw Error("Choose distinct lines per plot.");
     if (
       extras.some(
         (output) =>

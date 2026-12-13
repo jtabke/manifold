@@ -52,6 +52,21 @@ connections to mathematical quantities require explicit review. Plot responses a
 compare alternatives through the existing quantities. The command palette opens
 with Ctrl/Cmd+K.
 
+To plot a CSV directly, choose **Chart** on the table. Selecting one numeric
+column first suggests a histogram. Select two columns for a scatter plot or a
+bar chart with category labels. Check the column choices in the preview.
+**Line**, **Step** and **Area** follow table order and break at missing pairs.
+**Step** holds the previous observation until the next. Bars keep repeated
+labels separate. The chart reports skipped records.
+
+Choose **Apply chart** to save the view on that dataset. Use the arrow keys
+to move between observations and **Show row** to see the source. On a histogram,
+choose **Inspect bin** and step through its records. **Table** and **Back to
+chart** switch temporarily. Use **Edit chart** and **Restore table** to remove
+the saved view. These actions preserve existing worksheet links. Agents can
+inspect the same rows and propose [CSV views](../reference/mcp.md) with
+`setCsvView`.
+
 To use **one measurement in the worksheet**, select a numeric cell and choose
 **Use as input…**, or drag the cell’s link handle to an equation. In **Worksheet
 input**, review the file, row, column, value and units. An exact column name match
@@ -633,7 +648,7 @@ diff before applying. Interactive pointer motion and unaccepted previews are
 temporary UI state. The agent can also edit a separate native file candidate to
 retain both versions.
 
-Use **Edit lines** to add up to three equations that depend on the same input and
+Use **Edit lines** to add equations that depend on the same input and
 have compatible output units. The lines share one y-axis. Stroke patterns
 distinguish the lines without relying on color. The legend, curves, and markers
 use the same color for each output. Select a legend entry to
@@ -672,7 +687,16 @@ across any panel. **Reset** restores the opening horizontal bounds. Use **Cancel
 or Escape to leave the worksheet unchanged. **Apply to plot** saves the preview
 as one edit, including the visible horizontal range. Undo restores the prior plot.
 
-- Select up to three other equations driven by the same input. Use **Shared axis**
+- Choose **Line**, **Scatter**, **Area** or **Step** for the response. Each
+  output can follow that choice or use its own style. Scatter shows the
+  calculated samples. Step holds each sample until the next. Changing styles
+  keeps the same equations and measurements.
+- Choose **Designs** to compare the outputs at each saved design's own inputs.
+  Each quantity has its own scale and zero baseline. **Pass** or **Fail**
+  refers to checks on that output. A missing status gives no guarantee. Use
+  **Data** on the canvas for the values. Choose a response style to return to
+  the sweep with its saved range and measurement columns.
+- Select other equations driven by the same input. Use **Shared axis**
   for compatible outputs or **Stacked** for independent vertical scales. Selecting
   a different unit dimension automatically stacks the outputs.
 - Enter horizontal limits in the input’s authored unit. For a shared vertical

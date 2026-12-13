@@ -1,8 +1,22 @@
-import { useEffect, useState } from "react";
-import { Link2, ChevronDown, ChevronRight } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ChartNoAxesCombined,
+  Table2,
+  Link2,
+  ChevronDown,
+  ChevronRight,
+} from "lucide-react";
 import { readCsv, numericCell, type CsvData } from "../dataSources";
 import { selectionKind, type DataSelection } from "../dataFeedback";
+import { CsvChart } from "./CsvChart";
+import { CsvChartEditor } from "./CsvChartEditor";
+import type { CsvVisualization } from "../visualization";
+import { csvChart } from "../csvVisualization";
+import "../styles/csvChart.css";
 export function DataRegion({
+  view,
+  saveView,
+  version,
   data,
   bound,
   select,
@@ -17,6 +31,9 @@ export function DataRegion({
   navigating,
 }: {
   data: CsvData;
+  version: unknown;
+  view?: CsvVisualization;
+  saveView: (view: CsvVisualization | null) => void;
   dataset: string;
   selection?: DataSelection;
   collapsed?: boolean;
@@ -39,6 +56,13 @@ export function DataRegion({
     selection?.dataset === dataset
       ? selection
       : { dataset, rows: [], columns: [], kind: "series" as const };
+  const [editing, edit] = useState<{ version: unknown }>();
+  const [tableVisible, showTable] = useState(false);
+  const chart = useMemo(
+    () => (view && !collapsed ? csvChart(data, view) : undefined),
+    [data, view, collapsed],
+  );
+  useEffect(() => showTable(false), [view]);
   const kind = selectionKind(picked),
     hasSelection = !!picked.rows.length || !!picked.columns.length;
   const linkColumns =
@@ -78,10 +102,54 @@ export function DataRegion({
         >
           {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
         </button>
-        <b>{data.name}</b>
+        <b title={data.name}>{data.name}</b>
         <span>{table.rows.length} measurements</span>
+        {!collapsed && (
+          <div className="csv-viz-actions">
+            {view && (
+              <button onClick={() => showTable(!tableVisible)}>
+                <Table2 size={13} />
+                {tableVisible ? "Back to chart" : "Table"}
+              </button>
+            )}
+            <button onClick={() => edit({ version })}>
+              <ChartNoAxesCombined size={14} />
+              {view ? "Edit chart" : "Chart"}
+            </button>
+          </div>
+        )}
       </header>
-      {!collapsed && (
+      {editing && (
+        <CsvChartEditor
+          data={data}
+          view={view}
+          selection={picked.columns}
+          save={(v) => {
+            if (version !== editing.version)
+              throw Error(
+                "The worksheet changed. Reopen the chart before applying.",
+              );
+            saveView(v);
+            showTable(false);
+          }}
+          close={() => edit(undefined)}
+        />
+      )}
+      {chart && view && !tableVisible && (
+        <CsvChart
+          key={JSON.stringify(view)}
+          chart={chart}
+          data={data}
+          view={view}
+          selectedRow={picked.rows[0]}
+          reveal={(row) => {
+            setStart(Math.floor(row / 40) * 40);
+            showTable(true);
+            choose([row], [], "record");
+          }}
+        />
+      )}
+      {!collapsed && (!view || tableVisible) && (
         <>
           <div className="er-data-scroll">
             <table>
@@ -129,6 +197,11 @@ export function DataRegion({
                     >
                       <td>
                         <button
+                          autoFocus={
+                            tableVisible &&
+                            kind === "record" &&
+                            picked.rows[0] === i
+                          }
                           aria-label={`Select measurement row ${i + 1}`}
                           aria-pressed={
                             kind !== "series" && picked.rows.includes(i)

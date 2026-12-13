@@ -13,6 +13,10 @@
 .linked-plot[data-compact] {
   height: auto;
 }
+.linked-plot[data-compact] .lp-panels {
+  --panel-min: 100px;
+  max-height: 320px;
+}
 .lp-panels {
   min-height: 0;
   flex: 1 1 auto;
@@ -153,4 +157,36 @@
   place-items: center;
   height: 100%;
   color: var(--canvas-muted);
+}
+/* Preserve access to every legend entry even in small dashboard cards. */
+.lp-info {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  flex-shrink: 0;
+}
+.lp-info > span[data-mark] {
+  flex: none;
+  max-width: 100%;
+}
+.lp-info > span[data-mark="scatter"] > i {
+  width: 6px;
+  height: 6px;
+}
+.lp-info > span[data-mark="area"] > i {
+  height: 8px;
+  clip-path: polygon(0 70%, 45% 10%, 68% 38%, 100% 0, 100% 100%, 0 100%);
+}
+.lp-info > span[data-mark="step"] > i {
+  height: 8px;
+  clip-path: polygon(
+    0 75%,
+    43% 75%,
+    43% 0,
+    100% 0,
+    100% 25%,
+    60% 25%,
+    60% 100%,
+    0 100%
+  );
 }

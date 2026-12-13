@@ -1,0 +1,115 @@
+.sb-chart {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  padding: 4px;
+  font-size: 12px;
+  color: var(--canvas-text);
+  font-variant-numeric: tabular-nums;
+}
+.sb-chart[data-compact] {
+  height: auto;
+  max-height: 230px;
+  font-size: 11px;
+}
+.sb-chart section + section {
+  margin-top: 12px;
+}
+.sb-chart section > header,
+.sb-row,
+.sb-reading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.sb-chart section > header {
+  margin-bottom: 5px;
+  overflow-wrap: anywhere;
+}
+.sb-chart section > header i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.sb-chart header span,
+.sb-chart p {
+  color: var(--canvas-muted);
+}
+.sb-row {
+  display: grid;
+  grid-template-columns: minmax(64px, 23%) minmax(30px, 1fr) minmax(87px, 28%);
+  padding: 4px 2px;
+}
+.sb-row > span:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--canvas-muted);
+}
+.sb-row[aria-current] > span:first-child {
+  color: var(--canvas-text);
+  font-weight: 600;
+}
+.sb-track {
+  background: var(--canvas-bg);
+  position: relative;
+  border-radius: 3px;
+  height: 10px;
+}
+.sb-track div {
+  position: absolute;
+  inset-block: 0;
+  border-radius: 3px;
+}
+.sb-track i {
+  position: absolute;
+  inset-block: -2px;
+  width: 1px;
+  background: var(--canvas-muted);
+}
+.sb-reading {
+  justify-content: end;
+  overflow-wrap: anywhere;
+}
+.sb-reading small {
+  font-size: 10px;
+  color: var(--canvas-success);
+}
+.sb-reading[data-pass="false"] small {
+  color: var(--canvas-danger);
+}
+.sb-table tr[aria-current] th {
+  color: var(--canvas-accent);
+}
+.pe-chart .sb-chart {
+  font-size: 14px;
+  padding: 14px;
+  display: block;
+}
+.pe-chart .sb-chart section + section {
+  margin-top: 22px;
+  border-top: 1px solid var(--canvas-border);
+  padding-top: 18px;
+}
+.pe-chart .sb-row {
+  padding: 9px 0;
+  grid-template-columns: minmax(80px, 21%) 1fr minmax(98px, 17%);
+}
+.pe-chart .sb-track {
+  height: 18px;
+}
+.pe-chart .sb-reading small {
+  font-size: 12px;
+}
+@media (max-width: 650px) {
+  .pe-chart .sb-chart {
+    padding: 2px;
+    font-size: 12px;
+  }
+  .pe-chart .sb-track {
+    height: 11px;
+  }
+}

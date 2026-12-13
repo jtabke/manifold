@@ -1,3 +1,4 @@
+import { ScenarioTable } from "./ScenarioBars";
 import { LinkedPlot } from "./LinkedPlot";
 import { PlotEditor } from "./PlotEditor";
 import type { PlotSettings } from "../plotView";
@@ -25,7 +26,8 @@ import { ProposedResponse, proposedColor } from "./ProposedResponse";
 import { ProposedCaption, ProposedPage } from "./ProposedPage";
 import {
   canAddResponseOutput,
-  MAX_RESPONSE_LINES,
+  linkedRenderer,
+  scaledResponsePlot,
   plotOutputs,
   RESPONSE_COLORS,
   responseQuantity,
@@ -183,17 +185,26 @@ export function CurveRegion({
   const acceptedInput = responseQuantity(project(session.state), plot.input);
   const outputs = plotOutputs(plot);
   const multiple = outputs.length > 1;
+  const linked = linkedRenderer(plot);
   const proposed = useContext(ProposedPage);
   const caption = useContext(ProposedCaption);
   const readView = useMemo(createResponseView, []);
-  const { domain, series, values, axis, overlays } = readView(
-    page,
-    plot,
-    ids,
-    response ? proposed : undefined,
-    scrub.pointer()?.data.domain,
-    acceptedInput?.value,
-  );
+  const { domain, series, values, axis, overlays } = linked
+    ? {
+        domain: scaledResponsePlot(page, plot, ids),
+        series: [],
+        values: [],
+        axis: responseQuantity(p, plot.output),
+        overlays: [],
+      }
+    : readView(
+        page,
+        plot,
+        ids,
+        response ? proposed : undefined,
+        scrub.pointer()?.data.domain,
+        acceptedInput?.value,
+      );
   const { low, high } = domain;
   const available = new Set(
     series
@@ -257,12 +268,14 @@ export function CurveRegion({
   const lineColor = (index: number) =>
     customColor(index) ??
     (multiple
-      ? `var(--response-default-${index}, ${RESPONSE_COLORS[index]})`
+      ? `var(--response-default-${index}, ${RESPONSE_COLORS[index % RESPONSE_COLORS.length]})`
       : undefined);
   const lineStyle = (index: number) =>
     ({
       "--response-color": lineColor(index),
-      "--response-dash": multiple ? linePatterns[index] : undefined,
+      "--response-dash": multiple
+        ? linePatterns[index % linePatterns.length]
+        : undefined,
     }) as CSSProperties;
   const coloredComparison = multiple || !!customColor(0);
   const samplePoints = series[0]?.points ?? [];
@@ -326,7 +339,7 @@ export function CurveRegion({
       ? rounded
       : value;
   }
-  const hasValues = values.length > 0;
+  const hasValues = linked ? !!q : values.length > 0;
   useLayoutEffect(() => {
     if (!hasValues) scrub.cancel();
   }, [hasValues]);
@@ -411,7 +424,7 @@ export function CurveRegion({
         <div className="er-live-plot-controls">
           <button
             aria-label="Expand plot"
-            title="Expand plot and edit axes, panels and measurements"
+            title="Expand plot · Choose visualization, outputs and axes"
             disabled={page !== session.state}
             onClick={() => setEditor(session.document)}
           >
@@ -448,7 +461,9 @@ export function CurveRegion({
       )}
       <header>
         <span>
-          {multiple ? (
+          {plot.view?.designs ? (
+            "Design comparison"
+          ) : multiple ? (
             "Responses"
           ) : (plot.mathFolded || overview) && designs[0] ? (
             <button
@@ -467,14 +482,18 @@ export function CurveRegion({
           ) : (
             output?.name || "?"
           )}{" "}
-          <span className="er-vs">against</span> {input?.name || "?"}
+          {!plot.view?.designs && (
+            <>
+              <span className="er-vs">against</span> {input?.name || "?"}
+            </>
+          )}
         </span>
         <small>
           {page !== session.state ? "Preview" : "Live response"} ·{" "}
           {page.contexts.find((c) => c.id === page.active)?.label}
         </small>
       </header>
-      {response && multiple && !plot.view && (
+      {response && multiple && !linked && (
         <ul className="er-response-legend" aria-label="Response lines">
           {outputs.map((id, index) => {
             const name = outputName(id);
@@ -537,9 +556,7 @@ export function CurveRegion({
             <output>{outputName(plot.output)}</output>
           </div>
           <fieldset>
-            <legend>
-              Additional lines ({lineDraft.length} of {MAX_RESPONSE_LINES - 1})
-            </legend>
+            <legend>Additional lines ({lineDraft.length})</legend>
             {page.regions
               .filter(
                 ({ id }) =>
@@ -552,10 +569,6 @@ export function CurveRegion({
                   <input
                     type="checkbox"
                     checked={lineDraft.includes(id)}
-                    disabled={
-                      !lineDraft.includes(id) &&
-                      lineDraft.length >= MAX_RESPONSE_LINES - 1
-                    }
                     onChange={(e) =>
                       setLineDraft(
                         e.target.checked
@@ -583,7 +596,7 @@ export function CurveRegion({
             {[plot.output, ...lineDraft].map((id, index) => {
               const name = outputName(id);
               const defaultColor = lineDraft.length
-                ? RESPONSE_COLORS[index]
+                ? RESPONSE_COLORS[index % RESPONSE_COLORS.length]
                 : page.active === "original"
                   ? "#b7b0c3"
                   : "#e8b47e";
@@ -626,11 +639,11 @@ export function CurveRegion({
           className="er-curve-panel"
           data-plot-detail
         >
-          {plot.view ? (
+          {linked ? (
             <div className="er-linked-frame">
               <LinkedPlot
                 page={page}
-                plot={plot}
+                plot={domain}
                 contexts={ids}
                 proposed={proposed}
                 onValue={
@@ -854,10 +867,12 @@ export function CurveRegion({
           data-canvas-controls
           tabIndex={0}
         >
-          {tab === "Data" && plot.view ? (
+          {tab === "Data" && plot.view?.designs ? (
+            <ScenarioTable page={page} plot={plot} />
+          ) : tab === "Data" && linked ? (
             <LinkedPlotData
               page={page}
-              plot={plot}
+              plot={domain}
               contexts={ids}
               input={
                 (input?.name ?? "Input") +
@@ -896,7 +911,7 @@ export function CurveRegion({
           )}
         </div>
       )}
-      {response && hasValues && !plot.view && (
+      {response && hasValues && !linked && (
         <PlotProbeReadout
           probe={probe}
           input={
@@ -961,7 +976,7 @@ export function CurveRegion({
             {mathCount > 0 && <span aria-hidden="true">{mathCount}</span>}
           </button>
         )}
-      {response && !plot.view && (
+      {response && !linked && (
         <div className="er-plot-readout">
           {hasValues &&
             (previewOnRelease

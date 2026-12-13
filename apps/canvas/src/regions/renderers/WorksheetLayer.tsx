@@ -28,6 +28,7 @@ import {
 import { revealCanvasElement } from "../interaction/canvasViewport";
 import { RegionCommandMenu } from "./RegionCommandMenu";
 import { ExternalReferenceView } from "./ExternalReferenceView";
+import type { CsvVisualization } from "../visualization";
 import { DataRegion } from "./DataRegion";
 import { MathLine, MathName } from "./MathLine";
 import { EquationDisplay } from "./EquationDisplay";
@@ -113,6 +114,7 @@ function WorksheetCommands({
 }
 
 type SheetData = {
+  setCsvView: (id: string, view: CsvVisualization | null) => void;
   states: DatasetStates;
   selection?: DataSelection;
   relatedIds: ReadonlySet<string>;
@@ -440,6 +442,9 @@ export function WorksheetLayer({
           editor.render(id)
         ) : region.data ? (
           <DataRegion
+            version={version}
+            view={region.csvView}
+            saveView={(view) => data.setCsvView(id, view)}
             data={region.data}
             navigating={!!activeData?.relation}
             dataset={region.id}

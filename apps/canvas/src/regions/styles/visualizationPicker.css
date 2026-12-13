@@ -1,0 +1,37 @@
+.visualization-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 3px;
+  min-width: 0;
+}
+
+.er-app .visualization-picker button[aria-pressed] {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 3px;
+  font:
+    500 11px/1.2 "DM Sans Variable",
+    sans-serif;
+  color: var(--canvas-muted);
+  background: var(--canvas-bg);
+  border: 1px solid transparent;
+  border-radius: 7px;
+}
+.er-app .visualization-picker button:is(:hover, :focus-visible) {
+  color: var(--canvas-text);
+  background: var(--canvas-surface-soft);
+}
+.er-app .visualization-picker button[aria-pressed="true"] {
+  color: var(--canvas-accent);
+  border-color: var(--canvas-accent-strong);
+  background: var(--canvas-accent-tint);
+}
+.er-app .visualization-picker button svg {
+  width: 30px;
+  height: 20px;
+}

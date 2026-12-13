@@ -9,7 +9,7 @@ import {
 } from "react";
 import { unitLabel } from "../../notebook/math";
 import type { Page, Plot } from "../document";
-import { createResponseView, responsePath } from "../comparisonResponse";
+import { createResponsePanels, responsePath } from "../comparisonResponse";
 import { measurementSeries } from "../plotMeasurements";
 import {
   plotOutputs,
@@ -22,6 +22,8 @@ import { worksheetInputUnit } from "../worksheetInputUnit";
 import { project } from "../worksheetProjection";
 import { useValueGesture } from "../interaction/useValueGesture";
 import { nearestPlotSample, PlotProbeReadout, usePlotProbe } from "./PlotProbe";
+import { responseMark, type ResponseMark } from "../visualization";
+import { ScenarioBars } from "./ScenarioBars";
 import { ProposedCaption } from "./ProposedPage";
 import { autoScale, linkedScale } from "./linkedScale";
 import "../styles/linkedPlot.css";
@@ -36,7 +38,7 @@ type Props = {
   proposed?: Page;
   pins?: [number, number];
 };
-type View = ReturnType<ReturnType<typeof createResponseView>>;
+type View = ReturnType<ReturnType<typeof createResponsePanels>>[number];
 type Scale = NonNullable<ReturnType<typeof linkedScale>>;
 type Sample = View["series"][number]["points"][number];
 type Measurements = ReturnType<typeof measurementSeries>;
@@ -45,12 +47,52 @@ const patterns = ["none", "8 3", "2 3", "9 3 2 3"];
 const left = 53,
   end = 18;
 const color = (plot: Plot, id: string) => {
-  const i = plotOutputs(plot).indexOf(id);
+  const i = plotOutputs(plot).indexOf(id) % RESPONSE_COLORS.length;
   return (
     plot.lineColors?.[id] ??
     `var(--response-default-${i}, ${RESPONSE_COLORS[i]})`
   );
 };
+
+/** One SVG path per series. Every gap ends its own run, including the area
+ * fill. A step holds the value at the left sample until the next sample. */
+function markGeometry(
+  points: readonly Sample[],
+  mark: ResponseMark,
+  x: (n: number) => number,
+  y: (n: number) => number,
+  baseline: number,
+) {
+  let stroke = "",
+    fill = "",
+    segment = "",
+    start = 0;
+  const finish = () => {
+    if (!segment) return;
+    stroke += segment;
+    if (mark === "area") fill += segment + `V${baseline}H${start}Z`;
+    segment = "";
+  };
+  for (const point of points) {
+    const px = x(point.x);
+    const py = point.y === undefined ? NaN : y(point.y);
+    if (!Number.isFinite(px) || !Number.isFinite(py)) {
+      finish();
+      continue;
+    }
+    if (mark === "scatter") {
+      // Round stroke caps on disjoint zero-length segments render sample dots.
+      stroke += `M${px},${py}h0`;
+      continue;
+    }
+    if (!segment) {
+      start = px;
+      segment = `M${px},${py}`;
+    } else segment += mark === "step" ? `H${px}V${py}` : `L${px},${py}`;
+  }
+  finish();
+  return { stroke, fill };
+}
 
 function useSize() {
   const box = useRef<HTMLDivElement>(null);
@@ -166,9 +208,11 @@ function Panel({
     ...points.map((p) => p.y),
     ...(visibleX(q.value) ? current.filter((c) => c !== undefined) : []),
   ].map(value);
+  const marks = ids.map((id) => responseMark(plot, id));
+  const includeZero = values.length > 0 && marks.includes("area") && !log;
   const yAxis = range
     ? linkedScale(range[0], range[1], log)
-    : autoScale(values, log);
+    : autoScale(includeZero ? [...values, 0] : values, log);
   const y = (n: number) => bottom - yAxis!.fraction(value(n)) * (bottom - top);
   const inRange = (n: number) => yAxis?.contains(value(n));
   const clipped =
@@ -176,16 +220,74 @@ function Panel({
     !visibleX(q.value) ||
     points.length !== (measurements?.points.length ?? 0) ||
     overlays.some((l) => !visibleX(l.x));
-  const path = (pts: readonly Sample[], field: "y" | "limit") =>
+  const limitPath = (pts: readonly Sample[]) =>
     responsePath(
-      pts.map((p) => {
-        const n = p[field];
-        return n === undefined || !Number.isFinite(y(n)) ? { x: p.x } : p;
-      }),
-      field,
+      pts.map((p) =>
+        p.limit === undefined || !Number.isFinite(y(p.limit)) ? { x: p.x } : p,
+      ),
+      "limit",
       x,
       y,
     );
+  const marksFor = (
+    line: View["series"][number],
+    mode: "live" | "original" | "proposed",
+  ) => {
+    const i = line.index,
+      id = ids[i],
+      mark = marks[i];
+    const predicted = mode === "proposed",
+      original = mode === "original";
+    const ink = predicted ? "var(--proposed-ink)" : color(plot, id);
+    // A log scale has no zero. Fill down to its visible lower edge.
+    const zero = log ? bottom : bottom - yAxis!.fraction(0) * (bottom - top);
+    const baseline = Math.min(bottom, Math.max(top, zero));
+    const geometry = markGeometry(line.points, mark, x, y, baseline);
+    const dots = mark === "scatter";
+    // Rotate dashes as colors repeat, so the fifth trace differs from the first.
+    const patternIndex = i + Math.floor(i / RESPONSE_COLORS.length);
+    const pattern = predicted
+      ? "7 4"
+      : original
+        ? "4 4"
+        : patterns[patternIndex % patterns.length];
+    return (
+      <>
+        {geometry.fill && mode === "live" && (
+          <path
+            data-linked-fill={id}
+            d={geometry.fill}
+            fill={ink}
+            fillOpacity=".16"
+            stroke="none"
+          />
+        )}
+        <path
+          data-linked-curve={!predicted ? id : undefined}
+          data-proposed-curve={predicted ? id : undefined}
+          data-response-mark={mark}
+          d={geometry.stroke}
+          stroke={ink}
+          strokeDasharray={dots ? "none" : pattern}
+          strokeLinecap={dots ? "round" : undefined}
+          fill="none"
+          strokeWidth={
+            dots ? (predicted || original ? 5 : 4) : original ? 1.6 : 2.2
+          }
+          opacity={original ? 0.65 : 1}
+        />
+        {dots && mode !== "live" && (
+          <path
+            d={geometry.stroke}
+            fill="none"
+            stroke="var(--canvas-surface)"
+            strokeLinecap="round"
+            strokeWidth="2.5"
+          />
+        )}
+      </>
+    );
+  };
   const active = series.filter((line) => line.context === page.active);
   const base = active[0]?.points ?? series[0]?.points;
   const guide = index === undefined ? q.value : base?.[index]?.x;
@@ -235,12 +337,12 @@ function Panel({
   );
   return (
     <div className="lp-panel" data-linked-panel={ids[0]}>
-      <div className="lp-info">
+      <div className="lp-info" data-series-count={ids.length}>
         {ids.map((id, i) => {
           const n = index === undefined ? current[i] : probeLine(i)?.y;
           const text = label(page, id);
           return (
-            <span key={id} title={text}>
+            <span key={id} title={text} data-mark={marks[i]}>
               <i style={{ background: lineColor(i) }} />
               <span>{text}</span>
               <b>
@@ -352,18 +454,10 @@ function Panel({
                   series.length > ids.length && l.context === "original";
                 return (
                   <g key={l.context + l.index}>
+                    {marksFor(l, original ? "original" : "live")}
                     <path
                       fill="none"
-                      data-linked-curve={ids[l.index]}
-                      d={path(l.points, "y")}
-                      stroke={lineColor(l.index)}
-                      strokeDasharray={original ? "4 4" : patterns[l.index]}
-                      opacity={original ? 0.65 : 1}
-                      strokeWidth={original ? 1.6 : 2.2}
-                    />
-                    <path
-                      fill="none"
-                      d={path(l.points, "limit")}
+                      d={limitPath(l.points)}
                       stroke="var(--canvas-danger)"
                       strokeWidth="1.2"
                       strokeDasharray="4 3"
@@ -374,14 +468,9 @@ function Panel({
               {overlays.map((l) => (
                 <g key={l.id} stroke="var(--proposed-ink)" fill="none">
                   {l.changedLimit && (
-                    <path d={path(l.points, "limit")} strokeDasharray="2 3" />
+                    <path d={limitPath(l.points)} strokeDasharray="2 3" />
                   )}
-                  <path
-                    data-proposed-curve={l.id}
-                    strokeWidth="2.2"
-                    d={path(l.points, "y")}
-                    strokeDasharray="7 4"
-                  />
+                  {marksFor(l, "proposed")}
                   {l.y !== undefined && visibleX(l.x) && inRange(l.y) && (
                     <circle
                       data-proposed-point={l.id}
@@ -518,7 +607,21 @@ function Panel({
 
 /** Linked panels share the sample index and the displayed horizontal scale.
  * A drag belongs to one panel, even when it crosses another panel on screen. */
-export function LinkedPlot({
+export function LinkedPlot(props: Props) {
+  const { page, plot, compact, proposed } = props;
+  return plot.view?.designs ? (
+    <ScenarioBars
+      page={page}
+      plot={plot}
+      compact={compact}
+      proposed={proposed}
+    />
+  ) : (
+    <ResponsePanels {...props} />
+  );
+}
+
+function ResponsePanels({
   page,
   plot,
   contexts,
@@ -536,16 +639,8 @@ export function LinkedPlot({
   const outputs = plotOutputs(plot);
   const stacked = plot.view?.layout === "stacked";
   const rows = stacked ? outputs.map((id) => [id]) : [outputs];
-  const readers = useMemo(
-    () => Array.from({ length: rows.length }, createResponseView),
-    [rows.length],
-  );
-  const views = rows.map((ids, i) => {
-    const panel = stacked
-      ? { ...plot, output: ids[0], extraOutputs: undefined }
-      : plot;
-    return readers[i](page, panel, contexts, proposed, panel);
-  });
+  const read = useMemo(createResponsePanels, []);
+  const views = read(page, plot, contexts, proposed, plot);
   const [selection, setSelection] = useState<[number, number]>();
   const measurements = measurementSeries(page, plot);
   const samples = views.find((v) => v.series.length)?.series[0]?.points;
@@ -604,7 +699,9 @@ export function LinkedPlot({
     >
       <div
         className="lp-panels"
-        style={{ gridTemplateRows: `repeat(${rows.length},minmax(72px,1fr))` }}
+        style={{
+          gridTemplateRows: `repeat(${rows.length},minmax(var(--panel-min, 72px),1fr))`,
+        }}
       >
         {views.map((view, i) => (
           <Panel

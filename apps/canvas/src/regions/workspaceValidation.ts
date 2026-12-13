@@ -1,10 +1,11 @@
 /** Full application validation for Page + Artifact payloads during import/recovery. */
 import { deeplyFrozen } from "@manifold/foundation";
 import { validPlotView } from "./plotView.ts";
-import { MAX_RESPONSE_LINES, validPlotColors } from "./responsePlot.ts";
+import { validPlotColors } from "./responsePlot.ts";
 import { validArtifactReceipt } from "./artifactRecords.ts";
 import { validateKeptCalculation } from "./worksheetHistory.ts";
 import { isEquationDisplayMode, isEquationWidth } from "./equationDisplay.ts";
+import { csvChart } from "./csvVisualization.ts";
 import { readCsv } from "./dataSources.ts";
 import { validateModels } from "./models.ts";
 import { validateExternalReference } from "./externalReference.ts";
@@ -15,6 +16,7 @@ const validatedSources = new WeakMap<
   object,
   { headers: { length: number }; rows: { length: number } }
 >();
+const validatedCsvCharts = new WeakSet<object>();
 const validatedCells = new WeakMap<object, object>();
 const validatedCalculations = new WeakSet<object>();
 const idSequencePattern = /^(?:region|plot|alternative|data-relation)-(\d+)$/;
@@ -154,9 +156,19 @@ export function validateWorkspaceData(
   const ids = new Set(p.regions.map((r: { id: string }) => r.id));
   for (const r of p.regions) {
     if (r.external !== undefined) validateExternalReference(r.external);
+    if (r.csvView !== undefined && !r.data) fail();
     if (r.data !== undefined) {
       try {
         validateStoredCsv(r.data);
+        if (r.csvView !== undefined && !validatedCsvCharts.has(r)) {
+          csvChart(r.data, r.csvView);
+          if (
+            Object.isFrozen(r) &&
+            Object.isFrozen(r.data) &&
+            Object.isFrozen(r.csvView)
+          )
+            validatedCsvCharts.add(r);
+        }
       } catch {
         fail();
       }
@@ -280,13 +292,12 @@ export function validateWorkspaceData(
         ids.has(q.output) &&
         (q.extraOutputs === undefined ||
           (Array.isArray(q.extraOutputs) &&
-            q.extraOutputs.length < MAX_RESPONSE_LINES &&
             new Set(q.extraOutputs).size === q.extraOutputs.length &&
             q.extraOutputs.every(
               (output) => id(output) && output !== q.output && ids.has(output),
             ))) &&
         (q.view === undefined ||
-          (validPlotView(q.view) &&
+          (validPlotView(q.view, [q.output, ...(q.extraOutputs ?? [])]) &&
             (!q.view.measurements ||
               p.regions.some((r) => {
                 const m = q.view!.measurements!;

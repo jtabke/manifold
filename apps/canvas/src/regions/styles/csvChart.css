@@ -1,0 +1,169 @@
+.er-data > header > b {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.er-data > header > span {
+  flex: none;
+}
+.csv-viz-actions,
+.csv-viz-note,
+.csv-viz-caption,
+.csv-chart-editor header,
+.csv-chart-editor footer,
+.csv-viz-fields {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.csv-viz-actions {
+  margin-left: auto;
+  flex: none;
+}
+.er-app .csv-viz-actions button,
+.er-app .csv-viz-note button {
+  font-size: 12px;
+  gap: 4px;
+  padding: 4px 6px;
+  color: var(--canvas-accent);
+  white-space: nowrap;
+}
+.csv-viz {
+  min-width: 0;
+  color: var(--canvas-text);
+  font:
+    12px/1.4 "DM Sans Variable",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.csv-viz svg {
+  display: block;
+  width: 100%;
+  color: var(--canvas-accent);
+  cursor: crosshair;
+  touch-action: pan-y;
+  margin-top: 6px;
+}
+.csv-viz svg text {
+  font-size: 11px;
+  fill: var(--canvas-muted);
+}
+.csv-viz-grid {
+  stroke: var(--canvas-border);
+  stroke-width: 1;
+}
+.csv-viz-note,
+.csv-viz-caption {
+  justify-content: space-between;
+}
+.csv-viz-caption strong,
+.csv-viz-note span,
+.csv-chart-editor header strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.csv-viz-caption strong {
+  font-weight: 600;
+}
+.csv-viz-note {
+  background: var(--canvas-bg);
+  border-radius: 6px;
+  padding: 5px 8px;
+  margin-top: 5px;
+}
+.csv-viz-note span {
+  margin-right: auto;
+}
+.csv-viz-caption small,
+.csv-chart-editor header small {
+  white-space: nowrap;
+}
+.csv-chart-editor {
+  margin: auto;
+  padding: 0;
+  max-width: none;
+  max-height: calc(100dvh - 26px);
+  width: min(610px, calc(100vw - 24px));
+  border: 1px solid var(--canvas-border);
+  border-radius: 14px;
+  box-shadow: 0 15px 70px var(--canvas-shadow);
+  background: var(--canvas-surface);
+  color: var(--canvas-text);
+  font:
+    13px/1.4 "DM Sans Variable",
+    sans-serif;
+}
+.csv-chart-editor::backdrop {
+  background: var(--canvas-backdrop, #09080db8);
+}
+.csv-chart-editor header,
+.csv-chart-editor footer {
+  padding: 12px 18px;
+}
+.csv-chart-editor header {
+  border-bottom: 1px solid var(--canvas-border);
+}
+.csv-chart-editor header strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.csv-chart-editor header > svg {
+  flex: none;
+  color: var(--canvas-accent);
+}
+.csv-chart-editor header button,
+.csv-chart-editor footer button:nth-last-child(2) {
+  margin-left: auto;
+}
+.csv-chart-editor footer {
+  border-top: 1px solid var(--canvas-border);
+}
+.er-app .csv-chart-editor footer button {
+  font-size: 12px;
+  padding: 7px 10px;
+}
+.er-app .csv-chart-editor footer button:last-child {
+  background: var(--canvas-accent-strong);
+  color: var(--canvas-on-accent);
+  border-radius: 6px;
+}
+.csv-viz-body {
+  padding: 16px 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.csv-viz-body p[role="alert"] {
+  margin: 12px auto;
+  color: var(--canvas-danger);
+}
+.csv-viz-fields label {
+  display: grid;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  color: var(--canvas-muted);
+  font-size: 12px;
+}
+.csv-viz-fields :is(select, input) {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  color: var(--canvas-text);
+  border-radius: 6px;
+  border: 1px solid var(--canvas-border);
+  background: var(--canvas-bg);
+  padding: 7px;
+}
+@media (max-width: 520px) {
+  .csv-viz-body,
+  .csv-chart-editor header,
+  .csv-chart-editor footer {
+    padding: 10px;
+  }
+  .er-app .csv-chart-editor footer button {
+    padding: 6px;
+  }
+}

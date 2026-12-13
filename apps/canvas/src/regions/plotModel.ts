@@ -46,11 +46,11 @@ export function planModelFromPlot(
       .slice(1)
       .some(
         (line) =>
-          !(plot.view?.layout ? canStackOutput : canAddResponseOutput)(
-            p,
-            plot,
-            line,
-          ),
+          !(
+            plot.view?.layout || plot.view?.designs
+              ? canStackOutput
+              : canAddResponseOutput
+          )(p, plot, line),
       )
   )
     throw Error(

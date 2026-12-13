@@ -6836,6 +6836,17 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                         selectedQuantity: areaSelection || selectedId,
                         collapsed: collapsedData,
                         toggle: toggleDataset,
+                        setCsvView: (id, view) => {
+                          if (
+                            exploration ||
+                            !beforeModelAction() ||
+                            session.document !== acceptedDocument
+                          )
+                            throw Error(
+                              "Finish the current edit or exploration, then reopen the chart.",
+                            );
+                          session.setCsvView(id, view);
+                        },
                         choose: chooseData,
                         review: openDataReview,
                         show: (id) => {
