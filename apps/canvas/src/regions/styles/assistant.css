@@ -186,6 +186,28 @@
 .assistant-welcome > p {
   color: var(--canvas-muted);
 }
+.assistant-focus-summary {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.assistant-focus-summary li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 3px 8px;
+  border-top: 1px solid var(--canvas-border);
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.assistant-focus-summary span,
+.assistant-focus-summary small {
+  color: var(--canvas-muted);
+  font-size: 11px;
+}
+.assistant-focus-summary small {
+  grid-column: 1 / -1;
+}
 .assistant-starters {
   display: grid;
   gap: 7px;
@@ -251,6 +273,29 @@
 }
 .assistant-user-meta strong {
   color: var(--canvas-accent);
+}
+.canvas-assistant .assistant-reuse-focus {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--canvas-muted);
+  padding: 2px 4px;
+  background: transparent;
+}
+.assistant-reuse-focus svg {
+  flex: none;
+}
+.assistant-reuse-focus span {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.canvas-assistant .assistant-reuse-focus:hover {
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
 }
 .assistant-user-message p {
   margin: 4px 0 0;

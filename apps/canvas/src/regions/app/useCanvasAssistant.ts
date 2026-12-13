@@ -30,6 +30,7 @@ type QueuedMessage = {
   prompt: string;
   images: readonly AssistantScreenshot[];
   selection: string[];
+  focusLabel: string;
   settings?: AssistantSettings;
   permission: AssistantPermission;
   workspace: string;
@@ -566,6 +567,7 @@ export function useCanvasAssistant(
         prompt,
         images,
         selection,
+        focusLabel: message.focusLabel,
         answer: "",
         references: [],
         phase: "waiting",
@@ -620,6 +622,7 @@ export function useCanvasAssistant(
     text: string,
     images: readonly AssistantScreenshot[],
     selection: string[],
+    focusLabel: string,
     ensureConnection: () => Promise<boolean>,
     preferences?: AssistantSettings,
   ): Promise<boolean> => {
@@ -632,6 +635,7 @@ export function useCanvasAssistant(
       prompt,
       images: [...images],
       selection: attached,
+      focusLabel,
       settings: preferences
         ? connectionSettings({
             ...preferences,

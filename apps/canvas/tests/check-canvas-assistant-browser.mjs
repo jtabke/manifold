@@ -1193,6 +1193,16 @@ try {
   await expect(panel.locator(".assistant-answer").last()).toContainText(
     "Step 80",
   );
+  const reuse = panel
+    .getByRole("button", { name: "Reuse context from x", exact: true })
+    .last();
+  await reuse.click();
+  await expect(input).toBeFocused();
+  await expect(
+    panel.getByRole("button", { name: "Remove x from request focus" }),
+  ).toBeVisible();
+  await expect(panel.locator(".assistant-context-chip")).toHaveCount(1);
+  expect(requests).toHaveLength(heldCount + 1);
   // Answer references are bound to inspection IDs, not model-generated labels or name matching.
   const beforeReferences = await readWorkspace(page);
   await ask("Explain with canvas references");

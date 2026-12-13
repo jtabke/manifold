@@ -59,6 +59,8 @@ await withCanvasBrowser(async (browser) => {
   await expect(input).toBeFocused();
   await expect(input).toHaveValue(draft + " ");
   await expect(chip("supply")).toBeVisible();
+  await expect(panel.getByRole("heading", { name: "2 objects" })).toBeVisible();
+  await expect(panel.getByText(/Heater power · supply = 12 V/)).toBeVisible();
   await button("Add canvas context").click();
   await picker.fill("unmatched12345");
   await expect(page.getByText("No matching canvas objects.")).toBeVisible();

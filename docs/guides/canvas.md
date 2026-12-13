@@ -184,7 +184,9 @@ to return to the draft.
 The names above the message show which objects you are asking about. Once you start writing,
 selecting another object leaves the draft focused on the original objects. Editing a queued
 question restores its attachments. Click a name to remove it or choose **Use selection** to
-replace the list. The assistant can still inspect the worksheet. **What the assistant can access**
+replace the list. To ask a follow-up, click the object name beside **You** in the current chat.
+This restores that question’s focus or adds those objects to a draft you have started.
+The assistant can still inspect the worksheet. **What the assistant can access**
 explains provider access and approval boundaries.
 Multiline drafts grow as needed; conversation and edit reviews scroll independently above the
 composer. New responses follow the latest text unless you scroll back; **Latest response** returns

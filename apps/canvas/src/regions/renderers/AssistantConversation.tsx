@@ -489,6 +489,7 @@ export function AssistantConversation({
   resolve,
   reveal,
   editPrompt,
+  reuseFocus,
   hasDraft,
 }: {
   turns: AssistantTurn[];
@@ -497,6 +498,7 @@ export function AssistantConversation({
   connection: AssistantConnectionState;
   resolve: (proposal: AssistantProposal, apply: boolean) => void;
   reveal: (id: string, input?: string) => Promise<boolean>;
+  reuseFocus?: (ids: string[]) => void;
   editPrompt: (
     value: string,
     images: AssistantTurn["images"],
@@ -523,13 +525,21 @@ export function AssistantConversation({
             <div className="assistant-user-message">
               <div className="assistant-user-meta">
                 <strong>You</strong>
-                <span>
-                  {turn.restored
-                    ? "Earlier session"
-                    : turn.selection.length
-                      ? `${turn.selection.length} ${turn.selection.length === 1 ? "object" : "objects"} in focus`
-                      : "Worksheet"}
-                </span>
+                {turn.focusLabel ? (
+                  <button
+                    type="button"
+                    className="assistant-reuse-focus"
+                    aria-label={`Reuse context from ${turn.focusLabel}`}
+                    title={`${hasDraft ? "Add to draft" : "Ask a follow-up about"} ${turn.focusLabel}`}
+                    disabled={!reuseFocus}
+                    onClick={() => reuseFocus?.(turn.selection)}
+                  >
+                    <Focus size={12} aria-hidden="true" />
+                    <span>{turn.focusLabel}</span>
+                  </button>
+                ) : (
+                  <span>{turn.restored ? "Earlier session" : "Worksheet"}</span>
+                )}
               </div>
               {turn.prompt && <p>{turn.prompt}</p>}
               <AssistantScreenshots images={turn.images} />

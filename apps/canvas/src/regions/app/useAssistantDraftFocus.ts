@@ -63,6 +63,7 @@ export function useAssistantDraftFocus(
     different,
     available,
     limit,
+    lookup: (id: string) => catalog.get(id),
     primary: attached.length === 1 ? catalog.get(attached[0]) : undefined,
     release: () => setFixed(undefined),
   };

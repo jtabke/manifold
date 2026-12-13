@@ -331,6 +331,9 @@ export function CanvasAssistant({
       text,
       images,
       attached,
+      // Keep a short local caption even if an edit later renames the object.
+      attached.slice(0, 2).map(contextName).join(" · ") +
+        (attached.length > 2 ? " +" + (attached.length - 2) : ""),
       async () => {
         const ready = await setup.start();
         if (!ready && !cancelledSend.current) setSettingsOpen(true);
@@ -571,36 +574,63 @@ export function CanvasAssistant({
                 className="assistant-welcome"
                 aria-label="Get started with the assistant"
               >
-                <div className="assistant-focus-heading">
-                  <Sparkles size={16} aria-hidden="true" />
-                  {contextual ? focus.primary?.kind : "Canvas"}
-                </div>
-                <h3>
-                  {contextual
-                    ? focus.primary?.label
-                    : "Work through this canvas"}
-                </h3>
-                <p>
-                  {contextual
-                    ? "Choose a question to edit, or write your own."
-                    : "Ask about a calculation or check an assumption. Type @ to include specific objects."}
-                </p>
-                <div className="assistant-starters">
-                  {(contextual ? suggested : starters).map((starter) => (
-                    <button
-                      key={starter.label}
-                      type="button"
-                      disabled={!!prompt.trim() || submitting}
-                      onClick={() => {
-                        setPrompt(starter.prompt);
-                        requestInput.current?.focus();
-                      }}
-                    >
-                      {starter.label}
-                      <ArrowUp size={14} aria-hidden="true" />
-                    </button>
-                  ))}
-                </div>
+                {attached.length > 1 ? (
+                  <>
+                    <div className="assistant-focus-heading">
+                      <Sparkles size={16} aria-hidden="true" />
+                      Request focus
+                    </div>
+                    <h3>{attached.length} objects</h3>
+                    <ul className="assistant-focus-summary">
+                      {attached.slice(0, 5).map((id) => {
+                        const item = focus.lookup(id);
+                        return (
+                          <li key={id}>
+                            <strong>{contextName(id)}</strong>
+                            <span>{item?.kind}</span>
+                            {item?.detail && <small>{item.detail}</small>}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {attached.length > 5 && (
+                      <p>And {attached.length - 5} more</p>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="assistant-focus-heading">
+                      <Sparkles size={16} aria-hidden="true" />
+                      {contextual ? focus.primary?.kind : "Canvas"}
+                    </div>
+                    <h3>
+                      {contextual
+                        ? focus.primary?.label
+                        : "Work through this canvas"}
+                    </h3>
+                    <p>
+                      {contextual
+                        ? "Choose a question to edit, or write your own."
+                        : "Ask about a calculation or check an assumption. Type @ to include specific objects."}
+                    </p>
+                    <div className="assistant-starters">
+                      {(contextual ? suggested : starters).map((starter) => (
+                        <button
+                          key={starter.label}
+                          type="button"
+                          disabled={!!prompt.trim() || submitting}
+                          onClick={() => {
+                            setPrompt(starter.prompt);
+                            requestInput.current?.focus();
+                          }}
+                        >
+                          {starter.label}
+                          <ArrowUp size={14} aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
               </section>
             ) : (
               <AssistantConversation
@@ -611,6 +641,14 @@ export function CanvasAssistant({
                 resolve={resolve}
                 reveal={reveal}
                 hasDraft={hasDraft}
+                reuseFocus={
+                  connecting
+                    ? undefined
+                    : (ids) => {
+                        focus.pin(hasDraft ? [...attached, ...ids] : ids);
+                        requestInput.current?.focus({ preventScroll: true });
+                      }
+                }
                 editPrompt={(value, images, ids) => {
                   focus.pin(ids);
                   setPrompt(value);

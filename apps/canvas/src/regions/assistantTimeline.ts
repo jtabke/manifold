@@ -7,6 +7,7 @@ export type AssistantTurn = {
   prompt: string;
   images: readonly AssistantScreenshot[];
   selection: string[];
+  focusLabel?: string;
   answer: string;
   references: AssistantObjectReference[];
   settings?: AssistantSettings;
