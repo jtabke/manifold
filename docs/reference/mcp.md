@@ -240,6 +240,36 @@ to expand it. Inputs, errors, grouped rows, dataset calculations and definitions
 needed by expanded plots stay visible. Use the live canvas connection for this
 operation. File CLI commands do not control plot disclosure.
 
+To turn an existing live plot into a model, first call `inspect_canvas` with
+`{"plotModel":{"plot":"plot-id"}}`. Read `plotModel` for the suggested name,
+scope, members, equations, ports and checks. The `shared` IDs stay outside
+the model. Resolve any IDs with `inspect_workspace` and review the proposed
+boundary before submitting this edit with the inspected plot ID.
+
+```json
+{ "operation": "createModelFromPlot", "plot": "plot-id", "name": "Drive power", "as": "drive" }
+```
+
+Only `plot` is required. The edit uses the live plot as the folded model's
+response exterior and keeps the original worksheet IDs. It defaults to the
+suggested name and plot position. Supply `at` to place the model explicitly.
+To customize the ports, pass complete `inputs` or `outputs` lists drawn from
+`availableInputs` or `availableOutputs`. Include all `requiredInputs` and
+`requiredOutputs`. A batch can use a prior `createPlot` alias as `plot`
+and refer to the model as `$drive` in later edits. The command plans against
+the current staged worksheet. Use `prepare_edit` to review the resulting
+boundary and apply it as a single Undo step.
+
+For adjustable controls on response and parameter exteriors, call
+`inspect_canvas` with `{"modelControls":{"model":"model-id"}}`. Each
+`modelControls.items` entry contains an `input` region ID, `value`, `unit`,
+`low`, `high`, `step` and range `source` (`plot` or `variation`). Follow
+`modelControls.pagination.hasMore` with `offset` and `limit`. Ranges describe
+the slider in input units. Physical requirements are separate checks.
+Use `inspect_workspace` to read the assignment, then use `updateEquation`
+on that input ID with the new value, keeping its name and units. Transient
+drag previews stay local. The resulting assignment updates every view.
+
 For nested worksheet models, read `inspect_canvas.worksheetModels` on each page of
 objects. Each entry reports the model ID, name, parent ID (`null` at the root),
 direct members, exposed inputs and outputs, `primaryOutput` and saved `folded` state. Compare

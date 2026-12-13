@@ -23,7 +23,7 @@ export function canvasTools(
       name: "inspect_canvas",
       label: "Inspect canvas objects",
       description:
-        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Pass tabIds with one or two IDs from attention.tabs to read or compare worksheet scopes or dashboard model IDs and connections. Read attention.presentation for zoom and model detail overrides. Pass inspector: {id} for worksheet values, dependencies, checks and fold state. Read worksheetModels[].appearance and pass exteriorSources: {model,kind} for eligible equation, response or artifact IDs. Pass layout: {} to preview organizeWorkspace or specify layout.scope (worksheet model ID) or layout.width (320–5000 canvas pixels). Discover datasets and linked measurement sources. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or execution.",
+        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Pass tabIds with one or two IDs from attention.tabs to read or compare worksheet scopes or dashboard model IDs and connections. Read attention.presentation for zoom and model detail overrides. Pass inspector: {id} for worksheet values, dependencies, checks and fold state. Pass plotModel: {plot} to preview createModelFromPlot, or modelControls: {model} to read adjustable inputs, values, units and suggested ranges. Read worksheetModels[].appearance and pass exteriorSources: {model,kind} for eligible equation, response or artifact IDs. Pass layout: {} to preview organizeWorkspace or specify layout.scope (worksheet model ID) or layout.width (320–5000 canvas pixels). Discover datasets and linked measurement sources. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or execution.",
       parameters: {
         type: "object",
         properties: {
@@ -35,6 +35,22 @@ export function canvasTools(
             maxItems: 2,
             uniqueItems: true,
             items: { type: "string", minLength: 1, maxLength: 80 },
+          },
+          plotModel: {
+            type: "object",
+            properties: {
+              plot: { type: "string", minLength: 1, maxLength: 160 },
+            },
+            required: ["plot"],
+            additionalProperties: false,
+          },
+          modelControls: {
+            type: "object",
+            properties: {
+              model: { type: "string", minLength: 1, maxLength: 160 },
+            },
+            required: ["model"],
+            additionalProperties: false,
           },
           exteriorSources: {
             type: "object",

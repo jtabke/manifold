@@ -46,15 +46,20 @@ const commandIcons: Record<string, ReactNode> = {
 };
 /** Object menus lead with the same editing, exploration, connection and inspection commands as the wheel. */
 export function compactContextActions(actions: CanvasAction[]): CanvasAction[] {
+  // A live plot already exists. Keep its conversion beside source editing
+  // and leave the command to make a second plot in Plot options.
+  const live = actions.some((a) => a.id === "response.create-model");
   const first = ["edit", "explore", "connect", "inspect"].flatMap((intent) =>
-    actions.filter((a) => a.intent === intent),
+    actions.filter(
+      (a) => a.intent === intent && !(live && a.id === "response.plot"),
+    ),
   );
   // Keep explicit multi-selection operations at the top level too.
   first.push(
     ...actions.filter(
       (a) =>
         !first.includes(a) &&
-        (a.id === "response.plot" ||
+        (a.id === (live ? "response.create-model" : "response.plot") ||
           a.id === "selection.group" ||
           a.id === "selection.model" ||
           a.id === "selection.fit"),

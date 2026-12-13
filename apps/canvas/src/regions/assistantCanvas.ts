@@ -24,6 +24,7 @@ import {
   type Mark,
 } from "./drawing.ts";
 import { plotDetails, plotMath } from "./plotMath.ts";
+import { modelParameterControls } from "./modelParameterControls.ts";
 import { planWorkspace } from "./workspaceLayout.ts";
 import { inspectSelection } from "./canvasInspector.ts";
 import {
@@ -91,6 +92,7 @@ const worksheetModelIds = {
   uniqueItems: true,
   items: string,
 };
+const worksheetModelName = { type: "string", minLength: 1, maxLength: 80 };
 const extraOutputs = {
   type: "array",
   maxItems: MAX_RESPONSE_LINES - 1,
@@ -245,9 +247,20 @@ const definitions = {
     required: ["name", "members", "layout"],
   },
   ungroupObjects: { properties: { group: string }, required: ["group"] },
+  createModelFromPlot: {
+    properties: {
+      plot: string,
+      name: worksheetModelName,
+      inputs: { ...worksheetModelIds, minItems: 1 },
+      outputs: { ...worksheetModelIds, minItems: 1 },
+      at: point,
+      as: string,
+    },
+    required: ["plot"],
+  },
   createWorksheetModel: {
     properties: {
-      name: { type: "string", minLength: 1, maxLength: 80 },
+      name: worksheetModelName,
       members: { ...worksheetModelIds, minItems: 1 },
       inputs: worksheetModelIds,
       outputs: worksheetModelIds,
@@ -369,6 +382,10 @@ export function assistantCapabilities() {
         "Pass inspector: {id} to inspect_canvas for an input, equation, check, live plot or worksheet model. Inspect related IDs, readouts, checks, and fold state in the accepted worksheet. Use inspector.pagination.hasMore with offset and limit for related rows. Trace by inspecting a related ID. Use inspect_workspace for full source, updateEquation for worksheet edits, setPlotMathFolded and setWorksheetModelFolded for disclosure. Panel visibility, pins and navigation are personal.",
       layout:
         "Pass layout: {} to inspect_canvas for a read-only preview of organizeWorkspace. Pass the same optional scope (worksheet model ID, omitted for root) and width (320–5000 world pixels) to either. layout.items follows object pagination and includes role, fixed, current geometry and proposed coordinates for each move. Inspect every page. Items with folded: true stay hidden and are arranged after visible details. Manually placed objects and groups stay fixed. Omit at when creating movable equations, notes, plots and worksheet models. Finish a new composition with organizeWorkspace in the same batch. Use placeObjects for explicit coordinates.",
+      plotModel:
+        "Preview a live plot's proposed model with inspect_canvas and plotModel: {plot}. Review members, equations, checks, shared sources left outside and required ports. createModelFromPlot takes the plot ID or creation alias and creates a folded worksheet model with the original plot as its response exterior. Omit name, inputs, outputs and at to use the plan. Supply complete port lists when overriding them. Use as for a model alias.",
+      modelControls:
+        "Use inspect_canvas with modelControls: {model} for adjustable inputs on response and parameter exteriors. Read items and follow modelControls.pagination with offset and limit. Values and suggested low, high and step use the displayed input units. Inspect the original input ID with inspect_workspace and edit its assignment using updateEquation, preserving its name and units. Drag previews are temporary.",
       modelAppearance:
         "Read inspect_canvas.worksheetModels[].appearance for saved settings. Use setWorksheetModelAppearance on an existing model ID or creation alias to change exterior, primaryOutput, exploreInput, icon or shape. Omit fields to retain them. Choose an exposed output or input ID for primaryOutput or exploreInput, or null for automatic. For source-backed kinds use inspect_canvas with exteriorSources: {model,kind} and follow exteriorSources.pagination with offset and limit. Use the eligible source ID or a matching creation alias in exterior: {kind,source}. Other kinds take exterior: {kind} only. Appearance preserves the fold setting, worksheet definitions and connections.",
       modelExteriors: MODEL_EXTERIORS.map((kind) => ({
@@ -573,6 +590,8 @@ export function summarizeCanvas(
     "measurement",
     "layout",
     "inspector",
+    "plotModel",
+    "modelControls",
     "exteriorSources",
     "tabIds",
   ]);
@@ -627,6 +646,31 @@ export function summarizeCanvas(
     Number(limit) > 100
   )
     throw Error("Use an offset ≥0 and a limit of 1–100 objects");
+  let plotModel;
+  if (Object.hasOwn(options, "plotModel")) {
+    const request = object(options.plotModel);
+    fields(request, ["plot"]);
+    plotModel = session.planModelFromPlot(text(request.plot));
+  }
+  let modelControls;
+  if (Object.hasOwn(options, "modelControls")) {
+    const request = object(options.modelControls);
+    fields(request, ["model"]);
+    const id = text(request.model);
+    const model = session.state.models?.find((m) => m.id === id);
+    if (!model) throw Error("Choose an existing worksheet model.");
+    const controls = modelParameterControls(session.state, model);
+    modelControls = {
+      model: id,
+      items: controls.slice(Number(offset), Number(offset) + Number(limit)),
+      pagination: {
+        offset,
+        limit,
+        total: controls.length,
+        hasMore: Number(offset) + Number(limit) < controls.length,
+      },
+    };
+  }
   let choices;
   if (Object.hasOwn(options, "exteriorSources")) {
     const request = object(options.exteriorSources);
@@ -787,6 +831,8 @@ export function summarizeCanvas(
     }),
     ...(measurement ? { measurement } : {}),
     ...(tabViews ? { tabViews } : {}),
+    ...(plotModel ? { plotModel } : {}),
+    ...(modelControls ? { modelControls } : {}),
     ...(choices ? { exteriorSources: choices } : {}),
     ...(inspector ? { inspector } : {}),
     ...(layout ? { layout } : {}),
@@ -973,6 +1019,15 @@ function choice<T extends string>(
   const selected = choices.find((option) => option === value);
   if (!selected) throw Error(`Choose a valid ${name}.`);
   return selected;
+}
+function modelName(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    value.length > worksheetModelName.maxLength
+  )
+    throw Error("Choose a worksheet model name of 1–80 characters.");
+  return value.trim();
 }
 function modelAppearance(
   edit: Record<string, unknown>,
@@ -1258,20 +1313,22 @@ export function editCanvas(
         ...scene,
         groups: scene.groups.filter((group) => group.id !== id),
       }));
+    } else if (operation === "createModelFromPlot") {
+      created = session.createModelFromPlot(target(edit.plot), {
+        name: edit.name === undefined ? undefined : modelName(edit.name),
+        inputs: edit.inputs === undefined ? undefined : modelIds(edit.inputs),
+        outputs:
+          edit.outputs === undefined ? undefined : modelIds(edit.outputs),
+        at: edit.at === undefined ? undefined : at(edit.at),
+      });
     } else if (operation === "createWorksheetModel") {
-      if (
-        typeof edit.name !== "string" ||
-        !edit.name.trim() ||
-        edit.name.length > 80
-      )
-        throw Error("Choose a worksheet model name of 1–80 characters.");
       if (edit.folded !== undefined && typeof edit.folded !== "boolean")
         throw Error("Choose true or false for folded.");
       created = `model-${crypto.randomUUID()}`;
       session.createWorksheetModel(
         {
           id: created,
-          name: edit.name.trim(),
+          name: modelName(edit.name),
           members: modelIds(edit.members),
           inputs: modelIds(edit.inputs),
           outputs: modelIds(edit.outputs),

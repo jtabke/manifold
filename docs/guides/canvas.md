@@ -673,6 +673,45 @@ Agents can preview the same layout with `inspect_canvas` and apply it using
 [`organizeWorkspace`](../reference/mcp.md). The planner estimates the sizes of
 new objects until the canvas can measure them.
 
+### Create a model from a plot
+
+Right-click a live worksheet plot and choose **Create model from plot**.
+You can also select the plot and choose **Create model** or search for the
+command. The preview shows the response, current values and checks. Open
+the equation count to see the calculations that will move inside.
+
+Name the model and choose which quantities to expose. The horizontal input,
+plotted outputs and values needed by other objects stay linked. Shared
+sources stay in their original locations. **More outputs** lets you expose
+an intermediate result. Choose **Create model** to replace the plot and its
+private calculations with one folded card. **Undo** restores the previous
+worksheet layout in one step.
+
+The plotted equations and plot must be in the same model scope and the
+response must resolve. A visual group that crosses this boundary can keep
+an input outside. If the group contains the plot or a plotted result,
+ungroup it before creating the model. For a manually chosen boundary,
+use **Fold model** on a selection.
+
+### Tune a model
+
+On a response or parameter card, drag a slider or use the arrow keys.
+Hold **Shift** for finer steps. **Home** and **End** move to the ends of
+the range. By default the chart and checks preview the change, releasing
+commits one edit, and **Esc** cancels a drag. The plot input uses the
+horizontal axis range. Other adjustable inputs use the worksheet's **Vary**
+range around the accepted value. These ranges are controls for exploration.
+The model's checks tell you whether a requirement is satisfied.
+
+Choose **Open plot** to work with the full chart or **Calculations** on a folded
+worksheet card to edit the original math. If you previously used **Fold math**,
+the main equation is revealed temporarily. Choose **Show math** on the plot
+to display the rest. Returning to the parent keeps the model folded.
+
+The live assistant can preview a plot boundary with `inspect_canvas`, propose
+`createModelFromPlot` and inspect `modelControls`. See the
+[MCP guide](../reference/mcp.md) for the request formats.
+
 ### Fold a worksheet model
 
 Shift-click the inputs, calculations and checks you want to keep together.

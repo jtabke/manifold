@@ -1,3 +1,4 @@
+import { planModelFromPlot, type PlotModelOptions } from "./plotModel.ts";
 import { exteriorNeedsSource, exteriorSources } from "./modelExteriorView.ts";
 import { documentTitle } from "./documentTitle.ts";
 import {
@@ -1798,6 +1799,57 @@ export class RegionSession {
     else edit.layout[id] = at;
     markAutomatic(next, [id], automatic);
     this.apply(next);
+  }
+  planModelFromPlot(plot: string) {
+    return planModelFromPlot(this.state, this.scene, this.artifacts, plot);
+  }
+  createModelFromPlot(plot: string, options: PlotModelOptions = {}) {
+    const plan = this.planModelFromPlot(plot);
+    const {
+      id = `model-${crypto.randomUUID()}`,
+      name = plan.name,
+      inputs = plan.inputs,
+      outputs = plan.outputs,
+      at,
+    } = options;
+    if (typeof name !== "string" || !name.trim() || name.length > 80)
+      throw Error("Choose a model name of 1–80 characters.");
+    if (
+      !Array.isArray(inputs) ||
+      !Array.isArray(outputs) ||
+      plan.requiredInputs.some((key) => !inputs.includes(key)) ||
+      plan.requiredOutputs.some((key) => !outputs.includes(key))
+    )
+      throw Error(
+        "Keep the plot input, response lines and crossing references exposed.",
+      );
+    if (
+      at !== undefined &&
+      (!at ||
+        !Number.isFinite(at.x) ||
+        !Number.isFinite(at.y) ||
+        Math.abs(at.x) > 1e6 ||
+        Math.abs(at.y) > 1e6)
+    )
+      throw Error("Choose finite canvas coordinates within ±1,000,000.");
+    this.createWorksheetModel(
+      {
+        id,
+        name: name.trim(),
+        members: plan.members,
+        inputs,
+        outputs,
+        presentation: {
+          folded: true,
+          primaryOutput: plan.primaryOutput,
+          exploreInput: plan.exploreInput,
+          exterior: { kind: "response", source: plot },
+        },
+      },
+      at ?? positions(this.state)[plot],
+      !at,
+    );
+    return id;
   }
   createWorksheetModel(model: NestedModel, at?: Point, automatic = !at) {
     const artifacts = this.artifacts;

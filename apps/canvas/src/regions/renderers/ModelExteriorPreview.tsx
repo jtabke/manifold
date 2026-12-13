@@ -1,6 +1,8 @@
 import { type ReactNode } from "react";
 import { project, type Page } from "../document";
 import { engineeringValue, quantityTitle } from "../systemExploration";
+import { modelParameterControls } from "../modelParameterControls";
+import { ParameterSlider } from "./ParameterSlider";
 import { ComparisonPlot } from "./ComparisonPlot";
 import { ModelDependencyDiagram } from "./ModelDependencyDiagram";
 import { ScrubNumber, type Scrub } from "./Interactions";
@@ -35,8 +37,14 @@ export function ModelExteriorPreview({
   const view = model.presentation?.exterior;
   if (!view || view.kind === "interface") return null;
   const { inputs, outputs } = exteriorPortOrder(model);
+  const p = project(page);
+  const controls = new Map(
+    modelParameterControls(page, model).map((c) => [c.input, c]),
+  );
   const inputControl = (id: string) => {
     const control = scrub?.(id);
+    const slider = controls.get(id);
+    const statement = p.statements.get(id);
     return (
       <div key={id} data-quantity-id={id} className="mx-input">
         <button
@@ -53,11 +61,38 @@ export function ModelExteriorPreview({
           }
           edit={() => inspect(id)}
         >
-          {value(id)}
+          {slider
+            ? `${Number(slider.value.toPrecision(6))} ${slider.unit}`.trim()
+            : value(id)}
         </ScrubNumber>
+        {control && slider && statement && (
+          <ParameterSlider
+            control={slider}
+            statement={statement}
+            scrub={control}
+            label={label(id)}
+          />
+        )}
       </div>
     );
   };
+  const inputControls = (ids: string[], visible: number) => (
+    <>
+      {ids.slice(0, visible).map(inputControl)}
+      {ids.length > visible && (
+        <details
+          className="mx-more-inputs"
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <summary>
+            {ids.length - visible} more{" "}
+            {ids.length - visible === 1 ? "input" : "inputs"}
+          </summary>
+          {ids.slice(visible).map(inputControl)}
+        </details>
+      )}
+    </>
+  );
   const outputControl = (id: string) => (
     <button
       type="button"
@@ -94,24 +129,23 @@ export function ModelExteriorPreview({
       >
         {shown.length ? (
           <div className="mx-port-list">
-            {shown.map(params ? inputControl : outputControl)}
+            {params
+              ? inputControls(inputs, shown.length)
+              : shown.map(outputControl)}
           </div>
         ) : (
           <p className="mx-unavailable">
             Choose {params ? "inputs" : "outputs"} in Edit ports.
           </p>
         )}
-        {shown.length < ids.length && (
-          <small>
-            +{ids.length - shown.length} more {params ? "inputs" : "outputs"}
-          </small>
+        {!params && shown.length < ids.length && (
+          <small>+{ids.length - shown.length} more outputs</small>
         )}
         {params && outputs[0] && outputControl(outputs[0])}
       </div>
     );
   }
-  const source = exteriorSource(page, model),
-    p = project(page);
+  const source = exteriorSource(page, model);
   if (!source)
     return (
       <div className="mx-preview mx-unavailable" role="status">
@@ -127,6 +161,18 @@ export function ModelExteriorPreview({
     statement?.relation === "=" && !p.errors.has(source.id)
       ? p.solved.values.get(statement.name)
       : undefined;
+  const sourceButton = (
+    <button
+      className="mx-source"
+      aria-label={`Open preview source ${source.label}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        follow(source.id);
+      }}
+    >
+      {view.kind === "response" ? "Open plot" : `Open source · ${source.label}`}
+    </button>
+  );
   const data = region?.data ? readCsv(region.data) : undefined;
   return (
     <div
@@ -136,9 +182,22 @@ export function ModelExteriorPreview({
       {plot ? (
         <>
           <div role="group" aria-label="Model response preview">
-            <ComparisonPlot page={page} plot={plot} />
+            <ComparisonPlot
+              page={page}
+              plot={plot}
+              action={view.kind === "response" ? sourceButton : undefined}
+              inspect={view.kind === "response" ? inspect : undefined}
+              primary={model.presentation?.primaryOutput}
+            />
           </div>
-          {view.kind === "response" && inputControl(plot.input)}
+          {view.kind === "response" &&
+            inputControls(
+              [
+                plot.input,
+                ...inputs.filter((id) => id !== plot.input && controls.has(id)),
+              ],
+              distant ? 2 : 3,
+            )}
         </>
       ) : region?.external ? (
         <ExternalReferenceView
@@ -197,16 +256,7 @@ export function ModelExteriorPreview({
           Unresolved · {p.errors.get(source.id)}
         </small>
       )}
-      <button
-        className="mx-source"
-        aria-label={`Open preview source ${source.label}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          follow(source.id);
-        }}
-      >
-        Open source · {source.label}
-      </button>
+      {view.kind !== "response" && sourceButton}
     </div>
   );
 }

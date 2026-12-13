@@ -159,6 +159,10 @@
 .mx-parameters > .mx-output b {
   font-size: 24px;
 }
+.mx-parameters > .mx-output b {
+  font: 550 24px var(--font-body, sans-serif);
+  letter-spacing: -0.025em;
+}
 .mx-interface {
   font-size: 12px;
   margin-top: 8px;
@@ -263,4 +267,212 @@
 .mx-diagram small {
   color: var(--canvas-muted);
   font-size: 11px;
+}
+
+/* Live instruments use the same source quantities in the worksheet and dashboard. */
+.nm-object[data-instrument]:not([data-dashboard]) {
+  background: var(--canvas-surface);
+  border: 1px solid var(--canvas-border);
+  border-radius: 12px;
+  padding: 14px 18px 10px;
+  width: 370px;
+}
+.nm-object[data-instrument].is-compact:not([data-dashboard]) {
+  width: 356px;
+}
+.nm-object[data-instrument].is-selected {
+  border-color: var(--canvas-accent);
+}
+.nm-object[data-instrument] header h2 {
+  font-size: 17px;
+}
+.nm-object[data-instrument] .nm-state {
+  font-size: 11px;
+  margin: 2px 0 4px;
+  gap: 8px;
+}
+.nm-object[data-instrument] .nm-state > span:not(.is-blocked)::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  margin: 0 6px 2px 0;
+  background: currentColor;
+}
+.nm-object[data-instrument] .nm-check {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  column-gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  margin: 8px 0 3px;
+}
+.nm-object[data-instrument] .nm-check button {
+  grid-column: 2;
+  color: inherit;
+  padding-left: 0;
+}
+.nm-object[data-instrument] footer {
+  padding-top: 7px;
+  margin-top: 10px;
+  border-top: 1px solid var(--canvas-border);
+}
+.er-app .nm-object[data-instrument] .mx-calculations {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding-left: 0;
+}
+.nm-object[data-instrument] footer > button:last-child {
+  color: var(--canvas-muted);
+}
+.mx-chart-heading {
+  align-items: center;
+}
+.mx-chart-values {
+  display: flex;
+  gap: 5px 16px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+.mx-chart-heading .mx-source {
+  flex: none;
+}
+.er-app .mx-chart button.mx-chart-value {
+  display: inline-flex;
+  gap: 6px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  text-align: left;
+  justify-content: flex-start;
+  padding: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.mx-chart button.mx-chart-value:first-child {
+  width: 100%;
+}
+.mx-chart-value strong {
+  color: var(--canvas-text);
+  font-size: 16px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+.mx-chart-value:first-child strong {
+  font-size: 26px;
+}
+.mx-chart .mx-chart-value::before {
+  content: "";
+  height: 3px;
+  border-radius: 2px;
+  width: 12px;
+  background: currentColor;
+  transform: translateY(-3px);
+}
+.mx-chart .mx-chart-value:only-child::before {
+  display: none;
+}
+.mx-preview .mx-chart {
+  padding-block: 5px;
+  gap: 0;
+}
+.mx-preview .mx-chart svg {
+  max-height: 180px;
+  font-size: 15px;
+  fill: var(--canvas-muted);
+  overflow: visible;
+}
+.mx-preview .mx-input,
+.mx-parameters .mx-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  gap: 0 8px;
+  align-items: center;
+  padding: 4px 0;
+  margin: 0;
+  background: transparent;
+  border-radius: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--canvas-border) 70%, transparent);
+}
+.er-app .mx-input > button:first-child {
+  color: var(--canvas-text);
+  font-size: 13px;
+  padding: 2px 0;
+  justify-self: start;
+}
+.er-app .mx-input .er-number {
+  color: var(--canvas-accent);
+  font: 550 14px var(--font-body, sans-serif);
+  padding: 2px 0;
+  font-variant-numeric: tabular-nums;
+}
+.mx-slider-row {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--canvas-muted);
+}
+.mx-slider {
+  position: relative;
+  min-width: 26px;
+  height: 23px;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+.mx-slider:focus-visible {
+  outline: 1px solid var(--canvas-accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.mx-slider::before,
+.mx-slider > span {
+  border-radius: 4px;
+  height: 4px;
+  position: absolute;
+  top: calc(50% - 2px);
+  left: 0;
+}
+.mx-slider::before {
+  content: "";
+  background: var(--canvas-border);
+  width: 100%;
+}
+.mx-slider > span {
+  background: var(--canvas-accent);
+}
+.mx-slider > span::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 11px;
+  height: 11px;
+  transform: translate(50%, -50%);
+  border-radius: 50%;
+  background: var(--canvas-accent);
+  border: 2px solid var(--canvas-surface);
+}
+.mx-slider:is(:hover, :focus-visible, :active) > span::after {
+  box-shadow: 0 0 0 4px
+    color-mix(in srgb, var(--canvas-accent) 20%, transparent);
+}
+.mx-more-inputs summary {
+  cursor: pointer;
+  color: var(--canvas-accent);
+  padding-block: 5px;
+  font-size: 12px;
 }

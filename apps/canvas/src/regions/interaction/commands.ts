@@ -50,6 +50,7 @@ type SimpleOperation =
   | "quantity.pin-result"
   | "context.compare"
   | "response.toggle-math"
+  | "response.create-model"
   | "dataset.inspect"
   | "dataset.connect"
   | "dataset.collapse"
@@ -382,6 +383,23 @@ export function resolveCommands(
     const livePlot =
       t.kind === "plot" && page.plots.find((plot) => plot.id === t.view);
     if (livePlot) {
+      add(
+        "response.create-model",
+        "Create model from plot",
+        "model",
+        undefined,
+        {
+          view: livePlot.id,
+          toolbar: "Create model",
+          keywords: ["fold", "group", "inputs", "response", "encapsulate"],
+          preview:
+            "Review the inputs, outputs and checks before folding this plot and its calculations into a live model.",
+          undo: undoEffect(
+            "document",
+            "Undo restores the plot and its original worksheet layout.",
+          ),
+        },
+      );
       add(
         "response.toggle-math",
         livePlot.mathFolded ? "Show plot math" : "Fold plot math",
@@ -856,7 +874,7 @@ export function markingCommands(commands: CanvasCommand[]) {
 export function toolbarCommands(commands: CanvasCommand[], kind: CommandKind) {
   const order =
     kind === "plot" && commands.some((c) => c.id === "response.toggle-math")
-      ? ["definition.edit", "quantity.trace-values"]
+      ? ["definition.edit", "quantity.trace-values", "response.create-model"]
       : kind === "result" || kind === "plot"
         ? ["quantity.trace", "response.plot", "context.compare"]
         : kind === "quantity" || kind === "term"

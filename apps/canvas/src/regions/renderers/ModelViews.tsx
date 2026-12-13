@@ -8,6 +8,9 @@ import {
 } from "react";
 import {
   ArrowLeft,
+  CircleCheck,
+  TriangleAlert,
+  SquareFunction,
   ArrowUpRight,
   PanelTopOpen,
   ChevronDown,
@@ -379,6 +382,8 @@ export function ModelObject({
     level = folded || far ? "compact" : preferredLevel,
     kind = model.presentation?.exterior?.kind || "interface",
     custom = kind !== "interface",
+    instrument =
+      !system && !far && (kind === "response" || kind === "parameters"),
     p = project(page),
     boundary = modelBoundary(page, model.members),
     inside = boundary.inside,
@@ -500,6 +505,12 @@ export function ModelObject({
       className={`nm-check ${failed ? "is-fail" : ""}`}
       aria-label="Model checks"
     >
+      {instrument &&
+        (failed ? (
+          <TriangleAlert size={14} aria-hidden="true" />
+        ) : (
+          <CircleCheck size={14} aria-hidden="true" />
+        ))}
       {failed ? (
         far ? (
           <button onClick={() => openSource(issues[0].id)}>
@@ -521,6 +532,7 @@ export function ModelObject({
   return (
     <section
       className={`nm-object sx-shape-${model.presentation?.shape || "plain"} is-${level} ${system ? "is-system-exterior" : ""} ${tone ? `tone-${tone}` : ""} ${related === true ? "is-related" : related === false ? "is-unrelated" : ""} ${selected ? "is-selected" : ""}`}
+      data-instrument={instrument || undefined}
       data-model-id={model.id}
       data-folded={folded || undefined}
       data-detail={level}
@@ -693,6 +705,22 @@ export function ModelObject({
               <option value="interface">Interface</option>
               <option value="detail">Calculation detail</option>
             </select>
+          )}
+          {instrument && folded && (
+            <button
+              className="mx-calculations"
+              onClick={() => {
+                // Reveal the equation even if the plot has its own saved math fold.
+                const plot = page.plots.find(
+                  (p) => p.id === model.presentation?.exterior?.source,
+                );
+                if (plot?.mathFolded) openSource(plot.output);
+                else enter();
+              }}
+              aria-label={`Open calculations for ${model.name}`}
+            >
+              <SquareFunction size={15} /> Calculations
+            </button>
           )}
           <button onClick={review}>Edit ports</button>
         </footer>

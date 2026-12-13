@@ -23,6 +23,7 @@ import {
   canvasObjectSelector,
   canvasSelectorFor,
 } from "./useCanvasOverlaps";
+import { PlotModelReview, type PlotReview } from "../renderers/PlotModelReview";
 import { plotMath } from "../plotMath";
 import { measureCanvasObjects } from "./canvasMeasurements";
 import { DrawingCanvas, useDrawingActions } from "../renderers/DrawingCanvas";
@@ -1132,6 +1133,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   );
   places = { ...places, ...spatial.preview };
   const [viewName, setViewName] = useState("");
+  const [plotReview, setPlotReview] = useState<PlotReview>();
   const [modelReview, setModelReview] = useState<{
     members: string[];
     existing?: NestedModel;
@@ -1284,6 +1286,37 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     input: a.input,
     output: a.output,
   }));
+  const modelPlacement = (members: string[], preferred?: Point) => {
+    const frames = readCanvasFrames(),
+      inside = new Set(members);
+    const bounds = frameBounds(
+      frames.filter((f) => inside.has(hierarchy.canonical(f.id))),
+    );
+    const anchor = preferred ?? { x: bounds?.x ?? 120, y: bounds?.y ?? 140 };
+    const obstacles = frames.filter(
+      (f) => !inside.has(hierarchy.canonical(f.id)),
+    );
+    for (let i = 0; i < 24; i++) {
+      const at = {
+        x: anchor.x + (i % 4) * 430,
+        y: anchor.y + Math.floor(i / 4) * 520,
+      };
+      if (
+        !obstacles.some(
+          (f) =>
+            at.x < f.x + f.width + 24 &&
+            at.x + 390 > f.x &&
+            at.y < f.y + f.height + 24 &&
+            at.y + 480 > f.y,
+        )
+      )
+        return at;
+    }
+    return {
+      x: anchor.x,
+      y: Math.max(anchor.y, ...obstacles.map((f) => f.y + f.height + 24)),
+    };
+  };
   const prepareModel = (ids: string[], folded = false) => {
     if (exploration) {
       setMessage("Finish the current preview before creating a model.");
@@ -3118,6 +3151,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         authoringModel ||
         referenceEditor ||
         modelReview ||
+        plotReview ||
         hierarchy.transitioning ||
         spatial.moving() ||
         directDrag.current !== undefined ||
@@ -3836,6 +3870,19 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       },
       plots: {
         toggleMath: togglePlotMath,
+        createModel: (id) => {
+          if (exploration || gestureActive || spatial.moving()) {
+            setMessage("Finish the preview or move before creating a model.");
+            return;
+          }
+          if (!finishCommandEdit()) return;
+          const plan = session.planModelFromPlot(id);
+          setPlotReview({
+            plan,
+            document: session.document,
+            page: session.state,
+          });
+        },
         choose: choosePlot,
         live: createLivePlot,
         checked: createArtifact,
@@ -7203,8 +7250,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
               revert={revertExploration}
             />
           )}
+        {/* Model sliders share toolbar Undo. A floating receipt here would cover the next control. */}
         {!exploration &&
           lastEdit?.page === page &&
+          !lastEdit.anchor?.closest(".nm-object[data-instrument]") &&
           !(pointControls && pointControls.input === lastEdit.input) && (
             <InlineRecovery
               anchor={lastEdit.anchor}
@@ -7328,6 +7377,30 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             regionOwner={hierarchy.owner}
           />
         )}
+        {plotReview && (
+          <PlotModelReview
+            review={plotReview}
+            session={session}
+            close={() => setPlotReview(undefined)}
+            save={(options) => {
+              const { plan } = plotReview;
+              const at = modelPlacement(
+                plan.members,
+                positions(page)[plan.plot],
+              );
+              const id = session.createModelFromPlot(plan.plot, {
+                ...options,
+                at,
+              });
+              setPlotReview(undefined);
+              setCanvasSelection([]);
+              setSelectionDetail(undefined);
+              setAreaSelection(undefined);
+              setSelected(id);
+              requestAnimationFrame(() => revealCommandObject(id));
+            }}
+          />
+        )}
         {modelReview && (
           <ModelReview
             datasets={datasetStates}
@@ -7347,30 +7420,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   model.name,
                 );
               else {
-                const bounds = frameBounds(
-                  readCanvasFrames().filter((f) =>
-                    modelReview.members.includes(hierarchy.canonical(f.id)),
-                  ),
-                );
-                const anchor = { x: bounds?.x || 120, y: bounds?.y || 140 },
-                  obstacles = readCanvasFrames().filter(
-                    (f) => !model.members.includes(hierarchy.canonical(f.id)),
-                  );
-                const candidates = Array.from({ length: 24 }, (_, i) => ({
-                  x: anchor.x + (i % 4) * 430,
-                  y: anchor.y + Math.floor(i / 4) * 520,
-                }));
-                const at =
-                  candidates.find(
-                    (at) =>
-                      !obstacles.some(
-                        (f) =>
-                          at.x < f.x + f.width + 24 &&
-                          at.x + 390 > f.x &&
-                          at.y < f.y + f.height + 24 &&
-                          at.y + 480 > f.y,
-                      ),
-                  ) || candidates.at(-1)!;
+                const at = modelPlacement(model.members);
                 session.createWorksheetModel(model, at, true);
                 requestAnimationFrame(() => revealCommandObject(model.id));
               }

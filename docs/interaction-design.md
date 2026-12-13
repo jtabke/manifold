@@ -291,6 +291,10 @@ to edit the model or external files.
 A plot can be the working surface. Keep the current result, adjustable inputs
 and failed checks visible. Let the author fold the supporting derivation and
 return directly to the original definitions for inspection or manual editing.
+Creating a model from a response plot follows its bindings and offers a
+review of exposed quantities. Private calculations move inside. Shared
+inputs stay connected at their existing locations. Model sliders reuse
+worksheet value gestures, with ranges shown in the input's authored units.
 Use the same equations, bindings and history for human and agent edits.
 
 Code should be inspectable and editable when supported, without being mandatory for
