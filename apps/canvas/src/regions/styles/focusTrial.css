@@ -297,3 +297,98 @@
   font-weight: 650;
   white-space: nowrap;
 }
+
+.er-app .focus-trial {
+  & .ft-inputs {
+    margin-bottom: 9px;
+  }
+  & .ft-axes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 6px;
+  }
+  & .ft-axis {
+    display: flex;
+    align-items: center;
+    max-width: 100%;
+    border: 1px solid var(--canvas-border);
+    border-radius: 8px;
+    background: var(--canvas-bg);
+    overflow: hidden;
+  }
+  & .ft-axis[data-active="true"] {
+    background: var(--canvas-accent-tint);
+    border-color: var(--canvas-accent);
+  }
+  & .ft-axis button {
+    min-width: 0;
+    padding: 6px 7px;
+    text-align: left;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  & .ft-axis button:first-child {
+    display: grid;
+    gap: 2px;
+  }
+  & .ft-axis button + button {
+    color: var(--canvas-muted);
+    padding: 7px 5px;
+    flex-shrink: 0;
+  }
+  & .ft-axis span {
+    color: var(--canvas-muted);
+    font-size: 11px;
+  }
+  & .ft-axis button[aria-pressed="true"] strong {
+    color: var(--canvas-accent);
+  }
+  & .ft-add > button {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    font-size: 12px;
+    color: var(--canvas-accent);
+    padding: 4px;
+    margin-left: -4px;
+  }
+  & .ft-picker {
+    margin: 4px 0;
+    padding: 6px;
+    max-height: 190px;
+    overflow: auto;
+    border-radius: 8px;
+    background: var(--canvas-bg);
+    border: 1px solid var(--canvas-border);
+  }
+  & .ft-picker button {
+    display: flex;
+    align-items: center;
+    padding: 7px;
+    gap: 6px;
+    font-size: 13px;
+  }
+  & .ft-picker .er-command-heading {
+    display: block;
+    font-size: 11px;
+    color: var(--canvas-muted);
+    margin: 5px;
+  }
+}
+
+.er-app .focus-trial:not([data-minimized="true"]) .ft-status {
+  display: none;
+}
+@container focus-panes (max-width: 780px) {
+  .er-app .focus-trial:not([data-minimized="true"]) > header {
+    & .ft-status {
+      display: block;
+      margin-left: auto;
+    }
+    &:has(.ft-status) .ft-case {
+      display: none;
+    }
+  }
+}

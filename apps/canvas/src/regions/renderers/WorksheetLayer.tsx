@@ -146,6 +146,7 @@ type SheetData = {
       columns: number[],
     ) => void;
   };
+  tryProbe?: import("react").ComponentProps<typeof LiveViewCard>["onTrial"];
   keepStudy: import("react").ComponentProps<typeof LiveViewCard>["onKeep"];
   applyGoal: import("./GoalSeek").AcceptGoal;
   setLiveView: (id: string, view: LiveView) => void;
@@ -185,6 +186,8 @@ type SheetProps = {
     focusedInput?: string;
     previewInput?: string;
     trialPage?: Page;
+    trialSlice?: Page;
+    heldInputs?: string[];
     inspected: readonly string[];
     overlay: "none" | "dependencies" | "requirements";
     related: ReadonlySet<string>;
@@ -373,7 +376,11 @@ export function WorksheetLayer({
       effectiveText = p.texts[id],
       previewDependent =
         !!attention.previewInput &&
-        ancestors(p, id).includes(attention.previewInput);
+        ancestors(p, id).some(
+          (input) =>
+            input === attention.previewInput ||
+            attention.heldInputs?.includes(input),
+        );
     return (
       <section
         key={id}
@@ -386,7 +393,7 @@ export function WorksheetLayer({
         data-interaction={
           editing === id ? "editing" : selected === id ? "selected" : "idle"
         }
-        className={`er-region ${editing === id ? "is-editing" : ""} ${activeData?.view === id ? "is-navigation-target" : ""} ${dataRelatedIds.has(id) || data.hover === id ? "is-data-connected" : ""} ${attention.inspected.includes(id) ? "is-connected" : ""} ${expansionId === id ? "is-investigating" : ""} ${id === attention.previewInput || previewDependent ? "er-preview-region" : ""} ${selected === id ? "is-selected" : ""} ${overlay === "dependencies" && selectedId && !related.has(id) ? "is-dimmed" : ""} ${overlay === "requirements" && kind === "constraint" ? "er-condition-focus" : ""} ${page.active !== "original" && context?.overrides[id] ? "er-overridden" : ""}`}
+        className={`er-region ${editing === id ? "is-editing" : ""} ${activeData?.view === id ? "is-navigation-target" : ""} ${dataRelatedIds.has(id) || data.hover === id ? "is-data-connected" : ""} ${attention.inspected.includes(id) ? "is-connected" : ""} ${expansionId === id ? "is-investigating" : ""} ${id === attention.previewInput || attention.heldInputs?.includes(id) || previewDependent ? "er-preview-region" : ""} ${selected === id ? "is-selected" : ""} ${overlay === "dependencies" && selectedId && !related.has(id) ? "is-dimmed" : ""} ${overlay === "requirements" && kind === "constraint" ? "er-condition-focus" : ""} ${page.active !== "original" && context?.overrides[id] ? "er-overridden" : ""}`}
         style={{
           left: at.x,
           top: at.y,
@@ -514,11 +521,13 @@ export function WorksheetLayer({
           <LiveViewCard
             page={attention.trialPage ?? page}
             trialBase={attention.trialPage ? page : undefined}
+            trialSlice={attention.trialSlice}
             trialInput={
               attention.trialPage ? attention.previewInput : undefined
             }
             view={region.liveView}
             onChange={(view) => data.setLiveView(id, view)}
+            onTrial={data.tryProbe}
             onKeep={attention.trialPage ? undefined : data.keepStudy}
             onGoal={attention.trialPage ? undefined : data.applyGoal}
             onTrace={data.traceLive}

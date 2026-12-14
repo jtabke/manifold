@@ -5,15 +5,18 @@ import {
   ChevronRight,
   RotateCcw,
   Bookmark,
+  Plus,
+  X,
   Sparkles,
   SlidersHorizontal,
 } from "lucide-react";
 import {
-  previewPage,
-  proposeValue,
+  previewValues,
+  canVaryInput,
   type Exploration,
   type VariationRange,
 } from "../exploration";
+import type { HeldAxis } from "../app/useCanvasExploration";
 import { explorationEffects } from "../assistantExploration";
 import { ancestors } from "../worksheetProjection";
 import { worksheetInputUnit } from "../worksheetInputUnit";
@@ -25,12 +28,18 @@ import "../styles/focusTrial.css";
 export type TrialDisplay = {
   input: string;
   output?: string;
-  reference?: number;
+  view?: string;
   minimized?: boolean;
 };
 export type FocusTrialContext = {
   page: Page;
   working: Page;
+  slicePage: Page;
+  others?: HeldAxis[];
+  reference?: number;
+  activate: (input: string) => void;
+  removeAxis: (id: string) => void;
+  referenceAction: (action: "set" | "clear" | "recall") => void;
   display: TrialDisplay;
   update: (state: TrialDisplay) => void;
   ask: (ids: string[], question: string) => boolean;
@@ -42,13 +51,16 @@ export function FocusLauncher({
   page,
   p,
   id,
+  exclude,
   start,
 }: {
   page: Page;
   p: Projection;
   id?: string;
+  exclude?: string[];
   start: (input: string, output?: string) => void;
 }) {
+  const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
   const { items, subject } = useMemo(() => {
     const plot = page.plots.find((v) => v.id === id);
@@ -71,16 +83,7 @@ export function FocusLauncher({
     const items = page.regions
       .flatMap((r) => {
         const s = p.statements.get(r.id);
-        if (
-          !s ||
-          p.kinds[r.id] !== "quantity" ||
-          p.errors.has(r.id) ||
-          r.indexedBinding ||
-          r.external ||
-          r.source ||
-          p.sources[s.name]?.length !== 1
-        )
-          return [];
+        if (!s || !canVaryInput(page, p, r.id)) return [];
         const q = p.solved.values.get(s.name);
         if (!q) return [];
         const linked = preferred.has(r.id);
@@ -97,18 +100,16 @@ export function FocusLauncher({
       .sort((a, b) => Number(b.linked) - Number(a.linked));
     return { items, subject };
   }, [page, p, id]);
-  if (!items.length) return null;
-  const matches = items.filter((item) =>
+  const available = exclude
+    ? items.filter((item) => !exclude.includes(item.id))
+    : items;
+  if (!available.length) return null;
+  const matches = available.filter((item) =>
     item.label.toLowerCase().includes(query.toLowerCase().trim()),
   );
-  return (
-    <CanvasCommandMenu
-      label="Explore"
-      description="Try a worksheet input without changing the original"
-      icon={<ChartSpline size={16} />}
-      triggerClassName="focus-explore-trigger"
-    >
-      {items.length > 6 && (
+  const choices = (
+    <>
+      {available.length > 6 && (
         <input
           type="search"
           className="focus-search"
@@ -126,9 +127,10 @@ export function FocusLauncher({
             </span>
           )}
           <button
-            aria-label={"Explore " + item.label}
+            aria-label={(exclude ? "Add " : "Explore ") + item.label}
             onClick={() => {
               setQuery("");
+              setAdding(false);
               start(item.id, item.output);
             }}
           >
@@ -141,6 +143,40 @@ export function FocusLauncher({
       {!matches.length && (
         <span className="er-command-heading">No matching inputs</span>
       )}
+    </>
+  );
+  if (exclude)
+    return (
+      <div className="ft-add">
+        <button aria-expanded={adding} onClick={() => setAdding(!adding)}>
+          {adding ? <X size={13} /> : <Plus size={13} />} Add input
+        </button>
+        {adding && (
+          <div
+            role="group"
+            aria-label="Add trial input"
+            className="ft-picker"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setAdding(false);
+              }
+            }}
+          >
+            {choices}
+          </div>
+        )}
+      </div>
+    );
+  return (
+    <CanvasCommandMenu
+      label="Explore"
+      description="Try a worksheet input without changing the original"
+      icon={<ChartSpline size={16} />}
+      triggerClassName="focus-explore-trigger"
+    >
+      {choices}
     </CanvasCommandMenu>
   );
 }
@@ -168,22 +204,60 @@ export function FocusTrial({
   actions: ReactNode;
   error: ReactNode;
 }) {
-  const { page, working, display, update, ask } = context;
-  const { input, output, reference, minimized } = display;
-  const s = accepted.statements.get(input)!;
-  const q = accepted.solved.values.get(s.name)!;
-  const unit = worksheetInputUnit(s, q);
+  const {
+    page,
+    working,
+    slicePage,
+    display,
+    update,
+    ask,
+    others,
+    reference,
+    activate,
+    removeAxis,
+    referenceAction,
+  } = context;
+  const { input, output, minimized } = display;
   const scenario = page.contexts.find((c) => c.id === page.active)?.label;
+  const axes = [
+    { input, value: proposal.value, range, reference },
+    ...(others ?? []),
+  ].map((axis) => {
+    const s = accepted.statements.get(axis.input)!;
+    const q = accepted.solved.values.get(s.name)!;
+    const unit = worksheetInputUnit(s, q);
+    return {
+      ...axis,
+      name: s.name,
+      shown: unit.format(axis.value),
+      prior: unit.format(axis.reference ?? q.value),
+      saved: q.value,
+    };
+  });
+  const multi = axes.length > 1;
+  const inputIds = axes.map((a) => a.input);
   const referencePage = useMemo(
     () =>
       reference === undefined
         ? undefined
-        : previewPage(page, proposeValue(page, input, reference)),
-    [page, input, reference],
+        : previewValues(page, [
+            { input, value: reference },
+            ...(others ?? []).map((o) => ({
+              input: o.input,
+              value: o.reference!,
+            })),
+          ]),
+    [page, input, reference, others],
   );
   const effects = useMemo(
-    () => explorationEffects(page, working, input, referencePage),
-    [page, working, input, referencePage],
+    () =>
+      explorationEffects(
+        page,
+        working,
+        [input, ...(others ?? []).map((o) => o.input)],
+        referencePage,
+      ),
+    [page, working, input, others, referencePage],
   );
   const checks = effects
     .filter((r) => r.kind === "constraint")
@@ -192,8 +266,10 @@ export function FocusTrial({
     );
   const failures = checks.filter((r) => r.trial.pass === false);
   const unknowns = checks.filter((r) => r.trial.pass === undefined);
-  const referenceValue = reference ?? q.value;
-  const outside = referenceValue < range.low || referenceValue > range.high;
+  const outside = axes.find((a) => {
+    const value = a.reference ?? a.saved;
+    return value < a.range.low || value > a.range.high;
+  });
   const status = checks.length
     ? [
         checks.length + " " + (checks.length === 1 ? "check" : "checks"),
@@ -207,7 +283,7 @@ export function FocusTrial({
   const askTrial = () => {
     const response = effects.find((row) => row.id === output);
     const question = [
-      `In ${scenario}, compare the trial ${s.name} = ${unit.format(proposal.value)} with ${unit.format(referenceValue)} (${reference === undefined ? "baseline" : "reference"}).`,
+      `In ${scenario}, compare the trial ${axes.map((a) => a.name + " = " + a.shown).join(", ")} with ${axes.map((a) => (multi ? a.name + " = " : "") + a.prior).join(", ")} (${reference === undefined ? "baseline" : "reference"}).`,
       response
         ? `${response.label} changes from ${(response.reference ?? response.current).value} to ${response.trial.value}.`
         : "",
@@ -216,7 +292,7 @@ export function FocusTrial({
     ]
       .filter(Boolean)
       .join(" ");
-    if (ask([input, ...(output ? [output] : [])], question))
+    if (ask([...inputIds, ...(output ? [output] : [])], question))
       update({ ...display, minimized: true });
   };
   return (
@@ -224,14 +300,16 @@ export function FocusTrial({
       <header>
         <span className="ft-badge">Trial</span>
         <strong>
-          {s.name}
-          {minimized ? " · " + unit.format(proposal.value) : ""}
+          {multi ? axes.length + " inputs" : axes[0].name}
+          {minimized && !multi ? " · " + axes[0].shown : ""}
         </strong>
         <span className="ft-case" title={scenario}>
           {scenario}
         </span>
-        {minimized && checks.length > 0 && (
-          <span data-fail={!!failures.length}>{status}</span>
+        {checks.length > 0 && (
+          <span className="ft-status" data-fail={!!failures.length}>
+            {status}
+          </span>
         )}
         <button
           type="button"
@@ -243,6 +321,54 @@ export function FocusTrial({
         </button>
       </header>
       <div className="ft-content" hidden={minimized}>
+        <div className="ft-inputs">
+          {multi && (
+            <div className="ft-axes" role="group" aria-label="Trial inputs">
+              {[...axes]
+                .sort((a, b) => a.name.localeCompare(b.name))
+                .map((a) => (
+                  <div
+                    className="ft-axis"
+                    key={a.input}
+                    data-active={a.input === input}
+                  >
+                    <button
+                      aria-label={"Vary " + a.name + " in trial"}
+                      aria-pressed={a.input === input}
+                      title={
+                        "Vary " +
+                        a.name +
+                        " · " +
+                        (reference === undefined ? "Baseline " : "Reference ") +
+                        a.prior
+                      }
+                      onClick={() => activate(a.input)}
+                    >
+                      <strong>{a.name}</strong>
+                      <span>
+                        {a.prior !== a.shown && <>{a.prior} → </>}
+                        {a.shown}
+                      </span>
+                    </button>
+                    <button
+                      aria-label={"Remove " + a.name + " from trial"}
+                      title={"Restore saved " + a.name}
+                      onClick={() => removeAxis(a.input)}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ))}
+            </div>
+          )}
+          <FocusLauncher
+            page={page}
+            p={accepted}
+            id={output}
+            exclude={inputIds}
+            start={activate}
+          />
+        </div>
         <div className="ft-controls">
           {controls}
           <details className="ft-range">
@@ -255,33 +381,34 @@ export function FocusTrial({
         <div className="ft-reference">
           <button
             title="Compare the next value with this point"
-            onClick={() => update({ ...display, reference: proposal.value })}
+            onClick={() => referenceAction("set")}
           >
             <Bookmark size={13} />
             Set reference
           </button>
           <button
-            disabled={outside}
+            disabled={!!outside}
             title={
               outside
-                ? "Outside the current range. Expand the range to recall."
+                ? "Expand the range for " + outside.name + " to recall."
                 : "Return to this point"
             }
-            onClick={() => change(referenceValue)}
+            onClick={() => referenceAction("recall")}
           >
             <RotateCcw size={13} />{" "}
             {reference === undefined ? "Baseline" : "Recall"}{" "}
-            {unit.format(referenceValue)}
+            {multi ? "design" : axes[0].prior}
           </button>
           {reference !== undefined && (
-            <button
-              onClick={() => update({ ...display, reference: undefined })}
-            >
-              Clear
-            </button>
+            <button onClick={() => referenceAction("clear")}>Clear</button>
           )}
         </div>
         <TrialViews
+          inputIds={inputIds}
+          referencePage={referencePage}
+          slicePage={slicePage}
+          view={display.view}
+          onView={(view) => update({ ...display, view })}
           page={page}
           accepted={accepted}
           current={current}

@@ -117,6 +117,20 @@ export function AssistantExplorationCard({
           )}
         </div>
       )}
+      {offer.trial?.others?.map((axis) => (
+        <div key={axis.input} className="assistant-exploration-summary">
+          <strong>
+            {offer.trial?.names?.[axis.input]} · {number(axis.value)}{" "}
+            {axis.unit}
+          </strong>
+          {axis.reference !== undefined && (
+            <span>
+              Reference {number(axis.reference)} {axis.unit}
+            </span>
+          )}
+        </div>
+      ))}
+      {response?.error && <small>{response.error}</small>}
       <button
         type="button"
         disabled={disabled}

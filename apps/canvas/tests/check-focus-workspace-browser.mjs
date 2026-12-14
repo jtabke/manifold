@@ -6,7 +6,7 @@ import { RegionSession } from "../src/regions/document.ts";
 
 await withCanvasBrowser(async (browser) => {
   const session = new RegionSession();
-  const [supply, , current, power] = [
+  const [supply, resistance, current, power] = [
     "supply = 12 V",
     "resistance = 8 ohm",
     "current = supply / resistance",
@@ -118,6 +118,88 @@ await withCanvasBrowser(async (browser) => {
   expect((await state()).regions).toEqual(original.regions);
   await page.getByLabel("Undo", { exact: true }).click();
   await expect.poll(state).toEqual(original);
+  // Two assignments, one coherent reference, one Undo entry.
+  const ohms = trial.getByLabel("Exploration value resistance");
+  const setOhms = async (v) => {
+    await ohms.fill(String(v));
+    await ohms.press("Enter");
+  };
+  const addResistance = async () => {
+    await action("Add input");
+    await action("Add resistance");
+  };
+  await start();
+  await set(16);
+  await action("Set reference");
+  await action("Table");
+  await addResistance();
+  await expect(table).toBeVisible();
+  await expect(ohms).toHaveValue("8");
+  await setOhms(10);
+  await expect(result).toContainText("25.6 W");
+  await action("Vary supply in trial");
+  await expect(value).toHaveValue("16");
+  await expect(
+    table.locator('tr[data-reference="true"] td:last-child'),
+  ).toHaveText("32");
+  await expect(
+    table.locator('tr[aria-current="true"] td:last-child'),
+  ).toHaveText("25.6");
+  await set(15);
+  await action("Math");
+  await expect(
+    trial.locator('[data-source="' + resistance + '"]'),
+  ).toContainText("Held");
+  await expect(trial.locator('[data-source="' + supply + '"]')).toContainText(
+    "Axis",
+  );
+  await expect(trial).toContainText("all met");
+  await action("Plot");
+  await expect(trial.locator(".tv-held")).toContainText("resistance = 10");
+  await expect(result).toContainText("22.5 W");
+  await action("Recall design");
+  await expect(value).toHaveValue("16");
+  await expect(result).toContainText("32 W");
+  await action("Vary resistance in trial");
+  await expect(ohms).toHaveValue("8");
+  await setOhms(10);
+  await action("Set reference");
+  await setOhms(11);
+  await action("Vary supply in trial");
+  await set(15);
+  await action("Recall design");
+  await expect(result).toContainText("25.6 W");
+  await focus.click();
+  await expect(button("Accept design", trial)).toBeVisible();
+  await focus.click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(button("Accept design", trial)).toBeInViewport({ ratio: 1 });
+  await action("Remove supply from trial");
+  await expect(ohms).toHaveValue("10");
+  await expect(trial.locator(".tv-readings")).toContainText("14.4 W");
+  await action("Cancel");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(result).toContainText("18 W");
+  expect(await state()).toEqual(original);
+
+  for (const keep of [false, true]) {
+    await start();
+    await set(15);
+    await addResistance();
+    await setOhms(10);
+    await expect(result).toContainText("22.5 W");
+    expect(await state()).toEqual(original);
+    await action(keep ? "Keep as alternative" : "Accept design");
+    await expect(trial).toHaveCount(0);
+    await expect(result).toContainText("22.5 W");
+    await expect
+      .poll(async () => (await state()).contexts.length)
+      .toBe(keep ? 2 : 1);
+    if (keep) expect((await state()).regions).toEqual(original.regions);
+    await page.getByLabel("Undo", { exact: true }).click();
+    await expect(result).toContainText("18 W");
+    await expect.poll(state).toEqual(original);
+  }
   expect(errors).toEqual([]);
 });
 console.log(

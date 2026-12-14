@@ -3,6 +3,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Quantity } from "../../notebook/math";
 import { project, type Page, type RegionSession } from "../document";
 import {
+  applyTrial,
+  canVaryInput,
+  previewValues,
   proposeValue,
   isCurrentExploration,
   previewPage,
@@ -15,6 +18,15 @@ import {
 } from "../exploration";
 import { affectedRows } from "../worksheetProjection";
 import type { Scrub } from "../renderers/Interactions";
+
+type Axis = {
+  input: string;
+  range: VariationRange;
+  focusRange?: boolean;
+  reference?: number;
+};
+export type HeldAxis = Axis & { value: number };
+type Variation = Axis & { others?: HeldAxis[] };
 
 type Options = {
   session: RegionSession;
@@ -40,11 +52,7 @@ export function useCanvasExploration({
   compare,
 }: Options) {
   const [exploration, setExploration] = useState<Exploration>();
-  const [variation, setVariation] = useState<{
-    input: string;
-    range: VariationRange;
-    focusRange?: boolean;
-  }>();
+  const [variation, setVariation] = useState<Variation>();
   const proposalRef = useRef<Exploration | undefined>(undefined);
   const previewAnchor = useRef<Element | undefined>(undefined);
   const [gestureActive, setGestureActive] = useState(false);
@@ -56,8 +64,20 @@ export function useCanvasExploration({
     anchor?: Element;
   }>();
   const version = session.document;
+  const others = variation?.others;
+  const joint = !!others?.length;
+  const valid = isCurrentExploration(page, exploration);
+  // The 1D response curve and map grid can reuse this slice while only the
+  // active input moves. Always evaluate the combined design against the original.
+  const slicePage = useMemo(
+    () => (valid && others?.length ? previewValues(page, others) : page),
+    [page, valid, others],
+  );
   const working = useMemo(() => {
-    const preview = previewPage(page, exploration);
+    const preview =
+      valid && others?.length
+        ? previewValues(page, [exploration, ...others])
+        : previewPage(page, exploration);
     if (preview === page || !variation?.focusRange) return preview;
     // Scope an offered domain to this preview. Accept only the chosen input,
     // preserving the worksheet's saved plot bounds on both Accept and Cancel.
@@ -68,7 +88,7 @@ export function useCanvasExploration({
         plot.input === variation.input ? { ...plot, low, high } : plot,
       ),
     };
-  }, [page, exploration, variation]);
+  }, [page, exploration, variation, valid, others]);
   const p = useMemo(() => project(working), [working]);
   const immediate = !explicit && !variation;
   function revertExploration() {
@@ -84,6 +104,45 @@ export function useCanvasExploration({
   }, [page, exploration]);
   const bound = (id: string) =>
     page.regions.some((r) => r.id === id && r.indexedBinding);
+  function publish(proposal: Exploration, anchor?: Element, moving = false) {
+    proposalRef.current = proposal;
+    if (anchor) previewAnchor.current = anchor;
+    setGestureActive(moving);
+    setLastEdit(undefined);
+    select(proposal.input);
+    setExploration(proposal);
+    message("");
+  }
+  const initialAxis = (input: string, initial?: number): HeldAxis => {
+    const s = accepted.statements.get(input);
+    const q = s && accepted.solved.values.get(s.name);
+    if (!s || !q)
+      throw Error("Choose a resolved assigned quantity to explore.");
+    const value = initial ?? q.value;
+    const range = variationRange(s, q);
+    return {
+      input,
+      value,
+      range: {
+        ...range,
+        low: Math.min(range.low, value),
+        high: Math.max(range.high, value),
+      },
+      reference: variation?.reference === undefined ? undefined : q.value,
+    };
+  };
+  // Preserve each axis's own units, range and reference when the user
+  // activates another input from the panel or directly on the worksheet.
+  const activate = (axis: HeldAxis, anchor?: Element, dropCurrent = false) => {
+    if (!variation || !valid) return;
+    const remaining = (others ?? []).filter((o) => o.input !== axis.input);
+    const { others: _, ...current } = variation;
+    if (!dropCurrent) remaining.push({ ...current, value: exploration.value });
+    const { value, ...next } = axis;
+    const proposal = proposeValue(page, axis.input, value);
+    setVariation({ ...next, others: remaining });
+    publish(proposal, anchor);
+  };
   const exploreValue = (
     id: string,
     value: number,
@@ -96,28 +155,22 @@ export function useCanvasExploration({
         throw Error("The worksheet changed. Try again.");
       if (session.foundation.preview()) session.cancelPreview();
       if (variation) {
-        const statement = accepted.statements.get(id);
-        const quantity =
-          statement && accepted.solved.values.get(statement.name);
-        if (!statement || !quantity)
-          throw Error("Choose a resolved assigned quantity to explore.");
-        const range =
-          variation.input === id
-            ? variation.range
-            : variationRange(statement, quantity);
-        if (variation.input !== id) setVariation({ input: id, range });
-        value = boundedValue(value, range);
+        if (variation.input !== id) {
+          if ((reviewScrubs || joint) && !canVaryInput(page, accepted, id))
+            return;
+          const axis = others?.find((o) => o.input === id) ?? initialAxis(id);
+          value = boundedValue(value, axis.range);
+          if (reviewScrubs || joint) {
+            activate({ ...axis, value }, anchor);
+            setGestureActive(moving);
+            return;
+          }
+          setVariation({ input: id, range: axis.range });
+        } else value = boundedValue(value, variation.range);
       }
-      const proposal = proposeValue(page, id, value);
-      proposalRef.current = proposal;
-      if (anchor) previewAnchor.current = anchor;
-      setGestureActive(moving);
-      setLastEdit(undefined);
-      select(id);
-      setExploration(proposal);
-      message("");
+      publish(proposeValue(page, id, value), anchor, moving);
     } catch (e) {
-      revertExploration();
+      if (!joint) revertExploration();
       message((e as Error).message);
     }
   };
@@ -126,36 +179,80 @@ export function useCanvasExploration({
     anchor?: Element,
     requested?: VariationRange,
     initial?: number,
+    design?: { reference?: number; others?: HeldAxis[] },
   ) => {
     if (bound(id) || (variation?.input === id && exploration)) return;
-    const statement = accepted.statements.get(id);
-    const quantity = statement && accepted.solved.values.get(statement.name);
-    if (
-      !statement ||
-      !quantity ||
-      accepted.kinds[id] !== "quantity" ||
-      accepted.errors.has(id)
-    )
+    if (!canVaryInput(page, accepted, id)) return;
+    const axis =
+      others?.find((o) => o.input === id) ?? initialAxis(id, initial);
+    if (variation && (reviewScrubs || joint)) {
+      activate(axis, anchor);
       return;
+    }
     previewAnchor.current = anchor;
-    const defaults = variationRange(statement, quantity);
-    const range =
-      requested ??
-      (initial === undefined
-        ? defaults
-        : {
-            ...defaults,
-            low: Math.min(defaults.low, initial),
-            high: Math.max(defaults.high, initial),
-          });
-    setVariation({ input: id, range, focusRange: !!requested });
-    exploreValue(
-      id,
-      initial ??
-        (requested ? boundedValue(quantity.value, range) : quantity.value),
-      anchor,
-    );
-    setGestureActive(false);
+    const range = requested ?? axis.range;
+    const value = boundedValue(axis.value, range);
+    setVariation({ input: id, range, focusRange: !!requested, ...design });
+    publish(proposeValue(page, id, value), anchor);
+  };
+  // Bring a local map probe into the design without changing the saved
+  // probe or discarding other trial inputs. Keep every previous reference.
+  const trialFromProbe = (points: { input: string; value: number }[]) => {
+    if (
+      session.document !== version ||
+      (exploration && !valid) ||
+      gestureActive
+    )
+      throw Error("The worksheet changed. Review the point again.");
+    if (!points.length) throw Error("Choose a point on the map.");
+    previewValues(page, points);
+    const byId = new Map(others?.map((axis) => [axis.input, axis]));
+    if (variation && valid) {
+      const { others: _, ...axis } = variation;
+      byId.set(axis.input, { ...axis, value: exploration.value });
+    }
+    for (const { input, value } of points) {
+      const axis = byId.get(input) ?? initialAxis(input, value);
+      const range = axis.range;
+      byId.set(input, {
+        ...axis,
+        value,
+        range: {
+          ...range,
+          low: Math.min(range.low, value),
+          high: Math.max(range.high, value),
+        },
+      });
+    }
+    const { value, ...axis } = byId.get(points[0].input)!;
+    byId.delete(axis.input);
+    setVariation({ ...axis, others: [...byId.values()] });
+    publish(proposeValue(page, axis.input, value));
+  };
+  const removeAxis = (id: string) => {
+    if (!variation || !others?.length) return;
+    if (id === variation.input) activate(others[0], undefined, true);
+    else
+      setVariation({
+        ...variation,
+        others: others.filter((o) => o.input !== id),
+      });
+  };
+  const referenceAction = (action: "set" | "clear" | "recall") => {
+    if (!variation || !valid) return;
+    const change = (a: HeldAxis) => {
+      const { input, value, reference } = a;
+      if (action === "recall")
+        return { ...a, value: reference ?? initialAxis(input).value };
+      return { ...a, reference: action === "set" ? value : undefined };
+    };
+    const { value, ...next } = change({
+      ...variation,
+      value: exploration.value,
+    });
+    setVariation({ ...next, others: others?.map(change) });
+    if (action === "recall")
+      publish(proposeValue(page, variation.input, value));
   };
   const scrubFor = (id: string): Scrub | undefined => {
     const s = p.statements.get(id),
@@ -173,7 +270,10 @@ export function useCanvasExploration({
       quantity: q,
       version,
       worksheet: worksheetScrub(s, q),
-      range: variation?.input === id ? variation.range : undefined,
+      range:
+        variation?.input === id
+          ? variation.range
+          : others?.find((o) => o.input === id)?.range,
       explore: (value, anchor) => exploreValue(id, value, anchor),
       finish: reviewScrubs ? finishAsTrial : finishValue,
       revert: revertExploration,
@@ -242,8 +342,31 @@ export function useCanvasExploration({
       },
     });
   }
-  const acceptExploration = () => applyProposal(exploration);
+  const finishDesign = (keep: boolean, output?: string) => {
+    if (!others?.length || !valid) return;
+    try {
+      const proposals = [
+        exploration,
+        ...others.map((o) => proposeValue(page, o.input, o.value)),
+      ];
+      const context = applyTrial(session, proposals, keep);
+      if (context && output)
+        compare({ context, output, input: exploration.input });
+      revertExploration();
+      setLastEdit(undefined);
+      message(
+        keep
+          ? "Alternative preserved. The baseline is unchanged."
+          : "Design accepted. Undo restores all inputs.",
+      );
+    } catch (e) {
+      message((e as Error).message);
+    }
+  };
+  const acceptExploration = () =>
+    joint ? finishDesign(false) : applyProposal(exploration);
   const keepExploration = (selectedOutput?: string) => {
+    if (joint) return finishDesign(true, selectedOutput);
     if (!isCurrentExploration(page, exploration)) {
       revertExploration();
       return;
@@ -282,6 +405,10 @@ export function useCanvasExploration({
   return {
     exploration,
     variation,
+    slicePage,
+    referenceAction,
+    trialFromProbe,
+    removeAxis,
     gestureActive,
     lastEdit,
     working,

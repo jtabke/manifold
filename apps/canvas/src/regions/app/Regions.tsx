@@ -557,6 +557,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   const {
     exploration,
     variation,
+    slicePage,
+    trialFromProbe,
+    removeAxis,
+    referenceAction,
     gestureActive,
     lastEdit,
     working,
@@ -587,15 +591,21 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     message: (text) => setMessage(text),
     compare: (value) => setComparison(value),
   });
-  const trialState =
-    variation &&
-    (trialDisplay?.input === variation.input
-      ? trialDisplay
-      : ({ input: variation.input } as TrialDisplay));
+  // Keep every pending input visible even when switching workspace chrome
+  // or opening a multi-input offer from the standard workspace.
+  const designPanel = focusWorkspace || !!variation?.others?.length;
+  const trialState = variation && {
+    ...trialDisplay,
+    input: variation.input,
+    output:
+      trialDisplay?.output &&
+      ancestors(accepted, trialDisplay.output).includes(variation.input)
+        ? trialDisplay.output
+        : undefined,
+  };
   useEffect(() => {
-    if (!variation || variation.input !== trialDisplay?.input)
-      setTrialDisplay(undefined);
-  }, [variation?.input, trialDisplay?.input]);
+    if (!variation) setTrialDisplay(undefined);
+  }, [variation]);
   const [regionHeights, setRegionHeights] = useState<Record<string, number>>(
     () => Object.create(null),
   );
@@ -2553,7 +2563,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     message: setMessage,
     prepare: () => {
       if (
-        (exploration && !(focusWorkspace && variation)) ||
+        (exploration && !(designPanel && variation)) ||
         gestureActive ||
         spatial.moving() ||
         relationshipNav.focus ||
@@ -3412,21 +3422,31 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           `[data-quantity-id="${id}"],[data-region-id="${id}"] .er-number`,
         ) ?? undefined;
       const { range, unit } = explorationRange(page, offer);
-      if (focusWorkspace)
-        setTrialDisplay({
-          input: offer.input,
-          output: offer.response?.output,
+      const others = offer.trial?.others?.map((o) => {
+        const { range, unit } = explorationRange(page, o);
+        return {
+          input: o.input,
+          value: unit.toBase(o.value),
+          range,
+          focusRange: true,
           reference:
-            offer.trial?.reference === undefined
-              ? undefined
-              : unit.toBase(offer.trial.reference),
-        });
+            o.reference === undefined ? undefined : unit.toBase(o.reference),
+        };
+      });
+      setTrialDisplay({ input: offer.input, output: offer.response?.output });
       setSelectionDetail(undefined);
       startVariation(
         offer.input,
         anchor?.closest("[data-model-id]") ?? anchor,
         range,
         offer.trial ? unit.toBase(offer.trial.value) : undefined,
+        {
+          others,
+          reference:
+            offer.trial?.reference === undefined
+              ? undefined
+              : unit.toBase(offer.trial.reference),
+        },
       );
       if (
         window.innerWidth < 980 ||
@@ -3455,7 +3475,13 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
               exploration.input,
               exploration.value,
               variation.range,
-              focusWorkspace ? trialState : undefined,
+              designPanel
+                ? {
+                    ...trialState,
+                    reference: variation.reference,
+                    others: variation.others,
+                  }
+                : undefined,
             ),
           }
         : {}),
@@ -4722,11 +4748,17 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     <ExplorationControls
       key={`${exploration.context}:${variation.input}`}
       focus={
-        focusWorkspace && trialState
+        designPanel && trialState
           ? {
               page,
               working,
               display: trialState,
+              slicePage,
+              others: variation.others,
+              reference: variation.reference,
+              referenceAction,
+              activate: (id) => startVariation(id),
+              removeAxis,
               update: setTrialDisplay,
               ask: (ids, question) =>
                 openAssistant(
@@ -4748,9 +4780,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       change={(value) => exploreValue(variation.input, value, undefined, false)}
       changeRange={changeRange}
       accept={acceptExploration}
-      keep={() =>
-        keepExploration(focusWorkspace ? trialState?.output : undefined)
-      }
+      keep={() => keepExploration(designPanel ? trialState?.output : undefined)}
       cancel={revertExploration}
     />
   );
@@ -5300,7 +5330,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           canvasShell={(children) => (
             <CanvasPanes
               panesRef={reviewHost}
-              trial={focusWorkspace ? trialPanel : undefined}
+              trial={designPanel ? trialPanel : undefined}
               controls={tabViews}
               dashboard={
                 dashboard && (
@@ -5532,7 +5562,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                 showDesign={showDesign}
                 exploring={working !== page}
                 trialPage={
-                  focusWorkspace && variation && working !== page
+                  designPanel && variation && working !== page
                     ? working
                     : undefined
                 }
@@ -7061,8 +7091,12 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                         quiet,
                         compare,
                         previewInput: exploration?.input,
+                        trialSlice: variation?.others?.length
+                          ? slicePage
+                          : undefined,
+                        heldInputs: variation?.others?.map((o) => o.input),
                         trialPage:
-                          focusWorkspace && variation && working !== page
+                          designPanel && variation && working !== page
                             ? working
                             : undefined,
                         inspected:
@@ -7222,6 +7256,24 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                         toggle: toggleDataset,
                         investigate,
                         applyGoal: acceptGoal,
+                        tryProbe: designPanel
+                          ? (points, output) => {
+                              if (
+                                !workspaceEdits.finish() ||
+                                session.document !== acceptedDocument
+                              )
+                                throw Error(
+                                  "Finish editing and reopen this preview.",
+                                );
+                              trialFromProbe(points);
+                              setTrialDisplay({
+                                input: points[0].input,
+                                output,
+                                view: trialState?.view,
+                              });
+                              setSelectionDetail(undefined);
+                            }
+                          : undefined,
                         keepStudy: (id, study, spaceTab, name) => {
                           if (
                             exploration ||
@@ -8051,7 +8103,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             {spatial.error}
           </div>
         )}
-        {!focusWorkspace && trialPanel}
+        {!designPanel && trialPanel}
         {!variation &&
           explicit &&
           exploration &&

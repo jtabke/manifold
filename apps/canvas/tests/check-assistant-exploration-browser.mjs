@@ -11,7 +11,7 @@ import { RegionSession } from "../src/regions/document.ts";
 
 await withCanvasBrowser(async (browser) => {
   const session = new RegionSession();
-  const [supply, , , power] = [
+  const [supply, resistance, , power] = [
     "supply = 12 V",
     "resistance = 8 ohm",
     "current = supply / resistance",
@@ -71,6 +71,13 @@ await withCanvasBrowser(async (browser) => {
               step: 0.5,
               ...(text.startsWith("Compare points")
                 ? { value: 15, reference: 14 }
+                : {}),
+              ...(text.startsWith("Compare designs")
+                ? {
+                    value: 15,
+                    reference: 16,
+                    others: [{ input: resistance, value: 10, reference: 8 }],
+                  }
                 : {}),
               unit: "V",
             },
@@ -217,6 +224,34 @@ await withCanvasBrowser(async (browser) => {
     await expect(vary.getByLabel("Trial output")).toHaveValue(power);
     await button("Recall 14 V").click();
     await expect(vary.getByLabel("Exploration value supply")).toHaveValue("14");
+    await vary.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(card).toContainText("18 W");
+    await send("Compare designs");
+    await expect(offered).toContainText("resistance · 10");
+    await offered
+      .getByRole("button", { name: "Explore supply · 12–20 V" })
+      .click();
+    await expect(vary.locator(".tv-readings")).toContainText("32 W");
+    await expect(card).toContainText("22.5 W");
+    active = undefined;
+    await button("Ask about trial").click();
+    await expect(input).toHaveValue(
+      /supply = 15 V.*resistance = 10.*16 V.*resistance = 8.*32 W.*22.5 W/,
+    );
+    await send("Inspect live");
+    await expect
+      .poll(() => active)
+      .toMatchObject({
+        input: supply,
+        value: 15,
+        reference: 16,
+        output: power,
+        others: [{ input: resistance, value: 10, reference: 8 }],
+      });
+    await button("Hide chat").click();
+    await button("Expand trial").click();
+    await button("Recall design").click();
+    await expect(card).toContainText("32 W");
     await vary.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(card).toContainText("18 W");
     expect(errors).toEqual([]);

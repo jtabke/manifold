@@ -50,6 +50,7 @@ import "../styles/liveView.css";
 
 type Props = {
   trialBase?: Page;
+  trialSlice?: Page;
   trialInput?: string;
   page: Page;
   view: LiveView;
@@ -58,6 +59,10 @@ type Props = {
   onAsk?: () => void;
   readOnly?: boolean;
   onShare?: () => void;
+  onTrial?: (
+    points: { input: string; value: number }[],
+    output: string,
+  ) => void;
   onKeep?: (
     plot: string,
     study: PlotStudy,
@@ -185,6 +190,7 @@ type Preview =
   | { panel: string; source: string; goal: GoalDraft };
 export function LiveViewCard({
   trialBase,
+  trialSlice,
   trialInput,
   page,
   view,
@@ -195,6 +201,7 @@ export function LiveViewCard({
   onShare,
   onGoal,
   onKeep,
+  onTrial,
 }: Props) {
   const [draft, edit] = useState<Draft>();
   const [designName, nameDesign] = useState<string>();
@@ -303,6 +310,16 @@ export function LiveViewCard({
       return {
         plot,
         study: preview.study,
+        probeInputs:
+          !preview.spaceTab && preview.study.surface?.point
+            ? [
+                ...new Set([
+                  plot.input,
+                  preview.study.surface.input,
+                  ...edits.map((e) => e.region),
+                ]),
+              ]
+            : undefined,
         canKeep: preview.spaceTab
           ? !!(
               s &&
@@ -327,6 +344,7 @@ export function LiveViewCard({
       return;
     }
   }, [page, panels, preview, trialBase]);
+  const probeInputs = active?.probeInputs;
   const displayed = active?.page ?? page;
   const open = (key?: string | null) => {
     report("");
@@ -440,7 +458,7 @@ export function LiveViewCard({
     return (
       <InvestigationPanel
         page={panel.kind === "space" && trialBase ? trialBase : page}
-        gridPage={follow && onAxis ? trialBase : undefined}
+        gridPage={follow && onAxis ? (trialSlice ?? trialBase) : undefined}
         plot={plot}
         kind={panel.kind}
         study={follow ? followTrial(study) : study}
@@ -563,6 +581,31 @@ export function LiveViewCard({
           {active?.page && !active.goal && (
             <div className="lv-selection">
               <span>View preview · {active.label || "Current inputs"}</span>
+              {onTrial && probeInputs && !readOnly && (
+                <button
+                  onClick={() => {
+                    try {
+                      const p = project(active.page);
+                      const points = probeInputs.map((input) => {
+                        const q = responseQuantity(p, input);
+                        if (!q)
+                          throw Error(
+                            "Resolve the map inputs before starting a trial.",
+                          );
+                        return { input, value: q.value };
+                      });
+                      onTrial(points, active.plot.output);
+                      setPreview(undefined);
+                      nameDesign(undefined);
+                      report("");
+                    } catch (e) {
+                      report((e as Error).message);
+                    }
+                  }}
+                >
+                  Use map point
+                </button>
+              )}
               {onKeep &&
                 !readOnly &&
                 active.canKeep &&

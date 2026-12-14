@@ -722,7 +722,7 @@ following response plots and authored requirement margins show the proposed stat
 Choose **Accept value**, **Keep as alternative**, or **Cancel**. An alternative keeps
 the baseline intact and compares affected response artifacts; one Undo removes it.
 Select a plotted operating point and choose **Explore value** to use the same controls.
-Exploration currently varies one assigned quantity at a time. Unaccepted previews
+Choose **Focus** to vary several assigned inputs together. Unaccepted previews
 are temporary and are discarded on reload or a scenario/model change. In **Vary**,
 the configured step replaces the quick-edit step, and releasing the handle does
 not save the change.
@@ -739,20 +739,31 @@ or drag a worksheet quantity or response plot handle. In Focus, releasing
 that drag leaves a temporary trial open for review. Ordinary equation edits
 and model controls keep their usual behavior.
 
+- Choose **Add input** or drag another worksheet quantity to include it in
+  the same design. Select any input in the trial to edit it and make it the
+  horizontal axis. The other inputs stay at their trial values. Each input
+  retains its range and step. Removing one restores its saved value.
 - Pick a downstream result and switch between **Plot**, **Table** and **Math**.
   Drag the plot marker, use its arrow keys or choose a table row to try another
   value. Math shows the equations used for that result. Expand the checks to
   see affected values and margins. The trial follows you across canvas tabs.
-- Choose **Set reference** to compare against the current trial point as you
-  keep exploring. **Recall** returns to it within the range. **Clear** compares
-  against the saved baseline again. The reference lasts only for this trial.
+- **Set reference** remembers every trial input together. New inputs join
+  the reference at their saved values. **Recall design** returns to the whole
+  reference. Expand any range that excludes the reference value first.
+  **Clear** returns to comparisons against the saved baseline. The reference
+  lasts only for this trial. Its marker may sit off the curve because other
+  inputs differ. The table shows the exact reference separately.
 - Pinned readings and design maps follow the trial. **View probe** means a
-  separate local preview is driving that card. Use **Reset preview** to return
-  to the trial. A saved design-space search keeps its own sample set.
+  separate local preview is driving that card. Choose **Use map point** to
+  bring the probed coordinates into a trial while retaining any other trial
+  inputs, or **Reset preview** to discard the local probe. A saved design-space
+  search keeps its own sample set.
 - **Ask** opens chat with a draft about the trial and reference. Review it
   before sending. An existing draft is preserved. Expand the minimized trial
-  to continue, then choose **Accept value**, **Keep as alternative** or
-  **Cancel**. Only one assigned input varies at a time.
+  to continue. **Accept design** updates the active scenario. **Keep as
+  alternative** creates a branch and preserves the baseline. Either action
+  takes one Undo. **Cancel** discards all trial inputs. A multi-input trial
+  stays visible if you switch back to the standard layout during review.
 
 ### Display units and read response plots
 

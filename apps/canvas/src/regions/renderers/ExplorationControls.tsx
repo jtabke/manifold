@@ -48,13 +48,22 @@ export function ExplorationControls({
   );
   const shown = number(unit.fromBase(proposal.value));
   const [value, setValue] = useState(shown);
-  const [limits, setLimits] = useState({
+  const shownRange = () => ({
     low: number(unit.fromBase(range.low)),
     high: number(unit.fromBase(range.high)),
     step: number(range.step / unit.scale),
   });
+  const [limits, setLimits] = useState(shownRange);
+  const localRange = useRef(range);
   const [error, setError] = useState("");
   const [rangeError, setRangeError] = useState("");
+  useEffect(() => {
+    if (localRange.current !== range) {
+      localRange.current = range;
+      setLimits(shownRange());
+      setRangeError("");
+    }
+  }, [range]);
   const at = useAnchor(anchor, proposal.input);
   useEffect(() => setValue(shown), [shown]);
   const rangeInput = useRef<HTMLInputElement>(null);
@@ -70,13 +79,14 @@ export function ExplorationControls({
     if (!slider.pointer() && rangeInput.current)
       rangeInput.current.value = String(unit.fromBase(proposal.value));
   });
-  const affectedIds = affectedRows(current, [proposal.input]);
+  const inputs = [proposal.input, ...(focus?.others ?? []).map((o) => o.input)];
+  const affectedIds = affectedRows(accepted, inputs);
   const affected = [...current.statements].filter(
     ([id]) => id !== proposal.input && affectedIds.has(id),
   );
-  const invalid =
-    affected.some(([id]) => current.errors.has(id)) ||
-    current.errors.has(proposal.input);
+  const invalid = [...current.errors.keys()].some(
+    (id) => affectedIds.has(id) || inputs.includes(id),
+  );
   const updateLimits = (key: keyof VariationRange, text: string) => {
     const next = { ...limits, [key]: text };
     setLimits(next);
@@ -89,6 +99,7 @@ export function ExplorationControls({
         step: Number(next.step) * unit.scale,
       };
       const value = boundedValue(proposal.value, range);
+      localRange.current = range;
       changeRange(range);
       if (value !== proposal.value) change(value);
       setRangeError("");
@@ -115,7 +126,7 @@ export function ExplorationControls({
     <>
       <div className="er-explore-value">
         <label>
-          Value{" "}
+          {inputs.length > 1 ? name : "Value"}{" "}
           <input
             aria-label={`Exploration value ${name}`}
             type="number"
@@ -226,7 +237,7 @@ export function ExplorationControls({
         disabled={!!rangeError || !!error || invalid}
         onClick={accept}
       >
-        Accept value
+        {inputs.length > 1 ? "Accept design" : "Accept value"}
       </button>
     </footer>
   );
