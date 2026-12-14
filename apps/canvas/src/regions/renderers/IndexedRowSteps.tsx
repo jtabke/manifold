@@ -119,8 +119,8 @@ function modelChoices(page: Page) {
   for (const { id } of page.regions) {
     if (p.kinds[id] !== "equation" || !responseQuantity(p, id)) continue;
     const dependencies = ancestors(p, id);
-    if (dependencies.some((ref) => bindings.has(ref))) continue;
     for (const input of dependencies) {
+      if (bindings.has(input)) continue;
       if (p.kinds[input] !== "quantity" || !responseQuantity(p, input))
         continue;
       const list = outputs.get(input);

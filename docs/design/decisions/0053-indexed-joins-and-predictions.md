@@ -28,6 +28,12 @@ using the worksheet row solver, then evaluate formulas and filters. Do the
 same for a linked selection driver. Reuse identical lookup indexes within
 one scan. Quantities consume matching observations before aggregation.
 
+For live calibration, order scans by the quantities used by each model,
+including the selection driver. Only pass an upstream reading to a model
+when its complete request still matches. Pending inputs invalidate
+downstream results immediately. Detect cycles before submitting work and
+report them without iterating.
+
 ## Consequences
 
 The primary file needs no in-memory copy. Lookup memory grows with unique

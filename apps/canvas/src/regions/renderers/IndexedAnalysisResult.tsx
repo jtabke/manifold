@@ -113,6 +113,24 @@ function pickRow(item: AnalysisItem): IndexedSelection {
 const pageSize = 8;
 const fmt = (n: number) => n.toLocaleString();
 
+function useScanInputs(
+  page: Page,
+  analysis: IndexedAnalysis,
+  linked?: IndexedFilter,
+) {
+  // Ignore unrelated worksheet edits but invalidate immediately when the
+  // response, active scenario, lookup snapshot or selection driver changes.
+  return useMemo(() => {
+    try {
+      const inputs = scanInputs(page, analysis, linked);
+      return { inputs, key: JSON.stringify(inputs) };
+    } catch (e) {
+      const error = (e as Error).message;
+      return { error, key: "error:" + error };
+    }
+  }, [page, analysis, linked?.analysis]);
+}
+
 export function useAnalysisResult(
   {
     page,
@@ -126,17 +144,7 @@ export function useAnalysisResult(
   preview = false,
   disabled = false,
 ) {
-  // Ignore unrelated worksheet edits but invalidate immediately when the
-  // response, active scenario, lookup snapshot or selection driver changes.
-  const dependencies = useMemo(() => {
-    try {
-      const inputs = scanInputs(page, analysis, linked);
-      return { inputs, key: JSON.stringify(inputs) };
-    } catch (e) {
-      const error = (e as Error).message;
-      return { error, key: "error:" + error };
-    }
-  }, [page, analysis, linked?.analysis]);
+  const dependencies = useScanInputs(page, analysis, linked);
   const request = useMemo(
     () => ({
       source,
@@ -439,9 +447,10 @@ export function IndexedAnalysisResult({
 }: Input & { links?: AnalysisLinks; reveal: (row: number) => void }) {
   const [chart, showChart] = useState(!!analysis.visual);
   const linked = links?.driving ? undefined : links?.active;
+  const dependencies = useScanInputs(page, analysis, linked);
   const key = useMemo(
-    () => JSON.stringify(linked),
-    [linked?.analysis, linked?.selection],
+    () => JSON.stringify([linked, dependencies.key]),
+    [linked?.analysis, linked?.selection, dependencies.key],
   );
   return (
     <section className="ia-result" aria-label="Saved analysis">

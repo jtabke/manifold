@@ -1,3 +1,4 @@
+import { bindingReading } from "./indexedReadings.ts";
 import type { Page } from "./document.ts";
 import type { IndexedAnalysis } from "./indexedAnalysis.ts";
 import type { IndexedModel } from "./indexedModel.ts";
@@ -14,10 +15,19 @@ export function compileIndexedModel(
   const dependencies = [output, ...ancestors(p, output)];
   const required = new Set(dependencies);
   const rows = page.regions.filter((r) => required.has(r.id));
-  if (rows.some((r) => r.indexedBinding))
-    throw Error(
-      "Choose a worksheet response that does not depend on a live CSV quantity.",
-    );
+  for (const r of rows) {
+    if (!r.indexedBinding) continue;
+    if (r.id === input)
+      throw Error(
+        "Choose an assigned input to vary. A live CSV quantity can be a fixed coefficient.",
+      );
+    const reading = bindingReading(page, r.id);
+    if (!reading?.text)
+      throw Error(
+        reading?.error ??
+          "Waiting for live CSV quantity " + r.indexedBinding.name + ".",
+      );
+  }
   const from = p.statements.get(input),
     to = p.statements.get(output),
     axis = responseQuantity(p, input),

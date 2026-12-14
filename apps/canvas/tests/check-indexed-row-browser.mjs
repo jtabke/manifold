@@ -44,7 +44,10 @@ await withCanvasBrowser(async (browser) => {
     await expect(card).toBeVisible();
     return card;
   };
-  await link("supply.csv", "time [s],supply [V],reading\n0,2,2\n2,4,4");
+  const sourceCard = await link(
+    "supply.csv",
+    "time [s],supply [V],reading\n0,2,2\n2,4,4",
+  );
   const card = await link(
     "experiment.csv",
     "time [s],observed [W]\n0,7\n1,10\n2,13\n3,18",
@@ -136,6 +139,32 @@ await withCanvasBrowser(async (browser) => {
   await expect(reading).toContainText("-8 W");
   await button("Undo", page).click();
   await expect(reading).toContainText("1 W");
+  // Use another analysis as a live calibration coefficient.
+  await button("Analyze", sourceCard).click();
+  await save.click();
+  await button("Bind quantity", sourceCard).click();
+  await binding.getByLabel("Quantity name").fill("referenceVoltage");
+  await binding.getByLabel("Value column").selectOption("1");
+  await button("Save quantity", binding).click();
+  await expect(button("Edit referenceVoltage", sourceCard)).toContainText(
+    "3 V",
+  );
+  await page
+    .locator('[data-region-id="' + power + '"]')
+    .click({ button: "right", position: { x: 390, y: 22 } });
+  await page
+    .getByRole("menuitem", { name: "Edit equation", exact: true })
+    .click();
+  await writer.fill("power = (supply - referenceVoltage) * current");
+  await writer.press("Enter");
+  await writer.press("Escape");
+  await expect(reading).toContainText("10 W");
+  await button("Select source row 1", sourceCard).click();
+  await expect(reading).toContainText("7 W");
+  await page.reload();
+  await expect(reading).toContainText("7 W");
+  await button("Clear selection", sourceCard).click();
+  await expect(reading).toContainText("10 W");
   expect(errors).toEqual([]);
 });
 console.log(

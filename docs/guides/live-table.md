@@ -222,72 +222,6 @@ the source. Its basic scatter view stays available separately.
 
 Agents can [preview results, inspect contributors and save the analysis](../reference/mcp.md#analyze-indexed-sources).
 
-### Join CSVs and evaluate a worksheet model
-
-Suppose your power meter records once a second, but a second instrument
-only logs supply voltage every two seconds. Compare measured power with a
-worksheet prediction without copying the readings into the worksheet.
-
-Create three worksheet definitions, one per region.
-
-```text
-supply = 2 V
-current = 3 A
-power = supply * current
-```
-
-Use **File → Link CSV** twice. Save the following as `supply.csv`.
-
-```csv
-time [s],supply [V]
-0,2
-2,4
-```
-
-Use these readings for `experiment.csv`.
-
-```csv
-time [s],observed [W]
-0,7
-1,10
-2,13
-3,18
-```
-
-1. In **experiment.csv**, choose **Analyze → Join CSV**. Choose
-   **supply.csv** as the lookup, match the two time columns and include
-   supply. The exact match leaves supply blank at 1 s.
-2. Switch **Match** to linear interpolation. At 1 s, supply is 3 V.
-   The result identifies lookup rows 1 and 2. At 3 s there is no reading
-   on the far side, so supply stays blank.
-3. Choose **Apply model**. Map the joined supply column to the worksheet
-   input `supply` and choose `power` as the prediction. At 1 s, the
-   worksheet model predicts 9 W. The worksheet input itself stays at 2 V.
-4. **Add formula** named Residual with `c1 - c3`. The order is time,
-   observed power, joined supply, predicted power and residual. Try
-   plotting observed and predicted power against time as two layers.
-5. **Save analysis**, then **Bind quantity** to the mean of Residual.
-   The three usable rows give 1 W. Change the equation to
-   `power = supply * current * 2`. The mean becomes −8 W. Undo restores
-   both the model and the original result.
-
-You can also use either step alone. A join preserves every left-hand row.
-It reads the raw lookup snapshot, independent of that card's filters.
-The lookup key must be unique. Blank keys never match. Exact matches
-support text and numbers. Interpolation uses numeric keys, converts
-compatible units and leaves nonnumeric fields blank between readings.
-The worker streams the primary file and holds the lookup index and
-selected lookup columns in memory. Select only the fields you need for
-large lookup files.
-
-A model varies one assigned input per row and uses the active scenario
-for the other assumptions. Choose a dependent worksheet equation.
-Supply a unit only when the input column lacks one. Invalid samples leave
-gaps. Refreshing a file remaps required columns by header. If a required
-header disappears, the previous snapshots remain in use.
-
-[Agents can preview, save and trace these steps](../reference/mcp.md#join-indexed-csvs-and-evaluate-models).
-
 ### Link charts and tables
 
 After saving the batch chart above, choose **Add linked view**. Manifold
@@ -392,6 +326,85 @@ Transforms run in file order before filtering or selecting. Selecting part
 of a curve preserves the values you saw there. Windows require a full run
 of consecutive numeric readings. Missing or nonnumeric inputs start a new
 run. A repeated X leaves the derivative blank for that step.
+
+### Join CSVs and evaluate a worksheet model
+
+Suppose your power meter records once a second, but a second instrument
+only logs supply voltage every two seconds. Compare measured power with a
+worksheet prediction without copying the readings into the worksheet.
+
+Create three worksheet definitions, one per region.
+
+```text
+supply = 2 V
+current = 3 A
+power = supply * current
+```
+
+Use **File → Link CSV** twice. Save the following as `supply.csv`.
+
+```csv
+time [s],supply [V]
+0,2
+2,4
+```
+
+Use these readings for `experiment.csv`.
+
+```csv
+time [s],observed [W]
+0,7
+1,10
+2,13
+3,18
+```
+
+1. In **experiment.csv**, choose **Analyze → Join CSV**. Choose
+   **supply.csv** as the lookup, match the two time columns and include
+   supply. The exact match leaves supply blank at 1 s.
+2. Switch **Match** to linear interpolation. At 1 s, supply is 3 V.
+   The result identifies lookup rows 1 and 2. At 3 s there is no reading
+   on the far side, so supply stays blank.
+3. Choose **Apply model**. Map the joined supply column to the worksheet
+   input `supply` and choose `power` as the prediction. At 1 s, the
+   worksheet model predicts 9 W. The worksheet input itself stays at 2 V.
+4. **Add formula** named Residual with `c1 - c3`. The order is time,
+   observed power, joined supply, predicted power and residual. Try
+   plotting observed and predicted power against time as two layers.
+5. **Save analysis**, then **Bind quantity** to the mean of Residual.
+   The three usable rows give 1 W. Change the equation to
+   `power = supply * current * 2`. The mean becomes −8 W. Undo restores
+   both the model and the original result.
+
+You can also use either step alone. A join preserves every left-hand row.
+It reads the raw lookup snapshot, independent of that card's filters.
+The lookup key must be unique. Blank keys never match. Exact matches
+support text and numbers. Interpolation uses numeric keys, converts
+compatible units and leaves nonnumeric fields blank between readings.
+The worker streams the primary file and holds the lookup index and
+selected lookup columns in memory. Select only the fields you need for
+large lookup files.
+
+A model varies one assigned input per row and uses the active scenario
+for the other assumptions. Choose a dependent worksheet equation.
+Supply a unit only when the input column lacks one. Invalid samples leave
+gaps. Refreshing a file remaps required columns by header. If a required
+header disappears, the previous snapshots remain in use.
+
+[Agents can preview, save and trace these steps](../reference/mcp.md#join-indexed-csvs-and-evaluate-models).
+
+#### Use a live calibration
+
+A model can use a measurement from another analysis as a coefficient.
+For example, save a simple analysis on **supply.csv** and bind the mean
+supply as `referenceVoltage`. Change the worksheet definition to
+`power = (supply - referenceVoltage) * current`. Selecting the first row
+on the supply card changes the reference from 3 V to 2 V. The experiment
+still uses the whole lookup snapshot for matching, and the mean residual
+changes from 10 W to 7 W. Clear the selection to restore 10 W.
+
+Keep the calibration independent of the predictions it drives. A circular
+dependency leaves the affected results unavailable until you break the loop.
 
 ### Embedded tables
 

@@ -364,6 +364,12 @@ columns. Use `model.unit` only for an unlabeled measurement. The prediction
 comes next, followed by derived columns. Inspect `modelDependencies` for
 worksheet IDs. Only the host resolves snapshots and equation definitions.
 
+Fixed model coefficients can reference a ready bound quantity from
+another analysis. Use `inspect_dependencies` to follow its worksheet and
+data sources. Wait for upstream measurements to resolve before previewing
+a dependent model. The varied input must be an assigned worksheet value.
+Avoid feedback through the model's own quantities or selection driver.
+
 Save or replace the complete analysis with `setIndexedAnalysis`, or pass
 it to `addLinkedAnalysis`. In a guarded edit, `join.source`, `model.input`
 and `model.output` also accept earlier creation aliases. Remove a step by

@@ -1,3 +1,4 @@
+import { rejectBindingFeedback } from "./indexedBindingOrder.ts";
 import { resolveIndexedInputs } from "./indexedInputs.ts";
 import {
   indexedBindingRuntime,
@@ -1263,6 +1264,7 @@ export class RegionSession {
     if (driver) delete edit.region(driver)!.indexedSelection;
     if (selection !== null)
       region.indexedSelection = structuredClone(selection);
+    if (selection) rejectBindingFeedback(edit.page);
     this.apply(edit.page);
   }
   bindIndexedQuantity(
@@ -1300,6 +1302,7 @@ export class RegionSession {
     edit.layout[id] = { x: spot.x, y: spot.y };
     const parent = modelParent(page, dataset);
     if (parent) edit.model(parent)!.members.push(id);
+    rejectBindingFeedback(edit.page);
     this.apply(edit.page);
     return id;
   }
@@ -1330,6 +1333,7 @@ export class RegionSession {
     delete region.indexedSelection;
     if (analysis === null) delete region.indexedAnalysis;
     else region.indexedAnalysis = structuredClone(analysis);
+    if (analysis?.model) rejectBindingFeedback(edit.page);
     this.apply(edit.page);
   }
   setIndexedCsvView(id: string, view: IndexedCsvView | null) {

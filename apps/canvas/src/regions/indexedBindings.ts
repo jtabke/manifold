@@ -1,3 +1,4 @@
+import { bindingOrder, feedbackError } from "./indexedBindingOrder.ts";
 import { bindingReading, readings, type Reading } from "./indexedReadings.ts";
 export { bindingReading } from "./indexedReadings.ts";
 import { scanInputs } from "./indexedInputs.ts";
@@ -8,7 +9,7 @@ import type { Page } from "./document.ts";
 import type { IndexedAnalysis } from "./indexedAnalysis.ts";
 import type { queryIndexedCsv } from "./indexedCsvStore.ts";
 import type { PageEdit } from "./pageEdits.ts";
-import { detailAnalysis, indexedLinks } from "./indexedLinks.ts";
+import { detailAnalysis } from "./indexedLinks.ts";
 import { fields } from "./queryColumns.ts";
 import {
   indexedMetricText,
@@ -151,26 +152,38 @@ export function remapIndexedBindings(
   }
 }
 
-function plans(page: Page) {
-  const datasets = new Set(
-    page.regions.flatMap((r) =>
-      r.indexedBinding ? [r.indexedBinding.dataset] : [],
-    ),
-  );
-  return [...datasets].map((dataset) => {
+function withReadings(page: Page, resolved: Map<string, Reading>): Page {
+  if (!resolved.size) return page;
+  const next = Object.freeze({ ...page, regions: page.regions.slice() });
+  Object.freeze(next.regions);
+  readings.set(next.regions, resolved);
+  return next;
+}
+
+function plans(page: Page, scans: ReadonlyMap<string, Scan>) {
+  const resolved = new Map<string, Reading>();
+  return bindingOrder(page).map(({ dataset, active, required, cycle }) => {
     const region = page.regions.find((r) => r.id === dataset)!;
     const source = region.indexedCsv!;
     const analysis = detailAnalysis(region.indexedAnalysis!);
     const bindings = indexedBindingViews(page, dataset);
     // The originating chart keeps its visual context. Its quantities, like
     // peer quantities, always describe the active selection.
-    const { active } = indexedLinks(page.regions, dataset);
     let dependencies: ReturnType<typeof scanInputs> = {},
-      error: string | undefined;
-    try {
-      dependencies = scanInputs(page, analysis, active);
-    } catch (e) {
-      error = (e as Error).message;
+      error: string | undefined = cycle ? feedbackError : undefined;
+    const inputs = new Map<string, Reading>();
+    for (const id of required) {
+      const reading = resolved.get(id);
+      if (reading?.error) error ??= reading.error;
+      if (reading) inputs.set(id, reading);
+    }
+    const waiting = !error && inputs.size < required.length;
+    if (!error && !waiting) {
+      try {
+        dependencies = scanInputs(withReadings(page, inputs), analysis, active);
+      } catch (e) {
+        error = (e as Error).message;
+      }
     }
     const request = {
       ...dependencies,
@@ -183,10 +196,26 @@ function plans(page: Page) {
       source,
       analysis,
       request,
+      waiting,
       error,
       bindings.map((b) => [b.id, b.name]),
     ]);
-    return { dataset, source, analysis, bindings, request, key, error };
+    // Only expose readings whose complete plan still matches. A pending
+    // upstream scan immediately invalidates every downstream prediction.
+    const current = scans.get(dataset);
+    if (error) for (const { id } of bindings) resolved.set(id, { error });
+    else if (current?.key === key && current.results)
+      for (const [id, reading] of current.results) resolved.set(id, reading);
+    return {
+      dataset,
+      source,
+      analysis,
+      bindings,
+      request,
+      key,
+      error,
+      waiting,
+    };
   });
 }
 type Plan = ReturnType<typeof plans>[number];
@@ -207,7 +236,7 @@ export function indexedBindingRuntime(
   let jobs = new WeakMap<Page, Plan[]>();
   function tasks(page: Page) {
     let values = jobs.get(page);
-    if (!values) jobs.set(page, (values = plans(page)));
+    if (!values) jobs.set(page, (values = plans(page, scans)));
     return values;
   }
   async function run(plan: Plan, scan: Scan) {
@@ -254,6 +283,7 @@ export function indexedBindingRuntime(
     }
     if (scans.get(dataset) !== scan || scan.controller.signal.aborted) return;
     scan.results = result;
+    jobs = new WeakMap();
     views = new WeakMap();
     notify();
   }
@@ -264,17 +294,14 @@ export function indexedBindingRuntime(
         if (!pending.some((p) => p.dataset === id && p.key === scan.key)) {
           scans.delete(id);
           scan.controller.abort();
+          jobs = new WeakMap();
           views = new WeakMap();
         }
       for (const plan of pending) {
-        if (scans.has(plan.dataset)) continue;
+        if (plan.waiting || plan.error || scans.has(plan.dataset)) continue;
         const scan: Scan = { key: plan.key, controller: new AbortController() };
         scans.set(plan.dataset, scan);
-        if (plan.error) {
-          scan.results = new Map(
-            plan.bindings.map(({ id }) => [id, freeze({ error: plan.error })]),
-          );
-        } else void run(plan, scan);
+        void run(plan, scan);
       }
     },
     view(page: Page): Page {
@@ -282,14 +309,16 @@ export function indexedBindingRuntime(
       if (previous) return previous;
       const resolved = new Map<string, Reading>();
       for (const plan of tasks(page)) {
+        if (plan.error) {
+          for (const { id } of plan.bindings)
+            resolved.set(id, freeze({ error: plan.error }));
+          continue;
+        }
         const scan = scans.get(plan.dataset);
         if (scan?.key === plan.key && scan.results)
           for (const [id, result] of scan.results) resolved.set(id, result);
       }
-      if (!resolved.size) return page;
-      const next = Object.freeze({ ...page, regions: page.regions.slice() });
-      Object.freeze(next.regions);
-      readings.set(next.regions, resolved);
+      const next = withReadings(page, resolved);
       views.set(page, next);
       return next;
     },

@@ -63,7 +63,10 @@ const queryIndexedCsv = analysisPages(({ source, analysis, request }) => {
   );
 });
 const reads = { queryIndexedCsv };
-const stop = s.watchIndexedBindings(queryIndexedCsv);
+let intercept;
+const stop = s.watchIndexedBindings(
+  (...args) => intercept?.(...args) ?? queryIndexedCsv(...args),
+);
 const assistant = createCanvasAssistant(s, undefined, reads);
 const m = createMcpCanvas(
   s,
@@ -241,6 +244,93 @@ try {
   assert.deepEqual((await inspect(true)).items[1].values, [1, 10, 4, 12, -2]);
   s.undo();
   assert.equal(row(peer).indexedSelection.row, 2);
+  await tick();
+  assert.equal(value(), 1);
+  // Calibrate a second model from a live measurement. The consumer was
+  // created first, so document order is the opposite of evaluation order.
+  await change(
+    {
+      operation: "setIndexedAnalysis",
+      dataset: lookup,
+      analysis: { columns: [0, 1] },
+    },
+    {
+      operation: "bindIndexedQuantity",
+      dataset: lookup,
+      name: "referenceVoltage",
+      metric: { op: "mean", column: 1 },
+    },
+  );
+  await tick();
+  const calibrated = (
+    await change(
+      equation(
+        "calibrated",
+        "calibrated = (supply - referenceVoltage) * current",
+      ),
+    )
+  ).result.aliases.calibrated;
+  const calibratedSpec = {
+    ...saved,
+    model: { ...saved.model, output: calibrated },
+  };
+  await change(save(calibratedSpec));
+  await tick();
+  assert.equal(value(), 10);
+  assert.deepEqual((await inspect(true)).items[0].values, [1, 10, 3, 0, 10]);
+  s.setIndexedSelection(lookup, { row: 1 });
+  assert.equal(value(), undefined);
+  await tick();
+  assert.equal(value(), 7);
+  s.undo();
+  await tick();
+  assert.equal(value(), 10);
+  // A late prediction using an obsolete calibration must not be visible
+  // while the new calibration is pending or after its prediction arrives.
+  let oldPrediction, obsolete;
+  intercept = (source, _analysis, _request, signal) => {
+    if (source.key !== a.key) return;
+    obsolete = signal;
+    return new Promise((resolve) => {
+      oldPrediction = resolve;
+    });
+  };
+  s.setIndexedSelection(lookup, { row: 2 });
+  await tick();
+  assert.equal(value(), undefined);
+  assert.ok(oldPrediction);
+  let finishCalibration;
+  intercept = (source) => {
+    if (source.key !== b.key) return;
+    return new Promise((resolve) => {
+      finishCalibration = resolve;
+    });
+  };
+  s.undo();
+  assert.ok(obsolete.aborted);
+  assert.equal(value(), undefined);
+  oldPrediction({ metrics: [{ value: 13, count: 1, unit: "W" }] });
+  await tick();
+  assert.equal(value(), undefined);
+  intercept = undefined;
+  finishCalibration({ metrics: [{ value: 3, count: 2, unit: "V" }] });
+  await tick();
+  assert.equal(value(), 10);
+  const loop = (
+    await change(equation("loop", "loop = supply * current + avgError"))
+  ).result.aliases.loop;
+  await assert.rejects(
+    change(save({ ...saved, model: { ...saved.model, output: loop } })),
+    /own predictions/,
+  );
+  assert.equal(value(), 10);
+  assert.ok(s.write(calibrated, "calibrated = supply * current + avgError").ok);
+  await tick();
+  assert.equal(value(), undefined);
+  s.undo();
+  await tick();
+  assert.equal(value(), 10);
+  await change(save(saved));
   await tick();
   assert.equal(value(), 1);
   const copy = s.duplicateRegions([dataset, lookup], {});
