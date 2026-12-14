@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { RegionSession, project } from "../src/regions/document.ts";
-import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
 import {
+  archive,
+  decodeWorkspace,
+  makeArtifact,
+} from "../src/regions/artifacts.ts";
+import {
+  applyTrial,
+  canVaryInput,
+  previewValues,
   proposeValue,
   previewPage,
   variationRange,
@@ -17,9 +24,122 @@ const add = (text) => {
 };
 const power = add("P = F*v");
 const force = add("F = 20 N");
-add("v = 3 m/s");
+const speed = add("v = 3 m/s");
 const limit = add("P <= 75 W");
 const original = session.state;
+
+// Trial edits are atomic even if an earlier edit alone would not solve.
+const trial = new RegionSession(original);
+try {
+  const inverse = trial.create();
+  assert.equal(trial.write(inverse, "factor := 1 / (v - 4 m/s)").ok, true);
+  const diff = trial.create();
+  assert.equal(trial.write(diff, "ratio := 1 / (P - 90 W)").ok, true);
+  trial.setArtifacts([
+    makeArtifact(trial.state, power, "Plot P versus F from 5 to 50"),
+    makeArtifact(trial.state, inverse, "Plot factor versus v from 1 to 3"),
+  ]);
+  const baseline = trial.state;
+  const before = trial.capture();
+  const changes = [
+    proposeValue(baseline, force, 30),
+    proposeValue(baseline, speed, 5),
+  ];
+  const [first, second] = changes;
+  assert.equal(previewValues(baseline, []), baseline);
+  assert.ok(project(previewValues(baseline, [first])).errors.has(diff));
+  const joint = project(previewValues(baseline, changes));
+  assert.equal(joint.solved.values.get("P").value, 150);
+  assert.equal(joint.errors.size, 0);
+  assert.equal(joint.solved.constraints.get(limit).pass, false);
+  assert.equal(trial.state, baseline);
+  assert.equal(trial.document, before.document);
+  assert.throws(() => previewValues(baseline, [first, first]), /distinct/);
+  assert.throws(
+    () => previewValues(baseline, [{ input: power, value: 2 }]),
+    /editable/,
+  );
+  assert.throws(
+    () => previewValues(baseline, [{ input: force, value: Infinity }]),
+    /resolved/,
+  );
+
+  const publications = [];
+  trial.subscribe(() => publications.push(trial.state));
+  applyTrial(
+    trial,
+    [proposeValue(baseline, force, 20), proposeValue(baseline, speed, 3)],
+    false,
+  );
+  assert.equal(
+    trial.document,
+    before.document,
+    "accepting the current point is a no-op",
+  );
+  for (const keep of [true, false]) {
+    for (const [proposals, error] of [
+      [[], /input/],
+      [[first, first], /distinct/],
+      [[first, { ...second, text: "v := 4 m/s" }], /match/],
+      [[first, { ...second, key: "stale" }], /changed/],
+      [[first, proposeValue(baseline, speed, 4)], /affected/],
+    ]) {
+      assert.throws(() => applyTrial(trial, proposals, keep), error);
+      assert.equal(trial.document, before.document);
+      assert.equal(trial.state, baseline);
+      assert.equal(trial.artifacts, before.artifacts);
+    }
+  }
+  assert.equal(publications.length, 0);
+  assert.equal(applyTrial(trial, changes, false), undefined);
+  assert.equal(publications.length, 1);
+  assert.equal(project(trial.state).solved.values.get("P").value, 150);
+  assert.equal(trial.state.active, "original");
+  assert.throws(() => applyTrial(trial, changes, true), /changed/);
+  trial.undo();
+  assert.deepEqual(trial.state, baseline);
+  trial.redo();
+  assert.equal(project(trial.state).solved.values.get("P").value, 150);
+  trial.undo();
+  publications.length = 0;
+  const branch = applyTrial(trial, changes, true);
+  assert.equal(publications.length, 1);
+  assert.equal(trial.state.active, branch);
+  assert.equal(project(trial.state).solved.values.get("P").value, 150);
+  assert.equal(
+    project(trial.state, "original").solved.values.get("P").value,
+    60,
+  );
+  for (const item of trial.artifacts) {
+    assert.equal(item.compareContext, "original");
+    assert.equal(item.comparing, true);
+  }
+  const kept = trial.state;
+  assert.throws(() => applyTrial(trial, changes, false), /changed/);
+  trial.undo();
+  assert.deepEqual(trial.state, baseline);
+  assert.deepEqual(trial.artifacts, before.artifacts);
+  trial.redo();
+  assert.deepEqual(trial.state, kept);
+  const next = [proposeValue(kept, force, 10), proposeValue(kept, speed, 7)];
+  applyTrial(trial, next, false);
+  assert.equal(project(trial.state).solved.values.get("P").value, 70);
+  assert.equal(
+    project(trial.state, "original").solved.values.get("P").value,
+    60,
+  );
+  trial.undo();
+  assert.deepEqual(trial.state, kept);
+  const nested = applyTrial(trial, next, true);
+  assert.notEqual(nested, branch);
+  assert.equal(project(trial.state, branch).solved.values.get("P").value, 150);
+  assert.equal(project(trial.state, nested).solved.values.get("P").value, 70);
+  assert.ok(trial.artifacts.every((item) => item.compareContext === branch));
+  trial.undo();
+  assert.deepEqual(trial.state, kept);
+} finally {
+  trial.dispose();
+}
 const proposal = proposeValue(original, force, 30);
 assert.equal(
   proposeValue(original, force, 20).text,
@@ -141,7 +261,7 @@ for (const [source, fine, expected, inBase] of [
   session.undo();
 }
 console.log(
-  "Exploration: transient linked values and requirements, atomic alternative/Undo, invalid and stale recovery, finite bounds and affine units pass.",
+  "Exploration: combined trials, affected comparisons, atomic Accept/Keep and Undo, invalid and stale recovery, finite bounds and affine units pass.",
 );
 
 // Vary preserves authored suffixes, including scaled inputs, in proposals without changing base-unit evaluation.
@@ -177,6 +297,11 @@ for (const unit of ["A*ohm", "1/(V*A)", "rad/s", "A*s", "min", "V*A", "°C"]) {
     const baseline = imported.state,
       original = project(baseline).solved.values.get("measured"),
       value = original.value + 1;
+    assert.equal(canVaryInput(baseline, project(baseline), input), false);
+    assert.throws(
+      () => previewValues(baseline, [{ input, value }]),
+      /editable/,
+    );
     assert.equal(
       proposeValue(baseline, input, original.value).text,
       baseline.regions.find((r) => r.id === input).text,

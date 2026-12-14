@@ -1,8 +1,14 @@
 /** View-local proposals: existing arithmetic, no writes or evaluation receipts. */
 import type { Quantity, Statement } from "../notebook/math.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
-import { project, semanticKey, ancestors } from "./worksheetProjection.ts";
-import type { Page, Plot } from "./document.ts";
+import {
+  project,
+  semanticKey,
+  ancestors,
+  affectedRows,
+  type Projection,
+} from "./worksheetProjection.ts";
+import type { Page, Plot, RegionSession } from "./document.ts";
 export type Exploration = {
   input: string;
   context: string;
@@ -143,17 +149,105 @@ export function isCurrentExploration(
 }
 export function previewPage(page: Page, proposal?: Exploration): Page {
   if (!isCurrentExploration(page, proposal)) return page;
+  return withOverrides(page, [proposal]);
+}
+function withOverrides(page: Page, proposals: readonly Exploration[]): Page {
+  if (!proposals.length) return page;
+  const changes = Object.fromEntries(
+    proposals.map(({ input, text }) => [input, text]),
+  );
   return {
     ...page,
     contexts: page.contexts.map((c) =>
-      c.id === proposal.context
-        ? {
-            ...c,
-            overrides: { ...c.overrides, [proposal.input]: proposal.text },
-          }
+      c.id === page.active
+        ? { ...c, overrides: { ...c.overrides, ...changes } }
         : c,
     ),
   };
+}
+
+export function canVaryInput(page: Page, p: Projection, id: string): boolean {
+  const s = p.statements.get(id);
+  const region = page.regions.find((r) => r.id === id);
+  return !!(
+    s &&
+    region &&
+    !region.source &&
+    !region.indexedBinding &&
+    !region.external &&
+    !page.dataRelations?.some((r) => r.output === id) &&
+    p.kinds[id] === "quantity" &&
+    !p.errors.has(id) &&
+    p.sources[s.name]?.length === 1 &&
+    p.solved.values.has(s.name)
+  );
+}
+
+type TrialValue = Pick<Exploration, "input" | "value">;
+function trialProposals(page: Page, values: readonly TrialValue[]) {
+  const accepted = project(page);
+  const inputs = new Set<string>();
+  return values.map(({ input, value }) => {
+    if (inputs.has(input)) throw Error("Choose distinct trial inputs.");
+    if (!canVaryInput(page, accepted, input))
+      throw Error("Choose a resolved, editable assigned input.");
+    inputs.add(input);
+    return proposeValue(page, input, value);
+  });
+}
+
+/** All values are in base units. Evaluate a single combined point, even if an
+ * intermediate change on its own would make a downstream result undefined. */
+export function previewValues(page: Page, values: readonly TrialValue[]): Page {
+  return withOverrides(page, trialProposals(page, values));
+}
+
+/** Rebuild the assignments from their values before publishing. A trial owns
+ * neither free-form edits nor the right to overwrite a newer worksheet. */
+export function applyTrial(
+  session: RegionSession,
+  proposals: readonly Exploration[],
+  keep: boolean,
+): string | undefined {
+  const page = session.state;
+  if (!proposals.length) throw Error("Choose at least one trial input.");
+  if (proposals.some((p) => !isCurrentExploration(page, p)))
+    throw Error("The worksheet changed. Review this trial again.");
+  const updates = trialProposals(page, proposals);
+  if (updates.some((p, i) => p.text !== proposals[i].text))
+    throw Error("The trial assignments do not match their values.");
+  const before = project(page);
+  const changes = updates.filter((p) => p.text !== before.texts[p.input]);
+  if (!keep && !changes.length) return;
+  const affected = affectedRows(
+    before,
+    updates.map((p) => p.input),
+  );
+  return session.atomic((staged) => {
+    const context = keep ? staged.branch() : undefined;
+    for (const { input, text } of changes) {
+      const written = staged.write(input, text);
+      if (!written.ok)
+        throw Error(written.error || "Could not apply this trial.");
+    }
+    const after = project(staged.state);
+    if (
+      updates.some((p) => !canVaryInput(staged.state, after, p.input)) ||
+      [...after.errors.keys()].some((id) => affected.has(id))
+    )
+      throw Error(
+        "Resolve the affected calculations before applying this trial.",
+      );
+    if (keep)
+      staged.setArtifacts((items) =>
+        items.map((a) =>
+          affected.has(a.output) || affected.has(a.input)
+            ? { ...a, compareContext: page.active, comparing: true }
+            : a,
+        ),
+      );
+    return context;
+  });
 }
 export function responseFor(
   page: Page,
