@@ -98,7 +98,6 @@
   padding: 14px;
   overflow: auto;
   scrollbar-width: thin;
-  max-height: clamp(320px, calc(100dvh - 365px), 835px);
   overscroll-behavior: contain;
 }
 .ds-inspector-content details summary {
@@ -187,6 +186,9 @@
 }
 @container (min-width:900px) {
   .ds-inspector {
+    display: flex;
+    flex-direction: column;
+    max-height: clamp(430px, calc(100dvh - 270px), 930px);
     position: sticky;
     top: 0;
   }
@@ -195,8 +197,21 @@
   .ds-work {
     grid-template-columns: minmax(0, 1fr);
   }
-  .ds-inspector-content {
-    max-height: none;
+  .ds-inspector {
+    display: contents;
+  }
+  .ds-inspector-head,
+  .ds-inspector-content,
+  .ds-work .ds-lens {
+    background: var(--canvas-bg);
+    border-radius: 10px;
+  }
+  .ds-work .ds-lens {
+    grid-row: 1;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    border: 1px solid var(--canvas-border);
   }
   .ds-explorer {
     --ds-chart-height: clamp(210px, 40cqi, 320px);
@@ -242,8 +257,8 @@
   .ds-explorer[data-view="map"]:has(.ds-probe) {
     --ds-chart-height: clamp(215px, calc(100dvh - 590px), 485px);
   }
-  .ds-explorer:has(.ds-probe) .ds-inspector-content {
-    max-height: clamp(256px, calc(100dvh - 450px), 750px);
+  .ds-explorer:has(.ds-probe) .ds-inspector {
+    max-height: clamp(390px, calc(100dvh - 356px), 844px);
   }
 }
 @media (max-height: 830px) and (min-width: 970px) {
@@ -269,5 +284,74 @@
   }
   .ds-stage section > * + * {
     margin-top: 5px;
+  }
+}
+
+.ds-all-total {
+  color: var(--canvas-text);
+  font-weight: 500;
+}
+.ds-overlay {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--canvas-muted);
+}
+.ds-overlay > span {
+  font-weight: 500;
+  white-space: nowrap;
+}
+.ds .ds-overlay select {
+  flex: 1;
+  max-width: 320px;
+  text-overflow: ellipsis;
+}
+.ds-explorer[data-view="linked"] .ds-charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.ds-sliders b[data-preview="true"] {
+  color: var(--canvas-accent);
+}
+.ds-explorer[data-view="linked"] .ds-charts > div {
+  min-width: 0;
+}
+@container (min-width: 980px) {
+  .ds-explorer[data-view="linked"] {
+    --ds-chart-height: clamp(200px, calc(100dvh - 653px), 490px);
+  }
+  .ds-explorer[data-view="linked"] .ds-charts {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@container (min-width: 980px) {
+  /* The map and scatter share the title and control rows, even when a
+     long case name wraps or one chart has no axis selectors. */
+  .ds-explorer[data-view="linked"] .ds-charts {
+    row-gap: 0;
+    align-items: start;
+  }
+  .ds-explorer[data-view="linked"] .ds-charts > div {
+    display: contents;
+  }
+  .ds-explorer[data-view="linked"] .ds-charts section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-row: 1 / span 5;
+    grid-template-rows: subgrid;
+    align-items: start;
+  }
+  .ds-explorer[data-view="linked"] .ds-charts :is(.ds-map, .ds-trade) {
+    grid-row: 3;
+    margin-block: 8px 0;
+  }
+  .ds-explorer[data-view="linked"] .ds-charts .ds-map {
+    padding-top: calc(1.45 * 12px + 4px);
+  }
+  .ds-explorer[data-view="linked"] .ds-overlay select {
+    max-width: 100%;
   }
 }

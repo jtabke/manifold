@@ -280,7 +280,8 @@ export function DesignSelectionSummary({
   point,
   options,
   pick,
-}: Props) {
+  trial = -1,
+}: Props & { trial?: number }) {
   const selection = useMemo(
     () => summarizeDesignSelection(space, result),
     [space.selection, result],
@@ -293,7 +294,6 @@ export function DesignSelectionSummary({
     );
   const {
     total,
-    passed,
     failed,
     unresolved,
     frontier,
@@ -304,18 +304,30 @@ export function DesignSelectionSummary({
   const outputs = new Map(options.outputs.map((o) => [o.id, o]));
   const primary = outputs.get(space.objective.id)!;
   const checked = space.requirements.length > 0;
+  const scoped = selection.cases.length > 1 && selection.cases[trial];
+  function counts(name: string, row: { passed: number; failed: number }) {
+    return (
+      <div>
+        <div className="ds-top">
+          <span>{name}</span>
+          <b>
+            {row.passed} / {total} {checked ? "pass" : "resolved"}
+          </b>
+        </div>
+        <div className="ds-track ds-selection-track" aria-hidden="true">
+          <i style={{ width: (row.passed / total) * 100 + "%" }} />
+          <i style={{ width: (row.failed / total) * 100 + "%" }} />
+        </div>
+      </div>
+    );
+  }
   return (
     <section aria-label="Selection summary">
       <h3>
-        {total} {total === 1 ? "point" : "points"} selected{" "}
-        <span>
-          {passed} {checked ? "pass" : "resolved"}
-        </span>
+        {total} {total === 1 ? "point" : "points"} selected
       </h3>
-      <div className="ds-track ds-selection-track" aria-hidden="true">
-        <i style={{ width: (passed / total) * 100 + "%" }} />
-        <i style={{ width: (failed / total) * 100 + "%" }} />
-      </div>
+      {scoped && counts(scoped.name, scoped)}
+      {counts(selection.cases.length > 1 ? "All cases" : "Nominal", selection)}
       <small>
         All cases · {failed} failed · {unresolved} unresolved
         {space.objectives?.length

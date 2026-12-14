@@ -1,0 +1,69 @@
+.ds-lens {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--canvas-border);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ds-lens-line,
+.ds-lens-cases {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 18px;
+}
+.ds-lens-line:first-child {
+  min-height: 25px;
+}
+.ds-lens-line > :not(.ds-lens-name) {
+  max-width: 47%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ds-lens-line:first-child .ds-lens-name {
+  text-align: right;
+}
+.ds-lens-line b[data-preview="true"] {
+  color: var(--canvas-accent);
+}
+.ds-lens-name {
+  flex: 1;
+  color: var(--canvas-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.er-app .ds .ds-lens button {
+  justify-content: center;
+  padding: 4px 6px;
+  gap: 4px;
+  white-space: nowrap;
+}
+.ds-lens-cases {
+  gap: 4px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ds-lens-cases button {
+  min-width: 0;
+  flex: 1;
+}
+.ds-lens-cases[data-many="true"] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  max-height: 48px;
+  row-gap: 2px;
+}
+.er-app .ds .ds-lens-cases button,
+.er-app .ds .ds-lens button.ds-lens-all {
+  font-size: 11px;
+  padding: 3px 5px;
+}
+.ds-lens button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--canvas-accent);
+}
+.ds-lens-cases button:focus-visible {
+  outline-offset: -2px;
+}

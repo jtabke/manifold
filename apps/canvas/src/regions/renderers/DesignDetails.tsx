@@ -146,7 +146,10 @@ export function PointDetails(props: Details & { trial: number }) {
   );
 }
 export function RankedDesigns(
-  props: Details & { pick: (index: number) => void },
+  props: Details & {
+    pick: (index: number) => void;
+    peek: (index?: number) => void;
+  },
 ) {
   const { space, point, result, pick } = props;
   const { cases, points, ranked } = result;
@@ -202,7 +205,15 @@ export function RankedDesigns(
           className="ds-rank"
           aria-pressed={point.index === idx}
           key={idx}
-          onClick={() => pick(idx)}
+          onPointerMove={(e) => {
+            if (e.pointerType !== "touch" && !e.buttons)
+              props.peek(idx === point.index ? undefined : idx);
+          }}
+          onPointerLeave={() => props.peek()}
+          onClick={() => {
+            props.peek();
+            pick(idx);
+          }}
         >
           <span>
             {start + i + 1}. {label(points[idx])}

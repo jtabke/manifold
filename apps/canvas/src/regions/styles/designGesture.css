@@ -8,6 +8,35 @@
   outline: 2px solid var(--canvas-accent);
   outline-offset: 2px;
 }
+.ds-preview-marker {
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+}
+.ds-preview-marker span {
+  position: absolute;
+  opacity: 0.65;
+  color: var(--canvas-text);
+}
+.ds-preview-marker span:first-child {
+  inset-block: 0;
+  border-left: 1px dashed;
+}
+.ds-preview-marker span:nth-child(2) {
+  inset-inline: 0;
+  border-top: 1px dashed;
+}
+.ds-preview-marker b {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  background: var(--canvas-accent);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px var(--canvas-bg),
+    0 0 0 2px var(--canvas-text);
+}
 .ds-brush-rect {
   box-sizing: border-box;
   pointer-events: none;

@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { designCheckAt } from "../designSpace";
 import type {
   designSpaceOptions,
   DesignSpace,
@@ -7,6 +8,7 @@ import type {
 } from "../designSpace";
 import { fmt, display } from "./designFormatting";
 import {
+  PreviewMarker,
   ReferenceMarker,
   useDesignGesture,
   type BrushControls,
@@ -42,8 +44,11 @@ export function MapGrid({
   axes,
   pick,
   trial,
+  check,
   brushMode,
   brush,
+  peek,
+  previewIndex,
 }: BrushControls & {
   space: DesignSpace;
   result: DesignSpaceResult;
@@ -51,6 +56,7 @@ export function MapGrid({
   axes: Axis[];
   pick: (index: number) => void;
   trial: number;
+  check?: string;
 }) {
   const { variables } = space;
   const nx = variables[0].steps,
@@ -58,9 +64,23 @@ export function MapGrid({
   const offset = point.index - (point.index % (nx * ny));
   const bucket = useMemo(() => {
     const slice = result.points.slice(offset, offset + nx * ny);
-    const cells = slice.map((p) =>
-      trial < 0 ? { pass: p.pass, value: p.score } : p.cases[trial],
-    );
+    const cells = slice.map((p) => {
+      if (!check)
+        return trial < 0 ? { pass: p.pass, value: p.score } : p.cases[trial];
+      const margin = designCheckAt(p, trial, check);
+      return {
+        pass: margin?.margin == null ? null : margin.pass,
+        value: margin?.margin ?? null,
+        unit: margin?.unit,
+      };
+    });
+    const margins = check
+      ? cells.flatMap((c) => (c.value === null ? [] : [c.value]))
+      : [];
+    const minimum = Math.min(...margins);
+    const maximum = Math.max(...margins);
+    const extent = Math.max(-minimum, maximum);
+    const sample = cells.find((c) => c.value !== null);
     const scores = cells.flatMap((c) =>
       c.pass && c.value !== null ? [c.value] : [],
     );
@@ -83,14 +103,22 @@ export function MapGrid({
         0,
       );
       const checks = cases.length * space.requirements.length;
+      // For one check scale intensity by absolute margin on either side
+      // of zero. Keep the solver's strict/inclusive verdict at the boundary.
+      const intensity =
+        extent > 0 ? Math.round(7 * (Math.abs(value ?? 0) / extent)) : 0;
       const bin =
         pass === null
           ? -1
-          : !pass
-            ? -2 - Math.round((8 * failed) / Math.max(1, checks))
-            : high === low
-              ? 7
-              : Math.round(7 * ((value! - low) / (high - low)));
+          : check
+            ? pass
+              ? intensity
+              : -3 - intensity
+            : !pass
+              ? -2 - Math.round((8 * failed) / Math.max(1, checks))
+              : high === low
+                ? 7
+                : Math.round(7 * ((value! - low) / (high - low)));
       const path = cellPath(i);
       paths.set(bin, (paths.get(bin) ?? "") + path);
     });
@@ -102,12 +130,28 @@ export function MapGrid({
       low,
       high,
       passed: scores.length,
+      range: margins.length ? [minimum, maximum] : undefined,
+      unit: sample && "unit" in sample ? sample.unit : "",
     };
-  }, [offset, result, nx, ny, variables, trial, space.requirements.length]);
+  }, [
+    offset,
+    result,
+    nx,
+    ny,
+    variables,
+    trial,
+    check,
+    space.requirements.length,
+  ]);
   const ix = point.index % nx,
     iy = Math.floor((point.index - offset) / nx);
   const reference = space.reference;
   const visible = (id: number) => id >= offset && id < offset + nx * ny;
+  const marker = (index: number) => ({
+    index,
+    u: bucket.horizontal.center(index % nx) * 100,
+    v: (1 - bucket.vertical.center(Math.floor((index - offset) / nx))) * 100,
+  });
   const marked = useMemo(
     () =>
       space.selection
@@ -123,6 +167,8 @@ export function MapGrid({
     selection: space.selection,
     brushMode,
     brush,
+    peek,
+    previewIndex,
     pick,
     oneAxis: ny === 1,
     hit: ({ u, v }) => offset + row(v) * nx + column(u),
@@ -163,7 +209,7 @@ export function MapGrid({
           role="group"
           tabIndex={0}
           aria-label={"Design grid. Arrow keys to move. " + describe}
-          aria-description="Drag to explore. Shift-drag to select a region. Space toggles a point."
+          aria-description="Hover to preview. Click or drag to hold. Shift-drag to select a region. Space toggles a point."
           {...handlers}
           onKeyDown={(e) => {
             handlers.onKeyDown(e);
@@ -181,6 +227,7 @@ export function MapGrid({
               return;
             e.preventDefault();
             e.stopPropagation();
+            peek?.();
             move(
               e.key === "Home"
                 ? 0
@@ -222,18 +269,11 @@ export function MapGrid({
             ))}
             {marked && <path className="ds-brushed" d={marked} />}
           </svg>
+          {previewIndex !== undefined && visible(previewIndex) && (
+            <PreviewMarker {...marker(previewIndex)} />
+          )}
           {reference !== undefined && visible(reference) && (
-            <ReferenceMarker
-              index={reference}
-              u={bucket.horizontal.center(reference % nx) * 100}
-              v={
-                (1 -
-                  bucket.vertical.center(
-                    Math.floor((reference - offset) / nx),
-                  )) *
-                100
-              }
-            />
+            <ReferenceMarker {...marker(reference)} />
           )}
           <i
             style={{
@@ -251,16 +291,39 @@ export function MapGrid({
       </div>
       <div className="ds-legend">
         <span data-pass="true">
-          {bucket.passed} {space.requirements.length ? "pass" : "resolved"} in
-          view
+          {bucket.passed}{" "}
+          {check
+            ? "meet this check"
+            : space.requirements.length
+              ? "pass"
+              : "resolved"}{" "}
+          in view
         </span>
-        <span data-pass="false">Share of failed checks</span>
+        <span data-pass="false">
+          {check ? "Fails this check" : "Share of failed checks"}
+        </span>
         <span>Unresolved</span>
         {reference !== undefined && !visible(reference) && (
           <small>A is on a different slice</small>
         )}
       </div>
-      {bucket.passed > 0 && (
+      {check && (
+        <small className="ds-margin-scale">
+          {trial < 0 && result.cases.length > 1
+            ? "Worst margin"
+            : "Signed margin"}{" "}
+          ·{" "}
+          {bucket.range ? (
+            <>
+              {fmt(bucket.range[0])} to {fmt(bucket.range[1])} {bucket.unit}
+            </>
+          ) : (
+            "Unavailable"
+          )}{" "}
+          · All checks still apply
+        </small>
+      )}
+      {!check && bucket.passed > 0 && (
         <small>
           Green ·{" "}
           {trial < 0 && space.objective.mode === "target"

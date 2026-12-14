@@ -10,6 +10,8 @@ import "../styles/designGesture.css";
 export type BrushControls = {
   brushMode: boolean;
   brush: (indices: number[]) => void;
+  peek?: (index?: number) => void;
+  previewIndex?: number;
 };
 
 export type Position = { u: number; v: number };
@@ -54,7 +56,8 @@ export function useDesignGesture({
   pick,
   hit,
   within,
-  hover,
+  peek,
+  previewIndex,
   visible = true,
   oneAxis = false,
 }: BrushControls & {
@@ -63,7 +66,6 @@ export function useDesignGesture({
   pick: (index: number) => void;
   hit: (p: ReturnType<typeof relative>) => number;
   within: (area: Box) => number[];
-  hover?: (index?: number) => void;
   visible?: boolean;
   oneAxis?: boolean;
 }) {
@@ -88,6 +90,7 @@ export function useDesignGesture({
   function cancel(e: Pointer) {
     const g = gesture.current;
     if (g?.id === e.pointerId) abort(e.currentTarget, g);
+    else if (!g) peek?.();
   }
   return {
     handlers: {
@@ -107,14 +110,19 @@ export function useDesignGesture({
           marking: brushMode || e.shiftKey,
         };
         gesture.current = g;
-        hover?.();
+        peek?.();
         if (g.marking) draw(bounds(origin, origin));
         else sample(g, origin, true);
       },
       onPointerMove(e: Pointer) {
         const g = gesture.current;
         if (!g) {
-          if (hover && e.pointerType !== "touch") hover(hit(relative(e)));
+          if (!peek || e.pointerType === "touch" || !e.isPrimary) return;
+          // A pointer crossing a chart during a drag elsewhere isn't probing it.
+          const next =
+            brushMode || e.shiftKey || e.buttons ? undefined : hit(relative(e));
+          const preview = next === index ? undefined : next;
+          if (preview !== previewIndex) peek(preview);
           return;
         }
         if (e.pointerId !== g.id) return;
@@ -124,7 +132,7 @@ export function useDesignGesture({
         else sample(g, p);
       },
       onPointerLeave() {
-        hover?.();
+        peek?.();
       },
       onPointerUp(e: Pointer) {
         const g = gesture.current;
@@ -158,6 +166,7 @@ export function useDesignGesture({
           e.preventDefault();
           e.stopPropagation();
           if (e.repeat) return;
+          peek?.();
           const next = new Set(selection);
           if (!next.delete(index)) next.add(index);
           brush([...next].sort((a, b) => a - b));
@@ -177,6 +186,20 @@ export function useDesignGesture({
       />
     ),
   };
+}
+
+export function PreviewMarker({ u, v, index }: Position & { index: number }) {
+  return (
+    <span
+      role="img"
+      className="ds-preview-marker"
+      aria-label={"Preview · point #" + index}
+    >
+      <span style={{ left: u + "%" }} />
+      <span style={{ top: v + "%" }} />
+      <b style={{ left: u + "%", top: v + "%" }} />
+    </span>
+  );
 }
 
 export function ReferenceMarker({ u, v, index }: Position & { index: number }) {

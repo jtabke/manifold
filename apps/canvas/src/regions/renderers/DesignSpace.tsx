@@ -16,6 +16,8 @@ import { refinement } from "../designRefinement";
 import "../styles/designSpace.css";
 
 import { PointDetails, RankedDesigns } from "./DesignDetails";
+import { DesignLens } from "./DesignLens";
+import { useDesignPreview } from "./useDesignPreview";
 import { MapGrid } from "./DesignMap";
 import {
   DesignPointComparison,
@@ -30,6 +32,7 @@ import {
   Sliders,
   Grid2X2,
   ChartScatter,
+  PanelsTopLeft,
   ChartNoAxesColumn,
 } from "lucide-react";
 import "../styles/designExplorer.css";
@@ -183,7 +186,15 @@ function Results({
   const units = (value: number | null) =>
     fmt(value) + (value === null ? "" : " " + output.unit);
   const pick = (selected: number) => change({ ...space, selected });
-  const unknown = points.filter((p) => p.pass === null).length;
+  const { previewIndex, peek, restore, onKeyDown } = useDesignPreview(
+    points,
+    point,
+    pick,
+  );
+  const unknown = useMemo(
+    () => points.filter((p) => p.pass === null).length,
+    [points],
+  );
   const [panel, inspect] = useState<Panel>(
     space.reference !== undefined
       ? "Compare"
@@ -193,14 +204,24 @@ function Results({
           ? "Why"
           : "Point",
   );
-  const view = focus?.view ?? (multi ? "tradeoffs" : "map");
+  const view = focus?.view ?? (multi ? "linked" : "map");
+  const mapVisible = view === "map" || view === "linked";
+  const check = focus?.check;
   function show(
     view: NonNullable<DesignSpace["focus"]>["view"],
     caseIndex = trial,
+    overlay = check,
   ) {
-    const focus = { view, ...(caseIndex >= 0 ? { caseIndex } : {}) };
-    if (readOnly) focusLocally(focus);
-    else change({ ...space, focus });
+    peek(undefined);
+    const next = {
+      view,
+      ...(caseIndex >= 0 ? { caseIndex } : {}),
+      ...(overlay && (view === "map" || view === "linked")
+        ? { check: overlay }
+        : {}),
+    };
+    if (readOnly) focusLocally(next);
+    else change({ ...space, focus: next });
   }
   const [brushMode, mode] = useState(false);
   const fixed = options.inputs.filter(
@@ -232,7 +253,7 @@ function Results({
     change(next);
   }
   const linked = { space, options, result, point, change, pick: choose };
-  const gestures = { pick, brush, brushMode };
+  const gestures = { pick, brush, brushMode, peek, previewIndex };
   const panels: Panel[] = ["Point", "Why", "Ranked"];
   if (space.reference !== undefined) panels.push("Compare");
   if (space.selection?.length) panels.push("Selection");
@@ -248,6 +269,7 @@ function Results({
       next.focus = {
         view: view === "overview" ? "map" : view,
         caseIndex: next.cases.length,
+        ...(check ? { check } : {}),
       };
       evaluateDesignSpace(page, next);
       report("");
@@ -258,13 +280,23 @@ function Results({
   }
   const stats = cases[trial];
   return (
-    <div className="ds-explorer" data-view={view}>
+    <div className="ds-explorer" data-view={view} onKeyDown={onKeyDown}>
       <div className="ds-toolbar">
         <div
           className="ds-actions ds-switch"
           role="group"
           aria-label="Chart view"
         >
+          {multi && (
+            <button
+              aria-pressed={view === "linked"}
+              onClick={() => show("linked")}
+              title="Explore the same designs on both charts"
+            >
+              <PanelsTopLeft size={15} />
+              Linked
+            </button>
+          )}
           {multi && (
             <button
               aria-pressed={view === "tradeoffs"}
@@ -355,6 +387,14 @@ function Results({
                     ? "Minimize"
                     : "Target " + units(objective.target!)}{" "}
                 {output.name}
+                {stats && cases.length > 1 && (
+                  <strong className="ds-all-total">
+                    {" · "}
+                    {ranked.length}{" "}
+                    {requirements.length ? "pass" : "resolved in"} all{" "}
+                    {cases.length} cases
+                  </strong>
+                )}
                 {!!(stats?.unresolved ?? unknown) &&
                   " · " + (stats?.unresolved ?? unknown) + " unresolved"}
               </small>
@@ -370,7 +410,11 @@ function Results({
                 role="group"
                 aria-label="Chart interaction"
               >
-                <button aria-pressed={!brushMode} onClick={() => mode(false)}>
+                <button
+                  aria-pressed={!brushMode}
+                  title="Hover to preview, click to hold, Esc to return"
+                  onClick={() => mode(false)}
+                >
                   <MousePointer2 size={14} />
                   Probe
                 </button>
@@ -386,23 +430,55 @@ function Results({
             )}
           </div>
 
-          {multi && (
-            <div hidden={view !== "tradeoffs"}>
-              <TradeoffChart
-                caseName={stats?.name}
-                {...{ space, options, ...gestures }}
-                point={chart.points[point.index]}
-                result={chart}
-              />
-            </div>
-          )}
-          {view === "map" && (
-            <section className="ds-map-frame">
-              <MapGrid
-                {...{ point, space, result, axes, trial, ...gestures }}
-              />
-            </section>
-          )}
+          <div className="ds-charts" hidden={view === "overview"}>
+            {mapVisible && (
+              <section className="ds-map-frame" aria-label="Input map">
+                {view === "linked" && (
+                  <h3>
+                    Input map
+                    <small>
+                      {brushMode
+                        ? "Drag to select a region"
+                        : "Hover to preview · Click to hold · Esc to return"}
+                    </small>
+                  </h3>
+                )}
+                {requirements.length > 0 && (
+                  <label className="ds-overlay">
+                    <span>Map color</span>
+                    <select
+                      aria-label="Map color"
+                      value={check ?? ""}
+                      onChange={(e) => show(view, trial, e.target.value)}
+                    >
+                      <option value="">Overall result</option>
+                      {requirements.map((id) => (
+                        <option key={id} value={id}>
+                          Margin · {names.get(id)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <MapGrid
+                  {...{ point, space, result, axes, trial, check, ...gestures }}
+                />
+              </section>
+            )}
+            {multi && (
+              <div
+                key="tradeoffs"
+                hidden={view !== "tradeoffs" && view !== "linked"}
+              >
+                <TradeoffChart
+                  caseName={stats?.name}
+                  {...{ space, options, ...gestures }}
+                  point={chart.points[point.index]}
+                  result={chart}
+                />
+              </div>
+            )}
+          </div>
           {view === "overview" && (
             <div className="ds-stack">
               {cases.length > 1 && (
@@ -486,6 +562,7 @@ function Results({
                   .reduce((n, a) => n * a.steps, 1);
                 const at = Math.floor(point.index / stride) % v.steps;
                 const a = axes[j];
+                const value = points[previewIndex ?? point.index].inputs[v.id];
                 return (
                   <label key={v.id}>
                     <span>{a.name}</span>
@@ -502,7 +579,9 @@ function Results({
                         )
                       }
                     />
-                    <b>{display(point.inputs[v.id], a)}</b>
+                    <b data-preview={previewIndex !== undefined}>
+                      {display(value, a)}
+                    </b>
                   </label>
                 );
               })}
@@ -526,6 +605,19 @@ function Results({
           </div>
         </div>
         <aside className="ds-inspector">
+          <DesignLens
+            {...{
+              space,
+              result,
+              options,
+              point,
+              previewIndex,
+              trial,
+              restore,
+              check,
+            }}
+            showCase={preview ? undefined : (index) => show(view, index)}
+          />
           <div className="ds-inspector-head">
             <div className="ds-actions">
               <button onClick={reference}>
@@ -563,12 +655,16 @@ function Results({
           <div className="ds-inspector-content" key={tab}>
             {tab === "Why" && <DesignDiagnosis {...linked} />}
             {tab === "Compare" && <DesignPointComparison {...linked} />}
-            {tab === "Selection" && <DesignSelectionSummary {...linked} />}
+            {tab === "Selection" && (
+              <DesignSelectionSummary {...linked} trial={trial} />
+            )}
             {tab === "Point" && <PointDetails {...linked} trial={trial} />}
             {tab === "Uncertainty" && space.uncertainty && (
               <UncertaintyResults {...{ page, space, options, point }} />
             )}
-            {tab === "Ranked" && <RankedDesigns {...linked} pick={pick} />}
+            {tab === "Ranked" && (
+              <RankedDesigns {...linked} pick={pick} peek={peek} />
+            )}
           </div>
         </aside>
       </div>

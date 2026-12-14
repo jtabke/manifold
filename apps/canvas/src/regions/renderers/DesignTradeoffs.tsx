@@ -8,6 +8,7 @@ import type {
 } from "../designSpace";
 import { fmt } from "./designFormatting";
 import {
+  PreviewMarker,
   ReferenceMarker,
   useDesignGesture,
   type BrushControls,
@@ -168,7 +169,8 @@ function projectScores(
     })
     .sort((a, b) => a.u - b.u || a.v - b.v || a.index - b.index);
   const frontier = dots.filter((d) => d.group === "frontier");
-  return { dots, frontier, paths, horizontal, vertical };
+  const byIndex = new Map(dots.map((d) => [d.index, d]));
+  return { dots, frontier, paths, horizontal, vertical, byIndex };
 }
 
 type Dot = ReturnType<typeof projectScores>["dots"][number];
@@ -199,6 +201,8 @@ export function TradeoffChart({
   caseName,
   brushMode,
   brush,
+  peek,
+  previewIndex,
 }: Context &
   BrushControls & {
     point: DesignPoint;
@@ -211,20 +215,15 @@ export function TradeoffChart({
   const [[x, y], axes] = useState([0, 1]);
   const [includeFailed, show] = useState(false);
   const showFailed = includeFailed || !result.frontier.length;
-  const [hint, preview] = useState<number>();
-  const { dots, frontier, paths, horizontal, vertical } = useMemo(
+  const { dots, frontier, paths, horizontal, vertical, byIndex } = useMemo(
     () => projectScores(result, x, y, showFailed),
     [result, x, y, showFailed],
   );
-  const current = dots.find((d) => d.index === point.index);
+  const current = byIndex.get(point.index);
   const hover =
-    hint === undefined || hint === point.index
-      ? undefined
-      : dots.find((d) => d.index === hint);
+    previewIndex === undefined ? undefined : byIndex.get(previewIndex);
   const reference =
-    space.reference === undefined
-      ? undefined
-      : dots.find((d) => d.index === space.reference);
+    space.reference === undefined ? undefined : byIndex.get(space.reference);
   const marked = useMemo(() => {
     if (!space.selection?.length) return "";
     const ids = new Set(space.selection);
@@ -241,7 +240,8 @@ export function TradeoffChart({
     pick,
     visible: !!current,
     hit: (p) => nearest(p, dots).index,
-    hover: preview,
+    peek,
+    previewIndex,
     within: ({ left, top, right, bottom }) =>
       dots
         .filter(
@@ -262,7 +262,10 @@ export function TradeoffChart({
   };
   const score = (p: DesignPoint, i: number) =>
     fmt(p.scores[i]) + (p.scores[i] === null ? "" : " " + outputs[i].unit);
-  const failed = result.points.some((p) => p.pass === false);
+  const failed = useMemo(
+    () => result.points.some((p) => p.pass === false),
+    [result.points],
+  );
   const move = (key: string) => {
     const list =
       !frontier.length || key === "ArrowUp" || key === "ArrowDown"
@@ -319,7 +322,7 @@ export function TradeoffChart({
             tabIndex={0}
             className="ds-trade-plot"
             aria-label="Trade-off plot"
-            aria-description="Use left and right for the frontier, up and down for visible points. Shift-drag to select a region. Space toggles a point."
+            aria-description="Hover to preview. Click or drag to hold. Use left and right for the frontier, up and down for visible points. Shift-drag to select a region. Space toggles a point."
             {...handlers}
             onKeyDown={(e) => {
               handlers.onKeyDown(e);
@@ -337,7 +340,7 @@ export function TradeoffChart({
                 return;
               e.preventDefault();
               e.stopPropagation();
-              preview(undefined);
+              peek?.();
               move(e.key);
             }}
           >
@@ -354,15 +357,10 @@ export function TradeoffChart({
               <path className="ds-trade-front" d={paths.frontier} />
             </svg>
             {rectangle}
+            {hover && <PreviewMarker {...hover} />}
             {reference && <ReferenceMarker {...reference} />}
             {current && (
               <i style={{ left: current.u + "%", top: current.v + "%" }} />
-            )}
-            {hover && (
-              <i
-                className="ds-trade-hover"
-                style={{ left: hover.u + "%", top: hover.v + "%" }}
-              />
             )}
             {hover && (
               <div

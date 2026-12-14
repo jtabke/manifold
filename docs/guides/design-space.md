@@ -41,12 +41,35 @@ current <= 1.2 A
 
 ## Explore without leaving the chart
 
-**Input map**, **Trade-offs** and **Overview** share a probe. Trade-offs
-appears when a search has multiple goals. Drag the probe on either chart
-or scrub an input below it to visit sampled designs. For higher dimensions
-the sliders select slices. The inspector shows **Point**, **Why** and
-**Ranked** alongside the chart. Additional panels appear as needed.
-On narrow screens the inspector moves below the chart.
+For searches with multiple goals, **Linked** shows the input map and
+trade-off plot together. Choose either chart to give it more room.
+**Overview** summarizes the search. The charts, case buttons, ranked list
+and inspector share a held design.
+
+- **Preview and hold.** Hover over a sample or ranked row. Crosshairs mark
+  the same sample on each chart where it is visible. The readout shows
+  its status, case outcomes and change from the held design. Moving away
+  or pressing Escape clears the preview. The detailed inspector, pinned
+  readings and **Keep as design** continue to use the held point.
+  Click, tap, drag or use the chart's arrow keys to hold a point. The
+  sliders move along sampled inputs and select higher-dimensional slices.
+  **Restore** or Escape on a chart returns to the starting coordinates,
+  even after refinement. A reference and brushed selection stay intact.
+- **Check a case.** Choose a case in the readout to update both charts
+  in place. **All** returns to the complete study. For a brushed group
+  the current case and all-case counts appear together. The ranking
+  and **Keep as design** always require every case.
+- **Locate a constraint.** Choose a requirement under **Map color**.
+  Green cells meet that check, red cells fail it and gray cells lack
+  a resolved margin. Stronger color means a larger distance from zero.
+  The readout shows the signed margin in base units. **All** shows the
+  smallest margin for that requirement across cases, or an unknown
+  margin when any case lacks one. All other checks remain active.
+  Choose **Overall result** to return to the objective and failed checks.
+
+The inspector shows **Point**, **Why** and **Ranked** alongside the chart.
+Additional panels appear as needed. On narrow screens the readout stays
+above the charts and detailed panels follow them.
 
 - **Compare two points.** Choose **Set reference** to hold A. Pick B in
   either chart. **Compare** shows B minus A for inputs, worst-case scores,
@@ -81,7 +104,8 @@ normalized deficits. Each check uses its largest observed deficit as the
 scale. Points with missing checks or goals are excluded. These findings
 apply to the sampled grid only.
 
-Saving preserves chart, case, reference, group and selected point. In a
+Saving preserves chart, case, map color, reference, group and held point.
+Pointer previews are temporary. In a
 pinned panel or offline export, navigation and comparisons are local previews.
 Use the source investigation to save changes or add a trial. Refinement
 remaps existing indices to the same coordinates. A manual grid change
