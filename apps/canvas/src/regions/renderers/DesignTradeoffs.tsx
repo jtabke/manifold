@@ -14,6 +14,7 @@ type Context = {
   options: ReturnType<typeof designSpaceOptions>;
 };
 type Goal = DesignSpace["objective"];
+type Comparison = Pick<DesignSpaceResult, "points" | "ranked" | "frontier">;
 type Output = Context["options"]["outputs"][number];
 const label = (o: Output) => o.name + (o.unit ? " (" + o.unit + ")" : "");
 
@@ -131,7 +132,7 @@ function scale(values: number[]) {
 }
 
 function projectScores(
-  result: DesignSpaceResult,
+  result: Comparison,
   x: number,
   y: number,
   showFailed: boolean,
@@ -190,7 +191,7 @@ export function TradeoffChart({
   caseName,
 }: Context & {
   point: DesignPoint;
-  result: DesignSpaceResult;
+  result: Comparison;
   pick: (index: number) => void;
   caseName?: string;
 }) {
