@@ -129,6 +129,8 @@ reconnect after a reload; a reload creates a **new recovery session**.
 Read `inspect_canvas.scenarios` for saved design IDs, labels, and the active design.
 The Focus candidate shelf uses those same scenarios. While it is open,
 `attention.candidateShelf` reports `open`, `scenarioIds`, `filter` and `query`.
+The optional `selected` ID identifies the inspected design or `trial` across
+the table and chart.
 An optional `referenceId` identifies the saved column bookmarked as a trial
 reference. Read the held per-input values from `attention.exploration`.
 To compare a trial with a candidate without changing the user's reference,
@@ -170,8 +172,8 @@ higher power.
 `frontier` IDs for the whole comparison, independent of row pagination.
 Each point uses the exact worksheet evaluation in the listed metric units.
 Supplying an exact `exploration` adds the temporary `trial` point to the
-same ranking. Only points with both coordinates and all worksheet checks
-passing can reach the frontier.
+same ranking. By default, reaching the frontier requires two resolved
+coordinates and a passing result for every worksheet check.
 
 - A `frontier` point has no eligible competitor at least as good on both
   axes and strictly better on one. A `dominated` point names such a
@@ -180,14 +182,45 @@ passing can reach the frontier.
   or undecided check gives `unresolved`. Read `xError`, `yError` and
   `checks` for diagnostics, margins and any provisional or binding flags.
 
+To stress-test these exact designs, read `candidates.studies` for each
+saved Design Space plot, its requirement IDs and its cases. Pass
+`"scope": {"plot":"plot-id","caseIndex":"all"}` inside `candidates.tradeSpace`.
+This uses **only that study's requirements** and the requested pair of
+goals. Case `0` is nominal. Named cases `1..N` override their listed inputs
+in base units for each design, including the trial. The designs retain
+their other inputs, even between grid points. The comparison table keeps
+the original worksheet values.
+
+- Choose one case index to rank just that case. With `"all"`, each axis
+  shows its least favorable value across nominal and all named cases.
+  These values can come from different cases. Check `xCase` and `yCase`
+  on the point. A design must pass every case to join this frontier.
+- Read `tradeSpace.cases` for counts across the requested designs and
+  `points[].cases` for individual outcomes in each case. These counts
+  cover the comparison, independently of the saved grid search.
+  In all-case mode `points[].checks` reports each requirement's limiting
+  case, prioritizing failure, then unresolved checks, then least margin.
+  Read `caseIndex`, `marginValue` (signed, in base units) and `unit`
+  where available.
+- Set `tradeSpace.check` to a requirement ID from `points[].checks` to
+  discover editable upstream inputs on either side in `tradeSpace.drivers`.
+  Read `points[].driverValues` for the displayed values and `overridden`
+  flags in each point's limiting case for this check. For a driver's exact
+  numeric value, use its ID as a metric and inspect the relevant case.
+  To try changing it, pass `exploration.fromScenario`
+  with the candidate ID and set that input's trial value in its authored
+  unit. A named case still overrides the driver if listed in its inputs.
+
 To reproduce an open chart, use `attention.candidateShelf.scenarioIds` and
-copy the four axis fields from `attention.candidateShelf.tradeSpace`.
+copy the four axis fields and any `scope` and `check` from
+`attention.candidateShelf.tradeSpace`.
 Its optional `selected` ID identifies a scenario or `trial`. Match it to
 `points[].id` and include the active `exploration` as described below.
 Selection, hover and chart visibility remain personal. To locate the same
-designs on a linked plot or map, request their coordinates using the plot's
-input and output IDs or the map's two input IDs. Match by ID across requests.
-Use the original goals for the status on linked marks. A different pair of
+designs on a linked plot or map, omit the stress scope and request their
+coordinates using the plot's input and output IDs or the map's two input IDs.
+Match by ID across requests. Use the original goals and scope for the
+status on linked marks. A different pair of
 axes or directions can change the frontier. Other inputs can differ between
 a saved design and the curve or map, so use the design's own results for
 its values and check margins. For a saved plot
@@ -1286,6 +1319,18 @@ The pointer position is transient. Inspect a sample by grid index to see
 the same results without moving the user's cursor. Set `space.reference`
 to A and `space.selection` to a list of distinct grid indices for a group.
 Read `comparison`, `selection` and `diagnosis` on the returned `designSpace`.
+
+To reproduce **Try point**, pass an explicit grid index, such as
+`investigation.space.probe.heldIndex`, with the saved `investigation.study.space`.
+Read `designSpace.selected.inputs`, even for a failed point. Convert each
+variable's base value to its authored unit with `(value - offset) / scale`
+using `investigation.designOptions.inputs`. Pass the first as `exploration.input`
+and `value` with a range containing it, and the remaining variables as
+`exploration.others` entries. Include `candidates.tradeSpace.scope` for
+the plot and case to compare the trial under stress. Keep the named case
+overrides out of the trial itself. Previewing a failed point leaves
+`keepDesignPoint` eligibility unchanged.
+
 Append a named case in the preview for a what-if override, updating the
 dimension guard for new inputs. Propose `setDesignSpace` with the reviewed
 settings to save. Optional `focus` chooses the chart and displayed case.

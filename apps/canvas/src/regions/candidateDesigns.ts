@@ -81,6 +81,12 @@ function readings(page: Page) {
           cell: Object.freeze(read(id)),
           quantity,
           binding: !!condition && quantity?.value === condition.bound.value,
+          marginValue:
+            condition && quantity
+              ? condition.statement.relation.startsWith("<")
+                ? condition.bound.value - quantity.value
+                : quantity.value - condition.bound.value
+              : undefined,
         },
       ] as const;
     }),
@@ -118,26 +124,25 @@ function precise(q: Quantity, displayed: string) {
   return `${q.absolute ? q.value - 273.15 : q.value} ${unitLabel(q)}`.trim();
 }
 
-export function candidateColumns(
+export function candidateHeaders(
   page: Page,
   ids: readonly string[],
   trial?: Page,
 ) {
   if (!ids.length || new Set(ids).size !== ids.length)
     throw Error("Choose distinct design scenarios for comparison.");
-  const values = ids.map((id) => column(page, id));
+  const contexts = new Map(page.contexts.map((c) => [c.id, c]));
   const columns: {
     id: string;
     label: string;
     active: boolean;
     trial?: boolean;
-  }[] = ids.map((id) => ({
-    id,
-    label: page.contexts.find((c) => c.id === id)!.label,
-    active: page.active === id,
-  }));
+  }[] = ids.map((id) => {
+    const context = contexts.get(id);
+    if (!context) throw Error("Unknown design scenario.");
+    return { id, label: context.label, active: page.active === id };
+  });
   if (trial) {
-    values.unshift(readings(trial));
     columns.unshift({
       id: "trial",
       label: "Trial",
@@ -145,6 +150,17 @@ export function candidateColumns(
       trial: true,
     });
   }
+  return columns;
+}
+
+export function candidateColumns(
+  page: Page,
+  ids: readonly string[],
+  trial?: Page,
+) {
+  const columns = candidateHeaders(page, ids, trial);
+  const values = ids.map((id) => column(page, id));
+  if (trial) values.unshift(readings(trial));
   return { columns, values };
 }
 

@@ -67,6 +67,18 @@ try {
   assert.deepEqual(goals.properties.xMode.enum, ["min", "max"]);
   assert.deepEqual(goals.properties.yMode.enum, ["min", "max"]);
   assert.equal(goals.additionalProperties, false);
+  const caseScope = goals.properties.scope;
+  assert.deepEqual(caseScope.required, ["plot", "caseIndex"]);
+  assert.equal(caseScope.additionalProperties, false);
+  assert.deepEqual(caseScope.properties.caseIndex.anyOf, [
+    { type: "integer", minimum: 0 },
+    { const: "all" },
+  ]);
+  assert.equal(goals.properties.check.type, "string");
+  assert.match(
+    assistant.tool("sweep", "capabilities", {}).canvas.designScenarios,
+    /candidates\.studies.*tradeSpace\.scope.*tradeSpace\.check.*tradeSpace\.drivers/,
+  );
   assert.match(
     assistant.tool("sweep", "capabilities", {}).canvas.designScenarios,
     /candidateShelf.*candidates\.metrics\.items.*candidates\.tradeSpace.*dominatedBy.*frontier.*fromScenario.*keepInputs/,
@@ -427,6 +439,7 @@ try {
     candidates: { ids: [seed] },
   }).candidates;
   assert.equal(discovery.tradeSpace, undefined);
+  assert.deepEqual(discovery.studies, []);
   assert.equal(
     discovery.rows.some((r) => r.id === width),
     false,
@@ -518,6 +531,10 @@ try {
     { ...shortlist, tradeSpace: { ...tradeSpace, xMode: "target" } },
     { ...shortlist, tradeSpace: { x: width, y: power, xMode: "min" } },
     { ...shortlist, tradeSpace: { ...tradeSpace, selected: seed } },
+    {
+      ...shortlist,
+      tradeSpace: { ...tradeSpace, scope: { plot, caseIndex: 0 } },
+    },
   ])
     assert.throws(() => call("inspect_canvas", { candidates }));
   for (const overrides of [
@@ -641,6 +658,183 @@ try {
     call("inspect_canvas").scenarios.map((c) => c.id),
     ["original", seed],
   );
+
+  // Reproduce Try point without keeping the failing sample or copying its
+  // case overrides into the worksheet. Grid inputs are in physical base units.
+  const otherCheck = session.create();
+  assert.ok(session.write(otherCheck, "supply <= 13 V").ok);
+  const study = {
+    variables: [
+      { id: supply, low: 12, high: 16, steps: 3 },
+      { id: width, low: 0.003, high: 0.005, steps: 3 },
+    ],
+    requirements: [check],
+    objective: { id: power, mode: "max" },
+    cases: [
+      { name: "Warm", inputs: { [resistance]: 12 } },
+      { name: "Low resistance", inputs: { [resistance]: 6 } },
+    ],
+    selected: 4,
+  };
+  const setup = call("prepare_edit", {
+    explanation: "Compare exact candidate points using the saved cases",
+    batch: {
+      expectedDocumentId: session.document.id,
+      edits: [{ operation: "setDesignSpace", plot, space: study }],
+    },
+  });
+  assistant.apply(setup.id);
+  const savedStudy = session.document;
+  const { investigation, candidates: choices } = call("inspect_canvas", {
+    investigation: plot,
+    candidates: { ids: shortlist.ids },
+  });
+  assert.equal(choices.studies.length, 1);
+  const [saved] = choices.studies;
+  assert.equal(saved.plot, plot);
+  assert.deepEqual(saved.requirements, [check]);
+  assert.deepEqual(
+    saved.cases.map(({ caseIndex, name }) => [caseIndex, name]),
+    [
+      [0, "Nominal"],
+      [1, "Warm"],
+      [2, "Low resistance"],
+    ],
+  );
+  assert.deepEqual(saved.cases[1].inputs, { [resistance]: 12 });
+  const { selected: sample } = call("inspect_canvas", {
+    designSpace: {
+      space: investigation.study.space,
+      index: investigation.space.probe.heldIndex,
+      caseIndex: 1,
+    },
+  }).designSpace;
+  assert.equal(sample.pass, false);
+  const [primary, ...others] = study.variables.map(({ id }) => {
+    const { scale, offset, unit } = investigation.designOptions.inputs.find(
+      (input) => input.id === id,
+    );
+    return { input: id, value: (sample.inputs[id] - offset) / scale, unit };
+  });
+  const gridTrial = { ...request, ...primary, others };
+  assert.equal(primary.value, 14);
+  assert.equal(others[0].value, 4);
+  const query = (settings) => ({
+    exploration: gridTrial,
+    candidates: { ...shortlist, tradeSpace: { ...tradeSpace, ...settings } },
+  });
+  const scope = { plot, caseIndex: "all" };
+  const scoped = query({ scope, check });
+  const stressed = call("inspect_canvas", scoped);
+  const result = stressed.candidates.tradeSpace;
+  assert.deepEqual(result.scope, scope);
+  assert.equal(result.check, check);
+  assert.deepEqual(
+    result.drivers.map((d) => d.id),
+    [supply, resistance],
+  );
+  assert.deepEqual(result.frontier, ["original"]);
+  assert.deepEqual(
+    result.cases.map((c) => [c.passed, c.failed, c.unresolved]),
+    [
+      [2, 1, 0],
+      [3, 0, 0],
+      [1, 2, 0],
+    ],
+  );
+  const [grid, base, light] = result.points;
+  assert.equal(grid.x, 4);
+  assert.equal(grid.yCase, 1);
+  assert.equal(grid.status, "failed");
+  assert.deepEqual(
+    grid.cases.map((c) => c.pass),
+    [false, true, false],
+  );
+  assert.deepEqual(
+    grid.checks.map((c) => [c.id, c.caseIndex]),
+    [[check, 2]],
+  );
+  assert.deepEqual(grid.driverValues, [
+    { id: supply, value: "14 V", overridden: false },
+    { id: resistance, value: "6 ohm", overridden: true },
+  ]);
+  assert.equal(grid.cases[0].y, 24.5);
+  assert.equal(base.cases[2].y, 24);
+  assert.ok(Math.abs(light.cases[0].y - 16.9) < 1e-12);
+  assert.ok(Math.abs(light.cases[1].y - 169 / 12) < 1e-12);
+  assert.deepEqual(
+    stressed.exploration.trial.keepInputs.map((a) => a.region),
+    [supply, width],
+  );
+  const warm = call("inspect_canvas", query({ scope: { plot, caseIndex: 1 } }))
+    .candidates.tradeSpace;
+  assert.equal(warm.points[0].status, "frontier");
+  assert.equal(warm.points[0].y, grid.cases[1].y);
+  assert.deepEqual(warm.cases, result.cases);
+  const traced = call("inspect_canvas", query({ check: otherCheck })).candidates
+    .tradeSpace;
+  assert.deepEqual(
+    traced.drivers.map((d) => d.id),
+    [supply],
+  );
+  assert.deepEqual(
+    traced.points.map((p) => p.driverValues[0].value),
+    ["14 V", "12 V", "13 V"],
+  );
+  const seededTrial = call("inspect_canvas", {
+    ...scoped,
+    exploration: { ...loaded, value: 12.04 },
+  }).candidates.tradeSpace.points[0];
+  assert.ok(Math.abs(seededTrial.cases[0].y - 12.04 ** 2 / 10) < 1e-12);
+  assert.ok(Math.abs(seededTrial.cases[2].y - 12.04 ** 2 / 6) < 1e-12);
+  const invalidScopes = [
+    null,
+    {},
+    { plot },
+    { caseIndex: 0 },
+    { ...scope, apply: true },
+    { ...scope, plot: supply },
+    ...[-1, 0.5, 3, "1", null].map((caseIndex) => ({ plot, caseIndex })),
+  ];
+  for (const invalid of invalidScopes)
+    assert.throws(() => call("inspect_canvas", query({ scope: invalid })));
+  for (const invalid of [null, otherCheck, power, "missing"])
+    assert.throws(() =>
+      call("inspect_canvas", query({ scope, check: invalid })),
+    );
+  const stressReader = createMcpCanvas(
+    session,
+    { read: () => ({}) },
+    {
+      inspect: () => ({
+        candidateShelf: {
+          open: true,
+          scenarioIds: shortlist.ids,
+          selected: "trial",
+          tradeSpace: { ...tradeSpace, scope, check, selected: "trial" },
+        },
+      }),
+    },
+    { scope: "read" },
+  );
+  try {
+    const read = (options) =>
+      stressReader.call("read", "inspect_canvas", options);
+    const info = await read({ candidates: { ids: shortlist.ids } });
+    assert.deepEqual(info.candidates.studies, choices.studies);
+    const { selected: selection, ...settings } =
+      info.attention.candidateShelf.tradeSpace;
+    assert.equal(selection, "trial");
+    assert.deepEqual(
+      (await read(query(settings))).candidates.tradeSpace,
+      result,
+    );
+    await assert.rejects(read(query({ scope, check: otherCheck })));
+    await assert.rejects(read(query({ scope: { plot, caseIndex: 3 } })));
+  } finally {
+    stressReader.close();
+  }
+  assert.equal(session.document, savedStudy);
   assistant.end("candidates");
 } finally {
   assistant.close();

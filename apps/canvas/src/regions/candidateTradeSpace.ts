@@ -1,4 +1,7 @@
-import { candidateColumns } from "./candidateDesigns.ts";
+import { candidateColumns, candidateHeaders } from "./candidateDesigns.ts";
+import { baseUnit } from "./designSpaceInputs.ts";
+import { candidateCases, type TradeScope } from "./candidateCases.ts";
+export { tradeStudies, type TradeScope } from "./candidateCases.ts";
 import { designFrontier } from "./designPareto.ts";
 import type { Page } from "./document.ts";
 import { responseQuantity, sameResponseUnits } from "./responsePlot.ts";
@@ -21,6 +24,20 @@ export type TradeCheck = {
   error?: string;
   provisional?: boolean;
   binding?: boolean;
+  caseIndex?: number;
+  marginValue?: number;
+  unit?: string;
+};
+
+export type TradeCase = {
+  name: string;
+  caseIndex: number;
+  pass?: boolean;
+  x?: number;
+  y?: number;
+  xError?: string;
+  yError?: string;
+  checks: TradeCheck[];
 };
 
 export type TradePoint = {
@@ -34,6 +51,9 @@ export type TradePoint = {
   yError?: string;
   status: "frontier" | "dominated" | "failed" | "unresolved";
   dominatedBy?: string;
+  cases?: TradeCase[];
+  xCase?: number;
+  yCase?: number;
   checks: TradeCheck[];
 };
 
@@ -74,6 +94,7 @@ export function candidateTradeSpace(
   ids: readonly string[],
   goals: TradeGoals,
   trial?: Page,
+  scope?: TradeScope,
 ) {
   if (
     !goals ||
@@ -93,18 +114,51 @@ export function candidateTradeSpace(
   );
   if (!x || !y || goals.x === goals.y)
     throw Error("Choose two distinct resolved worksheet inputs or equations.");
-  const { columns, values } = candidateColumns(page, ids, trial);
+  const { columns, values } =
+    scope === undefined
+      ? candidateColumns(page, ids, trial)
+      : { columns: candidateHeaders(page, ids, trial), values: [] };
+  const study =
+    scope !== undefined
+      ? candidateCases(
+          page,
+          columns,
+          goals,
+          scope,
+          [x.fromBase, y.fromBase],
+          trial,
+        )
+      : undefined;
   const requirements = page.regions.filter(
     (r) => p.kinds[r.id] === "constraint",
   );
   const scores: { scores: number[] }[] = [];
   const ranked: number[] = [];
   const points = columns.map((column, i): TradePoint => {
+    if (study) {
+      const { pair, ...evaluation } = study.evaluations[i];
+      if (pair) {
+        scores[i] = { scores: pair };
+        ranked.push(i);
+      }
+      return { ...column, ...evaluation };
+    }
     const readings = values[i];
     const checks = requirements.map(({ id, provisional }): TradeCheck => {
-      const { label, cell, binding } = readings.get(id)!;
+      const { label, cell, binding, marginValue, quantity } = readings.get(id)!;
       const { pass, margin, error } = cell;
-      return { id, label, pass, margin, error, provisional, binding };
+      return {
+        id,
+        label,
+        pass,
+        margin,
+        error,
+        provisional,
+        binding,
+        ...(quantity && Number.isFinite(marginValue)
+          ? { marginValue, unit: baseUnit(quantity) }
+          : {}),
+      };
     });
     const point: TradePoint = { ...column, checks, status: "unresolved" };
     const pair: number[] = [];
@@ -161,5 +215,10 @@ export function candidateTradeSpace(
       point.dominatedBy = best;
     }
   }
-  return { goals, points, frontier: [...frontier].map((i) => points[i].id) };
+  return {
+    goals,
+    points,
+    frontier: [...frontier].map((i) => points[i].id),
+    ...(study ? { scope, cases: study.cases } : {}),
+  };
 }

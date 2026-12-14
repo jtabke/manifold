@@ -63,9 +63,12 @@ import {
   type AssistantExploration,
 } from "./assistantExploration.ts";
 import { candidateComparison } from "./candidateDesigns.ts";
+import { candidateDrivers, driverValue } from "./candidateDrivers.ts";
 import {
   candidateMetrics,
   candidateTradeSpace,
+  tradeStudies,
+  type TradeScope,
 } from "./candidateTradeSpace.ts";
 import { compareScenarios } from "./designScenarios.ts";
 import { dashboardConnections } from "./dashboardConnections.ts";
@@ -714,7 +717,7 @@ export function assistantCapabilities() {
     ...base,
     canvas: {
       designScenarios:
-        "inspect_canvas lists scenarios and the active ID. For the candidate shelf, read attention.candidateShelf when open (scenarioIds, filter, query, optional referenceId and tradeSpace with goals and optional selected ID). To compare against a saved candidate, include its ID in candidates.ids alongside an exploration. Read the exact held reference values from attention.exploration. Pass candidates: {ids:[scenario IDs]} for side-by-side readings in that order. Follow candidates.pagination and candidates.metrics.pagination with offset and limit. Pick distinct numeric IDs from candidates.metrics.items and add candidates.tradeSpace: {x,y,xMode,yMode} with min or max for each direction. Read tradeSpace.points in column order for coordinates, checks, status and dominatedBy. tradeSpace.frontier lists nondominated IDs among eligible points across the full comparison. Combine with an exact exploration to include a temporary trial in both the table and trade space. Explore candidate with exploration.fromScenario to seed a trial. Save candidate with saveScenario and trial.keepInputs. Back to trial, filtering, and visual layout are personal controls. Pass compareScenarios: {left,right} using distinct IDs to inspect changed values, checks and margins. saveScenario takes a unique name and inputs [{region,text}] with compatible worksheet assignments. The active design stays unchanged. selectScenario switches the working scenario. promoteScenario copies compatible inputs to Original, activates Original and retains the named scenario. Use the reviewed edit workflow. In chat only the user can switch visual overlays, keep a proposal, apply or dismiss it.",
+        "inspect_canvas lists scenarios and the active ID. For the candidate shelf, read attention.candidateShelf when open (scenarioIds, filter, query, optional selected ID, referenceId and tradeSpace with goals, scope and check). To compare against a saved candidate, include its ID in candidates.ids alongside an exploration. Read the exact held reference values from attention.exploration. Pass candidates: {ids:[scenario IDs]} for side-by-side readings in that order. Follow candidates.pagination and candidates.metrics.pagination with offset and limit. Pick distinct numeric IDs from candidates.metrics.items and add candidates.tradeSpace: {x,y,xMode,yMode} with min or max for each direction. Read tradeSpace.points in column order for coordinates, checks, status and dominatedBy. tradeSpace.frontier lists nondominated IDs among eligible points across the full comparison. Discover saved study requirements and case inputs in candidates.studies. Optional tradeSpace.scope:{plot,caseIndex} uses those requirements and exact designs with case overrides in base units. Choose 0 for nominal, 1..N for a named case or all for worst values per axis and eligibility across every case. Without scope, check all worksheet constraints at each design. Read tradeSpace.cases for counts, points[].cases for individual results and xCase/yCase for limiting axes. Pass tradeSpace.check from points[].checks to read tradeSpace.drivers and points[].driverValues for editable inputs and case overrides. Combine with an exact exploration to include a temporary trial in both the table and trade space. Explore candidate with exploration.fromScenario to seed a trial. For Try point, preview designSpace:{space,index} with the saved study and read designSpace.selected.inputs even on failure. Convert variable values using (value - offset) / scale from investigation.designOptions.inputs. Pass exploration.input, value and range plus exploration.others with scoped candidates. Leave case overrides out of trial inputs. Save candidate with saveScenario and trial.keepInputs. Back to trial, filtering, and visual layout are personal controls. Pass compareScenarios: {left,right} using distinct IDs to inspect changed values, checks and margins. saveScenario takes a unique name and inputs [{region,text}] with compatible worksheet assignments. The active design stays unchanged. selectScenario switches the working scenario. promoteScenario copies compatible inputs to Original, activates Original and retains the named scenario. Use the reviewed edit workflow. In chat only the user can switch visual overlays, keep a proposal, apply or dismiss it.",
       coordinates:
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Group only objects in the same worksheet scope. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
       requestFocus:
@@ -1054,6 +1057,68 @@ function describeBindings(page: Page, id: string) {
   };
 }
 
+function inspectCandidateTradeSpace(
+  page: Page,
+  ids: string[],
+  trial: Page | undefined,
+  raw: unknown,
+  studies: ReturnType<typeof tradeStudies>,
+) {
+  const goals = object(raw);
+  fields(goals, ["x", "y", "xMode", "yMode", "scope", "check"]);
+  const modes = ["min", "max"] as const;
+  let scope: TradeScope | undefined;
+  if (Object.hasOwn(goals, "scope")) {
+    const selection = object(goals.scope);
+    fields(selection, ["plot", "caseIndex"]);
+    const { caseIndex } = selection;
+    if (
+      caseIndex !== "all" &&
+      (typeof caseIndex !== "number" ||
+        !Number.isInteger(caseIndex) ||
+        caseIndex < 0)
+    )
+      throw Error("Choose a case index starting at 0 or all cases.");
+    scope = { plot: text(selection.plot), caseIndex };
+  }
+  const check = Object.hasOwn(goals, "check") ? text(goals.check) : undefined;
+  const comparison = candidateTradeSpace(
+    page,
+    ids,
+    {
+      x: text(goals.x),
+      y: text(goals.y),
+      xMode: choice(modes, goals.xMode, "X direction"),
+      yMode: choice(modes, goals.yMode, "Y direction"),
+    },
+    trial,
+    scope,
+  );
+  if (!check) return comparison;
+  if (!comparison.points[0]?.checks.some((c) => c.id === check))
+    throw Error("Choose a requirement in this candidate comparison.");
+  const drivers = candidateDrivers(page, check);
+  const study = studies.find((s) => s.plot === scope?.plot);
+  // Each design can hit the same requirement's worst margin in a different case.
+  const points = comparison.points.map((point) => {
+    const index = point.checks.find((c) => c.id === check)?.caseIndex;
+    const overrides =
+      index === undefined ? undefined : study?.cases[index]?.inputs;
+    const driverValues = drivers.map(({ id }) => ({
+      id,
+      value: driverValue(
+        point.trial ? trial! : page,
+        id,
+        point.trial ? undefined : point.id,
+        overrides?.[id],
+      ),
+      overridden: overrides?.[id] !== undefined,
+    }));
+    return { ...point, driverValues };
+  });
+  return { ...comparison, check, drivers, points };
+}
+
 export function summarizeCanvas(
   session: RegionSession,
   args: unknown,
@@ -1301,26 +1366,20 @@ export function summarizeCanvas(
     const ids = request.ids.map(text);
     const trial = evaluation?.working;
     const matrix = candidateComparison(session.state, ids, trial);
-    let tradeSpace;
-    if (Object.hasOwn(request, "tradeSpace")) {
-      const goals = object(request.tradeSpace);
-      fields(goals, ["x", "y", "xMode", "yMode"]);
-      const modes = ["min", "max"] as const;
-      tradeSpace = candidateTradeSpace(
-        session.state,
-        ids,
-        {
-          x: text(goals.x),
-          y: text(goals.y),
-          xMode: choice(modes, goals.xMode, "X direction"),
-          yMode: choice(modes, goals.yMode, "Y direction"),
-        },
-        trial,
-      );
-    }
+    const studies = tradeStudies(session.state);
+    const tradeSpace = Object.hasOwn(request, "tradeSpace")
+      ? inspectCandidateTradeSpace(
+          session.state,
+          ids,
+          trial,
+          request.tradeSpace,
+          studies,
+        )
+      : undefined;
     candidates = {
       ...matrix,
       metrics: portion(candidateMetrics(session.state)),
+      studies,
       ...(tradeSpace ? { tradeSpace } : {}),
     };
   }

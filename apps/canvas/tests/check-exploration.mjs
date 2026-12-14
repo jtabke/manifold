@@ -9,7 +9,9 @@ import {
 import {
   candidateMetrics,
   candidateTradeSpace,
+  tradeStudies,
 } from "../src/regions/candidateTradeSpace.ts";
+import { setDesignSpace } from "../src/regions/designSpaceEdits.ts";
 import {
   archive,
   decodeWorkspace,
@@ -246,6 +248,224 @@ try {
   assert.ok(missing.points[0].checks[1].error);
 } finally {
   trade.dispose();
+}
+
+// Stress candidates without snapping to the saved search grid. Named cases
+// override the same assumption independently for each design and trial.
+{
+  const study = new RegionSession(original);
+  try {
+    study.write(speed, "v = 3000 mm/s");
+    study.write(limit, "P < 75 W");
+    study.setResultDisplayUnit(power, "kW");
+    const ignored = study.create();
+    assert.ok(study.write(ignored, "P > 200 W").ok);
+    const plot = study.addPlot(power, speed);
+    const alternate = study.saveScenario("Lower force", [
+      { region: force, text: "F = 18 N" },
+      { region: speed, text: "v = 2.5 m/s" },
+    ]);
+    const ids = ["original", alternate];
+    const goals = { x: speed, y: power, xMode: "min", yMode: "max" };
+    const settings = {
+      variables: [{ id: speed, low: 2, high: 4, steps: 2 }],
+      requirements: [limit],
+      objective: { id: power, mode: "max" },
+      cases: [
+        { name: "High", inputs: { [force]: 25 } },
+        { name: "Low", inputs: { [force]: 15 } },
+      ],
+    };
+    assert.deepEqual(tradeStudies(study.state), []);
+    setDesignSpace(study, plot, settings);
+    const page = study.state;
+    assert.deepEqual(tradeStudies(page), [
+      {
+        plot,
+        label: "P vs v",
+        requirements: [limit],
+        cases: [
+          { caseIndex: 0, name: "Nominal", inputs: {} },
+          { caseIndex: 1, ...settings.cases[0] },
+          { caseIndex: 2, ...settings.cases[1] },
+        ],
+      },
+    ]);
+    const trial = previewValues(page, [
+      { input: speed, value: 2.875 },
+      { input: force, value: 23 },
+    ]);
+    const run = (caseIndex, axes = goals) =>
+      candidateTradeSpace(page, ids, axes, trial, { plot, caseIndex });
+    const worksheet = candidateTradeSpace(page, ids, goals, trial);
+    assert.deepEqual(worksheet.frontier, []);
+    assert.equal(worksheet.points[0].checks.length, 2);
+    assert.equal(worksheet.cases, undefined);
+    const all = run("all");
+    assert.deepEqual(all.scope, { plot, caseIndex: "all" });
+    assert.deepEqual(
+      all.cases.map((c) => [
+        c.caseIndex,
+        c.name,
+        c.passed,
+        c.failed,
+        c.unresolved,
+      ]),
+      [
+        [0, "Nominal", 3, 0, 0],
+        [1, "High", 2, 1, 0],
+        [2, "Low", 3, 0, 0],
+      ],
+    );
+    assert.deepEqual(all.frontier, [alternate, "trial"]);
+    assert.deepEqual(
+      all.points.map((p) => p.x),
+      [2875, 3000, 2500],
+    );
+    assert.deepEqual(
+      all.points.map((p) => p.y),
+      [0.043125, 0.045, 0.0375],
+    );
+    assert.equal(all.points[0].yCase, 2);
+    assert.deepEqual(
+      all.points[0].cases.map((c) => c.y),
+      [0.066125, 0.071875, 0.043125],
+    );
+    assert.deepEqual(
+      all.points[2].cases.map((c) => c.y),
+      [0.045, 0.0625, 0.0375],
+    );
+    assert.equal(all.points[1].checks.length, 1);
+    const strict = all.points[1].checks[0];
+    assert.equal(strict.binding, true);
+    assert.equal(strict.caseIndex, 1);
+    assert.equal(strict.pass, false);
+    assert.equal(strict.margin, "At excluded boundary");
+    assert.equal(strict.marginValue, 0);
+    assert.equal(strict.unit, "W");
+    assert.equal(all.points[0].checks[0].marginValue, 3.125);
+    assert.equal(all.points[0].checks[0].caseIndex, 1);
+    assert.equal(all.points[1].status, "failed");
+    assert.deepEqual(run(0).frontier, [alternate, "trial"]);
+    assert.equal(run(0).points[1].dominatedBy, "trial");
+    assert.equal(run(1).points[0].y, 0.071875);
+    assert.equal(run("all", { ...goals, x: force }).points[0].xCase, 1);
+    assert.equal(run("all", { ...goals, yMode: "min" }).points[0].yCase, 1);
+    // An exact coordinate can sit outside the sampled grid, too.
+    const low = previewValues(page, [{ input: speed, value: 1.75 }]);
+    const single = candidateTradeSpace(page, ids, goals, low, {
+      plot,
+      caseIndex: 1,
+    });
+    assert.equal(single.points[0].x, 1750);
+    assert.equal(single.points[0].y, 0.04375);
+    // Changing only the displayed case does not solve all saved designs again.
+    resetEvaluationWork();
+    const repeat = candidateTradeSpace(page, ids, goals, undefined, {
+      plot,
+      caseIndex: 0,
+    });
+    assert.equal(evaluationWork().assignments, 0);
+    assert.equal(repeat.points[1].checks[0].marginValue, 30);
+    assert.equal(repeat.cases[1].passed, 1);
+    assert.equal(repeat.cases[1].failed, 1);
+    for (const invalid of [
+      null,
+      {},
+      { plot: "gone", caseIndex: 0 },
+      ...[undefined, "0", -1, 0.25, 3].map((caseIndex) => ({
+        plot,
+        caseIndex,
+      })),
+    ])
+      assert.throws(
+        () => candidateTradeSpace(page, ids, goals, trial, invalid),
+        /plot|case/i,
+      );
+    assert.equal(study.state, page);
+    const changed = {
+      ...page,
+      plots: page.plots.map((p) => ({
+        ...p,
+        study: {
+          ...p.study,
+          space: {
+            ...p.study.space,
+            dimensions: { ...p.study.space.dimensions, [force]: "wrong" },
+          },
+        },
+      })),
+    };
+    assert.throws(
+      () =>
+        candidateTradeSpace(changed, ids, goals, undefined, {
+          plot,
+          caseIndex: 1,
+        }),
+      /dimensions/,
+    );
+    // Reuse Design Space budgets for exact candidates, independently of
+    // the original sample count.
+    const many = {
+      ...page,
+      active: "0",
+      contexts: Array.from({ length: 3334 }, (_, i) => ({
+        ...page.contexts[0],
+        id: String(i),
+      })),
+    };
+    assert.throws(
+      () =>
+        candidateTradeSpace(
+          many,
+          many.contexts.map((c) => c.id),
+          goals,
+          undefined,
+          { plot, caseIndex: 0 },
+        ),
+      /budget/i,
+    );
+    const bad = study.saveScenario("Singular", [
+      { region: force, text: "F = 25 N" },
+    ]);
+    const inverse = study.create();
+    assert.ok(study.write(inverse, "inv = 1 / (F - 25 N)").ok);
+    const divide = study.create();
+    assert.ok(study.write(divide, "inv < 0 / N").ok);
+    setDesignSpace(study, plot, { ...settings, requirements: [divide, limit] });
+    const partial = candidateTradeSpace(
+      study.state,
+      ids,
+      { ...goals, y: inverse },
+      undefined,
+      { plot, caseIndex: "all" },
+    );
+    assert.deepEqual(partial.frontier, []);
+    assert.deepEqual(
+      partial.points.map((p) => p.status),
+      ["failed", "unresolved"],
+    );
+    assert.equal(partial.cases[1].unresolved, 1);
+    assert.equal(partial.points[1].y, undefined);
+    assert.match(partial.points[1].yError, /High/);
+    assert.equal(partial.points[1].checks[0].caseIndex, 1);
+    assert.ok(partial.points[1].checks[0].error);
+    assert.equal(partial.points[1].checks[0].pass, undefined);
+    // A singular saved design may resolve under a named case.
+    const restored = candidateTradeSpace(
+      study.state,
+      [bad],
+      { ...goals, y: inverse },
+      undefined,
+      { plot, caseIndex: 2 },
+    );
+    assert.deepEqual(restored.frontier, [bad]);
+    assert.equal(restored.points[0].cases[0].y, undefined);
+    assert.equal(restored.points[0].cases[2].pass, true);
+    assert.equal(restored.points[0].y, -0.1);
+  } finally {
+    study.dispose();
+  }
 }
 
 // Trial edits are atomic even if an earlier edit alone would not solve.

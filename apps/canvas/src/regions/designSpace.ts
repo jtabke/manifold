@@ -175,13 +175,20 @@ function verdict(values: { pass: boolean | null }[], unavailable = false) {
 
 /** Compile all goals and checks together. The caller supplies a validated
  * search and one complete set of worksheet input overrides in base units. */
-export function createDesignSolver(page: Page, space: DesignSpace) {
+export function createDesignSolver(
+  page: Page,
+  space: DesignSpace,
+  // An exact candidate can have an unresolved nominal objective that becomes
+  // evaluable under a case. Its expected units come from the working design.
+  reference?: Projection,
+) {
   const p = project(page);
+  const expected = reference ?? p;
   const outputs = [space.objective, ...(space.objectives ?? [])].map(
     (goal) => ({
       ...goal,
-      name: p.statements.get(goal.id)!.name,
-      expected: responseQuantity(p, goal.id)!,
+      name: expected.statements.get(goal.id)!.name,
+      expected: responseQuantity(expected, goal.id)!,
     }),
   );
   const solve = worksheetProjection.studySolver(page, [

@@ -6,6 +6,60 @@ import { createMcpCanvas } from "../src/regions/mcp.ts";
 import { RegionSession, project } from "../src/regions/document.ts";
 import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
 import { assistantReviewChanges } from "../src/regions/assistantReview.ts";
+import {
+  candidateDrivers,
+  driverValue,
+} from "../src/regions/candidateDrivers.ts";
+import { previewValues } from "../src/regions/exploration.ts";
+
+const drivers = new RegionSession();
+try {
+  const data = drivers.importData("measured.csv", "loss [W]\n2", {
+    x: 0,
+    y: 0,
+  });
+  drivers.quantityFromCell(data, 0, 0, "loss", "W", { x: 50, y: 100 });
+  const [limit, factor, supply, , demand, check] = [
+    "limit = 0.025 kW",
+    "factor = 0.9",
+    "supply = 12 V",
+    "unused = 100 W",
+    "demand = supply^2 / (8 ohm) + loss",
+    "demand <= limit * factor",
+  ].map((text) => {
+    const id = drivers.create();
+    assert.ok(drivers.write(id, text).ok);
+    return id;
+  });
+  const saved = drivers.saveScenario("Alternate limit", [
+    { region: limit, text: "limit = 30 W" },
+  ]);
+  const page = drivers.state;
+  assert.deepEqual(candidateDrivers(page, check), [
+    { id: limit, label: "limit", unit: "kW" },
+    { id: factor, label: "factor", unit: "" },
+    { id: supply, label: "supply", unit: "V" },
+  ]);
+  assert.throws(() => candidateDrivers(page, demand), /constraint/);
+  assert.throws(() => candidateDrivers(page, "missing"), /constraint/);
+  assert.equal(driverValue(page, limit), "0.025 kW");
+  assert.equal(driverValue(page, limit, saved), "0.03 kW");
+  assert.equal(driverValue(page, limit, saved, 0), "0 kW");
+  assert.equal(driverValue(page, limit, saved, 40), "0.04 kW");
+  assert.equal(driverValue(page, "missing"), "Unresolved");
+  const trial = previewValues(page, [{ input: supply, value: 16 }]);
+  assert.equal(driverValue(trial, supply), "16 V");
+  assert.equal(driverValue(page, supply), "12 V");
+  assert.equal(drivers.state, page);
+  assert.ok(drivers.write(check, "demand <= limit * factor + missing").ok);
+  assert.ok(project(drivers.state).errors.has(check));
+  assert.deepEqual(
+    candidateDrivers(drivers.state, check),
+    candidateDrivers(page, check),
+  );
+} finally {
+  drivers.dispose();
+}
 
 const session = new RegionSession();
 const assistant = createCanvasAssistant(session);
