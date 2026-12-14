@@ -319,6 +319,11 @@ To change the driver, use `setIndexedSelection` with the new card's
   In the example this would update the original mean to 42 W for B.
 - `null` clears the selection from any linked card.
 
+You can also use `setIndexedSelection` on a standalone card with a saved
+worksheet model or a bound quantity. The chart keeps its full context
+while fits and bound quantities follow the selection. Clear it with
+`selection: null`.
+
 Use `unlinkIndexedAnalysis` with `dataset` to detach a card and keep its
 analysis. Removing an analysis also detaches that card. Editing the
 driving analysis clears its selection. A user refresh updates the linked
@@ -375,6 +380,70 @@ it to `addLinkedAnalysis`. In a guarded edit, `join.source`, `model.input`
 and `model.output` also accept earlier creation aliases. Remove a step by
 omitting it and updating dependent column indices. Check
 `inspect_dependencies` before deleting a source. Use normal review and Undo.
+
+### Fit worksheet parameters to measured rows
+
+Read `capabilities.canvas.indexedFit`. Start with a saved indexed analysis
+containing a worksheet model, such as the power comparison above. Preview
+and discovery both use `inspect_canvas`. Use `fit` alone with `dataset`.
+
+```json
+{"indexedCsv":{"dataset":"<experiment-id>","fit":true}}
+```
+
+Read `indexedCsv.fit.model` for the swept input and predicted output.
+`fit.columns` lists zero-based `column` and `label` pairs from the primary
+projection followed by joined values. `fit.parameters` lists eligible
+assigned worksheet inputs with `id`, `name`, `value` and `unit`. The swept
+input, live measurements, bound quantities and equations cannot be fitted
+as coefficients. The following request estimates current from measured
+power in column 1.
+
+```json
+{
+  "indexedCsv": {
+    "dataset": "<experiment-id>",
+    "fit": {"observed": 1, "parameters": ["<current-region-id>"]}
+  }
+}
+```
+
+Use one or more distinct parameter IDs and add `fit.unit` only if the
+measured column lacks a unit. A preview uses all usable pairs after the
+saved filters and active selection, including on the selecting card.
+Check `indexedCsv.filteredBy` for the driver ID. Use `setIndexedSelection`
+to choose a new range on a saved chart, then preview again.
+
+Read `indexedCsv.fit` for the following results.
+
+- `parameters` contains initial and fitted values in each input's units,
+  standard errors and approximate 95% lower and upper bounds.
+- `count` and `skipped` distinguish usable pairs from missing or nonnumeric
+  inputs and observations. `rmse`, `r2` and `iterations` describe the fit.
+  A null statistic or interval is unavailable.
+- `points` contains a display sample ordered by X, with the original
+  one-based source `row`, `x`, `observed`, `predicted` and `residual`
+  (observed minus predicted). The `lower` and `upper` bounds describe
+  uncertainty in the fitted mean response. They do not estimate the
+  spread of individual observations. Read `xUnit` and `yUnit` for units.
+- `previewId` identifies the host's fit in this session. Previewing leaves
+  the worksheet unchanged.
+
+Top-level `offset` and `limit` page discovery columns or sampled points.
+Follow `indexedCsv.pagination.nextOffset` while `hasMore` is true. The
+sample size can be smaller than the number of pairs used for fitting.
+
+To change the model, review the preview and submit this edit in a
+guarded batch. Supply only the dataset and host-issued preview ID.
+
+```json
+{"operation":"applyIndexedFit","dataset":"<experiment-id>","previewId":"<preview-id>"}
+```
+
+The edit updates the fitted worksheet inputs together. Inspect the
+resulting worksheet and checks. Normal review, permission scopes,
+conflict checks and Undo apply. Preview again after changing the data,
+model, active scenario or selection, or after reloading the worksheet.
 
 ### Bind live CSV quantities
 

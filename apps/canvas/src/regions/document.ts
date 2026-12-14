@@ -1,3 +1,6 @@
+import { checkFitPreview, type IndexedFitPreview } from "./indexedFit.ts";
+import { worksheetInputUnit } from "./worksheetInputUnit.ts";
+import { proposeValue } from "./exploration.ts";
 import { rejectBindingFeedback } from "./indexedBindingOrder.ts";
 import { resolveIndexedInputs } from "./indexedInputs.ts";
 import {
@@ -454,7 +457,10 @@ export class RegionSession {
   }
   dispose() {
     if (this.closed) return;
-    if (!this.staging) this.bindingRuntime?.dispose();
+    if (!this.staging) {
+      this.bindingRuntime?.dispose();
+      this.fitPreviews.clear();
+    }
     this.bindingRuntime = undefined;
     this.documentOwner.dispose();
     this.closed = true;
@@ -595,6 +601,7 @@ export class RegionSession {
       { artifactExecutor },
     );
     staged.bindingRuntime = this.bindingRuntime;
+    staged.fitPreviews = this.fitPreviews;
     try {
       return use(staged);
     } finally {
@@ -1043,6 +1050,7 @@ export class RegionSession {
       if (
         r.indexedSelection &&
         !r.indexedLink &&
+        !r.indexedAnalysis?.model &&
         !next.regions.some((v) => v.indexedBinding?.dataset === r.id)
       )
         delete r.indexedSelection;
@@ -1249,9 +1257,12 @@ export class RegionSession {
     const { ids, driver, active } = indexedLinks(this.state.regions, id);
     if (
       ids.length < 2 &&
+      !edit.region(id)?.indexedAnalysis?.model &&
       !this.state.regions.some((r) => r.indexedBinding?.dataset === id)
     )
-      throw Error("Choose a linked analysis or a CSV with bound quantities.");
+      throw Error(
+        "Choose an analysis with a model, linked views or bound quantities.",
+      );
     const region = edit.region(id)!;
     if (selection !== null) {
       validateIndexedSelection(
@@ -1266,6 +1277,56 @@ export class RegionSession {
       region.indexedSelection = structuredClone(selection);
     if (selection) rejectBindingFeedback(edit.page);
     this.apply(edit.page);
+  }
+  // Previews live only for this session. Staging shares the registry for
+  // guarded edits, and receives the same content check as a direct Apply.
+  private fitPreviews = new Map<string, IndexedFitPreview>();
+  rememberIndexedFit(preview: IndexedFitPreview) {
+    checkFitPreview(this.state, preview.dataset, preview);
+    for (const [id, previous] of this.fitPreviews) {
+      if (previous.dataset !== preview.dataset) continue;
+      if (previous.key !== preview.key) this.fitPreviews.delete(id);
+      else if (sameJson(previous.fit, preview.fit)) return id;
+    }
+    const id = crypto.randomUUID();
+    this.fitPreviews.set(id, preview);
+    return id;
+  }
+  applyIndexedFit(dataset: string, previewId: string) {
+    const preview = this.fitPreviews.get(previewId);
+    const page = this.state;
+    checkFitPreview(page, dataset, preview);
+    const p = project(page);
+    const updates = preview.result.parameters.map(({ id, value }) => {
+      const quantity = responseQuantity(p, id)!;
+      const unit = worksheetInputUnit(p.statements.get(id), quantity);
+      const base = unit.toBase(value);
+      const { text } = proposeValue(page, id, base);
+      return { id, base, text, quantity };
+    });
+    const apply = (draft: RegionSession) => {
+      for (const { id, text } of updates) {
+        const written = draft.write(id, text);
+        if (!written.ok)
+          throw Error(written.error || "Could not apply this model fit.");
+      }
+      const result = project(draft.state);
+      for (const { id, base, quantity } of updates) {
+        const q = responseQuantity(result, id);
+        if (
+          !q ||
+          !same(q.dimension, quantity.dimension) ||
+          !!q.absolute !== !!quantity.absolute ||
+          Math.abs(q.value - base) >
+            1e-6 * Math.max(Math.abs(base), Number.MIN_VALUE)
+        )
+          throw Error(
+            "A fitted value cannot be represented with the worksheet input's units.",
+          );
+      }
+    };
+    if (this.staging) apply(this);
+    else this.atomic(apply);
   }
   bindIndexedQuantity(
     dataset: string,

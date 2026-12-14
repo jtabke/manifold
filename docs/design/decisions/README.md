@@ -109,6 +109,7 @@ contexts require retained identity, and a reliable Keep/Undo requires one owner.
 | [0051: Linked analyses](0051-linked-analyses.md) | Connect independent views through an exact source selection on a shared CSV snapshot. | Proposed. |
 | [0052: Live indexed quantities](0052-live-indexed-quantities.md) | Bind selected CSV measurements to worksheet equations and compose ordered transforms. | Proposed. |
 | [0053: Indexed joins and predictions](0053-indexed-joins-and-predictions.md) | Combine local CSVs and evaluate worksheet equations over streamed observations. | Proposed. |
+| [0054: Interactive worksheet fitting](0054-interactive-worksheet-fitting.md) | Fit a worksheet response to selected observations and review parameter changes together. | Proposed. |
 
 ## Record lifecycle and template
 

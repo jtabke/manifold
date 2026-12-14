@@ -61,6 +61,7 @@ takes you to the original measurement.
 Choose **Analyze** to calculate new columns, filter records, summarize groups
 and layer charts across the [full local CSV](live-table.md#analyze-a-local-csv).
 Use **Join CSV** and **Apply model** to [compare measurements and worksheet predictions](live-table.md#join-csvs-and-evaluate-a-worksheet-model).
+On a saved model analysis, use **Fit model** to [estimate parameters and inspect residuals](live-table.md#fit-a-worksheet-model).
 Select a mark to inspect its source row or the records in a group.
 Choose **Add linked view** to [connect charts and tables](live-table.md#link-charts-and-tables).
 In a linked analysis, select a mark or drag a numeric range to filter

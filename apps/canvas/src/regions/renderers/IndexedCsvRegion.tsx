@@ -1,3 +1,5 @@
+import { IndexedFit } from "./IndexedFit";
+import type { IndexedFitPreview } from "../indexedFit";
 import type { Page } from "../document";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -27,6 +29,7 @@ import "../styles/csvChart.css";
 import "../styles/indexedCsv.css";
 
 type Props = BindingActions & {
+  applyFit: (preview: IndexedFitPreview) => void;
   page: Page;
   dataset: string;
   source: IndexedCsv;
@@ -550,6 +553,7 @@ function Plot({
 }
 
 export function IndexedCsvRegion({
+  applyFit,
   page,
   dataset,
   source,
@@ -727,7 +731,11 @@ export function IndexedCsvRegion({
                 source={source}
                 analysis={analyzing}
                 links={
-                  links && { ...links, hasBindings: !!actions.bindings?.length }
+                  links && {
+                    ...links,
+                    hasBindings: !!actions.bindings?.length,
+                    canFit: !!analyzing.model,
+                  }
                 }
                 reveal={reveal}
               />
@@ -739,7 +747,18 @@ export function IndexedCsvRegion({
                   linked={links?.active}
                   {...actions}
                   bind={actions.bind}
-                />
+                >
+                  {analyzing.model && (
+                    <IndexedFit
+                      page={page}
+                      dataset={dataset}
+                      source={source}
+                      analysis={analyzing}
+                      linked={links?.active}
+                      apply={applyFit}
+                    />
+                  )}
+                </IndexedBindings>
               )}
             </Fragment>
           ) : extractFrom !== undefined ? (

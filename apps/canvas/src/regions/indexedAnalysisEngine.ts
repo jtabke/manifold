@@ -1,3 +1,4 @@
+import { fitObservations } from "./indexedFitEngine.ts";
 /** Block-wise evaluation. Keep the requested page, chart sample, projected lookup
  * columns, sequence windows and one accumulator per distinct group. */
 import { CSV_WORK_SLOTS } from "./csvCapacity.ts";
@@ -173,6 +174,7 @@ export async function evaluateIndexedAnalysis(
   analysis: IndexedAnalysis,
   request: AnalysisRequest,
   readLookup?: ReadLookup,
+  checkpoint?: () => Promise<void>,
 ): Promise<AnalysisResult> {
   const plan = planIndexedAnalysis(source, analysis, request.inputs);
   const { headers, units } = plan;
@@ -197,6 +199,14 @@ export async function evaluateIndexedAnalysis(
           group ? group.by.length + 1 : headers.length,
         )
       : undefined;
+  const fitting =
+    request.fit &&
+    fitObservations(
+      request.inputs!.model!,
+      analysis.model!.column,
+      units,
+      request.fit,
+    );
   const metrics = request.metrics?.map(createMetric);
   const items: AnalysisItem[] = [];
   let matched = 0,
@@ -252,6 +262,7 @@ export async function evaluateIndexedAnalysis(
       for (const filter of filters)
         if (!matches(values, filter)) continue records;
       matched++;
+      fitting?.add(values, sourceRow);
       if (metrics) for (const metric of metrics) metric.add(values);
       if (!group) {
         emit(values, 1, sourceRow, lookupRows);
@@ -305,6 +316,7 @@ export async function evaluateIndexedAnalysis(
     total,
     items,
     marks: sample?.finish() ?? [],
+    ...(fitting && { fit: await fitting.finish(matched, checkpoint) }),
     ...(metrics && { metrics: metrics.map((metric) => metric.finish(units)) }),
   };
 }

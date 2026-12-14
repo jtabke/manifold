@@ -1,3 +1,4 @@
+import type { FitRequest, IndexedFitResult } from "./indexedFitSchema.ts";
 import { lookupUnits, type LookupUnits } from "./lookup.ts";
 import type { IndexedInputs } from "./indexedInputs.ts";
 import { modelColumns } from "./indexedModel.ts";
@@ -47,6 +48,7 @@ export type AnalysisRequest = {
   linked?: IndexedFilter;
   /** Full matching records before grouping, independent of page and marks. */
   metrics?: IndexedMetric[];
+  fit?: FitRequest;
 };
 export type AnalysisJob = {
   kind: "analysis";
@@ -70,6 +72,7 @@ export type AnalysisResult = {
   items: AnalysisItem[];
   marks: AnalysisItem[];
   metrics?: IndexedMetricResult[];
+  fit?: IndexedFitResult;
 };
 
 export function projectionWidth(a: IndexedAnalysis) {
@@ -194,6 +197,7 @@ export function validateAnalysisRequest(
     membersOf: true,
     linked: true,
     metrics: true,
+    fit: true,
   });
   const { offset, limit, buckets, membersOf } = request;
   if (
@@ -219,6 +223,15 @@ export function validateAnalysisRequest(
     throw Error(
       "Choose a positive bucket count for a visual on the analysis result.",
     );
+  if (request.fit !== undefined) {
+    if (
+      !analysis.model ||
+      !request.inputs?.model ||
+      !request.fit?.parameters?.length
+    )
+      throw Error("Choose a worksheet model and parameters to fit.");
+    checkColumn(request.fit.observed, projectionWidth(analysis) - 1);
+  }
   if (request.metrics !== undefined) {
     if (!Array.isArray(request.metrics) || !request.metrics.length)
       throw Error("Choose one or more analysis metrics.");

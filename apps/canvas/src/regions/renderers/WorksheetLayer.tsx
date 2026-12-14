@@ -124,6 +124,7 @@ function WorksheetCommands({
 
 type SheetData = {
   indexed: {
+    applyFit: (preview: import("../indexedFit").IndexedFitPreview) => void;
     showAnalysis?: { dataset: string };
     bind: (
       dataset: string,
@@ -519,6 +520,7 @@ export function WorksheetLayer({
           />
         ) : region.indexedCsv ? (
           <IndexedCsvRegion
+            applyFit={data.indexed.applyFit}
             page={page}
             dataset={id}
             key={region.indexedCsv.key}

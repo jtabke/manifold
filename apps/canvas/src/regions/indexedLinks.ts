@@ -47,9 +47,12 @@ export function validateIndexedLinks(regions: readonly Region[]) {
       if (
         !indexedCsv ||
         !indexedAnalysis ||
-        !regions.some((r) => r.indexedBinding?.dataset === region.id)
+        (!indexedAnalysis.model &&
+          !regions.some((r) => r.indexedBinding?.dataset === region.id))
       )
-        throw Error("A standalone selection requires a bound CSV quantity.");
+        throw Error(
+          "A standalone selection requires a model or a bound CSV quantity.",
+        );
       validateIndexedSelection(indexedCsv, indexedAnalysis, selection);
       continue;
     }

@@ -406,6 +406,81 @@ changes from 10 W to 7 W. Clear the selection to restore 10 W.
 Keep the calibration independent of the predictions it drives. A circular
 dependency leaves the affected results unavailable until you break the loop.
 
+### Fit a worksheet model
+
+Use **Fit model** to estimate worksheet parameters from a saved indexed
+analysis. A preview uses every usable pair in the current selection,
+including rows omitted from a dense chart. You can also fit a table
+without adding a chart.
+
+Start with four worksheet regions.
+
+```text
+supply = 1 V
+gain = 1 A
+offset = 0 W
+power = gain * supply + offset
+```
+
+Use **File → Link CSV** to open a file with these readings.
+
+```csv
+supply [V],measured [W]
+0,2.1
+1,4.9
+2,7.9
+3,11.1
+4,25
+5,
+```
+
+1. Choose **Analyze → Apply model**. Set **Input column** to supply,
+   **Worksheet input** to `supply` and **Prediction** to `power`.
+   Choose **Add chart**, plot supply against measured power as points,
+   then **Save analysis**.
+2. Choose **Fit model**. Set **Observed column** to measured power.
+   Select `gain` and `offset` and choose **Preview fit**. The last
+   observation has no measurement. Check the skipped count and inspect
+   how the point at 4 V affects the fit.
+3. Choose **Cancel**. Drag a box around the first four points and
+   preview again. The fit for that range gives 3 A and 2 W with a root
+   mean square error of 0.1 W. Choose a range that represents the system
+   you intend to model. A smaller error alone does not justify excluding
+   measurements.
+4. Move the pointer across either plot or focus the plot and use the
+   arrow keys. The readout identifies the original row, measured and
+   fitted values, and residual (measured minus fitted). Home and End
+   select the first and last displayed points in input order.
+5. **Back** changes the fit setup. Uncheck a parameter to hold it at its
+   current value. **Apply to worksheet** updates only the selected inputs
+   in the active scenario. The example now gives 5 W at the original
+   worksheet input of 1 V. **Undo** restores both inputs together.
+
+To keep a live residual column, choose **Edit analysis → Add formula**
+and enter `c1 - c2` for this example. Plot it against supply or bind its
+root mean square as a worksheet quantity. Changing the selection after
+applying a fit leaves the fitted assumptions in place until you fit again.
+
+#### Reading the uncertainty
+
+The solver uses unweighted least squares and starts at the current
+parameter values. For nonlinear equations, try other plausible starting
+values to check for different local solutions. Missing or nonnumeric pairs
+are skipped. If a model is undefined at the starting values, check its
+domain or filter the data. If parameters cannot be distinguished, fix
+one or include observations that vary independently.
+
+The shaded band estimates the uncertainty of the **mean response**.
+Individual measurements can fall outside it. The approximate 95%
+intervals use a local linear approximation and assume independent errors
+with a common variance and approximately normal noise. Look for structure,
+outliers or changing spread in the residual plot. With as many usable
+observations as parameters there is no residual estimate of noise, so
+intervals are unavailable. A constant measured response has no R².
+
+A preview is temporary. Reopen it after changes to the model, selection,
+source or scenario. [Agents can inspect and propose the same fit](../reference/mcp.md#fit-worksheet-parameters-to-measured-rows).
+
 ### Embedded tables
 
 Embedded sources and extracts count toward the 64 MiB recovery budget

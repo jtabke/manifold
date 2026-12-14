@@ -247,6 +247,7 @@ export function createCanvasAssistant(
           Number(options.limit ?? 100),
           indexedReads,
           signal,
+          checkCurrent,
         ).then((indexedCsv) => {
           checkCurrent();
           return freeze({ ...result, indexedCsv });
@@ -308,7 +309,8 @@ export function createCanvasAssistant(
               edits.every(
                 (e) =>
                   e.operation === "updateEquation" ||
-                  e.operation === "applyGoal",
+                  e.operation === "applyGoal" ||
+                  e.operation === "applyIndexedFit",
               )
             ) {
               const current = project(session.state),

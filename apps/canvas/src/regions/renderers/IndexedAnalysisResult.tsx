@@ -30,6 +30,7 @@ type Input = { page: Page; source: IndexedCsv; analysis: IndexedAnalysis };
 export type AnalysisLinks = {
   count: number;
   hasBindings?: boolean;
+  canFit?: boolean;
   active?: IndexedFilter;
   driving: boolean;
   add: () => void;
@@ -299,9 +300,11 @@ export function AnalysisTable({
                           : "Select source row " + item.sourceRow
                       }
                       title={
-                        links.hasBindings
-                          ? "Filter worksheet quantities and linked views"
-                          : "Filter linked views"
+                        links.canFit
+                          ? "Select observations for fitting"
+                          : links.hasBindings
+                            ? "Filter worksheet quantities and linked views"
+                            : "Filter linked views"
                       }
                       aria-pressed={!!selected}
                       onClick={() => links.select(pickRow(item))}
@@ -422,9 +425,11 @@ export function AnalysisVisual({
             " · "
           : ""}
         {links
-          ? links.hasBindings
-            ? "Select to update quantities · Shift-select to inspect"
-            : "Select a mark to filter linked views · Shift-select to inspect"
+          ? links.canFit
+            ? "Select observations to fit · Shift-select to inspect"
+            : links.hasBindings
+              ? "Select to update quantities · Shift-select to inspect"
+              : "Select a mark to filter linked views · Shift-select to inspect"
           : analysis.group
             ? "Rows identify groups"
             : "Rows identify source records"}
@@ -488,7 +493,9 @@ function ResultPage({
   reveal: (row: number) => void;
 }) {
   const interactive =
-    links && (links.count > 1 || links.hasBindings) ? links : undefined;
+    links && (links.count > 1 || links.hasBindings || links.canFit)
+      ? links
+      : undefined;
   const [offset, setOffset] = useState(0);
   const [group, setGroup] = useState<{ row: number; offset: number }>();
   const start = group?.offset ?? offset;

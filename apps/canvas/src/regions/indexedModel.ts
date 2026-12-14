@@ -48,11 +48,14 @@ export function prepareIndexedModel(model: IndexedModel, unit: string) {
       prepareCalculation(id, text, mathVersion),
     ),
   );
-  return (raw: Value) => {
+  return (raw: Value, coefficients?: Readonly<Record<string, Quantity>>) => {
     if (typeof raw !== "number") return null;
     const value = toBase(one, raw);
     if (!Number.isFinite(value)) return null;
-    const answer = solve({ [model.inputName]: { ...model.axis, value } });
+    const answer = solve({
+      ...coefficients,
+      [model.inputName]: { ...model.axis, value },
+    });
     const q = answer.values.get(model.outputName);
     return q && compatible(q, model.result) ? shown(q) : null;
   };

@@ -1,3 +1,5 @@
+import { fitColumns, fitParameters, previewIndexedFit } from "./indexedFit.ts";
+import type { IndexedFitSpec } from "./indexedFitSchema.ts";
 import { scanInputs } from "./indexedInputs.ts";
 import { freeze } from "@manifold/foundation";
 import type { IndexedMetric } from "./indexedMetricSchema.ts";
@@ -137,6 +139,7 @@ export async function inspectIndexedCsv(
   limit: number,
   reads: IndexedCsvReads = localReads,
   signal?: AbortSignal,
+  checkCurrent?: () => void,
 ) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw))
     throw Error("Expected an indexed CSV request.");
@@ -145,27 +148,84 @@ export async function inspectIndexedCsv(
   const source = sourceFor(session, dataset);
   const plot = Object.hasOwn(request, "view");
   const query = Object.hasOwn(request, "analysis");
-  const allowed = query
-    ? [
-        "dataset",
-        "analysis",
-        "columns",
-        "valueOffset",
-        "membersOf",
-        "buckets",
-        "metrics",
-      ]
-    : plot
-      ? ["dataset", "view", "buckets"]
-      : ["dataset", "columns", "valueOffset"];
+  const fitting = Object.hasOwn(request, "fit");
+  const allowed = fitting
+    ? ["dataset", "fit"]
+    : query
+      ? [
+          "dataset",
+          "analysis",
+          "columns",
+          "valueOffset",
+          "membersOf",
+          "buckets",
+          "metrics",
+        ]
+      : plot
+        ? ["dataset", "view", "buckets"]
+        : ["dataset", "columns", "valueOffset"];
   if (Object.keys(request).some((k) => !allowed.includes(k)))
-    throw Error("Choose indexed CSV rows, a plot range or an analysis.");
+    throw Error(
+      "Choose indexed CSV rows, a plot range, an analysis or a worksheet fit.",
+    );
   const info = {
     dataset,
     digest: source.digest,
     rowCount: source.rows,
     columnCount: source.headers.length,
   };
+  if (fitting) {
+    const page = session.state;
+    const region = page.regions.find((r) => r.id === dataset);
+    const analysis = region?.indexedAnalysis;
+    if (!region || !analysis?.model)
+      throw Error("Save a CSV analysis with a worksheet model before fitting.");
+    const { driver } = indexedLinks(page.regions, region.id);
+    const shared = {
+      ...info,
+      ...(driver && { filteredBy: driver }),
+    };
+    function pagination(total: number) {
+      const nextOffset = Math.min(total, offset + limit);
+      return { offset, limit, total, nextOffset, hasMore: nextOffset < total };
+    }
+    if (request.fit === true) {
+      const columns = fitColumns(page, region.id);
+      return freeze({
+        ...shared,
+        fit: {
+          model: analysis.model,
+          parameters: fitParameters(page, analysis),
+          columns: columns
+            .slice(offset, offset + limit)
+            .map((label, i) => ({ column: offset + i, label })),
+        },
+        pagination: pagination(columns.length),
+      });
+    }
+    const preview = await previewIndexedFit(
+      page,
+      region.id,
+      request.fit as IndexedFitSpec,
+      signal,
+      reads.queryIndexedCsv,
+    );
+    signal?.throwIfAborted();
+    checkCurrent?.();
+    // Store the host's preview only while this read is still authorized.
+    // The private key includes snapshot details and never goes over either transport.
+    const previewId = session.rememberIndexedFit(preview);
+    const { points, ...summary } = preview.result;
+    return freeze({
+      ...shared,
+      fit: {
+        ...summary,
+        previewId,
+        points: points.slice(offset, offset + limit),
+      },
+      pagination: pagination(points.length),
+    });
+  }
   if (query) {
     const analysis =
       request.analysis === true

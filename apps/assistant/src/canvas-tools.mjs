@@ -1,3 +1,4 @@
+import { indexedFitSchema } from "../../canvas/src/regions/indexedFitSchema.ts";
 import { indexedMetricSchema } from "../../canvas/src/regions/indexedMetricSchema.ts";
 import { indexedAnalysisSchema } from "../../canvas/src/regions/indexedAnalysisSchema.ts";
 import { CANVAS_PERMISSIONS, canvasToolAllowed } from "./canvas-settings.mjs";
@@ -25,7 +26,7 @@ export function canvasTools(
       name: "inspect_canvas",
       label: "Inspect canvas objects",
       description:
-        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Read scenarios and use compareScenarios with left and right scenario IDs for derived differences and margins. Pass tabIds with one or two IDs from attention.tabs to read or compare worksheet scopes or dashboard model IDs and connections. Read attention.presentation for zoom and model detail overrides. Pass inspector: {id} for worksheet values, dependencies, checks and fold state. Pass plotModel: {plot} to preview createModelFromPlot, or modelControls: {model} to read adjustable inputs, values, units and suggested ranges. Pass exploration with a worksheet input ID, low and high in authored units and optional output equation ID, step and matching unit to sample the response. Built-in chat offers this range for the user to open in Vary. Read worksheetModels[].appearance and pass exteriorSources: {model,kind} for eligible equation, response or artifact IDs. Pass layout: {} to preview organizeWorkspace or specify layout.scope (worksheet model ID) or layout.width (320–5000 canvas pixels). Read liveViews and pass liveView:{id} for its configuration and paged selection. Include panel to inspect values, units and paged rows. Include a one-based result row to page contributing source records. Pass investigation with a plot or CSV ID to read its views, selection, design map, components and suggested settings. Discover datasets, their csvView, and linked measurement sources. For indexedDatasets pass indexedCsv with dataset and optional zero-based columns for paged rows, or view for sampled points. Read indexedDatasets[].links for linked IDs, driver and its selection. Pass indexedCsv.analysis with a full analysis to preview, or true for the saved query. Both honor the peer filter when indexedCsv.filteredBy is present. Read indexedDatasets[].bindings for live worksheet quantities. Include indexedCsv.metrics with an analysis to preview statistics or fits on filtered records including the active selection on its driver. Add membersOf for a grouped result row or buckets to sample visual marks. Pass csvChart with a dataset ID for paged chart values or histogram bins. For a histogram include csvBin with a zero-based bin index for paged one-based source rows. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or execution.",
+        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Read scenarios and use compareScenarios with left and right scenario IDs for derived differences and margins. Pass tabIds with one or two IDs from attention.tabs to read or compare worksheet scopes or dashboard model IDs and connections. Read attention.presentation for zoom and model detail overrides. Pass inspector: {id} for worksheet values, dependencies, checks and fold state. Pass plotModel: {plot} to preview createModelFromPlot, or modelControls: {model} to read adjustable inputs, values, units and suggested ranges. Pass exploration with a worksheet input ID, low and high in authored units and optional output equation ID, step and matching unit to sample the response. Built-in chat offers this range for the user to open in Vary. Read worksheetModels[].appearance and pass exteriorSources: {model,kind} for eligible equation, response or artifact IDs. Pass layout: {} to preview organizeWorkspace or specify layout.scope (worksheet model ID) or layout.width (320–5000 canvas pixels). Read liveViews and pass liveView:{id} for its configuration and paged selection. Include panel to inspect values, units and paged rows. Include a one-based result row to page contributing source records. Pass investigation with a plot or CSV ID to read its views, selection, design map, components and suggested settings. Discover datasets, their csvView, and linked measurement sources. For indexedDatasets pass indexedCsv with dataset and optional zero-based columns for paged rows, or view for sampled points. Read indexedDatasets[].links for linked IDs, driver and its selection. Pass indexedCsv.analysis with a full analysis to preview, or true for the saved query. Both honor the peer filter when indexedCsv.filteredBy is present. For a saved analysis with model, use indexedCsv:{dataset,fit:true} to discover observation columns and adjustable parameters, then indexedCsv:{dataset,fit:{observed,parameters,unit?}} to preview a worksheet fit. Read capabilities.canvas.indexedFit before using applyIndexedFit. Read indexedDatasets[].bindings for live worksheet quantities. Include indexedCsv.metrics with an analysis to preview statistics or fits on filtered records including the active selection on its driver. Add membersOf for a grouped result row or buckets to sample visual marks. Pass csvChart with a dataset ID for paged chart values or histogram bins. For a histogram include csvBin with a zero-based bin index for paged one-based source rows. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or artifact execution.",
       parameters: {
         type: "object",
         properties: {
@@ -63,6 +64,11 @@ export function canvasTools(
                 anyOf: [{ const: true }, indexedAnalysisSchema],
                 description:
                   "Use true to inspect the saved query, or supply a full analysis to preview it. Output columns index projected query results.",
+              },
+              fit: {
+                anyOf: [{ const: true }, indexedFitSchema],
+                description:
+                  "Discover a saved model's inputs with true or preview a least-squares fit over the filtered and selected observations. Use this field alone with dataset.",
               },
               metrics: {
                 type: "array",
@@ -106,11 +112,27 @@ export function canvasTools(
             required: ["dataset"],
             anyOf: [
               {
+                required: ["fit"],
+                not: {
+                  anyOf: [
+                    { required: ["analysis"] },
+                    { required: ["view"] },
+                    { required: ["columns"] },
+                    { required: ["valueOffset"] },
+                    { required: ["membersOf"] },
+                    { required: ["buckets"] },
+                    { required: ["metrics"] },
+                  ],
+                },
+              },
+              {
                 required: ["view"],
                 not: {
                   anyOf: [
                     { required: ["columns"] },
                     { required: ["valueOffset"] },
+                    { required: ["fit"] },
+                    { required: ["metrics"] },
                     { required: ["analysis"] },
                     { required: ["membersOf"] },
                   ],
@@ -121,6 +143,7 @@ export function canvasTools(
                 not: {
                   anyOf: [
                     { required: ["view"] },
+                    { required: ["fit"] },
                     { required: ["membersOf", "buckets"] },
                   ],
                 },
@@ -129,6 +152,8 @@ export function canvasTools(
                 not: {
                   anyOf: [
                     { required: ["view"] },
+                    { required: ["fit"] },
+                    { required: ["metrics"] },
                     { required: ["buckets"] },
                     { required: ["membersOf"] },
                     { required: ["analysis"] },

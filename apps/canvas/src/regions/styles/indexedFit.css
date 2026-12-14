@@ -1,0 +1,249 @@
+.csv-chart-editor.if-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(490px, calc(100vw - 24px));
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.csv-chart-editor.if-dialog[data-review="true"] {
+  width: min(868px, calc(100vw - 24px));
+}
+.if-dialog :is(header, footer) {
+  flex: none;
+}
+.if-dialog header strong,
+.if-dialog header button {
+  flex: none;
+}
+.if-dialog header small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.if-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.if-dialog .if-equation {
+  font:
+    16px/1.4 "STIX Two Math",
+    serif;
+  color: var(--canvas-accent);
+}
+.if-dialog .csv-viz-fields label:first-child {
+  flex: 2;
+}
+.if-dialog input[readonly] {
+  color: var(--canvas-muted);
+}
+.if-dialog fieldset {
+  display: grid;
+  gap: 5px;
+  border: none;
+  border-top: 1px solid var(--canvas-border);
+  padding: 10px 0 0;
+  margin: 0;
+  min-width: 0;
+}
+.if-dialog legend {
+  font-weight: 600;
+  padding-right: 10px;
+}
+.if-dialog fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  padding: 4px 0;
+}
+.if-dialog fieldset span {
+  margin-left: auto;
+  color: var(--canvas-muted);
+}
+.if-dialog [type="checkbox"] {
+  margin: 0;
+  accent-color: var(--canvas-accent-strong);
+}
+.if-dialog [role="alert"] {
+  color: var(--canvas-danger);
+}
+.if-dialog footer {
+  flex-wrap: wrap;
+}
+.if-dialog footer small {
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
+.if-stats {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  border-block: 1px solid var(--canvas-border);
+  padding-block: 12px;
+  flex-wrap: wrap;
+}
+.if-stats span {
+  color: var(--canvas-muted);
+  font-size: 12px;
+}
+.if-stats b {
+  font-size: 16px;
+  font-weight: 550;
+  color: var(--canvas-text);
+  margin-left: 4px;
+}
+.if-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(230px, 32%);
+  gap: 20px;
+}
+.if-change {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+  border-top: 1px solid var(--canvas-border);
+  padding-top: 10px;
+}
+.if-change div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 16px;
+  color: var(--canvas-muted);
+}
+.if-change b {
+  font-weight: 600;
+  color: var(--canvas-accent);
+}
+.if-chart {
+  background: var(--canvas-bg);
+  border-radius: 10px;
+  padding: 12px;
+  min-width: 0;
+}
+.if-legend,
+.if-readout {
+  display: flex;
+  gap: 4px 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.if-legend span:first-child {
+  font-weight: 600;
+  margin-right: auto;
+}
+.if-legend span:not(:first-child) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.if-legend span:not(:first-child)::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+  background: var(--canvas-accent);
+}
+.if-legend span.if-measured::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--canvas-success);
+}
+.if-legend span.if-band::before {
+  height: 10px;
+  opacity: 0.25;
+}
+.if-chart svg {
+  display: block;
+  width: 100%;
+  cursor: crosshair;
+  margin-top: 6px;
+}
+.if-chart text {
+  fill: var(--canvas-muted);
+  font-size: 12px;
+}
+.if-grid {
+  stroke: var(--canvas-border);
+  opacity: 0.45;
+}
+.if-zero {
+  stroke: var(--canvas-muted);
+}
+.if-chart polygon {
+  fill: var(--canvas-accent);
+  opacity: 0.22;
+}
+.if-chart polyline {
+  fill: none;
+  stroke: var(--canvas-accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.if-chart circle {
+  fill: var(--canvas-success);
+}
+.if-cursor line {
+  stroke: var(--canvas-muted);
+  stroke-dasharray: 3 3;
+}
+.if-cursor circle {
+  stroke: var(--canvas-text);
+  stroke-width: 1.5;
+}
+.if-x {
+  margin-top: 6px;
+  text-align: center;
+  color: var(--canvas-muted);
+  font-size: 12px;
+}
+.if-readout {
+  padding-block: 9px;
+  margin: 8px 0;
+  border-block: 1px solid var(--canvas-border);
+}
+@media (max-width: 740px) {
+  .if-results {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .if-results > section {
+    grid-row: 1;
+  }
+  .if-change {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    align-items: baseline;
+    padding-top: 6px;
+    margin-top: 6px;
+    gap: 2px 10px;
+  }
+  .if-change small {
+    grid-column: 1 / -1;
+  }
+  .if-dialog footer small {
+    order: -1;
+    width: 100%;
+  }
+  .if-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .if-stats span {
+    display: grid;
+  }
+  .if-stats b {
+    margin-left: 0;
+  }
+}
+@media (max-width: 480px) {
+  .if-chart svg text {
+    font-size: 17px;
+  }
+  .if-chart {
+    padding: 8px;
+  }
+}

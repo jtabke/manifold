@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Page } from "../document";
 import { indexedColumnLabels } from "../indexedInputs";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -23,6 +24,7 @@ export type BindingActions = {
   revealBinding?: (id: string) => void;
 };
 type Props = BindingActions & {
+  children?: ReactNode;
   page: Page;
   bind: NonNullable<BindingActions["bind"]>;
   analysis: IndexedAnalysis;
@@ -323,6 +325,7 @@ export function IndexedBindings(props: Props) {
   const [editing, edit] = useState<{ original?: IndexedBindingView }>();
   return (
     <section className="ia-bindings" aria-label="Worksheet quantities">
+      {props.children}
       <button
         onClick={() => edit({})}
         title="Calculate a worksheet quantity from matching records"

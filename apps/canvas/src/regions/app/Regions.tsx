@@ -7046,6 +7046,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           });
                         },
                         indexed: {
+                          applyFit: (preview) => {
+                            requireIndexedEdit();
+                            const token = session.rememberIndexedFit(preview);
+                            session.applyIndexedFit(preview.dataset, token);
+                          },
                           showAnalysis,
                           bind: (dataset, name, metric, id) => {
                             requireIndexedEdit();
