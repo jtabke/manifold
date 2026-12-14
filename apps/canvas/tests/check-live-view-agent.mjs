@@ -36,6 +36,20 @@ const query = {
   model: { column: 0, input: supply, output: power },
   derive: [{ name: "Residual", formula: "c1-c2" }],
 };
+const custom = {
+  id: "comparison",
+  kind: "custom",
+  query,
+  visual: {
+    layers: [
+      { mark: "line", x: 0, y: 2, name: "Predicted" },
+      { mark: "point", x: 0, y: 1, color: "#37af99", name: "Measured" },
+    ],
+  },
+};
+const goalEdit = { operation: "applyGoal", plot, target: 32, near: 16 };
+const goal = async (goal, page = {}) =>
+  (await request("inspect_canvas", { goal, ...page })).goal;
 const view = {
   title: "Power comparison",
   width: 840,
@@ -45,6 +59,8 @@ const view = {
     { id: "reading", kind: "value", source: power },
     { id: "response", kind: "plot", source: plot },
     { id: "values", kind: "table", query },
+    custom,
+    { id: "inverse", kind: "goal", source: plot },
     { id: "residuals", kind: "scatter", query, x: 0, y: 3 },
     {
       id: "average",
@@ -67,7 +83,12 @@ try {
     canvasTools(() => {}).find((t) => t.name === "inspect_canvas").parameters,
   );
   assert.deepEqual(schema.properties.liveView.required, ["id"]);
+  assert.deepEqual(schema.properties.goal.required, ["plot"]);
+  assert.equal(schema.properties.goal.additionalProperties, false);
+  assert.equal(schema.properties.goal.properties.near.type, "number");
   const cap = await request("capabilities");
+  assert.match(cap.canvas.goal, /applyGoal/);
+  assert.match(cap.canvas.liveViews.custom, /layers/);
   assert.match(cap.canvas.liveViews.workflow, /createLiveView.*setLiveView/);
   assert.match(cap.canvas.liveViews.query, /join/);
   assert.match(
@@ -79,6 +100,25 @@ try {
       (e) => e.properties.operation.const === name,
     );
   assert.deepEqual(operation("createLiveView").required, ["operation", "view"]);
+  assert.deepEqual(operation("applyGoal").required, [
+    "operation",
+    "plot",
+    "target",
+    "near",
+  ]);
+  const panels =
+    operation("createLiveView").properties.view.properties.panels.items.oneOf;
+  assert.ok(panels.some((p) => p.properties.kind.enum.includes("goal")));
+  const customPanel = panels.find((p) =>
+    p.properties.kind.enum.includes("custom"),
+  );
+  assert.deepEqual(customPanel.required, ["id", "kind", "query", "visual"]);
+  assert.equal(customPanel.properties.visual.additionalProperties, false);
+  assert.ok(
+    customPanel.properties.visual.properties.layers.items.oneOf.some(
+      (l) => l.properties.mark.const === "rule",
+    ),
+  );
   assert.deepEqual(operation("setLiveView").required, [
     "operation",
     "id",
@@ -101,6 +141,18 @@ try {
   a.end("readonly");
   const reader = owner("read-only");
   try {
+    const preview = await reader.call(crypto.randomUUID(), "inspect_canvas", {
+      goal: { plot, target: 32 },
+    });
+    assert.ok(Math.abs(preview.goal.solutions[0].x - 16) < 1e-8);
+    await assert.rejects(
+      reader.call(crypto.randomUUID(), "edit_canvas", {
+        operationId: crypto.randomUUID(),
+        expectedSessionId: reader.state().sessionId,
+        batch: batch(goalEdit),
+      }),
+      { code: "PERMISSION_DENIED" },
+    );
     await assert.rejects(
       reader.call(crypto.randomUUID(), "edit_canvas", {
         operationId: crypto.randomUUID(),
@@ -125,6 +177,7 @@ try {
   );
   assert.equal(review.label, view.title);
   assert.match(review.after, /table/);
+  assert.match(review.after, /custom.*line.*point/);
   assert.equal(review.before, null);
   a.apply(proposal.id);
   const { id } = (await request("inspect_canvas")).liveViews[0];
@@ -151,6 +204,26 @@ try {
     (await inspect({ id, panel: "response" })).inspect.args.id,
     plot,
   );
+  assert.deepEqual((await inspect({ id, panel: "inverse" })).inspect, {
+    tool: "inspect_canvas",
+    args: { goal: { plot } },
+  });
+  const projected = await inspect({ id, panel: custom.id });
+  assert.deepEqual(
+    projected.view.panels.find((p) => p.id === custom.id),
+    custom,
+  );
+  assert.equal(projected.items[1].selected, true);
+  assert.equal(projected.items[2].values[1], null);
+  assert.equal(projected.items[2].values[2], 21.125);
+  assert.deepEqual(projected.items[3].sources, [{ id: dataset, row: 4 }]);
+  assert.deepEqual(projected.visual.layers, [
+    { mark: "line", includedRows: 4, skippedRows: 0 },
+    { mark: "point", includedRows: 3, skippedRows: 1 },
+  ]);
+  const gap = await inspect({ id, panel: custom.id, row: 3 });
+  assert.equal(gap.visual.layers[0].includesRow, true);
+  assert.equal(gap.visual.layers[1].includesRow, false);
   const data = await inspect({ id, panel: "values" }, { offset: 1, limit: 2 });
   assert.equal(data.pagination.total, 4);
   assert.equal(data.pagination.hasMore, true);
@@ -183,7 +256,127 @@ try {
   const set = (view) => ({ operation: "setLiveView", id, view });
   const valid = set({ ...view, title: "Other title" });
   const accepted = s.state;
+  const axes = await goal({ plot }, { limit: 2 });
+  assert.equal(axes.input, supply);
+  assert.equal(axes.output, power);
+  assert.equal(axes.currentX, 12);
+  assert.equal(axes.currentY, 18);
+  assert.equal(axes.inputUnit, "V");
+  assert.equal(axes.outputUnit, "W");
+  assert.equal(axes.outputScale, 1);
+  assert.equal(axes.outputOffset, 0);
+  assert.deepEqual([axes.low, axes.high], [8, 20]);
+  assert.equal(axes.samples.length, 2);
+  assert.ok(axes.pagination.hasMore);
+  assert.equal(axes.samples[0].x, 8);
+  assert.equal(axes.samples[0].y, 8);
+  const preview = await goal({ plot, target: 32 });
+  assert.equal(preview.solutions.length, 1);
+  assert.equal(preview.currentChecks[0].pass, true);
+  assert.equal(preview.previewChecks[0].pass, false);
+  assert.equal(preview.previewChecks[0].id, preview.currentChecks[0].id);
+  assert.match(preview.solutions[0].text, /supply.*V/);
+  assert.ok(Math.abs(preview.solutions[0].y - 32) < 1e-8);
+  assert.deepEqual(preview.suggestedEdit, {
+    ...goalEdit,
+    near: preview.solutions[0].x,
+  });
+  const outside = await goal({ plot, target: 80 });
+  assert.deepEqual(outside.solutions, []);
+  assert.equal(outside.suggestedEdit, null);
+  assert.equal(outside.previewChecks, null);
+  for (const bad of [
+    { plot: supply },
+    { plot, target: "32" },
+    { plot, near: 16 },
+    { plot, target: 32, near: null },
+    { plot, target: 32, script: "run" },
+  ])
+    await assert.rejects(goal(bad));
+  const plan = propose(preview.suggestedEdit);
+  assert.equal(plan.status, "pending");
+  assert.ok(plan.canSaveScenario);
+  assert.ok(assistantReviewChanges(plan).some((change) => change.failedCheck));
+  assert.equal(s.state, accepted);
+  a.apply(plan.id);
+  assert.equal((await inspect({ id, panel: "reading" })).value.value, "32 W");
+  assert.ok(Math.abs((await goal({ plot })).currentX - 16) < 1e-8);
+  s.undo();
+  assert.deepEqual(s.state, accepted);
+
+  // A newly created plot can target a different branch in the same batch.
+  // Its preferred display unit must not change the physical target.
+  const pair = await apply(
+    { operation: "createPlot", input: supply, output: power, as: "both" },
+    {
+      operation: "configurePlot",
+      plot: "$both",
+      low: -20,
+      high: 20,
+      extraOutputs: [],
+      view: {},
+    },
+    { operation: "setResultDisplayUnit", region: power, unit: "kW" },
+    { ...goalEdit, plot: "$both", near: -16 },
+  );
+  const branch = { plot: pair.result.aliases.both, target: 32 };
+  const negative = await goal(branch, { limit: 1 });
+  assert.equal(negative.currentX, -16);
+  assert.equal(negative.outputScale, 1000);
+  assert.equal(negative.outputUnit, "kW");
+  assert.equal(negative.pagination.total, 2);
+  assert.equal(negative.pagination.hasMore, true);
+  assert.equal(negative.solutions[0].x, -16);
+  const other = await goal(branch, { offset: 1, limit: 1 });
+  assert.equal(other.solutions[0].x, 16);
+  assert.equal(other.pagination.hasMore, false);
+  const positive = await goal({ ...branch, near: 12 });
+  assert.equal(positive.solutions[0].x, 16);
+  s.undo();
+  assert.deepEqual(s.state, accepted);
+  const untouched = s.state;
+  await assert.rejects(apply(goalEdit, { ...goalEdit, target: 80 }));
+  assert.equal(s.state, untouched);
+
+  const changed = {
+    ...custom,
+    visual: { ...custom.visual, layers: [...custom.visual.layers].reverse() },
+  };
+  await apply(
+    set({
+      ...view,
+      panels: view.panels.map((p) => (p === custom ? changed : p)),
+    }),
+    { operation: "selectLiveRow", id, panel: custom.id, row: 4 },
+  );
+  assert.equal(
+    (await inspect({ id, panel: "values" })).items[3].selected,
+    true,
+  );
+  assert.deepEqual(
+    (await inspect({ id })).view.panels.find((p) => p.id === custom.id),
+    changed,
+  );
+  s.undo();
+  assert.deepEqual(s.state, accepted);
+  const beforeInvalid = s.state;
   for (const invalid of [
+    { ...goalEdit, target: 80 },
+    { ...goalEdit, plot: dataset },
+    { ...goalEdit, near: "16" },
+    { ...goalEdit, text: "supply = 1 V" },
+    { operation: "applyGoal", plot, target: 32 },
+    set({
+      ...view,
+      panels: [custom, { id: "bad", kind: "goal", source: power }],
+    }),
+    ...[
+      { layers: [] },
+      { layers: [{ mark: "line", x: 0, y: 7 }] },
+      { layers: [{ mark: "rule", x: 0, y: 1 }] },
+      { layers: [{ mark: "point", x: 0, y: 1, color: "url(unsafe)" }] },
+      { ...custom.visual, script: "run" },
+    ].map((visual) => set({ ...view, panels: [{ ...custom, visual }] })),
     { ...valid, id: power },
     { ...valid, preserveSelection: true },
     { ...valid, preserveSelection: "no" },
@@ -237,11 +430,13 @@ try {
     { operation: "deleteObjects", ids: [dataset] },
   ]) {
     await assert.rejects(apply(valid, invalid));
-    assert.equal(s.state, accepted);
+    assert.equal(s.state, beforeInvalid);
   }
   const stale = propose(valid);
+  const staleGoal = propose(goalEdit);
   await apply(set({ ...view, selection: [{ id: dataset, row: 4 }] }));
   assert.throws(() => a.apply(stale.id));
+  assert.throws(() => a.apply(staleGoal.id));
   assert.equal(
     (await inspect({ id, panel: "residuals" })).items[3].selected,
     true,
@@ -406,5 +601,5 @@ try {
   s.dispose();
 }
 console.log(
-  "Live view discovery, review, permissions, aliases, linked rows, recomputation, atomic rejection and Undo pass.",
+  "Agent discovery, reviewed goal solving, inverse branches, layered visuals, linked rows, permissions, atomic rejection and Undo pass.",
 );

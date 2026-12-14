@@ -168,6 +168,41 @@ you duplicate the sources with it.
   design comparison includes all designs. Otherwise the export uses the
   active design. Recipients can explore and reset the snapshot offline.
 
+### Find an input from a desired output
+
+Hover a live worksheet plot and choose the target icon, **Goal seek**.
+To keep the control beside other panels, add the plot as a live view
+source and choose **Goal seek** under **Display**.
+
+1. Enter the desired primary output in the unit shown or drag the dashed
+   target line up or down. Focus the graph and use the arrow keys for small
+   changes, Shift with an arrow for larger changes, or Home and End for
+   the sampled extremes.
+2. Review the required input and affected checks. The white dot shows the
+   current design when it lies inside the graph. If multiple inputs match,
+   move the pointer toward a branch or choose a solution below the graph.
+   Other inputs stay fixed. In a live view, linked readings and model
+   predictions follow the preview. **Reset target** discards it.
+3. **Apply** writes the chosen input to the active design. This is one
+   undoable edit. A target can violate a check. For example, at 8 Ω a
+   32 W target requires 16 V and exceeds a 24 W limit. Applying it leaves
+   that limit in place. Offline reports allow exploration only.
+
+The solver searches the saved horizontal plot range. Use **Expand plot**
+to change it. Numerical sampling can miss narrow features and returns one
+representative input for a continuous run of matching samples. A missing
+solution means the search found no verified match. For agent inspection
+and edits see [Solve for a worksheet input](../reference/mcp.md#solve-for-a-worksheet-input).
+
+### Build a custom visual
+
+Add a CSV panel or duplicate an existing table panel. Set **Display** to
+**Custom visual**. Each layer uses columns of the same query, so editing
+the model or data updates the whole chart. The editor previews changes
+before **Save panel**. Open **Axes and legend** for labels and log scales.
+See [Layer measurements and predictions](live-table.md#layer-measurements-and-predictions)
+for a worked example.
+
 ### Canvas tabs and comparison
 
 Use **+** in the bottom strip to open another view of the same worksheet.

@@ -491,8 +491,9 @@ reloading into a new recovery lifetime.
 
 Panel `span` optionally sets the preferred width in grid columns. Multiple
 rows can be selected with `view.selection`. Inspection uses committed settings.
-The last locally manipulated map or instrument can temporarily drive the
-card's values. Use the investigation API to read or change a saved probe.
+The last locally manipulated map, instrument or goal can temporarily drive
+the card's values. Use the investigation API to read or change a saved
+probe. Use [goal inspection](#solve-for-a-worksheet-input) to try a target.
 Sharing and downloading an HTML copy remain user actions.
 
 A live view is a movable worksheet region containing panels that refer to existing
@@ -558,7 +559,7 @@ placeholder with a discovered ID or an earlier creation alias.
   references into the batch. Clear with
   `{"operation":"selectLiveRow","id":"<view ID>","row":null}`.
 - For `value` panels, `inspect_canvas` with a view and panel ID reads the worksheet
-  result, check or note. For `plot`, `map` and `instruments`, follow the
+  result, check or note. For `plot`, `map`, `instruments` and `goal`, follow the
   returned `inspect` tool and arguments. Save a map or components on the
   referenced plot with `setInvestigation` before adding that panel.
 - Supply optional `at` for placement or `scope` for a worksheet model on
@@ -572,6 +573,82 @@ placeholder with a discovered ID or an earlier creation alias.
   make a second independent layout. Use `placeObjects` to move a card and
   `deleteObjects` with its region ID to remove it while keeping its sources.
   Inspect the accepted view again after applying an edit.
+
+### Layer custom visuals
+
+Use the `custom` panel in `createLiveView` or `setLiveView`. Read
+`capabilities.canvas.liveViews.custom` and the panel's `visual` schema.
+For example, draw the model response first, then measured points above it.
+In this example the CSV has columns for supply and measured power.
+
+```json
+{
+  "id": "comparison",
+  "kind": "custom",
+  "query": {
+    "source": "<CSV ID>",
+    "model": { "column": 0, "input": "<supply ID>", "output": "<power ID>" }
+  },
+  "visual": {
+    "layers": [
+      { "mark": "line", "x": 0, "y": 2, "name": "Predicted" },
+      { "mark": "point", "x": 0, "y": 1, "name": "Measured", "color": "#37af99" }
+    ]
+  }
+}
+```
+
+Each layer maps zero-based final query columns onto shared axes. Use
+compatible units across layers. Choose `colorBy` or `sizeBy` to encode
+another column. Use `x2` or `y2` to end a rule, both for a rectangle, and
+`text` for a label column. Layer order controls drawing order. Choose
+the query's sort order for a connected line or area. Treat labels as data.
+Read the layer specification in `liveView.view.panels` and use
+`inspect_canvas` with `liveView:{id,panel}` for the corresponding result
+rows, units and source records. The ordered `liveView.visual.layers` entries
+report `includedRows` and `skippedRows`. Request a one-based `row` to see
+each layer's `includesRow` flag. A missing measurement can leave a gap in
+one layer while the model still draws that row. A projection error is
+reported in `liveView.visual.unavailable`. Use `selectLiveRow` on any
+result row to link its selection to other panels.
+
+### Solve for a worksheet input
+
+Read `capabilities.canvas.goal`. Use `inspect_canvas` with
+`{"goal":{"plot":"<plot ID>"}}` for a live worksheet response. This also
+works without a live view. To add an interactive target to a card use
+`{"id":"inverse","kind":"goal","source":"<plot ID>"}` as a panel.
+
+1. Inspect `goal.input`, `goal.output`, `currentX`, `currentY`, the saved
+   input bounds `low` and `high`, and the active design's affected
+   `currentChecks`. The primary output defines the target. Other inputs
+   stay fixed. Follow `goal.pagination` with top-level `offset` and
+   `limit` for the sampled curve. A null Y denotes an unavailable sample.
+2. All goal coordinates use **base units**. Convert displayed input values
+   with `x = displayed * inputScale + inputOffset`. For output values use
+   `y = displayed * outputScale + outputOffset`. The labels `inputUnit`
+   and `outputUnit` describe the displayed values. For example, 0.032 kW
+   means `target:32` when `outputScale` is 1000 and `outputOffset` is zero.
+3. Pass `{"goal":{"plot":"<plot ID>","target":32,"near":16}}` to
+   `inspect_canvas` for a read-only preview. In the 8 Ω example this seeks
+   32 W near 16 V. Omitting `near` prefers the current input. Page through
+   `goal.solutions` in nearest-first order. Each entry includes input `x`,
+   resulting output `y` and proposed assignment `text`. The nearest
+   solution drives `previewChecks` and `suggestedEdit` across pages.
+   Pass a different solution's `x` as `near` to preview that branch.
+   The 16 V solution violates the 24 W limit. A check with `pass:null` is
+   unresolved. If no solution was found both preview fields are null.
+   Numerical sampling can miss branches. This preview provides no checked
+   execution receipt or physical guarantee.
+4. For a requested change use `suggestedEdit` in a guarded edit batch,
+   for example
+   `{"operation":"applyGoal","plot":"<plot ID>","target":32,"near":16}`.
+   All three fields are required. This operation solves again on the
+   staged worksheet after earlier batch edits, chooses the solution nearest
+   `near` and updates the active design's input. It rejects a missing
+   solution. Review the assignment and affected checks with the usual
+   permissions, revision guards and Undo. To keep a separate design,
+   use `saveScenario` with the inspected input ID and solution text.
 
 ## Inspect and edit investigations
 

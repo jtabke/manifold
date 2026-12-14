@@ -103,6 +103,7 @@ contexts require retained identity, and a reliable Keep/Undo requires one owner.
 | [0045: Linked visualizations](0045-linked-visualizations.md) | Shared view choices over worksheet outputs, scenarios and original CSV rows. | Proposed. |
 | [0046: Portable investigations](0046-portable-investigations.md) | Linked selections, shared map and component inputs, guarded scenario saves and standalone offline presentation. | Proposed. |
 | [0047: Live canvas views](0047-live-canvas-views.md) | Cross-source panels, derived tables, selection lineage and portable snapshots. | Proposed. |
+| [0048: Layered visuals and goal seeking](0048-layered-visuals-and-goal-seeking.md) | Shared table marks and reversible input proposals backed by the worksheet. | Proposed. |
 
 ## Record lifecycle and template
 

@@ -9,6 +9,9 @@ import {
 } from "./assistantLiveViews.ts";
 import { liveViewHelp, liveViewSchema } from "./liveView.ts";
 import { liveQueryHelp } from "./liveTable.ts";
+import { customVisualHelp } from "./customVisual.ts";
+import { applyGoal, goalCurve, solveGoal } from "./goalSeek.ts";
+import { goalChecks, goalPreview } from "./goalPreview.ts";
 import { type Study, inspectInvestigation } from "./investigations.ts";
 import { instrumentsHelp, instrumentsSchema } from "./instruments.ts";
 import { surfaceStudyHelp, surfaceStudySchema } from "./surfaceStudy.ts";
@@ -366,6 +369,14 @@ const definitions = {
     properties: { plot: string, extraOutputs },
     required: ["plot", "extraOutputs"],
   },
+  applyGoal: {
+    properties: {
+      plot: string,
+      target: { type: "number" },
+      near: { type: "number" },
+    },
+    required: ["plot", "target", "near"],
+  },
   createLiveView: {
     properties: { view: liveViewSchema, scope: string, at: point, as: string },
     required: ["view"],
@@ -597,7 +608,11 @@ export function assistantCapabilities() {
           "Read inspect_canvas.liveViews for paged IDs and sources. Pass liveView:{id} for the view configuration and separately paged selection.items. Include panel (local panel ID) for values, follow-up tools or paged table items and units. Each result row has a one-based row number, selected flag, sourceCount and first limit source references. Add row to liveView:{id,panel,row} to page all contributing sources. Use top-level offset and limit. Inspect source data independently. Use createLiveView with view, optional at, worksheet model scope and as, then setLiveView with id and the complete view to change panels, layout or selection. Pass preserveSelection:true without view.selection to keep the current selection. Otherwise view.selection replaces it and omission clears it. Use selectLiveRow with id, panel and one-based result row to select all contributing source rows, or id and row:null to clear. Source IDs accept $aliases from earlier creations. Use placeObjects to move or deleteObjects to remove the view. Preserve the original source objects.",
         view: liveViewHelp,
         query: liveQueryHelp,
+        custom:
+          customVisualHelp +
+          " Inspect liveView.visual.layers for includedRows and skippedRows, or visual.unavailable. Include a result row for includesRow per layer.",
       },
+      goal: "Use inspect_canvas with goal:{plot} for a live plot's primary input, output, bounds, units, currentChecks and paged samples. All coordinates are base values. Convert a displayed value using base = displayed * scale + offset for that axis. Add target (output) and optionally near (input) for paged numerical solutions nearest to near or currentX first. Each solution includes x, y and assignment text. Check previewChecks for the nearest solution or change near to inspect another branch. No match or a gap is not proof of infeasibility. applyGoal takes plot, target and the selected solution x as near. It solves again against the staged worksheet and changes the active design input through the ordinary edit workflow. Use saveScenario with the solution text to retain an alternative instead.",
       investigations: {
         workflow:
           "Pass investigation:sourceID to inspect_canvas for the current study, suggested settings, column or input options and computed values. Follow offset and limit for pages of rows, cells and marks. setInvestigation replaces the study on a live plot or dataset using the original source ID. Use study:null to remove it. A plot study can have surface, instruments or both. When combined, surface.point owns both axes. Keep only other IDs in instruments.inputs. Preview and saved probes do not change worksheet inputs. Use keepInputs with saveScenario to keep a selected point. The user controls presentation, downloading files and sharing.",
@@ -794,6 +809,62 @@ function workspacePlan(
   return planWorkspace(session, { scope, width, context: inspect?.() });
 }
 
+function goalCoordinate(value: unknown) {
+  if (typeof value !== "number" || !Number.isFinite(value))
+    throw Error("Use a finite goal coordinate in base units.");
+  return value;
+}
+
+function inspectGoal(page: Page, raw: unknown, offset: number, limit: number) {
+  const request = object(raw);
+  fields(request, ["plot", "target", "near"]);
+  const id = text(request.plot);
+  const plot = page.plots.find((candidate) => candidate.id === id);
+  if (!plot) throw Error("Choose a live worksheet plot.");
+  if (request.target === undefined && request.near !== undefined)
+    throw Error("Choose an output target before selecting an input branch.");
+  const { samples, ...axes } = goalCurve(page, plot);
+  const info = {
+    plot: id,
+    input: plot.input,
+    output: plot.output,
+    low: plot.low,
+    high: plot.high,
+    currentChecks: goalChecks(page, plot),
+    ...axes,
+    coordinates: "base",
+  };
+  const pagination = (total: number) => ({
+    offset,
+    limit,
+    total,
+    hasMore: offset + limit < total,
+  });
+  if (request.target === undefined)
+    return {
+      ...info,
+      samples: samples.slice(offset, offset + limit),
+      pagination: pagination(samples.length),
+    };
+  const target = goalCoordinate(request.target);
+  const near =
+    request.near === undefined ? axes.currentX : goalCoordinate(request.near);
+  const { solutions } = solveGoal(page, plot, target, near);
+  return {
+    ...info,
+    target,
+    near,
+    solutions: solutions.slice(offset, offset + limit),
+    previewChecks: solutions.length
+      ? goalChecks(goalPreview(page, plot, solutions[0]), plot)
+      : null,
+    pagination: pagination(solutions.length),
+    suggestedEdit: solutions.length
+      ? { operation: "applyGoal", plot: id, target, near: solutions[0].x }
+      : null,
+  };
+}
+
 export function summarizeCanvas(
   session: RegionSession,
   args: unknown,
@@ -806,6 +877,7 @@ export function summarizeCanvas(
     "deletionIds",
     "compareScenarios",
     "liveView",
+    "goal",
     "investigation",
     "csvChart",
     "csvBin",
@@ -879,6 +951,9 @@ export function summarizeCanvas(
     Number(limit) > 100
   )
     throw Error("Use an offset ≥0 and a limit of 1–100 objects");
+  const goal = Object.hasOwn(options, "goal")
+    ? inspectGoal(session.state, options.goal, Number(offset), Number(limit))
+    : undefined;
   let liveView;
   if (Object.hasOwn(options, "liveView")) {
     const request = object(options.liveView);
@@ -1137,6 +1212,7 @@ export function summarizeCanvas(
       .filter(({ id }) => ids.has(id))
       .map(({ id, view }) => summarizeLiveView(id, view)),
     ...(liveView ? { liveView } : {}),
+    ...(goal ? { goal } : {}),
     ...(investigation ? { investigation } : {}),
     ...(chart ? { csvChart: chart } : {}),
     datasets: session.state.regions.flatMap(
@@ -1930,6 +2006,13 @@ export function editCanvas(
           : [],
       );
       if (edit.at !== undefined) session.arrange({ [created]: at(edit.at) });
+    } else if (operation === "applyGoal") {
+      applyGoal(
+        session,
+        target(edit.plot),
+        goalCoordinate(edit.target),
+        goalCoordinate(edit.near),
+      );
     } else if (operation === "createLiveView") {
       const scope = edit.scope === undefined ? undefined : target(edit.scope);
       if (scope && !session.state.models?.some((m) => m.id === scope))

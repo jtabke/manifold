@@ -116,6 +116,7 @@ function WorksheetCommands({
 }
 
 type SheetData = {
+  applyGoal: import("./GoalSeek").AcceptGoal;
   setLiveView: (id: string, view: LiveView) => void;
   traceLive: (id: string) => void;
   shareLive: (id: string) => void;
@@ -453,6 +454,7 @@ export function WorksheetLayer({
             page={page}
             view={region.liveView}
             onChange={(view) => data.setLiveView(id, view)}
+            onGoal={data.applyGoal}
             onTrace={data.traceLive}
             onShare={() => data.shareLive(id)}
             onAsk={() => data.askLive(id)}

@@ -17,8 +17,10 @@ import {
 import type { LivePanel, LiveView } from "../liveView";
 import type { Page, Plot } from "../document";
 import { sameJson } from "../immutableJson";
-import { project } from "../worksheetProjection";
+import { project, semanticKey } from "../worksheetProjection";
+import { goalPreview } from "../goalPreview";
 import { displayWorksheetValue } from "../worksheetDisplayUnit";
+import { worksheetInputUnit } from "../worksheetInputUnit";
 import { worksheetReadout } from "../worksheetReadout";
 import { responseQuantity } from "../responsePlot";
 import {
@@ -40,6 +42,7 @@ import {
   viewKinds,
 } from "./LiveViewEditor";
 import { LiveResults } from "./LiveResults";
+import { GoalSeek, type GoalDraft, type AcceptGoal } from "./GoalSeek";
 import "../styles/liveView.css";
 
 type Props = {
@@ -50,6 +53,7 @@ type Props = {
   onAsk?: () => void;
   readOnly?: boolean;
   onShare?: () => void;
+  onGoal?: AcceptGoal;
 };
 
 function Reading({
@@ -66,9 +70,14 @@ function Reading({
   const reading = worksheetReadout(p, id);
   const text = p.texts[id] || r?.text;
   if (!reading && p.kinds[id] === "note") return <p>{text}</p>;
+  const quantity = responseQuantity(p, id);
   const value =
     reading?.kind === "value" && reading.available
-      ? displayWorksheetValue(responseQuantity(p, id), r?.displayUnit)
+      ? quantity && p.kinds[id] === "quantity" && !r?.displayUnit
+        ? worksheetInputUnit(p.statements.get(id), quantity).format(
+            quantity.value,
+          )
+        : displayWorksheetValue(quantity, r?.displayUnit)
       : (reading?.text ?? "Unavailable");
   const Tag = trace ? "button" : "div";
   return (
@@ -131,7 +140,9 @@ function InvestigationPanel({
 }
 
 type Draft = { page: Page; view: LiveView; edit: string | null };
-type Preview = { plot: Plot; study: PlotStudy };
+type Preview =
+  | { plot: Plot; study: PlotStudy }
+  | { panel: string; source: string; goal: GoalDraft };
 export function LiveViewCard({
   page,
   view,
@@ -140,6 +151,7 @@ export function LiveViewCard({
   onAsk,
   readOnly,
   onShare,
+  onGoal,
 }: Props) {
   const [draft, edit] = useState<Draft>();
   const [error, report] = useState("");
@@ -162,6 +174,48 @@ export function LiveViewCard({
   // Only the actively manipulated study drives readouts, response plots
   // and query predictions. Each saved study retains its own operating point.
   const active = useMemo(() => {
+    if (preview && "goal" in preview) {
+      const { goal, source } = preview;
+      const plot = page.plots.find((p) => p.id === source);
+      if (
+        !plot ||
+        !panels.some(
+          (p) =>
+            p.kind === "goal" && p.id === preview.panel && p.source === source,
+        )
+      )
+        return;
+      // Selection and arrangement are independent of the proposed input.
+      // Drop the preview when its worksheet, plot or display unit changes.
+      const before = goal.page;
+      if (
+        before !== page &&
+        (page.active !== before.active ||
+          semanticKey(page) !== semanticKey(before) ||
+          !sameJson(
+            plot,
+            before.plots.find((p) => p.id === source),
+          ) ||
+          page.regions.find((r) => r.id === plot.output)?.displayUnit !==
+            before.regions.find((r) => r.id === plot.output)?.displayUnit)
+      )
+        return;
+      const choice = goal.result?.solutions[0];
+      const current =
+        before === page
+          ? goal
+          : {
+              ...goal,
+              page,
+              preview: choice ? goalPreview(page, plot, choice) : undefined,
+            };
+      return {
+        page: current.preview,
+        label: choice?.text,
+        panel: preview.panel,
+        goal: current,
+      };
+    }
     if (
       !preview ||
       !panels.some(
@@ -246,6 +300,18 @@ export function LiveViewCard({
         />
       );
     const plot = page.plots.find((p) => p.id === id)!;
+    if (panel.kind === "goal")
+      return (
+        <GoalSeek
+          page={page}
+          plot={plot}
+          draft={active?.panel === panel.id ? active.goal : undefined}
+          change={(goal) =>
+            setPreview(goal ? { panel: panel.id, source: id, goal } : undefined)
+          }
+          apply={readOnly ? undefined : onGoal}
+        />
+      );
     if (panel.kind === "plot") {
       const dataset = plot.view?.measurements?.dataset;
       if (
@@ -286,7 +352,7 @@ export function LiveViewCard({
         />
       );
     }
-    const local = active?.plot.id === id ? active : undefined;
+    const local = active?.plot?.id === id ? active : undefined;
     return (
       <InvestigationPanel
         page={page}
@@ -349,7 +415,9 @@ export function LiveViewCard({
                 : draft.edit
                   ? "Edit panel"
                   : "Add panel"
-              : view.title}
+              : active?.goal && active.label
+                ? "Preview · " + active.label
+                : view.title}
           </strong>
           {!draft && (
             <>
@@ -400,7 +468,7 @@ export function LiveViewCard({
       ) : (
         <>
           {error && <span role="alert">{error}</span>}
-          {active && (
+          {active?.page && !active.goal && (
             <div className="lv-selection">
               <span>Preview · {active.label || "Current inputs"}</span>
               <button onClick={() => setPreview(undefined)}>

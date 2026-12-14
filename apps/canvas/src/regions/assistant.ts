@@ -262,7 +262,12 @@ export function createCanvasAssistant(
         const edits = (batch as { edits: { operation: string }[] }).edits;
         if (permissions === "reviewed-edits") {
           preview = staged.state;
-          if (edits.every((e) => e.operation === "updateEquation")) {
+          if (
+            edits.every(
+              (e) =>
+                e.operation === "updateEquation" || e.operation === "applyGoal",
+            )
+          ) {
             const current = project(session.state),
               next = project(preview);
             const rows = session.state.regions.filter(

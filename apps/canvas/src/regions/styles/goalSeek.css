@@ -1,0 +1,159 @@
+.gs-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(540px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+  padding: 0;
+  background: var(--canvas-surface);
+  color: var(--canvas-text);
+  border: 1px solid var(--canvas-border);
+  border-radius: 15px;
+  box-shadow: 0 16px 56px var(--canvas-shadow);
+  font:
+    14px/1.45 "DM Sans Variable",
+    sans-serif;
+}
+.gs-dialog::backdrop {
+  background: var(--canvas-backdrop, #080610b0);
+}
+.gs-dialog > header,
+.gs-controls,
+.gs-caption,
+.gs-apply,
+.gs-roots,
+.gs-checks,
+.gs-controls label > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gs-dialog > header {
+  padding: 12px 17px;
+  border-bottom: 1px solid var(--canvas-border);
+}
+.gs-dialog > header > svg,
+.gs-controls > svg {
+  color: var(--canvas-accent);
+  flex: none;
+}
+.gs-dialog > header button {
+  margin-left: auto;
+}
+.gs-dialog .gs-panel {
+  padding: 20px;
+}
+.gs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.gs-controls label,
+.gs-controls > div {
+  flex: 1;
+  min-width: 0;
+}
+.gs-controls label,
+.gs-panel small,
+.gs-caption,
+.gs-base {
+  color: var(--canvas-muted);
+  font-size: 12px;
+}
+.gs-controls label > span {
+  gap: 4px;
+  font-size: 13px;
+}
+.gs-controls input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 5px 7px;
+  border: 1px solid var(--canvas-border);
+  border-radius: 6px;
+  background: var(--canvas-surface);
+  font: inherit;
+  font-size: 17px;
+  color: var(--canvas-text);
+}
+.gs-controls strong {
+  display: block;
+  font-weight: 500;
+  font-size: 18px;
+  color: var(--canvas-accent);
+}
+.gs-chart {
+  display: block;
+  width: 100%;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  overflow: visible;
+  min-height: 0;
+}
+.gs-chart text {
+  fill: var(--canvas-muted);
+  font-size: 12px;
+}
+.gs-caption,
+.gs-apply {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.gs-caption {
+  margin-top: -7px;
+}
+.gs-base {
+  color: var(--canvas-text);
+}
+.gs-checks,
+.gs-roots {
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+.gs-checks [data-pass="true"] {
+  color: var(--canvas-success);
+}
+.gs-checks [data-pass="false"],
+.gs-panel [role="alert"] {
+  color: var(--canvas-danger);
+}
+.gs-apply {
+  padding-top: 9px;
+  border-top: 1px solid var(--canvas-border);
+}
+.er-app .gs-dialog button,
+.er-app .gs-panel button {
+  font:
+    500 12px/1.4 "DM Sans Variable",
+    sans-serif;
+  border-radius: 6px;
+  padding: 6px 9px;
+}
+.er-app .gs-roots button[aria-pressed="true"] {
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+}
+.er-app .gs-apply button {
+  background: var(--canvas-accent-strong);
+  color: var(--canvas-on-accent);
+  padding: 7px 14px;
+}
+.er-app .gs-apply button:disabled {
+  opacity: 0.5;
+}
+.gs-controls label > span {
+  margin-top: 5px;
+  gap: 8px;
+}
+.gs-controls input:focus-visible {
+  outline-offset: 1px;
+}
+.gs-controls button:disabled {
+  visibility: hidden;
+}

@@ -1,4 +1,6 @@
 import { ShareLiveView } from "../renderers/ShareLiveView";
+import { applyGoal } from "../goalSeek";
+import type { AcceptGoal } from "../renderers/GoalSeek";
 import { viewFromSelection, type LiveView } from "../liveView";
 import { Investigation } from "../renderers/Investigation";
 import { studyAssignments } from "../investigations";
@@ -3979,6 +3981,18 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       setMessage((error as Error).message);
     }
   };
+  const acceptGoal: AcceptGoal = (plot, target, near) => {
+    if (
+      exploration ||
+      !beforeModelAction() ||
+      session.document !== acceptedDocument ||
+      working !== session.state
+    )
+      throw Error(
+        "The worksheet changed. Finish any edits and set the target again.",
+      );
+    applyGoal(session, plot, target, near);
+  };
   const placeLiveView = (view: LiveView) => {
     const at = {
       x: viewportScroll(canvas.current).x / zoom + 80,
@@ -6918,6 +6932,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                         collapsed: collapsedData,
                         toggle: toggleDataset,
                         investigate,
+                        applyGoal: acceptGoal,
                         setLiveView: (id, view) => {
                           if (
                             exploration ||
@@ -7004,6 +7019,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                       .map((plot) => (
                         <CurveRegion
                           investigate={() => investigate(plot.id)}
+                          applyGoal={acceptGoal}
                           key={plot.id}
                           session={session}
                           workingPage={working}

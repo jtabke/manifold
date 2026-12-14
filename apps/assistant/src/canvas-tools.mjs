@@ -29,6 +29,19 @@ export function canvasTools(
         properties: {
           offset: { type: "integer", minimum: 0 },
           limit: { type: "integer", minimum: 1, maximum: 100 },
+          goal: {
+            type: "object",
+            description:
+              "Read inverse response bounds and units for a plot. Include the output target in base units to find possible input settings. Optional near chooses the preferred input branch in base units. Read-only.",
+            properties: {
+              plot: { type: "string", minLength: 1, maxLength: 160 },
+              target: { type: "number" },
+              near: { type: "number" },
+            },
+            required: ["plot"],
+            anyOf: [{ required: ["target"] }, { not: { required: ["near"] } }],
+            additionalProperties: false,
+          },
           liveView: {
             type: "object",
             properties: {

@@ -1,7 +1,8 @@
 import type { Page } from "./document.ts";
 import { inspectSelection } from "./canvasInspector.ts";
 import { project } from "./worksheetProjection.ts";
-import { liveTable } from "./liveTable.ts";
+import { liveTable, type LiveTable } from "./liveTable.ts";
+import { visualData, type CustomVisualSpec } from "./customVisual.ts";
 import {
   type LiveView,
   liveViewReferences,
@@ -104,6 +105,24 @@ export function replaceLiveView(
   return selection ? { ...view, selection } : view;
 }
 
+/** A query can return a row that only some of a visual's layers can draw. */
+function inspectLayers(table: LiveTable, spec: CustomVisualSpec, row: unknown) {
+  try {
+    return {
+      layers: visualData(table, spec).map(({ layer, data }) => ({
+        mark: layer.mark,
+        includedRows: data.length,
+        skippedRows: table.rows.length - data.length,
+        ...(row === undefined
+          ? {}
+          : { includesRow: data.some((item) => item.row + 1 === row) }),
+      })),
+    };
+  } catch (error) {
+    return { unavailable: (error as Error).message };
+  }
+}
+
 /** Read one requested projection. Listing the canvas never evaluates tables. */
 export function inspectLiveView(
   page: Page,
@@ -152,7 +171,9 @@ export function inspectLiveView(
       inspect:
         panel.kind === "plot"
           ? { tool: "inspect_plot", args: { id: panel.source } }
-          : { tool: "inspect_canvas", args: { investigation: panel.source } },
+          : panel.kind === "goal"
+            ? { tool: "inspect_canvas", args: { goal: { plot: panel.source } } }
+            : { tool: "inspect_canvas", args: { investigation: panel.source } },
     };
   }
   if (row !== undefined && (!Number.isSafeInteger(row) || Number(row) < 1))
@@ -164,7 +185,15 @@ export function inspectLiveView(
     return { ...base, panel: panel.id, unavailable: (error as Error).message };
   }
   const { headers, units, rows } = table;
-  const result = { ...base, panel: panel.id, headers, units };
+  const result = {
+    ...base,
+    panel: panel.id,
+    headers,
+    units,
+    ...(panel.kind === "custom"
+      ? { visual: inspectLayers(table, panel.visual, row) }
+      : {}),
+  };
   if (row !== undefined) {
     const item = rows[Number(row) - 1];
     if (!item) throw Error("Choose an existing result row.");

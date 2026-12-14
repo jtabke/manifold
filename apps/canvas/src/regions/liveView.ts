@@ -2,6 +2,11 @@ import { sameJson } from "./immutableJson.ts";
 import type { Page } from "./document.ts";
 import { readCsv } from "./dataSources.ts";
 import {
+  type CustomVisualSpec,
+  customVisualSchema,
+  validateCustomVisual,
+} from "./customVisual.ts";
+import {
   type LiveQuery,
   liveQuerySchema,
   queryReferences,
@@ -10,7 +15,8 @@ import {
 } from "./liveTable.ts";
 
 export type LivePanel = { id: string; title?: string; span?: number } & (
-  | { kind: "value" | "plot" | "map" | "instruments"; source: string }
+  | { kind: "value" | "plot" | "map" | "instruments" | "goal"; source: string }
+  | { kind: "custom"; query: LiveQuery; visual: CustomVisualSpec }
   | {
       kind: "table" | "scatter" | "line" | "bar";
       query: LiveQuery;
@@ -67,11 +73,19 @@ export const liveViewSchema = {
       items: {
         oneOf: [
           panelSchema(
-            ["value", "plot", "map", "instruments"],
+            ["value", "plot", "map", "instruments", "goal"],
             { source: idSchema },
             "source",
           ),
           panelSchema(["table"], { query: liveQuerySchema }, "query"),
+          {
+            ...panelSchema(
+              ["custom"],
+              { query: liveQuerySchema, visual: customVisualSchema },
+              "query",
+            ),
+            required: ["id", "kind", "query", "visual"],
+          },
           panelSchema(
             ["scatter", "line", "bar"],
             { query: liveQuerySchema, x: index, y: index },
@@ -93,7 +107,7 @@ export const liveViewSchema = {
   },
 };
 export const liveViewHelp =
-  "A movable live view combines panels on the worksheet. Use region IDs for value (quantity, equation, check or note), plot IDs for plot, map or instruments, and CSV IDs in queries. Map and instruments reference the plot's saved investigation. Tables and charts share a selection of original {id: CSV ID,row: one-based row number} records. Charts use distinct zero-based x and y columns of the final query result (defaults 0 and 1). Optional integer span sets a panel width in columns. Panel IDs are unique within the view. An empty panel list is valid. Reordering panels changes only presentation.";
+  "A movable live view combines panels on the worksheet. Use region IDs for value (quantity, equation, check or note), plot IDs for plot, map, instruments or goal, and CSV IDs in queries. A goal panel solves for the plot input to reach a primary output target. A custom panel combines a query and a layered visual using zero-based columns of the query result. Map and instruments reference the plot's saved investigation. Tables and charts share a selection of original {id: CSV ID,row: one-based row number} records. Basic charts use distinct zero-based x and y columns of the final query result (defaults 0 and 1). Optional integer span sets a panel width in columns. Panel IDs are unique within the view. An empty panel list is valid. Reordering panels changes only presentation.";
 
 export function panelFor(page: Page, source: string): LivePanel {
   const id = crypto.randomUUID();
@@ -199,7 +213,7 @@ export function validateLiveView(
     sources = new Set<string>();
   for (const panel of view.panels) {
     const common = ["id", "title", "kind", "span"];
-    fields(panel, [...common, "source", "query", "x", "y"]);
+    fields(panel, [...common, "source", "query", "x", "y", "visual"]);
     if (
       !validName(panel.id) ||
       used.has(panel.id) ||
@@ -215,9 +229,14 @@ export function validateLiveView(
     const priorPanel = prior.get(panel.id);
     if ("query" in panel) {
       const table = panel.kind === "table";
-      if (!table && !["line", "scatter", "bar"].includes(panel.kind))
+      const custom = panel.kind === "custom";
+      if (!table && !custom && !["line", "scatter", "bar"].includes(panel.kind))
         throw Error("Choose a supported table or chart.");
-      fields(panel, [...common, "query", ...(table ? [] : ["x", "y"])]);
+      fields(panel, [
+        ...common,
+        "query",
+        ...(custom ? ["visual"] : table ? [] : ["x", "y"]),
+      ]);
       validateLiveQuery(
         page,
         panel.query,
@@ -230,7 +249,12 @@ export function validateLiveView(
       );
       sources.add(panel.query.source);
       if (panel.query.join) sources.add(panel.query.join.source);
-      if (!table) {
+      if (custom) {
+        validateCustomVisual(
+          panel.visual,
+          describeLiveQuery(page, panel.query).headers.length,
+        );
+      } else if (!table) {
         const { x = 0, y = 1 } = panel,
           count = describeLiveQuery(page, panel.query).headers.length;
         if (
@@ -248,7 +272,10 @@ export function validateLiveView(
           throw Error("Choose a worksheet value or note.");
       } else {
         const plot = page.plots.find((p) => p.id === panel.source);
-        if (!plot || !["plot", "map", "instruments"].includes(panel.kind))
+        if (
+          !plot ||
+          !["plot", "map", "instruments", "goal"].includes(panel.kind)
+        )
           throw Error("Choose a live plot.");
         if (
           !structuralOnly &&

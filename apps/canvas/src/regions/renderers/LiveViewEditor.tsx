@@ -1,7 +1,13 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { Page } from "../document";
 import { panelFor, type LivePanel, type LiveView } from "../liveView";
-import { describeLiveQuery } from "../liveTable";
+import { describeLiveQuery, liveTable, type LiveQuery } from "../liveTable";
+import {
+  defaultCustomVisual,
+  validateCustomVisual,
+  type CustomVisualSpec,
+} from "../customVisual";
+import { CustomVisual, CustomVisualEditor } from "./CustomVisual";
 import { project } from "../worksheetProjection";
 import { worksheetReadout } from "../worksheetReadout";
 import { sourceOf, studyTitle } from "../investigations";
@@ -12,11 +18,44 @@ export const viewKinds = {
   plot: "Response",
   map: "Design map",
   instruments: "Components",
+  goal: "Goal seek",
+  custom: "Custom visual",
   table: "Table",
   scatter: "Scatter",
   line: "Line",
   bar: "Bar",
 };
+function VisualPreview({
+  page,
+  query,
+  spec,
+}: {
+  page: Page;
+  query: LiveQuery;
+  spec: CustomVisualSpec;
+}) {
+  const result = useMemo(() => {
+    try {
+      const data = liveTable(page, query);
+      validateCustomVisual(spec, data.headers.length);
+      return data;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  }, [page, query, spec]);
+  const [selected, select] = useState<LiveView["selection"]>();
+  if (typeof result === "string") return <small>{result}</small>;
+  return (
+    <div className="lv-panel lv-preview">
+      <CustomVisual
+        table={result}
+        spec={spec}
+        selection={selected}
+        select={select}
+      />
+    </div>
+  );
+}
 export const binding = (panel: LivePanel) =>
   "query" in panel ? panel.query.source : panel.source;
 export function sourceLabel(page: Page, id: string) {
@@ -60,9 +99,9 @@ export function LiveViewEditor({
   const plot = page.plots.find((p) => p.id === id);
   const kinds: LivePanel["kind"][] =
     panel && "query" in panel
-      ? ["table", "scatter", "line", "bar"]
+      ? ["table", "scatter", "line", "bar", "custom"]
       : plot
-        ? ["plot", "map", "instruments"]
+        ? ["plot", "goal", "map", "instruments"]
         : ["value"];
   const available = (kind: LivePanel["kind"]) =>
     kind === "map"
@@ -71,11 +110,16 @@ export function LiveViewEditor({
         ? !!plot?.study?.instruments
         : true;
   const chart =
-    panel && "query" in panel && panel.kind !== "table" ? panel : undefined;
+    panel &&
+    "query" in panel &&
+    panel.kind !== "table" &&
+    panel.kind !== "custom"
+      ? panel
+      : undefined;
   let columns: string[] = [];
-  if (chart)
+  if (panel && "query" in panel)
     try {
-      columns = columnLabels(describeLiveQuery(page, chart.query));
+      columns = columnLabels(describeLiveQuery(page, panel.query));
     } catch {
       /* Pending formula. Recover the axes on save. */
     }
@@ -158,6 +202,17 @@ export function LiveViewEditor({
                   value={id}
                   onChange={(e) => {
                     const replacement = panelFor(page, e.target.value);
+                    if (panel.kind === "custom" && "query" in replacement) {
+                      setPanel({
+                        ...panel,
+                        query: { ...panel.query, source: e.target.value },
+                      });
+                      return;
+                    }
+                    if (panel.kind === "goal" && replacement.kind === "plot") {
+                      setPanel({ ...panel, source: e.target.value });
+                      return;
+                    }
                     setPanel({
                       ...replacement,
                       id: panel.id,
@@ -179,21 +234,34 @@ export function LiveViewEditor({
                   onChange={(e) => {
                     const kind = e.target.value;
                     if ("query" in panel) {
-                      if (kind === "table")
-                        setPanel({
-                          kind,
-                          query: panel.query,
-                          id: panel.id,
-                          title: panel.title,
-                        });
+                      const base = {
+                        query: panel.query,
+                        id: panel.id,
+                        title: panel.title,
+                      };
+                      if (kind === "custom") {
+                        const visual = defaultCustomVisual(columns.length);
+                        if (chart && visual.layers[0]) {
+                          const first = visual.layers[0];
+                          first.x = chart.x ?? 0;
+                          first.y = chart.y ?? 1;
+                          first.mark =
+                            chart.kind === "bar" || chart.kind === "line"
+                              ? chart.kind
+                              : "point";
+                        }
+                        setPanel({ ...base, kind, visual });
+                      }
+                      if (kind === "table") setPanel({ ...base, kind });
                       if (
                         kind === "line" ||
                         kind === "bar" ||
                         kind === "scatter"
                       )
-                        setPanel({ ...panel, kind });
+                        setPanel({ ...(chart ?? base), kind });
                     } else if (
                       kind === "plot" ||
+                      kind === "goal" ||
                       kind === "map" ||
                       kind === "instruments"
                     )
@@ -218,11 +286,19 @@ export function LiveViewEditor({
                   onChange={(e) => setSpan(e.target.value)}
                 />
               </label>
-              {plot && (!plot.study?.surface || !plot.study?.instruments) && (
+              {panel.kind === "goal" ? (
                 <small className="lv-wide">
-                  Save a map or components in the plot’s investigation to use
-                  them here.
+                  Drag a target on the primary response to find an input in the
+                  plot range. Preview the change before applying it.
                 </small>
+              ) : (
+                plot &&
+                (!plot.study?.surface || !plot.study?.instruments) && (
+                  <small className="lv-wide">
+                    Save a map or components in the plot’s investigation to use
+                    them here.
+                  </small>
+                )
               )}
               {chart && (
                 <>
@@ -241,6 +317,20 @@ export function LiveViewEditor({
                 </>
               )}
             </div>
+            {panel.kind === "custom" && (
+              <div className="lv-compose">
+                <VisualPreview
+                  page={page}
+                  query={panel.query}
+                  spec={panel.visual}
+                />
+                <CustomVisualEditor
+                  columns={columns}
+                  spec={panel.visual}
+                  change={(visual) => setPanel({ ...panel, visual })}
+                />
+              </div>
+            )}
             {"query" in panel && (
               <LiveQueryEditor
                 page={page}

@@ -34,6 +34,38 @@ These predictions use the active worksheet's other inputs. They leave
 assignments unchanged. The live result is a projection of the equations
 and data. It carries no independently checked computation receipt.
 
+## Layer measurements and predictions
+
+Start with the table from step 1 above. Keep all four trials. Duplicate
+the panel, open the copy's editor and choose **Custom visual**.
+
+1. Add two calculated columns named Lower and Upper with formulas
+   `0.9*c2` and `1.1*c2`. This illustrative band spans ten percent on
+   either side of each prediction. It has no statistical interpretation.
+2. Choose **Area** for the first layer. Map X to supply, Y to Lower and
+   Y end to Upper. Reduce opacity so other layers remain visible.
+3. Add a **Line** with X set to supply and Y set to model power.
+   Add a **Point** layer for supply and measured power. Give each layer
+   a name and color. The missing 13 V measurement leaves three measured
+   points and all four model predictions.
+4. Save the panel. Select a point to find the original row. With the
+   chart focused, use Left and Right for observations, Up and Down for
+   layers, Enter to select and Shift+Enter to toggle the current row.
+
+Use **Rule** to connect the measured and predicted Y values at each X.
+Use **Rectangle** with both end columns to show ranges along two axes,
+**Bar** to compare magnitudes and **Text** to label observations. A color
+column can identify categories or encode numeric values. A numeric size
+column varies mark size. Layer order controls which marks draw on top.
+
+Axes share the final column values as displayed. If units differ, convert
+them before comparing magnitudes. Sort by X for a left-to-right line or
+band. Missing channels break connected marks. Log axes skip nonpositive
+values and need an explicit positive baseline for bars and areas.
+The reader checks the product of row and layer counts before rendering.
+Above a million candidate marks per panel, filter or group the data first.
+An agent can [inspect layer coverage and edit the same chart](../reference/mcp.md#layer-custom-visuals).
+
 ## How the query applies changes
 
 Each stage is optional. Column numbers start at zero. Check the column

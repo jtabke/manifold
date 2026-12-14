@@ -421,3 +421,18 @@
     padding: 6px 3px;
   }
 }
+.lv-compose {
+  margin-top: 14px;
+  display: grid;
+  gap: 12px;
+  align-items: start;
+}
+@container livecard (width >= 740px) {
+  .lv-compose {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .lv-compose > .lv-preview {
+    position: sticky;
+    top: 0;
+  }
+}

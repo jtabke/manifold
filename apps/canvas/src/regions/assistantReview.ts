@@ -177,7 +177,11 @@ export function assistantReviewChanges(
               .join(" · ")
           : "Selection cleared";
         const panels = view.panels.map((p, index) => {
-          if (!prior || sameJson(p, prior.panels[index])) return p.kind;
+          if (
+            (!prior && p.kind !== "custom") ||
+            sameJson(p, prior?.panels[index])
+          )
+            return p.kind;
           if ("source" in p)
             return [p.kind, symbol(p.source) || p.title]
               .filter(Boolean)
@@ -186,7 +190,17 @@ export function assistantReviewChanges(
           return [
             p.kind,
             p.title,
-            p.kind === "table" ? "" : "c" + (p.y ?? 1) + " vs c" + (p.x ?? 0),
+            p.kind === "custom"
+              ? p.visual.layers
+                  .map((layer) =>
+                    [layer.mark, "c" + layer.y + " vs c" + layer.x, layer.color]
+                      .filter(Boolean)
+                      .join(" "),
+                  )
+                  .join(", ")
+              : p.kind === "table"
+                ? ""
+                : "c" + (p.y ?? 1) + " vs c" + (p.x ?? 0),
             symbol(q.source),
             q.join?.method,
             q.model ? symbol(q.model.output) || "model" : "",

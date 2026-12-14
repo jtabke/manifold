@@ -4,6 +4,7 @@ import { liveTable, type LiveTable } from "../liveTable";
 import type { LiveView, LivePanel } from "../liveView";
 import { autoScale } from "./linkedScale";
 import { columnLabels } from "./LiveQueryEditor";
+import { CustomVisual } from "./CustomVisual";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 
 type Sources = LiveTable["rows"][number]["sources"];
@@ -132,7 +133,9 @@ export function LiveResults({ page, panel, selection, select }: Props) {
     selection: Props["selection"];
   }>();
   const cursor = (index: number) => setProbe({ index, selection });
-  const { query, kind, x = 0, y = 1 } = panel;
+  const { query, kind } = panel;
+  const x = "x" in panel ? (panel.x ?? 0) : 0;
+  const y = "y" in panel ? (panel.y ?? 1) : 1;
   const result = useMemo(() => {
     try {
       return liveTable(page, query);
@@ -142,7 +145,7 @@ export function LiveResults({ page, panel, selection, select }: Props) {
   }, [page, query]);
   const geometry = useMemo(
     () =>
-      kind === "table" || typeof result === "string"
+      kind === "table" || kind === "custom" || typeof result === "string"
         ? undefined
         : chartGeometry(result.rows, kind, x, y),
     [result, kind, x, y],
@@ -180,6 +183,15 @@ export function LiveResults({ page, panel, selection, select }: Props) {
       .map((s) => (names.get(s.id) ?? s.id) + " · row " + s.row)
       .join(", ") + (sources.length > 5 ? "…" : "");
   if (!rows.length) return <small>No matching rows</small>;
+  if (kind === "custom")
+    return (
+      <CustomVisual
+        table={result}
+        spec={panel.visual}
+        selection={selection}
+        select={choose}
+      />
+    );
   if (kind === "table") {
     const size = 25,
       start = Math.min(slice, Math.floor((rows.length - 1) / size)) * size;

@@ -1,6 +1,7 @@
 import { ScenarioTable } from "./ScenarioBars";
 import { LinkedPlot } from "./LinkedPlot";
 import { PlotEditor } from "./PlotEditor";
+import { GoalDialog, type AcceptGoal } from "./GoalSeek";
 import type { PlotSettings } from "../plotView";
 import { AskAgentButton } from "./AskAgentButton";
 import { zoomBand } from "../semanticZoom";
@@ -14,6 +15,7 @@ import {
 } from "react";
 import {
   ChartNetwork,
+  Target,
   Maximize2,
   ChartSpline,
   GripVertical,
@@ -92,6 +94,7 @@ export function CurveRegion({
   runChecked,
   checkedUnavailable,
   investigate,
+  applyGoal,
   configure,
   setOutputs,
   branch,
@@ -111,6 +114,7 @@ export function CurveRegion({
   previewOnRelease: boolean;
   vary: (input: string, anchor: Element, value?: number) => void;
   investigate: () => void;
+  applyGoal: AcceptGoal;
   configure: (settings: PlotSettings, units: Record<string, string>) => void;
   finishInput: () => void;
   commands: () => void;
@@ -148,6 +152,7 @@ export function CurveRegion({
       resizing ? resize(geometry.width, geometry.height) : move(geometry.at),
   });
   const [editor, setEditor] = useState<typeof session.document>();
+  const [goal, openGoal] = useState<typeof session.document>();
   const [tab, setTab] = useState<PlotTab>("Response");
   const panel = useId();
   const response = tab === "Response";
@@ -411,6 +416,21 @@ export function CurveRegion({
           }
         }}
       />
+      {goal && (
+        <GoalDialog
+          page={page}
+          plot={plot}
+          close={() => openGoal(undefined)}
+          apply={(id, target, near) => {
+            if (session.document !== goal || page !== session.state)
+              throw Error(
+                "The worksheet changed. Reopen goal seek to review the current values.",
+              );
+            applyGoal(id, target, near);
+            openGoal(undefined);
+          }}
+        />
+      )}
       {editor && (
         <PlotEditor
           page={page}
@@ -436,6 +456,19 @@ export function CurveRegion({
             onClick={() => setEditor(session.document)}
           >
             <Maximize2 size={14} />
+          </button>
+          <button
+            aria-label="Goal seek"
+            title={
+              "Goal seek · Find " +
+              (input?.name || "the input") +
+              " for a target " +
+              outputName(plot.output)
+            }
+            disabled={page !== session.state}
+            onClick={() => openGoal(session.document)}
+          >
+            <Target size={15} />
           </button>
           <button
             aria-label="Investigate"
