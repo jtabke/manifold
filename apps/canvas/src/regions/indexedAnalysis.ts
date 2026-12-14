@@ -1,3 +1,8 @@
+import { lookupUnits, type LookupUnits } from "./lookup.ts";
+import type { IndexedInputs } from "./indexedInputs.ts";
+import { modelColumns } from "./indexedModel.ts";
+import { joins } from "./querySchema.ts";
+import { text } from "./queryColumns.ts";
 import { indexedTransform } from "./indexedTransforms.ts";
 import { validateCustomVisual } from "./customVisual.ts";
 import {
@@ -30,6 +35,9 @@ export {
 } from "./indexedAnalysisSchema.ts";
 
 export type AnalysisRequest = {
+  /** Resolved by the host, never accepted as part of a saved analysis. */
+  inputs?: IndexedInputs;
+  linkedInputs?: IndexedInputs;
   offset: number;
   limit: number;
   buckets?: number;
@@ -50,6 +58,7 @@ export type AnalysisItem = {
   row: number;
   values: (string | number | null)[];
   sourceRow?: number;
+  lookupRows?: number[];
   memberCount: number;
   breakBefore?: number[];
 };
@@ -63,9 +72,17 @@ export type AnalysisResult = {
   metrics?: IndexedMetricResult[];
 };
 
+export function projectionWidth(a: IndexedAnalysis) {
+  return a.columns.length + (a.join?.columns.length ?? 0) + (a.model ? 1 : 0);
+}
+
 export function planIndexedAnalysis(
   source: IndexedCsv,
   analysis: IndexedAnalysis,
+  inputs?: IndexedInputs,
+  // A saved worksheet may have unfinished equations. Validate its shape
+  // without executing the model when recovering or editing a document.
+  structural = false,
 ) {
   fields(analysis, indexedAnalysisSchema.properties);
   const { columns, derive, filters, group, visual } = analysis;
@@ -80,6 +97,63 @@ export function planIndexedAnalysis(
   const { headers, units } = splitHeaders(
     columns.map((i) => source.headers[i]),
   );
+  const { join, model } = analysis;
+  if (join !== undefined) {
+    fields(join, indexedAnalysisSchema.properties.join.properties);
+    const lookup = inputs?.lookup;
+    if (!text(join.source) || !lookup)
+      throw Error("Choose an indexed lookup CSV on this canvas.");
+    checkColumn(join.left, columns.length);
+    checkColumn(join.right, lookup.headers.length);
+    if (
+      !joins.includes(join.method) ||
+      !Array.isArray(join.columns) ||
+      !join.columns.length ||
+      new Set(join.columns).size !== join.columns.length
+    )
+      throw Error(
+        "Choose exact or linear matching and distinct lookup columns.",
+      );
+    for (const c of join.columns) {
+      checkColumn(c, lookup.headers.length);
+      const entry = splitHeaders([lookup.headers[c]]);
+      headers.push(entry.headers[0]);
+      units.push(entry.units[0]);
+    }
+  }
+  if (model !== undefined) {
+    fields(model, indexedAnalysisSchema.properties.model.properties);
+    checkColumn(model.column, headers.length);
+    if (
+      !text(model.input) ||
+      !text(model.output) ||
+      model.input === model.output
+    )
+      throw Error("Choose a worksheet input and a dependent output.");
+    if (model.unit !== undefined) {
+      if (!text(model.unit) || units[model.column])
+        throw Error("Supply an input unit only for a column without one.");
+      units[model.column] = model.unit.trim();
+    }
+    if (!structural && !inputs?.model)
+      throw Error("Resolve the worksheet model before running this analysis.");
+    const prediction = inputs?.model
+      ? modelColumns(inputs.model, units[model.column])
+      : { header: "Model", unit: "" };
+    headers.push(prediction.header);
+    units.push(prediction.unit);
+  }
+  // A model can supply the missing unit of either key. Resolve both only
+  // after applying it, using the raw header when the key is hidden.
+  let keys: LookupUnits | undefined;
+  if (join) {
+    const projected = join.columns.indexOf(join.right);
+    const right =
+      projected < 0
+        ? splitHeaders([inputs!.lookup!.headers[join.right]]).units[0]
+        : units[columns.length + projected];
+    keys = lookupUnits(units[join.left], right);
+  }
   const expressions = appendDerivedColumns(
     headers,
     units,
@@ -93,13 +167,14 @@ export function planIndexedAnalysis(
   if (group !== undefined) checkGroup(group, headers.length);
   if (visual !== undefined)
     validateCustomVisual(visual, group ? group.by.length + 1 : headers.length);
-  return { headers, units, expressions };
+  return { headers, units, expressions, keys };
 }
 export function describeIndexedAnalysis(
   source: IndexedCsv,
   analysis: IndexedAnalysis,
+  inputs?: IndexedInputs,
 ) {
-  const { headers, units } = planIndexedAnalysis(source, analysis);
+  const { headers, units } = planIndexedAnalysis(source, analysis, inputs);
   return analysis.group
     ? summaryColumns({ headers, units }, analysis.group)
     : { headers, units };
@@ -111,6 +186,8 @@ export function validateAnalysisRequest(
   source?: IndexedCsv,
 ) {
   fields(request, {
+    inputs: true,
+    linkedInputs: true,
     offset: true,
     limit: true,
     buckets: true,
@@ -145,14 +222,14 @@ export function validateAnalysisRequest(
   if (request.metrics !== undefined) {
     if (!Array.isArray(request.metrics) || !request.metrics.length)
       throw Error("Choose one or more analysis metrics.");
-    const width = analysis.columns.length + (analysis.derive?.length ?? 0);
+    const width = projectionWidth(analysis) + (analysis.derive?.length ?? 0);
     for (const metric of request.metrics) validateIndexedMetric(metric, width);
   }
   if (request.linked !== undefined) {
     if (!source) throw Error("Choose a source for the linked analysis.");
     fields(request.linked, { analysis: true, selection: true });
     const { analysis: driver, selection } = request.linked;
-    const plan = planIndexedAnalysis(source, driver);
+    const plan = planIndexedAnalysis(source, driver, request.linkedInputs);
     validateIndexedSelection(source, driver, selection);
     return plan;
   }
@@ -163,8 +240,18 @@ export function remapAnalysis(
   previous: IndexedCsv,
   next: IndexedCsv,
 ): IndexedAnalysis {
+  return {
+    ...analysis,
+    columns: remapColumns(analysis.columns, previous, next),
+  };
+}
+export function remapColumns(
+  columns: number[],
+  previous: IndexedCsv,
+  next: IndexedCsv,
+) {
   const indices = new Map(next.headers.map((name, index) => [name, index]));
-  const columns = analysis.columns.map((index) => {
+  return columns.map((index) => {
     const name = previous.headers[index];
     const remapped = indices.get(name);
     if (remapped === undefined)
@@ -175,5 +262,4 @@ export function remapAnalysis(
       );
     return remapped;
   });
-  return { ...analysis, columns };
 }

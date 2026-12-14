@@ -1,4 +1,4 @@
-import { bindingReading } from "./indexedBindings.ts";
+import { bindingReading } from "./indexedReadings.ts";
 /** Disposable worksheet derivation. Accepted state, history and persistence stay in the document. */
 import {
   expressionBody,

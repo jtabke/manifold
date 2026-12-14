@@ -1,3 +1,5 @@
+import type { Page } from "../document";
+import { indexedColumnLabels } from "../indexedInputs";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpRight, Variable, X } from "lucide-react";
@@ -21,6 +23,7 @@ export type BindingActions = {
   revealBinding?: (id: string) => void;
 };
 type Props = BindingActions & {
+  page: Page;
   bind: NonNullable<BindingActions["bind"]>;
   analysis: IndexedAnalysis;
   source: IndexedCsv;
@@ -68,6 +71,7 @@ function valueLabel({ value, unit }: IndexedMetricResult) {
 }
 
 function BindingEditor({
+  page,
   source,
   analysis,
   linked,
@@ -84,10 +88,7 @@ function BindingEditor({
   const base = original?.metric;
   const layer = !analysis.group ? analysis.visual?.layers[0] : undefined;
   const details = useMemo(() => detailAnalysis(analysis), [analysis]);
-  const columns = [
-    ...analysis.columns.map((c) => source.headers[c]),
-    ...(analysis.derive ?? []).map((d) => d.name),
-  ];
+  const columns = indexedColumnLabels(page, source, analysis);
   const [name, setName] = useState(original?.name ?? "");
   const [op, setOp] = useState<Operation>(
     base?.op ?? analysis.group?.op ?? "mean",
@@ -110,7 +111,7 @@ function BindingEditor({
   const incomplete =
     op === "interpolate" && (!at || !Number.isFinite(Number(at)));
   const reading = useAnalysisResult(
-    { source, analysis: details, linked, metric },
+    { page, source, analysis: details, linked, metric },
     0,
     undefined,
     true,

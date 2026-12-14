@@ -1,3 +1,4 @@
+import { indexedReferences } from "./indexedInputs.ts";
 /** Focused reads use existing semantic projections; no computation or DOM access. */
 import { current } from "@manifold/foundation";
 import type { HeadlessWorkspace } from "../headless.ts";
@@ -152,6 +153,10 @@ export function inspectMcpFocus(
       const inputs = new Set(
         Object.values(projection.bindings[region.id] ?? {}),
       );
+      if (region.indexedAnalysis) {
+        for (const id of indexedReferences(region.indexedAnalysis))
+          inputs.add(id);
+      }
       if (region.indexedBinding) {
         const { dataset } = region.indexedBinding;
         inputs.add(dataset);

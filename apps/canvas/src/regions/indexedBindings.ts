@@ -1,6 +1,10 @@
+import { bindingReading, readings, type Reading } from "./indexedReadings.ts";
+export { bindingReading } from "./indexedReadings.ts";
+import { scanInputs } from "./indexedInputs.ts";
+import { projectionWidth } from "./indexedAnalysis.ts";
 import { freeze } from "@manifold/foundation";
 import { parse } from "../notebook/math.ts";
-import type { Page, Region } from "./document.ts";
+import type { Page } from "./document.ts";
 import type { IndexedAnalysis } from "./indexedAnalysis.ts";
 import type { queryIndexedCsv } from "./indexedCsvStore.ts";
 import type { PageEdit } from "./pageEdits.ts";
@@ -23,14 +27,6 @@ export type IndexedBindingView = Omit<IndexedBinding, "dataset"> & {
   result?: IndexedMetricResult;
   error?: string;
 };
-type Reading = { text?: string; result?: IndexedMetricResult; error?: string };
-
-// The projected page has its own immutable array identity. Never put worker
-// results into authored text, an Undo entry or a portable source descriptor.
-const readings = new WeakMap<Region[], ReadonlyMap<string, Reading>>();
-export function bindingReading(page: Page, id: string) {
-  return readings.get(page.regions)?.get(id);
-}
 export function indexedBindingViews(
   page: Page,
   dataset: string,
@@ -70,7 +66,7 @@ export function validateIndexedBinding(page: Page, binding: IndexedBinding) {
     throw Error("Enter a valid worksheet quantity name.");
   validateIndexedMetric(
     metric,
-    analysis.columns.length + (analysis.derive?.length ?? 0),
+    projectionWidth(analysis) + (analysis.derive?.length ?? 0),
   );
 }
 
@@ -117,16 +113,28 @@ export function remapIndexedBindings(
       if (pos < 0) throw missing();
       return pos;
     }
-    const name = previous.derive![index - previous.columns.length].name;
+    const relative = index - previous.columns.length;
+    if (previous.join && relative < previous.join.columns.length) {
+      const column = previous.join.columns[relative];
+      const pos = next.join?.columns.indexOf(column) ?? -1;
+      if (previous.join.source !== next.join?.source || pos < 0)
+        throw missing();
+      return next.columns.length + pos;
+    }
+    if (index < projectionWidth(previous)) {
+      if (!next.model) throw missing();
+      return projectionWidth(next) - 1;
+    }
+    const name = previous.derive![index - projectionWidth(previous)].name;
     const matches =
       next.derive?.flatMap((d, i) =>
-        d.name === name ? [next.columns.length + i] : [],
+        d.name === name ? [projectionWidth(next) + i] : [],
       ) ?? [];
     if (matches.length === 1) return matches[0];
     if (
       matches.includes(index) &&
-      previous.derive?.[index - previous.columns.length].formula ===
-        next.derive?.[index - next.columns.length].formula
+      previous.derive?.[index - projectionWidth(previous)].formula ===
+        next.derive?.[index - projectionWidth(next)].formula
     )
       return index;
     throw missing();
@@ -157,7 +165,15 @@ function plans(page: Page) {
     // The originating chart keeps its visual context. Its quantities, like
     // peer quantities, always describe the active selection.
     const { active } = indexedLinks(page.regions, dataset);
+    let dependencies: ReturnType<typeof scanInputs> = {},
+      error: string | undefined;
+    try {
+      dependencies = scanInputs(page, analysis, active);
+    } catch (e) {
+      error = (e as Error).message;
+    }
     const request = {
+      ...dependencies,
       offset: 0,
       limit: 1,
       metrics: bindings.map((b) => b.metric),
@@ -167,9 +183,10 @@ function plans(page: Page) {
       source,
       analysis,
       request,
+      error,
       bindings.map((b) => [b.id, b.name]),
     ]);
-    return { dataset, source, analysis, bindings, request, key };
+    return { dataset, source, analysis, bindings, request, key, error };
   });
 }
 type Plan = ReturnType<typeof plans>[number];
@@ -187,10 +204,10 @@ export function indexedBindingRuntime(
 ) {
   const scans = new Map<string, Scan>();
   let views = new WeakMap<Page, Page>();
-  let jobs = new WeakMap<Region[], Plan[]>();
+  let jobs = new WeakMap<Page, Plan[]>();
   function tasks(page: Page) {
-    let values = jobs.get(page.regions);
-    if (!values) jobs.set(page.regions, (values = plans(page)));
+    let values = jobs.get(page);
+    if (!values) jobs.set(page, (values = plans(page)));
     return values;
   }
   async function run(plan: Plan, scan: Scan) {
@@ -251,9 +268,13 @@ export function indexedBindingRuntime(
         }
       for (const plan of pending) {
         if (scans.has(plan.dataset)) continue;
-        const scan = { key: plan.key, controller: new AbortController() };
+        const scan: Scan = { key: plan.key, controller: new AbortController() };
         scans.set(plan.dataset, scan);
-        void run(plan, scan);
+        if (plan.error) {
+          scan.results = new Map(
+            plan.bindings.map(({ id }) => [id, freeze({ error: plan.error })]),
+          );
+        } else void run(plan, scan);
       }
     },
     view(page: Page): Page {

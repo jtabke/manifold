@@ -325,6 +325,51 @@ driving analysis clears its selection. A user refresh updates the linked
 cards together and clears the selection. The usual review, document
 conflict checks and Undo apply.
 
+### Join indexed CSVs and evaluate models
+
+Use `inspect_canvas.indexedDatasets` for the two region IDs and raw
+headers. Get worksheet region IDs using `inspect_canvas`. Preview the
+[power comparison](../guides/live-table.md#join-csvs-and-evaluate-a-worksheet-model)
+with the following `inspect_canvas` arguments.
+
+```json
+{
+  "indexedCsv": {
+    "dataset": "<experiment-id>",
+    "analysis": {
+      "columns": [0, 1],
+      "join": {
+        "source": "<supply-csv-id>",
+        "left": 0, "right": 0, "method": "linear", "columns": [1]
+      },
+      "model": {
+        "column": 2, "input": "<supply-region-id>", "output": "<power-region-id>"
+      },
+      "derive": [{"name": "Residual", "formula": "c1 - c3"}]
+    },
+    "metrics": [{"op": "mean", "column": 4}]
+  }
+}
+```
+
+Both steps are optional. The left key indexes the primary projection.
+The right key and return columns index the raw lookup file. Use `exact`
+or `linear` with unique, compatible keys. The response includes
+`lookupDataset`, `lookupDigest` and, on matched observations, one-based
+`lookupRows`. Use a raw read on the lookup ID to trace these rows.
+Interpolation returns two rows. Use `membersOf` for grouped results.
+
+The model input column indexes the projection followed by the joined
+columns. Use `model.unit` only for an unlabeled measurement. The prediction
+comes next, followed by derived columns. Inspect `modelDependencies` for
+worksheet IDs. Only the host resolves snapshots and equation definitions.
+
+Save or replace the complete analysis with `setIndexedAnalysis`, or pass
+it to `addLinkedAnalysis`. In a guarded edit, `join.source`, `model.input`
+and `model.output` also accept earlier creation aliases. Remove a step by
+omitting it and updating dependent column indices. Check
+`inspect_dependencies` before deleting a source. Use normal review and Undo.
+
 ### Bind live CSV quantities
 
 Read `capabilities.canvas.indexedBindings`. To preview several statistics

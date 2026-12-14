@@ -1,3 +1,4 @@
+import { indexedReferences } from "./indexedInputs.ts";
 import { liveViewReferences } from "./liveView.ts";
 import { studyReferences } from "./investigations.ts";
 import type { Artifact } from "./artifactSampling.ts";
@@ -121,12 +122,17 @@ export function worksheetDeletionReferences(
         true,
       );
     for (const region of page.regions)
-      if (region.source || region.indexedBinding)
+      if (region.source || region.indexedBinding || region.indexedAnalysis)
         add(
           region.id,
           "Worksheet region",
           regionLabel(region.id),
-          [region.source?.dataset ?? region.indexedBinding?.dataset],
+          [
+            region.source?.dataset ?? region.indexedBinding?.dataset,
+            ...(region.indexedAnalysis
+              ? indexedReferences(region.indexedAnalysis)
+              : []),
+          ],
           true,
         );
     for (const plot of page.plots)

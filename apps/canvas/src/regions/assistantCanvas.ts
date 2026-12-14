@@ -1989,6 +1989,21 @@ export function editCanvas(
           })()
       : id;
   };
+  const indexedSpec = (value: unknown) => {
+    const analysis = object(value) as IndexedAnalysis;
+    const { join, model } = analysis;
+    return {
+      ...analysis,
+      ...(join && { join: { ...join, source: target(join.source) } }),
+      ...(model && {
+        model: {
+          ...model,
+          input: target(model.input),
+          output: target(model.output),
+        },
+      }),
+    };
+  };
   const extraLines = (value: unknown) => {
     if (!Array.isArray(value)) throw Error("Expected an array of output IDs.");
     return value.map(target);
@@ -2261,9 +2276,7 @@ export function editCanvas(
     } else if (operation === "setIndexedAnalysis") {
       session.setIndexedAnalysis(
         target(edit.dataset),
-        edit.analysis === null
-          ? null
-          : (object(edit.analysis) as IndexedAnalysis),
+        edit.analysis === null ? null : indexedSpec(edit.analysis),
       );
     } else if (operation === "bindIndexedQuantity") {
       if (typeof edit.name !== "string")
@@ -2282,9 +2295,7 @@ export function editCanvas(
     } else if (operation === "addLinkedAnalysis") {
       created = session.addLinkedAnalysis(
         target(edit.dataset),
-        edit.analysis === undefined
-          ? undefined
-          : (object(edit.analysis) as IndexedAnalysis),
+        edit.analysis === undefined ? undefined : indexedSpec(edit.analysis),
         edit.at === undefined ? undefined : at(edit.at),
       );
     } else if (operation === "setIndexedSelection") {

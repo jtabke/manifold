@@ -6,6 +6,9 @@ import {
   describeIndexedAnalysis,
   type IndexedAnalysis,
 } from "../indexedAnalysis";
+import type { Page } from "../document";
+import { resolveIndexedInputs } from "../indexedInputs";
+import { IndexedRowSteps, Projection } from "./IndexedRowSteps";
 import { comparisons, summaries } from "../querySchema";
 import type { IndexedFilter } from "../indexedSelection";
 import type { IndexedCsv } from "../indexedCsv";
@@ -20,6 +23,8 @@ import {
 import "../styles/indexedAnalysis.css";
 
 type Props = {
+  page: Page;
+  dataset: string;
   source: IndexedCsv;
   analysis?: IndexedAnalysis;
   linked?: IndexedFilter;
@@ -34,94 +39,6 @@ const sequenceExamples = [
   ["cumulativeIntegral", "Cumulative integral"],
 ] as const;
 
-function Projection({
-  headers,
-  columns,
-  update,
-}: {
-  headers: string[];
-  columns: number[];
-  update: (c: number[]) => void;
-}) {
-  const [filter, search] = useState("");
-  const [start, setStart] = useState(0);
-  const query = filter.toLowerCase();
-  const visible = headers.flatMap((name, i) =>
-    name.toLowerCase().includes(query) ? [i] : [],
-  );
-  const matches = new Set(visible);
-  const step = 12;
-  return (
-    <details className="ia-columns" open={headers.length <= 8}>
-      <summary>
-        Columns{" "}
-        <small>
-          {columns.length} of {headers.length}
-        </small>
-      </summary>
-      {headers.length > step && (
-        <input
-          type="search"
-          aria-label="Find column"
-          placeholder="Find a column"
-          value={filter}
-          onChange={(e) => {
-            search(e.target.value);
-            setStart(0);
-          }}
-        />
-      )}
-      <div className="ia-choice">
-        {visible.slice(start, start + step).map((i) => {
-          const position = columns.indexOf(i);
-          return (
-            <label key={i} title={headers[i]}>
-              <input
-                type="checkbox"
-                aria-label={headers[i]}
-                checked={position >= 0}
-                onChange={(e) =>
-                  update(
-                    e.target.checked
-                      ? [...columns, i]
-                      : columns.filter((c) => c !== i),
-                  )
-                }
-              />
-              <span>{headers[i]}</span>
-              {position >= 0 && <code>c{position}</code>}
-            </label>
-          );
-        })}
-      </div>
-      <div className="ia-bar">
-        <button onClick={() => update([...new Set([...columns, ...visible])])}>
-          Select all
-        </button>
-        <button onClick={() => update(columns.filter((c) => !matches.has(c)))}>
-          Clear
-        </button>
-        {visible.length > step && (
-          <>
-            <button
-              className="ia-right"
-              disabled={!start}
-              onClick={() => setStart(start - step)}
-            >
-              Previous
-            </button>
-            <button
-              disabled={start + step >= visible.length}
-              onClick={() => setStart(start + step)}
-            >
-              Next
-            </button>
-          </>
-        )}
-      </div>
-    </details>
-  );
-}
 function Filters({
   columns,
   filters,
@@ -309,6 +226,8 @@ function Summary({
 }
 
 export function IndexedAnalysisEditor({
+  page,
+  dataset,
   source,
   analysis,
   linked,
@@ -322,9 +241,27 @@ export function IndexedAnalysisEditor({
   const [error, setError] = useState("");
   const [shifted, review] = useState(false);
   const [design, showDesign] = useState(false);
-  const { columns, derive = [], filters = [], group, visual } = draft;
-  const names = [
+  const {
+    columns,
+    join,
+    model,
+    derive = [],
+    filters = [],
+    group,
+    visual,
+  } = draft;
+  const lookup =
+    join && page.regions.find((r) => r.id === join.source)?.indexedCsv;
+  const raw = [
     ...columns.map((c) => source.headers[c]),
+    ...(join?.columns.map(
+      (c) => lookup?.headers[c] ?? "Missing lookup column",
+    ) ?? []),
+  ];
+  const formulaStart = raw.length + Number(!!model);
+  let names = [
+    ...raw,
+    ...(model ? ["Prediction"] : []),
     ...derive.map((d) => d.name),
   ];
   const patch = <K extends keyof IndexedAnalysis>(
@@ -338,7 +275,8 @@ export function IndexedAnalysisEditor({
     setError("");
   };
   const changeColumns = (next: number[]) => {
-    if (derive.length || filters.length || group || visual) review(true);
+    if (join || model || derive.length || filters.length || group || visual)
+      review(true);
     patch("columns", next);
   };
   const changeFormula = (i: number, data: Partial<(typeof derive)[number]>) =>
@@ -367,12 +305,14 @@ export function IndexedAnalysisEditor({
       ]
     : names;
   try {
-    output = columnLabels(describeIndexedAnalysis(source, draft));
+    const inputs = resolveIndexedInputs(page, draft);
+    output = columnLabels(describeIndexedAnalysis(source, draft, inputs));
+    if (!group) names = output;
   } catch (e) {
     warning = (e as Error).message;
   }
   const reading = useAnalysisResult(
-    { source, analysis: draft, linked },
+    { page, source, analysis: draft, linked },
     0,
     undefined,
     true,
@@ -433,10 +373,37 @@ export function IndexedAnalysisEditor({
                 columns={columns}
                 update={changeColumns}
               />
+              <IndexedRowSteps
+                page={page}
+                dataset={dataset}
+                draft={draft}
+                raw={raw}
+                changeJoin={(next) => {
+                  if (
+                    (model ||
+                      derive.length ||
+                      filters.length ||
+                      group ||
+                      visual) &&
+                    (join?.source !== next?.source ||
+                      join?.columns !== next?.columns)
+                  )
+                    review(true);
+                  patch("join", next);
+                }}
+                changeModel={(next) => {
+                  if (
+                    (derive.length || filters.length || group || visual) &&
+                    !!model !== !!next
+                  )
+                    review(true);
+                  patch("model", next);
+                }}
+              />
               {shifted && (
                 <small>
-                  Column positions changed. Check formula references, filters
-                  and chart axes before saving.
+                  Column positions changed. Check keys, model inputs, formula
+                  references, filters and chart axes before saving.
                 </small>
               )}
               <section className="ia-step">
@@ -462,9 +429,10 @@ export function IndexedAnalysisEditor({
                         ([key]) => key === op,
                       )?.[1];
                       if (!title) return;
-                      const y = derive.length
-                        ? names.length - 1
-                        : Math.min(1, columns.length - 1);
+                      const y =
+                        derive.length || join || model
+                          ? names.length - 1
+                          : Math.min(1, columns.length - 1);
                       const second = op.startsWith("rolling") ? "5" : "c0";
                       let name: string = title;
                       for (let n = 2; names.includes(name); n++)
@@ -496,7 +464,7 @@ export function IndexedAnalysisEditor({
                 )}
                 {derive.map((d, i) => (
                   <div key={i} className="ia-formula">
-                    <code>c{columns.length + i}</code>
+                    <code>c{formulaStart + i}</code>
                     <input
                       aria-label={"Formula " + (i + 1) + " name"}
                       value={d.name}

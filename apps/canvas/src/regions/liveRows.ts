@@ -1,6 +1,7 @@
 /** Evaluate a prepared live table against immutable CSV observations and the active worksheet. */
 import { unitLabel, type Quantity } from "../notebook/math.ts";
 import type { Page } from "./document.ts";
+import { createLookup, lookupUnits } from "./lookup.ts";
 import { measurementUnit } from "./dataSources.ts";
 import {
   project,
@@ -20,7 +21,6 @@ import {
   Summary,
   summaryColumns,
   toBase,
-  type Value,
 } from "./liveValues.ts";
 export { summaryColumns };
 
@@ -33,82 +33,22 @@ function records(
     sources: [{ id: source, row: i + 1 }],
   }));
   if (!join || !right) return rows;
-  const a = measurementUnit(units[join.left]);
-  const b = measurementUnit(units[left.headers.length + join.right]);
-  if (!sameResponseUnits(a, b))
-    throw Error("Use matching units on both join keys.");
-  const key = (v: Value, unit: Quantity) => {
-    if (typeof v === "number") {
-      const normalized = toBase(unit, v);
-      if (!Number.isFinite(normalized))
-        throw Error("A join key is outside the numeric range.");
-      return normalized;
-    }
-    if (
-      v !== null &&
-      (join.method === "linear" ||
-        units[join.left] ||
-        units[left.headers.length + join.right])
-    )
-      throw Error(
-        "Use numeric values for interpolation and unit-bearing join keys.",
-      );
-    return v;
-  };
-  const lookup = new Map<string | number, LiveRow>();
+  const lookup = createLookup(
+    join.method,
+    lookupUnits(units[join.left], units[left.headers.length + join.right]),
+    right.headers.length,
+  );
   right.rows.forEach((r, i) => {
-    const values = r.map(cell),
-      k = key(values[join.right], b);
-    if (k === null) return;
-    if (lookup.has(k))
-      throw Error("The lookup CSV must have unique join keys.");
-    lookup.set(k, { values, sources: [{ id: join.source, row: i + 1 }] });
+    const values = r.map(cell);
+    lookup.add(values[join.right], i + 1, values);
   });
-  const keys =
-    join.method === "linear"
-      ? [...lookup.keys()]
-          .filter((v): v is number => typeof v === "number")
-          .sort((a, b) => a - b)
-      : [];
-  function interpolate(k: number): LiveRow | undefined {
-    let lo = 0,
-      hi = keys.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (keys[mid] < k) lo = mid + 1;
-      else hi = mid;
-    }
-    if (lo === 0 || lo === keys.length) return;
-    const x = keys[lo - 1],
-      y = keys[lo],
-      l = lookup.get(x)!,
-      r = lookup.get(y)!;
-    const t = (k - x) / (y - x);
-    if (!Number.isFinite(t) || !Number.isFinite(y - x)) return;
-    return {
-      values: l.values.map((v, i) => {
-        const w = r.values[i];
-        return typeof v === "number" && typeof w === "number"
-          ? finiteValue((1 - t) * v + t * w)
-          : null;
-      }),
-      sources: [...l.sources, ...r.sources],
-    };
-  }
+  const append = lookup.finish();
   for (const row of rows) {
-    const k = key(row.values[join.left], a);
-    const other =
-      k === null
-        ? undefined
-        : (lookup.get(k) ??
-          (typeof k === "number" ? interpolate(k) : undefined));
-    if (other) {
-      row.values.push(...other.values);
-      for (const item of other.sources) {
-        if (item.id !== source || item.row !== row.sources[0].row)
-          row.sources.push(item);
-      }
-    } else for (let i = 0; i < right.headers.length; i++) row.values.push(null);
+    const contributors = append(row.values, join.left);
+    if (contributors)
+      for (const n of contributors)
+        if (join.source !== source || n !== row.sources[0].row)
+          row.sources.push({ id: join.source, row: n });
   }
   return rows;
 }

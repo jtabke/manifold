@@ -320,7 +320,30 @@ export function assistantReviewChanges(
         if (analysisChanged) {
           if (!analysis) parts.push("No analysis");
           else {
-            const { columns, derive, filters, group, visual } = analysis;
+            const { columns, join, model, derive, filters, group, visual } =
+              analysis;
+            if (join)
+              parts.push(
+                join.method +
+                  " join on c" +
+                  join.left +
+                  " with " +
+                  join.source +
+                  " column " +
+                  join.right +
+                  ", returning " +
+                  join.columns.join(", "),
+              );
+            if (model)
+              parts.push(
+                "Predict " +
+                  model.output +
+                  " using c" +
+                  model.column +
+                  (model.unit ? " " + model.unit : "") +
+                  " for " +
+                  model.input,
+              );
             parts.push(
               visual
                 ? visual.layers.map((l) => l.mark).join(" + ")

@@ -1,5 +1,5 @@
-/** Block-wise evaluation. Only the requested page, chart sample and one
- * accumulator per distinct group survive the scan. */
+/** Block-wise evaluation. Keep the requested page, chart sample, projected lookup
+ * columns, sequence windows and one accumulator per distinct group. */
 import { CSV_WORK_SLOTS } from "./csvCapacity.ts";
 import { visualDatum, type CustomVisualSpec } from "./customVisual.ts";
 import {
@@ -10,6 +10,11 @@ import {
   type AnalysisResult,
   type AnalysisItem,
 } from "./indexedAnalysis.ts";
+import {
+  indexedRows,
+  type ReadLookup,
+  type PreparedRows,
+} from "./indexedRowEngine.ts";
 import { createMetric } from "./indexedMetrics.ts";
 import type { IndexedCsv } from "./indexedCsv.ts";
 import type { CsvBlock } from "./indexedCsvEngine.ts";
@@ -17,7 +22,6 @@ import { selectionPredicate, type IndexedFilter } from "./indexedSelection.ts";
 import {
   cell,
   matches,
-  prepareDerivedValues,
   Summary,
   summaryColumns,
   type Value,
@@ -144,11 +148,10 @@ export function scanColumns(
 function prepareLinkedFilter(
   scan: number[],
   { analysis, selection }: IndexedFilter,
-  { units, expressions }: ReturnType<typeof planIndexedAnalysis>,
+  rows: PreparedRows,
 ) {
   const indices = new Map(scan.map((column, i) => [column, i]));
   const projection = analysis.columns.map((column) => indices.get(column)!);
-  const derive = prepareDerivedValues(units, projection.length, expressions);
   const filters = analysis.filters ?? [];
   const selected = selectionPredicate(analysis, selection, "source");
   return {
@@ -156,11 +159,11 @@ function prepareLinkedFilter(
       const values: Value[] = [];
       for (const index of projection)
         values.push(cell(block.columns[index][i]));
-      derive.append(values);
+      rows.append(values);
       for (const filter of filters) if (!matches(values, filter)) return false;
       return selected(values, row);
     },
-    finish: () => derive.finish(analysis.group),
+    finish: rows.finish,
   };
 }
 
@@ -169,14 +172,23 @@ export async function evaluateIndexedAnalysis(
   source: IndexedCsv,
   analysis: IndexedAnalysis,
   request: AnalysisRequest,
+  readLookup?: ReadLookup,
 ): Promise<AnalysisResult> {
-  const { headers, units, expressions } = planIndexedAnalysis(source, analysis);
+  const plan = planIndexedAnalysis(source, analysis, request.inputs);
+  const { headers, units } = plan;
   const driver = validateAnalysisRequest(analysis, request, source);
   const scan = scanColumns(analysis, request);
-  const linked = driver && prepareLinkedFilter(scan, request.linked!, driver);
+  const prepare = indexedRows(readLookup);
+  const rows = await prepare(analysis, plan, request.inputs);
+  const linked =
+    driver &&
+    prepareLinkedFilter(
+      scan,
+      request.linked!,
+      await prepare(request.linked!.analysis, driver, request.linkedInputs),
+    );
   const { columns, filters = [], group, visual } = analysis;
   const { offset, limit, membersOf, buckets } = request;
-  const derive = prepareDerivedValues(units, columns.length, expressions);
   const sample =
     visual && buckets
       ? visualSample(
@@ -190,12 +202,18 @@ export async function evaluateIndexedAnalysis(
   let matched = 0,
     total = 0,
     seen = 0;
-  function emit(values: Value[], memberCount: number, sourceRow?: number) {
+  function emit(
+    values: Value[],
+    memberCount: number,
+    sourceRow?: number,
+    lookupRows?: number[],
+  ) {
     const row = ++total;
     const onPage = row > offset && row <= offset + limit;
     if (!onPage && !sample) return;
     const item: AnalysisItem = { row, values, memberCount };
     if (sourceRow !== undefined) item.sourceRow = sourceRow;
+    if (lookupRows) item.lookupRows = lookupRows;
     if (onPage) items.push(item);
     sample?.add(item);
   }
@@ -229,14 +247,14 @@ export async function evaluateIndexedAnalysis(
       // Evaluate each sequence in source order, before either view's
       // filters. A brush changes membership without changing the values
       // that made a record eligible for that brush.
-      derive.append(values);
+      const lookupRows = rows.append(values);
       if (linked && !linked.accepts(block, i, sourceRow)) continue;
       for (const filter of filters)
         if (!matches(values, filter)) continue records;
       matched++;
       if (metrics) for (const metric of metrics) metric.add(values);
       if (!group) {
-        emit(values, 1, sourceRow);
+        emit(values, 1, sourceRow, lookupRows);
         continue;
       }
       const key =
@@ -253,7 +271,7 @@ export async function evaluateIndexedAnalysis(
             keys.clear();
           }
         }
-        if (target === key) emit(values, 1, sourceRow);
+        if (target === key) emit(values, 1, sourceRow, lookupRows);
         continue;
       }
       let acc = groups.get(key);
@@ -264,7 +282,7 @@ export async function evaluateIndexedAnalysis(
   if (seen !== source.rows)
     throw Error("The indexed CSV is incomplete. Refresh the source.");
   linked?.finish();
-  derive.finish(group);
+  rows.finish();
   if (membersOf !== undefined && target === undefined)
     throw Error("Choose an existing summary row to inspect its contributors.");
   let result = { headers, units };

@@ -60,6 +60,7 @@ takes you to the original measurement.
 
 Choose **Analyze** to calculate new columns, filter records, summarize groups
 and layer charts across the [full local CSV](live-table.md#analyze-a-local-csv).
+Use **Join CSV** and **Apply model** to [compare measurements and worksheet predictions](live-table.md#join-csvs-and-evaluate-a-worksheet-model).
 Select a mark to inspect its source row or the records in a group.
 Choose **Add linked view** to [connect charts and tables](live-table.md#link-charts-and-tables).
 In a linked analysis, select a mark or drag a numeric range to filter
@@ -68,7 +69,7 @@ Choose **Bind quantity** to [use the selection in worksheet equations](live-tabl
 For a running average or a rate of change, [transform a sequence](live-table.md#transform-a-sequence)
 in the analysis editor.
 **Extract** copies a range and chosen columns into a portable worksheet
-table for equation bindings, joins and investigations.
+table for offline use and investigations.
 
 **Keep the original CSV with your workspace file.** A local table stores
 its values in this browser. On another device, use **Refresh** to select the

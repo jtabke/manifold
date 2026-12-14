@@ -12,5 +12,11 @@ serveCsvJob<AnalysisJob>(async ({ source, analysis, request }) => {
     source.rows,
     scanColumns(analysis, request),
   );
-  return evaluateIndexedAnalysis(blocks, source, analysis, request);
+  return evaluateIndexedAnalysis(
+    blocks,
+    source,
+    analysis,
+    request,
+    (lookup, columns) => scheduledBlocks(lookup, 1, lookup.rows, columns),
+  );
 });

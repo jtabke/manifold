@@ -519,6 +519,8 @@ export function WorksheetLayer({
           />
         ) : region.indexedCsv ? (
           <IndexedCsvRegion
+            page={page}
+            dataset={id}
             key={region.indexedCsv.key}
             source={region.indexedCsv}
             analysis={region.indexedAnalysis}

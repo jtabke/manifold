@@ -1,3 +1,5 @@
+import type { Page } from "../document";
+import { indexedColumnLabels, scanInputs } from "../indexedInputs";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -24,7 +26,7 @@ import { queryIndexedCsv } from "../indexedCsvStore";
 import { CustomVisual } from "./CustomVisual";
 import { columnLabels } from "./LiveQueryEditor";
 
-type Input = { source: IndexedCsv; analysis: IndexedAnalysis };
+type Input = { page: Page; source: IndexedCsv; analysis: IndexedAnalysis };
 export type AnalysisLinks = {
   count: number;
   hasBindings?: boolean;
@@ -36,14 +38,13 @@ export type AnalysisLinks = {
 };
 
 function selectionLabel(
+  page: Page,
   source: IndexedCsv,
   { analysis, selection }: IndexedFilter,
 ) {
   if ("row" in selection) return "Row " + fmt(selection.row);
-  const column = (i: number) =>
-    i < analysis.columns.length
-      ? source.headers[analysis.columns[i]]
-      : analysis.derive![i - analysis.columns.length].name;
+  const labels = indexedColumnLabels(page, source, analysis);
+  const column = (i: number) => labels[i];
   if ("keys" in selection)
     return (
       selection.keys
@@ -63,16 +64,18 @@ function selectionLabel(
 }
 
 export function LinkedSelectionStatus({
+  page,
   source,
   links,
   raw = false,
 }: {
+  page: Page;
   source: IndexedCsv;
   links?: AnalysisLinks;
   raw?: boolean;
 }) {
   if (!links?.active) return null;
-  const label = selectionLabel(source, links.active);
+  const label = selectionLabel(page, source, links.active);
   return (
     <div className="ia-linked-selection" role="status">
       <span title={label}>
@@ -112,6 +115,7 @@ const fmt = (n: number) => n.toLocaleString();
 
 export function useAnalysisResult(
   {
+    page,
     source,
     analysis,
     linked,
@@ -122,9 +126,29 @@ export function useAnalysisResult(
   preview = false,
   disabled = false,
 ) {
+  // Ignore unrelated worksheet edits but invalidate immediately when the
+  // response, active scenario, lookup snapshot or selection driver changes.
+  const dependencies = useMemo(() => {
+    try {
+      const inputs = scanInputs(page, analysis, linked);
+      return { inputs, key: JSON.stringify(inputs) };
+    } catch (e) {
+      const error = (e as Error).message;
+      return { error, key: "error:" + error };
+    }
+  }, [page, analysis, linked?.analysis]);
   const request = useMemo(
-    () => ({ source, analysis, offset, membersOf, linked, metric }),
+    () => ({
+      source,
+      analysis,
+      offset,
+      membersOf,
+      linked,
+      metric,
+      dependencies,
+    }),
     [
+      dependencies.key,
       source,
       analysis,
       offset,
@@ -143,6 +167,10 @@ export function useAnalysisResult(
   const active = useRef<AbortController | null>(null);
   useEffect(() => {
     if (disabled) return;
+    if (request.dependencies.error) {
+      setState({ request, error: request.dependencies.error });
+      return;
+    }
     const job = new AbortController();
     active.current = job;
     const timer = setTimeout(
@@ -151,6 +179,7 @@ export function useAnalysisResult(
           source,
           analysis,
           {
+            ...request.dependencies.inputs,
             offset,
             ...(linked && { linked }),
             limit: metric ? 1 : pageSize,
@@ -292,6 +321,12 @@ export function AnalysisTable({
                   ) : (
                     label
                   )}
+                  {!!item.lookupRows?.length && (
+                    <small title="Contributing rows in the lookup CSV">
+                      {" "}
+                      · Lookup {item.lookupRows.map(fmt).join(", ")}
+                    </small>
+                  )}
                 </th>
                 {item.values.map((v, i) => (
                   <td key={i} title={v === null ? "Missing value" : String(v)}>
@@ -396,6 +431,7 @@ export function AnalysisVisual({
 }
 
 export function IndexedAnalysisResult({
+  page,
   source,
   analysis,
   links,
@@ -411,6 +447,7 @@ export function IndexedAnalysisResult({
     <section className="ia-result" aria-label="Saved analysis">
       <ResultPage
         key={key}
+        page={page}
         source={source}
         analysis={analysis}
         links={links}
@@ -426,6 +463,7 @@ export function IndexedAnalysisResult({
 // Reset paging and group ordinals when the incoming filter changes. Keep
 // a reader's chosen table or chart open while the matching records update.
 function ResultPage({
+  page: worksheet,
   source,
   analysis,
   links,
@@ -446,7 +484,7 @@ function ResultPage({
   const [group, setGroup] = useState<{ row: number; offset: number }>();
   const start = group?.offset ?? offset;
   const reading = useAnalysisResult(
-    { source, analysis, linked },
+    { page: worksheet, source, analysis, linked },
     start,
     group?.row,
   );
@@ -517,7 +555,11 @@ function ResultPage({
           </small>
         )}
       </div>
-      <LinkedSelectionStatus source={source} links={interactive} />
+      <LinkedSelectionStatus
+        page={worksheet}
+        source={source}
+        links={interactive}
+      />
       {!result ? (
         <AnalysisStatus reading={reading} />
       ) : chart && !group ? (

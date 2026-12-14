@@ -1,3 +1,4 @@
+import { scanInputs } from "./indexedInputs.ts";
 import { freeze } from "@manifold/foundation";
 import type { IndexedMetric } from "./indexedMetricSchema.ts";
 import { indexedLinks } from "./indexedLinks.ts";
@@ -172,7 +173,6 @@ export async function inspectIndexedCsv(
         : (request.analysis as IndexedAnalysis);
     if (!analysis)
       throw Error("Provide an analysis or save one on this indexed CSV first.");
-    const plan = planIndexedAnalysis(source, analysis);
     const buckets =
       request.buckets === undefined ? undefined : checkBuckets(request.buckets);
     const membersOf = request.membersOf as number | undefined;
@@ -185,7 +185,10 @@ export async function inspectIndexedCsv(
     const metrics = request.metrics as IndexedMetric[] | undefined;
     const linked =
       metrics !== undefined || driver !== dataset ? active : undefined;
+    const dependencies = scanInputs(session.state, analysis, linked);
+    const plan = planIndexedAnalysis(source, analysis, dependencies.inputs);
     const range = {
+      ...dependencies,
       ...(linked ? { linked } : {}),
       ...(metrics !== undefined ? { metrics } : {}),
       offset,
@@ -215,6 +218,13 @@ export async function inspectIndexedCsv(
     );
     return freeze({
       ...info,
+      ...(analysis.join && {
+        lookupDataset: analysis.join.source,
+        lookupDigest: dependencies.inputs!.lookup!.digest,
+      }),
+      ...(dependencies.inputs?.model && {
+        modelDependencies: dependencies.inputs.model.dependencies,
+      }),
       ...(linked ? { filteredBy: driver } : {}),
       ...(result.metrics ? { metrics: result.metrics } : {}),
       columns,

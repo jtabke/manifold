@@ -5,6 +5,8 @@ import { column, liveQuerySchema, type LiveQuery } from "./querySchema.ts";
  * this projection, so a refresh can remap reordered source columns once. */
 export type IndexedAnalysis = {
   columns: number[];
+  join?: NonNullable<LiveQuery["join"]> & { columns: number[] };
+  model?: LiveQuery["model"];
   derive?: LiveQuery["derive"];
   filters?: NonNullable<LiveQuery["filter"]>[];
   group?: LiveQuery["group"];
@@ -18,6 +20,26 @@ export const indexedAnalysisSchema = {
   type: "object",
   properties: {
     columns: { type: "array", items: column, minItems: 1, uniqueItems: true },
+    join: {
+      ...shared.join,
+      properties: {
+        ...shared.join.properties,
+        columns: {
+          type: "array",
+          items: column,
+          minItems: 1,
+          uniqueItems: true,
+        },
+      },
+      required: [...shared.join.required, "columns"],
+      description:
+        "Use an indexed dataset region ID as source. Match projected left to raw right. Append raw lookup columns in order. Exact or linear matching uses unique, unit-compatible keys and preserves left records.",
+    },
+    model: {
+      ...shared.model,
+      description:
+        "Use worksheet input and dependent output region IDs. Supply a projected or joined input column and optional unit for unlabeled data. Append the prediction before formulas.",
+    },
     derive: { ...shared.derive, description: sequenceHelp },
     filters: { type: "array", items: shared.filter },
     group: shared.group,
@@ -27,5 +49,5 @@ export const indexedAnalysisSchema = {
   additionalProperties: false,
 };
 export const indexedAnalysisHelp =
-  "Choose columns as an ordered list of distinct zero-based source indices. References c0, c1, ... and filter/group indices use this projected order, followed by earlier derive entries {name, formula}. Bracketed header units apply. All filters {column, op, value} must match. A group {by, column, op} returns grouping keys then one mean, sum, min, max or count of present values. Use by:[] for one total. Visual layers use zero-based final result columns. Rows and aggregates use the full local snapshot. Marks are sampled. Inspect membersOf to trace a summary to original rows. " +
+  "Choose columns as an ordered list of distinct zero-based source indices. Column order is projection, join.columns, model prediction, then derive entries {name, formula}. Use these positions for c0, c1, ... and filter/group indices. Optional join:{source,left,right,method,columns} uses another indexed dataset ID, projected left key, raw right key and raw return columns. Use exact for unique matches or linear for interpolation between numeric keys. Read lookupRows for one-based contributing right records. Optional model:{column,input,output,unit?} evaluates a worksheet input and dependent equation by region ID at each projected or joined measurement. Supply unit only for an unlabeled column. Bracketed header units apply. All filters {column, op, value} must match. A group {by, column, op} returns grouping keys then one mean, sum, min, max or count of present values. Use by:[] for one total. Visual layers use zero-based final result columns. Rows and aggregates use the full local snapshot. Marks are sampled. Inspect membersOf to trace a summary to original rows. " +
   sequenceHelp;

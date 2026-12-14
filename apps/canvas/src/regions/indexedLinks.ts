@@ -94,10 +94,18 @@ export function unlinkAnalysis(edit: PageEdit, id: string) {
 
 export function detailAnalysis({
   columns,
+  join,
+  model,
   derive,
   filters,
 }: IndexedAnalysis): IndexedAnalysis {
-  return { columns, ...(derive && { derive }), ...(filters && { filters }) };
+  return {
+    columns,
+    ...(join && { join }),
+    ...(model && { model }),
+    ...(derive && { derive }),
+    ...(filters && { filters }),
+  };
 }
 
 type Frame = Point & { id: string; width: number; height: number };

@@ -24,6 +24,10 @@ function scanKey(analysis: IndexedAnalysis, request: AnalysisRequest) {
   const { membersOf, buckets } = request;
   return JSON.stringify([
     columns,
+    analysis.join,
+    analysis.model,
+    request.inputs,
+    request.linkedInputs,
     derive,
     filters,
     group,
@@ -75,7 +79,7 @@ export function analysisPages(
     signal?: AbortSignal,
   ): Promise<AnalysisResult> => {
     signal?.throwIfAborted();
-    const plan = planIndexedAnalysis(source, analysis);
+    const plan = planIndexedAnalysis(source, analysis, request.inputs);
     validateAnalysisRequest(analysis, request, source);
     const { offset, limit } = request;
     const query = scanKey(analysis, request);

@@ -1,3 +1,4 @@
+import { lookupSource } from "./indexedInputs.ts";
 import { validateIndexedBindings } from "./indexedBindings.ts";
 import { validateIndexedLinks } from "./indexedLinks.ts";
 import { planIndexedAnalysis } from "./indexedAnalysis.ts";
@@ -189,8 +190,17 @@ export function validateWorkspaceData(
         fail();
       if (r.indexedView !== undefined)
         validateIndexedCsvView(r.indexedCsv, r.indexedView);
-      if (r.indexedAnalysis !== undefined && !validatedAnalyses.has(r)) {
-        planIndexedAnalysis(r.indexedCsv, r.indexedAnalysis);
+      if (
+        r.indexedAnalysis !== undefined &&
+        (!validatedAnalyses.has(r) ||
+          r.indexedAnalysis.join ||
+          r.indexedAnalysis.model)
+      ) {
+        const a = r.indexedAnalysis;
+        const lookup = lookupSource(p, a);
+        planIndexedAnalysis(r.indexedCsv, a, { lookup }, true);
+        if (a.model && (!ids.has(a.model.input) || !ids.has(a.model.output)))
+          fail();
         if (deeplyFrozen(r)) validatedAnalyses.add(r);
       }
     }

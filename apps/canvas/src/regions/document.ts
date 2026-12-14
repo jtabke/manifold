@@ -1,3 +1,4 @@
+import { resolveIndexedInputs } from "./indexedInputs.ts";
 import {
   indexedBindingRuntime,
   remapIndexedBindings,
@@ -19,6 +20,7 @@ import {
 } from "./indexedSelection.ts";
 import {
   planIndexedAnalysis,
+  remapColumns,
   type IndexedAnalysis,
 } from "./indexedAnalysis.ts";
 import {
@@ -958,6 +960,22 @@ export class RegionSession {
       const copy = next.regions.at(-1)!;
       if (region.indexedLink || region.indexedSelection)
         detachIndexedLink(copy);
+      if (region.indexedAnalysis) {
+        const { join, model } = region.indexedAnalysis;
+        copy.indexedAnalysis = {
+          ...region.indexedAnalysis,
+          ...(join && {
+            join: { ...join, source: mapping.get(join.source) ?? join.source },
+          }),
+          ...(model && {
+            model: {
+              ...model,
+              input: mapping.get(model.input) ?? model.input,
+              output: mapping.get(model.output) ?? model.output,
+            },
+          }),
+        };
+      }
       if (region.indexedBinding) {
         const { dataset } = region.indexedBinding;
         const name = names.get(region.id)!;
@@ -1150,9 +1168,28 @@ export class RegionSession {
       region = edit.region(id);
     if (!region?.indexedCsv || region.indexedCsv.key !== previousKey)
       throw Error("This CSV source changed. Refresh it again.");
+    const previous = region.indexedCsv;
     const snapshot = structuredClone(next);
-    for (const peer of indexedLinks(this.state.regions, id).ids)
+    const peers = new Set(indexedLinks(this.state.regions, id).ids);
+    for (const peer of peers)
       refreshIndexedRegion(edit.region(peer)!, snapshot);
+    // A lookup refresh changes column positions even on independent sources.
+    // Remap in the same transaction so a missing header rolls everything back.
+    for (const r of this.state.regions) {
+      const join = r.indexedAnalysis?.join;
+      if (!join || !peers.has(join.source)) continue;
+      const changed = edit.region(r.id)!;
+      const [right, ...columns] = remapColumns(
+        [join.right, ...join.columns],
+        previous,
+        snapshot,
+      );
+      changed.indexedAnalysis = {
+        ...changed.indexedAnalysis!,
+        join: { ...join, right, columns },
+      };
+      delete changed.indexedSelection;
+    }
     this.apply(edit.page);
   }
   addLinkedAnalysis(
@@ -1170,7 +1207,11 @@ export class RegionSession {
       analysis === undefined
         ? detailAnalysis(origin.indexedAnalysis)
         : analysis;
-    planIndexedAnalysis(origin.indexedCsv, spec);
+    planIndexedAnalysis(
+      origin.indexedCsv,
+      spec,
+      resolveIndexedInputs(this.state, spec),
+    );
     const position = at === undefined ? linkedPosition(this.state, id) : at;
     if (
       !position ||
@@ -1276,7 +1317,12 @@ export class RegionSession {
     const edit = new PageEdit(this.state),
       region = edit.region(id);
     if (!region?.indexedCsv) throw Error("Choose an indexed CSV source.");
-    if (analysis !== null) planIndexedAnalysis(region.indexedCsv, analysis);
+    if (analysis !== null)
+      planIndexedAnalysis(
+        region.indexedCsv,
+        analysis,
+        resolveIndexedInputs(this.state, analysis),
+      );
     if (sameJson(region.indexedAnalysis ?? null, analysis)) return;
     if (region.indexedAnalysis)
       remapIndexedBindings(edit, id, region.indexedAnalysis, analysis);

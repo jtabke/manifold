@@ -1,3 +1,4 @@
+import type { Page } from "../document";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -26,6 +27,8 @@ import "../styles/csvChart.css";
 import "../styles/indexedCsv.css";
 
 type Props = BindingActions & {
+  page: Page;
+  dataset: string;
   source: IndexedCsv;
   view?: IndexedCsvView;
   analysis?: IndexedAnalysis;
@@ -547,6 +550,8 @@ function Plot({
 }
 
 export function IndexedCsvRegion({
+  page,
+  dataset,
   source,
   analysis,
   links,
@@ -688,6 +693,8 @@ export function IndexedCsvRegion({
       </header>
       {editor && (
         <IndexedAnalysisEditor
+          page={page}
+          dataset={dataset}
           source={source}
           analysis={editor.baseline}
           linked={links?.driving ? undefined : links?.active}
@@ -706,11 +713,17 @@ export function IndexedCsvRegion({
       {!collapsed && (
         <div data-canvas-controls="">
           {!analyzing && (
-            <LinkedSelectionStatus source={source} links={links} raw />
+            <LinkedSelectionStatus
+              page={page}
+              source={source}
+              links={links}
+              raw
+            />
           )}
           {analyzing ? (
             <Fragment key={JSON.stringify(analysis)}>
               <IndexedAnalysisResult
+                page={page}
                 source={source}
                 analysis={analyzing}
                 links={
@@ -720,6 +733,7 @@ export function IndexedCsvRegion({
               />
               {actions.bind && (
                 <IndexedBindings
+                  page={page}
                   source={source}
                   analysis={analyzing}
                   linked={links?.active}
