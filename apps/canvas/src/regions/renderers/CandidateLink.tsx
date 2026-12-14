@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
+import type { useCandidateShelf } from "../app/useCandidateShelf";
 import type { Page } from "../document";
 import type { TradePoint } from "../candidateTradeSpace";
 
@@ -6,6 +7,7 @@ export type CandidateLinkState = {
   page: Page;
   points: TradePoint[];
   selected?: string;
+  scopeName?: string;
   select: (id: string) => void;
   hover: (id?: string) => void;
 };
@@ -14,12 +16,18 @@ export const CandidateLink = createContext<CandidateLinkState | undefined>(
 );
 export const useCandidateLink = () => useContext(CandidateLink);
 
+type Investigate = ReturnType<typeof useCandidateShelf>["investigate"];
+const Investigation = createContext<Investigate | undefined>(undefined);
+export const useCandidateInvestigation = () => useContext(Investigation);
+
 // Keep transient cross-highlighting local to linked charts. Hovering must
 // neither refresh the entire worksheet nor change the assistant's selection.
 export function CandidateLinks({
   link,
+  investigate,
   children,
 }: {
+  investigate?: Investigate;
   link?: Omit<CandidateLinkState, "hover">;
   children: ReactNode;
 }) {
@@ -27,17 +35,19 @@ export function CandidateLinks({
   const hover = (id?: string) =>
     setHover(link && id ? { points: link.points, id } : undefined);
   return (
-    <CandidateLink.Provider
-      value={
-        link && {
-          ...link,
-          hover,
-          selected:
-            hovered?.points === link.points ? hovered.id : link.selected,
+    <Investigation.Provider value={investigate}>
+      <CandidateLink.Provider
+        value={
+          link && {
+            ...link,
+            hover,
+            selected:
+              hovered?.points === link.points ? hovered.id : link.selected,
+          }
         }
-      }
-    >
-      {children}
-    </CandidateLink.Provider>
+      >
+        {children}
+      </CandidateLink.Provider>
+    </Investigation.Provider>
   );
 }

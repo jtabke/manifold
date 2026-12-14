@@ -3,6 +3,8 @@ import {
   candidateMetrics,
   candidateTradeSpace,
   type TradeGoals,
+  type TradeScope,
+  tradeStudies,
 } from "../candidateTradeSpace";
 import type { Page } from "../document";
 
@@ -11,10 +13,12 @@ function suggestedGoals(
   metrics: ReturnType<typeof candidateMetrics>,
   input?: string,
   output?: string,
+  studyId?: string,
 ): TradeGoals | undefined {
   const valid = new Set(metrics.map((m) => m.id));
   if (valid.size < 2) return;
   for (const plot of page.plots) {
+    if (studyId && plot.id !== studyId) continue;
     const space = plot.study?.space;
     if (!space) continue;
     const [x, y] = [space.objective, ...(space.objectives ?? [])].filter(
@@ -23,7 +27,9 @@ function suggestedGoals(
     if (x && y && x.id !== y.id && x.mode !== "target" && y.mode !== "target")
       return { x: x.id, y: y.id, xMode: x.mode, yMode: y.mode };
   }
-  const plot = page.plots.find((p) => p.input === input) ?? page.plots[0];
+  const plot =
+    page.plots.find((p) => (studyId ? p.id === studyId : p.input === input)) ??
+    page.plots[0];
   const first = (...ids: (string | undefined)[]) =>
     ids.find((id) => id && valid.has(id));
   const x =
@@ -62,17 +68,80 @@ export function useTradeSpace(
         : suggestedGoals(page, metrics, input, output),
     [page, metrics, chosen, input, output],
   );
-  const analysis = useMemo(
-    () =>
-      show && open && goals
-        ? candidateTradeSpace(page, ids, goals, trial)
-        : undefined,
-    [show, open, page, ids, goals, trial],
+  const studies = useMemo(
+    () => (open && show ? tradeStudies(page) : []),
+    [page, open, show],
   );
-  const selected =
-    analysis?.points.find((p) => p.id === selection) ?? analysis?.points[0];
+  // Named cases have unique names within each study. An edit can reorder
+  // their indices while the shelf stays open, so do not follow a stale index.
+  const [test, chooseTest] = useState<{ scope: TradeScope; name?: string }>();
+  function setScope(next?: TradeScope) {
+    const space = page.plots.find((p) => p.id === next?.plot)?.study?.space;
+    const name =
+      next && next.caseIndex !== "all" && next.caseIndex > 0
+        ? space?.cases[next.caseIndex - 1]?.name
+        : undefined;
+    chooseTest(next ? { scope: next, name } : undefined);
+  }
+  const [focused, inspect] = useState<string>();
+  const study = studies.find((s) => s.plot === test?.scope.plot);
+  const scope = useMemo(() => {
+    if (!test?.name || !study) return test?.scope;
+    const named = study.cases.find((c) => c.name === test.name);
+    return {
+      plot: study.plot,
+      caseIndex: named?.caseIndex ?? "all",
+    } as TradeScope;
+  }, [test, study]);
+  const selectedId =
+    selection && (ids.includes(selection) || (selection === "trial" && trial))
+      ? selection
+      : trial
+        ? "trial"
+        : page.active;
+  const { analysis, issue } = useMemo(() => {
+    if (!show || !open || !goals) return {};
+    try {
+      return { analysis: candidateTradeSpace(page, ids, goals, trial, scope) };
+    } catch (error) {
+      return { issue: (error as Error).message };
+    }
+  }, [show, open, page, ids, goals, trial, scope]);
+  const selected = analysis?.points.find((p) => p.id === selectedId);
+  const check = selected?.checks.find((c) => c.id === focused);
+  const currentCase = study?.cases.find(
+    (c) => c.caseIndex === scope?.caseIndex,
+  );
+  const scopeName = scope ? (currentCase?.name ?? "All cases") : "Worksheet";
+  function investigate(next?: TradeScope, checkId?: string, id?: string) {
+    if (id) select(id);
+    if (next) {
+      const source = page.plots.find((p) => p.id === next.plot);
+      setGoals(
+        suggestedGoals(
+          page,
+          candidateMetrics(page),
+          source?.input,
+          source?.output,
+          next.plot,
+        ),
+      );
+    } else if (!chosen) setGoals(goals);
+    setScope(next);
+    inspect(checkId);
+    setShow(true);
+  }
   return {
     show,
+    studies,
+    scope,
+    setScope,
+    study,
+    scopeName,
+    check,
+    inspect,
+    investigate,
+    issue,
     toggle: () => {
       if (!show) setGoals(goals);
       setShow(!show);
@@ -81,13 +150,20 @@ export function useTradeSpace(
     analysis,
     setGoals,
     selected,
+    selectedId,
     select,
-    attention: analysis && { ...analysis.goals, selected: selected?.id },
+    attention: analysis && {
+      ...analysis.goals,
+      selected: selectedId,
+      ...(scope ? { scope } : {}),
+      ...(check ? { check: check.id } : {}),
+    },
     link: analysis && {
       page,
       points: analysis.points,
-      selected: selected?.id,
+      selected: selectedId,
       select,
+      scopeName: scope ? scopeName : undefined,
     },
   };
 }

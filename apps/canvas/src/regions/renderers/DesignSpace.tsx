@@ -1,3 +1,4 @@
+import { useCandidateInvestigation } from "./CandidateLink";
 import { useState, useMemo } from "react";
 
 import type { Page } from "../document";
@@ -40,6 +41,7 @@ type Options = ReturnType<typeof designSpaceOptions>;
 type Props = {
   page: Page;
   space: DesignSpace;
+  studyPlot?: string;
   change: (space: DesignSpace) => void;
   readOnly?: boolean;
   editing?: boolean;
@@ -47,6 +49,7 @@ type Props = {
   setup?: (value: boolean) => void;
 };
 export function DesignSpaceView({
+  studyPlot,
   page,
   space,
   change,
@@ -105,7 +108,7 @@ export function DesignSpaceView({
           space.uncertainty,
           space.requirements,
         ])}
-        {...{ page, options, result, readOnly, setup }}
+        {...{ page, options, result, readOnly, setup, studyPlot }}
         space={active}
         change={preview ? stage : change}
         preview={!!preview}
@@ -132,6 +135,7 @@ type Panel =
   | "Selection"
   | "Uncertainty";
 function Results({
+  studyPlot,
   preview,
   stage,
   accept,
@@ -151,6 +155,7 @@ function Results({
 }) {
   // A read-only panel can explore its own view without changing linked
   // value cards until a point is actually picked.
+  const investigate = useCandidateInvestigation();
   const [localFocus, focusLocally] = useState<DesignSpace["focus"]>();
   const focus = readOnly ? (localFocus ?? space.focus) : space.focus;
   const trial = preview ? space.cases.length : (focus?.caseIndex ?? -1);
@@ -333,6 +338,39 @@ function Results({
                 </option>
               ))}
             </select>
+          )}
+          {studyPlot && investigate && !preview && (
+            <>
+              <button
+                title="Evaluate the visible candidates under these study conditions"
+                onClick={() =>
+                  investigate(
+                    { plot: studyPlot, caseIndex: trial < 0 ? "all" : trial },
+                    check,
+                  )
+                }
+              >
+                Test candidates
+              </button>
+              <button
+                title="Start a reversible trial with the held design’s inputs"
+                onClick={() => {
+                  try {
+                    investigate(
+                      { plot: studyPlot, caseIndex: trial < 0 ? "all" : trial },
+                      check,
+                      "trial",
+                      point.inputs,
+                    );
+                    report("");
+                  } catch (e) {
+                    report((e as Error).message);
+                  }
+                }}
+              >
+                Try point
+              </button>
+            </>
           )}
           {editingAllowed && (
             <>

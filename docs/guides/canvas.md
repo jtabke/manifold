@@ -803,9 +803,10 @@ two compatible objectives, the chart starts with those goals.
 
 The chart compares the working design, visible candidates and any live
 trial. Use **Candidates** to change the comparison. The green Pareto
-frontier connects the best trade-offs among designs that pass every
-worksheet check. No other passing design shown improves on one goal
-without giving up ground on the other. Ties stay on the frontier. The line
+frontier connects the best trade-offs among designs that pass the checks
+in view. By default, every worksheet check counts. No other passing design
+shown improves on one goal without giving up ground on the other. Ties
+stay on the frontier. The line
 doesn't evaluate intermediate designs. Use **Design Space** to sample
 ranges or test multiple cases.
 
@@ -826,6 +827,38 @@ ranges or test multiple cases.
 The chart settings and selection are local to your session. Agents can
 inspect the goals, selection and results using
 [candidate inspection](../reference/mcp.md).
+
+### Stress-test a candidate and investigate a check
+
+In **Trade space**, choose **Stress test** or pick a saved Design Space
+study under **Test conditions**. From a pinned Design Space in Focus,
+choose **Test candidates** to start with that study and its displayed case.
+The case counts here cover only the visible designs and trial. The pinned
+search still reports its full grid.
+
+- **Nominal** evaluates each design's own inputs against the study's
+  selected requirements. A named case replaces only the inputs specified
+  by that case. The exact trial can fall between or outside grid samples.
+- **All cases** requires every selected check to pass and both chart
+  values to resolve across all conditions. Each axis shows its worst value
+  for the chosen direction. Those two values can come from different
+  cases. The details show the source of each value and limiting margin.
+- Switch cases to see which designs qualify. The count on each case is
+  for the group. Its dot shows the selected design's result. Linked plot
+  and map markers keep their worksheet coordinates and take their status
+  from the current test. The comparison table always shows worksheet values.
+- Select a check margin to see the inputs that affect either side. Choose
+  an input to vary it in a temporary trial. When a case fixes an input,
+  varying its baseline leaves the case override in place. **Ask** drafts
+  a question about the selected design, case and check for your review.
+- Select the trial's case count to inspect a failing check. Its regular
+  affected-check list still reports the worksheet calculation. Select a
+  check there or in the comparison table to investigate it on the worksheet.
+
+**Try point** on a pinned search starts a trial from the held point's
+variable values, even if the point failed. Case overrides stay in the
+study. **Back to trial** restores the previous trial when there was one.
+Only explicit save or accept actions change the document.
 
 ### Display units and read response plots
 

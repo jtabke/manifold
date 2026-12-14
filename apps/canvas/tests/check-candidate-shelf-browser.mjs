@@ -2,11 +2,12 @@ import { expect } from "@playwright/test";
 import { openCanvasPage, withCanvasBrowser } from "./browser-harness.mjs";
 import { readWorkspace } from "./browser-workspace.mjs";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
+import { setDesignSpace } from "../src/regions/designSpaceEdits.ts";
 import { RegionSession } from "../src/regions/document.ts";
 
 await withCanvasBrowser(async (browser) => {
   const session = new RegionSession();
-  const [supply, , , power] = [
+  const [supply, load, , power, limit] = [
     "supply = 12 V",
     "resistance = 8 ohm",
     "current = supply / resistance",
@@ -19,6 +20,12 @@ await withCanvasBrowser(async (browser) => {
   });
   const plot = session.addPlot(power, supply);
   session.move(plot, { x: 500, y: 60 });
+  setDesignSpace(session, plot, {
+    variables: [{ id: supply, low: 10, high: 20, steps: 2 }],
+    objective: { id: power, mode: "max" },
+    requirements: [limit],
+    cases: [{ name: "Low resistance", inputs: { [load]: 5 } }],
+  });
   const storage = legacyWorkspace(session.state, []);
   session.dispose();
   const { page, errors } = await openCanvasPage(browser, {
@@ -129,6 +136,50 @@ await withCanvasBrowser(async (browser) => {
   );
   await expect(selected).toHaveValue("trial");
   await expect(shelf.locator(".ts-delta")).toHaveText(["-1", "+1.525"]);
+  const stress = () => button("Stress test · 2 cases", shelf).click();
+  const cases = shelf.locator(".ts-cases");
+  await stress();
+  await expect(cases).toContainText("Nominal 4/5");
+  await expect(cases).toContainText("Low resistance 0/5");
+  await expect(trial.locator(".ft-study")).toContainText("1/2 cases pass");
+  await expect(shelf.locator(".ts-legend")).toContainText(
+    "No qualifying designs",
+  );
+  await cases.getByText("Nominal").click();
+  await expect(shelf.locator(".ts-legend")).toContainText(
+    "Pareto frontier · 3",
+  );
+  await trial.locator(".ft-study").click();
+  const inspector = shelf.locator(".ts-inspector");
+  await expect(inspector).toContainText("15.2 W over");
+  await expect(inspector).toContainText("Fixed by case");
+  await expect(cases.getByText("Low resistance")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(trial.locator(".ft-effects summary")).toContainText("Worksheet");
+  await expect(resistance).toHaveCount(0);
+  await button("Vary resistance for Trial", shelf).click();
+  await expect(resistance).toHaveValue("10");
+  await expect(inspector).toContainText("15.2 W over");
+  await button("Vary supply for Trial", shelf).click();
+  await expect(value).toHaveValue("14");
+  await set(10.5);
+  await expect(trial.locator(".ft-study")).toContainText("2/2 cases pass");
+  await expect(inspector).toContainText("Pass");
+  await set(14);
+  await selected.selectOption(scenario("Peak"));
+  await expect(inspector).toContainText("27.2 W over");
+  await button("Vary supply for Peak", shelf).click();
+  await expect(selected).toHaveValue("trial");
+  await expect(value).toHaveValue("16");
+  await action("Back to trial");
+  await expect(value).toHaveValue("14");
+  await expect(trial.locator(".tv-readings")).toContainText("22.5 W");
+  await button("All checks", shelf).click();
+  await shelf.getByLabel("Test conditions").selectOption("");
+  await expect(trial.locator(".ft-study")).toHaveCount(0);
+  expect(await state()).toEqual(beforeTrade);
   await button("Peak variant ↗", shelf).click();
   await expect(selected).toHaveValue(scenario("Peak variant"));
   await expect(value).toHaveValue("14");
@@ -143,6 +194,9 @@ await withCanvasBrowser(async (browser) => {
   await open("Peak");
   await expect(value).toHaveValue("16");
   await expect(shelf.locator(".ts-mark")).toHaveCount(4);
+  await expect(selected).toHaveValue("trial");
+  await shelf.locator('[data-point="trial"]').click();
+  await expect(selected).toHaveValue(scenario("Peak"));
   await shelf.locator('[data-point="' + scenario("Peak") + '"]').click();
   await expect(selected).toHaveValue("trial");
   await action("Back to trial");
@@ -178,6 +232,14 @@ await withCanvasBrowser(async (browser) => {
   await button("Done", shelf).click();
   await page.setViewportSize({ width: 1280, height: 900 });
   await matrix();
+  await expect(button("Select candidate Original", shelf)).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await button("Investigate power <= 24 W for Efficient", shelf).click();
+  await expect(selected).toHaveValue(scenario("Efficient"));
+  await expect(inspector).toContainText("1.5 W margin");
+  await matrix();
   await expect(mark).toHaveCount(0);
   expect(await state()).toEqual(beforeTrade);
   await button("Choose candidates", shelf).click();
@@ -206,6 +268,13 @@ await withCanvasBrowser(async (browser) => {
   await trade();
   await selected.selectOption(scenario("Efficient"));
   await expect(shelf.locator(".ts-chart")).toBeVisible();
+  await stress();
+  const mobileCase = shelf.getByLabel("Active study case");
+  await expect(mobileCase).toBeVisible();
+  await mobileCase.selectOption("1");
+  await expect(shelf.locator(".ts-detail li")).toContainText("21 W over");
+  await mobileCase.selectOption("0");
+  await expect(shelf.locator(".ts-detail li")).toContainText("1.5 W margin");
   expect(await shelf.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
   );

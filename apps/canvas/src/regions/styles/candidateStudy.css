@@ -1,0 +1,216 @@
+.candidate-shelf {
+  & .cs-studies {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: auto;
+    color: var(--canvas-accent);
+    min-width: 0;
+  }
+  &[data-trade="true"]:has(.cs-studies) .cs-view {
+    margin-right: 0;
+  }
+  & .cs-studies select {
+    color: var(--canvas-text);
+    background: var(--canvas-bg);
+    border: 1px solid var(--canvas-border);
+    border-radius: 6px;
+    padding: 4px 6px;
+    font: inherit;
+    max-width: 260px;
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
+  & .cs-studies button {
+    white-space: nowrap;
+    color: var(--canvas-accent);
+    background: var(--canvas-accent-tint);
+  }
+  & thead .cs-select {
+    color: inherit;
+    font-size: inherit;
+    text-align: left;
+    display: block;
+    overflow: hidden;
+    width: 100%;
+    text-overflow: ellipsis;
+  }
+  & :is(td, th)[data-selected="true"] {
+    background: color-mix(
+      in srgb,
+      var(--canvas-accent) 8%,
+      var(--canvas-surface)
+    );
+  }
+  & .ts-tools {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  & .ts-tools button {
+    color: var(--canvas-accent);
+  }
+  & .ts-legend .ts-none {
+    color: var(--canvas-warning);
+  }
+  & .ts-legend .ts-none button {
+    color: var(--canvas-accent);
+    margin-left: 5px;
+  }
+  & .ts-case-select {
+    display: none;
+  }
+  & .ts-cases {
+    display: flex;
+    flex-wrap: wrap;
+    max-height: 66px;
+    gap: 5px;
+    overflow: auto;
+    flex: none;
+    padding: 7px 12px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--canvas-border) transparent;
+  }
+  & .ts-cases button {
+    flex: none;
+    font-size: 11px;
+    white-space: nowrap;
+    gap: 6px;
+    border: 1px solid var(--canvas-border);
+    padding: 5px 7px;
+  }
+  & .ts-cases [aria-pressed="true"] {
+    border-color: var(--canvas-accent);
+  }
+  & .ts-cases b {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  & .ts-cases i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ts-color);
+  }
+  & .ts-detail li {
+    padding: 0;
+  }
+  & .ts-detail li button,
+  & .ts-inspector button.ts-driver {
+    text-align: left;
+    justify-content: flex-start;
+    padding: 5px 2px;
+    color: var(--canvas-text);
+    min-width: 0;
+    width: 100%;
+    overflow-wrap: anywhere;
+  }
+  & .ts-detail li button svg:last-child {
+    color: var(--canvas-muted);
+  }
+  & .ts-detail :is(dt, li, .ts-inspector) small {
+    display: block;
+    font-weight: 400;
+    margin-top: 2px;
+  }
+  & .ts-inspector .ts-back {
+    padding: 4px 0;
+    color: var(--canvas-accent);
+    margin-bottom: 6px;
+  }
+  & .ts-inspector strong {
+    display: block;
+    text-align: left;
+    color: var(--ts-color);
+    margin: 4px 0;
+  }
+  & .ts-inspector .ts-heading {
+    margin: 10px 0 6px;
+  }
+  & .ts-driver b {
+    font-weight: 500;
+    margin-left: auto;
+    text-align: right;
+  }
+  & .ts-driver svg {
+    color: var(--canvas-accent);
+    flex: none;
+  }
+  & .ts-detail .ts-coverage {
+    color: var(--canvas-text);
+  }
+  & .ts-layout[data-study="true"] .ts-plot {
+    padding-top: 4px;
+  }
+}
+.er-app .focus-trial .ft-study {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  width: 100%;
+  font: inherit;
+  font-size: 12px;
+  gap: 6px;
+  color: var(--canvas-success);
+  background: var(--canvas-success-tint);
+  padding: 7px 9px;
+  border-radius: 6px;
+  margin-block: 9px;
+  &[data-fail="true"] {
+    color: var(--canvas-warning);
+    background: var(--canvas-warning-tint);
+  }
+  & span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    text-align: right;
+  }
+  & svg {
+    flex: none;
+  }
+}
+.er-app :is(.candidate-shelf, .focus-trial) button.cs-inspect {
+  color: inherit;
+  padding: 0;
+  display: block;
+  text-align: left;
+  font: inherit;
+  &:hover {
+    color: var(--canvas-accent);
+    text-decoration: underline;
+  }
+}
+@container candidates (max-width:730px) {
+  .candidate-shelf {
+    & .cs-studies {
+      order: 2;
+      width: 100%;
+      padding: 3px 5px;
+    }
+    & .cs-studies select {
+      max-width: none;
+      flex: 1;
+    }
+    &[data-trade="true"]:has(.cs-studies) .cs-view {
+      margin-right: auto;
+    }
+    & .ts-cases {
+      display: none;
+    }
+    & .ts-case-select {
+      display: block;
+      flex-shrink: 0;
+      min-width: 0;
+      padding: 5px;
+      font: inherit;
+      color: var(--canvas-text);
+      background: var(--canvas-bg);
+      border: 1px solid var(--canvas-border);
+      margin: 6px 9px;
+      border-radius: 6px;
+      text-overflow: ellipsis;
+    }
+  }
+}

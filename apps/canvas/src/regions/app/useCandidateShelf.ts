@@ -1,11 +1,13 @@
 import { useTradeSpace } from "./useTradeSpace";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Page, RegionSession } from "../document";
+import type { TradeScope } from "../candidateTradeSpace";
 import { candidatePoint } from "../candidateDesigns";
 import {
   canVaryInput,
   isCurrentExploration,
   proposeValue,
+  previewValues,
   variationRange,
 } from "../exploration";
 import { project } from "../worksheetProjection";
@@ -25,13 +27,18 @@ const initial: ShelfView = { open: false, filter: "all", query: "" };
 // into the candidate. Keep their useful ranges and the horizontal axis.
 function candidateTrial(
   page: Page,
-  id: string,
+  id: string | Record<string, number>,
   previous?: TrialSnapshot,
   referenceOnly = false,
+  driver?: string,
 ): TrialSnapshot {
   const p = project(page);
   const values = new Map(
-    candidatePoint(page, id).map(({ input, value }) => [input, value]),
+    typeof id === "string"
+      ? candidatePoint(page, id).map(
+          ({ input, value }) => [input, value] as const,
+        )
+      : Object.entries(id),
   );
   const axes = previous
     ? [
@@ -39,7 +46,11 @@ function candidateTrial(
         ...(previous.variation.others ?? []),
       ]
     : [];
-  const ids = new Set([...axes.map((axis) => axis.input), ...values.keys()]);
+  const ids = new Set([
+    ...(driver ? [driver] : []),
+    ...axes.map((axis) => axis.input),
+    ...values.keys(),
+  ]);
   if (!ids.size) {
     const first =
       page.plots.find((plot) => canVaryInput(page, p, plot.input))?.input ??
@@ -75,6 +86,8 @@ function candidateTrial(
 
 export function useCandidateShelf({
   working,
+  activate,
+  ask,
   session,
   page,
   enabled,
@@ -86,6 +99,8 @@ export function useCandidateShelf({
   narrow,
 }: {
   working: Page;
+  activate: (id: string) => void;
+  ask: (ids: string[], question: string) => boolean;
   session: RegionSession;
   page: Page;
   enabled: boolean;
@@ -163,9 +178,30 @@ export function useCandidateShelf({
     });
     return id;
   };
-  const explore = (id: string) => {
+  const explore = (id: string | Record<string, number>, primary?: string) => {
     check();
-    const trial = candidateTrial(page, id, snapshot);
+    if (primary && !canVaryInput(page, project(page), primary))
+      throw Error("Choose an editable input.");
+    if (id === "trial") {
+      if (!primary || !display || !snapshot)
+        throw Error("Select the live trial again.");
+      activate(primary);
+      update({ ...display, input: primary, minimized: false });
+      if (narrow()) setView((v) => ({ ...v, open: false }));
+      return;
+    }
+    if (typeof id !== "string")
+      previewValues(
+        page,
+        Object.entries(id).map(([input, value]) => ({ input, value })),
+      );
+    const trial = candidateTrial(
+      page,
+      id,
+      snapshot,
+      false,
+      primary ?? (typeof id === "string" ? undefined : Object.keys(id)[0]),
+    );
     if (snapshot && display)
       setHistory((h) => [...h, { trial: snapshot, display }]);
     resume(trial);
@@ -173,10 +209,21 @@ export function useCandidateShelf({
       input: trial.proposal.input,
       output: display?.output,
       view: display?.view,
-      candidate: id,
+      candidate: typeof id === "string" ? id : undefined,
     });
+    trade.select("trial");
     refresh((n) => n + 1);
     if (narrow()) setView((v) => ({ ...v, open: false }));
+  };
+  const investigate = (
+    scope?: TradeScope,
+    checkId?: string,
+    id?: string,
+    inputs?: Record<string, number>,
+  ) => {
+    if (inputs) explore(inputs);
+    trade.investigate(scope, checkId, inputs ? "trial" : id);
+    setView((v) => ({ ...v, open: true }));
   };
   const reference = (id: string) => {
     check();
@@ -197,12 +244,19 @@ export function useCandidateShelf({
       : undefined;
   return {
     open,
+    page,
+    working,
     trade,
     view,
     setView,
     ids,
     save,
     explore,
+    investigate,
+    ask: (ids: string[], question: string) => {
+      if (ask(ids, question) && display)
+        update({ ...display, minimized: true });
+    },
     back,
     revision,
     reference,
@@ -212,6 +266,7 @@ export function useCandidateShelf({
       ? {
           open: true,
           scenarioIds: ids,
+          selected: trade.selectedId,
           ...(trade.attention ? { tradeSpace: trade.attention } : {}),
           filter: view.filter,
           query: view.query,

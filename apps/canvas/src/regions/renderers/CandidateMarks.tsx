@@ -85,7 +85,9 @@ export function CandidateMarks({
     const { id, label, status } = point;
     const title = [
       label,
-      status,
+      link.scopeName
+        ? status + " in " + link.scopeName + " · Worksheet coordinates"
+        : status,
       details,
       surface
         ? "Candidate projection · Map colors hold other inputs fixed"

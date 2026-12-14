@@ -1,3 +1,5 @@
+import { TrialStudy } from "./CandidateStudy";
+import type { useCandidateShelf } from "../app/useCandidateShelf";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ChartSpline,
@@ -36,6 +38,7 @@ export type TrialDisplay = {
   minimized?: boolean;
 };
 export type FocusTrialContext = {
+  shelf: ReturnType<typeof useCandidateShelf>;
   page: Page;
   working: Page;
   slicePage: Page;
@@ -296,12 +299,22 @@ export function FocusTrial({
     : "";
   const askTrial = () => {
     const response = effects.find((row) => row.id === output);
+    const tested = context.shelf.trade.analysis?.points.find(
+      (p) => p.trial,
+    )?.cases;
     const question = [
       `In ${scenario}, compare the trial ${axes.map((a) => a.name + " = " + a.shown).join(", ")} with ${axes.map((a) => (multi ? a.name + " = " : "") + a.prior).join(", ")} (${reference === undefined ? "baseline" : "reference"}).`,
       response
         ? `${response.label} changes from ${(response.reference ?? response.current).value} to ${response.trial.value}.`
         : "",
       status ? status + "." : "",
+      tested
+        ? "The trial passes " +
+          tested.filter((c) => c.pass).length +
+          " of " +
+          tested.length +
+          " study cases. Check the case results separately from the worksheet."
+        : "",
       "Explain what drives the change and what to try next. Leave the worksheet unchanged.",
     ]
       .filter(Boolean)
@@ -453,10 +466,12 @@ export function FocusTrial({
           onOutput={(id) => update({ ...display, output: id })}
           change={change}
         />
+        <TrialStudy shelf={context.shelf} />
         {effects.length > 0 && (
           <details className="ft-effects">
             <summary>
               <span data-fail={!!failures.length}>
+                {context.shelf.trade.analysis?.cases && "Worksheet · "}
                 {status || "Downstream values"}
               </span>
               <small>{effects.length} affected</small>
@@ -470,7 +485,19 @@ export function FocusTrial({
                     data-effect-id={row.id}
                     data-fail={row.trial.pass === false || !!row.trial.error}
                   >
-                    <span>{row.label}</span>
+                    {row.kind === "constraint" ? (
+                      <button
+                        className="cs-inspect"
+                        aria-label={"Investigate trial check " + row.label}
+                        onClick={() =>
+                          context.shelf.investigate(undefined, row.id, "trial")
+                        }
+                      >
+                        {row.label}
+                      </button>
+                    ) : (
+                      <span>{row.label}</span>
+                    )}
                     <span>
                       {prior.error || prior.margin || prior.value} →{" "}
                       {row.trial.error || row.trial.margin || row.trial.value}

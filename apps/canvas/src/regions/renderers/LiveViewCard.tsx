@@ -122,6 +122,7 @@ function followTrial(study: PlotStudy): PlotStudy {
 
 function InvestigationPanel({
   gridPage,
+  studyPlot,
   candidates,
   page,
   plot,
@@ -134,6 +135,7 @@ function InvestigationPanel({
   kind: "space" | "map" | "instruments";
   study: PlotStudy;
   gridPage?: Page;
+  studyPlot?: string;
   candidates?: CandidateLinkState;
   update: (value: PlotStudy) => void;
 }) {
@@ -150,6 +152,7 @@ function InvestigationPanel({
     return study.space ? (
       <DesignSpaceView
         page={page}
+        studyPlot={studyPlot}
         space={study.space}
         change={(space) => update({ ...study, space })}
         readOnly
@@ -465,6 +468,7 @@ export function LiveViewCard({
       trialInput === plot.input || trialInput === study.surface?.input;
     return (
       <InvestigationPanel
+        studyPlot={!readOnly ? plot.id : undefined}
         candidates={candidates}
         page={panel.kind === "space" && trialBase ? trialBase : page}
         gridPage={follow && onAxis ? (trialSlice ?? trialBase) : undefined}

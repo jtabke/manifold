@@ -129,6 +129,29 @@ await withCanvasBrowser(async (browser) => {
   await expect(live.locator(".lv-selection")).toHaveCount(0);
   await live.locator(".ds-grid").press("End");
   await expect(live.locator(".lv-selection")).toContainText("20 V");
+  const beforeTrial = await read();
+  await button("Focus workspace", page).click();
+  const shelf = page.locator(".candidate-shelf");
+  await button("Test candidates", live).click();
+  await expect(shelf.getByLabel("Test conditions")).toHaveValue(id);
+  await expect(shelf.locator(".ts-cases").getByText("Nominal")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await button("Close candidate shelf", shelf).click();
+  await live.getByLabel("Map case").selectOption("1");
+  await button("Try point", live).click();
+  await expect(shelf.locator(".ts-cases").getByText("Derated")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(shelf.getByLabel("Selected candidate")).toHaveValue("trial");
+  await expect(page.getByLabel("Exploration value supply")).toHaveValue("20");
+  await expect(page.locator(".ft-study")).toContainText("0/2 cases pass");
+  await button("Cancel", page.locator(".focus-trial")).click();
+  await button("Close candidate shelf", shelf).click();
+  await button("Focus workspace", page).click();
+  expect(await read()).toEqual(beforeTrial);
   await button("Reset preview", live).click();
   await expect(live.locator(".lv-selection")).toHaveCount(0);
   await button("Ranked", live).click();

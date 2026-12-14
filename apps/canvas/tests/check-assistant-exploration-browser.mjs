@@ -7,11 +7,12 @@ import {
 } from "./browser-harness.mjs";
 import { readWorkspace } from "./browser-workspace.mjs";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
+import { setDesignSpace } from "../src/regions/designSpaceEdits.ts";
 import { RegionSession } from "../src/regions/document.ts";
 
 await withCanvasBrowser(async (browser) => {
   const session = new RegionSession();
-  const [supply, resistance, , power] = [
+  const [supply, resistance, , power, limit] = [
     "supply = 12 V",
     "resistance = 8 ohm",
     "current = supply / resistance",
@@ -24,6 +25,12 @@ await withCanvasBrowser(async (browser) => {
   });
   const plot = session.addPlot(power, supply);
   session.move(plot, { x: 500, y: 60 });
+  setDesignSpace(session, plot, {
+    variables: [{ id: supply, low: 10, high: 20, steps: 2 }],
+    objective: { id: power, mode: "max" },
+    requirements: [limit],
+    cases: [{ name: "Low resistance", inputs: { [resistance]: 5 } }],
+  });
   const model = session.createModelFromPlot(plot, {
     name: "Heater power",
     at: { x: 250, y: 65 },
@@ -200,8 +207,11 @@ await withCanvasBrowser(async (browser) => {
       .getByRole("button", { name: "Checks", exact: true })
       .click();
     await button("Trade space").click();
+    await button("Stress test · 2 cases").click();
+    await button("Investigate power <= 24 W").click();
     await button("Ask about trial").click();
     await expect(input).toHaveValue(/supply = 16 V.*12 V.*18 W.*32 W/);
+    await expect(input).toHaveValue(/passes 0 of 2 study cases/);
     await expect(button("Expand trial")).toBeVisible();
     await expect(vary.locator(".ft-actions")).toBeHidden();
     await send("Inspect live");
@@ -218,7 +228,10 @@ await withCanvasBrowser(async (browser) => {
     expect(shelf).toMatchObject({
       open: true,
       scenarioIds: ["original"],
+      selected: "trial",
       tradeSpace: {
+        scope: { plot, caseIndex: "all" },
+        check: limit,
         x: supply,
         y: power,
         xMode: "min",
@@ -229,6 +242,11 @@ await withCanvasBrowser(async (browser) => {
       filter: "constraint",
       query: "",
     });
+    await button("Ask about this check").click();
+    await expect(input).toHaveValue(
+      /Investigate power <= 24 W for Trial.*Low resistance/,
+    );
+    await input.fill("");
     await button("Candidates").click();
     await button("Hide chat").click();
     await button("Expand trial").click();

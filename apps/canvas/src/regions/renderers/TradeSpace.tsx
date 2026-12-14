@@ -5,12 +5,10 @@ import {
   ChevronLeft,
   ChevronRight,
   CornerUpRight,
-  Check,
-  Minus,
-  X,
 } from "lucide-react";
 import type { useCandidateShelf } from "../app/useCandidateShelf";
 import type { TradePoint } from "../candidateTradeSpace";
+import { CaseStrip, CheckInspector, CheckList } from "./CandidateStudy";
 import { useCandidateLink } from "./CandidateLink";
 import { autoScale } from "./linkedScale";
 import "../styles/tradeSpace.css";
@@ -209,6 +207,12 @@ export function TradeSpace({
   report: (message: string) => void;
 }) {
   const { metrics, analysis, setGoals, selected, select } = shelf.trade;
+  const { trade } = shelf;
+  const detail = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (detail.current) detail.current.scrollTop = 0;
+  }, [trade.check?.id, selected?.id]);
+  if (trade.issue) return <p role="alert">{trade.issue}</p>;
   if (!analysis || !selected)
     return (
       <p>
@@ -289,148 +293,167 @@ export function TradeSpace({
     }
   };
   return (
-    <div className="ts-layout">
-      <div className="ts-plot">
-        <div className="ts-axes">
-          {axis("x")}
-          <button title="Swap axes" aria-label="Swap axes" onClick={swap}>
-            <ArrowLeftRight size={14} />
-          </button>
-          {axis("y")}
-        </div>
-        <Scatter points={points} selectedId={selected.id} {...axes} />
-        <div className="ts-legend">
-          <div title="Passing designs where no other passing design improves one goal without worsening the other. Lines connect evaluated designs only.">
-            <button
-              aria-label="Previous frontier design"
-              disabled={!frontier.length}
-              onClick={() => navigate(-1)}
-            >
-              <ChevronLeft size={14} />
+    <>
+      <CaseStrip trade={trade} />
+      <div className="ts-layout" data-study={!!trade.scope}>
+        <div className="ts-plot">
+          <div className="ts-axes">
+            {axis("x")}
+            <button title="Swap axes" aria-label="Swap axes" onClick={swap}>
+              <ArrowLeftRight size={14} />
             </button>
-            <span data-status="frontier">
-              <i /> Pareto frontier · {frontier.length}
-            </span>
-            <button
-              aria-label="Next frontier design"
-              disabled={!frontier.length}
-              onClick={() => navigate(1)}
-            >
-              <ChevronRight size={14} />
-            </button>
+            {axis("y")}
           </div>
-          {(["dominated", "failed", "unresolved"] as const).map((s) => {
-            const n = points.filter((p) => p.status === s).length;
-            return (
-              n > 0 && (
-                <span data-status={s} key={s}>
-                  <i />
-                  {n} {statuses[s].toLowerCase()}
+          <Scatter points={points} selectedId={selected.id} {...axes} />
+          <div className="ts-legend">
+            {!frontier.length && trade.scope ? (
+              <div className="ts-none">
+                No qualifying designs
+                {trade.scope.caseIndex !== 0 &&
+                  !!analysis.cases?.[0]?.passed && (
+                    <button
+                      onClick={() =>
+                        trade.setScope({
+                          plot: trade.scope!.plot,
+                          caseIndex: 0,
+                        })
+                      }
+                    >
+                      Show nominal
+                    </button>
+                  )}
+              </div>
+            ) : (
+              <div title="Passing designs where no other passing design improves one goal without worsening the other. Lines connect evaluated designs only.">
+                <button
+                  aria-label="Previous frontier design"
+                  disabled={!frontier.length}
+                  onClick={() => navigate(-1)}
+                >
+                  <ChevronLeft size={14} />
+                </button>
+                <span data-status="frontier">
+                  <i /> Pareto frontier · {frontier.length}
                 </span>
-              )
-            );
-          })}
+                <button
+                  aria-label="Next frontier design"
+                  disabled={!frontier.length}
+                  onClick={() => navigate(1)}
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            )}
+            {(["dominated", "failed", "unresolved"] as const).map((s) => {
+              const n = points.filter((p) => p.status === s).length;
+              return (
+                n > 0 && (
+                  <span data-status={s} key={s}>
+                    <i />
+                    {n} {statuses[s].toLowerCase()}
+                  </span>
+                )
+              );
+            })}
+          </div>
         </div>
-      </div>
-      <div className="ts-detail" data-status={selected.status}>
-        <select
-          aria-label="Selected candidate"
-          value={selected.id}
-          onChange={(e) => select(e.target.value)}
-        >
-          {points.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label}
-              {p.active ? " · Working" : p.trial ? " · Live" : ""}
-            </option>
-          ))}
-        </select>
-        <div className="ts-summary" aria-live="polite">
-          {witness ? (
-            <>
-              Dominated by{" "}
-              <button onClick={() => select(witness.id)}>
-                {witness.label} ↗
-              </button>
-            </>
-          ) : selected.status === "failed" ? (
-            <>
-              {failed} failed {failed === 1 ? "check" : "checks"}
-            </>
+        <div ref={detail} className="ts-detail" data-status={selected.status}>
+          <select
+            aria-label="Selected candidate"
+            value={selected.id}
+            onChange={(e) => select(e.target.value)}
+          >
+            {points.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+                {p.active ? " · Working" : p.trial ? " · Live" : ""}
+              </option>
+            ))}
+          </select>
+          {trade.check ? (
+            <CheckInspector shelf={shelf} report={report} />
           ) : (
-            statuses[selected.status]
+            <>
+              <div className="ts-summary" aria-live="polite">
+                {witness ? (
+                  <>
+                    Dominated by{" "}
+                    <button onClick={() => select(witness.id)}>
+                      {witness.label} ↗
+                    </button>
+                  </>
+                ) : selected.status === "failed" ? (
+                  <>
+                    {failed} failed {failed === 1 ? "check" : "checks"}
+                  </>
+                ) : (
+                  statuses[selected.status]
+                )}
+              </div>
+              {selected.cases && (
+                <small className="ts-coverage">
+                  {selected.cases.filter((c) => c.pass).length}/
+                  {selected.cases.length} cases pass ·{" "}
+                  {trade.scope?.caseIndex === "all"
+                    ? "Worst value per goal"
+                    : trade.scopeName}
+                </small>
+              )}
+              {witness && <small>Change to match {witness.label}</small>}
+              <dl>
+                {(["x", "y"] as const).map((k) => (
+                  <div key={k}>
+                    <dt>
+                      {axes[k].label}
+                      {trade.scope?.caseIndex === "all" && (
+                        <small>
+                          {
+                            selected.cases?.find(
+                              (c) =>
+                                c.caseIndex ===
+                                selected[k === "x" ? "xCase" : "yCase"],
+                            )?.name
+                          }
+                        </small>
+                      )}
+                    </dt>
+                    <dd title={String(selected[k] ?? "")}>
+                      {selected[k] === undefined
+                        ? selected[k === "x" ? "xError" : "yError"]
+                        : number(selected[k]) + " " + axes[k].unit}
+                      {witness && (
+                        <span className="ts-delta">
+                          {delta(selected[k]!, witness[k]!)}
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              {!selected.trial && (
+                <div className="ts-actions">
+                  <button
+                    aria-label={"Explore candidate " + selected.label}
+                    onClick={() => run(shelf.explore)}
+                  >
+                    <CornerUpRight size={14} /> Explore
+                  </button>
+                  {points.some((p) => p.trial) && (
+                    <button
+                      aria-label={"Use " + selected.label + " as reference"}
+                      aria-pressed={shelf.referenceId === selected.id}
+                      onClick={() => run(shelf.reference)}
+                    >
+                      <Bookmark size={14} /> Reference
+                    </button>
+                  )}
+                </div>
+              )}
+              <CheckList trade={trade} checks={checks} />
+            </>
           )}
         </div>
-        {witness && <small>Change to match {witness.label}</small>}
-        <dl>
-          {(["x", "y"] as const).map((k) => (
-            <div key={k}>
-              <dt>{axes[k].label}</dt>
-              <dd title={String(selected[k] ?? "")}>
-                {selected[k] === undefined
-                  ? selected[k === "x" ? "xError" : "yError"]
-                  : number(selected[k]) + " " + axes[k].unit}
-                {witness && (
-                  <span className="ts-delta">
-                    {delta(selected[k]!, witness[k]!)}
-                  </span>
-                )}
-              </dd>
-            </div>
-          ))}
-        </dl>
-        {!selected.trial && (
-          <div className="ts-actions">
-            <button
-              aria-label={"Explore candidate " + selected.label}
-              onClick={() => run(shelf.explore)}
-            >
-              <CornerUpRight size={14} /> Explore
-            </button>
-            {points.some((p) => p.trial) && (
-              <button
-                aria-label={"Use " + selected.label + " as reference"}
-                aria-pressed={shelf.referenceId === selected.id}
-                onClick={() => run(shelf.reference)}
-              >
-                <Bookmark size={14} /> Reference
-              </button>
-            )}
-          </div>
-        )}
-        <div className="ts-heading">
-          {checks.length ? "Check margins" : "No worksheet checks"}
-        </div>
-        <ul key={selected.id}>
-          {checks.map((c) => (
-            <li
-              key={c.id}
-              data-status={
-                c.pass === false
-                  ? "failed"
-                  : c.pass === undefined
-                    ? "unresolved"
-                    : "frontier"
-              }
-            >
-              {c.pass === false ? (
-                <X size={13} aria-label="Failed" />
-              ) : c.pass === undefined ? (
-                <Minus size={13} aria-label="Unknown" />
-              ) : (
-                <Check size={13} aria-label="Passed" />
-              )}
-              <span>
-                {c.label}
-                {c.provisional && " · Provisional"}
-              </span>
-              <strong>
-                {c.binding ? "At limit" : (c.margin ?? c.error ?? "Unknown")}
-              </strong>
-            </li>
-          ))}
-        </ul>
       </div>
-    </div>
+    </>
   );
 }

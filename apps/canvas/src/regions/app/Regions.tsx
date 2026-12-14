@@ -1248,6 +1248,16 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     setRegionHeights,
   });
   const shelf = useCandidateShelf({
+    activate: startVariation,
+    ask: (ids, question) =>
+      openAssistant(
+        actionPointer.current ?? {
+          x: window.innerWidth / 2,
+          y: window.innerHeight / 2,
+        },
+        ids,
+        question,
+      ),
     working,
     session,
     page,
@@ -4782,6 +4792,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
               working,
               display: trialState,
               saveCandidate: shelf.save,
+              shelf,
               back: shelf.back,
               slicePage,
               others: variation.others,
@@ -5366,7 +5377,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
 
         <WorkspaceDock
           canvasShell={(children) => (
-            <CandidateLinks link={shelf.trade.link}>
+            <CandidateLinks
+              link={shelf.trade.link}
+              investigate={designPanel ? shelf.investigate : undefined}
+            >
               <CanvasPanes
                 panesRef={reviewHost}
                 candidates={

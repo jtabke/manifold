@@ -12,6 +12,7 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { StudyPicker } from "./CandidateStudy";
 import { TradeSpace } from "./TradeSpace";
 import { candidateComparison } from "../candidateDesigns";
 import type { Page } from "../document";
@@ -70,6 +71,19 @@ export function CandidateShelf({
     if (scroll.current) scroll.current.scrollLeft = 0;
   }, [newest]);
   useLayoutEffect(() => {
+    const table = scroll.current;
+    if (!table || trade.show) return;
+    const header = table.querySelector<HTMLElement>(
+      'thead [data-selected="true"]',
+    );
+    if (!header) return;
+    const frozen = table.querySelector<HTMLElement>("thead th")!.offsetWidth;
+    const offset =
+      header.getBoundingClientRect().left - table.getBoundingClientRect().left;
+    if (offset < frozen || offset + header.offsetWidth > table.clientWidth)
+      table.scrollLeft += offset - frozen;
+  }, [trade.show, trade.selectedId]);
+  useLayoutEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
   }, [view.query, view.filter]);
   const setFilter = (filter: ShelfView["filter"]) =>
@@ -119,6 +133,7 @@ export function CandidateShelf({
             </>
           )}
         </button>
+        {trade.show && <StudyPicker trade={trade} />}
         {!trade.show && (
           <>
             <div
@@ -219,9 +234,20 @@ export function CandidateShelf({
                       scope="col"
                       data-trial={column.trial}
                       data-design={column.id}
+                      data-selected={trade.selectedId === column.id}
                     >
                       <div>
-                        <strong title={column.label}>{column.label}</strong>
+                        <strong>
+                          <button
+                            className="cs-select"
+                            title={column.label}
+                            aria-label={"Select candidate " + column.label}
+                            aria-pressed={trade.selectedId === column.id}
+                            onClick={() => trade.select(column.id)}
+                          >
+                            {column.label}
+                          </button>
+                        </strong>
                         {column.trial ? (
                           <small>Live</small>
                         ) : (
@@ -309,6 +335,7 @@ export function CandidateShelf({
                     <td
                       key={columns[i].id}
                       data-trial={columns[i].trial}
+                      data-selected={trade.selectedId === columns[i].id}
                       data-failed={cell.pass === false || !!cell.error}
                       title={
                         cell.error ||
@@ -317,7 +344,28 @@ export function CandidateShelf({
                         cell.value
                       }
                     >
-                      {cell.error ? "Unresolved" : cell.margin || cell.value}
+                      {row.kind === "constraint" ? (
+                        <button
+                          className="cs-inspect"
+                          aria-label={
+                            "Investigate " +
+                            row.label +
+                            " for " +
+                            columns[i].label
+                          }
+                          onClick={() =>
+                            shelf.investigate(undefined, row.id, columns[i].id)
+                          }
+                        >
+                          {cell.error
+                            ? "Unresolved"
+                            : cell.margin || cell.value}
+                        </button>
+                      ) : cell.error ? (
+                        "Unresolved"
+                      ) : (
+                        cell.margin || cell.value
+                      )}
                     </td>
                   ))}
                 </tr>
