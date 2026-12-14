@@ -268,8 +268,23 @@ function canonicalMeasurementBody(raw: string, one: Quantity) {
 
 /** Unit aliases at the data adapter boundary; the arithmetic engine stays unchanged. */
 export function measurementText(name: string, raw: string, unit: string) {
+  if (!numericCell(raw))
+    throw Error(
+      "Use a numeric measurement, quantity name and supported units.",
+    );
+  return numericMeasurementText(name, Number(raw), unit);
+}
+
+/** A derived scalar can exceed the raw CSV cell range. Keep the same
+ * validation and unit rendering for both paths. */
+export function numericMeasurementText(
+  name: string,
+  number: number,
+  unit: string,
+) {
+  const raw = String(number);
   if (
-    !numericCell(raw) ||
+    !Number.isFinite(number) ||
     !/^[A-Za-z_][A-Za-z_0-9]*$/.test(name) ||
     ["__proto__", "constructor", "prototype"].includes(name) ||
     unit.length > 80 ||

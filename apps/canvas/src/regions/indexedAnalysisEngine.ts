@@ -10,6 +10,7 @@ import {
   type AnalysisResult,
   type AnalysisItem,
 } from "./indexedAnalysis.ts";
+import { createMetric } from "./indexedMetrics.ts";
 import type { IndexedCsv } from "./indexedCsv.ts";
 import type { CsvBlock } from "./indexedCsvEngine.ts";
 import { selectionPredicate, type IndexedFilter } from "./indexedSelection.ts";
@@ -184,6 +185,7 @@ export async function evaluateIndexedAnalysis(
           group ? group.by.length + 1 : headers.length,
         )
       : undefined;
+  const metrics = request.metrics?.map(createMetric);
   const items: AnalysisItem[] = [];
   let matched = 0,
     total = 0,
@@ -229,6 +231,7 @@ export async function evaluateIndexedAnalysis(
       for (const filter of filters)
         if (!matches(values, filter)) continue records;
       matched++;
+      if (metrics) for (const metric of metrics) metric.add(values);
       if (!group) {
         emit(values, 1, sourceRow);
         continue;
@@ -275,5 +278,12 @@ export async function evaluateIndexedAnalysis(
       emit(values, summary.memberCount);
     }
   }
-  return { ...result, matched, total, items, marks: sample?.finish() ?? [] };
+  return {
+    ...result,
+    matched,
+    total,
+    items,
+    marks: sample?.finish() ?? [],
+    ...(metrics && { metrics: metrics.map((metric) => metric.finish(units)) }),
+  };
 }

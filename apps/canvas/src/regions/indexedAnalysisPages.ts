@@ -30,6 +30,7 @@ function scanKey(analysis: IndexedAnalysis, request: AnalysisRequest) {
     membersOf,
     buckets,
     request.linked,
+    request.metrics,
     buckets &&
       visual && [
         visual.xLog,

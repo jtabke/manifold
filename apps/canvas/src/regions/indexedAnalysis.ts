@@ -1,4 +1,9 @@
 import { validateCustomVisual } from "./customVisual.ts";
+import {
+  validateIndexedMetric,
+  type IndexedMetric,
+  type IndexedMetricResult,
+} from "./indexedMetrics.ts";
 import { summaryColumns } from "./liveValues.ts";
 import {
   appendDerivedColumns,
@@ -31,6 +36,8 @@ export type AnalysisRequest = {
   membersOf?: number;
   /** Recompute the driver's selection over the snapshot before this query. */
   linked?: IndexedFilter;
+  /** Full matching records before grouping, independent of page and marks. */
+  metrics?: IndexedMetric[];
 };
 export type AnalysisJob = {
   kind: "analysis";
@@ -52,6 +59,7 @@ export type AnalysisResult = {
   total: number;
   items: AnalysisItem[];
   marks: AnalysisItem[];
+  metrics?: IndexedMetricResult[];
 };
 
 export function planIndexedAnalysis(
@@ -102,6 +110,7 @@ export function validateAnalysisRequest(
     buckets: true,
     membersOf: true,
     linked: true,
+    metrics: true,
   });
   const { offset, limit, buckets, membersOf } = request;
   if (
@@ -127,6 +136,12 @@ export function validateAnalysisRequest(
     throw Error(
       "Choose a positive bucket count for a visual on the analysis result.",
     );
+  if (request.metrics !== undefined) {
+    if (!Array.isArray(request.metrics) || !request.metrics.length)
+      throw Error("Choose one or more analysis metrics.");
+    const width = analysis.columns.length + (analysis.derive?.length ?? 0);
+    for (const metric of request.metrics) validateIndexedMetric(metric, width);
+  }
   if (request.linked !== undefined) {
     if (!source) throw Error("Choose a source for the linked analysis.");
     fields(request.linked, { analysis: true, selection: true });
