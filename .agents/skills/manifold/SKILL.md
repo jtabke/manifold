@@ -53,6 +53,12 @@ or recovering errors. For TypeScript integrations use the
    For Design Space, use `createPlot` if necessary, then `setDesignSpace` with the
    reviewed variables, cases, objective and requirement IDs. Use physical base units.
    Optional `constants` exclude fixed inputs from variables and case overrides.
+   Add distinct extra `objectives` for Pareto trade-offs. Review `frontier`
+   and per-case `caseFrontiers`. Only the all-case ranking allows Keep.
+   Copy `variables` and `selected` from a reviewed `refinements.adaptive`
+   or `refinements.local` suggestion and inspect again after editing.
+   Use `uncertainty` with explicit nominal fixed-input ranges, a seed and
+   draw count. Report the assumptions alongside sample fractions.
    Use `pinDesignSpace` with a plot ID or alias and optional `readings` IDs to add a live view.
    Inspect the saved candidate with `design-space FILE --plot ID` before using
    `keepDesignPoint` with a feasible point's zero-based grid index in a new batch.

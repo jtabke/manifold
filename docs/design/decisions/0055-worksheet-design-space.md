@@ -21,6 +21,14 @@ feasible points by worst-case objective. Keep only the selected design
 assignments through normal scenario authoring and one transaction.
 Use the same operations for the file CLI and live agent.
 
+Keep the primary goal for compatibility and add ordered secondary goals.
+Compare each goal in its own units using Pareto dominance over eligible
+points. Preserve the full point identity across single-case projections.
+Refinement persists explicit axis samples and a remapped selection, so a
+change to a formula cannot silently move a previously reviewed point.
+Seeded Latin hypercube draws vary fixed inputs at one selected design.
+Keep their empirical summaries separate from deterministic case checks.
+
 ## Consequences
 
 Explicit cases preserve the user's assumptions. The synchronous preview

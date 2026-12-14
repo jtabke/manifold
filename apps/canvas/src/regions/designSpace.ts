@@ -276,6 +276,54 @@ function sensitivity(points: DesignPoint[], space: DesignSpace) {
   });
 }
 
+function rankDesigns(
+  points: DesignPoint[],
+  ranked: number[],
+  goals: DesignSpace["objective"][],
+) {
+  // Break primary ties in goal order so the first ranked design cannot
+  // be dominated. Equal vectors retain their original grid order.
+  ranked.sort((a, b) => {
+    const left = points[a].scores,
+      right = points[b].scores;
+    for (let j = 0; j < goals.length; j++) {
+      const delta = left[j]! - right[j]!;
+      if (delta !== 0) return goals[j].mode === "max" ? -delta : delta;
+    }
+    return a - b;
+  });
+  return { points, ranked, frontier: designFrontier(ranked, points, goals) };
+}
+
+// Reuse the solved case data. This projection is for inspection only. Saving
+// a design always consults the original all-case evaluation.
+export function projectDesignCase(
+  space: DesignSpace,
+  result: DesignSpaceResult,
+  trial: number,
+) {
+  const goals = [space.objective, ...(space.objectives ?? [])];
+  const ranked: number[] = [];
+  const points = result.points.map((p) => {
+    const c = p.cases[trial];
+    const cases = [c];
+    const scores = goals.map((goal, i) => worstScore(cases, goal, i).score);
+    if (c.pass) ranked.push(p.index);
+    const worstCases = scores.map((score) => (score === null ? null : 0));
+    return {
+      ...p,
+      cases,
+      value: c.value,
+      pass: c.pass,
+      scores,
+      worstCases,
+      score: scores[0],
+      worstCase: worstCases[0],
+    };
+  });
+  return rankDesigns(points, ranked, goals);
+}
+
 function search(page: Page, p: Projection, space: DesignSpace) {
   const { objective, requirements } = space;
   const axes = space.variables.map((v) => axis(page, p, v));
@@ -331,21 +379,8 @@ function search(page: Page, p: Projection, space: DesignSpace) {
     points.push(point);
     if (pass) ranked.push(index);
   }
-  // Break primary ties in goal order so the first ranked design cannot
-  // be dominated. Equal vectors retain their original grid order.
-  ranked.sort((a, b) => {
-    const left = points[a].scores,
-      right = points[b].scores;
-    for (let j = 0; j < goals.length; j++) {
-      const delta = left[j]! - right[j]!;
-      if (delta !== 0) return goals[j].mode === "max" ? -delta : delta;
-    }
-    return a - b;
-  });
   return immutable({
-    points,
-    ranked,
-    frontier: designFrontier(ranked, points, goals),
+    ...rankDesigns(points, ranked, goals),
     sensitivity: sensitivity(points, space),
     cases,
     failures,

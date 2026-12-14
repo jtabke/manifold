@@ -1,5 +1,15 @@
 const id = { type: "string", minLength: 1 };
 const number = { type: "number" };
+const objective = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "mode"],
+  properties: {
+    id,
+    mode: { enum: ["min", "max", "target"] },
+    target: number,
+  },
+};
 export const designSpaceSchema = {
   type: "object",
   additionalProperties: false,
@@ -16,18 +26,30 @@ export const designSpaceSchema = {
           id,
           low: number,
           high: number,
+          samples: { type: "array", minItems: 2, items: number },
           steps: { type: "integer", minimum: 2 },
         },
       },
     },
-    objective: {
+    objective,
+    objectives: { type: "array", items: objective },
+    uncertainty: {
       type: "object",
       additionalProperties: false,
-      required: ["id", "mode"],
+      required: ["samples", "seed", "ranges"],
       properties: {
-        id,
-        mode: { enum: ["min", "max", "target"] },
-        target: number,
+        samples: { type: "integer", minimum: 2, maximum: 10000 },
+        seed: { type: "integer", minimum: 0, maximum: 4294967295 },
+        ranges: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["id", "low", "high"],
+            properties: { id, low: number, high: number },
+          },
+        },
       },
     },
     constants: { type: "array", uniqueItems: true, items: id },
@@ -52,5 +74,8 @@ export const designSpaceSchema = {
     selected: { type: "integer", minimum: 0 },
   },
 };
+export const designTradeoffsHelp =
+  "Add objectives:[{id,mode,target?}] after the primary objective, using distinct outputs. scores and worstCases include the primary first. Read paged frontier and caseFrontiers for nondominated points, best for the primary winner. Only the all-case frontier and ranked list establish eligibility. For finer sampling copy variables and selected from refinements.adaptive or refinements.local (null if unavailable) into the same space, then inspect again. Optional variables[].samples are strictly increasing coordinates matching steps and both bounds. Optional uncertainty:{ranges:[{id,low,high}],samples:2..10000,seed:uint32} samples independent uniform fixed inputs for the selected point under nominal assumptions. Read uncertainty for pass counts and raw objective percentiles. Draws never change eligibility.";
 export const designSpaceHelp =
-  "Use inspect_canvas with investigation:plotID to discover designOptions, suggested.space and saved space. inspect_canvas with designSpace:{space,index?} previews settings and an optional grid point without edits. setDesignSpace {plot,space} replaces only this search (null removes it). Choose variables [{id,low,high,steps}] with inclusive bounds, requirements [constraint IDs] ([] means no checks), objective {id,mode:min|max|target,target?}, cases [{name,inputs:{inputID:number}}] for fixed-input overrides in addition to nominal. All values are physical base units, base = displayed * scale + offset. Optional constants:[input IDs] excludes those inputs from variables and case overrides. Other worksheet inputs stay fixed. pinDesignSpace takes plot and optional readings (worksheet IDs), at and as to create a linked panel. Omit dimensions on setup to capture units. selected is an optional zero-based grid index, first variable fastest. Use offset and limit for space.items and space.ranked. Rank by worst objective (absolute error for target) across cases. Only points passing all cases with resolved objective are eligible. keepDesignPoint {plot,index,name} rechecks the grid index and saves only variable assignments as a new scenario. Search covers sampled points only, never certifies an interval.";
+  "Use inspect_canvas with investigation:plotID to discover designOptions, suggested.space and saved space. inspect_canvas with designSpace:{space,index?} previews settings and an optional grid point without edits. setDesignSpace {plot,space} replaces only this search (null removes it). Choose variables [{id,low,high,steps}] with inclusive bounds, requirements [constraint IDs] ([] means no checks), objective {id,mode:min|max|target,target?}, cases [{name,inputs:{inputID:number}}] for fixed-input overrides in addition to nominal. All values are physical base units, base = displayed * scale + offset. Optional constants:[input IDs] excludes those inputs from variables and case overrides. Other worksheet inputs stay fixed. pinDesignSpace takes plot and optional readings (worksheet IDs), at and as to create a linked panel. Omit dimensions on setup to capture units. selected is an optional zero-based grid index, first variable fastest. Use offset and limit for space.items and space.ranked. Rank by worst objective (absolute error for target) across cases. Only points passing all cases with resolved objective are eligible. keepDesignPoint {plot,index,name} rechecks the grid index and saves only variable assignments as a new scenario. Search covers sampled points only, never certifies an interval. " +
+  designTradeoffsHelp;

@@ -211,6 +211,30 @@ checks. Modes `min` and `max` rank the worst case. Mode `target` requires a nume
 `ranked` in score order. Both use `--offset` (zero-based) and `--limit` (1–100,
 default 25) with separate `pagination` and `rankedPagination` fields.
 
+For trade-offs, keep the primary `objective` and add optional `objectives`
+using the same shape and distinct output IDs. For example, minimize `$x`
+alongside area maximization with `"objectives": [{"id":"$x","mode":"min"}]`.
+Point `scores` and `worstCases` and case `values` include the primary goal
+first. `frontier` and `frontierPagination` cover all-case nondominated points.
+The `caseFrontiers` array for multi-goal, multi-case studies contains paged
+single-case scores and indices with a separate `passesAll` verdict.
+`best` prioritizes the first objective, then later ones in order.
+
+Read `refinements.adaptive` or `refinements.local` and copy only its
+`variables` and remapped `selected` into the existing space. Check the
+new `total` before submitting `setDesignSpace`. Null means no split is
+available. Inspect again before keeping a point. Explicit `variables[].samples`
+must have `steps` strictly increasing base values from `low` through `high`.
+Omit this field to restore uniform spacing.
+
+For selected-point uncertainty, add a block such as
+`"uncertainty":{"ranges":[{"id":"$gap","low":0.002,"high":0.01}],"samples":128,"seed":1}`.
+Use distinct fixed inputs, 2–10,000 draws and an unsigned 32-bit seed.
+Read `results.uncertainty` for the evaluated index, pass, fail and unresolved
+counts, per-check failures and per-output percentiles. Without a selection
+the focus is the primary winner or point zero when none qualify. The
+[study guide](../guides/design-space.md) explains sampling and budgets.
+
 The example's only point that fits both cases has x = 10 mm and y = 20 mm.
 Read `results.best` for its full checks. To examine another point, include its
 zero-based grid `index` as `space.selected` in the saved settings and inspect

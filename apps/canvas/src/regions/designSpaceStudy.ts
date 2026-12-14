@@ -4,7 +4,10 @@ import {
   designSpaceDimensions,
   designSpaceOptions,
   evaluateDesignSpace,
+  projectDesignCase,
 } from "./designSpace.ts";
+import { refinement } from "./designRefinement.ts";
+import { evaluateDesignUncertainty } from "./designUncertainty.ts";
 import { proposeValue } from "./exploration.ts";
 import { surfaceStudyOptions, defaultSurfaceStudy } from "./surfaceStudy.ts";
 import { scaledResponsePlot } from "./responsePlot.ts";
@@ -69,10 +72,9 @@ export function inspectDesignSpace(
   offset = 0,
   limit = 25,
 ) {
-  const { points, ranked, sensitivity, cases, failures } = evaluateDesignSpace(
-    page,
-    space,
-  );
+  const result = evaluateDesignSpace(page, space);
+  const { points, ranked, frontier, sensitivity, cases, failures } = result;
+  const focus = points[space.selected ?? ranked[0] ?? 0];
   const pagination = (total: number) => ({
     offset,
     limit,
@@ -86,6 +88,8 @@ export function inspectDesignSpace(
     score,
     inputs,
     worstCase,
+    scores,
+    worstCases,
   }: (typeof points)[number]) => ({
     index,
     pass,
@@ -93,6 +97,8 @@ export function inspectDesignSpace(
     score,
     inputs,
     worstCase,
+    scores,
+    worstCases,
   });
   const failed = points.filter((p) => p.pass === false).length;
   return {
@@ -109,6 +115,33 @@ export function inspectDesignSpace(
     best: ranked.length ? points[ranked[0]] : null,
     items: points.slice(offset, offset + limit).map(compact),
     ranked: ranked.slice(offset, offset + limit).map((i) => compact(points[i])),
+    frontier: frontier
+      .slice(offset, offset + limit)
+      .map((i) => compact(points[i])),
+    frontierPagination: pagination(frontier.length),
+    ...(space.objectives?.length && space.cases.length
+      ? {
+          caseFrontiers: cases.map(({ name }, i) => {
+            const trial = projectDesignCase(space, result, i);
+            return {
+              name,
+              pagination: pagination(trial.frontier.length),
+              items: trial.frontier
+                .slice(offset, offset + limit)
+                .map((index) => ({
+                  index,
+                  scores: trial.points[index].scores,
+                  passesAll: points[index].pass,
+                })),
+            };
+          }),
+        }
+      : {}),
+    uncertainty: evaluateDesignUncertainty(page, space, focus),
+    refinements: {
+      adaptive: refinement(space, result),
+      local: refinement(space, result, true),
+    },
     pagination: pagination(points.length),
     rankedPagination: pagination(ranked.length),
   };

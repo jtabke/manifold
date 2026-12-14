@@ -5,7 +5,7 @@ import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
 import { heater } from "./visualization-fixture.mjs";
 
 await withCanvasBrowser(async (browser) => {
-  const { session: s, id } = heater();
+  const { session: s, id, current, resistance } = heater();
   const extra = s.create({ x: 12, y: 770 });
   s.write(extra, "current <= 1.2 A");
   const max = s.create({ x: 12, y: 840 });
@@ -112,6 +112,70 @@ await withCanvasBrowser(async (browser) => {
   await expect
     .poll(async () => (await read()).contexts.at(-1).label)
     .toBe("Under both limits");
+  await open();
+  await button("Edit search").click();
+  await button("Add objective").click();
+  await field("Objective 2 output").selectOption(current);
+  await field("Objective 2 direction").selectOption("min");
+  await button("Add objective").click();
+  await field("Objective 3 output").selectOption(resistance);
+  await field("Objective 3 direction").selectOption("target");
+  await field("Objective 3 target").fill("10");
+  await button("Add uncertain input").click();
+  await field("ceiling uncertainty minimum").fill("4");
+  await field("ceiling uncertainty maximum").fill("12");
+  await field("Uncertainty samples").fill("32");
+  await field("Uncertainty seed").fill("41");
+  await button("Search designs").click();
+  const scatter = editor.locator(".ds-trade-plot");
+  const uncertainty = editor.getByLabel("Uncertainty at selected point");
+  await expect(uncertainty).toContainText("16 of 32 passed");
+  await expect(scatter).toBeVisible();
+  await field("Vertical objective").selectOption("2");
+  await field("Map case").selectOption("0");
+  await expect(editor).toContainText("Pareto frontier · Nominal");
+  await expect(field("Vertical objective")).toHaveValue("2");
+  await scatter.press("End");
+  await expect(button("Keep as design")).toHaveCount(0);
+  await expect(editor.getByLabel("Selected design")).toContainText(
+    "Fails checks",
+  );
+  await field("Map case").selectOption("-1");
+  await scatter.press("Home");
+  const selected = editor.getByLabel("Selected design").locator(".ds-tags");
+  const inputs = await selected.innerText();
+  await field("Map case").selectOption("0");
+  await button("Refine search").click();
+  await expect(field("Map case")).toHaveValue("0");
+  expect(await selected.innerText()).toBe(inputs);
+  await button("Refine near point").click();
+  expect(await selected.innerText()).toBe(inputs);
+  await expect(uncertainty).toContainText("32 passed");
+  await page.setViewportSize({ width: 390, height: 780 });
+  expect(
+    await editor
+      .locator(".iv-scroll")
+      .evaluate((e) => e.scrollWidth - e.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await button("Save investigation").click();
+  await expect
+    .poll(async () => (await read()).plots[0].study.space.uncertainty?.seed)
+    .toBe(41);
+  const saved = (await read()).plots[0].study.space;
+  expect(saved.variables.every((v) => v.samples?.length > 5)).toBeTruthy();
+  expect(saved.objectives).toHaveLength(2);
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.reload();
+  await open();
+  await expect(scatter).toBeVisible();
+  expect(await selected.innerText()).toBe(inputs);
+  await button("Edit search").click();
+  await button("Use even spacing").click();
+  await button("Remove objective 3").click();
+  await button("Remove uncertainty for ceiling").click();
+  await button("Search designs").click();
+  await expect(uncertainty).toHaveCount(0);
+  await expect(field("Vertical objective")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 console.log(

@@ -10,7 +10,10 @@ import type { HeadlessWorkspace } from "./headless.ts";
 import { HeadlessError } from "./headlessErrors.ts";
 import { modelFamilies } from "./regions/modelFamilies.ts";
 import { sameJson } from "./regions/immutableJson.ts";
-import { designSpaceSchema } from "./regions/designSpaceStudy.ts";
+import {
+  designSpaceSchema,
+  designTradeoffsHelp,
+} from "./regions/designSpaceSchema.ts";
 import { resolveDesignSpace } from "./regions/designSpaceEdits.ts";
 import {
   functionsForVersion,
@@ -102,7 +105,8 @@ export function agentCapabilities() {
       compactCommands: ["inspect", "worksheet", "models", "model"],
       regionFilter: "worksheet --region ID",
       designSpace:
-        "File CLI: design-space FILE lists plots, saved studies, scenarios, options.inputs, outputs and requirements. Use createPlot then setDesignSpace with plot ID and space in base units (base = displayed * scale + offset). Leave dimensions out on creation to capture them. Use null to remove only the search. design-space FILE --plot ID [--offset N --limit 1..100] returns suggested settings and results, including items in grid order, ranked feasible points and a detailed best point. Nominal plus every named case must pass all selected checks. Keep a reviewed results.ranked entry using keepDesignPoint {plot,index,name} with its zero-based grid index, not its rank. pinDesignSpace {plot,readings?,as?,at?} adds a linked view with optional worksheet IDs. keepDesignPoint rechecks the point and saves the variable assignments as a scenario without switching the active design. A bounded worksheet search has no checked computation receipt.",
+        "File CLI: design-space FILE lists plots, saved studies, scenarios, options.inputs, outputs and requirements. Use createPlot then setDesignSpace with plot ID and space in base units (base = displayed * scale + offset). Leave dimensions out on creation to capture them. Use null to remove only the search. design-space FILE --plot ID [--offset N --limit 1..100] returns suggested settings and results, including items in grid order, ranked feasible points and a detailed best point. Nominal plus every named case must pass all selected checks. Keep a reviewed results.ranked entry using keepDesignPoint {plot,index,name} with its zero-based grid index, not its rank. pinDesignSpace {plot,readings?,as?,at?} adds a linked view with optional worksheet IDs. keepDesignPoint rechecks the point and saves the variable assignments as a scenario without switching the active design. A bounded worksheet search has no checked computation receipt. " +
+        designTradeoffsHelp,
       worksheetInputEdit: {
         inspect: "worksheet --region ID",
         operation: "updateEquation",

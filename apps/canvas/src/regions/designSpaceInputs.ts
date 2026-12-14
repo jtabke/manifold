@@ -9,10 +9,14 @@ import { project } from "./worksheetProjection.ts";
 export const MAX_DESIGN_EVALUATIONS = 10_000;
 export const MAX_DESIGN_CHECKS = 100_000;
 
+type Goal = { id: string; mode: "min" | "max" | "target"; target?: number };
+type Range = { id: string; low: number; high: number };
 export type DesignSpace = {
-  variables: { id: string; low: number; high: number; steps: number }[];
+  variables: (Range & { steps: number; samples?: number[] })[];
   requirements: string[];
-  objective: { id: string; mode: "min" | "max" | "target"; target?: number };
+  objective: Goal;
+  objectives?: Goal[];
+  uncertainty?: { ranges: Range[]; samples: number; seed: number };
   cases: { name: string; inputs: Record<string, number> }[];
   constants?: string[];
   selected?: number;
@@ -83,6 +87,8 @@ export function designSpaceOptions(page: Page) {
 function references(space: DesignSpace) {
   return new Set([
     space.objective.id,
+    ...(space.objectives ?? []).map((o) => o.id),
+    ...(space.uncertainty?.ranges ?? []).map((r) => r.id),
     ...space.variables.map((v) => v.id),
     ...space.cases.flatMap((c) => Object.keys(c.inputs)),
   ]);
@@ -110,6 +116,7 @@ function fields(value: unknown, keys: string[]) {
 }
 
 export function coordinate(v: DesignSpace["variables"][number], i: number) {
+  if (v.samples) return v.samples[i];
   const n = v.steps - 1;
   if (i === 0) return v.low;
   if (i === n) return v.high;
@@ -126,6 +133,8 @@ export function validateDesignSpace(
     !fields(space, [
       "variables",
       "objective",
+      "objectives",
+      "uncertainty",
       "requirements",
       "cases",
       "selected",
@@ -134,6 +143,7 @@ export function validateDesignSpace(
     ]) ||
     !Array.isArray(space.variables) ||
     !space.variables.length ||
+    (space.objectives !== undefined && !Array.isArray(space.objectives)) ||
     !Array.isArray(space.requirements) ||
     !Array.isArray(space.cases)
   ) {
@@ -144,17 +154,22 @@ export function validateDesignSpace(
   const ids = new Set(page.regions.map((r) => r.id));
   const { objective, variables, requirements, cases, selected, dimensions } =
     space;
-  if (
-    !fields(objective, ["id", "mode", "target"]) ||
-    !ids.has(objective.id) ||
-    !["min", "max", "target"].includes(objective.mode) ||
-    (objective.mode === "target"
-      ? !Number.isFinite(objective.target)
-      : objective.target !== undefined)
-  )
-    throw Error(
-      "Choose a worksheet objective with a finite target only in target mode.",
-    );
+  const goals = [objective, ...(space.objectives ?? [])];
+  for (const goal of goals) {
+    if (
+      !fields(goal, ["id", "mode", "target"]) ||
+      !ids.has(goal.id) ||
+      !["min", "max", "target"].includes(goal.mode) ||
+      (goal.mode === "target"
+        ? !Number.isFinite(goal.target)
+        : goal.target !== undefined)
+    )
+      throw Error(
+        "Choose a worksheet objective with a finite target only in target mode.",
+      );
+  }
+  if (new Set(goals.map((g) => g.id)).size !== goals.length)
+    throw Error("Choose distinct objective outputs.");
   if (
     new Set(requirements).size !== requirements.length ||
     requirements.some((id) => !ids.has(id))
@@ -164,7 +179,7 @@ export function validateDesignSpace(
   let total = 1;
   for (const v of variables) {
     if (
-      !fields(v, ["id", "low", "high", "steps"]) ||
+      !fields(v, ["id", "low", "high", "steps", "samples"]) ||
       !ids.has(v.id) ||
       varying.has(v.id)
     )
@@ -180,6 +195,17 @@ export function validateDesignSpace(
       throw Error(
         "Each variable needs finite increasing bounds and at least two samples.",
       );
+    if (
+      v.samples !== undefined &&
+      (!Array.isArray(v.samples) ||
+        v.samples.length !== v.steps ||
+        v.samples[0] !== v.low ||
+        v.samples.at(-1) !== v.high ||
+        !v.samples.every(Number.isFinite))
+    )
+      throw Error(
+        "Explicit samples must match the count and include both bounds.",
+      );
     varying.add(v.id);
     total *= v.steps;
   }
@@ -187,6 +213,10 @@ export function validateDesignSpace(
   if (evaluations > MAX_DESIGN_EVALUATIONS)
     throw Error(
       `This grid needs ${evaluations} evaluations including cases. Reduce samples or cases to fit ${MAX_DESIGN_EVALUATIONS} evaluations.`,
+    );
+  if (evaluations * goals.length > MAX_DESIGN_CHECKS)
+    throw Error(
+      `Reduce samples, cases or goals to fit ${MAX_DESIGN_CHECKS} objective evaluations.`,
     );
   if (evaluations * requirements.length > MAX_DESIGN_CHECKS)
     throw Error(
@@ -237,6 +267,44 @@ export function validateDesignSpace(
       assumptions.add(id);
     }
   }
+  const u = space.uncertainty;
+  if (u !== undefined) {
+    if (
+      !fields(u, ["ranges", "samples", "seed"]) ||
+      !Array.isArray(u.ranges) ||
+      !u.ranges.length ||
+      !Number.isInteger(u.seed) ||
+      u.seed < 0 ||
+      u.seed > 0xffffffff ||
+      !Number.isInteger(u.samples) ||
+      u.samples < 2 ||
+      u.samples > MAX_DESIGN_EVALUATIONS ||
+      u.samples * Math.max(u.ranges.length, goals.length, requirements.length) >
+        MAX_DESIGN_CHECKS
+    )
+      throw Error(
+        `Choose uncertainty ranges, a seed from 0 to 4294967295 and 2–${MAX_DESIGN_EVALUATIONS} draws within ${MAX_DESIGN_CHECKS} input, objective and check evaluations each.`,
+      );
+    const seen = new Set<string>();
+    for (const r of u.ranges) {
+      if (
+        !fields(r, ["id", "low", "high"]) ||
+        !ids.has(r.id) ||
+        varying.has(r.id) ||
+        constants.includes(r.id) ||
+        seen.has(r.id) ||
+        !Number.isFinite(r.low) ||
+        !Number.isFinite(r.high) ||
+        !Number.isFinite(r.high - r.low) ||
+        r.low >= r.high
+      )
+        throw Error(
+          "Use distinct fixed inputs with finite increasing uncertainty ranges.",
+        );
+      seen.add(r.id);
+      assumptions.add(r.id);
+    }
+  }
   if (dimensions !== undefined) {
     const expected = references(space);
     if (
@@ -258,14 +326,15 @@ export function validateDesignSpace(
   const checks = new Set(options.requirements.map((r) => r.id));
   if (requirements.some((id) => !checks.has(id)))
     throw Error("Choose worksheet inequalities as requirements.");
-  if (!options.outputs.some((o) => o.id === objective.id))
+  const outputs = new Set(options.outputs.map((o) => o.id));
+  if (goals.some((goal) => !outputs.has(goal.id)))
     throw Error("Resolve the design objective before exploring.");
   for (const id of [...varying, ...assumptions, ...constants])
     if (!inputs.has(id))
       throw Error(
         "Variables and case inputs must be editable worksheet literals.",
       );
-  for (const v of variables) {
+  for (const v of [...variables, ...(u?.ranges ?? [])]) {
     const a = inputs.get(v.id)!;
     if (
       ![v.low, v.high].every((x) => Number.isFinite((x - a.offset) / a.scale))

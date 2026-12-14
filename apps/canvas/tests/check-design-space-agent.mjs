@@ -5,7 +5,7 @@ import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
 import { validateWorkspaceData } from "../src/regions/workspaceValidation.ts";
 import { heater } from "./visualization-fixture.mjs";
 
-const { session: s, id, power } = heater();
+const { session: s, id, power, current } = heater();
 try {
   const currentCheck = s.create();
   s.write(currentCheck, "current <= 1.2 A");
@@ -79,13 +79,71 @@ try {
     { script: "invalid" },
   ])
     assert.throws(() => prepare({ ...edit, space: { ...space, ...invalid } }));
+  assert.match(caps.canvas.investigations.designSpace, /caseFrontiers/);
+  const uncertainty = {
+    ranges: [{ id: ceiling, low: 4, high: 12 }],
+    seed: 23,
+    samples: 32,
+  };
+  const multi = {
+    ...space,
+    objectives: [{ id: current, mode: "min" }],
+    uncertainty,
+    selected: preview.best.index,
+  };
+  for (const patch of [
+    { objectives: [multi.objective] },
+    { objectives: [{ id: current, mode: "target" }] },
+    { uncertainty: { ...uncertainty, seed: -1 } },
+    {
+      uncertainty: {
+        ...uncertainty,
+        ranges: [{ id: current, low: 1, high: 2 }],
+      },
+    },
+    { variables: [{ ...space.variables[0], samples: [0, 1] }] },
+  ])
+    assert.throws(() => prepare({ ...edit, space: { ...multi, ...patch } }));
+  const comparison = call("inspect_canvas", {
+    designSpace: { space: multi },
+    limit: 1,
+  }).designSpace;
+  assert.equal(comparison.frontier[0].scores.length, 2);
+  assert.equal(comparison.frontierPagination.hasMore, true);
+  assert.equal(comparison.caseFrontiers.length, 2);
+  assert.equal(comparison.caseFrontiers[0].items[0].passesAll, false);
+  assert.equal(comparison.uncertainty.passed, 16);
+  assert.equal(s.state, before);
+  const { variables, selected, total } = comparison.refinements.local;
+  const refined = prepare({
+    ...edit,
+    space: { ...multi, variables, selected },
+  });
+  assert.ok(
+    assistantReviewChanges(refined).some((c) =>
+      c.after.includes("Uniform uncertainty"),
+    ),
+  );
+  a.apply(refined.id);
+  const saved = inspect();
+  assert.equal(saved.space.summary.total, total);
+  assert.equal(saved.space.uncertainty.index, selected);
+  assert.deepEqual(saved.space.selected.inputs, comparison.selected.inputs);
+  assert.deepEqual(
+    saved.space.uncertainty.objectives,
+    comparison.uncertainty.objectives,
+  );
+  const stored = (await decodeWorkspace(archive(s.native()))).page;
+  assert.deepEqual(stored.plots[0].study.space, saved.study.space);
+  s.undo();
+  assert.deepEqual(s.state, before);
   const proposal = prepare(edit);
   assert.ok(
     assistantReviewChanges(proposal).some((c) =>
       c.after.includes("Design space"),
     ),
   );
-  assert.equal(s.state, before);
+  assert.deepEqual(s.state, before);
   a.apply(proposal.id);
   const view = inspect({ offset: 0, limit: 2 });
   assert.equal(view.space.summary.total, 25);

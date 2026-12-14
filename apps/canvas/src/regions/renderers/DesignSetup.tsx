@@ -14,10 +14,9 @@ import { responseQuantity } from "../responsePlot";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 type Options = ReturnType<typeof designSpaceOptions>;
 type Axis = Options["inputs"][number];
-export const fmt = (n: number | null) =>
-  n === null ? "Unavailable" : String(Number(n.toPrecision(7)));
-const shown = (v: number, a: Axis) => (v - a.offset) / a.scale;
-export const display = (v: number, a: Axis) => fmt(shown(v, a)) + " " + a.unit;
+import { shown, display } from "./designFormatting";
+import { AdditionalGoals } from "./DesignTradeoffs";
+import { UncertaintySetup } from "./DesignUncertainty";
 function variable(a: Axis, steps: number) {
   const radius = Math.abs(a.value - a.offset) / 2 || a.scale;
   return { id: a.id, low: a.value - radius, high: a.value + radius, steps };
@@ -77,8 +76,11 @@ export function DesignSetup({
       (a, b) => Number(likelyConstant(a.name)) - Number(likelyConstant(b.name)),
     );
   const fixed = stationary.filter((a) => !constants.includes(a.id));
+  const uncertain = (id: string) =>
+    draft.uncertainty?.ranges.some((r) => r.id === id);
   const available = fixed.filter(
-    (a) => !cases.some((c) => Object.hasOwn(c.inputs, a.id)),
+    (a) =>
+      !uncertain(a.id) && !cases.some((c) => Object.hasOwn(c.inputs, a.id)),
   );
   const change = (patch: Partial<DesignSpace>) => {
     report("");
@@ -94,6 +96,8 @@ export function DesignSetup({
         requirements,
         cases,
         objective,
+        ...(draft.objectives?.length ? { objectives: draft.objectives } : {}),
+        ...(draft.uncertainty ? { uncertainty: draft.uncertainty } : {}),
         ...(constants.length ? { constants } : {}),
       };
       space.dimensions = designSpaceDimensions(page, space);
@@ -144,12 +148,14 @@ export function DesignSetup({
                 });
               }}
             >
-              {outputs.map((o) => (
-                <option value={o.id} key={o.id}>
-                  {o.name}
-                  {o.unit ? " (" + o.unit + ")" : ""}
-                </option>
-              ))}
+              {outputs
+                .filter((o) => !draft.objectives?.some((g) => g.id === o.id))
+                .map((o) => (
+                  <option value={o.id} key={o.id}>
+                    {o.name}
+                    {o.unit ? " (" + o.unit + ")" : ""}
+                  </option>
+                ))}
             </select>
             {objective.mode === "target" && (
               <Numeric
@@ -162,8 +168,9 @@ export function DesignSetup({
               />
             )}
           </div>
+          <AdditionalGoals space={draft} options={options} change={change} />
           <small>
-            Rank by the worst{" "}
+            Rank by the primary goal’s worst{" "}
             {objective.mode === "target" ? "absolute error" : "objective value"}{" "}
             across all cases. Nominal uses the active design.
           </small>
@@ -174,8 +181,12 @@ export function DesignSetup({
           </h3>
           {variables.map((v, j) => {
             const a = axis(v.id);
-            const edit = (patch: Partial<typeof v>) =>
-              change({ variables: replace(variables, j, { ...v, ...patch }) });
+            const edit = (patch: Partial<typeof v>) => {
+              const { samples, ...uniform } = v;
+              change({
+                variables: replace(variables, j, { ...uniform, ...patch }),
+              });
+            };
             return (
               <div key={v.id} className="ds-variable">
                 <label>
@@ -243,6 +254,20 @@ export function DesignSetup({
               </div>
             );
           })}
+          {variables.some((v) => v.samples) && (
+            <div>
+              <small>
+                Refined spacing is preserved until you change an axis.
+              </small>
+              <button
+                onClick={() =>
+                  change({ variables: variables.map(({ samples, ...v }) => v) })
+                }
+              >
+                Use even spacing
+              </button>
+            </div>
+          )}
           <button
             disabled={!available.length}
             onClick={() =>
@@ -266,7 +291,10 @@ export function DesignSetup({
                 <input
                   type="checkbox"
                   aria-label={"Constant " + a.name}
-                  disabled={cases.some((c) => Object.hasOwn(c.inputs, a.id))}
+                  disabled={
+                    uncertain(a.id) ||
+                    cases.some((c) => Object.hasOwn(c.inputs, a.id))
+                  }
                   checked={constants.includes(a.id)}
                   onChange={(e) =>
                     change({
@@ -427,6 +455,7 @@ export function DesignSetup({
             </label>
           ))}
         </section>
+        <UncertaintySetup space={draft} options={options} change={change} />
         <section>
           <h3>
             {Number.isFinite(count) ? count.toLocaleString() : "—"} points ·{" "}

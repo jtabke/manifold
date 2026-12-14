@@ -149,6 +149,11 @@ The [Design Space file example](cli.md#design-space) describes the same search s
 base-unit conventions, named cases, paging and scenario rules. Within a transaction use
 the string IDs returned by the scoped edits. For a search already saved on a plot,
 inspect the best point before keeping it in one undoable step.
+For multiple goals inspect `results.frontier` and `results.caseFrontiers`.
+Use `results.uncertainty` for nominal draws at the selected point. Copy
+`variables` and `selected` from a non-null `results.refinements.adaptive`
+or `results.refinements.local` into the existing space and submit it with
+`setDesignSpace`. Reinspect the new point indices before keeping a design.
 
 ```ts
 const search = workspace.designSpace(plotId);

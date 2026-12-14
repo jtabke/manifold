@@ -64,6 +64,12 @@ try {
           ],
           requirements: ["$limit", "$min"],
           objective: { id: "$area", mode: "max" },
+          objectives: [{ id: "$span", mode: "min" }],
+          uncertainty: {
+            ranges: [{ id: "$gap", low: 0.002, high: 0.01 }],
+            samples: 16,
+            seed: 42,
+          },
           cases: [{ name: "Wide", inputs: { $gap: 0.01 } }],
           selected: 4,
         },
@@ -107,6 +113,12 @@ try {
     failed: 8,
     unresolved: 0,
   });
+  assert.equal(space.objectives[0].id, span);
+  assert.equal(space.uncertainty.ranges[0].id, gap);
+  assert.equal(results.uncertainty.passed, 8);
+  assert.equal(results.frontier[0].index, 3);
+  assert.equal(results.caseFrontiers[0].pagination.total, 2);
+  assert.equal(results.frontier[0].scores.length, 2);
   assert.equal(results.items.length, 1);
   assert.equal(results.pagination.hasMore, true);
   assert.equal(results.rankedPagination.hasMore, false);
@@ -203,6 +215,15 @@ try {
     const another = w.createPlot(span, y, w.read().id);
     w.setDesignSpace(another, space, w.read().id);
     assert.equal(w.designSpace(another).results.best.index, 3);
+    const { variables, selected } = results.refinements.adaptive;
+    w.setDesignSpace(another, { ...space, variables, selected }, w.read().id);
+    const finer = w.designSpace(another).results;
+    assert.deepEqual({ ...finer.selected.inputs }, results.selected.inputs);
+    assert.equal(finer.summary.total, results.refinements.adaptive.total);
+    assert.deepEqual(
+      finer.uncertainty.objectives,
+      results.uncertainty.objectives,
+    );
   } finally {
     w.dispose();
   }

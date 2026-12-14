@@ -205,7 +205,7 @@ export function UncertaintyResults({
       <h3>
         Uncertainty · #{point.index}
         <span>
-          {fmt((100 * passed) / samples)}% {verb}
+          {Number(((100 * passed) / samples).toFixed(1))}% {verb}
         </span>
       </h3>
       <div className="ds-track" aria-hidden="true" style={{ display: "flex" }}>
@@ -218,7 +218,8 @@ export function UncertaintyResults({
         />
       </div>
       <small>
-        {passed} of {samples} {verb} · {failed} failed · {unresolved} unresolved
+        Nominal draws · {passed} of {samples} {verb} · {failed} failed ·{" "}
+        {unresolved} unresolved
       </small>
       {result.objectives.map((o) => {
         const output = options.outputs.find((a) => a.id === o.id)!;

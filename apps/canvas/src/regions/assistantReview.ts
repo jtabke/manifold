@@ -426,16 +426,36 @@ export function assistantReviewChanges(
           summary.push(
             [
               "Design space",
-              s.objective.mode +
-                " " +
-                symbol(s.objective.id) +
-                (s.objective.target !== undefined
-                  ? " at " + s.objective.target
-                  : ""),
+              ...[s.objective, ...(s.objectives ?? [])].map(
+                (goal) =>
+                  goal.mode +
+                  " " +
+                  symbol(goal.id) +
+                  (goal.target !== undefined ? " at " + goal.target : ""),
+              ),
+              ...(s.uncertainty
+                ? [
+                    "Uniform uncertainty " +
+                      s.uncertainty.ranges
+                        .map((r) => symbol(r.id) + " " + r.low + "–" + r.high)
+                        .join(", ") +
+                      " × " +
+                      s.uncertainty.samples +
+                      " draws, seed " +
+                      s.uncertainty.seed,
+                  ]
+                : []),
               s.variables
                 .map(
                   (v) =>
-                    symbol(v.id) + " " + v.low + "–" + v.high + " × " + v.steps,
+                    symbol(v.id) +
+                    " " +
+                    v.low +
+                    "–" +
+                    v.high +
+                    " × " +
+                    v.steps +
+                    (v.samples ? " (custom spacing)" : ""),
                 )
                 .join(", ") + " (base units)",
               s.requirements.length + " checks",

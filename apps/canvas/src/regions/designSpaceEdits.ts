@@ -44,6 +44,20 @@ export function resolveDesignSpace(
       ? { constants: space.constants.map(id) }
       : {}),
     objective: { ...space.objective, id: id(space.objective?.id) },
+    ...(Array.isArray(space.objectives)
+      ? { objectives: space.objectives.map((o) => ({ ...o, id: id(o?.id) })) }
+      : {}),
+    ...(Array.isArray(space.uncertainty?.ranges)
+      ? {
+          uncertainty: {
+            ...space.uncertainty,
+            ranges: space.uncertainty.ranges.map((r) => ({
+              ...r,
+              id: id(r?.id),
+            })),
+          },
+        }
+      : {}),
     cases: space.cases.map((c) => ({ ...c, inputs: keyed(c?.inputs) })),
     ...(space.dimensions !== undefined
       ? { dimensions: keyed(space.dimensions) }

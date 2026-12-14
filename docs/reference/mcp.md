@@ -1083,6 +1083,16 @@ The nominal case is implicit. An empty requirements array explicitly
 removes all checks from the ranking. Omit `dimensions` when defining new
 axes to capture their dimensions. Use `space: null` to remove the search.
 
+Optional `objectives` adds distinct goals after `objective`. Use
+`inspect_canvas({designSpace:{space,index}})` for read-only frontier and
+uncertainty results before proposing an edit. Read `frontier` for paged
+all-case trade-offs and `caseFrontiers` for single-case comparisons.
+Copy `variables` and `selected` from `refinements.adaptive` or
+`refinements.local` into the reviewed space and propose `setDesignSpace`
+to refine it. Optional `uncertainty` holds fixed-input `ranges`, draw
+count `samples` and `seed`. These draws leave case eligibility unchanged.
+See the [file contract](cli.md#design-space) for the common fields and units.
+
 Inspect `investigation.space` for the summary, best point, cases, failures,
 sensitivity, paged `items` and `ranked` points. Use top-level offset and
 limit. Set `space.selected` to a zero-based grid index to inspect a point's
