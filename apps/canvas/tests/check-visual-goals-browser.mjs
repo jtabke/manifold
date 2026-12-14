@@ -133,6 +133,16 @@ await withCanvasBrowser(async (browser) => {
   const chart = card.locator(".cv-visual svg[tabindex]");
   await expect(card.locator('[data-layer="1"] [data-point]')).toHaveCount(3);
   await expect(card.locator('[data-layer="0"] [data-point]')).toHaveCount(4);
+  // Rendering precedes the asynchronous save. Verify the committed panel
+  // before reloading so the test restores this edit even on a busy host.
+  await expect
+    .poll(async () =>
+      (await readWorkspace(page)).page.regions
+        .find((r) => r.liveView)
+        ?.liveView.panels.find((p) => p.title === "Model and trials")
+        ?.visual?.layers.map((layer) => layer.mark),
+    )
+    .toEqual(["line", "point"]);
   await page.reload();
   await expect(target).toHaveValue("18");
   await target.fill("32");

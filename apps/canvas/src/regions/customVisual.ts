@@ -173,6 +173,7 @@ export function validateCustomVisual(
 type Value = NonNullable<LiveRow["values"][number]>;
 export type VisualDatum = {
   row: number;
+  breakBefore?: boolean;
   x: Value;
   y: Value;
   x2: Value;
@@ -190,6 +191,51 @@ export const visualColors = [
   "#b3c768",
 ];
 
+/** Resolve the same drawable observations for background sampling and rendering. */
+export function visualDatum(
+  values: LiveRow["values"],
+  spec: CustomVisualSpec,
+  layer: VisualLayer,
+  row: number,
+): VisualDatum | undefined {
+  const { mark, x, y, x2, y2, text, sizeBy, colorBy } = layer;
+  const ground = mark === "bar" || mark === "area";
+  const a = values[x],
+    b = values[y],
+    c = x2 === undefined ? a : values[x2],
+    d = y2 === undefined ? (ground ? 0 : b) : values[y2],
+    label = text === undefined ? undefined : values[text],
+    colorValue = colorBy === undefined ? undefined : values[colorBy],
+    sizeValue = sizeBy === undefined ? undefined : values[sizeBy];
+  if (
+    a == null ||
+    b == null ||
+    c == null ||
+    d == null ||
+    label === null ||
+    colorValue === null ||
+    (sizeValue !== undefined && typeof sizeValue !== "number")
+  )
+    return;
+  if (
+    (spec.xLog &&
+      !(typeof a === "number" && a > 0 && typeof c === "number" && c > 0)) ||
+    (spec.yLog &&
+      !(typeof b === "number" && b > 0 && typeof d === "number" && d > 0))
+  )
+    return;
+  return {
+    row,
+    x: a,
+    y: b,
+    x2: c,
+    y2: d,
+    label,
+    colorValue,
+    sizeValue,
+  };
+}
+
 /** Project only complete observations. Retain the original result index so a
  * missing row breaks a connected mark and never shifts a selection. */
 export function visualData(table: LiveTable, spec: CustomVisualSpec) {
@@ -201,49 +247,12 @@ export function visualData(table: LiveTable, spec: CustomVisualSpec) {
       "This view would draw over a million marks. Filter or group the result before layering it.",
     );
   return spec.layers.map((layer, i) => {
-    const { mark, x, y, x2, y2, text, sizeBy, colorBy } = layer;
-    const ground = mark === "bar" || mark === "area";
     const data: VisualDatum[] = [];
-    table.rows.forEach(({ values }, row) => {
-      const a = values[x],
-        b = values[y],
-        c = x2 === undefined ? a : values[x2],
-        d = y2 === undefined ? (ground ? 0 : b) : values[y2],
-        label = text === undefined ? undefined : values[text],
-        colorValue = colorBy === undefined ? undefined : values[colorBy],
-        sizeValue = sizeBy === undefined ? undefined : values[sizeBy];
-      if (
-        a == null ||
-        b == null ||
-        c == null ||
-        d == null ||
-        label === null ||
-        colorValue === null ||
-        (sizeValue !== undefined && typeof sizeValue !== "number")
-      )
-        return;
-      if (
-        (spec.xLog &&
-          !(
-            typeof a === "number" &&
-            a > 0 &&
-            typeof c === "number" &&
-            c > 0
-          )) ||
-        (spec.yLog &&
-          !(typeof b === "number" && b > 0 && typeof d === "number" && d > 0))
-      )
-        return;
-      data.push({
-        row,
-        x: a,
-        y: b,
-        x2: c,
-        y2: d,
-        label,
-        colorValue,
-        sizeValue,
-      });
+    table.rows.forEach(({ values, breakBefore }, row) => {
+      const datum = visualDatum(values, spec, layer, row);
+      if (!datum) return;
+      if (breakBefore?.includes(i)) datum.breakBefore = true;
+      data.push(datum);
     });
     const color = layer.color ?? visualColors[i % visualColors.length];
     return { layer, data, color };

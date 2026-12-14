@@ -2,36 +2,29 @@ import { CSV_WORK_SLOTS } from "./csvCapacity.ts";
 /** An authored query stores source IDs and transformations, never a copy of its results. */
 import { immutable } from "../notebook/immutable.ts";
 import { project, type Projection } from "./worksheetProjection.ts";
-import { parse, references } from "../notebook/math.ts";
+import {
+  joins,
+  normalizations,
+  liveQuerySchema,
+  type LiveQuery,
+} from "./querySchema.ts";
+export { liveQuerySchema, type LiveQuery } from "./querySchema.ts";
+import {
+  appendDerivedColumns,
+  checkFilter,
+  checkGroup,
+  checkColumn,
+  fields,
+  splitHeaders,
+  text,
+} from "./queryColumns.ts";
 import { readCsv } from "./dataSources.ts";
 import type { Page } from "./document.ts";
 import { evaluateLiveRows, summaryColumns } from "./liveRows.ts";
 
-const comparisons = ["<", "<=", "=", "!=", ">=", ">"] as const;
-const summaries = ["mean", "sum", "min", "max", "count"] as const;
-const normalizations = ["minmax", "zscore"] as const;
-const joins = ["exact", "linear"] as const;
-export type LiveQuery = {
-  source: string;
-  join?: {
-    source: string;
-    left: number;
-    right: number;
-    method: (typeof joins)[number];
-  };
-  model?: { column: number; input: string; output: string; unit?: string };
-  derive?: { name: string; formula: string }[];
-  normalize?: { column: number; method: (typeof normalizations)[number] };
-  filter?: {
-    column: number;
-    op: (typeof comparisons)[number];
-    value: number | string;
-  };
-  group?: { by: number[]; column: number; op: (typeof summaries)[number] };
-  sort?: { column: number; descending?: boolean };
-};
-
 export type LiveRow = {
+  /** Indices of connected layers with missing observations before this sample. */
+  breakBefore?: number[];
   values: (number | string | null)[];
   sources: { id: string; row: number }[];
 };
@@ -41,50 +34,6 @@ export type LiveTable = {
   rows: LiveRow[];
 };
 
-const column = { type: "integer", minimum: 0 };
-const label = { type: "string", pattern: "\\S" };
-const record = <T extends Record<string, unknown>>(
-  properties: T,
-  required = Object.keys(properties),
-) => ({
-  type: "object",
-  properties,
-  required,
-  additionalProperties: false,
-});
-export const liveQuerySchema = record(
-  {
-    source: label,
-    join: record({
-      source: label,
-      left: column,
-      right: column,
-      method: { type: "string", enum: joins },
-    }),
-    model: record({ column, input: label, output: label, unit: label }, [
-      "column",
-      "input",
-      "output",
-    ]),
-    derive: { type: "array", items: record({ name: label, formula: label }) },
-    normalize: record({
-      column,
-      method: { type: "string", enum: normalizations },
-    }),
-    filter: record({
-      column,
-      op: { type: "string", enum: comparisons },
-      value: { oneOf: [{ type: "number" }, { type: "string" }] },
-    }),
-    group: record({
-      by: { type: "array", items: column, uniqueItems: true },
-      column,
-      op: { type: "string", enum: summaries },
-    }),
-    sort: record({ column, descending: { type: "boolean" } }, ["column"]),
-  },
-  ["source"],
-);
 export const liveQueryHelp =
   "Use source:CSV region ID. Columns are zero-based throughout. Optional join appends all columns of another CSV by unique right keys (exact or linear without extrapolation). Bracketed header units convert automatically. model appends the worksheet output evaluated with its assigned input set from column; supply model.unit only for a header lacking units. derive appends named worksheet expressions in order using c0, c1, etc. Example: (c1-c2)/c2*100. Model and derived columns use canonical units. normalize appends minmax or population zscore before filtering. filter compares numeric or text values in displayed column units. group returns by columns then aggregate (by:[] for one total, count counts present values). sort uses final columns. Missing results are null. Sources identify original CSV IDs and one-based data rows.";
 
@@ -98,36 +47,10 @@ export function queryReferences(q: LiveQuery): string[] {
   ];
 }
 
-const text = (s: unknown) => typeof s === "string" && !!s.trim();
-function fields(value: unknown, properties: object) {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    Object.keys(value).some((k) => !Object.hasOwn(properties, k))
-  )
-    throw Error("Use only supported live table fields.");
-}
-function checkColumn(index: number, count: number) {
-  if (!Number.isInteger(index) || index < 0 || index >= count)
-    throw Error("Choose an available live table column.");
-}
-
 function tableSource(page: Page, source: string) {
   const data = text(source) && page.regions.find((r) => r.id === source)?.data;
   if (!data) throw Error("Choose an imported CSV for this live table.");
   return readCsv(data);
-}
-
-function splitHeaders(headers: string[]) {
-  const names: string[] = [],
-    units: string[] = [];
-  for (const header of headers) {
-    const match = /^([^\[\]]+)\[([^\[\]]+)\]\s*$/.exec(header);
-    names.push(match?.[1].trim() || header);
-    units.push(match?.[2].trim() || "");
-  }
-  return { headers: names, units };
 }
 
 /** Validate file structure without solving worksheet equations or evaluating data rows. */
@@ -157,7 +80,12 @@ function plan(page: Page, q: LiveQuery) {
         (id) =>
           text(id) &&
           page.regions.some(
-            (r) => r.id === id && !r.data && !r.liveView && !r.external,
+            (r) =>
+              r.id === id &&
+              !r.data &&
+              !r.indexedCsv &&
+              !r.liveView &&
+              !r.external,
           ),
       ) ||
       model.input === model.output
@@ -171,24 +99,7 @@ function plan(page: Page, q: LiveQuery) {
     headers.push("Model");
     units.push("");
   }
-  if (derive !== undefined && !Array.isArray(derive))
-    throw Error("Use a list of derived columns.");
-  const expressions = (derive ?? []).map((d) => {
-    fields(d, schema.derive.items.properties);
-    if (!text(d.name) || !text(d.formula))
-      throw Error("Enter a column name and formula.");
-    const expression = parse("result = " + d.formula, undefined, 3).expression;
-    const columns = references(expression).map((name) => {
-      if (!/^c(0|[1-9]\d*)$/.test(name))
-        throw Error("Use column references c0, c1 and so on in formulas.");
-      const index = Number(name.slice(1));
-      checkColumn(index, headers.length);
-      return index;
-    });
-    headers.push(d.name);
-    units.push("");
-    return { expression, columns };
-  });
+  const expressions = appendDerivedColumns(headers, units, derive);
   if (normalize !== undefined) {
     fields(normalize, schema.normalize.properties);
     checkColumn(normalize.column, headers.length);
@@ -203,26 +114,8 @@ function plan(page: Page, q: LiveQuery) {
     throw Error(
       "This query would materialize over a million cells. Reduce the source or lookup before joining.",
     );
-  if (filter !== undefined) {
-    fields(filter, schema.filter.properties);
-    checkColumn(filter.column, headers.length);
-    if (
-      !comparisons.includes(filter.op) ||
-      !(typeof filter.value === "string" || Number.isFinite(filter.value))
-    )
-      throw Error("Choose a comparison and a finite number or text.");
-  }
-  if (group !== undefined) {
-    fields(group, schema.group.properties);
-    checkColumn(group.column, headers.length);
-    if (
-      !Array.isArray(group.by) ||
-      new Set(group.by).size !== group.by.length ||
-      !summaries.includes(group.op)
-    )
-      throw Error("Choose distinct grouping columns and a summary.");
-    for (const c of group.by) checkColumn(c, headers.length);
-  }
+  if (filter !== undefined) checkFilter(filter, headers.length);
+  if (group !== undefined) checkGroup(group, headers.length);
   if (sort !== undefined) {
     fields(sort, schema.sort.properties);
     checkColumn(sort.column, group ? group.by.length + 1 : headers.length);

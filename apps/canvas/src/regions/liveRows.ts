@@ -1,7 +1,7 @@
 /** Evaluate a prepared live table against immutable CSV observations and the active worksheet. */
-import { evaluate, unitLabel, type Quantity } from "../notebook/math.ts";
+import { unitLabel, type Quantity } from "../notebook/math.ts";
 import type { Page } from "./document.ts";
-import { measurementUnit, numericCell } from "./dataSources.ts";
+import { measurementUnit } from "./dataSources.ts";
 import {
   project,
   ancestors,
@@ -10,22 +10,19 @@ import {
 import { responseQuantity, sameResponseUnits } from "./responsePlot.ts";
 import type { LiveQuery, LiveTable, LivePlan, LiveRow } from "./liveTable.ts";
 
-type Value = LiveRow["values"][number];
-function cell(s: string): Value {
-  return !s.trim() ? null : numericCell(s) ? Number(s) : s;
-}
-function finiteValue(n: number) {
-  return Number.isFinite(n) ? n : null;
-}
-function toBase(one: Quantity, value: number) {
-  return one.absolute ? value + (one.value - 1) : value * one.value;
-}
-function shown(q: Quantity) {
-  return finiteValue(q.absolute ? q.value - 273.15 : q.value);
-}
-function canonical(q: Quantity) {
-  return { ...q, value: q.absolute ? 273.15 + 1 : 1 };
-}
+import {
+  canonical,
+  cell,
+  finiteValue,
+  matches,
+  prepareDerivedValues,
+  shown,
+  Summary,
+  summaryColumns,
+  toBase,
+  type Value,
+} from "./liveValues.ts";
+export { summaryColumns };
 
 function records(
   { source, join }: LiveQuery,
@@ -168,50 +165,6 @@ function appendModel(
   return canonical(result);
 }
 
-function appendFormula(
-  table: LiveTable,
-  { expression, columns }: LivePlan["expressions"][number],
-  unit: (c: number) => Quantity,
-) {
-  for (const c of columns) unit(c);
-  const index = table.rows[0].values.length;
-  let result: Quantity | undefined, firstError: unknown;
-  for (const row of table.rows) {
-    if (columns.some((c) => typeof row.values[c] !== "number")) {
-      row.values.push(null);
-      continue;
-    }
-    let q: Quantity;
-    try {
-      q = evaluate(
-        expression,
-        (name) => {
-          const c = Number(name.slice(1)),
-            one = unit(c);
-          const value = toBase(one, row.values[c] as number);
-          if (!Number.isFinite(value))
-            throw Error("The converted value is outside the numeric range.");
-          return { ...one, value };
-        },
-        3,
-      );
-    } catch (e) {
-      firstError ??= e;
-      row.values.push(null);
-      continue;
-    }
-    if (result && !sameResponseUnits(result, q))
-      throw Error("A derived column must keep the same units across rows.");
-    result ??= q;
-    row.values.push(shown(q));
-  }
-  if (!result && firstError) throw firstError;
-  if (result) {
-    table.units[index] = unitLabel(result);
-    return canonical(result);
-  }
-}
-
 function normalizeRows(
   rows: LiveRow[],
   { column, method }: NonNullable<LiveQuery["normalize"]>,
@@ -242,55 +195,8 @@ function normalizeRows(
   }
 }
 
-function matches(
-  row: LiveRow,
-  { column, op, value }: NonNullable<LiveQuery["filter"]>,
-) {
-  const v = row.values[column];
-  if (v === null || typeof v !== typeof value) return false;
-  switch (op) {
-    case "<":
-      return v < value;
-    case "<=":
-      return v <= value;
-    case "=":
-      return v === value;
-    case "!=":
-      return v !== value;
-    case ">=":
-      return v >= value;
-    case ">":
-      return v > value;
-  }
-}
-
-export function summaryColumns(
-  table: Pick<LiveTable, "headers" | "units">,
-  group: NonNullable<LiveQuery["group"]>,
-) {
+function groupRows(table: LiveTable, group: NonNullable<LiveQuery["group"]>) {
   const { by, op, column } = group;
-  return {
-    headers: [
-      ...by.map((c) => table.headers[c]),
-      op + "(" + table.headers[column] + ")",
-    ],
-    units: [
-      ...by.map((c) => table.units[c]),
-      op === "count" ? "" : table.units[column],
-    ],
-  };
-}
-
-function groupRows(
-  table: LiveTable,
-  group: NonNullable<LiveQuery["group"]>,
-  unit: (c: number) => Quantity,
-) {
-  const { by, op, column } = group;
-  if (op === "sum" && unit(column).absolute)
-    throw Error(
-      "Use a temperature difference in K or select mean for absolute temperatures.",
-    );
   const groups = new Map<string, LiveRow[]>();
   if (!by.length) groups.set("[]", []);
   for (const row of table.rows) {
@@ -302,30 +208,14 @@ function groupRows(
   const rows: LiveRow[] = [];
   for (const members of groups.values()) {
     const sources = new Map<string, LiveRow["sources"][number]>();
-    let aggregate: number | null = op === "count" ? 0 : null,
-      n = 0;
+    const summary = new Summary();
     for (const member of members) {
       for (const s of member.sources)
         sources.set(JSON.stringify([s.id, s.row]), s);
-      const v = member.values[column];
-      if (v === null) continue;
-      if (op === "count") {
-        aggregate = ++n;
-        continue;
-      }
-      if (typeof v !== "number") continue;
-      n++;
-      if (aggregate === null) aggregate = v;
-      else if (op === "max") aggregate = Math.max(aggregate, v);
-      else if (op === "min") aggregate = Math.min(aggregate, v);
-      else if (op === "mean") aggregate += (v - aggregate) / n;
-      else aggregate += v;
+      summary.add(op, member.values[column]);
     }
     rows.push({
-      values: [
-        ...by.map((c) => members[0].values[c]),
-        aggregate === null ? null : finiteValue(aggregate),
-      ],
+      values: [...by.map((c) => members[0].values[c]), summary.result(op)],
       sources: [...sources.values()],
     });
   }
@@ -339,27 +229,26 @@ export function evaluateLiveRows(
   const { headers, units, expressions } = plan;
   let table: LiveTable = { headers, units, rows: records(q, plan) };
   const quantities = new Map<number, Quantity>();
-  function unit(index: number) {
-    let one = quantities.get(index);
-    if (!one) quantities.set(index, (one = measurementUnit(units[index])));
-    return one;
-  }
   if (q.model) {
     const col = table.rows[0].values.length;
     quantities.set(
       col,
-      appendModel(page, table, q.model, unit(q.model.column)),
+      appendModel(page, table, q.model, measurementUnit(units[q.model.column])),
     );
   }
-  for (const formula of expressions) {
-    const col = table.rows[0].values.length;
-    const one = appendFormula(table, formula, unit);
-    if (one) quantities.set(col, one);
-  }
+  const derived = prepareDerivedValues(
+    units,
+    table.rows[0].values.length,
+    expressions,
+    quantities,
+  );
+  if (expressions.length)
+    for (const row of table.rows) derived.append(row.values);
+  derived.finish(q.group);
   if (q.normalize) normalizeRows(table.rows, q.normalize);
   const { filter, group, sort } = q;
-  if (filter) table.rows = table.rows.filter((r) => matches(r, filter));
-  if (group) table = groupRows(table, group, unit);
+  if (filter) table.rows = table.rows.filter((r) => matches(r.values, filter));
+  if (group) table = groupRows(table, group);
   if (sort)
     table.rows.sort((a, b) => {
       const x = a.values[sort.column],

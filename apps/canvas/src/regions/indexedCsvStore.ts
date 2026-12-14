@@ -1,3 +1,5 @@
+import type { AnalysisJob, AnalysisResult } from "./indexedAnalysis.ts";
+import { analysisPages } from "./indexedAnalysisPages.ts";
 import { createTaskScheduler } from "@manifold/foundation";
 import type { IndexedCsv, IndexedCsvView } from "./indexedCsv.ts";
 import type { CsvData } from "./dataSources.ts";
@@ -12,7 +14,7 @@ const scheduler = createTaskScheduler({
   deadlineMs: 300_000,
 });
 async function schedule<T>(
-  job: CsvJob,
+  job: CsvJob | AnalysisJob,
   signal?: AbortSignal,
   progress?: (bytes: number) => void,
 ): Promise<T> {
@@ -22,10 +24,15 @@ async function schedule<T>(
   const advance = (controller: AbortSignal) =>
     new Promise<Step>((resolve, reject) => {
       const request = worker ? null : job;
-      worker ??= new Worker(
-        new URL("./indexedCsv.worker.ts", import.meta.url),
-        { type: "module" },
-      );
+      worker ??=
+        job.kind === "analysis"
+          ? new Worker(
+              new URL("./indexedAnalysis.worker.ts", import.meta.url),
+              { type: "module" },
+            )
+          : new Worker(new URL("./indexedCsv.worker.ts", import.meta.url), {
+              type: "module",
+            });
       const abort = () => reject(controller.reason);
       controller.addEventListener("abort", abort, { once: true });
       worker.onerror = worker.onmessageerror = () =>
@@ -121,3 +128,8 @@ export function plotIndexedCsv(
 ) {
   return schedule<IndexedPlot>({ kind: "plot", source, view, buckets }, signal);
 }
+
+/** Keep the worksheet math runtime out of the import and basic scatter worker. */
+export const queryIndexedCsv = analysisPages((job, signal) =>
+  schedule<AnalysisResult>(job, signal),
+);

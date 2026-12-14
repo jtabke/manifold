@@ -148,7 +148,8 @@ function compose(table: LiveTable, spec: CustomVisualSpec) {
         y2 = Y.position(d.y2),
         size = baseSize * (sizes ? 0.45 + 1.55 * sizes.ratio(d.sizeValue!) : 1);
       const previous = data[j - 1];
-      const start = previous?.row === d.row - 1 ? previous : d;
+      const start =
+        !d.breakBefore && previous?.row === d.row - 1 ? previous : d;
       const first = `M${x},${y}`;
       const path =
         mark === "line"
@@ -165,6 +166,7 @@ function compose(table: LiveTable, spec: CustomVisualSpec) {
                   : undefined;
       return {
         row: d.row,
+        breakBefore: d.breakBefore,
         x,
         y,
         x2,
@@ -346,7 +348,7 @@ function nearest(scene: Scene, x: number, y: number) {
         dy = clamp(y, p.y, p.y2) - y;
       } else if (mark === "area") {
         const prev = marks[i - 1];
-        if (prev?.row === p.row - 1 && prev.x !== p.x) {
+        if (!p.breakBefore && prev?.row === p.row - 1 && prev.x !== p.x) {
           const t = clamp((x - prev.x) / (p.x - prev.x), 0, 1);
           dx = prev.x + t * (p.x - prev.x) - x;
           dy =
