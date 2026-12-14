@@ -24,6 +24,7 @@ export type SurfaceStudy = {
   yRange: Pair;
   resolution: number;
   contours: boolean;
+  requirements?: string[];
   levels?: number[];
   point?: Pair;
 };
@@ -44,6 +45,11 @@ export const surfaceStudySchema = {
     xRange: pair,
     yRange: pair,
     resolution: { type: "integer", minimum: 2, maximum: 100 },
+    requirements: {
+      type: "array",
+      uniqueItems: true,
+      items: { type: "string", minLength: 1 },
+    },
     contours: { type: "boolean" },
     levels: {
       type: "array",
@@ -55,7 +61,7 @@ export const surfaceStudySchema = {
   },
 };
 export const surfaceStudyHelp =
-  "Design map of the primary equation. Use the plot input for x and choose a different assigned upstream quantity ID as input for y. Set xRange and yRange to increasing [low,high] in physical base units (base = displayed * scale + offset), resolution to 2–100 samples per axis, contours to true or false. Optional levels are distinct contour heights in physical base units. Omit for automatic spacing. Read contourLevels in output.unit. Optional point:[x,y] in base units pins a precise probe within the ranges. Omit point to track the current design within bounds. Items run left to right, lowest y first. Values use output.unit, null means unavailable. pass is null for unchecked or unresolved samples. A sampled map cannot certify an interval.";
+  "Design map of the primary equation. Use the plot input for x and choose a different assigned upstream quantity ID as input for y. Set xRange and yRange to increasing [low,high] in physical base units (base = displayed * scale + offset), resolution to 2–100 samples per axis, contours to true or false. Optional levels are distinct contour heights in physical base units. Omit for automatic spacing. Read contourLevels in output.unit. Optional point:[x,y] in base units pins a precise probe within the ranges. Omit point to track the current design within bounds. Items run left to right, lowest y first. Values use output.unit, null means unavailable. pass is null for unchecked or unresolved samples. By default only checks directly on the output contribute to pass. Set requirements to an explicit array of worksheet check IDs for combined pass. Read coverage and selectedChecks. A sampled map cannot certify an interval.";
 
 function axis(p: Projection, id: string) {
   const quantity = responseQuantity(p, id);
@@ -77,6 +83,13 @@ function axis(p: Projection, id: string) {
     offset: unit.toBase(0),
   };
 }
+// Prefer a physical input over a common conversion factor. Every input
+// remains selectable and explicit saved choices always take precedence.
+export function likelyConstant(name: string) {
+  return /^(?:pound|lb_to_kg|kg_per_lb|mileNM|nmi_to_m|gravity|g0|pi|deg_to_rad)$/i.test(
+    name,
+  );
+}
 export function surfaceStudyOptions(page: Page, plot: Plot) {
   const p = project(page);
   const upstream = ancestors(p, plot.output);
@@ -86,10 +99,14 @@ export function surfaceStudyOptions(page: Page, plot: Plot) {
     !upstream.includes(plot.input)
   )
     return [];
-  return upstream.flatMap((id) => {
-    const item = id !== plot.input && axis(p, id);
-    return item ? [item] : [];
-  });
+  return upstream
+    .flatMap((id) => {
+      const item = id !== plot.input && axis(p, id);
+      return item ? [item] : [];
+    })
+    .sort(
+      (a, b) => Number(likelyConstant(a.name)) - Number(likelyConstant(b.name)),
+    );
 }
 export type StudyAxis = ReturnType<typeof surfaceStudyOptions>[number];
 export function initialAxisRange(a: StudyAxis): Pair {
@@ -185,6 +202,19 @@ export function validateSurfaceStudy(
       point[1] > yRange[1])
   )
     throw Error("Place the probe inside both axis ranges.");
+  if (study.requirements !== undefined) {
+    const ids = new Set(page.regions.map((r) => r.id));
+    if (
+      !Array.isArray(study.requirements) ||
+      new Set(study.requirements).size !== study.requirements.length ||
+      study.requirements.some(
+        (id) =>
+          !ids.has(id) ||
+          (!structuralOnly && project(page).kinds[id] !== "constraint"),
+      )
+    )
+      throw Error("Choose distinct worksheet requirements for the map.");
+  }
   if (structuralOnly) return;
   const y = surfaceStudyOptions(page, plot).find((a) => a.id === input);
   const x = axis(project(page), plot.input);
@@ -227,13 +257,22 @@ function sampleMap(page: Page, plot: Plot, study: SurfaceStudy) {
     scale: q.absolute ? 1 : (pref?.toBase(1) ?? 1),
     offset: q.absolute ? 273.15 : 0,
   };
-  const checks = [...p.statements].flatMap(([id, s]) =>
-    p.kinds[id] === "constraint" && p.bindings[id]?.[s.name] === plot.output
-      ? [id]
-      : [],
-  );
+  const available = page.regions
+    .filter((r) => p.kinds[r.id] === "constraint")
+    .map((r) => r.id);
+  const checks =
+    study.requirements ??
+    [...p.statements].flatMap(([id, s]) =>
+      p.kinds[id] === "constraint" && p.bindings[id]?.[s.name] === plot.output
+        ? [id]
+        : [],
+    );
   const solve = worksheetProjection.studySolver(page, [plot.output, ...checks]);
-  function read(a: number, b: number): StudySample {
+  function read(
+    a: number,
+    b: number,
+    details?: { id: string; pass: boolean | null }[],
+  ): StudySample {
     const result = solve({
       [x.name]: { ...qx, value: a },
       [y.name]: { ...qy, value: b },
@@ -246,17 +285,16 @@ function sampleMap(page: Page, plot: Plot, study: SurfaceStudy) {
         : NaN;
     const value = Number.isFinite(n) ? n : null;
     let pass: boolean | null = checks.length && value !== null ? true : null;
-    if (pass === true)
-      for (const id of checks) {
-        const state = result.errors.has(id)
-          ? undefined
-          : result.constraints.get(id);
-        if (!state) pass = null;
-        else if (!state.pass) {
-          pass = false;
-          break;
-        }
+    for (const id of checks) {
+      const state = result.errors.has(id)
+        ? undefined
+        : result.constraints.get(id);
+      details?.push({ id, pass: state?.pass ?? null });
+      if (value !== null) {
+        if (!state && pass !== false) pass = null;
+        else if (state && !state.pass) pass = false;
       }
+    }
     return { x: a, y: b, value, pass };
   }
   const { resolution: n } = study;
@@ -276,7 +314,24 @@ function sampleMap(page: Page, plot: Plot, study: SurfaceStudy) {
     unavailable: items.length - values.length,
     unresolved: checks.length ? values.length - passed - failed : 0,
   };
-  return { x, y, output, checks, items, summary, xs, ys, read };
+  const atPoint = (point: StudySample) => {
+    const details: { id: string; pass: boolean | null }[] = [];
+    read(point.x, point.y, details);
+    return details;
+  };
+  return {
+    x,
+    y,
+    output,
+    checks,
+    available,
+    atPoint,
+    items,
+    summary,
+    xs,
+    ys,
+    read,
+  };
 }
 export type SurfaceGrid = ReturnType<typeof sampleMap>;
 const recent = new WeakMap<Projection, { key: string; grid: SurfaceGrid }>();
@@ -292,6 +347,7 @@ export function surfaceGrid(page: Page, plot: Plot, study: SurfaceStudy) {
     study.xRange,
     study.yRange,
     study.resolution,
+    study.requirements,
     page.regions.find((r) => r.id === plot.output)?.displayUnit,
   ]);
   const previous = recent.get(p);
@@ -336,6 +392,8 @@ export function inspectSurfaceStudy(
     output,
     summary,
     checks,
+    coverage: { included: checks.length, total: grid.available.length },
+    selectedChecks: grid.atPoint(selected),
     contourLevels: study.contours ? contourLevels(grid, study.levels) : [],
     selected,
     items: items.slice(offset, offset + limit),

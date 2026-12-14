@@ -1,3 +1,4 @@
+import { scaleUnitValue, unscaleUnitValue } from "../../notebook/scientific";
 import { memo, useId, useState, type PointerEvent } from "react";
 import type { Page, Plot } from "../document";
 import { project } from "../worksheetProjection";
@@ -25,7 +26,8 @@ type Props = {
   onValidityChange?: (valid: boolean) => void;
 };
 const fmt = (n: number, digits = 5) => String(Number(n.toPrecision(digits)));
-const shown = (axis: StudyAxis, n: number) => (n - axis.offset) / axis.scale;
+const shown = (axis: StudyAxis, n: number) =>
+  unscaleUnitValue(n - axis.offset, axis.scale);
 const label = (a: { name: string; unit: string }) =>
   a.name + (a.unit ? " (" + a.unit + ")" : "");
 const clamp = (v: number, lo: number, hi: number) =>
@@ -167,7 +169,7 @@ function Section({
           <Field
             name={"Exact " + axis.name}
             value={shown(axis, selected[from])}
-            commit={(n) => move(n * axis.scale + axis.offset)}
+            commit={(n) => move(scaleUnitValue(n, axis.scale) + axis.offset)}
           />{" "}
           {axis.unit}
         </label>
@@ -299,6 +301,7 @@ export function SurfaceStudyEditor({
   };
   const update = (patch: Partial<SurfaceStudy>) => {
     const next = { ...study, ...patch };
+    if (next.requirements === undefined) delete next.requirements;
     if (next.levels === undefined) delete next.levels;
     if (next.point && (patch.xRange || patch.yRange || patch.input)) {
       const [a, b] = next.point;
@@ -378,7 +381,7 @@ export function SurfaceStudyEditor({
                     value={shown(a, bound)}
                     commit={(n) => {
                       const range = study[key].slice();
-                      range[j] = n * a.scale + a.offset;
+                      range[j] = scaleUnitValue(n, a.scale) + a.offset;
                       update({ [key]: range });
                     }}
                   />
@@ -426,7 +429,8 @@ export function SurfaceStudyEditor({
                     .split(",")
                     .map((part) =>
                       part.trim()
-                        ? Number(part) * output.scale + output.offset
+                        ? scaleUnitValue(Number(part), output.scale) +
+                          output.offset
                         : NaN,
                     );
                   update({ levels: value ? values : undefined });
@@ -435,6 +439,41 @@ export function SurfaceStudyEditor({
             </label>
           )}
         </div>
+      )}
+      {grid.available.length > 0 && (
+        <details className="surf-coverage">
+          <summary>
+            Checking {grid.checks.length} of {grid.available.length}{" "}
+            requirements ·{" "}
+            {study.requirements ? "Selected checks" : "Plotted output only"}
+          </summary>
+          {!readOnly && (
+            <>
+              <button onClick={() => update({ requirements: grid.available })}>
+                Check all
+              </button>
+              <button onClick={() => update({ requirements: undefined })}>
+                Use output checks
+              </button>
+              {grid.available.map((id) => (
+                <label key={id}>
+                  <input
+                    type="checkbox"
+                    checked={grid.checks.includes(id)}
+                    onChange={(e) =>
+                      update({
+                        requirements: e.target.checked
+                          ? [...grid.checks, id]
+                          : grid.checks.filter((x) => x !== id),
+                      })
+                    }
+                  />
+                  {texts[id]}
+                </label>
+              ))}
+            </>
+          )}
+        </details>
       )}
       {message && (
         <div role="alert">
@@ -567,15 +606,18 @@ export function SurfaceStudyEditor({
           </div>
           {grid.checks.length > 0 && (
             <div className="surf-checks">
-              {grid.checks.map((id) => (
-                <span key={id}>{texts[id]}</span>
+              {grid.atPoint(selected).map(({ id, pass }) => (
+                <span key={id}>
+                  {texts[id]} ·{" "}
+                  {pass === null ? "unresolved" : pass ? "met" : "not met"}
+                </span>
               ))}
             </div>
           )}
           {atEdge && (
             <p>
               Current inputs are outside the map. The probe shows the nearest
-              edge.
+              edge. Keeping a design uses the displayed edge values.
             </p>
           )}
           <Section

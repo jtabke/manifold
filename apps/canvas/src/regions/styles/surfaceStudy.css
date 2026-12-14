@@ -359,3 +359,18 @@
     width: 60px;
   }
 }
+.surf-coverage {
+  font-size: 12px;
+  color: var(--canvas-muted);
+  margin: 6px 0 12px;
+}
+.surf-coverage summary {
+  cursor: pointer;
+}
+.surf-coverage button,
+.surf-coverage label {
+  margin: 6px 12px 0 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}

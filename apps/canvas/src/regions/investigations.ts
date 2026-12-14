@@ -1,3 +1,9 @@
+import {
+  type DesignSpace,
+  designSpaceOptions,
+  validateDesignSpace,
+} from "./designSpace.ts";
+import { suggestDesignSpace, inspectDesignSpace } from "./designSpaceStudy.ts";
 import type { Page, Plot } from "./document.ts";
 import {
   type CsvStudy,
@@ -24,12 +30,26 @@ import { proposeValue } from "./exploration.ts";
 import { project } from "./worksheetProjection.ts";
 import { responseQuantity } from "./responsePlot.ts";
 
-export type PlotStudy = { surface?: SurfaceStudy; instruments?: Instruments };
+export type PlotStudy = {
+  space?: DesignSpace;
+  surface?: SurfaceStudy;
+  instruments?: Instruments;
+};
 export type Study = CsvStudy | PlotStudy;
 export function studyReferences(study?: PlotStudy) {
   return [
     ...new Set([
-      ...(study?.surface ? [study.surface.input] : []),
+      ...(study?.space
+        ? [
+            study.space.objective.id,
+            ...study.space.variables.map((v) => v.id),
+            ...study.space.requirements,
+            ...study.space.cases.flatMap((c) => Object.keys(c.inputs)),
+          ]
+        : []),
+      ...(study?.surface
+        ? [study.surface.input, ...(study.surface.requirements ?? [])]
+        : []),
       ...(study?.instruments ? instrumentReferences(study.instruments) : []),
     ]),
   ];
@@ -45,10 +65,14 @@ export function validatePlotStudy(
     !study ||
     typeof study !== "object" ||
     Array.isArray(study) ||
-    Object.keys(study).some((k) => k !== "surface" && k !== "instruments") ||
-    (!study.surface && !study.instruments)
+    Object.keys(study).some(
+      (k) => k !== "space" && k !== "surface" && k !== "instruments",
+    ) ||
+    (!study.space && !study.surface && !study.instruments)
   )
     throw Error("Choose a design map or a component for this plot.");
+  if (study.space !== undefined)
+    validateDesignSpace(page, study.space, structuralOnly);
   if (study.surface !== undefined)
     validateSurfaceStudy(page, plot, study.surface, structuralOnly);
   if (study.instruments !== undefined)
@@ -124,7 +148,7 @@ export function changeInstruments(
   instruments: Instruments,
 ): PlotStudy {
   const s = study.surface;
-  if (!s) return { instruments };
+  if (!s) return { ...study, instruments };
   const inputs = { ...instruments.inputs };
   const x = inputs[plot.input],
     y = inputs[s.input];
@@ -145,7 +169,7 @@ export function changeInstruments(
     surface.xRange = [Math.min(a, s.xRange[0]), Math.max(a, s.xRange[1])];
     surface.yRange = [Math.min(b, s.yRange[0]), Math.max(b, s.yRange[1])];
   }
-  return { surface, instruments: next };
+  return { ...study, surface, instruments: next };
 }
 export function changeSurface(
   plot: Plot,
@@ -164,9 +188,20 @@ export function changeSurface(
 }
 export function studyAssignments(page: Page, plot: Plot, study: PlotStudy) {
   const inputs = { ...study.instruments?.inputs };
-  if (study.surface?.point) {
-    inputs[plot.input] = study.surface.point[0];
-    inputs[study.surface.input] = study.surface.point[1];
+  const s = study.surface;
+  if (s) {
+    const p = project(page);
+    for (const [j, id] of [plot.input, s.input].entries()) {
+      const assigned = responseQuantity(p, id)?.value;
+      const range = j ? s.yRange : s.xRange;
+      const value =
+        s.point?.[j] ??
+        (assigned === undefined
+          ? undefined
+          : Math.max(range[0], Math.min(range[1], assigned)));
+      if (value !== undefined && (s.point || assigned !== value))
+        inputs[id] = value;
+    }
   }
   return Object.entries(inputs).map(([region, value]) => ({
     region,
@@ -199,12 +234,14 @@ export function inspectInvestigation(
     };
   const { plot, study } = source;
   const options = surfaceStudyOptions(page, plot);
+  const designOptions = designSpaceOptions(page);
   try {
     const suggested = {
+      space: suggestDesignSpace(page, plot),
       surface: defaultSurfaceStudy(page, plot),
       instruments: defaultInstruments(page, plot),
     };
-    if (!study) return { ...base, options, suggested };
+    if (!study) return { ...base, options, designOptions, suggested };
     validatePlotStudy(page, plot, study);
     const i = linkedInstruments(page, plot, study);
     const surfacePage = study.instruments?.inputs
@@ -217,7 +254,11 @@ export function inspectInvestigation(
     return {
       ...base,
       options,
+      designOptions,
       suggested,
+      space: study.space
+        ? inspectDesignSpace(page, study.space, offset, limit)
+        : null,
       ...(readOnlyInputs.length ? { readOnlyInputs } : { keepInputs: keep }),
       surface: study.surface
         ? inspectSurfaceStudy(surfacePage, plot, study.surface, offset, limit)
@@ -225,6 +266,11 @@ export function inspectInvestigation(
       instruments: i ? inspectInstruments(page, plot, i, offset, limit) : null,
     };
   } catch (error) {
-    return { ...base, options, unavailable: (error as Error).message };
+    return {
+      ...base,
+      options,
+      designOptions,
+      unavailable: (error as Error).message,
+    };
   }
 }
