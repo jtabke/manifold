@@ -147,6 +147,26 @@ await withCanvasBrowser(async (browser) => {
   await expect(live.locator(".lv-reading strong")).toHaveText("50 W");
   await button("Reset preview", live).click();
   await expect(live.locator(".lv-reading strong")).toHaveText("18 W");
+  // A manual source edit must update the pinned view and the independent
+  // measurement query together. Undo restores both without losing the pin.
+  await button("Trace power", live).click();
+  const sourceEquation = page.locator('[data-region-id="' + power + '"]');
+  await expect(sourceEquation).toBeInViewport();
+  await sourceEquation.click({ button: "right", position: { x: 390, y: 22 } });
+  await page
+    .getByRole("menuitem", { name: "Edit equation", exact: true })
+    .click();
+  const editor = page.getByLabel("Write an engineering region", {
+    exact: true,
+  });
+  await editor.fill("power = supply * current * 0.5");
+  await editor.press("Enter");
+  await editor.press("Escape");
+  await expect(live.locator(".lv-reading strong")).toHaveText("9 W");
+  await expect(rows.last()).toContainText("15.8");
+  await button("Undo", page).click();
+  await expect(live.locator(".lv-reading strong")).toHaveText("18 W");
+  await expect(rows.last()).toContainText("-0.2");
   await button("Undo", page).click();
   await expect(live.locator(".lv-reading")).toHaveCount(0);
   await expect
