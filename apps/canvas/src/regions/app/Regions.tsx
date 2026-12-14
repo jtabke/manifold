@@ -1,3 +1,5 @@
+import { keepDesignPoint } from "../designSpaceEdits";
+import { evaluateDesignSpace } from "../designSpace";
 import { queryIndexedCsv } from "../indexedCsvStore";
 import { ShareLiveView } from "../renderers/ShareLiveView";
 import { applyGoal } from "../goalSeek";
@@ -7555,7 +7557,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   page={investigation.page}
                   stale={acceptedDocument !== investigation.version}
                   close={() => openStudy(undefined)}
-                  save={(study, name, pin) => {
+                  save={(study, name, pin, spaceTab) => {
                     if (
                       session.document !== investigation.version ||
                       !beforeModelAction() ||
@@ -7570,21 +7572,34 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                         const plot = staged.state.plots.find(
                           (p) => p.id === investigation.id,
                         )!;
-                        staged.saveScenario(
-                          name,
-                          studyAssignments(staged.state, plot, study),
-                        );
+                        if (spaceTab && study.space) {
+                          const s = study.space;
+                          keepDesignPoint(
+                            staged,
+                            plot.id,
+                            s.selected ??
+                              evaluateDesignSpace(staged.state, s).ranked[0],
+                            name,
+                          );
+                        } else
+                          staged.saveScenario(
+                            name,
+                            studyAssignments(staged.state, plot, study),
+                          );
                       }
                       if (pin && study && !("views" in study)) {
                         const view = viewFromSelection(staged.state, [
                           investigation.id,
                         ]);
-                        view.panels = view.panels.filter(
-                          (p) => p.kind !== "plot",
+                        view.panels = view.panels.filter((p) =>
+                          spaceTab
+                            ? p.kind === "space"
+                            : p.kind !== "plot" && p.kind !== "space",
                         );
                         view.columns = 1;
-                        view.width = 820;
-                        view.height = view.panels.length > 1 ? 780 : 530;
+                        view.width = spaceTab ? 1040 : 820;
+                        view.height =
+                          spaceTab || view.panels.length > 1 ? 780 : 530;
                         return staged.createLiveView(
                           view,
                           placeLiveView(view),

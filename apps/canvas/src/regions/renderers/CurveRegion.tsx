@@ -472,7 +472,7 @@ export function CurveRegion({
           </button>
           <button
             aria-label="Investigate"
-            title="Investigate · Explore inputs and create interactive components"
+            title="Investigate · Search the design space, map inputs and create controls"
             disabled={page !== session.state}
             className={plot.study ? "iv-saved" : ""}
             onClick={investigate}

@@ -17,6 +17,8 @@ import {
 } from "../instruments";
 import { defaultSurfaceStudy } from "../surfaceStudy";
 import { CsvStudyEditor } from "./CsvStudy";
+import { DesignSpaceView } from "./DesignSpace";
+import { suggestDesignSpace } from "../designSpaceStudy";
 import { SurfaceStudyEditor } from "./SurfaceStudy";
 import { InstrumentsEditor } from "./Instruments";
 import { LinkedPlot } from "./LinkedPlot";
@@ -30,6 +32,7 @@ type Props = {
   readOnly?: boolean;
   valid?: (ok: boolean) => void;
   dirty?: boolean;
+  onSpace?: (active: boolean) => void;
 };
 
 function Responses({ page, source, study, change }: Props) {
@@ -71,9 +74,11 @@ function PlotBody({
   valid,
   readOnly,
   dirty,
+  onSpace,
 }: Omit<Props, "source" | "study"> & { plot: Plot; study: PlotStudy }) {
-  const [tab, setTab] = useState<"surface" | "instruments">(
-    study.surface ? "surface" : "instruments",
+  const [editing, edit] = useState(false);
+  const [tab, setTab] = useState<"surface" | "instruments" | "space">(
+    study.space ? "space" : study.surface ? "surface" : "instruments",
   );
   const surface = study.surface,
     i = study.instruments;
@@ -86,7 +91,25 @@ function PlotBody({
     () => (i?.inputs ? instrumentsPreview(page, i) : page),
     [page, i],
   );
+  const suggested = useMemo(() => {
+    try {
+      return suggestDesignSpace(page, { ...plot, study });
+    } catch {
+      return undefined;
+    }
+  }, [page, plot, study.surface]);
+  const space = study.space ?? suggested;
+  function setup(value: boolean) {
+    edit(value);
+    valid?.(!value);
+    if (!value && !study.space) {
+      setTab(surface ? "surface" : "instruments");
+      onSpace?.(false);
+    }
+  }
   function choose(next: typeof tab) {
+    onSpace?.(next === "space");
+    if (next === "space" && !study.space) setup(true);
     if (next === "surface" && !surface && defaults) {
       const config = changeSurface(plot, study, defaults);
       change(i?.inputs ? changeInstruments(page, plot, config, i) : config);
@@ -116,7 +139,33 @@ function PlotBody({
             Components
           </button>
         )}
-        {!readOnly && surface && i && (
+        {(study.space || (!readOnly && suggested)) && (
+          <button
+            disabled={dirty}
+            aria-pressed={tab === "space"}
+            onClick={() => choose("space")}
+          >
+            Design space
+          </button>
+        )}
+        {tab === "space" &&
+          !readOnly &&
+          study.space &&
+          !editing &&
+          (surface || i) && (
+            <button
+              className="iv-remove"
+              onClick={() => {
+                const next = { ...study };
+                delete next.space;
+                change(next);
+                choose(surface ? "surface" : "instruments");
+              }}
+            >
+              Remove search
+            </button>
+          )}
+        {tab !== "space" && !readOnly && surface && i && (
           <button
             className="iv-remove"
             disabled={dirty}
@@ -128,10 +177,16 @@ function PlotBody({
                     adjustable(page, p, id),
                   ),
                 );
-                change({ instruments: { ...controls, inputs } });
+                change({
+                  ...(study.space ? { space: study.space } : {}),
+                  instruments: { ...controls, inputs },
+                });
                 setTab("instruments");
               } else {
-                change({ surface });
+                change({
+                  ...(study.space ? { space: study.space } : {}),
+                  surface,
+                });
                 setTab("surface");
               }
             }}
@@ -139,10 +194,24 @@ function PlotBody({
             Remove {tab === "surface" ? "map" : "components"}
           </button>
         )}
-        {surface && i && (
+        {tab !== "space" && surface && i && (
           <small>Map and controls share one operating point</small>
         )}
       </div>
+      {tab === "space" && space && (
+        <DesignSpaceView
+          page={page}
+          space={space}
+          change={(next) => {
+            change({ ...study, space: next });
+            edit(false);
+            valid?.(true);
+          }}
+          editing={editing}
+          setup={setup}
+          readOnly={readOnly}
+        />
+      )}
       {tab === "surface" && surface && (
         <SurfaceStudyEditor
           onValidityChange={valid}

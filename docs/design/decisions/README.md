@@ -110,6 +110,7 @@ contexts require retained identity, and a reliable Keep/Undo requires one owner.
 | [0052: Live indexed quantities](0052-live-indexed-quantities.md) | Bind selected CSV measurements to worksheet equations and compose ordered transforms. | Proposed. |
 | [0053: Indexed joins and predictions](0053-indexed-joins-and-predictions.md) | Combine local CSVs and evaluate worksheet equations over streamed observations. | Proposed. |
 | [0054: Interactive worksheet fitting](0054-interactive-worksheet-fitting.md) | Fit a worksheet response to selected observations and review parameter changes together. | Proposed. |
+| [0055: Worksheet design space](0055-worksheet-design-space.md) | Search worksheet designs across selected checks and stress cases. | Proposed. |
 
 ## Record lifecycle and template
 

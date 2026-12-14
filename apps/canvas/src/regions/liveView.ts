@@ -15,7 +15,10 @@ import {
 } from "./liveTable.ts";
 
 export type LivePanel = { id: string; title?: string; span?: number } & (
-  | { kind: "value" | "plot" | "map" | "instruments" | "goal"; source: string }
+  | {
+      kind: "value" | "plot" | "map" | "space" | "instruments" | "goal";
+      source: string;
+    }
   | { kind: "custom"; query: LiveQuery; visual: CustomVisualSpec }
   | {
       kind: "table" | "scatter" | "line" | "bar";
@@ -73,7 +76,7 @@ export const liveViewSchema = {
       items: {
         oneOf: [
           panelSchema(
-            ["value", "plot", "map", "instruments", "goal"],
+            ["value", "plot", "map", "space", "instruments", "goal"],
             { source: idSchema },
             "source",
           ),
@@ -107,7 +110,7 @@ export const liveViewSchema = {
   },
 };
 export const liveViewHelp =
-  "A movable live view combines panels on the worksheet. Use region IDs for value (quantity, equation, check or note), plot IDs for plot, map, instruments or goal, and CSV IDs in queries. A goal panel solves for the plot input to reach a primary output target. A custom panel combines a query and a layered visual using zero-based columns of the query result. Map and instruments reference the plot's saved investigation. Tables and charts share a selection of original {id: CSV ID,row: one-based row number} records. Basic charts use distinct zero-based x and y columns of the final query result (defaults 0 and 1). Optional integer span sets a panel width in columns. Panel IDs are unique within the view. An empty panel list is valid. Reordering panels changes only presentation.";
+  "A movable live view combines panels on the worksheet. Use region IDs for value (quantity, equation, check or note), plot IDs for plot, map, space (saved Design Space), instruments or goal, and CSV IDs in queries. A goal panel solves for the plot input to reach a primary output target. A custom panel combines a query and a layered visual using zero-based columns of the query result. Map and instruments reference the plot's saved investigation. Tables and charts share a selection of original {id: CSV ID,row: one-based row number} records. Basic charts use distinct zero-based x and y columns of the final query result (defaults 0 and 1). Optional integer span sets a panel width in columns. Panel IDs are unique within the view. An empty panel list is valid. Reordering panels changes only presentation.";
 
 export function panelFor(page: Page, source: string): LivePanel {
   const id = crypto.randomUUID();
@@ -136,6 +139,8 @@ export function viewFromSelection(
     const plot = page.plots.find((p) => p.id === id);
     if (!region && !plot) continue;
     panels.push(panelFor(page, id));
+    if (plot?.study?.space)
+      panels.push({ id: crypto.randomUUID(), kind: "space", source: id });
     if (plot?.study?.surface)
       panels.push({ id: crypto.randomUUID(), kind: "map", source: id });
     if (plot?.study?.instruments)
@@ -274,7 +279,7 @@ export function validateLiveView(
         const plot = page.plots.find((p) => p.id === panel.source);
         if (
           !plot ||
-          !["plot", "map", "instruments", "goal"].includes(panel.kind)
+          !["plot", "map", "space", "instruments", "goal"].includes(panel.kind)
         )
           throw Error("Choose a live plot.");
         if (
@@ -285,7 +290,8 @@ export function validateLiveView(
             priorPanel.kind === panel.kind &&
             priorPanel.source === panel.source
           ) &&
-          ((panel.kind === "map" && !plot.study?.surface) ||
+          ((panel.kind === "space" && !plot.study?.space) ||
+            (panel.kind === "map" && !plot.study?.surface) ||
             (panel.kind === "instruments" && !plot.study?.instruments))
         )
           throw Error("Save this investigation on the plot first.");

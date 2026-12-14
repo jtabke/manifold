@@ -922,7 +922,7 @@ placeholder with a discovered ID or an earlier creation alias.
   references into the batch. Clear with
   `{"operation":"selectLiveRow","id":"<view ID>","row":null}`.
 - For `value` panels, `inspect_canvas` with a view and panel ID reads the worksheet
-  result, check or note. For `plot`, `map`, `instruments` and `goal`, follow the
+  result, check or note. For `plot`, `map`, `space`, `instruments` and `goal`, follow the
   returned `inspect` tool and arguments. Save a map or components on the
   referenced plot with `setInvestigation` before adding that panel.
 - Supply optional `at` for placement or `scope` for a worksheet model on
@@ -1034,7 +1034,7 @@ accepted source after an edit.
   `investigation.plots` for linked responses and `csv.selected.items` for
   the selected records.
 - A plot study accepts a [design map](../guides/surface-study.md), a
-  [component specification](../guides/instruments.md), or both. Input ranges
+  [component specification](../guides/instruments.md) and a [design space](../guides/design-space.md) in any combination. Input ranges
   and assignments use physical base units. The selected map point owns both
   axis values. Reserve `instruments.inputs` for other preview inputs. Inspect
   `surface.selected` and `instruments.items` for the resolved values.
@@ -1046,6 +1046,47 @@ accepted source after an edit.
   download on the user's behalf. Inspect the saved view directly or use
   native workspace export under the existing grant. The offline reader
   cannot contact a provider or run user-supplied code.
+
+## Search a design space
+
+Read `capabilities.canvas.investigations.designSpace`. Call `inspect_canvas`
+with `investigation` set to a worksheet plot ID. Read
+`investigation.designOptions`, `suggested.space` and saved `study.space`.
+Use `createPlot` first if necessary. The following reviewed operation
+preserves the other investigation views.
+
+```json
+{
+  "operation": "setDesignSpace",
+  "plot": "<plot ID>",
+  "space": {
+    "variables": [
+      { "id": "<supply ID>", "low": 8, "high": 20, "steps": 5 },
+      { "id": "<resistance ID>", "low": 4, "high": 12, "steps": 5 }
+    ],
+    "requirements": ["<power check ID>", "<current check ID>"],
+    "objective": { "id": "<power ID>", "mode": "max" },
+    "cases": [{ "name": "Derated", "inputs": { "<ceiling ID>": 10 } }]
+  }
+}
+```
+
+Use physical base values, including `target` only for mode `target`.
+Other modes are `min` and `max`. A case overrides fixed assigned inputs.
+The nominal case is implicit. An empty requirements array explicitly
+removes all checks from the ranking. Omit `dimensions` when defining new
+axes to capture their dimensions. Use `space: null` to remove the search.
+
+Inspect `investigation.space` for the summary, best point, cases, failures,
+sensitivity, paged `items` and `ranked` points. Use top-level offset and
+limit. Set `space.selected` to a zero-based grid index to inspect a point's
+case margins. The first variable varies fastest. Keep an eligible point
+using `keepDesignPoint` with `plot`, `index` (grid index, independent of
+rank) and a unique scenario `name`. This rechecks the staged worksheet and
+uses the normal proposal and Undo workflow. The active design stays
+unchanged. Use a live view panel of kind `space` with the plot ID as source
+to pin a saved search. See the [search guide](../guides/design-space.md)
+for numerical interpretation and preview limits.
 
 ## Configure linked plots and measured points
 

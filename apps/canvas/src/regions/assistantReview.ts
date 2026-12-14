@@ -421,6 +421,31 @@ export function assistantReviewChanges(
         );
         const configuration = p === after ? nextSettings : previousSettings;
         const summary: string[] = [];
+        if (p.study?.space) {
+          const s = p.study.space;
+          summary.push(
+            [
+              "Design space",
+              s.objective.mode +
+                " " +
+                symbol(s.objective.id) +
+                (s.objective.target !== undefined
+                  ? " at " + s.objective.target
+                  : ""),
+              s.variables
+                .map(
+                  (v) =>
+                    symbol(v.id) + " " + v.low + "–" + v.high + " × " + v.steps,
+                )
+                .join(", ") + " (base units)",
+              s.requirements.length + " checks",
+              s.cases.length + " stress cases",
+              s.selected !== undefined ? "point #" + s.selected : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          );
+        }
         if (p.study?.surface) {
           const s = p.study.surface;
           summary.push(
@@ -430,6 +455,9 @@ export function assistantReviewChanges(
               s.resolution +
               " × " +
               s.resolution +
+              (s.requirements
+                ? " · " + s.requirements.length + " selected checks"
+                : "") +
               (s.contours
                 ? " · contours " + (s.levels?.join(", ") ?? "auto")
                 : " · no contours") +

@@ -32,6 +32,9 @@ import {
 } from "../investigations";
 import { instrumentsPreview } from "../instruments";
 import { InstrumentsEditor } from "./Instruments";
+import { DesignSpaceView } from "./DesignSpace";
+import { evaluateDesignSpace } from "../designSpace";
+import { proposeValue } from "../exploration";
 import { SurfaceStudyEditor } from "./SurfaceStudy";
 import { LinkedPlot } from "./LinkedPlot";
 import { ComparisonPlot } from "./ComparisonPlot";
@@ -97,7 +100,7 @@ function InvestigationPanel({
 }: {
   page: Page;
   plot: Plot;
-  kind: "map" | "instruments";
+  kind: "space" | "map" | "instruments";
   study: PlotStudy;
   update: (value: PlotStudy) => void;
 }) {
@@ -110,6 +113,17 @@ function InvestigationPanel({
     }
   }, [page, instruments]);
   if (typeof current === "string") return <span role="alert">{current}</span>;
+  if (kind === "space")
+    return study.space ? (
+      <DesignSpaceView
+        page={page}
+        space={study.space}
+        change={(space) => update({ ...study, space })}
+        readOnly
+      />
+    ) : (
+      <small>Open the plot and save a design space.</small>
+    );
   if (kind === "map" && surface)
     return (
       <SurfaceStudyEditor
@@ -141,7 +155,7 @@ function InvestigationPanel({
 
 type Draft = { page: Page; view: LiveView; edit: string | null };
 type Preview =
-  | { plot: Plot; study: PlotStudy }
+  | { plot: Plot; study: PlotStudy; spaceTab: boolean; page: Page }
   | { panel: string; source: string; goal: GoalDraft };
 export function LiveViewCard({
   page,
@@ -220,7 +234,10 @@ export function LiveViewCard({
       !preview ||
       !panels.some(
         (p) =>
-          (p.kind === "map" || p.kind === "instruments") &&
+          (preview.spaceTab
+            ? p.kind === "space"
+            : p.kind === "map" || p.kind === "instruments") &&
+          "source" in p &&
           p.source === preview.plot.id,
       )
     )
@@ -228,7 +245,22 @@ export function LiveViewCard({
     const plot = page.plots.find((p) => p.id === preview.plot.id);
     if (!plot || !sameJson(plot.study, preview.plot.study)) return;
     try {
-      const edits = studyAssignments(page, plot, preview.study);
+      if (
+        preview.page !== page &&
+        (preview.page.active !== page.active ||
+          semanticKey(preview.page) !== semanticKey(page))
+      )
+        return;
+      const s = preview.study.space;
+      const edits =
+        preview.spaceTab && s && s.selected !== undefined
+          ? Object.entries(
+              evaluateDesignSpace(page, s).points[s.selected].inputs,
+            ).map(([region, value]) => ({
+              region,
+              text: proposeValue(page, region, value).text,
+            }))
+          : studyAssignments(page, plot, preview.study);
       const values = Object.fromEntries(edits.map((e) => [e.region, e.text]));
       return {
         plot,
@@ -359,7 +391,9 @@ export function LiveViewCard({
         plot={plot}
         kind={panel.kind}
         study={local?.study ?? plot.study ?? {}}
-        update={(study) => setPreview({ plot, study })}
+        update={(study) =>
+          setPreview({ plot, study, page, spaceTab: panel.kind === "space" })
+        }
       />
     );
   };
@@ -470,7 +504,7 @@ export function LiveViewCard({
           {error && <span role="alert">{error}</span>}
           {active?.page && !active.goal && (
             <div className="lv-selection">
-              <span>Preview · {active.label || "Current inputs"}</span>
+              <span>View preview · {active.label || "Current inputs"}</span>
               <button onClick={() => setPreview(undefined)}>
                 Reset preview
               </button>

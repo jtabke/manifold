@@ -17,6 +17,7 @@ export const viewKinds = {
   value: "Value or note",
   plot: "Response",
   map: "Design map",
+  space: "Design space",
   instruments: "Components",
   goal: "Goal seek",
   custom: "Custom visual",
@@ -101,14 +102,16 @@ export function LiveViewEditor({
     panel && "query" in panel
       ? ["table", "scatter", "line", "bar", "custom"]
       : plot
-        ? ["plot", "goal", "map", "instruments"]
+        ? ["plot", "goal", "map", "space", "instruments"]
         : ["value"];
   const available = (kind: LivePanel["kind"]) =>
-    kind === "map"
-      ? !!plot?.study?.surface
-      : kind === "instruments"
-        ? !!plot?.study?.instruments
-        : true;
+    kind === "space"
+      ? !!plot?.study?.space
+      : kind === "map"
+        ? !!plot?.study?.surface
+        : kind === "instruments"
+          ? !!plot?.study?.instruments
+          : true;
   const chart =
     panel &&
     "query" in panel &&
@@ -263,6 +266,7 @@ export function LiveViewEditor({
                       kind === "plot" ||
                       kind === "goal" ||
                       kind === "map" ||
+                      kind === "space" ||
                       kind === "instruments"
                     )
                       setPanel({ ...panel, kind });

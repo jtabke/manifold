@@ -1,0 +1,501 @@
+import { useState, useMemo } from "react";
+import { ChevronLeft, ChevronRight, SlidersHorizontal } from "lucide-react";
+import type { Page } from "../document";
+import {
+  designSpaceOptions,
+  evaluateDesignSpace,
+  type DesignSpace,
+  type DesignSpaceResult,
+  type DesignPoint,
+} from "../designSpace";
+import { DesignSetup, fmt, display } from "./DesignSetup";
+import "../styles/designSpace.css";
+
+type Options = ReturnType<typeof designSpaceOptions>;
+type Axis = Options["inputs"][number];
+const verdict = (p: boolean | null) =>
+  p === null ? "Unresolved" : p ? "Meets checks" : "Fails checks";
+function MapGrid({
+  space,
+  result,
+  point,
+  axes,
+  pick,
+  trial,
+}: {
+  space: DesignSpace;
+  result: DesignSpaceResult;
+  point: DesignPoint;
+  axes: Axis[];
+  pick: (index: number) => void;
+  trial: number;
+}) {
+  const { variables } = space;
+  const nx = variables[0].steps,
+    ny = variables[1]?.steps ?? 1;
+  const offset = point.index - (point.index % (nx * ny));
+  const bucket = useMemo(() => {
+    const slice = result.points.slice(offset, offset + nx * ny);
+    const cells = slice.map((p) =>
+      trial < 0 ? { pass: p.pass, value: p.score } : p.cases[trial],
+    );
+    const scores = cells.flatMap((c) =>
+      c.pass && c.value !== null ? [c.value] : [],
+    );
+    const low = Math.min(...scores),
+      high = Math.max(...scores);
+    const paths = new Map<number, string>();
+    cells.forEach(({ pass, value }, i) => {
+      const bin =
+        pass === null
+          ? -2
+          : !pass
+            ? -1
+            : high === low
+              ? 7
+              : Math.round(7 * ((value! - low) / (high - low)));
+      const path =
+        "M" + (i % nx) + " " + (ny - 1 - Math.floor(i / nx)) + "h1v1h-1Z";
+      paths.set(bin, (paths.get(bin) ?? "") + path);
+    });
+    return { paths, low, high, passed: scores.length };
+  }, [offset, result, nx, ny, trial]);
+  const ix = point.index % nx,
+    iy = Math.floor((point.index - offset) / nx);
+  const move = (x: number, y: number) =>
+    pick(
+      offset +
+        Math.max(0, Math.min(ny - 1, y)) * nx +
+        Math.max(0, Math.min(nx - 1, x)),
+    );
+  const [x, y] = axes;
+  const describe = axes
+    .map((a) => a.name + " " + display(point.inputs[a.id], a))
+    .join(", ");
+  return (
+    <>
+      <div className="ds-map">
+        {y && (
+          <div className="ds-side">
+            <span>{display(variables[1].high, y)}</span>
+            <b>{y.name}</b>
+            <span>{display(variables[1].low, y)}</span>
+          </div>
+        )}
+        <div
+          className="ds-grid"
+          style={{ height: ny === 1 ? 80 : 232 }}
+          role="group"
+          tabIndex={0}
+          aria-label={"Design grid. Arrow keys to move. " + describe}
+          onKeyDown={(e) => {
+            if (
+              ![
+                "ArrowUp",
+                "ArrowDown",
+                "ArrowLeft",
+                "ArrowRight",
+                "Home",
+                "End",
+              ].includes(e.key)
+            )
+              return;
+            e.preventDefault();
+            move(
+              e.key === "Home"
+                ? 0
+                : e.key === "End"
+                  ? nx - 1
+                  : ix +
+                    Number(e.key === "ArrowRight") -
+                    Number(e.key === "ArrowLeft"),
+              iy + Number(e.key === "ArrowUp") - Number(e.key === "ArrowDown"),
+            );
+          }}
+          onClick={(e) => {
+            const b = e.currentTarget.getBoundingClientRect();
+            move(
+              Math.floor((nx * (e.clientX - b.left)) / b.width),
+              Math.floor((ny * (b.bottom - e.clientY)) / b.height),
+            );
+          }}
+        >
+          <svg
+            width="100%"
+            height="100%"
+            viewBox={"0 0 " + nx + " " + ny}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            {[...bucket.paths].map(([bin, d]) => (
+              <path
+                key={bin}
+                d={d}
+                fill={
+                  bin === -2
+                    ? "var(--canvas-muted)"
+                    : bin === -1
+                      ? "var(--canvas-danger)"
+                      : "var(--canvas-success)"
+                }
+                opacity={
+                  bin < 0 ? (bin === -1 ? 0.24 : 0.55) : 0.34 + 0.09 * bin
+                }
+              />
+            ))}
+          </svg>
+          <i
+            style={{
+              left: ((ix + 0.5) / nx) * 100 + "%",
+              top: (1 - (iy + 0.5) / ny) * 100 + "%",
+            }}
+          />
+        </div>
+        <div className="ds-base">
+          <span>{display(variables[0].low, x)}</span>
+          <b>{x.name}</b>
+          <span>{display(variables[0].high, x)}</span>
+        </div>
+      </div>
+      <div className="ds-legend">
+        <span data-pass="true">
+          {bucket.passed} {space.requirements.length ? "pass" : "resolved"} in
+          view
+        </span>
+        <span data-pass="false">Failed</span>
+        <span>Unresolved</span>
+      </div>
+      {bucket.passed > 0 && (
+        <small>
+          Light to dark ·{" "}
+          {trial < 0 && space.objective.mode === "target"
+            ? "absolute error"
+            : "objective"}{" "}
+          {fmt(bucket.low)} – {fmt(bucket.high)}
+        </small>
+      )}
+    </>
+  );
+}
+type Props = {
+  page: Page;
+  space: DesignSpace;
+  change: (space: DesignSpace) => void;
+  readOnly?: boolean;
+  editing?: boolean;
+  setup?: (value: boolean) => void;
+};
+export function DesignSpaceView({
+  page,
+  space,
+  change,
+  readOnly,
+  editing,
+  setup,
+}: Props) {
+  const options = useMemo(() => designSpaceOptions(page), [page]);
+  if (editing)
+    return (
+      <div className="ds">
+        <DesignSetup
+          page={page}
+          options={options}
+          initial={space}
+          run={change}
+          cancel={() => setup?.(false)}
+        />
+      </div>
+    );
+  let result: DesignSpaceResult;
+  try {
+    result = evaluateDesignSpace(page, space);
+  } catch (e) {
+    return (
+      <div role="alert">
+        {(e as Error).message}{" "}
+        {!readOnly && (
+          <button onClick={() => setup?.(true)}>Edit search</button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="ds">
+      <Results
+        key={JSON.stringify([
+          space.variables,
+          space.cases,
+          space.objective,
+          space.requirements,
+        ])}
+        {...{ options, space, change, result, readOnly, setup }}
+      />
+    </div>
+  );
+}
+function Results({
+  space,
+  options,
+  change,
+  result,
+  readOnly,
+  setup,
+}: Omit<Props, "page"> & { options: Options; result: DesignSpaceResult }) {
+  const [trial, compare] = useState(-1);
+  const [start, scroll] = useState(0);
+  const { points, ranked, cases, sensitivity, failures } = result;
+  const { variables, objective, requirements } = space;
+  const point = points[space.selected ?? ranked[0] ?? 0];
+  const axes = variables.map((v) => options.inputs.find((a) => a.id === v.id)!);
+  const output = options.outputs.find((o) => o.id === objective.id)!;
+  const names = new Map(options.requirements.map((r) => [r.id, r.text]));
+  const units = (value: number | null) =>
+    fmt(value) + (value === null ? "" : " " + output.unit);
+  const pick = (selected: number) => change({ ...space, selected });
+  const label = (pt: DesignPoint) =>
+    axes.map((a) => a.name + " " + display(pt.inputs[a.id], a)).join(" · ");
+  const unknown = points.filter((p) => p.pass === null).length;
+  const perPage = 5;
+  return (
+    <>
+      <div className="ds-top">
+        <div>
+          <h3>
+            {objective.mode === "target"
+              ? "Target " + units(objective.target!)
+              : objective.mode === "max"
+                ? "Maximize"
+                : "Minimize"}{" "}
+            · {output.name}
+          </h3>
+          <small>
+            {variables.length} variables · {requirements.length} of{" "}
+            {options.requirements.length} checks · {cases.length}{" "}
+            {cases.length === 1 ? "case" : "cases"} · Active worksheet inputs
+          </small>
+        </div>
+        {!readOnly && (
+          <button onClick={() => setup?.(true)}>
+            <SlidersHorizontal size={15} />
+            Edit search
+          </button>
+        )}
+      </div>
+      <div className="ds-results">
+        <div className="ds-stack">
+          <section>
+            <div className="ds-top">
+              <h3>
+                {ranked.length} / {points.length}{" "}
+                {requirements.length
+                  ? "meet all selected checks"
+                  : "resolved without checks"}
+              </h3>
+              {cases.length > 1 && (
+                <select
+                  aria-label="Map case"
+                  value={trial}
+                  onChange={(e) => compare(Number(e.target.value))}
+                >
+                  <option value={-1}>All cases</option>
+                  {cases.map((c, i) => (
+                    <option key={i} value={i}>
+                      {c.name} · {c.passed} pass
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            {unknown > 0 && (
+              <small>{unknown} unresolved points excluded from ranking</small>
+            )}
+            {variables.slice(2).map((v, j) => {
+              const stride = variables
+                .slice(0, j + 2)
+                .reduce((n, a) => n * a.steps, 1);
+              const at = Math.floor(point.index / stride) % v.steps;
+              return (
+                <label className="ds-line" key={v.id}>
+                  {axes[j + 2].name}
+                  <input
+                    type="range"
+                    aria-label={"Slice " + axes[j + 2].name}
+                    min={0}
+                    max={v.steps - 1}
+                    step={1}
+                    value={at}
+                    onChange={(e) =>
+                      pick(point.index + (Number(e.target.value) - at) * stride)
+                    }
+                  />
+                  {display(point.inputs[v.id], axes[j + 2])}
+                </label>
+              );
+            })}
+            <MapGrid {...{ point, space, result, axes, pick, trial }} />
+          </section>
+          <section>
+            <h3>
+              Sensitivity <small>Other inputs held fixed</small>
+            </h3>
+            {sensitivity.map((s) => (
+              <div className="ds-row" key={s.id}>
+                <b>{axes.find((a) => a.id === s.id)!.name}</b>
+                <span>Span {units(s.span)}</span>
+                <span>
+                  {s.switches}/{s.pairs} pass changes
+                </span>
+              </div>
+            ))}
+            <small>
+              Largest objective range in a single slice and changes of verdict
+              between resolved neighbors.
+            </small>
+          </section>
+        </div>
+        <div className="ds-stack">
+          <section aria-label="Selected design" aria-live="polite">
+            <h3>
+              Point #{point.index}
+              <span data-pass={point.pass ?? undefined}>
+                {requirements.length
+                  ? verdict(point.pass)
+                  : point.pass
+                    ? "Resolved"
+                    : "Unresolved"}
+              </span>
+            </h3>
+            <div className="ds-tags">
+              {axes.map((a) => (
+                <span key={a.id}>
+                  {a.name} <b>{display(point.inputs[a.id], a)}</b>
+                </span>
+              ))}
+            </div>
+            {point.cases.map((c, i) => (
+              <details
+                key={i}
+                open={
+                  trial === i ||
+                  (trial < 0 &&
+                    (i === (point.worstCase ?? 0) || c.pass !== true))
+                }
+              >
+                <summary>
+                  <span data-pass={c.pass ?? undefined}>
+                    {c.name} · {units(c.value)}
+                    {c.pass === false
+                      ? " · failed"
+                      : c.pass === null
+                        ? " · unresolved"
+                        : ""}
+                  </span>
+                </summary>
+                {i > 0 && (
+                  <small>
+                    {Object.entries(space.cases[i - 1].inputs)
+                      .map(([id, n]) => {
+                        const a = options.inputs.find((a) => a.id === id)!;
+                        return a.name + " " + display(n, a);
+                      })
+                      .join(" · ")}
+                  </small>
+                )}
+                {c.error && <p>{c.error}</p>}
+                {c.checks.map((r) => (
+                  <div key={r.id} className="ds-row">
+                    <span>{names.get(r.id)}</span>
+                    <b
+                      title={"Actual " + r.actual + " · bound " + r.bound}
+                      data-pass={r.pass ?? undefined}
+                    >
+                      {r.error ??
+                        (r.pass ? "Met" : "Failed") +
+                          " · " +
+                          fmt(r.margin) +
+                          " " +
+                          r.unit}
+                    </b>
+                  </div>
+                ))}
+              </details>
+            ))}
+            <small>
+              Signed margins shown in base units. Keep saves only the design
+              variables.
+            </small>
+          </section>
+          <section>
+            <h3>
+              Ranked designs{" "}
+              <small>
+                {objective.mode === "target"
+                  ? "Worst absolute error"
+                  : "Worst case"}
+              </small>
+            </h3>
+            {!ranked.length && (
+              <p>
+                No sampled point qualifies. Review failed checks, assumptions
+                and ranges.
+              </p>
+            )}
+            {ranked.slice(start, start + perPage).map((idx, i) => (
+              <button
+                className="ds-rank"
+                aria-pressed={point.index === idx}
+                key={idx}
+                onClick={() => pick(idx)}
+              >
+                <span>
+                  {start + i + 1}. {label(points[idx])}
+                </span>
+                <b>{units(points[idx].score)}</b>
+              </button>
+            ))}
+            {ranked.length > perPage && (
+              <div className="ds-top">
+                <button
+                  disabled={!start}
+                  onClick={() => scroll(start - perPage)}
+                  aria-label="Previous designs"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+                <small>
+                  {start + 1}–{Math.min(start + perPage, ranked.length)} of{" "}
+                  {ranked.length}
+                </small>
+                <button
+                  disabled={start + perPage >= ranked.length}
+                  onClick={() => scroll(start + perPage)}
+                  aria-label="Next designs"
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            )}
+          </section>
+          {failures.length > 0 && (
+            <section>
+              <h3>What ruled points out?</h3>
+              {failures.map((f) => (
+                <div key={f.id} className="ds-row">
+                  <span>{names.get(f.id)}</span>
+                  <b>
+                    {f.failed} failed
+                    {f.unresolved ? " · " + f.unresolved + " unresolved" : ""}
+                  </b>
+                </div>
+              ))}
+              <small>
+                Counts can overlap. A sampled search can miss solutions between
+                points.
+              </small>
+            </section>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

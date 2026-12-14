@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { createCanvasAssistant } from "../src/regions/assistant.ts";
+import { assistantReviewChanges } from "../src/regions/assistantReview.ts";
+import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
+import { validateWorkspaceData } from "../src/regions/workspaceValidation.ts";
+import { heater } from "./visualization-fixture.mjs";
+
+const { session: s, id, power } = heater();
+try {
+  const currentCheck = s.create();
+  s.write(currentCheck, "current <= 1.2 A");
+  const ceiling = s.create();
+  s.write(ceiling, "ceiling = 24 W");
+  const powerCheck = s.state.regions.find((r) => r.text === "power <= 24 W").id;
+  s.write(powerCheck, "power <= ceiling");
+  const a = createCanvasAssistant(s);
+  a.begin("space");
+  const call = (name, args = {}) => a.tool("space", name, args);
+  const inspect = (args = {}) =>
+    call("inspect_canvas", { investigation: id, ...args }).investigation;
+  const prepare = (...edits) =>
+    call("prepare_edit", {
+      explanation: "Review constrained operating points.",
+      batch: { expectedDocumentId: s.document.id, edits },
+    });
+  const caps = call("capabilities");
+  assert.match(caps.canvas.investigations.designSpace, /keepDesignPoint/);
+  for (const name of ["setDesignSpace", "keepDesignPoint", "createPlot"])
+    assert.equal(
+      caps.editSchema.properties.edits.items.oneOf.filter(
+        (d) => d.properties.operation.const === name,
+      ).length,
+      1,
+    );
+  const d = inspect();
+  assert.equal(d.designOptions.inputs.find((i) => i.id === ceiling).unit, "W");
+  const surface = { ...d.suggested.surface, resolution: 5 };
+  const setMap = (surface) =>
+    prepare({ operation: "setInvestigation", source: id, study: { surface } });
+  a.apply(setMap(surface).id);
+  assert.equal(inspect().surface.summary.passed, 11);
+  assert.deepEqual(inspect().surface.coverage, { included: 1, total: 2 });
+  assert.throws(() => setMap({ ...surface, requirements: [power] }));
+  a.apply(setMap({ ...surface, requirements: [powerCheck, currentCheck] }).id);
+  assert.equal(inspect().surface.summary.passed, 6);
+  assert.equal(inspect().surface.selected.pass, false);
+  assert.equal(
+    inspect().surface.selectedChecks.find((c) => c.id === currentCheck).pass,
+    false,
+  );
+  a.apply(setMap({ ...surface, xRange: [16, 20] }).id);
+  assert.match(inspect().keepInputs[0].text, /16 V/);
+  const { dimensions, ...defaults } = d.suggested.space;
+  const space = {
+    ...defaults,
+    variables: defaults.variables.map((v) => ({ ...v, steps: 5 })),
+    cases: [{ name: "Reduced supply budget", inputs: { [ceiling]: 10 } }],
+  };
+  const edit = { operation: "setDesignSpace", plot: id, space };
+  const before = s.state;
+  for (const invalid of [
+    { requirements: [power] },
+    { selected: 25 },
+    { objective: { id: power, mode: "target" } },
+    { cases: [{ name: "case", inputs: { [space.variables[0].id]: 1 } }] },
+    { script: "invalid" },
+  ])
+    assert.throws(() => prepare({ ...edit, space: { ...space, ...invalid } }));
+  const proposal = prepare(edit);
+  assert.ok(
+    assistantReviewChanges(proposal).some((c) =>
+      c.after.includes("Design space"),
+    ),
+  );
+  assert.equal(s.state, before);
+  a.apply(proposal.id);
+  const view = inspect({ offset: 0, limit: 2 });
+  assert.equal(view.space.summary.total, 25);
+  assert.equal(view.space.items.length, 2);
+  assert.equal(view.space.best.value, 8);
+  assert.equal(view.space.best.cases[1].checks.length, 2);
+  assert.deepEqual(view.study.surface.xRange, [16, 20]);
+  assert.ok(view.study.space.dimensions[power]);
+  const keep = {
+    operation: "keepDesignPoint",
+    name: "Feasible",
+    plot: id,
+    index: view.space.best.index,
+  };
+  assert.throws(() => prepare({ ...keep, index: 4 }));
+  assert.throws(() => prepare({ ...keep, inputs: {} }));
+  assert.throws(() =>
+    prepare(
+      { operation: "updateEquation", region: ceiling, text: "ceiling = 1 W" },
+      keep,
+    ),
+  );
+  const old = s.state;
+  a.apply(prepare(keep).id);
+  assert.equal(s.state.active, "original");
+  assert.equal(s.state.contexts.at(-1).label, "Feasible");
+  s.undo();
+  assert.deepEqual(s.state, old);
+  const restored = (await decodeWorkspace(archive(s.native()))).page;
+  assert.deepEqual(restored.plots[0].study.space, view.study.space);
+  const broken = structuredClone(restored);
+  broken.plots[0].study.space.variables[0].id = "missing";
+  assert.throws(() => validateWorkspaceData(broken, []));
+} finally {
+  s.dispose();
+}
+console.log(
+  "Design space discovery, map coverage, clamped probe, ranking, atomic scenario and reload passed.",
+);

@@ -26,7 +26,7 @@ and slide the resistance to 12 ohm. The output falls to about 21.33 W.
   specific values, such as `12, 24` W. Clear the field to restore automatic
   spacing. Levels outside the map range are identified. The lines interpolate within cells with four valid corners.
   Missing or incompatible values leave gaps.
-- Hatching marks samples where a check directly on that output fails.
+- Hatching marks samples where a selected check fails. Open the check count to select particular worksheet requirements or **Check all**. The default uses checks directly on the plotted output.
   A pass requires every such check to resolve and pass. A sampled grid
   cannot establish a continuous guarantee between observations.
 - Select or drag on the map to probe a sample. Each chart beside it varies
@@ -34,7 +34,7 @@ and slide the resistance to 12 ohm. The output falls to about 21.33 W.
   keys to step through samples. Type a value beside either slider and press
   Enter to evaluate an exact point between samples.
 - **Reset probe** follows the active design again. When an input falls
-  outside the displayed range, the unpinned probe shows the nearest edge.
+  outside the displayed range, the unpinned probe shows the nearest edge. Keeping that point uses the displayed edge values.
 
 **Save investigation** stores the input IDs, physical bounds, resolution,
 contour preference and optional probe. Reopening evaluates the current
@@ -67,6 +67,8 @@ and retain any existing `study.instruments` when replacing a map.
   }
 }
 ```
+
+The optional `requirements` array lists distinct worksheet check IDs. Omit it for output checks, or use an empty array for no checks. Inspect `coverage` and `selectedChecks` on the result. For ranked searches with stress cases, use [Design Space](design-space.md).
 
 The API uses base input units for ranges, points and sample coordinates.
 Supply optional `levels` in base output units. Read `contourLevels` in

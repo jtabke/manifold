@@ -1,0 +1,36 @@
+# 0055 Worksheet design space
+
+Status: Proposed
+
+Date: 2026-12-14
+
+## Context
+
+An output check can pass while a separate requirement fails. A design
+review needs to explain this at a single point and compare candidates
+under changes to other assumptions.
+
+## Decision
+
+Keep search settings on existing live plot investigations. Use stable
+worksheet IDs, physical coordinates and dimension guards. Reuse the
+worksheet projection for the objective and all selected inequalities.
+Enumerate bounded grids in first-axis-fastest order. Check each
+candidate under nominal and named fixed-input overrides. Rank resolved
+feasible points by worst-case objective. Keep only the selected design
+assignments through normal scenario authoring and one transaction.
+Use the same operations for the file CLI and live agent.
+
+## Consequences
+
+Explicit cases preserve the user's assumptions. The synchronous preview
+has a bounded evaluation and check budget. Its cache belongs to the live
+projection. Native storage retains settings and the selected grid index.
+These results carry no solver receipt. Continuous or probabilistic
+optimization would require a separate execution and evidence contract.
+
+## Validation and review
+
+Compare against independently calculated grids, verify rejection of
+invalid inputs, and cover live edits, saved studies, Undo and offline
+inspection. Revisit the preview strategy if interactive latency rises.

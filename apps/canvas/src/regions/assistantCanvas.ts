@@ -29,6 +29,12 @@ import { liveQueryHelp } from "./liveTable.ts";
 import { customVisualHelp } from "./customVisual.ts";
 import { applyGoal, goalCurve, solveGoal } from "./goalSeek.ts";
 import { goalChecks, goalPreview } from "./goalPreview.ts";
+import { designSpaceHelp, designSpaceSchema } from "./designSpaceStudy.ts";
+import {
+  resolveDesignSpace,
+  setDesignSpace,
+  keepDesignPoint,
+} from "./designSpaceEdits.ts";
 import { type Study, inspectInvestigation } from "./investigations.ts";
 import { instrumentsHelp, instrumentsSchema } from "./instruments.ts";
 import { surfaceStudyHelp, surfaceStudySchema } from "./surfaceStudy.ts";
@@ -418,6 +424,21 @@ const definitions = {
       { properties: { row: { type: "null" } }, not: { required: ["panel"] } },
     ],
   },
+  setDesignSpace: {
+    properties: {
+      plot: string,
+      space: { anyOf: [designSpaceSchema, { type: "null" }] },
+    },
+    required: ["plot", "space"],
+  },
+  keepDesignPoint: {
+    properties: {
+      plot: string,
+      index: { type: "integer", minimum: 0 },
+      name: string,
+    },
+    required: ["plot", "index", "name"],
+  },
   setInvestigation: {
     properties: {
       source: string,
@@ -429,10 +450,15 @@ const definitions = {
             type: "object",
             additionalProperties: false,
             properties: {
+              space: designSpaceSchema,
               surface: surfaceStudySchema,
               instruments: instrumentsSchema,
             },
-            anyOf: [{ required: ["surface"] }, { required: ["instruments"] }],
+            anyOf: [
+              { required: ["space"] },
+              { required: ["surface"] },
+              { required: ["instruments"] },
+            ],
           },
         ],
       },
@@ -715,8 +741,9 @@ export function assistantCapabilities() {
       },
       goal: "Use inspect_canvas with goal:{plot} for a live plot's primary input, output, bounds, units, currentChecks and paged samples. All coordinates are base values. Convert a displayed value using base = displayed * scale + offset for that axis. Add target (output) and optionally near (input) for paged numerical solutions nearest to near or currentX first. Each solution includes x, y and assignment text. Check previewChecks for the nearest solution or change near to inspect another branch. No match or a gap is not proof of infeasibility. applyGoal takes plot, target and the selected solution x as near. It solves again against the staged worksheet and changes the active design input through the ordinary edit workflow. Use saveScenario with the solution text to retain an alternative instead.",
       investigations: {
+        designSpace: designSpaceHelp,
         workflow:
-          "Pass investigation:sourceID to inspect_canvas for the current study, suggested settings, column or input options and computed values. Follow offset and limit for pages of rows, cells and marks. setInvestigation replaces the study on a live plot or dataset using the original source ID. Use study:null to remove it. A plot study can have surface, instruments or both. When combined, surface.point owns both axes. Keep only other IDs in instruments.inputs. Preview and saved probes do not change worksheet inputs. Use keepInputs with saveScenario to keep a selected point. The user controls presentation, downloading files and sharing.",
+          "Pass investigation:sourceID to inspect_canvas for the current study, suggested settings, column or input options and computed values. Follow offset and limit for pages of rows, cells and marks. setInvestigation replaces the study on a live plot or dataset using the original source ID. Use study:null to remove it. A plot study can combine surface, instruments and space. Design Space searches from active worksheet inputs independently of surface and instrument previews. When combined, surface.point owns both axes. Keep only other IDs in instruments.inputs. Preview and saved probes do not change worksheet inputs. Use keepInputs with saveScenario to keep a selected point. The user controls presentation, downloading files and sharing.",
         csv: csvStudyHelp,
         surface: surfaceStudyHelp,
         instruments: instrumentsHelp,
@@ -757,7 +784,10 @@ export function assistantCapabilities() {
           maxItems: 50,
           items: {
             oneOf: [
-              ...base.editSchema.properties.edits.items.oneOf,
+              ...base.editSchema.properties.edits.items.oneOf.filter(
+                (d) =>
+                  !Object.hasOwn(definitions, d.properties.operation.const),
+              ),
               ...Object.entries(definitions).map(([operation, definition]) => ({
                 type: "object",
                 properties: {
@@ -2276,6 +2306,19 @@ export function editCanvas(
           edit.panel === undefined ? undefined : text(edit.panel),
           edit.row,
         ),
+      );
+    } else if (operation === "setDesignSpace") {
+      setDesignSpace(
+        session,
+        target(edit.plot),
+        resolveDesignSpace(edit.space, target),
+      );
+    } else if (operation === "keepDesignPoint") {
+      keepDesignPoint(
+        session,
+        target(edit.plot),
+        edit.index as number,
+        text(edit.name),
       );
     } else if (operation === "setInvestigation") {
       session.setInvestigation(target(edit.source), edit.study as Study | null);

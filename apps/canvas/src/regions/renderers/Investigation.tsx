@@ -9,13 +9,19 @@ import {
   studyAssignments,
   validateStudy,
 } from "../investigations";
+import { evaluateDesignSpace } from "../designSpace";
 import { StudyBody } from "./StudyBody";
 import { downloadInvestigation } from "../shareStudy";
 
 type Props = {
   page: Page;
   id: string;
-  save: (study: Study | null, name?: string, pin?: boolean) => void;
+  save: (
+    study: Study | null,
+    name?: string,
+    pin?: boolean,
+    spaceTab?: boolean,
+  ) => void;
   ask: (at: { x: number; y: number }) => void;
   close: () => void;
   stale: boolean;
@@ -24,6 +30,9 @@ export function Investigation({ page, id, save, ask, close, stale }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [source] = useState(() => sourceOf(page, id));
   const [study, setStudy] = useState<Study | undefined>(source.study);
+  const [spaceTab, spaceActive] = useState(
+    !!(source.kind === "plot" && source.study?.space),
+  );
   const [status, message] = useState("");
   const [valid, validity] = useState(true);
   const [name, setName] = useState<string>();
@@ -42,12 +51,23 @@ export function Investigation({ page, id, save, ask, close, stale }: Props) {
     current ??= suggestedStudy(page, source);
     validateStudy(page, source, current);
     if (source.kind === "plot" && !("views" in current)) {
-      const inputs = studyAssignments(page, source.plot, current);
-      canKeep =
-        inputs.length > 0 &&
-        inputs.every(
-          (a) => !page.regions.find((r) => r.id === a.region)?.source,
-        );
+      if (spaceTab && current.space) {
+        try {
+          const result = evaluateDesignSpace(page, current.space);
+          canKeep =
+            !!result.points[current.space.selected ?? result.ranked[0]]?.pass &&
+            valid;
+        } catch {
+          canKeep = false;
+        }
+      } else if (!spaceTab) {
+        const inputs = studyAssignments(page, source.plot, current);
+        canKeep =
+          inputs.length > 0 &&
+          inputs.every(
+            (a) => !page.regions.find((r) => r.id === a.region)?.source,
+          );
+      }
     }
   } catch (e) {
     error = (e as Error).message;
@@ -63,7 +83,7 @@ export function Investigation({ page, id, save, ask, close, stale }: Props) {
     pin = false,
   ) => {
     try {
-      save(next, next && canKeep ? name : undefined, pin);
+      save(next, next && canKeep ? name : undefined, pin, spaceTab);
       close();
       if (at) ask(at);
     } catch (e) {
@@ -132,6 +152,10 @@ export function Investigation({ page, id, save, ask, close, stale }: Props) {
         {current && !error ? (
           <StudyBody
             key={version}
+            onSpace={(active) => {
+              spaceActive(active);
+              setName(undefined);
+            }}
             source={source}
             page={page}
             study={current}
@@ -145,6 +169,7 @@ export function Investigation({ page, id, save, ask, close, stale }: Props) {
             <button
               onClick={() => {
                 setStudy(undefined);
+                spaceActive(false);
                 validity(true);
                 refresh(version + 1);
               }}
@@ -187,7 +212,9 @@ export function Investigation({ page, id, save, ask, close, stale }: Props) {
             : status ||
               (!valid
                 ? "Apply or discard pending changes."
-                : "Preview · Inputs stay unchanged")}
+                : spaceTab
+                  ? "Sampled search · Worksheet unchanged"
+                  : "Preview · Inputs stay unchanged")}
         </small>
         <button onClick={close}>Cancel</button>
         <button

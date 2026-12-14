@@ -107,9 +107,18 @@ export function liveReport(page: Page, view: LiveView) {
       for (const output of plotOutputs(p)) ids.add(output);
       if (kinds.has("plot") && p.view?.measurements)
         ids.add(p.view.measurements.dataset);
-      if (study && (kinds.has("map") || kinds.has("instruments"))) {
-        for (const ref of studyReferences(study)) ids.add(ref);
-        return { ...p, study };
+      if (
+        study &&
+        (kinds.has("map") || kinds.has("instruments") || kinds.has("space"))
+      ) {
+        const included = { ...study };
+        if (!kinds.has("space")) delete included.space;
+        if (!kinds.has("map") && !kinds.has("instruments")) {
+          delete included.surface;
+          delete included.instruments;
+        }
+        for (const ref of studyReferences(included)) ids.add(ref);
+        return { ...p, study: included };
       }
       return p;
     });
