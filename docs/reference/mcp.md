@@ -157,8 +157,44 @@ Results are derived worksheet values without checked computation evidence.
 Built-in chat offers the last successful range in a completed turn to the user.
 External clients can inspect the same samples. Opening, accepting, keeping or
 canceling the live slider remains a personal action. Read `attention.exploration`
-for active preview bounds and value. To request a persistent value, use
-`updateEquation` through the normal edit and approval workflow.
+for active preview bounds and value. `attention.workspaceStyle` identifies the
+user’s `focus` or `standard` workspace. Focus trials also report `focus: true`,
+the selected `output` ID and a held `reference` value when present. To review
+the same trial, pass the active `input`, `low`, `high`, `step`, `unit`, `value`,
+`output` and `reference` back to `inspect_canvas` under `exploration`. Omit
+the display-only `focus` flag. Switching views, setting a personal reference
+and opening the agent are user controls.
+
+For example, this read-only request compares a 16 V trial to the accepted
+worksheet and a 10 V reference.
+
+```json
+{
+  "exploration": {
+    "input": "input-id",
+    "output": "equation-id",
+    "low": 12,
+    "high": 20,
+    "unit": "V",
+    "value": 16,
+    "reference": 10
+  }
+}
+```
+
+The optional `value` uses the input’s authored unit and must lie in the range.
+It evaluates the worksheet at that value even between sampled points. The
+optional `reference` uses the same unit and can be outside a narrowed range.
+Providing only a reference compares against the bounded starting point.
+`exploration.trial.rows` returns affected equations and checks by ID, including
+folded sources. Each row has `current`, `trial` and, if requested, `reference`
+readings. Every reading has a displayed `value`. Resolved checks also have
+`pass` and a `margin` summary. Missing `pass` on a check means unresolved.
+Read any `error` before interpreting the result. Use top-level `offset` and
+`limit` to continue while `exploration.trial.pagination.hasMore` is true.
+These reads use the accepted worksheet and leave the user's trial and
+document untouched. For persistent edits, use `updateEquation` or
+`saveScenario` through the normal edit and approval workflow.
 
 For a worksheet input from an imported CSV, use `inspect_canvas` to discover
 `datasets` on the current object page. Request `{"measurement":{"dataset":"<id>","row":2}}`
