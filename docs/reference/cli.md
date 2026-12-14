@@ -47,7 +47,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `create` | `--output FILE` | Empty native workspace plus its inspection snapshot and output path. |
 | `inspect` | `FILE [--compact]` | Document identity/root ID, worksheet and model snapshots. |
 | `worksheet` | `FILE [--region ID] [--compact]` | Effective worksheet context, regions and document ID. |
-| `design-space` | `FILE [--plot ID [--offset N --limit N]]` | Discover worksheet plots, scenarios, variable choices and checks. Supply a plot ID for suggested settings and results from its saved search. |
+| `design-space` | `FILE [--plot ID [--offset N --limit N] [--index N] [--case N or all]]` | Discover worksheet plots, scenarios, variable choices and checks. Supply a plot ID for suggested settings and results from its saved search. |
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. |
@@ -224,10 +224,32 @@ To reproduce a chart selection, use these optional fields in `space`.
 
 | Field | Meaning |
 | --- | --- |
-| `focus` | `{"view":"map","caseIndex":0}` shows nominal. Choose `map`, `tradeoffs` (multiple goals) or `overview`. Named cases start at 1. Omit `caseIndex` for all cases. |
+| `focus` | `{"view":"map","caseIndex":0}` shows nominal. Choose `map`, `overview`, `tradeoffs` or `linked` (both charts). Trade-offs and linked views require multiple goals. Named cases start at 1. Omit `caseIndex` for all cases. On `map` or `linked`, set `check` to an ID in `requirements` to show its signed margin. |
 | `selected` | The probe B, a zero-based grid index. |
 | `reference` | Grid index A. Omit it to clear the comparison. |
 | `selection` | Distinct grid indices in a brushed group, independent of B. Omit or use an empty array to clear. |
+
+Preview a saved study without changing its settings or creating a candidate.
+For example, run `design-space FILE --plot ID --index 4 --case 0` to inspect
+the fifth grid point under nominal assumptions. Either flag works alone.
+The held point is the saved `selected` index or the first ranked point,
+falling back to index 0 when none qualify. `--case` accepts `0` for nominal,
+the one-based number of a named case or `all`. It defaults to the saved
+case focus. An unknown case or grid index is rejected.
+
+- `results.probe` reports `heldIndex`, preview `index`, `caseIndex` and
+  the point's `pass` in that scope. Its `summary` and `selection` count
+  passing, failing and unresolved points in the same scope. The latter
+  is null without a brushed group.
+- `probe.vsHeld` compares the preview to the held point, or is null if
+  they coincide. `results.comparison` continues to compare against A.
+  The preview index drives `selected`, diagnosis, uncertainty and refinement
+  suggestions. Read `selected.cases[].checks` for each signed margin.
+- With `focus.check`, read `probe.check` for the point and `items[].check`
+  for a page of the map. All-case scope uses the smallest margin for that
+  requirement, giving unresolved checks priority.
+- `results.summary`, `results.selection`, `selected.pass` and ranking always
+  cover all cases. Changing the scope cannot qualify a failing point.
 
 Read `results.comparison` for signed B minus A differences and per-case
 verdicts. `results.selection` includes ranges, counts and candidate indices.

@@ -1149,15 +1149,18 @@ export function summarizeCanvas(
   let designSpace;
   if (Object.hasOwn(options, "designSpace")) {
     const request = object(options.designSpace);
-    fields(request, ["space", "index"]);
+    fields(request, ["space", "index", "caseIndex"]);
     const space = resolveDesignSpace(request.space, text);
     if (!space) throw Error("Provide design space settings for preview.");
-    if (request.index !== undefined) space.selected = request.index as number;
     designSpace = inspectDesignSpace(
       session.state,
       space,
       Number(offset),
       Number(limit),
+      {
+        index: request.index as number | undefined,
+        caseIndex: request.caseIndex as number | "all" | undefined,
+      },
     );
   }
   const investigation = Object.hasOwn(options, "investigation")

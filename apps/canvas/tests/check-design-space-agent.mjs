@@ -25,6 +25,7 @@ try {
     });
   const caps = call("capabilities");
   assert.match(caps.canvas.investigations.designSpace, /keepDesignPoint/);
+  assert.match(caps.canvas.investigations.designSpace, /probe\.vsHeld/);
   for (const name of ["setDesignSpace", "keepDesignPoint", "createPlot"])
     assert.equal(
       caps.editSchema.properties.edits.items.oneOf.filter(
@@ -85,6 +86,11 @@ try {
     (d) => d.properties.operation.const === "setDesignSpace",
   ).properties.space.anyOf[0].properties;
   for (const key of ["focus", "selection", "reference"]) assert.ok(schema[key]);
+  assert(schema.focus.properties.view.enum.includes("linked"));
+  assert(schema.focus.properties.check);
+  assert.throws(() =>
+    prepare({ ...edit, space: { ...space, focus: { view: "linked" } } }),
+  );
   assert.equal(preview.diagnosis.index, 4);
   assert.ok(preview.diagnosis.blockers.length);
   assert.equal(preview.diagnosis.conflict, null);
@@ -118,7 +124,7 @@ try {
     selected: preview.best.index,
     reference: 4,
     selection: [0, 4, preview.best.index],
-    focus: { view: "tradeoffs", caseIndex: 1 },
+    focus: { view: "linked", caseIndex: 1, check: powerCheck },
   };
   for (const patch of [
     { reference: 25 },
@@ -132,6 +138,12 @@ try {
     { focus: { view: "map", caseIndex: 2 } },
     { focus: { view: "map", caseIndex: -1 } },
     { focus: { view: "map", script: "bad" } },
+    { focus: { view: "linked", check: power } },
+    { focus: { view: "tradeoffs", check: powerCheck } },
+    {
+      focus: { view: "linked", check: currentCheck },
+      requirements: [powerCheck],
+    },
     { objectives: [] },
     { objectives: [multi.objective] },
     { objectives: [{ id: current, mode: "target" }] },
@@ -159,6 +171,54 @@ try {
   assert.equal(comparison.comparison.reference, 4);
   assert.equal(comparison.comparison.selected, preview.best.index);
   assert.equal(comparison.comparison.selectedPass, true);
+  const probe = (options) =>
+    call("inspect_canvas", {
+      designSpace: { space: multi, ...options },
+      offset: 4,
+      limit: 1,
+    }).designSpace;
+  const nominal = probe({ index: 4, caseIndex: 0 });
+  assert.equal(nominal.probe.heldIndex, multi.selected);
+  assert.equal(nominal.probe.index, 4);
+  assert.equal(nominal.probe.caseIndex, 0);
+  assert.equal(nominal.probe.summary.passed, 6);
+  assert.equal(
+    nominal.probe.selection.passed,
+    nominal.selection.cases[0].passed,
+  );
+  assert.equal(nominal.probe.vsHeld.reference, multi.selected);
+  assert.equal(nominal.probe.vsHeld.selected, 4);
+  assert.equal(nominal.comparison.reference, multi.reference);
+  assert.deepEqual(nominal.probe.check, nominal.items[0].check);
+  assert.deepEqual(
+    nominal.probe.check,
+    nominal.selected.cases[0].checks.find((c) => c.id === powerCheck),
+  );
+  assert.equal(
+    nominal.probe.vsHeld.cases[0].margins.find((c) => c.id === powerCheck)
+      .delta,
+    nominal.probe.check.margin -
+      comparison.selected.cases[0].checks.find((c) => c.id === powerCheck)
+        .margin,
+  );
+  assert.equal(comparison.probe.caseIndex, 1);
+  assert.equal(comparison.probe.vsHeld, null);
+  const all = probe({ caseIndex: "all" });
+  assert.deepEqual(all.probe.summary, comparison.summary);
+  assert.equal(all.probe.selection.passed, comparison.selection.passed);
+  assert.equal(all.probe.check.margin, 2);
+  for (const invalid of [
+    { caseIndex: -1 },
+    { caseIndex: null },
+    { caseIndex: "0" },
+    { caseIndex: 2 },
+    { index: 25 },
+    { index: null },
+    { index: 1.5 },
+    { unknown: 1 },
+  ])
+    assert.throws(() => probe(invalid));
+  assert.equal(s.state, before);
   const { variables, selected, reference, selection, total } =
     comparison.refinements.local;
   const refined = prepare({
@@ -177,6 +237,24 @@ try {
   assert.deepEqual(saved.space.comparison.inputs, comparison.comparison.inputs);
   assert.deepEqual(saved.space.selection.inputs, comparison.selection.inputs);
   assert.deepEqual(saved.study.space.focus, multi.focus);
+  assert.deepEqual(saved.space.probe.check, comparison.probe.check);
+  const switched = prepare({
+    ...edit,
+    space: {
+      ...saved.study.space,
+      focus: { view: "map", caseIndex: 0, check: currentCheck },
+    },
+  });
+  const review = assistantReviewChanges(
+    switched,
+    (id) => s.state.regions.find((r) => r.id === id)?.text,
+  ).find((c) => c.kind === "plot");
+  assert.match(
+    review.before,
+    /linked · Reduced supply budget · margin power <= ceiling/,
+  );
+  assert.match(review.after, /map · nominal · margin current <= 1.2 A/);
+  assert.deepEqual(inspect().study.space.focus, multi.focus);
   assert.deepEqual(saved.space.selected.inputs, comparison.selected.inputs);
   assert.deepEqual(
     saved.space.uncertainty.objectives,

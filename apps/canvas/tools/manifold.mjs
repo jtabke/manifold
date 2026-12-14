@@ -11,7 +11,7 @@ Usage: manifold <command> [workspace.json] [options]
   create --output FILE                 Create an empty native workspace
   inspect FILE [--compact]             Inspect worksheet, models and result currency
   worksheet FILE [--region ID] [--compact]  Inspect worksheet source and derived values
-  design-space FILE [--plot ID [--offset N --limit N]]
+  design-space FILE [--plot ID [--offset N --limit N] [--index N] [--case N|all]]
                                        Discover settings or query a saved design grid
   models FILE [--compact]              Discover models and public ports/requests
   model FILE --model ID [--compact]    Inspect one discovered model
@@ -44,7 +44,7 @@ function parse(args) {
     create: ["output"],
     inspect: ["compact"],
     worksheet: ["region", "compact"],
-    "design-space": ["plot", "offset", "limit"],
+    "design-space": ["plot", "offset", "limit", "index", "case"],
     models: ["compact"],
     model: ["model", "compact"],
     edit: ["changes", "output"],
@@ -89,11 +89,15 @@ function parse(args) {
   };
   for (const name of required[command] ?? [])
     if (!options[name]) fail(`Missing --${name}`);
-  for (const name of ["offset", "limit"]) {
+  for (const name of ["offset", "limit", "index", "case"]) {
     if (options[name] === undefined) continue;
     if (!options.plot) fail(`--${name} requires --plot`);
+    if (name === "case" && options[name] === "all") continue;
     if (!/^\d+$/.test(options[name]))
-      fail(`--${name} must be a nonnegative integer`);
+      fail(
+        `--${name} must be a nonnegative integer${name === "case" ? " or all" : ""}`,
+      );
+    options[name] = Number(options[name]);
   }
   if (
     options["timeout-ms"] !== undefined &&
@@ -240,8 +244,11 @@ async function main() {
       case "design-space":
         data = workspace.designSpace(
           options.plot,
-          options.offset === undefined ? undefined : Number(options.offset),
-          options.limit === undefined ? undefined : Number(options.limit),
+          options.offset,
+          options.limit,
+          options.index === undefined && options.case === undefined
+            ? undefined
+            : { index: options.index, caseIndex: options.case },
         );
         break;
       case "models":

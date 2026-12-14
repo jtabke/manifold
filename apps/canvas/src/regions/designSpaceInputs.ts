@@ -19,7 +19,11 @@ export type DesignSpace = {
   uncertainty?: { ranges: Range[]; samples: number; seed: number };
   cases: { name: string; inputs: Record<string, number> }[];
   constants?: string[];
-  focus?: { view: "map" | "tradeoffs" | "overview"; caseIndex?: number };
+  focus?: {
+    view: "map" | "tradeoffs" | "linked" | "overview";
+    caseIndex?: number;
+    check?: string;
+  };
   selected?: number;
   reference?: number;
   selection?: number[];
@@ -231,15 +235,21 @@ export function validateDesignSpace(
   const focus = space.focus;
   if (
     focus !== undefined &&
-    (!fields(focus, ["view", "caseIndex"]) ||
-      !["map", "tradeoffs", "overview"].includes(focus.view) ||
-      (focus.view === "tradeoffs" && goals.length < 2) ||
+    (!fields(focus, ["view", "caseIndex", "check"]) ||
+      !["map", "tradeoffs", "linked", "overview"].includes(focus.view) ||
+      ((focus.view === "tradeoffs" || focus.view === "linked") &&
+        goals.length < 2) ||
+      (focus.check !== undefined &&
+        (!requirements.includes(focus.check) ||
+          (focus.view !== "map" && focus.view !== "linked"))) ||
       (focus.caseIndex !== undefined &&
         (!Number.isInteger(focus.caseIndex) ||
           focus.caseIndex < 0 ||
           focus.caseIndex > cases.length)))
   )
-    throw Error("Choose a chart and case from this design search.");
+    throw Error(
+      "Choose a chart and case from this design search. A check overlay requires a selected requirement and a visible map.",
+    );
   const inGrid = (index: number) =>
     Number.isInteger(index) && index >= 0 && index < total;
   if (selected !== undefined && !inGrid(selected))

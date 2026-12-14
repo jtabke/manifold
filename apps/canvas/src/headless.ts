@@ -16,6 +16,8 @@ import {
   type WorksheetPosition,
 } from "./headlessAuthoring.ts";
 import type { DesignSpace } from "./regions/designSpaceInputs.ts";
+import type { DesignPreview } from "./regions/designSpaceStudy.ts";
+export type { DesignPreview } from "./regions/designSpaceStudy.ts";
 export type { DesignSpace } from "./regions/designSpaceInputs.ts";
 export type {
   HeadlessEdits,
@@ -303,10 +305,15 @@ function host(session: RegionSession, ownsSession = true) {
       check();
       return headlessOperation("designs", () => designSnapshot(session));
     },
-    designSpace(plot?: string, offset?: number, limit?: number) {
+    designSpace(
+      plot?: string,
+      offset?: number,
+      limit?: number,
+      preview?: DesignPreview,
+    ) {
       check();
       return headlessOperation("designSpace", () =>
-        inspectDesign(session, plot, offset, limit),
+        inspectDesign(session, plot, offset, limit, preview),
       );
     },
     transaction,

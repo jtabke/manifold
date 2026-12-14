@@ -23,6 +23,7 @@ import {
 import {
   inspectDesignSpace,
   suggestDesignSpace,
+  type DesignPreview,
 } from "./regions/designSpaceStudy.ts";
 import {
   setDesignSpace,
@@ -126,6 +127,7 @@ export function inspectDesign(
   plot?: string,
   offset = 0,
   limit = 25,
+  preview?: DesignPreview,
 ) {
   if (
     !Number.isSafeInteger(offset) ||
@@ -145,12 +147,19 @@ export function inspectDesign(
       item: plot,
     });
   const space = source?.study?.space;
+  if (preview !== undefined && !space)
+    throw new HeadlessError(
+      "INVALID_INPUT",
+      "Preview requires a plot with a saved design search.",
+    );
   return f.freeze({
     ...designSnapshot(session),
     options: designSpaceOptions(page),
     plot: plot ?? null,
     suggested: source ? (suggestDesignSpace(page, source) ?? null) : null,
-    results: space ? inspectDesignSpace(page, space, offset, limit) : null,
+    results: space
+      ? inspectDesignSpace(page, space, offset, limit, preview)
+      : null,
   });
 }
 

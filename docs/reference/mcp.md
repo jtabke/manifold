@@ -1072,7 +1072,7 @@ preserves the other investigation views.
 ```
 
 For a read-only preview call `inspect_canvas` with
-`designSpace: {space, index?}`. This returns `designSpace` with the same
+`designSpace: {space, index?, caseIndex?}`. This returns `designSpace` with the same
 ranking, cases and point details without changing the saved settings.
 An optional `constants` array in the space lists fixed input IDs that may
 not be varied or overridden in a case.
@@ -1083,13 +1083,21 @@ The nominal case is implicit. An empty requirements array explicitly
 removes all checks from the ranking. Omit `dimensions` when defining new
 axes to capture their dimensions. Use `space: null` to remove the search.
 
-Preview the explorer with `inspect_canvas({designSpace:{space,index}})`.
-The optional index selects probe B without editing. Set `space.reference`
+Preview the explorer with `inspect_canvas({designSpace:{space,index,caseIndex:0}})`.
+The optional index selects probe B without editing. Choose 0 for nominal,
+1 through N for named cases, or `"all"`. Omitting `caseIndex` uses the
+study's case focus. Inspect `probe.summary`, `probe.selection` and `probe.pass`
+in that scope. `probe.vsHeld` compares the preview with the held point.
+The pointer position is transient. Inspect a sample by grid index to see
+the same results without moving the user's cursor. Set `space.reference`
 to A and `space.selection` to a list of distinct grid indices for a group.
 Read `comparison`, `selection` and `diagnosis` on the returned `designSpace`.
 Append a named case in the preview for a what-if override, updating the
 dimension guard for new inputs. Propose `setDesignSpace` with the reviewed
 settings to save. Optional `focus` chooses the chart and displayed case.
+Use `focus.view: "linked"` for both charts on a multi-goal study. With
+`map` or `linked`, set `focus.check` to a requirement ID in the search.
+Read `probe.check` and `items[].check` for the signed margin overlay.
 The [common file contract](cli.md#design-space) lists fields and how to
 clear selections. Point eligibility always requires the full set of cases.
 

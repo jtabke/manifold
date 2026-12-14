@@ -83,7 +83,10 @@ Labels are not unique identifiers. `capabilities` supplies the edit JSON Schema 
 model families. For a [Design Space search](../reference/cli.md#design-space),
 run `node apps/canvas/tools/manifold.mjs design-space design.json` to discover
 plot, input, objective and requirement IDs. Add `--plot ID` to inspect the plot's
-suggested settings and evaluate its saved search. The file interface covers
+suggested settings and evaluate its saved search. Add `--index N --case 0` to
+preview a sample under nominal assumptions. Compare `results.probe.pass`
+with `results.selected.pass` across all cases before recommending a point.
+`results.probe.vsHeld` shows what changed from the held design. The file interface covers
 worksheet text, response plots, design searches and scalar models.
 
 Compact discovery reduces provenance noise without changing the default full JSON contract.

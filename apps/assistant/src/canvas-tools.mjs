@@ -60,10 +60,15 @@ export function canvasTools(
           designSpace: {
             type: "object",
             description:
-              "Preview a design search before proposing edits. Supply settings in base units and optionally an original grid index for case margins.",
+              "Preview a search in base units. Use a grid index for case margins and caseIndex for scoped counts. Read probe.vsHeld to compare with the held point.",
             properties: {
               space: designSpaceSchema,
               index: { type: "integer", minimum: 0 },
+              caseIndex: {
+                description:
+                  "0 for nominal, 1..N for a named case, all for the full study. Defaults to the study focus.",
+                anyOf: [{ type: "integer", minimum: 0 }, { const: "all" }],
+              },
             },
             required: ["space"],
             additionalProperties: false,

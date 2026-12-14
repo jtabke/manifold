@@ -56,6 +56,23 @@ export type DesignPoint = {
   cases: DesignCaseResult[];
 };
 
+// Compare a single requirement in its own units. A missing margin in any
+// case prevents us from claiming a known minimum across the whole study.
+export function designCheckAt(
+  point: DesignPoint,
+  trial: number,
+  id: string,
+): DesignCheck | undefined {
+  if (trial !== -1) return point.cases[trial]?.checks.find((c) => c.id === id);
+  let worst: DesignCheck | undefined;
+  for (const c of point.cases) {
+    const check = c.checks.find((r) => r.id === id);
+    if (!check || check.margin === null || check.pass === null) return check;
+    if (!worst || check.margin < worst.margin!) worst = check;
+  }
+  return worst;
+}
+
 type Overrides = Record<string, Quantity>;
 type Variable = DesignSpace["variables"][number];
 

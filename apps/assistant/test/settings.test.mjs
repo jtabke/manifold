@@ -134,6 +134,20 @@ test("canvas settings reject incomplete, unknown and unsupported permission valu
   ]);
 });
 
+test("read-only inspection discovers point and case previews for linked design views", () => {
+  const tools = canvasTools(async () => ({}), { permissions: "read-only" });
+  const inspect = tools.find((tool) => tool.name === "inspect_canvas");
+  const { space, index, caseIndex } =
+    inspect.parameters.properties.designSpace.properties;
+  assert.equal(index.minimum, 0);
+  assert.deepEqual(caseIndex.anyOf, [
+    { type: "integer", minimum: 0 },
+    { const: "all" },
+  ]);
+  assert(space.properties.focus.properties.view.enum.includes("linked"));
+  assert(space.properties.focus.properties.check);
+});
+
 test("real SDK model/thinking/access changes preserve history without settings or credential writes", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "manifold-pi-settings-"));
   let session;

@@ -40,6 +40,9 @@ export function resolveDesignSpace(
     ...space,
     variables: space.variables.map((v) => ({ ...v, id: id(v?.id) })),
     requirements: space.requirements.map(id),
+    ...(space.focus?.check !== undefined
+      ? { focus: { ...space.focus, check: id(space.focus.check) } }
+      : {}),
     ...(Array.isArray(space.constants)
       ? { constants: space.constants.map(id) }
       : {}),

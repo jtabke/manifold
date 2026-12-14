@@ -52,7 +52,7 @@ to an open browser tab. Export returns the same native archive format used by th
 | `createNote(text, expectedDocumentId, at?)` / `updateNote(region, text, expectedDocumentId)` | Create/update plain worksheet prose without silently interpreting it as mathematics. |
 | `transaction(expectedDocumentId, edits => value)` | Compose synchronous high-level worksheet/model edits into one publication and one Undo. Return the callback's value after successful publication. |
 | `designs()` | Inspect plot sources, saved study settings and scenario assignments without evaluating grids. |
-| `designSpace(plot?, offset?, limit?)` | Discover variable, objective and requirement options. A plot ID requests suggestions and its current saved grid results. |
+| `designSpace(plot?, offset?, limit?, preview?)` | Discover variable, objective and requirement options. A plot ID requests suggestions and its current saved grid results. Supply a `DesignPreview` to inspect a point or case without editing. |
 | `createPlot(output, input, expectedDocumentId, extraOutputs?, at?)` | Create a worksheet response plot and return its ID. |
 | `setDesignSpace(plot, space, expectedDocumentId)` | Save a validated `DesignSpace`, or pass null to remove just the search. |
 | `pinDesignSpace(plot, expectedDocumentId, readings?, at?)` | Create a live search panel and optional linked worksheet readings. Returns its region ID. |
@@ -153,7 +153,16 @@ For multiple goals inspect `results.frontier` and `results.caseFrontiers`.
 Use `results.comparison` with `space.reference` and `space.selected` for
 signed A/B changes. Read `results.selection` for brushed `space.selection`
 indices and `results.diagnosis` for sampled conflicts and alternatives.
-Save chart and case focus with `space.focus`. Use `results.uncertainty`
+Save chart and case focus with `space.focus`. Use `view: "linked"` on
+multi-goal searches to pair the map and trade-off plot. Set `focus.check`
+to a selected requirement ID for its signed margins on the map.
+For a read-only probe use
+`workspace.designSpace(plotId, 0, 25, { index: 4, caseIndex: 0 })`.
+Both preview fields are optional. Omit them for the held point and saved
+case scope, or use `caseIndex: "all"` to inspect all cases. Read
+`results.probe` for scoped counts and `vsHeld` changes. The
+[file contract](cli.md#design-space) defines the shared fields.
+Use `results.uncertainty`
 for nominal draws at the selected point. Copy
 `variables`, `selected` and any remapped `reference` and `selection` from a non-null `results.refinements.adaptive`
 or `results.refinements.local` into the existing space and submit it with

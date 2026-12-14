@@ -5,6 +5,7 @@ import { calculate } from "../src/notebook/math.ts";
 import {
   designSpaceOptions,
   designSpaceDimensions,
+  designCheckAt,
   evaluateDesignSpace,
   validateDesignSpace,
 } from "../src/regions/designSpace.ts";
@@ -42,6 +43,17 @@ const axis = (id, low, high, steps) => ({ id, low, high, steps });
     evaluateDesignSpace(s.state, { ...space, ...patch });
   const grid = search();
   assert.equal(grid, search({ selected: 1 }));
+  assert.equal(grid, search({ focus: { view: "map", check: cap } }));
+  assert.equal(designCheckAt(grid.points[4], 0, cap).margin, 0);
+  assert.equal(designCheckAt(grid.points[4], -1, cap).margin, -2);
+  assert.equal(designCheckAt(grid.points[2], -1, strict).pass, false);
+  assert.equal(designCheckAt(grid.points[4], -1, "missing"), undefined);
+  for (const focus of [
+    { view: "linked" },
+    { view: "map", check: x },
+    { view: "overview", check: cap },
+  ])
+    assert.throws(() => search({ focus }), /chart/);
   assert.equal(s.state, original);
   assert.throws(() => {
     grid.points[0].inputs[x] = 100;
@@ -213,6 +225,8 @@ const axis = (id, low, high, steps) => ({ id, low, high, steps });
     [false, null, null],
   );
   assert.equal(unknown.failures[0].unresolved, 3);
+  assert.equal(designCheckAt(unknown.points[0], -1, unresolved).pass, null);
+  assert.equal(designCheckAt(unknown.points[0], -1, unresolved).margin, null);
   s.dispose();
 }
 

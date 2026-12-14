@@ -25,6 +25,8 @@ const edit = async (before, after, expectedDocumentId, edits, status = 0) => {
 try {
   const caps = run(["capabilities"]);
   assert(caps.commands.includes("design-space"));
+  assert.match(caps.discovery.designSpace, /--index N/);
+  assert.match(caps.discovery.designSpace, /--case N\|all/);
   for (const operation of ["createPlot", "setDesignSpace", "keepDesignPoint"])
     assert(
       caps.editSchema.properties.edits.items.oneOf.some(
@@ -74,7 +76,7 @@ try {
           selected: 4,
           reference: 3,
           selection: [3, 4],
-          focus: { view: "map", caseIndex: 0 },
+          focus: { view: "linked", caseIndex: 0, check: "$limit" },
         },
       },
       {
@@ -124,7 +126,27 @@ try {
   assert.equal(results.comparison.selectedPass, false);
   assert.equal(results.selection.total, 2);
   assert.equal(results.selection.best, 3);
-  assert.deepEqual(space.focus, { view: "map", caseIndex: 0 });
+  assert.deepEqual(space.focus, { view: "linked", caseIndex: 0, check: limit });
+  assert.equal(results.probe.pass, true);
+  assert.equal(results.probe.selection.passed, 2);
+  assert.equal(results.probe.check.pass, true);
+  const peek = run([...query, "--index", "3", "--case", "1", "--limit", "1"]);
+  assert.deepEqual(peek.plots[0].study.space, space);
+  assert.equal(peek.documentId, authored.documentId);
+  assert.equal(peek.results.selected.index, 3);
+  assert.equal(peek.results.probe.heldIndex, 4);
+  assert.equal(peek.results.probe.caseIndex, 1);
+  assert.equal(peek.results.probe.selection.passed, 1);
+  assert.equal(peek.results.probe.vsHeld.reference, 4);
+  assert.equal(peek.results.comparison.reference, 3);
+  assert.equal(peek.results.probe.check.id, limit);
+  const all = run([...query, "--case", "all"]).results;
+  assert.equal(all.probe.pass, false);
+  assert.equal(all.probe.check.pass, false);
+  assert.equal(all.probe.index, 4);
+  assert.equal(all.probe.vsHeld, null);
+  assert.deepEqual(all.probe.summary, results.summary);
+  assert.deepEqual(all.ranked, results.ranked);
   assert.equal(results.frontier[0].index, 3);
   assert.equal(results.caseFrontiers[0].pagination.total, 2);
   assert.equal(results.frontier[0].scores.length, 2);
@@ -145,6 +167,10 @@ try {
   run([...query, "--limit", "0"], 2);
   run(["design-space", "study.manifold", "--offset", "5"], 2);
   run(["design-space", "study.manifold", "--plot", "missing"], 2);
+  run(["design-space", "study.manifold", "--case", "all"], 2);
+  run([...query, "--case", "2"], 2);
+  run([...query, "--index", "9"], 2);
+  run([...query, "--index", "0.2"], 2);
   const keep = {
     operation: "keepDesignPoint",
     plot,
@@ -215,6 +241,22 @@ try {
     }
     assert.throws(() => w.keepDesignPoint(plot, 9, "Past end", id));
     assert.throws(() => w.designSpace(plot, 0, 101));
+    const read = (preview) => w.designSpace(plot, 0, 1, preview).results;
+    for (const invalid of [
+      null,
+      [],
+      { index: -1 },
+      { caseIndex: "1" },
+      { index: "0" },
+      { script: true },
+    ])
+      assert.throws(() => read(invalid));
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(read({ index: 3, caseIndex: 1 }))),
+      peek.results,
+    );
+    assert.equal(w.read().id, id);
+    assert.equal(w.designSpace(plot).results.selected.index, 4);
     const savedId = w.keepDesignPoint(plot, 3, "Trial", id);
     assert(w.designs().scenarios.some((s) => s.id === savedId));
     w.undo(w.read().id);
@@ -222,6 +264,7 @@ try {
     w.redo(w.read().id);
     assert(w.designs().scenarios.some((s) => s.id === savedId));
     const another = w.createPlot(span, y, w.read().id);
+    assert.throws(() => w.designSpace(another, 0, 1, { index: 0 }));
     w.setDesignSpace(another, space, w.read().id);
     assert.equal(w.designSpace(another).results.best.index, 3);
     const { variables, selected, reference, selection } =

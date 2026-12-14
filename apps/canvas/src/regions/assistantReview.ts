@@ -423,9 +423,32 @@ export function assistantReviewChanges(
         const summary: string[] = [];
         if (p.study?.space) {
           const s = p.study.space;
+          const previous = before?.study?.space;
+          const next = after?.study?.space;
+          // Keep a view-only proposal visible in the short review, even
+          // when a long list of goals or cases would fill the entire line.
+          const changedView =
+            previous &&
+            next &&
+            !sameJson(previous.focus ?? null, next.focus ?? null);
+          const focus = s.focus
+            ? [
+                s.focus.view,
+                s.focus.caseIndex === undefined
+                  ? "all cases"
+                  : s.focus.caseIndex === 0
+                    ? "nominal"
+                    : s.cases[s.focus.caseIndex - 1].name,
+                s.focus.check &&
+                  "margin " + (symbol(s.focus.check) || s.focus.check),
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : "";
           summary.push(
             [
               "Design space",
+              changedView ? focus || "default view" : "",
               ...[s.objective, ...(s.objectives ?? [])].map(
                 (goal) =>
                   goal.mode +
@@ -473,15 +496,7 @@ export function assistantReviewChanges(
                     .map(([id, value]) => (symbol(id) ?? id) + " " + value)
                     .join(", "),
               ),
-              s.focus
-                ? s.focus.view +
-                  " · " +
-                  (s.focus.caseIndex === undefined
-                    ? "all cases"
-                    : s.focus.caseIndex === 0
-                      ? "nominal"
-                      : s.cases[s.focus.caseIndex - 1].name)
-                : "",
+              changedView ? "" : focus,
               s.selected !== undefined ? "point #" + s.selected : "",
               s.reference !== undefined ? "reference #" + s.reference : "",
               s.selection?.length

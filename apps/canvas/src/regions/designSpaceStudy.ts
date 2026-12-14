@@ -1,6 +1,7 @@
 import type { Page, Plot } from "./document.ts";
 import {
   type DesignSpace,
+  designCheckAt,
   designSpaceDimensions,
   designSpaceOptions,
   evaluateDesignSpace,
@@ -71,15 +72,53 @@ export function designAssignments(
     text: proposeValue(page, region, value).text,
   }));
 }
+export type DesignPreview = Readonly<{
+  index?: number;
+  caseIndex?: number | "all";
+}>;
+
 export function inspectDesignSpace(
   page: Page,
-  space: DesignSpace,
+  study: DesignSpace,
   offset = 0,
   limit = 25,
+  preview: DesignPreview = {},
 ) {
-  const result = evaluateDesignSpace(page, space);
+  if (
+    !preview ||
+    typeof preview !== "object" ||
+    Array.isArray(preview) ||
+    Object.keys(preview).some((key) => key !== "index" && key !== "caseIndex")
+  )
+    throw Error("Provide a design preview with index or caseIndex.");
+  const { index, caseIndex } = preview;
+  if (
+    index !== undefined &&
+    (!Number.isSafeInteger(index) ||
+      index < 0 ||
+      index >= study.variables.reduce((n, v) => n * v.steps, 1))
+  )
+    throw Error("Choose a preview point in this design grid.");
+  if (
+    caseIndex !== undefined &&
+    caseIndex !== "all" &&
+    (!Number.isInteger(caseIndex) ||
+      caseIndex < 0 ||
+      caseIndex > study.cases.length)
+  )
+    throw Error("Choose an existing case index or all.");
+
+  // Evaluate the unchanged study so a preview never masks invalid saved settings.
+  const result = evaluateDesignSpace(page, study);
   const { points, ranked, frontier, sensitivity, cases, failures } = result;
-  const focus = points[space.selected ?? ranked[0] ?? 0];
+  const heldIndex = study.selected ?? ranked[0] ?? 0;
+  const space = index === undefined ? study : { ...study, selected: index };
+  const focus = points[index ?? heldIndex];
+  const scope = caseIndex ?? study.focus?.caseIndex ?? "all";
+  const trial = scope === "all" ? -1 : scope;
+  const check = study.focus?.check;
+  const overlay = (point: (typeof points)[number]) =>
+    check === undefined ? {} : { check: designCheckAt(point, trial, check) };
   const pagination = (total: number) => ({
     offset,
     limit,
@@ -106,19 +145,46 @@ export function inspectDesignSpace(
     worstCases,
   });
   const failed = points.filter((p) => p.pass === false).length;
+  const summary = {
+    total: points.length,
+    passed: ranked.length,
+    failed,
+    unresolved: points.length - ranked.length - failed,
+  };
+  const selection = summarizeDesignSelection(space, result);
+  const scopedCounts = (counts: typeof summary & { cases: typeof cases }) => {
+    const { passed, failed, unresolved } =
+      scope === "all" ? counts : counts.cases[scope];
+    return { total: counts.total, passed, failed, unresolved };
+  };
   return {
-    summary: {
-      total: points.length,
-      passed: ranked.length,
-      failed,
-      unresolved: points.length - ranked.length - failed,
+    summary,
+    probe: {
+      heldIndex,
+      index: focus.index,
+      caseIndex: scope,
+      pass: scope === "all" ? focus.pass : focus.cases[scope].pass,
+      ...overlay(focus),
+      summary: scopedCounts({ ...summary, cases }),
+      selection: selection ? scopedCounts(selection) : null,
+      vsHeld:
+        heldIndex === focus.index
+          ? null
+          : compareDesignPoints(
+              { ...space, reference: heldIndex },
+              result,
+              focus.index,
+            ),
     },
     sensitivity,
     cases,
     failures,
     selected: space.selected === undefined ? null : points[space.selected],
     best: ranked.length ? points[ranked[0]] : null,
-    items: points.slice(offset, offset + limit).map(compact),
+    items: points.slice(offset, offset + limit).map((p) => ({
+      ...compact(p),
+      ...overlay(p),
+    })),
     ranked: ranked.slice(offset, offset + limit).map((i) => compact(points[i])),
     frontier: frontier
       .slice(offset, offset + limit)
@@ -143,7 +209,7 @@ export function inspectDesignSpace(
         }
       : {}),
     comparison: compareDesignPoints(space, result, focus.index),
-    selection: summarizeDesignSelection(space, result),
+    selection,
     diagnosis: diagnoseDesign(space, result, focus.index),
     uncertainty: evaluateDesignUncertainty(page, space, focus),
     refinements: {

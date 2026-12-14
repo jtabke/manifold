@@ -56,7 +56,13 @@ or recovering errors. For TypeScript integrations use the
    Add distinct extra `objectives` for Pareto trade-offs. Review `frontier`
    and per-case `caseFrontiers`. Only the all-case ranking allows Keep.
    Use grid indices in `reference`, `selected` and `selection` for point A,
-   probe B and a brushed group. Review `comparison`, `selection` and
+   probe B and a brushed group. Preview without editing using
+   `design-space FILE --plot ID --index N --case 0` for nominal or
+   `--case all` for the full study. Inspect `results.probe` for changes
+   from the held point and counts within that scope. For multiple goals
+   use `focus.view: "linked"` to pair the charts. On a map or linked view,
+   set `focus.check` to a selected requirement ID for signed margins.
+   Review `comparison`, `selection` and
    `diagnosis` before saving an alternative. A grid conflict covers sampled
    inputs only. Preview a fixed input as an extra named case.
    Copy `variables`, `selected` and any remapped `reference` and
