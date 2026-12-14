@@ -111,7 +111,7 @@ export function planWorkspace(
     const name = projection.statements.get(id)?.name;
     const kind = projection.kinds[id];
     const role =
-      r.data || r.external
+      r.data || r.external || r.liveView
         ? "obstacle"
         : kind === "constraint"
           ? "check"
@@ -137,8 +137,9 @@ export function planWorkspace(
       label.slice(0, 96),
       role,
       at[id],
-      r.equationWidth ?? (r.data ? 500 : estimate),
-      r.data ? 350 : Math.max(72, text.split("\n").length * 30 + 32),
+      r.liveView?.width ?? r.equationWidth ?? (r.data ? 500 : estimate),
+      r.liveView?.height ??
+        (r.data ? 350 : Math.max(72, text.split("\n").length * 30 + 32)),
     );
   }
   for (const plot of page.plots) {

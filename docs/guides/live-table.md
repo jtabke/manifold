@@ -1,0 +1,102 @@
+# Compare measurements with a worksheet
+
+A live view can show several calculations over the same source rows. Each
+table or chart panel stores its own query. Editing an equation or switching
+designs updates the calculation while the measurements stay intact.
+
+## Plot prediction error
+
+Suppose the worksheet has `supply = 12 V`, `resistance = 8 ohm`,
+`current = supply / resistance` and `power = supply * current`.
+Import a CSV with these columns.
+
+```csv
+supply [V],measured [W]
+9,10
+12,18.1
+13,
+16,31.8
+```
+
+1. Add a table panel for the CSV to a live view. Enable **Evaluate equation**.
+   Choose the supply column, the worksheet supply input and the power
+   equation. The two original columns are `c0` and `c1`. Model power is `c2`.
+2. Choose **Add column**, name it **Error** and enter `c1 - c2`. At 12 V
+   the prediction is 18 W and the error is 0.1 W. The 13 V row has a
+   prediction of 21.125 W. Its missing measurement leaves a gap in the error.
+3. Add another column with `100 * c3 / c2` for percentage error. Use
+   **Filter rows** on `c4` to keep just the positive errors. In this example
+   the only remaining row is the 12 V observation, original data row 2.
+4. Use the query in a scatter panel with supply as X and error as Y.
+   Selecting a point identifies its source rows in related panels.
+
+These predictions use the active worksheet's other inputs. They leave
+assignments unchanged. The live result is a projection of the equations
+and data. It carries no independently checked computation receipt.
+
+## How the query applies changes
+
+Each stage is optional. Column numbers start at zero. Check the column
+numbers when changing an earlier stage.
+
+1. **Join table** keeps all rows in the first CSV and appends all columns
+   of the second. Choose one key in each table. The second table must
+   have unique nonempty keys. Blank keys never match. **Exact key**
+   matches text or numbers after compatible unit conversion. Numeric
+   formatting such as leading zeroes does not distinguish keys.
+   **Linear interpolation** takes numeric values between the two nearest
+   bracketing keys. Intermediate text, missing endpoints and values
+   outside the sampled domain stay blank. Selecting an interpolated
+   result identifies both original lookup records.
+2. **Evaluate equation** appends one prediction per row. A bracketed
+   header such as `time [ms]` sets the column unit. For a header without
+   units, supply the input unit when binding a dimensional input. Input
+   units must match the assigned quantity. An unresolved equation
+   reports an unavailable result until repaired.
+3. **Add column** appends a named expression using worksheet arithmetic,
+   units and functions. Use `c0`, `c1` and other earlier columns. For
+   example, subtracting watts from kilowatts gives watts. Columns without
+   units are treated as dimensionless unless given an input unit. Model
+   and derived results use canonical units, with absolute temperatures
+   shown in °C. A missing or nonnumeric operand leaves a gap. A formula
+   that fails for every evaluable row reports its first error.
+4. **Normalize** appends a dimensionless column using the observed range
+   or the population standard deviation. Constant columns and nonnumeric
+   cells produce gaps. Filtering happens after normalization.
+5. **Filter rows** compares values of the same type in the column's
+   displayed units. Missing values do not satisfy a comparison.
+6. **Group rows** produces the chosen grouping columns followed by the
+   aggregate. Leave the grouping empty for one result over all matching
+   rows. Count includes all nonempty cells. Mean, sum, minimum and maximum
+   use numeric cells only. The result preserves links to every row in its
+   group, including rows with gaps.
+7. **Sort rows** orders the final result by a column, with gaps last.
+   Charts use the columns and order of this final result.
+
+## Agent access
+
+Discover `capabilities.canvas.liveViews.query` and the
+[canvas edit schema](../reference/mcp.md). A table or chart panel in
+`createLiveView` or `setLiveView` can use the following `query`. Replace the
+three IDs with the actual IDs returned by `inspect_canvas`.
+
+```json
+{
+  "source": "<measurements ID>",
+  "model": {
+    "column": 0,
+    "input": "<supply ID>",
+    "output": "<power ID>"
+  },
+  "derive": [
+    { "name": "Error", "formula": "c1 - c2" },
+    { "name": "Error (%)", "formula": "100 * c3 / c2" }
+  ],
+  "filter": { "column": 4, "op": ">", "value": 0 }
+}
+```
+
+Inspect `liveView: {id, panel}` for result columns, units, rows and source
+references. Add a one-based result `row` and page with `offset` and `limit`
+to recover all sources for a grouped or interpolated result. A source
+reference combines the CSV region ID with its original one-based data row.

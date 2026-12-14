@@ -1,0 +1,198 @@
+import type { Page } from "./document.ts";
+import { inspectSelection } from "./canvasInspector.ts";
+import { project } from "./worksheetProjection.ts";
+import { liveTable } from "./liveTable.ts";
+import {
+  type LiveView,
+  liveViewReferences,
+  remapLiveView,
+} from "./liveView.ts";
+
+/** Resolve references only. Panel IDs, labels, filter literals and formulas are data. */
+export function resolveLiveView(
+  raw: unknown,
+  target: (id: unknown) => string,
+): LiveView {
+  // The document checks the complete schema after resolving the IDs.
+  try {
+    return remapLiveView(raw as LiveView, target);
+  } catch (error) {
+    if (error instanceof TypeError)
+      throw Error("Check the view panels, queries and selection.");
+    throw error;
+  }
+}
+
+export function liveViews(page: Page) {
+  return page.regions.flatMap(({ id, liveView }) =>
+    liveView ? [{ id, view: liveView }] : [],
+  );
+}
+
+/** Keep every selected row in the review without repeating a source UUID
+ * thousands of times in both sides of a proposal. */
+export function reviewLiveView(entry: { id: string; view: LiveView } | null) {
+  if (!entry) return null;
+  const { selection, ...view } = entry.view;
+  const bySource = new Map<string, number[]>();
+  for (const { id, row } of selection ?? []) {
+    const rows = bySource.get(id) ?? [];
+    rows.push(row);
+    bySource.set(id, rows);
+  }
+  return {
+    id: entry.id,
+    view,
+    selectionBySource: Array.from(bySource, ([id, rows]) => ({ id, rows })),
+  };
+}
+
+export function summarizeLiveView(id: string, view: LiveView) {
+  return {
+    id,
+    title: view.title,
+    panelCount: view.panels.length,
+    selectedCount: view.selection?.length ?? 0,
+    sourceIds: liveViewReferences(view),
+  };
+}
+
+function storedView(page: Page, id: string) {
+  const view = page.regions.find((r) => r.id === id)?.liveView;
+  if (!view)
+    throw Error("Choose a live view ID from inspect_canvas.liveViews.");
+  return view;
+}
+
+/** Resolve against the guarded staging page. Even an aggregate with thousands
+ * of source rows needs only its result index in a proposal. */
+export function selectLiveRow(
+  page: Page,
+  id: string,
+  panelId: string | undefined,
+  row: unknown,
+): LiveView {
+  const { selection: _selection, ...view } = storedView(page, id);
+  if (row === null && panelId === undefined) return view;
+  const panel = view.panels.find((p) => p.id === panelId);
+  if (
+    !panel ||
+    !("query" in panel) ||
+    !Number.isSafeInteger(row) ||
+    Number(row) < 1
+  )
+    throw Error(
+      "Choose a data panel and one-based result row, or clear the selection with row:null and no panel.",
+    );
+  const item = liveTable(page, panel.query).rows[Number(row) - 1];
+  if (!item) throw Error("Choose an existing result row.");
+  return { ...view, selection: item.sources };
+}
+
+export function replaceLiveView(
+  page: Page,
+  id: string,
+  view: LiveView,
+  preserve: unknown,
+) {
+  if (preserve !== undefined && typeof preserve !== "boolean")
+    throw Error("Choose true or false for preserveSelection.");
+  if (!preserve) return view;
+  if (Object.hasOwn(view, "selection"))
+    throw Error("Omit selection when using preserveSelection.");
+  const { selection } = storedView(page, id);
+  return selection ? { ...view, selection } : view;
+}
+
+/** Read one requested projection. Listing the canvas never evaluates tables. */
+export function inspectLiveView(
+  page: Page,
+  id: string,
+  panelId: string | undefined,
+  row: unknown,
+  offset: number,
+  limit: number,
+) {
+  const saved = storedView(page, id);
+  const { selection = [], ...view } = saved;
+  const pagination = (total: number) => ({
+    offset,
+    limit,
+    total,
+    hasMore: offset + limit < total,
+  });
+  const base = {
+    ...summarizeLiveView(id, saved),
+    view,
+    selection: {
+      items: selection.slice(offset, offset + limit),
+      pagination: pagination(selection.length),
+    },
+  };
+  if (panelId === undefined && row === undefined) return base;
+  const panel = view.panels.find((p) => p.id === panelId);
+  if (!panel) throw Error("Choose a panel ID from the live view.");
+  if (!("query" in panel)) {
+    if (row !== undefined) throw Error("Choose a data panel to inspect a row.");
+    if (panel.kind === "value") {
+      const projection = project(page);
+      const source = inspectSelection(page, projection, panel.source)?.source;
+      return {
+        ...base,
+        panel: panel.id,
+        value: source ?? {
+          id: panel.source,
+          text: projection.texts[panel.source] ?? null,
+        },
+      };
+    }
+    return {
+      ...base,
+      panel: panel.id,
+      inspect:
+        panel.kind === "plot"
+          ? { tool: "inspect_plot", args: { id: panel.source } }
+          : { tool: "inspect_canvas", args: { investigation: panel.source } },
+    };
+  }
+  if (row !== undefined && (!Number.isSafeInteger(row) || Number(row) < 1))
+    throw Error("Choose a one-based result row.");
+  let table;
+  try {
+    table = liveTable(page, panel.query);
+  } catch (error) {
+    return { ...base, panel: panel.id, unavailable: (error as Error).message };
+  }
+  const { headers, units, rows } = table;
+  const result = { ...base, panel: panel.id, headers, units };
+  if (row !== undefined) {
+    const item = rows[Number(row) - 1];
+    if (!item) throw Error("Choose an existing result row.");
+    return {
+      ...result,
+      row,
+      values: item.values,
+      sources: item.sources.slice(offset, offset + limit),
+      pagination: pagination(item.sources.length),
+    };
+  }
+  const selected = new Map<string, Set<number>>();
+  for (const s of selection) {
+    const set = selected.get(s.id) ?? new Set<number>();
+    set.add(s.row);
+    selected.set(s.id, set);
+  }
+  return {
+    ...result,
+    items: rows
+      .slice(offset, offset + limit)
+      .map(({ values, sources }, index) => ({
+        row: offset + index + 1,
+        values,
+        selected: sources.some((s) => selected.get(s.id)?.has(s.row)),
+        sourceCount: sources.length,
+        sources: sources.slice(0, limit),
+      })),
+    pagination: pagination(rows.length),
+  };
+}

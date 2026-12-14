@@ -1,3 +1,4 @@
+import { validateLiveView } from "./liveView.ts";
 import { validatePlotStudy } from "./investigations.ts";
 import { validateCsvStudy } from "./csvStudy.ts";
 /** Full application validation for Page + Artifact payloads during import/recovery. */
@@ -328,6 +329,18 @@ export function validateWorkspaceData(
     )
   )
     fail();
+  for (const r of p.regions)
+    if (r.liveView !== undefined) {
+      if (
+        r.data ||
+        r.source ||
+        r.external ||
+        r.mathVersion ||
+        r.text !== "View · " + r.liveView?.title
+      )
+        fail();
+      validateLiveView(p, r.liveView, true);
+    }
   for (const plot of p.plots)
     if (plot.study !== undefined) validatePlotStudy(p, plot, plot.study, true);
   for (const a of value.artifacts) {

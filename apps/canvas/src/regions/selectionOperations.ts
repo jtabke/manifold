@@ -112,6 +112,11 @@ export function deleteSelection(
     .filter((entry) => targets.has(entry.id))
     .map((entry) => entry.id);
   session.atomic((staged) => {
+    // Live panels depend on both plots and worksheet regions.
+    const views = staged.state.regions
+      .filter((r) => r.liveView && targets.has(r.id))
+      .map((r) => r.id);
+    if (views.length) staged.deleteRegions(views);
     // Remove selected plot references before checking worksheet dependencies.
     for (const plot of plots) staged.deletePlot(plot.id);
     if (regions.length) {

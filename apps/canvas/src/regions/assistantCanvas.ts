@@ -1,3 +1,14 @@
+import {
+  inspectLiveView,
+  liveViews,
+  resolveLiveView,
+  replaceLiveView,
+  reviewLiveView,
+  selectLiveRow,
+  summarizeLiveView,
+} from "./assistantLiveViews.ts";
+import { liveViewHelp, liveViewSchema } from "./liveView.ts";
+import { liveQueryHelp } from "./liveTable.ts";
 import { type Study, inspectInvestigation } from "./investigations.ts";
 import { instrumentsHelp, instrumentsSchema } from "./instruments.ts";
 import { surfaceStudyHelp, surfaceStudySchema } from "./surfaceStudy.ts";
@@ -355,6 +366,30 @@ const definitions = {
     properties: { plot: string, extraOutputs },
     required: ["plot", "extraOutputs"],
   },
+  createLiveView: {
+    properties: { view: liveViewSchema, scope: string, at: point, as: string },
+    required: ["view"],
+  },
+  setLiveView: {
+    properties: {
+      id: string,
+      view: liveViewSchema,
+      preserveSelection: { type: "boolean" },
+    },
+    required: ["id", "view"],
+  },
+  selectLiveRow: {
+    properties: {
+      id: string,
+      panel: { type: "string", minLength: 1, maxLength: 128 },
+      row: { type: ["integer", "null"], minimum: 1 },
+    },
+    required: ["id", "row"],
+    anyOf: [
+      { required: ["panel"], properties: { row: { type: "integer" } } },
+      { properties: { row: { type: "null" } }, not: { required: ["panel"] } },
+    ],
+  },
   setInvestigation: {
     properties: {
       source: string,
@@ -556,6 +591,12 @@ export function assistantCapabilities() {
           ...VISUALIZATIONS[kind],
         })),
         csv: CSV_KINDS.map((kind) => ({ kind, ...VISUALIZATIONS[kind] })),
+      },
+      liveViews: {
+        workflow:
+          "Read inspect_canvas.liveViews for paged IDs and sources. Pass liveView:{id} for the view configuration and separately paged selection.items. Include panel (local panel ID) for values, follow-up tools or paged table items and units. Each result row has a one-based row number, selected flag, sourceCount and first limit source references. Add row to liveView:{id,panel,row} to page all contributing sources. Use top-level offset and limit. Inspect source data independently. Use createLiveView with view, optional at, worksheet model scope and as, then setLiveView with id and the complete view to change panels, layout or selection. Pass preserveSelection:true without view.selection to keep the current selection. Otherwise view.selection replaces it and omission clears it. Use selectLiveRow with id, panel and one-based result row to select all contributing source rows, or id and row:null to clear. Source IDs accept $aliases from earlier creations. Use placeObjects to move or deleteObjects to remove the view. Preserve the original source objects.",
+        view: liveViewHelp,
+        query: liveQueryHelp,
       },
       investigations: {
         workflow:
@@ -764,6 +805,7 @@ export function summarizeCanvas(
     "limit",
     "deletionIds",
     "compareScenarios",
+    "liveView",
     "investigation",
     "csvChart",
     "csvBin",
@@ -837,6 +879,19 @@ export function summarizeCanvas(
     Number(limit) > 100
   )
     throw Error("Use an offset ≥0 and a limit of 1–100 objects");
+  let liveView;
+  if (Object.hasOwn(options, "liveView")) {
+    const request = object(options.liveView);
+    fields(request, ["id", "panel", "row"]);
+    liveView = inspectLiveView(
+      session.state,
+      text(request.id),
+      request.panel === undefined ? undefined : text(request.panel),
+      request.row,
+      Number(offset),
+      Number(limit),
+    );
+  }
   const investigation = Object.hasOwn(options, "investigation")
     ? inspectInvestigation(
         session.state,
@@ -1078,6 +1133,10 @@ export function summarizeCanvas(
   return freeze({
     ...snapshot,
     objects,
+    liveViews: liveViews(session.state)
+      .filter(({ id }) => ids.has(id))
+      .map(({ id, view }) => summarizeLiveView(id, view)),
+    ...(liveView ? { liveView } : {}),
     ...(investigation ? { investigation } : {}),
     ...(chart ? { csvChart: chart } : {}),
     datasets: session.state.regions.flatMap(
@@ -1454,6 +1513,13 @@ export function canvasChanges(
           }
         : {}),
     })),
+    liveViews: changed(liveViews(previous), liveViews(page)).map(
+      ({ id, before, after }) => ({
+        id,
+        before: reviewLiveView(before),
+        after: reviewLiveView(after),
+      }),
+    ),
     investigations: changed(investigations(previous), investigations(page)),
     csvViews: changed(csvViews(previous), csvViews(page)).filter(
       (c) => c.before && c.after,
@@ -1864,6 +1930,37 @@ export function editCanvas(
           : [],
       );
       if (edit.at !== undefined) session.arrange({ [created]: at(edit.at) });
+    } else if (operation === "createLiveView") {
+      const scope = edit.scope === undefined ? undefined : target(edit.scope);
+      if (scope && !session.state.models?.some((m) => m.id === scope))
+        throw Error("Choose an existing worksheet model scope.");
+      created = session.createLiveView(
+        resolveLiveView(edit.view, target),
+        edit.at === undefined ? undefined : at(edit.at),
+        scope,
+      );
+    } else if (operation === "setLiveView") {
+      const id = target(edit.id);
+      session.setLiveView(
+        id,
+        replaceLiveView(
+          session.state,
+          id,
+          resolveLiveView(edit.view, target),
+          edit.preserveSelection,
+        ),
+      );
+    } else if (operation === "selectLiveRow") {
+      const id = target(edit.id);
+      session.setLiveView(
+        id,
+        selectLiveRow(
+          session.state,
+          id,
+          edit.panel === undefined ? undefined : text(edit.panel),
+          edit.row,
+        ),
+      );
     } else if (operation === "setInvestigation") {
       session.setInvestigation(target(edit.source), edit.study as Study | null);
     } else if (operation === "setCsvView") {

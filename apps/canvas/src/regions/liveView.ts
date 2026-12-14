@@ -1,0 +1,317 @@
+import { sameJson } from "./immutableJson.ts";
+import type { Page } from "./document.ts";
+import { readCsv } from "./dataSources.ts";
+import {
+  type LiveQuery,
+  liveQuerySchema,
+  queryReferences,
+  validateLiveQuery,
+  describeLiveQuery,
+} from "./liveTable.ts";
+
+export type LivePanel = { id: string; title?: string; span?: number } & (
+  | { kind: "value" | "plot" | "map" | "instruments"; source: string }
+  | {
+      kind: "table" | "scatter" | "line" | "bar";
+      query: LiveQuery;
+      x?: number;
+      y?: number;
+    }
+);
+export type LiveView = {
+  title: string;
+  width: number;
+  height: number;
+  columns: number;
+  panels: LivePanel[];
+  selection?: { id: string; row: number }[];
+};
+
+const idSchema = {
+  type: "string",
+  minLength: 1,
+  maxLength: 128,
+  pattern: "\\S",
+};
+const titleSchema = { ...idSchema, maxLength: 160 };
+const index = { type: "integer", minimum: 0 };
+const dimensions = {
+  width: { type: "integer", minimum: 320 },
+  height: { type: "integer", minimum: 220 },
+  columns: { type: "integer", minimum: 1 },
+};
+const panelBase = {
+  id: idSchema,
+  title: titleSchema,
+  span: dimensions.columns,
+};
+const panelSchema = (
+  kinds: string[],
+  properties: object,
+  required: string,
+) => ({
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "kind", required],
+  properties: { ...panelBase, kind: { enum: kinds }, ...properties },
+});
+export const liveViewSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["title", "width", "height", "columns", "panels"],
+  properties: {
+    title: titleSchema,
+    ...dimensions,
+    panels: {
+      type: "array",
+      items: {
+        oneOf: [
+          panelSchema(
+            ["value", "plot", "map", "instruments"],
+            { source: idSchema },
+            "source",
+          ),
+          panelSchema(["table"], { query: liveQuerySchema }, "query"),
+          panelSchema(
+            ["scatter", "line", "bar"],
+            { query: liveQuerySchema, x: index, y: index },
+            "query",
+          ),
+        ],
+      },
+    },
+    selection: {
+      type: "array",
+      uniqueItems: true,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: { id: idSchema, row: { type: "integer", minimum: 1 } },
+        required: ["id", "row"],
+      },
+    },
+  },
+};
+export const liveViewHelp =
+  "A movable live view combines panels on the worksheet. Use region IDs for value (quantity, equation, check or note), plot IDs for plot, map or instruments, and CSV IDs in queries. Map and instruments reference the plot's saved investigation. Tables and charts share a selection of original {id: CSV ID,row: one-based row number} records. Charts use distinct zero-based x and y columns of the final query result (defaults 0 and 1). Optional integer span sets a panel width in columns. Panel IDs are unique within the view. An empty panel list is valid. Reordering panels changes only presentation.";
+
+export function panelFor(page: Page, source: string): LivePanel {
+  const id = crypto.randomUUID();
+  if (page.plots.some((p) => p.id === source))
+    return { id, kind: "plot", source };
+  const region = page.regions.find((r) => r.id === source);
+  if (!region || region.liveView)
+    throw Error("Choose a worksheet source or live plot.");
+  return region.data
+    ? { id, kind: "table", query: { source } }
+    : { id, kind: "value", source };
+}
+
+export function viewFromSelection(
+  page: Page,
+  ids: readonly string[],
+): LiveView {
+  const panels: LivePanel[] = [];
+  for (const id of new Set(ids)) {
+    const region = page.regions.find((r) => r.id === id);
+    if (region?.liveView) {
+      for (const panel of region.liveView.panels)
+        panels.push({ ...structuredClone(panel), id: crypto.randomUUID() });
+      continue;
+    }
+    const plot = page.plots.find((p) => p.id === id);
+    if (!region && !plot) continue;
+    panels.push(panelFor(page, id));
+    if (plot?.study?.surface)
+      panels.push({ id: crypto.randomUUID(), kind: "map", source: id });
+    if (plot?.study?.instruments)
+      panels.push({ id: crypto.randomUUID(), kind: "instruments", source: id });
+    if (region?.data) {
+      const chart = region.csvView;
+      if (
+        chart &&
+        (chart.kind === "line" ||
+          chart.kind === "scatter" ||
+          chart.kind === "bar") &&
+        chart.yColumn !== undefined &&
+        chart.xColumn !== chart.yColumn
+      )
+        panels.push({
+          id: crypto.randomUUID(),
+          kind: chart.kind,
+          query: { source: id },
+          x: chart.xColumn,
+          y: chart.yColumn,
+        });
+    }
+  }
+  const multi = panels.length > 1;
+  return {
+    title: "Live view",
+    width: multi ? 850 : 590,
+    height: panels.length > 2 ? 580 : 390,
+    columns: multi ? 2 : 1,
+    panels,
+  };
+}
+
+export function liveViewReferences(view: LiveView) {
+  return [
+    ...new Set(
+      view.panels.flatMap((p) =>
+        "query" in p ? queryReferences(p.query) : [p.source],
+      ),
+    ),
+  ];
+}
+
+function fields(value: unknown, keys: string[]) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.keys(value).some((k) => !keys.includes(k))
+  )
+    throw Error("Check the live view fields.");
+}
+const validName = (s: unknown, max = 128) =>
+  typeof s === "string" &&
+  !!s.trim() &&
+  s.length <= max &&
+  !/[\x00-\x1f\x7f]/.test(s);
+export function validateLiveView(
+  page: Page,
+  view: LiveView,
+  structuralOnly = false,
+  previous?: LiveView,
+): void {
+  fields(view, ["title", "panels", "width", "height", "columns", "selection"]);
+  if (!validName(view.title, 160) || !Array.isArray(view.panels))
+    throw Error("Give the live view a title and a list of panels.");
+  for (const k of Object.keys(dimensions) as (keyof typeof dimensions)[]) {
+    if (!Number.isSafeInteger(view[k]) || view[k] < dimensions[k].minimum)
+      throw Error(
+        "Use a whole width of at least 320, height of at least 220 and at least one column.",
+      );
+  }
+  const prior = new Map(previous?.panels.map((p) => [p.id, p]));
+  const used = new Set<string>(),
+    sources = new Set<string>();
+  for (const panel of view.panels) {
+    const common = ["id", "title", "kind", "span"];
+    fields(panel, [...common, "source", "query", "x", "y"]);
+    if (
+      !validName(panel.id) ||
+      used.has(panel.id) ||
+      (panel.title !== undefined && !validName(panel.title, 160))
+    )
+      throw Error("Use distinct panel IDs and nonempty panel titles.");
+    if (
+      panel.span !== undefined &&
+      (!Number.isSafeInteger(panel.span) || panel.span < 1)
+    )
+      throw Error("Choose a positive whole number of columns for the panel.");
+    used.add(panel.id);
+    const priorPanel = prior.get(panel.id);
+    if ("query" in panel) {
+      const table = panel.kind === "table";
+      if (!table && !["line", "scatter", "bar"].includes(panel.kind))
+        throw Error("Choose a supported table or chart.");
+      fields(panel, [...common, "query", ...(table ? [] : ["x", "y"])]);
+      validateLiveQuery(
+        page,
+        panel.query,
+        structuralOnly ||
+          !!(
+            priorPanel &&
+            "query" in priorPanel &&
+            sameJson(priorPanel.query, panel.query)
+          ),
+      );
+      sources.add(panel.query.source);
+      if (panel.query.join) sources.add(panel.query.join.source);
+      if (!table) {
+        const { x = 0, y = 1 } = panel,
+          count = describeLiveQuery(page, panel.query).headers.length;
+        if (
+          x === y ||
+          ![x, y].every((i) => Number.isInteger(i) && i >= 0 && i < count)
+        )
+          throw Error("Choose two distinct result columns for the chart.");
+      }
+    } else {
+      fields(panel, [...common, "source"]);
+      if (!validName(panel.source)) throw Error("Choose a live panel source.");
+      if (panel.kind === "value") {
+        const r = page.regions.find((r) => r.id === panel.source);
+        if (!r || r.data || r.liveView)
+          throw Error("Choose a worksheet value or note.");
+      } else {
+        const plot = page.plots.find((p) => p.id === panel.source);
+        if (!plot || !["plot", "map", "instruments"].includes(panel.kind))
+          throw Error("Choose a live plot.");
+        if (
+          !structuralOnly &&
+          !(
+            priorPanel &&
+            "source" in priorPanel &&
+            priorPanel.kind === panel.kind &&
+            priorPanel.source === panel.source
+          ) &&
+          ((panel.kind === "map" && !plot.study?.surface) ||
+            (panel.kind === "instruments" && !plot.study?.instruments))
+        )
+          throw Error("Save this investigation on the plot first.");
+      }
+    }
+  }
+  if (view.selection !== undefined) {
+    if (!Array.isArray(view.selection))
+      throw Error("Select source records by ID and row.");
+    const seen = new Set<string>(),
+      counts = new Map<string, number>();
+    for (const s of view.selection) {
+      fields(s, ["id", "row"]);
+      if (!sources.has(s.id))
+        throw Error("Select records from this view's sources.");
+      if (!counts.has(s.id))
+        counts.set(
+          s.id,
+          readCsv(page.regions.find((r) => r.id === s.id)!.data!).rows.length,
+        );
+      const key = s.id + ":" + s.row;
+      if (
+        !Number.isInteger(s.row) ||
+        s.row < 1 ||
+        s.row > counts.get(s.id)! ||
+        seen.has(key)
+      )
+        throw Error("Choose distinct, existing source rows.");
+      seen.add(key);
+    }
+  }
+}
+
+/** A copy binds to copied sources if both were in the duplication selection. */
+export function remapLiveView(
+  original: LiveView,
+  mapping: ReadonlyMap<string, string> | ((id: string) => string),
+) {
+  const view = structuredClone(original);
+  const next = (id: string) =>
+    typeof mapping === "function" ? mapping(id) : (mapping.get(id) ?? id);
+  for (const panel of view.panels) {
+    if ("source" in panel) panel.source = next(panel.source);
+    else {
+      const q = panel.query;
+      q.source = next(q.source);
+      if (q.join) q.join.source = next(q.join.source);
+      if (q.model) {
+        q.model.input = next(q.model.input);
+        q.model.output = next(q.model.output);
+      }
+    }
+  }
+  for (const row of view.selection ?? []) row.id = next(row.id);
+  return view;
+}

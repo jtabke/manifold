@@ -154,6 +154,68 @@ export function assistantReviewChanges(
         : Object.values(assignments ?? {}).join(" · ") || "Saved alternative",
     );
   }
+  for (const { id, before, after } of canvas.liveViews ?? []) {
+    add(
+      id,
+      "live view",
+      (after ?? before!).view.title,
+      before,
+      after,
+      ({ view, selectionBySource }, other) => {
+        const prior = other?.view;
+        const selection = selectionBySource.length
+          ? selectionBySource
+              .map(({ id, rows }) => {
+                const label = symbol(id);
+                return (
+                  (label ? label + " · " : "") +
+                  (rows.length === 1 ? "Row " : "Rows ") +
+                  rows.slice(0, 4).join(", ") +
+                  (rows.length > 4 ? "… (" + rows.length + " total)" : "")
+                );
+              })
+              .join(" · ")
+          : "Selection cleared";
+        const panels = view.panels.map((p, index) => {
+          if (!prior || sameJson(p, prior.panels[index])) return p.kind;
+          if ("source" in p)
+            return [p.kind, symbol(p.source) || p.title]
+              .filter(Boolean)
+              .join(" ");
+          const q = p.query;
+          return [
+            p.kind,
+            p.title,
+            p.kind === "table" ? "" : "c" + (p.y ?? 1) + " vs c" + (p.x ?? 0),
+            symbol(q.source),
+            q.join?.method,
+            q.model ? symbol(q.model.output) || "model" : "",
+            q.derive?.map((d) => d.name + " = " + d.formula).join(", "),
+            q.normalize?.method,
+            q.filter
+              ? "c" + q.filter.column + " " + q.filter.op + " " + q.filter.value
+              : "",
+            q.group?.op,
+            q.sort ? "sorted" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+        });
+        return [
+          prior && view.title !== prior.title ? view.title : "",
+          prior && !sameJson(selectionBySource, other?.selectionBySource)
+            ? selection
+            : "",
+          view.width + " × " + view.height,
+          view.columns + (view.columns === 1 ? " column" : " columns"),
+          ...panels,
+          !prior && selectionBySource.length ? selection : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+      },
+    );
+  }
   for (const { id, before, after } of canvas.investigations ?? []) {
     add(
       id,

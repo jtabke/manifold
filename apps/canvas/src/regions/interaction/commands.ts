@@ -69,6 +69,7 @@ type SimpleOperation =
   | "model.spring"
   | "model.scale"
   | "data.import"
+  | "view.create"
   | "reference.add"
   | "canvas.undo"
   | "search.open"
@@ -247,6 +248,8 @@ export function commandSubject({
   page,
   artifacts,
 }: CommandContext) {
+  if (page.regions.some((r) => r.id === target.id && r.liveView))
+    return "Live view";
   const name = target.id && p.statements.get(target.id)?.name;
   if (target.kind === "term")
     return `Term ${target.symbol} in ${p.statements.get(target.owner!)?.name || "equation"}`;
@@ -349,7 +352,9 @@ export function resolveCommands(
   const missing = !t.id
     ? `Define ${t.symbol || "the quantity"} before using this command.`
     : undefined;
-  if (
+  if (page.regions.some((r) => r.id === t.id && r.liveView)) {
+    add("selection.fit", "Fit view", "focus", undefined, { frameIds: [t.id!] });
+  } else if (
     ["equation", "quantity", "term", "result", "plot", "note"].includes(t.kind)
   ) {
     const editLabel =
@@ -692,7 +697,30 @@ export function resolveCommands(
       keywords: ["fit canvas", "fit page", "zoom"],
     });
   }
-  if (c.fitSelectionIds?.length)
+  if (
+    t.kind === "canvas" ||
+    t.kind === "selection" ||
+    page.regions.some((r) => r.id === t.id) ||
+    page.plots.some((q) => q.id === t.view)
+  )
+    add("view.create", "Create live view", "layers", undefined, {
+      keywords: [
+        "compose",
+        "combine",
+        "panels",
+        "table",
+        "charts",
+        "join",
+        "transform",
+      ],
+      preview:
+        "Arrange linked panels on the canvas. The sources stay in place.",
+      undo: undoEffect("document", "Undo removes the live view."),
+    });
+  if (
+    c.fitSelectionIds?.length &&
+    !commands.some((item) => item.id === "selection.fit")
+  )
     add("selection.fit", "Fit selection", "focus", undefined, {
       frameIds: c.fitSelectionIds,
       preview:

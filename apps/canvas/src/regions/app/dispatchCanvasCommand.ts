@@ -95,6 +95,7 @@ type CommandPorts = {
     group: (ids: string[], folded?: boolean) => void;
   };
   fitSelection: (ids: readonly string[]) => void;
+  createLiveView: (ids: readonly string[]) => void;
   selectionPng: (target: CommandTarget, copy: boolean) => void;
   shell: Record<ShellAction, () => void>;
 };
@@ -141,6 +142,15 @@ export function dispatchCanvasCommand(
     { id } = target;
   const { session, accepted, worksheet, plots, datasets, models } = o;
   switch (command.operation) {
+    case "view.create":
+      return o.createLiveView(
+        target.ids ??
+          (target.view && session.state.plots.some((p) => p.id === target.view)
+            ? [target.view]
+            : id
+              ? [id]
+              : []),
+      );
     case "selection.fit":
       return o.fitSelection(command.ids);
     case "selection.copy-png":

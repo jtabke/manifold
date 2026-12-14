@@ -1,3 +1,4 @@
+import { liveViewReferences } from "./liveView.ts";
 import { studyReferences } from "./investigations.ts";
 import type { Artifact } from "./artifactSampling.ts";
 import type { Page } from "./document.ts";
@@ -8,6 +9,7 @@ export type DeletionBlocker = {
   id: string;
   kind:
     | "Worksheet region"
+    | "Live view"
     | "Live response plot"
     | "Data relation"
     | "Computed result"
@@ -88,6 +90,15 @@ export function worksheetDeletionReferences(
       ...(fallback ? { fallback } : {}),
     });
   };
+  for (const r of page.regions)
+    if (r.liveView)
+      add(
+        r.id,
+        "Live view",
+        r.liveView.title,
+        liveViewReferences(r.liveView),
+        true,
+      );
   if (page.regions.some((region) => ids.has(region.id))) {
     for (const context of page.contexts)
       for (const [owner, links] of Object.entries(

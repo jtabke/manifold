@@ -38,6 +38,7 @@ import {
   Ruler,
   Spline,
   Plus,
+  PanelsTopLeft,
   SquareFunction,
   Table2,
   ExternalLink,
@@ -906,6 +907,7 @@ type Controller = ReturnType<typeof useDrawingCanvas>;
 const insertActions = [
   ["canvas.write", "Equation or note", SquareFunction],
   ["data.import", "Import CSV…", Table2],
+  ["view.create", "Live view", PanelsTopLeft],
   ["reference.add", "External reference…", ExternalLink],
 ] as const;
 type InsertAction = (typeof insertActions)[number][0];
@@ -915,7 +917,7 @@ function InsertMenu({ insert }: { insert: (id: InsertAction) => void }) {
     <CanvasCommandMenu
       label="Insert"
       icon={<Plus size={16} />}
-      description="Insert an equation, note, CSV or reference"
+      description="Insert an equation, note, CSV, live view or reference"
     >
       {insertActions.map(([id, name, Icon]) => (
         <button key={id} type="button" onClick={() => insert(id)}>

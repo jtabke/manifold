@@ -34,6 +34,7 @@ export function exportJsonCanvas(document: Document) {
     if (
       nested.has(region.id) ||
       region.interfaceHidden ||
+      region.liveView ||
       region.data ||
       region.source ||
       region.external ||

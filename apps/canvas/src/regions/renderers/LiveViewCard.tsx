@@ -1,0 +1,565 @@
+import "../styles/canvasComparison.css";
+import { useLayoutEffect, useRef, useState, useMemo } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpRight,
+  Copy,
+  Download,
+  LayoutDashboard,
+  Pencil,
+  Plus,
+  Sparkles,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from "lucide-react";
+import type { LivePanel, LiveView } from "../liveView";
+import type { Page, Plot } from "../document";
+import { sameJson } from "../immutableJson";
+import { project } from "../worksheetProjection";
+import { displayWorksheetValue } from "../worksheetDisplayUnit";
+import { worksheetReadout } from "../worksheetReadout";
+import { responseQuantity } from "../responsePlot";
+import {
+  changeInstruments,
+  changeSurface,
+  linkedInstruments,
+  type PlotStudy,
+} from "../investigations";
+import { instrumentsPreview } from "../instruments";
+import { InstrumentsEditor } from "./Instruments";
+import { SurfaceStudyEditor } from "./SurfaceStudy";
+import { LinkedPlot } from "./LinkedPlot";
+import { ComparisonPlot } from "./ComparisonPlot";
+import {
+  LiveViewEditor,
+  binding,
+  sourceLabel,
+  viewKinds,
+} from "./LiveViewEditor";
+import { LiveResults } from "./LiveResults";
+import "../styles/liveView.css";
+
+type Props = {
+  page: Page;
+  view: LiveView;
+  onChange: (view: LiveView) => void;
+  onTrace?: (id: string) => void;
+  onAsk?: () => void;
+  readOnly?: boolean;
+  onShare?: () => void;
+};
+
+function Reading({
+  page,
+  id,
+  trace,
+}: {
+  page: Page;
+  id: string;
+  trace?: () => void;
+}) {
+  const p = project(page),
+    r = page.regions.find((r) => r.id === id);
+  const reading = worksheetReadout(p, id);
+  const text = p.texts[id] || r?.text;
+  if (!reading && p.kinds[id] === "note") return <p>{text}</p>;
+  const value =
+    reading?.kind === "value" && reading.available
+      ? displayWorksheetValue(responseQuantity(p, id), r?.displayUnit)
+      : (reading?.text ?? "Unavailable");
+  const Tag = trace ? "button" : "div";
+  return (
+    <Tag className="lv-reading" onClick={trace}>
+      <strong data-pass={reading?.pass}>{value}</strong>
+      <small>{p.errors.get(id) ?? text}</small>
+    </Tag>
+  );
+}
+
+function InvestigationPanel({
+  page,
+  plot,
+  kind,
+  study,
+  update,
+}: {
+  page: Page;
+  plot: Plot;
+  kind: "map" | "instruments";
+  study: PlotStudy;
+  update: (value: PlotStudy) => void;
+}) {
+  const { surface, instruments } = study;
+  const current = useMemo(() => {
+    try {
+      return instruments?.inputs ? instrumentsPreview(page, instruments) : page;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }, [page, instruments]);
+  if (typeof current === "string") return <span role="alert">{current}</span>;
+  if (kind === "map" && surface)
+    return (
+      <SurfaceStudyEditor
+        page={current}
+        plot={plot}
+        study={surface}
+        readOnly
+        change={(s) => update(changeSurface(plot, study, s))}
+      />
+    );
+  const controls = linkedInstruments(page, plot, study);
+  if (kind === "instruments" && controls)
+    return (
+      <InstrumentsEditor
+        page={page}
+        plot={plot}
+        instruments={controls}
+        readOnly
+        change={(i) => update(changeInstruments(page, plot, study, i))}
+      />
+    );
+  return (
+    <small>
+      Open the plot and save {kind === "map" ? "a design map" : "components"} to
+      restore this panel.
+    </small>
+  );
+}
+
+type Draft = { page: Page; view: LiveView; edit: string | null };
+type Preview = { plot: Plot; study: PlotStudy };
+export function LiveViewCard({
+  page,
+  view,
+  onChange,
+  onTrace,
+  onAsk,
+  readOnly,
+  onShare,
+}: Props) {
+  const [draft, edit] = useState<Draft>();
+  const [error, report] = useState("");
+  const [previews, preview] = useState<Preview[]>([]);
+  const [size, resize] = useState<Pick<LiveView, "width" | "height">>();
+  const drag = useRef<
+    { x: number; y: number; scale: number; view: LiveView } | undefined
+  >(undefined);
+  const [tools, showTools] = useState<string>();
+  const card = useRef<HTMLDivElement>(null);
+  const [readerWidth, measure] = useState(view.width);
+  useLayoutEffect(() => {
+    if (!readOnly) return;
+    const el = card.current!;
+    const observer = new ResizeObserver(() => measure(el.clientWidth));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [readOnly]);
+  const { panels, selection } = view;
+  const active = previews.filter((p) =>
+    sameJson(
+      p.plot.study,
+      page.plots.find((plot) => plot.id === p.plot.id)?.study,
+    ),
+  );
+  const open = (key?: string | null) => {
+    report("");
+    showTools(undefined);
+    edit(key === undefined ? undefined : { page, view, edit: key });
+  };
+  const commit = (next: LiveView, base = view) => {
+    if (!sameJson(base, view))
+      return report("This view changed. Cancel and reopen the editor.");
+    const ids = new Set(
+      next.panels.flatMap((p) =>
+        "query" in p ? [p.query.source, p.query.join?.source] : [],
+      ),
+    );
+    const records = next.selection?.filter((s) => ids.has(s.id)) ?? [];
+    const clean = { ...next };
+    if (records.length) clean.selection = records;
+    else delete clean.selection;
+    try {
+      onChange(clean);
+      open();
+    } catch (e) {
+      report((e as Error).message);
+    }
+  };
+  const select = (selection: NonNullable<LiveView["selection"]>) =>
+    commit({ ...view, selection });
+  const move = (from: number, to: number) => {
+    const next = panels.slice();
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item);
+    commit({ ...view, panels: next });
+  };
+  const panelBody = (panel: LivePanel) => {
+    if ("query" in panel)
+      return (
+        <LiveResults
+          page={page}
+          panel={panel}
+          selection={selection}
+          select={select}
+        />
+      );
+    const id = panel.source;
+    if (panel.kind === "value")
+      return (
+        <Reading
+          page={page}
+          id={id}
+          trace={readOnly ? undefined : () => onTrace?.(id)}
+        />
+      );
+    const plot = page.plots.find((p) => p.id === id)!;
+    if (panel.kind === "plot") {
+      const dataset = plot.view?.measurements?.dataset;
+      if (
+        dataset &&
+        panels.some(
+          (p) =>
+            "query" in p &&
+            (p.query.source === dataset || p.query.join?.source === dataset),
+        )
+      ) {
+        const selectedRows = selection
+          ?.filter((s) => s.id === dataset)
+          .map((s) => s.row);
+        const linked = {
+          ...page,
+          regions: page.regions.map((r) =>
+            r.id === dataset
+              ? { ...r, csvStudy: { views: [], selectedRows } }
+              : r,
+          ),
+        };
+        return (
+          <div className="lv-response">
+            <LinkedPlot
+              page={linked}
+              plot={plot}
+              contexts={[page.active]}
+              onRow={(row) => select([{ id: dataset, row }])}
+            />
+          </div>
+        );
+      }
+      return (
+        <ComparisonPlot
+          page={page}
+          plot={plot}
+          inspect={readOnly ? undefined : onTrace}
+        />
+      );
+    }
+    const local = active.find((p) => p.plot.id === id);
+    return (
+      <>
+        {local && (
+          <button
+            className="lv-reset"
+            title="Restore the saved investigation"
+            onClick={() => preview(active.filter((p) => p !== local))}
+          >
+            Reset preview
+          </button>
+        )}
+        <InvestigationPanel
+          page={page}
+          plot={plot}
+          kind={panel.kind}
+          study={local?.study ?? plot.study ?? {}}
+          update={(study) =>
+            preview([
+              ...active.filter((p) => p.plot.id !== id),
+              { plot, study },
+            ])
+          }
+        />
+      </>
+    );
+  };
+  const width = readOnly ? readerWidth : (size?.width ?? view.width);
+  const columns = Math.min(
+    view.columns,
+    Math.max(1, Math.floor((width - 18) / 282)),
+    Math.max(
+      1,
+      panels.reduce((sum, p) => sum + (p.span ?? 1), 0),
+    ),
+  );
+  // Flow in source order and let a single trailing panel use the remaining row.
+  let used = 0;
+  const spans = panels.map((p, i) => {
+    let span = Math.min(columns, p.span ?? 1);
+    if (used + span > columns) used = 0;
+    if (i === panels.length - 1 && used === 0 && p.span === undefined)
+      span = columns;
+    used = (used + span) % columns;
+    return span;
+  });
+  return (
+    <div
+      ref={card}
+      role="group"
+      aria-label={view.title}
+      className="lv-card"
+      data-canvas-controls=""
+      style={
+        readOnly
+          ? { width: "100%" }
+          : { width, height: size?.height ?? view.height }
+      }
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && (draft || tools)) {
+          open();
+          e.preventDefault();
+        }
+        e.stopPropagation();
+      }}
+    >
+      {!readOnly && (
+        <div className="lv-head">
+          <LayoutDashboard size={16} />
+          <strong title={view.title}>
+            {draft
+              ? draft.edit === null
+                ? "Edit layout"
+                : draft.edit
+                  ? "Edit panel"
+                  : "Add panel"
+              : view.title}
+          </strong>
+          {!draft && (
+            <>
+              <button
+                aria-label="Add panel"
+                title="Add panel"
+                onClick={() => open("")}
+              >
+                <Plus size={15} />
+                <span>Panel</span>
+              </button>
+              <button
+                aria-label="Edit layout"
+                title="Edit title and layout"
+                onClick={() => open(null)}
+              >
+                <SlidersHorizontal size={15} />
+              </button>
+              {onShare && (
+                <button
+                  aria-label="Share"
+                  title="Share live view"
+                  onClick={onShare}
+                >
+                  <Download size={15} />
+                </button>
+              )}
+              <button
+                aria-label="Ask agent"
+                title="Ask agent about this live view"
+                onClick={onAsk}
+              >
+                <Sparkles size={15} />
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {draft ? (
+        <LiveViewEditor
+          page={draft.page}
+          view={draft.view}
+          error={error}
+          edit={draft.edit}
+          save={(next) => commit(next, draft.view)}
+          cancel={() => open()}
+        />
+      ) : (
+        <>
+          {error && <span role="alert">{error}</span>}
+          {!!selection?.length && (
+            <div className="lv-selection">
+              <span>
+                {selection.length} source{" "}
+                {selection.length === 1 ? "row" : "rows"} selected
+              </span>
+              <button onClick={() => select([])}>
+                Clear selection <X size={12} />
+              </button>
+            </div>
+          )}
+          {panels.length ? (
+            <div
+              className="lv-grid"
+              style={{
+                gridTemplateColumns: "repeat(" + columns + ",minmax(0,1fr))",
+              }}
+            >
+              {panels.map((panel, i) => {
+                const source = binding(panel),
+                  origin = sourceLabel(page, source),
+                  title = panel.title || origin;
+                const more = tools === panel.id;
+                return (
+                  <section
+                    className="lv-panel"
+                    style={{ gridColumn: "span " + spans[i] }}
+                    data-panel={panel.id}
+                    data-display={panel.kind}
+                    key={panel.id}
+                  >
+                    <div className="lv-tools">
+                      {readOnly ? (
+                        <strong className="lv-name">{title}</strong>
+                      ) : (
+                        <button
+                          className="lv-name"
+                          title={"Trace " + origin}
+                          aria-label={"Trace " + title}
+                          onClick={() => onTrace?.(source)}
+                        >
+                          <span>{title}</span>
+                          <ArrowUpRight size={12} />
+                        </button>
+                      )}
+                      <small>
+                        {panel.kind !== "value" && viewKinds[panel.kind]}
+                      </small>
+                      {!readOnly && (
+                        <>
+                          <button
+                            title="Edit panel"
+                            aria-label={"Edit panel " + title}
+                            onClick={() => open(panel.id)}
+                          >
+                            <Pencil size={13} />
+                          </button>
+                          <button
+                            title="Arrange panel"
+                            aria-label={"Arrange panel " + title}
+                            aria-expanded={more}
+                            onClick={() =>
+                              showTools(more ? undefined : panel.id)
+                            }
+                          >
+                            <span>•••</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    {more && (
+                      <div className="lv-arrange">
+                        <button
+                          title="Move earlier"
+                          aria-label={"Move earlier " + title}
+                          disabled={i === 0}
+                          onClick={() => move(i, i - 1)}
+                        >
+                          <ArrowUp size={14} />
+                        </button>
+                        <button
+                          title="Move later"
+                          aria-label={"Move later " + title}
+                          disabled={i === panels.length - 1}
+                          onClick={() => move(i, i + 1)}
+                        >
+                          <ArrowDown size={14} />
+                        </button>
+                        <button
+                          title="Duplicate panel"
+                          aria-label={"Duplicate panel " + title}
+                          onClick={() =>
+                            commit({
+                              ...view,
+                              panels: [
+                                ...panels.slice(0, i + 1),
+                                { ...panel, id: crypto.randomUUID() },
+                                ...panels.slice(i + 1),
+                              ],
+                            })
+                          }
+                        >
+                          <Copy size={13} />
+                          Duplicate
+                        </button>
+                        <button
+                          title="Remove panel"
+                          aria-label={"Remove panel " + title}
+                          onClick={() =>
+                            commit({
+                              ...view,
+                              panels: panels.filter((p) => p !== panel),
+                            })
+                          }
+                        >
+                          <Trash2 size={13} />
+                          Remove
+                        </button>
+                      </div>
+                    )}
+                    {panelBody(panel)}
+                  </section>
+                );
+              })}
+            </div>
+          ) : readOnly ? (
+            <small>No panels in this view</small>
+          ) : (
+            <button className="lv-empty" onClick={() => open("")}>
+              Choose a worksheet source
+            </button>
+          )}
+          {!readOnly && (
+            <div
+              className="lv-grip"
+              title="Resize live view"
+              onPointerDown={(e) => {
+                const el = card.current!;
+                drag.current = {
+                  x: e.clientX,
+                  y: e.clientY,
+                  scale: el.getBoundingClientRect().width / el.offsetWidth,
+                  view,
+                };
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                const d = drag.current;
+                if (d)
+                  resize({
+                    width: Math.max(
+                      320,
+                      Math.round(d.view.width + (e.clientX - d.x) / d.scale),
+                    ),
+                    height: Math.max(
+                      220,
+                      Math.round(d.view.height + (e.clientY - d.y) / d.scale),
+                    ),
+                  });
+              }}
+              onPointerUp={() => {
+                if (size && drag.current)
+                  commit({ ...view, ...size }, drag.current.view);
+                drag.current = undefined;
+                resize(undefined);
+              }}
+              onLostPointerCapture={() => {
+                drag.current = undefined;
+                resize(undefined);
+              }}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}

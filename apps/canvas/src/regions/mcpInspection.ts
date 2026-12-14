@@ -2,6 +2,7 @@
 import { current } from "@manifold/foundation";
 import type { HeadlessWorkspace } from "../headless.ts";
 import { inspectCanvas } from "./assistantCanvas.ts";
+import { summarizeLiveView } from "./assistantLiveViews.ts";
 import { canvasSchemas } from "./canvasSchemas.ts";
 import { project } from "./worksheetProjection.ts";
 import type { RegionSession } from "./document.ts";
@@ -76,12 +77,22 @@ export function inspectMcpFocus(
         const itemId =
           session.document.views.get(selectedId)?.reference.item ?? selectedId;
         const regionId = regionIdByItem.get(itemId);
-        if (regionId)
+        if (regionId) {
+          const live = session.state.regions.find(
+            (r) => r.id === regionId,
+          )?.liveView;
+          if (live)
+            return {
+              id: selectedId,
+              representation,
+              liveView: summarizeLiveView(regionId, live),
+            };
           return {
             id: selectedId,
             representation,
             region: getEquation(regionId),
           };
+        }
         if (
           current(session.document, itemId)?.schema ===
           "scalar-model-instance@1"

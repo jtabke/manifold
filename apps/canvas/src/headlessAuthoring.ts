@@ -60,7 +60,11 @@ export function worksheetSnapshot(session: RegionSession) {
         quantity: quantity ? { ...quantity, unit: unitLabel(quantity) } : null,
         diagnostic,
         constraint: projection.solved.constraints.get(region.id) ?? null,
-        editable: !region.data && !region.external && !region.source,
+        editable:
+          !region.liveView &&
+          !region.data &&
+          !region.external &&
+          !region.source,
       };
     }),
   });
@@ -109,7 +113,7 @@ export function createHeadlessEdits(
         item,
       });
     textInput(text, kind, region.mathVersion ?? 1);
-    if (region.data || region.external || region.source)
+    if (region.liveView || region.data || region.external || region.source)
       throw new HeadlessError(
         "UNSUPPORTED_CONTENT",
         "Use a plain text worksheet region",

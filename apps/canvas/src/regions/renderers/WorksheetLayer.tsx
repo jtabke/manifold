@@ -1,3 +1,5 @@
+import { LiveViewCard } from "./LiveViewCard";
+import type { LiveView } from "../liveView";
 import { zoomBand } from "../semanticZoom";
 import { useMemo, type ReactNode } from "react";
 import {
@@ -114,6 +116,9 @@ function WorksheetCommands({
 }
 
 type SheetData = {
+  setLiveView: (id: string, view: LiveView) => void;
+  traceLive: (id: string) => void;
+  askLive: (id: string) => void;
   investigate: (id: string) => void;
   setCsvView: (id: string, view: CsvVisualization | null) => void;
   states: DatasetStates;
@@ -336,7 +341,7 @@ export function WorksheetLayer({
         data-region-id={id}
         data-zoom-summary={overview || undefined}
         data-trace-row={traceRow ? "" : undefined}
-        data-kind={kind}
+        data-kind={region.liveView ? "live-view" : kind}
         data-equation-display={hasDisplay ? displayMode : undefined}
         data-equation-width={width}
         data-interaction={
@@ -346,7 +351,7 @@ export function WorksheetLayer({
         style={{
           left: at.x,
           top: at.y,
-          width,
+          width: region.liveView?.width ?? width,
           display: visible(id) ? undefined : "none",
         }}
         onPointerDown={(e) => e.stopPropagation()}
@@ -420,6 +425,7 @@ export function WorksheetLayer({
         {selected === id &&
           editing !== id &&
           effectiveText &&
+          !region.liveView &&
           commands.enabled && (
             <WorksheetCommands
               context={commands.contextFor(id)}
@@ -441,6 +447,14 @@ export function WorksheetLayer({
         )}
         {editing === id ? (
           editor.render(id)
+        ) : region.liveView ? (
+          <LiveViewCard
+            page={page}
+            view={region.liveView}
+            onChange={(view) => data.setLiveView(id, view)}
+            onTrace={data.traceLive}
+            onAsk={() => data.askLive(id)}
+          />
         ) : region.data ? (
           <DataRegion
             investigate={() => data.investigate(id)}
@@ -756,6 +770,7 @@ export function WorksheetLayer({
           </details>
         )}
         {kind === "note" &&
+          !region.liveView &&
           !region.data &&
           effectiveText &&
           editing !== id &&

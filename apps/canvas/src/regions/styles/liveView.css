@@ -1,0 +1,414 @@
+.lv-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  container: livecard / inline-size;
+  isolation: isolate;
+  color: var(--canvas-text);
+  background: var(--canvas-surface);
+  border: 1px solid var(--canvas-border);
+  border-radius: 14px;
+  overflow: hidden;
+  font:
+    13px/1.4 "DM Sans Variable",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  cursor: default;
+  user-select: text;
+  text-align: left;
+}
+.lv-card :is(button, input, select, textarea, table) {
+  font-family: inherit;
+}
+.lv-card button {
+  cursor: pointer;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: 6px;
+}
+.lv-card button svg,
+.lv-head > svg {
+  flex: none;
+}
+.lv-card :focus-visible {
+  outline-offset: -2px;
+}
+.lv-card
+  :is(.lv-head, .lv-tools, .lv-submit, .lv-selection, .lv-arrange, .lv-pages) {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--canvas-muted);
+  flex: none;
+  font-size: 12px;
+}
+.lv-head {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--canvas-border);
+}
+.lv-head > strong {
+  margin: 0 auto 0 6px;
+  font-size: 15px;
+  color: var(--canvas-text);
+  font-weight: 600;
+}
+.lv-head > strong,
+.lv-name span,
+.lv-chart small,
+.lv-tools small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lv-card .lv-head > svg,
+.lv-head button:first-of-type,
+.lv-card .lv-step > button,
+.lv-card .lv-selection button {
+  color: var(--canvas-accent);
+}
+.lv-card .lv-head button:first-of-type {
+  background: var(--canvas-accent-tint);
+  padding-inline: 9px;
+}
+.lv-card .lv-head button:hover,
+.lv-card .lv-tools button:hover {
+  background: var(--canvas-border);
+  color: var(--canvas-text);
+}
+.lv-card .lv-selection {
+  justify-content: space-between;
+  padding: 3px 14px;
+  background: var(--canvas-accent-tint);
+}
+.lv-card .lv-empty {
+  margin: auto;
+  color: var(--canvas-accent);
+}
+.lv-grid,
+.lv-scroll,
+.lv-table,
+.lv-card [role="alert"] {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.lv-grid {
+  grid-auto-rows: max-content;
+  display: grid;
+  gap: 10px;
+  padding: 11px 12px 17px;
+  align-content: start;
+  align-items: start;
+  flex: 1;
+}
+.lv-panel {
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding: 10px 12px 13px;
+  border-radius: 9px;
+  background: var(--canvas-bg);
+  container: livepanel / inline-size;
+}
+.lv-card .lv-tools {
+  margin: -3px -4px 6px;
+  gap: 0;
+}
+.lv-card .lv-tools button {
+  padding: 5px;
+  line-height: 1.1;
+}
+.lv-card .lv-tools .lv-name {
+  justify-content: start;
+  color: var(--canvas-text);
+  font-weight: 600;
+  margin-right: auto;
+}
+.lv-card .lv-name svg {
+  color: var(--canvas-muted);
+}
+.lv-tools small {
+  margin-right: 4px;
+  font-size: 11px;
+}
+.lv-card .lv-arrange {
+  justify-content: space-between;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.lv-card .lv-reading {
+  display: block;
+  text-align: left;
+  width: 100%;
+  padding: 0 0 2px;
+}
+.lv-reading strong {
+  font-weight: 500;
+  font-size: 25px;
+  letter-spacing: -0.5px;
+  display: block;
+}
+.lv-reading [data-pass="true"] {
+  color: var(--canvas-success);
+}
+.lv-reading [data-pass="false"] {
+  color: var(--canvas-danger);
+}
+.lv-panel p {
+  white-space: pre-wrap;
+  margin: 4px 0;
+}
+.lv-panel .cc-plot {
+  height: 240px;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.lv-panel .cc-plot > svg {
+  height: auto;
+  max-height: 200px;
+}
+.lv-panel .surf-chart {
+  height: 180px;
+  margin-left: 62px;
+}
+.lv-panel .surf-vertical {
+  left: -62px;
+}
+.lv-card .lv-reset {
+  color: var(--canvas-warning);
+  font-size: 12px;
+}
+.lv-card .ins-display {
+  border: 0;
+}
+.lv-table {
+  max-height: 235px;
+}
+.lv-table table {
+  width: 100%;
+  font-size: 12px;
+  text-align: right;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+.lv-table th {
+  font-weight: 500;
+  color: var(--canvas-muted);
+}
+.lv-table th,
+.lv-table td {
+  padding: 6px 8px;
+}
+.lv-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--canvas-bg);
+}
+.lv-table tbody tr {
+  border-top: 1px solid
+    color-mix(in srgb, var(--canvas-border) 55%, transparent);
+  cursor: pointer;
+}
+.lv-table tbody tr:hover,
+.lv-table tbody tr[data-chosen="true"] {
+  background: var(--canvas-accent-tint);
+}
+.lv-table tbody tr[data-chosen="true"] th {
+  box-shadow: inset 2px 0 var(--canvas-accent);
+}
+.lv-table tbody th button {
+  padding: 0;
+  color: var(--canvas-accent);
+  border: none;
+}
+.lv-card .lv-pages {
+  margin-top: 7px;
+}
+.lv-pages span {
+  margin-right: auto;
+}
+.lv-chart {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+.lv-chart svg {
+  width: 100%;
+  display: block;
+  max-height: 300px;
+  font-size: 13px;
+  fill: var(--canvas-muted);
+}
+.lv-chart small {
+  max-width: 100%;
+}
+.lv-chart small:first-child {
+  align-self: start;
+}
+.lv-chart [data-point] {
+  fill: var(--canvas-accent);
+  cursor: pointer;
+}
+.lv-chart [data-point][data-chosen="true"] {
+  fill: var(--canvas-success);
+  stroke: var(--canvas-text);
+}
+.lv-chart [data-point]:hover {
+  opacity: 1;
+  stroke: currentColor;
+}
+.lv-chart svg:not(:focus-visible) .lv-focus {
+  visibility: hidden;
+}
+.lv-card .lv-point {
+  font-size: 12px;
+  color: var(--canvas-accent);
+}
+.lv-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 20px;
+  height: 20px;
+  touch-action: none;
+  cursor: nwse-resize;
+}
+.lv-grip::after {
+  content: "";
+  position: absolute;
+  inset: 1px 4px 4px 1px;
+  border: 4px double var(--canvas-muted);
+  border-top: 0;
+  border-left: 0;
+  border-bottom-right-radius: 9px;
+}
+.lv-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.lv-scroll {
+  padding: 15px 16px;
+  flex: 1;
+}
+.lv-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.lv-form label:not(:has(input[type="checkbox"])) {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--canvas-muted);
+}
+.lv-form label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.lv-form input[type="checkbox"] {
+  accent-color: var(--canvas-accent);
+  margin: 0;
+}
+.lv-form :is(input:not([type="checkbox"]), select) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 7px;
+  border-radius: 6px;
+  background: var(--canvas-bg);
+  border: 1px solid var(--canvas-border);
+  font-size: 13px;
+  box-sizing: border-box;
+  color: var(--canvas-text);
+}
+.lv-wide,
+.lv-groups,
+.lv-groups small {
+  grid-column: 1/-1;
+}
+.lv-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.lv-step {
+  border-top: 1px solid var(--canvas-border);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.lv-step > .lv-fields {
+  margin-top: 8px;
+}
+.lv-step > button + small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.lv-step > .lv-fields:has(> button) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto;
+}
+.lv-card .lv-submit {
+  justify-content: flex-end;
+  padding: 8px 14px;
+  border-top: 1px solid var(--canvas-border);
+  gap: 7px;
+}
+.lv-card .lv-submit [type="submit"] {
+  color: var(--canvas-on-accent);
+  background: var(--canvas-accent-strong);
+  padding: 7px 12px;
+}
+.lv-card [role="alert"] {
+  display: block;
+  color: var(--canvas-danger);
+  padding: 7px 12px;
+  overflow-wrap: anywhere;
+}
+.lv-card > .lv-form > [role="alert"],
+.lv-card > [role="alert"] {
+  max-height: 44px;
+}
+@container livepanel (width < 350px) {
+  .lv-tools small {
+    display: none;
+  }
+  .lv-card .lv-tools button {
+    padding: 5px 7px;
+  }
+  .lv-panel .surf-chart {
+    height: 150px;
+  }
+}
+.lv-response {
+  height: 245px;
+}
+.lv-panel .surf-xticks span,
+.lv-panel .surf-yticks span {
+  white-space: nowrap;
+}
+.lv-form .lv-fields:has(> .lv-wide) {
+  grid-template-columns: repeat(auto-fit, minmax(min(182px, 100%), 1fr));
+}
+.lv-tools strong.lv-name {
+  padding: 5px;
+}
+.lv-head button {
+  flex: none;
+}
+@container livecard (width<425px) {
+  .lv-card .lv-head button span {
+    display: none;
+  }
+}

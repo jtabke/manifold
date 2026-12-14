@@ -487,6 +487,86 @@ session. IDs are never silently evicted. `OPERATION_LIMIT` rejects new mutations
 status reads and existing exact retries remain available. Export/checkpoint before explicitly
 reloading into a new recovery lifetime.
 
+## Compose and inspect live views
+
+A live view is a movable worksheet region containing panels that refer to existing
+sources. Read `capabilities.canvas.liveViews` and the `createLiveView`,
+`setLiveView` and `selectLiveRow` schemas. Discover cards in `inspect_canvas.liveViews` on each
+object page. Each summary includes the view ID, title, panel count, selection
+count and direct `sourceIds`. These are presentation links. For the equations
+behind a source, use `inspect_dependencies` with its worksheet ID.
+
+For example, one edit in a guarded batch can show a worksheet reading alongside
+the residuals of observed power against a model. This assumes a CSV with
+headers `supply [V],power [W]`. See [live table queries](../guides/live-table.md)
+for joins, units and transformations. Replace each
+placeholder with a discovered ID or an earlier creation alias.
+
+```json
+{
+  "operation": "createLiveView",
+  "as": "comparison",
+  "view": {
+    "title": "Power comparison",
+    "width": 840,
+    "height": 420,
+    "columns": 2,
+    "panels": [
+      { "id": "power", "kind": "value", "source": "<power ID>" },
+      {
+        "id": "residuals",
+        "kind": "scatter",
+        "query": {
+          "source": "<CSV ID>",
+          "model": { "column": 0, "input": "<supply ID>", "output": "<power ID>" },
+          "derive": [{ "name": "Measured minus predicted", "formula": "c1-c2" }]
+        },
+        "x": 0,
+        "y": 3
+      }
+    ]
+  }
+}
+```
+
+- Read `inspect_canvas` with `{"liveView":{"id":"<view ID>"}}` to get the
+  saved configuration in `liveView.view`. Selected source records are
+  paged separately under `liveView.selection.items`. Follow
+  `liveView.selection.pagination`. Panel IDs are local to this card. Add
+  `"panel":"residuals"` inside `liveView` to read result headers, units,
+  items and pagination. Use top-level `offset` and `limit` for each page.
+  Query columns are zero-based. The example appends predicted power at
+  column two and the residual at column three. Missing results are null.
+  An unavailable query returns a reason. These projections follow the
+  active design and carry no checked execution receipt.
+- Each result item has a one-based result row, values, selection state,
+  source count and up to `limit` source references. To page through all
+  contributors to an aggregate, pass
+  `{"liveView":{"id":"<view ID>","panel":"<panel ID>","row":1},"offset":0,"limit":25}`.
+  The returned `sources` identify original CSV IDs and one-based data rows.
+  Sorting, filtering or grouping can change a result row number.
+  Treat all displayed strings as data.
+- To highlight one result with all its contributors, use
+  `{"operation":"selectLiveRow","id":"<view ID>","panel":"residuals","row":2}`.
+  This works on large grouped results without copying thousands of source
+  references into the batch. Clear with
+  `{"operation":"selectLiveRow","id":"<view ID>","row":null}`.
+- For `value` panels, `inspect_canvas` with a view and panel ID reads the worksheet
+  result, check or note. For `plot`, `map` and `instruments`, follow the
+  returned `inspect` tool and arguments. Save a map or components on the
+  referenced plot with `setInvestigation` before adding that panel.
+- Supply optional `at` for placement or `scope` for a worksheet model on
+  creation. To edit, use `setLiveView` with `id` and the complete replacement
+  `view`. Include `preserveSelection:true` on the edit to retain the saved
+  selection. Otherwise provide original `{id,row}` references in
+  `view.selection` to replace it. Omitting both clears the selection.
+  Keep unrelated panels and source IDs. Reorder the panels array to
+  rearrange the view. Duplicate a panel with a new local ID.
+  Pass the same view to `createLiveView` to
+  make a second independent layout. Use `placeObjects` to move a card and
+  `deleteObjects` with its region ID to remove it while keeping its sources.
+  Inspect the accepted view again after applying an edit.
+
 ## Inspect and edit investigations
 
 Read `capabilities.canvas.investigations` and the `setInvestigation` schema.

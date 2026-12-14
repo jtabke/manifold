@@ -1,3 +1,4 @@
+import { viewFromSelection, type LiveView } from "../liveView";
 import { Investigation } from "../renderers/Investigation";
 import { studyAssignments } from "../investigations";
 import { zoomBand } from "../semanticZoom";
@@ -1766,6 +1767,12 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     // Open that scope before mounting the writer, keeping Back available.
     if (!hierarchy.visible(id) && page.regions.some((r) => r.id === id))
       hierarchy.reveal(id);
+    if (page.regions.find((r) => r.id === id)?.liveView) {
+      setSelected(id);
+      setCanvasSelection([id]);
+      void revealCanvasObject(id);
+      return;
+    }
     if (page.regions.find((r) => r.id === id)?.external) {
       setReferenceEditor(id);
       return;
@@ -3966,8 +3973,54 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       setMessage((error as Error).message);
     }
   };
+  const placeLiveView = (view: LiveView) => {
+    const at = {
+      x: viewportScroll(canvas.current).x / zoom + 80,
+      y: viewportScroll(canvas.current).y / zoom + 110,
+    };
+    for (const f of readCanvasFrames().sort((a, b) => a.y - b.y)) {
+      if (
+        at.x < f.x + f.width + 24 &&
+        at.x + view.width + 24 > f.x &&
+        at.y < f.y + f.height + 32 &&
+        at.y + view.height + 32 > f.y
+      )
+        at.y = f.y + f.height + 40;
+    }
+    return at;
+  };
+  const focusLiveView = (id: string) => {
+    setCanvasSelection([]);
+    setSelected(id);
+    setAreaSelection(id);
+    revealAreaCanvas.current?.();
+    requestAnimationFrame(() => void revealCanvasObject(id, undefined, true));
+  };
+  const createLiveView = (ids: readonly string[]) => {
+    if (exploration || !beforeModelAction()) {
+      setMessage(
+        "Finish the active edit or exploration before creating a live view.",
+      );
+      return;
+    }
+    try {
+      const view = viewFromSelection(session.state, ids);
+      if (ids.length && !view.panels.length)
+        throw Error("Choose a worksheet source, dataset or live plot.");
+      if (dashboard) tabViews.openWorksheet(hierarchy.scope);
+      const id = session.createLiveView(
+        view,
+        placeLiveView(view),
+        hierarchy.scope,
+      );
+      focusLiveView(id);
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  };
   const dispatchCommand = (command: CommandRequest) =>
     dispatchCanvasCommand(command, {
+      createLiveView,
       session,
       accepted,
       canvas,
@@ -5418,7 +5471,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   directObject &&
                   canvasSelection.includes(directObject) &&
                   !(e.target as Element).closest(
-                    "button,a,summary,input,textarea,select,[role=button]:not(.er-note),[role=slider],[contenteditable],[data-link-source],.er-actions,.er-editable-math,.er-term,.er-note-reference,.er-result,.er-plot > svg,[data-plot-detail]",
+                    "button,a,summary,input,textarea,select,[role=button]:not(.er-note),[role=slider],[contenteditable],[data-link-source],[data-canvas-controls],.er-actions,.er-editable-math,.er-term,.er-note-reference,.er-result,.er-plot > svg,[data-plot-detail]",
                   )
                 ) {
                   e.preventDefault();
@@ -6857,6 +6910,34 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                         collapsed: collapsedData,
                         toggle: toggleDataset,
                         investigate,
+                        setLiveView: (id, view) => {
+                          if (
+                            exploration ||
+                            !beforeModelAction() ||
+                            session.document !== acceptedDocument
+                          )
+                            throw Error(
+                              "Finish the current edit or exploration before changing a live view.",
+                            );
+                          session.setLiveView(id, view);
+                        },
+                        traceLive: (id) => {
+                          setCanvasSelection([]);
+                          setSelected(id);
+                          setAreaSelection(id);
+                          void revealCanvasObject(id, undefined, true);
+                        },
+                        askLive: (id) => {
+                          const rect = canvas.current
+                            ?.querySelector(
+                              `[data-region-id="${CSS.escape(id)}"]`,
+                            )
+                            ?.getBoundingClientRect();
+                          askAboutObject(id, {
+                            x: rect?.left ?? 90,
+                            y: rect?.top ?? 90,
+                          });
+                        },
                         setCsvView: (id, view) => {
                           if (
                             exploration ||
@@ -7282,7 +7363,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   page={investigation.page}
                   stale={acceptedDocument !== investigation.version}
                   close={() => openStudy(undefined)}
-                  save={(study, name) => {
+                  save={(study, name, pin) => {
                     if (
                       session.document !== investigation.version ||
                       !beforeModelAction() ||
@@ -7291,7 +7372,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                       throw Error(
                         "The worksheet changed. Reopen the investigation.",
                       );
-                    session.atomic((staged) => {
+                    const created = session.atomic((staged) => {
                       staged.setInvestigation(investigation.id, study);
                       if (name && study && !("views" in study)) {
                         const plot = staged.state.plots.find(
@@ -7302,7 +7383,24 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           studyAssignments(staged.state, plot, study),
                         );
                       }
+                      if (pin && study && !("views" in study)) {
+                        const view = viewFromSelection(staged.state, [
+                          investigation.id,
+                        ]);
+                        view.panels = view.panels.filter(
+                          (p) => p.kind !== "plot",
+                        );
+                        view.columns = 1;
+                        view.width = 820;
+                        view.height = view.panels.length > 1 ? 780 : 530;
+                        return staged.createLiveView(
+                          view,
+                          placeLiveView(view),
+                          hierarchy.scope,
+                        );
+                      }
                     });
+                    if (created) focusLiveView(created);
                   }}
                 />
               )}
@@ -7381,6 +7479,16 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                     ))
                   : selectionEdits}
                 {quickPlot && selectionDelete}
+                {canvasSelection.length > 1 &&
+                  canvasSelection.every(
+                    (id) =>
+                      page.regions.some((r) => r.id === id) ||
+                      page.plots.some((plot) => plot.id === id),
+                  ) && (
+                    <button onClick={() => createLiveView(canvasSelection)}>
+                      Create live view
+                    </button>
+                  )}
                 {selectedFrames.length > 1 && (
                   <button onClick={groupSelection}>Group</button>
                 )}

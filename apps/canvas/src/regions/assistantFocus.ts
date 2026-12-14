@@ -63,10 +63,17 @@ export function assistantFocusObjects(
       "plot",
       plotOutputs(plot).map(symbol).join(", ") + " vs " + symbol(plot.input),
     );
-  for (const { id, label, data, external } of page.regions) {
+  for (const { id, label, data, external, liveView } of page.regions) {
     const text = p.texts[id];
     const kind = p.kinds[id];
-    if (data) add(id, "dataset", label || data.name);
+    if (liveView)
+      add(
+        id,
+        "live view",
+        liveView.title,
+        liveView.panels.map((panel) => panel.kind).join(", "),
+      );
+    else if (data) add(id, "dataset", label || data.name);
     else if (external) add(id, "reference", label || text);
     else if (kind === "constraint") {
       const pass = p.solved.constraints.get(id)?.pass;
@@ -149,6 +156,19 @@ export function assistantFocusStarters(
       ]
     : [];
   switch (item.kind) {
+    case "live view":
+      return [
+        {
+          label: "Explain this view",
+          prompt:
+            "Inspect the attached live view, its panels and saved selection. Explain what is measured or calculated and flag missing values or failed checks.",
+        },
+        {
+          label: "Trace the data",
+          prompt:
+            "Trace the attached live view’s selected results through the transformations and equations to the original records. Check units and identify any missing matches.",
+        },
+      ];
     case "plot":
       return [
         ...study,

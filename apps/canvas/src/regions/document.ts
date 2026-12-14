@@ -1,4 +1,10 @@
 import {
+  type LiveView,
+  liveViewReferences,
+  validateLiveView,
+  remapLiveView,
+} from "./liveView.ts";
+import {
   type Study,
   type PlotStudy,
   sourceOf,
@@ -133,6 +139,7 @@ export type Region = {
   data?: CsvData;
   csvView?: CsvVisualization;
   csvStudy?: CsvStudy;
+  liveView?: LiveView;
   external?: ExternalReference;
   source?: {
     dataset: string;
@@ -240,6 +247,9 @@ function withoutEmpty(page: Page, retained: readonly string[] = []): Page {
   const candidates = page.regions.filter((r) => !r.text.trim());
   if (!candidates.length) return page;
   const protectedIds = new Set<string>(retained);
+  for (const r of page.regions)
+    if (r.liveView)
+      for (const id of liveViewReferences(r.liveView)) protectedIds.add(id);
   for (const bindings of Object.values(page.links || {}))
     for (const target of Object.values(bindings)) protectedIds.add(target);
   for (const plot of page.plots) {
@@ -860,7 +870,10 @@ export class RegionSession {
       next.regions.push({
         ...region,
         id,
-        text: rewrite(region.text, region.id),
+        text: region.liveView ? region.text : rewrite(region.text, region.id),
+        ...(region.liveView
+          ? { liveView: remapLiveView(region.liveView, mapping) }
+          : {}),
         ...(region.source
           ? {
               source: {
@@ -935,6 +948,53 @@ export class RegionSession {
       model.outputs = model.outputs.filter((id) => !removed.has(id));
     }
     this.apply(next);
+  }
+  createLiveView(view: LiveView, at?: Point, scope?: string): string {
+    validateLiveView(this.state, view);
+    if (this.state.regions.length >= 256)
+      throw Error("This page supports up to 256 regions.");
+    const edit = new PageEdit(this.state),
+      id = "region-" + crypto.randomUUID();
+    const page = edit.page;
+    if (!at) {
+      const places = positions(page);
+      at = {
+        x: page.origin.x,
+        y: Math.max(
+          page.origin.y,
+          ...page.regions.map(
+            (r) =>
+              places[r.id].y +
+              (r.liveView?.height ?? (r.data ? 350 : regionAdvance(r.text))) +
+              32,
+          ),
+          ...page.plots.map((p) => places[p.id].y + p.height + 32),
+        ),
+      };
+    }
+    if (
+      !Number.isFinite(at.x + at.y) ||
+      Math.abs(at.x) + Math.abs(at.y) >= 1e12
+    )
+      throw Error("Choose a finite canvas position.");
+    edit.layout[id] = { x: at.x, y: at.y };
+    page.regions = [
+      ...page.regions,
+      { id, text: "View · " + view.title, liveView: structuredClone(view) },
+    ];
+    if (scope) edit.model(scope)?.members.push(id);
+    this.apply(page);
+    return id;
+  }
+  setLiveView(id: string, view: LiveView): void {
+    const edit = new PageEdit(this.state);
+    const r = edit.region(id);
+    if (!r?.liveView) throw Error("Choose an existing live view.");
+    validateLiveView(this.state, view, false, r.liveView);
+    if (sameJson(view, r.liveView)) return;
+    r.liveView = structuredClone(view);
+    r.text = "View · " + view.title;
+    this.apply(edit.page);
   }
   setInvestigation(id: string, study: Study | null) {
     const source = sourceOf(this.state, id);
@@ -1031,7 +1091,13 @@ export class RegionSession {
   private upgradeMath(id: string, version: 2 | 3) {
     const edit = new PageEdit(this.state),
       region = edit.region(id);
-    if (!region || region.data || region.external || region.source)
+    if (
+      !region ||
+      region.liveView ||
+      region.data ||
+      region.external ||
+      region.source
+    )
       throw Error("Choose a plain worksheet equation.");
     if ((region.mathVersion ?? 1) >= version) return;
     region.mathVersion = version;
@@ -1137,6 +1203,11 @@ export class RegionSession {
       next = edit.page,
       region = edit.region(id);
     if (!region) return { ok: false, error: "This region no longer exists." };
+    if (region.liveView)
+      return {
+        ok: false,
+        error: "Edit this live view using its panel controls.",
+      };
     const context = edit.context(next.active)!;
     const unchanged = effective(next).find((r) => r.id === id)?.text === text;
     if (
@@ -1685,7 +1756,9 @@ export class RegionSession {
     if (blockers.length)
       throw new DeletionBlocked(
         blockers,
-        "This plot is used as a model exterior. Change that view before removing it.",
+        blockers.some((b) => b.kind === "Live view")
+          ? "Remove the linked panel before deleting this plot."
+          : "This plot is used as a model exterior. Change that view before removing it.",
       );
     this.atomic((staged) => {
       const plotIds = new Set([
@@ -2216,7 +2289,7 @@ export class RegionSession {
     const closed = new Set(scene.closed);
     const movable = new Set([
       ...this.state.regions
-        .filter((r) => !r.data && !r.external)
+        .filter((r) => !r.data && !r.external && !r.liveView)
         .map((r) => r.id),
       ...(this.state.models ?? []).map((model) => model.id),
     ]);

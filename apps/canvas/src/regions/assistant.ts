@@ -140,16 +140,19 @@ export function createCanvasAssistant(
         return freeze({
           ...snapshot,
           references: [
-            ...snapshot.worksheet.regions.map((region) =>
-              assistantObjectReference(
+            ...snapshot.worksheet.regions.map((region) => {
+              const row = session.state.regions.find(
+                (item) => item.id === region.id,
+              );
+              return assistantObjectReference(
                 region.id,
-                session.state.regions.find((item) => item.id === region.id)
-                  ?.label ||
+                row?.liveView?.title ||
+                  row?.label ||
                   region.name ||
                   region.text.slice(0, 80) ||
                   "Worksheet region",
-              ),
-            ),
+              );
+            }),
             ...snapshot.models.flatMap((model) => [
               assistantObjectReference(model.id, model.label),
               ...model.inputs.map((input) =>
@@ -191,6 +194,7 @@ export function createCanvasAssistant(
                   snapshot.worksheetModels.find(
                     (model) => model.id === object.id,
                   )?.name ||
+                  region?.liveView?.title ||
                   region?.label ||
                   region?.text.slice(0, 80) ||
                   drawing?.mark.text.slice(0, 80) ||

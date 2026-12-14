@@ -15,7 +15,7 @@ import { downloadInvestigation } from "../shareStudy";
 type Props = {
   page: Page;
   id: string;
-  save: (study: Study | null, name?: string) => void;
+  save: (study: Study | null, name?: string, pin?: boolean) => void;
   ask: (at: { x: number; y: number }) => void;
   close: () => void;
   stale: boolean;
@@ -57,9 +57,13 @@ export function Investigation({ page, id, save, ask, close, stale }: Props) {
     message("");
     setStudy(s);
   };
-  const commit = (next: Study | null, at?: { x: number; y: number }) => {
+  const commit = (
+    next: Study | null,
+    at?: { x: number; y: number },
+    pin = false,
+  ) => {
     try {
-      save(next, next && canKeep ? name : undefined);
+      save(next, next && canKeep ? name : undefined, pin);
       close();
       if (at) ask(at);
     } catch (e) {
@@ -199,6 +203,17 @@ export function Investigation({ page, id, save, ask, close, stale }: Props) {
           <Sparkles size={15} />
           <span>Save &amp; ask</span>
         </button>
+        {source.kind === "plot" && (
+          <button
+            title="Save the investigation and add its controls to a new live view"
+            disabled={
+              disabled || (canKeep && name !== undefined && !name.trim())
+            }
+            onClick={() => commit(current!, undefined, true)}
+          >
+            Pin to canvas
+          </button>
+        )}
         <button
           className="iv-apply"
           disabled={disabled || (canKeep && name !== undefined && !name.trim())}

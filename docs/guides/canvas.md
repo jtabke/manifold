@@ -130,6 +130,35 @@ preferences remain untouched until an explicit Reset. Docking is in-app only;
 separate OS windows and arbitrary editor splits are not included. The Agent panel also supports
 an in-app floating presentation; other panels remain docked.
 
+### Compose a live view
+
+Choose **Insert → Live view** to start empty. To start with existing objects,
+select worksheet values, notes, plots or datasets together and choose
+**Create live view**. The same command appears in search. A new view links
+to the sources at their existing positions. You can move it with the left
+grip or resize it from the bottom corner. Use **Edit layout** for its title,
+size and column count. The panels wrap when the view narrows.
+
+Use **Add panel** to bind a source. Select a panel title to visit the
+original. Change the display or its column span with the pencil. The
+panel menu duplicates, reorders or removes one panel at a time. Deleting
+a panel leaves the original intact. Removing a source requires releasing
+its references first. Duplicating a whole view keeps its bindings unless
+you duplicate the sources with it.
+
+- Combine a live response, a check, a note and an editable query. Use the
+  [live table guide](live-table.md) to join datasets and compare measurements
+  with predictions. Select a chart point or table row to highlight the
+  contributing records across panels.
+- Choose **Pin to canvas** in a plot investigation to save it and place
+  its map or components on the sheet in one Undo step. Probing inside a
+  panel explores a local preview. Use the source investigation to keep a
+  new operating point or design.
+- Use **Ask agent** for a draft about the view. The
+  [agent interface](../reference/mcp.md#compose-and-inspect-live-views)
+  can inspect and edit the panels, bindings and saved selection.
+  Save the native workspace to keep the editable composition.
+
 ### Canvas tabs and comparison
 
 Use **+** in the bottom strip to open another view of the same worksheet.
