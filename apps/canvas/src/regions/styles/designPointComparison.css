@@ -1,0 +1,50 @@
+.ds-pairs {
+  width: 100%;
+  color: inherit;
+  table-layout: fixed;
+  font-size: 12px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.ds-pairs th,
+.ds-pairs td {
+  padding: 6px 2px;
+  overflow-wrap: anywhere;
+  text-align: right;
+  vertical-align: top;
+  font-weight: 500;
+}
+.ds-pairs th:first-child {
+  width: 34%;
+  text-align: left;
+}
+.ds-pairs thead {
+  color: var(--canvas-muted);
+}
+.ds-pairs tbody tr,
+.ds-pair-case {
+  border-top: 1px solid var(--canvas-border);
+}
+.ds-pairs td small {
+  font-size: 11px;
+}
+.ds-pair-case summary {
+  padding-top: 8px;
+}
+.ds-pair-case summary > span {
+  float: right;
+}
+.ds-pair-case summary::after {
+  content: "";
+  display: block;
+  clear: both;
+}
+.ds-pair-case .ds-pairs + .ds-pairs {
+  margin-top: 8px;
+}
+.ds-selection-track {
+  display: flex;
+}
+.ds-selection-track i + i {
+  background: var(--canvas-danger);
+}
