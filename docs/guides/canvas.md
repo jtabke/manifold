@@ -149,15 +149,23 @@ you duplicate the sources with it.
 - Combine a live response, a check, a note and an editable query. Use the
   [live table guide](live-table.md) to join datasets and compare measurements
   with predictions. Select a chart point or table row to highlight the
-  contributing records across panels.
+  contributing records across panels. Shift-click to toggle additional rows.
 - Choose **Pin to canvas** in a plot investigation to save it and place
   its map or components on the sheet in one Undo step. Probing inside a
-  panel explores a local preview. Use the source investigation to keep a
+  panel temporarily drives the readouts, plots and predictions in that
+  view. The most recently manipulated investigation supplies the preview.
+  Other saved studies retain their own probes. **Reset preview** restores
+  the worksheet inputs in the view. Use the source investigation to keep a
   new operating point or design.
 - Use **Ask agent** for a draft about the view. The
   [agent interface](../reference/mcp.md#compose-and-inspect-live-views)
   can inspect and edit the panels, bindings and saved selection.
   Save the native workspace to keep the editable composition.
+- **Share** lists the included definitions and sources. **Download HTML**
+  produces a self-contained interactive snapshot of the saved panels,
+  including complete referenced CSV tables, even filtered records. A
+  design comparison includes all designs. Otherwise the export uses the
+  active design. Recipients can explore and reset the snapshot offline.
 
 ### Canvas tabs and comparison
 

@@ -25,6 +25,7 @@ import {
   changeInstruments,
   changeSurface,
   linkedInstruments,
+  studyAssignments,
   type PlotStudy,
 } from "../investigations";
 import { instrumentsPreview } from "../instruments";
@@ -142,7 +143,7 @@ export function LiveViewCard({
 }: Props) {
   const [draft, edit] = useState<Draft>();
   const [error, report] = useState("");
-  const [previews, preview] = useState<Preview[]>([]);
+  const [preview, setPreview] = useState<Preview>();
   const [size, resize] = useState<Pick<LiveView, "width" | "height">>();
   const drag = useRef<
     { x: number; y: number; scale: number; view: LiveView } | undefined
@@ -158,12 +159,41 @@ export function LiveViewCard({
     return () => observer.disconnect();
   }, [readOnly]);
   const { panels, selection } = view;
-  const active = previews.filter((p) =>
-    sameJson(
-      p.plot.study,
-      page.plots.find((plot) => plot.id === p.plot.id)?.study,
-    ),
-  );
+  // Only the actively manipulated study drives readouts, response plots
+  // and query predictions. Each saved study retains its own operating point.
+  const active = useMemo(() => {
+    if (
+      !preview ||
+      !panels.some(
+        (p) =>
+          (p.kind === "map" || p.kind === "instruments") &&
+          p.source === preview.plot.id,
+      )
+    )
+      return;
+    const plot = page.plots.find((p) => p.id === preview.plot.id);
+    if (!plot || !sameJson(plot.study, preview.plot.study)) return;
+    try {
+      const edits = studyAssignments(page, plot, preview.study);
+      const values = Object.fromEntries(edits.map((e) => [e.region, e.text]));
+      return {
+        plot,
+        study: preview.study,
+        label: edits.map((e) => e.text).join(" · "),
+        page: {
+          ...page,
+          contexts: page.contexts.map((c) =>
+            c.id === page.active
+              ? { ...c, overrides: { ...c.overrides, ...values } }
+              : c,
+          ),
+        },
+      };
+    } catch {
+      return;
+    }
+  }, [page, panels, preview]);
+  const displayed = active?.page ?? page;
   const open = (key?: string | null) => {
     report("");
     showTools(undefined);
@@ -200,7 +230,7 @@ export function LiveViewCard({
     if ("query" in panel)
       return (
         <LiveResults
-          page={page}
+          page={displayed}
           panel={panel}
           selection={selection}
           select={select}
@@ -210,7 +240,7 @@ export function LiveViewCard({
     if (panel.kind === "value")
       return (
         <Reading
-          page={page}
+          page={displayed}
           id={id}
           trace={readOnly ? undefined : () => onTrace?.(id)}
         />
@@ -230,8 +260,8 @@ export function LiveViewCard({
           ?.filter((s) => s.id === dataset)
           .map((s) => s.row);
         const linked = {
-          ...page,
-          regions: page.regions.map((r) =>
+          ...displayed,
+          regions: displayed.regions.map((r) =>
             r.id === dataset
               ? { ...r, csvStudy: { views: [], selectedRows } }
               : r,
@@ -250,37 +280,21 @@ export function LiveViewCard({
       }
       return (
         <ComparisonPlot
-          page={page}
+          page={displayed}
           plot={plot}
           inspect={readOnly ? undefined : onTrace}
         />
       );
     }
-    const local = active.find((p) => p.plot.id === id);
+    const local = active?.plot.id === id ? active : undefined;
     return (
-      <>
-        {local && (
-          <button
-            className="lv-reset"
-            title="Restore the saved investigation"
-            onClick={() => preview(active.filter((p) => p !== local))}
-          >
-            Reset preview
-          </button>
-        )}
-        <InvestigationPanel
-          page={page}
-          plot={plot}
-          kind={panel.kind}
-          study={local?.study ?? plot.study ?? {}}
-          update={(study) =>
-            preview([
-              ...active.filter((p) => p.plot.id !== id),
-              { plot, study },
-            ])
-          }
-        />
-      </>
+      <InvestigationPanel
+        page={page}
+        plot={plot}
+        kind={panel.kind}
+        study={local?.study ?? plot.study ?? {}}
+        update={(study) => setPreview({ plot, study })}
+      />
     );
   };
   const width = readOnly ? readerWidth : (size?.width ?? view.width);
@@ -386,6 +400,14 @@ export function LiveViewCard({
       ) : (
         <>
           {error && <span role="alert">{error}</span>}
+          {active && (
+            <div className="lv-selection">
+              <span>Preview · {active.label || "Current inputs"}</span>
+              <button onClick={() => setPreview(undefined)}>
+                Reset preview
+              </button>
+            </div>
+          )}
           {!!selection?.length && (
             <div className="lv-selection">
               <span>

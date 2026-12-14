@@ -1,20 +1,25 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { LiveViewCard } from "./renderers/LiveViewCard";
+import type { LiveView } from "./liveView";
 import type { Page } from "./document";
 import { sourceOf, studyTitle, type Study } from "./investigations";
 import "./styles/regions.css";
 import { StudyBody } from "./renderers/StudyBody";
 import "./styles/studyViewer.css";
 
-const snapshot: { page: Page; id: string; study: Study } = JSON.parse(
+const snapshot:
+  | { page: Page; id: string; study: Study }
+  | { page: Page; view: LiveView } = JSON.parse(
   document.getElementById("study-data")!.textContent!,
 );
-const { page, id } = snapshot,
-  source = sourceOf(page, id);
-const title = studyTitle(page, source);
+const { page } = snapshot;
+const source = "id" in snapshot ? sourceOf(page, snapshot.id) : undefined;
+const title =
+  "view" in snapshot ? snapshot.view.title : studyTitle(page, source!);
 document.title = title + " · Manifold";
 function Report() {
-  const [study, setStudy] = useState(snapshot.study);
+  const [report, setReport] = useState(snapshot);
   const [reset, restart] = useState(0);
   return (
     <article>
@@ -22,27 +27,37 @@ function Report() {
         <div>
           <small>
             Manifold · {page.title || "Interactive investigation"} ·{" "}
-            {page.contexts[0].label}
+            {page.contexts.find((c) => c.id === page.active)?.label}
           </small>
           <h1>{title}</h1>
         </div>
         <button
           onClick={() => {
-            setStudy(snapshot.study);
+            setReport(snapshot);
             restart(reset + 1);
           }}
         >
           Reset view
         </button>
       </div>
-      <StudyBody
-        key={reset}
-        source={source}
-        page={page}
-        study={study}
-        change={setStudy}
-        readOnly
-      />
+      {"view" in report ? (
+        <LiveViewCard
+          key={reset}
+          page={page}
+          view={report.view}
+          readOnly
+          onChange={(view) => setReport({ page, view })}
+        />
+      ) : (
+        <StudyBody
+          key={reset}
+          source={source!}
+          page={page}
+          study={report.study}
+          change={(study) => setReport({ ...report, study })}
+          readOnly
+        />
+      )}
       <p>Interactive snapshot · Changes stay in this window.</p>
     </article>
   );

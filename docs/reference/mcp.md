@@ -489,6 +489,12 @@ reloading into a new recovery lifetime.
 
 ## Compose and inspect live views
 
+Panel `span` optionally sets the preferred width in grid columns. Multiple
+rows can be selected with `view.selection`. Inspection uses committed settings.
+The last locally manipulated map or instrument can temporarily drive the
+card's values. Use the investigation API to read or change a saved probe.
+Sharing and downloading an HTML copy remain user actions.
+
 A live view is a movable worksheet region containing panels that refer to existing
 sources. Read `capabilities.canvas.liveViews` and the `createLiveView`,
 `setLiveView` and `selectLiveRow` schemas. Discover cards in `inspect_canvas.liveViews` on each

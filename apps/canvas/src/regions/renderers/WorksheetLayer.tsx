@@ -118,6 +118,7 @@ function WorksheetCommands({
 type SheetData = {
   setLiveView: (id: string, view: LiveView) => void;
   traceLive: (id: string) => void;
+  shareLive: (id: string) => void;
   askLive: (id: string) => void;
   investigate: (id: string) => void;
   setCsvView: (id: string, view: CsvVisualization | null) => void;
@@ -453,6 +454,7 @@ export function WorksheetLayer({
             view={region.liveView}
             onChange={(view) => data.setLiveView(id, view)}
             onTrace={data.traceLive}
+            onShare={() => data.shareLive(id)}
             onAsk={() => data.askLive(id)}
           />
         ) : region.data ? (

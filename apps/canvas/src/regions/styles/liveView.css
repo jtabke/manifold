@@ -412,3 +412,12 @@
     display: none;
   }
 }
+@container livepanel (width < 350px) {
+  .lv-table table {
+    font-size: 11px;
+  }
+  .lv-table th,
+  .lv-table td {
+    padding: 6px 3px;
+  }
+}

@@ -19,7 +19,11 @@ const format = (n: number | string | null) =>
   typeof n === "number" ? compact(n) : (n ?? "—");
 export function LiveResults({ page, panel, selection, select }: Props) {
   const [slice, go] = useState(0);
-  const [focus, cursor] = useState(0);
+  const [probe, setProbe] = useState<{
+    index: number;
+    selection: Props["selection"];
+  }>();
+  const cursor = (index: number) => setProbe({ index, selection });
   const { query, kind, x = 0, y = 1 } = panel;
   const result = useMemo(() => {
     try {
@@ -31,19 +35,27 @@ export function LiveResults({ page, panel, selection, select }: Props) {
   if (typeof result === "string") return <span role="alert">{result}</span>;
   const { rows } = result;
   const columns = columnLabels(result);
-  const marked = new Set(selection?.map(({ id, row }) => id + "~" + row));
+  const key = ({ id, row }: Sources[number]) => id + "~" + row;
+  const marked = new Set(selection?.map(key));
   const selected = (sources: Sources) =>
-    sources.some(({ id, row }) => marked.has(id + "~" + row));
+    sources.some((item) => marked.has(key(item)));
   const related = selection?.some(
     (item) => item.id === query.source || item.id === query.join?.source,
   );
-  const choose = (sources: Sources) =>
-    select(
-      sources.length === marked.size &&
-        sources.every((item) => selected([item]))
-        ? []
-        : sources,
-    );
+  const choose = (sources: Sources, extend: boolean) => {
+    const all = sources.every((item) => marked.has(key(item)));
+    if (!extend)
+      return select(all && sources.length === marked.size ? [] : sources);
+    const previous = selection ?? [];
+    if (all) {
+      const remove = new Set(sources.map(key));
+      select(previous.filter((item) => !remove.has(key(item))));
+    } else
+      select([
+        ...previous,
+        ...sources.filter((item) => !marked.has(key(item))),
+      ]);
+  };
   const names = new Map(
     page.regions.filter((r) => r.data).map((r) => [r.id, r.data!.name]),
   );
@@ -73,14 +85,16 @@ export function LiveResults({ page, panel, selection, select }: Props) {
               {rows.slice(start, start + size).map(({ values, sources }, i) => (
                 <tr
                   key={i}
+                  data-calculated-row={start + i}
                   data-chosen={selected(sources)}
                   title={origin(sources)}
-                  onClick={() => choose(sources)}
+                  onClick={(e) => choose(sources, e.shiftKey)}
                 >
                   <th>
                     <button
                       aria-label={"Select " + origin(sources)}
                       aria-pressed={selected(sources)}
+                      title="Click to select. Shift-click to toggle."
                     >
                       {sources[0]?.row}
                       {sources.length > 1 ? " +" + (sources.length - 1) : ""}
@@ -160,6 +174,11 @@ export function LiveResults({ page, panel, selection, select }: Props) {
     i,
     sources,
   }));
+  const match = related
+    ? marks.findIndex((mark) => selected(mark.sources))
+    : -1;
+  const focus =
+    probe && probe.selection === selection ? probe.index : Math.max(0, match);
   const index = Math.min(focus, marks.length - 1),
     active = marks[index];
   const labels = bars
@@ -180,7 +199,7 @@ export function LiveResults({ page, panel, selection, select }: Props) {
           columns[y] +
           " by " +
           columns[x] +
-          ". Arrow keys inspect points. Enter selects."
+          ". Arrow keys inspect points. Enter selects. Shift+Enter toggles."
         }
         onKeyDown={(e) => {
           if (e.key === "ArrowRight" || e.key === "ArrowLeft")
@@ -193,7 +212,10 @@ export function LiveResults({ page, panel, selection, select }: Props) {
                 ),
               ),
             );
-          else if (e.key === "Enter" || e.key === " ") choose(active.sources);
+          else if (e.key === "Home") cursor(0);
+          else if (e.key === "End") cursor(marks.length - 1);
+          else if (e.key === "Enter" || e.key === " ")
+            choose(active.sources, e.shiftKey);
           else return;
           e.preventDefault();
         }}
@@ -219,7 +241,7 @@ export function LiveResults({ page, panel, selection, select }: Props) {
             d={marks
               .map(
                 (m, j) =>
-                  (marks[j - 1]?.i === m.i - 1 && j ? "L" : "M") +
+                  (j > 0 && marks[j - 1].i === m.i - 1 ? "L" : "M") +
                   m.x +
                   "," +
                   m.y,
@@ -233,10 +255,11 @@ export function LiveResults({ page, panel, selection, select }: Props) {
             <g
               key={m.i}
               data-point={m.i}
+              data-calculated-row={m.i}
               data-chosen={chosen}
               opacity={related && !chosen ? 0.24 : 1}
               onPointerEnter={() => cursor(i)}
-              onClick={() => choose(m.sources)}
+              onClick={(e) => choose(m.sources, e.shiftKey)}
             >
               <title>
                 {m.label} · {origin(m.sources)}
@@ -274,16 +297,21 @@ export function LiveResults({ page, panel, selection, select }: Props) {
       <small>{columns[x]}</small>
       <button
         className="lv-point"
+        data-calculated-row={active.i}
         title={origin(active.sources)}
-        onClick={() => choose(active.sources)}
+        onClick={(e) => choose(active.sources, e.shiftKey)}
       >
         Row {active.sources[0]?.row} · {active.label}
       </button>
-      {points.length !== rows.length && (
-        <small>
-          {rows.length - points.length} missing{" "}
-          {rows.length - points.length === 1 ? "pair" : "pairs"}
-        </small>
+      {related && match < 0 ? (
+        <small>Selection has no matching point</small>
+      ) : (
+        points.length !== rows.length && (
+          <small>
+            {rows.length - points.length} missing{" "}
+            {rows.length - points.length === 1 ? "pair" : "pairs"}
+          </small>
+        )
       )}
     </div>
   );

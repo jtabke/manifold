@@ -1,3 +1,4 @@
+import { ShareLiveView } from "../renderers/ShareLiveView";
 import { viewFromSelection, type LiveView } from "../liveView";
 import { Investigation } from "../renderers/Investigation";
 import { studyAssignments } from "../investigations";
@@ -406,6 +407,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   useSyncExternalStore(views.subscribe, session.notificationVersion);
   const page = session.state;
   const acceptedDocument = session.document;
+  const [sharingLive, shareLive] = useState<{
+    version: typeof acceptedDocument;
+    page: Page;
+    view: LiveView;
+  }>();
   const [investigation, openStudy] = useState<{
     id: string;
     page: Page;
@@ -6927,6 +6933,27 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           setAreaSelection(id);
                           void revealCanvasObject(id, undefined, true);
                         },
+                        shareLive: (id) => {
+                          if (
+                            exploration ||
+                            !beforeModelAction() ||
+                            session.document !== acceptedDocument
+                          ) {
+                            setMessage(
+                              "Finish the current edit or preview before sharing.",
+                            );
+                            return;
+                          }
+                          const view = page.regions.find(
+                            (r) => r.id === id,
+                          )?.liveView;
+                          if (view)
+                            shareLive({
+                              version: acceptedDocument,
+                              page,
+                              view,
+                            });
+                        },
                         askLive: (id) => {
                           const rect = canvas.current
                             ?.querySelector(
@@ -7356,6 +7383,14 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   </div>
                 </div>
               </div>
+              {sharingLive && (
+                <ShareLiveView
+                  page={sharingLive.page}
+                  view={sharingLive.view}
+                  close={() => shareLive(undefined)}
+                  stale={sharingLive.version !== acceptedDocument}
+                />
+              )}
               {investigation && (
                 <Investigation
                   ask={(at) => askAboutObject(investigation.id, at)}

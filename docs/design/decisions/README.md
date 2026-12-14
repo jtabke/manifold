@@ -102,6 +102,7 @@ contexts require retained identity, and a reliable Keep/Undo requires one owner.
 | [0044: Personal canvas tabs and comparison](0044-canvas-navigation-tabs.md) | Local tab navigation and a live comparison pane over one worksheet session. | Proposed. |
 | [0045: Linked visualizations](0045-linked-visualizations.md) | Shared view choices over worksheet outputs, scenarios and original CSV rows. | Proposed. |
 | [0046: Portable investigations](0046-portable-investigations.md) | Linked selections, shared map and component inputs, guarded scenario saves and standalone offline presentation. | Proposed. |
+| [0047: Live canvas views](0047-live-canvas-views.md) | Cross-source panels, derived tables, selection lineage and portable snapshots. | Proposed. |
 
 ## Record lifecycle and template
 
