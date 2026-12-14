@@ -662,7 +662,56 @@ try {
   assert.deepEqual(rawRecord.indexedCsv.items, [
     { row: 50000, values: ["49999"] },
   ]);
-  await call("undo", { expectedDocumentId: linked.documentId });
+  // Bind the selected result, then move the brush. Both the derived value and
+  // ordinary downstream equation must update without another worksheet edit.
+  const bound = await call("edit_canvas", {
+    batch: {
+      expectedDocumentId: linked.documentId,
+      edits: [
+        {
+          operation: "bindIndexedQuantity",
+          dataset,
+          name: "selectedReading",
+          metric: { op: "sum", column: 2 },
+          as: "reading",
+        },
+        {
+          operation: "createEquation",
+          text: "halfReading = selectedReading / 2",
+          as: "half",
+        },
+      ],
+    },
+  });
+  const { reading, half } = bound.result.aliases;
+  const halfReading = async () =>
+    (await call("inspect_equation", { id: half })).region.quantity?.value;
+  await expect.poll(halfReading).toBe(-42);
+  const visibleBinding = (await call("inspect_canvas")).indexedDatasets.find(
+    (item) => item.id === dataset,
+  ).bindings[0];
+  assert.equal(visibleBinding.id, reading);
+  assert.equal(visibleBinding.status, "ready");
+  assert.equal(visibleBinding.result.value, -84);
+  const moved = await call("edit_canvas", {
+    batch: {
+      expectedDocumentId: bound.documentId,
+      edits: [
+        {
+          operation: "setIndexedSelection",
+          dataset: scatter,
+          selection: { row: 50000 },
+        },
+      ],
+    },
+  });
+  await expect.poll(halfReading).toBe(49999);
+  const returned = await call("undo", { expectedDocumentId: moved.documentId });
+  await expect.poll(halfReading).toBe(-42);
+  const unbound = await call("undo", {
+    expectedDocumentId: returned.documentId,
+  });
+  await call("undo", { expectedDocumentId: unbound.documentId });
   const restoredAnalysis = await call("inspect_canvas", {
     indexedCsv: { dataset, analysis: true },
   });

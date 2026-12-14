@@ -1,3 +1,4 @@
+import { bindingReading } from "./indexedBindings.ts";
 /** Disposable worksheet derivation. Accepted state, history and persistence stay in the document. */
 import {
   expressionBody,
@@ -60,11 +61,16 @@ const incompleteNumber = (text: string) =>
   /(?:^|[^A-Za-z_0-9.])(?:\d+\.(?!\d)|\d+(?:\.\d+)?[eE][+-]?(?![+-]?\d|[A-Za-z_]))(?=\s*(?:$|[)*/+^\-]|[A-Za-z]))/.test(
     text,
   );
+function effectiveText(page: Page, r: Region, c: Page["contexts"][number]) {
+  return r.indexedBinding
+    ? (bindingReading(page, r.id)?.text ?? r.text)
+    : (c.overrides[r.id] ?? c.base[r.id] ?? r.text);
+}
 export function effective(page: Page, context = page.active): Region[] {
   const c = page.contexts.find((c) => c.id === context)!;
   return page.regions.map((r) => ({
     ...r,
-    text: c.overrides[r.id] ?? c.base[r.id] ?? r.text,
+    text: effectiveText(page, r, c),
   }));
 }
 export const WORKSHEET_CACHE_LIMITS = Object.freeze({
@@ -320,7 +326,7 @@ export function createWorksheetProjection() {
     const c = page.contexts.find((c) => c.id === context)!;
     const selected = page.regions.map((r) => ({
       id: r.id,
-      text: c.overrides[r.id] ?? c.base[r.id] ?? r.text,
+      text: effectiveText(page, r, c),
       excluded: !!(r.data || r.indexedCsv || r.external || r.liveView),
       mathVersion: (r.mathVersion ?? 1) as MathVersion,
     }));
@@ -397,6 +403,16 @@ export function createWorksheetProjection() {
             undefined,
             row.mathVersion,
           ).calculation!,
+        );
+      // An authored variable must never fill a pending input, including a
+      // live CSV quantity waiting on its worker. __expr_ is reserved by parse.
+      else if (row.kind === "draft" && row.source && sources.__unfinished_value)
+        calculations.push(
+          prepareCalculation(
+            row.id,
+            row.source + " = __expr_unfinished_value",
+            row.mathVersion,
+          ),
         );
       else if (row.calculation) calculations.push(row.calculation);
     }

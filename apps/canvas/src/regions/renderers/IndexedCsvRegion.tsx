@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   ChartNoAxesCombined,
@@ -14,6 +14,7 @@ import type { IndexedCsv, IndexedCsvView } from "../indexedCsv";
 import { plotIndexedCsv, readIndexedRows } from "../indexedCsvStore";
 import { fitsCsvTable } from "../csvCapacity";
 import type { IndexedAnalysis } from "../indexedAnalysis";
+import { IndexedBindings, type BindingActions } from "./IndexedBindings";
 import { IndexedAnalysisEditor } from "./IndexedAnalysisEditor";
 import {
   IndexedAnalysisResult,
@@ -24,10 +25,11 @@ import { CsvChart } from "./CsvChart";
 import "../styles/csvChart.css";
 import "../styles/indexedCsv.css";
 
-type Props = {
+type Props = BindingActions & {
   source: IndexedCsv;
   view?: IndexedCsvView;
   analysis?: IndexedAnalysis;
+  showAnalysis?: { dataset: string };
   links?: AnalysisLinks;
   saveAnalysis: (analysis: IndexedAnalysis | null) => void;
   saveView: (view: IndexedCsvView | null) => void;
@@ -555,6 +557,8 @@ export function IndexedCsvRegion({
   refresh,
   collapsed,
   toggleCollapsed,
+  showAnalysis,
+  ...actions
 }: Props) {
   const [anchor, move] = useState(1);
   const [extractFrom, setExtractFrom] = useState<number>();
@@ -566,6 +570,12 @@ export function IndexedCsvRegion({
     setActive(!!analysis);
     setExtractFrom(undefined);
   }, [analysis]);
+  useEffect(() => {
+    if (showAnalysis) {
+      setActive(true);
+      setExtractFrom(undefined);
+    }
+  }, [showAnalysis]);
   function reveal(row: number) {
     move(row);
     setShowRows(true);
@@ -699,13 +709,25 @@ export function IndexedCsvRegion({
             <LinkedSelectionStatus source={source} links={links} raw />
           )}
           {analyzing ? (
-            <IndexedAnalysisResult
-              key={JSON.stringify(analysis)}
-              source={source}
-              analysis={analyzing}
-              links={links}
-              reveal={reveal}
-            />
+            <Fragment key={JSON.stringify(analysis)}>
+              <IndexedAnalysisResult
+                source={source}
+                analysis={analyzing}
+                links={
+                  links && { ...links, hasBindings: !!actions.bindings?.length }
+                }
+                reveal={reveal}
+              />
+              {actions.bind && (
+                <IndexedBindings
+                  source={source}
+                  analysis={analyzing}
+                  linked={links?.active}
+                  {...actions}
+                  bind={actions.bind}
+                />
+              )}
+            </Fragment>
           ) : extractFrom !== undefined ? (
             <ExtractRows
               source={source}

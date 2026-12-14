@@ -1,3 +1,4 @@
+import { validateIndexedBindings } from "./indexedBindings.ts";
 import { validateIndexedLinks } from "./indexedLinks.ts";
 import { planIndexedAnalysis } from "./indexedAnalysis.ts";
 import {
@@ -230,6 +231,7 @@ export function validateWorkspaceData(
         fail();
     }
   }
+  validateIndexedBindings(p);
   validateIndexedLinks(p.regions);
   for (const r of p.regions) {
     if (r.source) {

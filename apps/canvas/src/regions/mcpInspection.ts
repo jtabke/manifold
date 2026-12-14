@@ -4,6 +4,7 @@ import type { HeadlessWorkspace } from "../headless.ts";
 import { inspectCanvas } from "./assistantCanvas.ts";
 import { summarizeLiveView } from "./assistantLiveViews.ts";
 import { canvasSchemas } from "./canvasSchemas.ts";
+import { indexedLinks } from "./indexedLinks.ts";
 import { project } from "./worksheetProjection.ts";
 import type { RegionSession } from "./document.ts";
 import { McpError } from "./mcpProtocol.ts";
@@ -147,10 +148,18 @@ export function inspectMcpFocus(
       );
     const graph = new Map<string, string[]>();
     const projection = project(session.state);
-    for (const region of session.state.regions)
-      graph.set(region.id, [
-        ...new Set(Object.values(projection.bindings[region.id] ?? {})),
-      ]);
+    for (const region of session.state.regions) {
+      const inputs = new Set(
+        Object.values(projection.bindings[region.id] ?? {}),
+      );
+      if (region.indexedBinding) {
+        const { dataset } = region.indexedBinding;
+        inputs.add(dataset);
+        const { driver } = indexedLinks(session.state.regions, dataset);
+        if (driver) inputs.add(driver);
+      }
+      graph.set(region.id, [...inputs]);
+    }
     for (const [itemId] of session.document.items.entries()) {
       const revision = current(session.document, itemId);
       if (!revision) continue;
@@ -229,7 +238,7 @@ export function inspectMcpFocus(
       edges,
       truncated,
       semantics:
-        "Worksheet bindings and current local follow references. Pinned history and cross-document references are not traversed; visual connectors are not computational dependencies.",
+        "Worksheet bindings, indexed CSV quantities and their active selection sources, and current local follow references. Pinned history and cross-document references are not traversed; visual connectors are not computational dependencies.",
     };
   }
   throw new McpError("UNKNOWN_TOOL", "Unknown focused inspection tool");

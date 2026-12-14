@@ -1,3 +1,4 @@
+import { indexedTransform } from "./indexedTransforms.ts";
 import { validateCustomVisual } from "./customVisual.ts";
 import {
   validateIndexedMetric,
@@ -79,7 +80,12 @@ export function planIndexedAnalysis(
   const { headers, units } = splitHeaders(
     columns.map((i) => source.headers[i]),
   );
-  const expressions = appendDerivedColumns(headers, units, derive);
+  const expressions = appendDerivedColumns(
+    headers,
+    units,
+    derive,
+    indexedTransform,
+  );
   if (filters !== undefined) {
     if (!Array.isArray(filters)) throw Error("Use a list of filters.");
     for (const filter of filters) checkFilter(filter, headers.length);

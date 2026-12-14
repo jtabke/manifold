@@ -107,6 +107,7 @@ contexts require retained identity, and a reliable Keep/Undo requires one owner.
 | [0049: Local indexed CSV snapshots](0049-indexed-csv.md) | Separate immutable local columns from the portable document and preserve explicit row provenance. | Proposed. |
 | [0050: Full-source indexed analysis](0050-indexed-analysis.md) | Shared row arithmetic, grouped contributor scans and layered samples over local snapshots. | Proposed. |
 | [0051: Linked analyses](0051-linked-analyses.md) | Connect independent views through an exact source selection on a shared CSV snapshot. | Proposed. |
+| [0052: Live indexed quantities](0052-live-indexed-quantities.md) | Bind selected CSV measurements to worksheet equations and compose ordered transforms. | Proposed. |
 
 ## Record lifecycle and template
 

@@ -1,0 +1,282 @@
+import { freeze } from "@manifold/foundation";
+import { parse } from "../notebook/math.ts";
+import type { Page, Region } from "./document.ts";
+import type { IndexedAnalysis } from "./indexedAnalysis.ts";
+import type { queryIndexedCsv } from "./indexedCsvStore.ts";
+import type { PageEdit } from "./pageEdits.ts";
+import { detailAnalysis, indexedLinks } from "./indexedLinks.ts";
+import { fields } from "./queryColumns.ts";
+import {
+  indexedMetricText,
+  validateIndexedMetric,
+  type IndexedMetric,
+  type IndexedMetricResult,
+} from "./indexedMetrics.ts";
+
+export type IndexedBinding = {
+  dataset: string;
+  name: string;
+  metric: IndexedMetric;
+};
+export type IndexedBindingView = Omit<IndexedBinding, "dataset"> & {
+  id: string;
+  result?: IndexedMetricResult;
+  error?: string;
+};
+type Reading = { text?: string; result?: IndexedMetricResult; error?: string };
+
+// The projected page has its own immutable array identity. Never put worker
+// results into authored text, an Undo entry or a portable source descriptor.
+const readings = new WeakMap<Region[], ReadonlyMap<string, Reading>>();
+export function bindingReading(page: Page, id: string) {
+  return readings.get(page.regions)?.get(id);
+}
+export function indexedBindingViews(
+  page: Page,
+  dataset: string,
+): IndexedBindingView[] {
+  return page.regions.flatMap(({ id, indexedBinding: b }) => {
+    if (!b || b.dataset !== dataset) return [];
+    const reading = bindingReading(page, id);
+    return [
+      {
+        id,
+        name: b.name,
+        metric: b.metric,
+        ...(reading?.result && { result: reading.result }),
+        ...(reading?.error && { error: reading.error }),
+      },
+    ];
+  });
+}
+
+export function validateIndexedBinding(page: Page, binding: IndexedBinding) {
+  fields(binding, { dataset: true, name: true, metric: true });
+  const { dataset, name, metric } = binding;
+  const analysis = page.regions.find(
+    (r) => r.id === dataset && r.indexedCsv,
+  )?.indexedAnalysis;
+  if (!analysis)
+    throw Error(
+      "Keep the saved CSV analysis used by this quantity or remove the binding first.",
+    );
+  if (
+    typeof name !== "string" ||
+    !/^[A-Za-z_][A-Za-z_0-9]*$/.test(name) ||
+    ["__proto__", "constructor", "prototype"].includes(name) ||
+    name.length + 3 > 5000 ||
+    parse(name + " := 1", undefined, 3).name !== name
+  )
+    throw Error("Enter a valid worksheet quantity name.");
+  validateIndexedMetric(
+    metric,
+    analysis.columns.length + (analysis.derive?.length ?? 0),
+  );
+}
+
+export function validateIndexedBindings(page: Page) {
+  for (const region of page.regions) {
+    const b = region.indexedBinding;
+    if (b === undefined) continue;
+    validateIndexedBinding(page, b);
+    if (
+      region.text !== b.name + " :=" ||
+      region.mathVersion !== 3 ||
+      region.data ||
+      region.source ||
+      region.external ||
+      region.liveView ||
+      region.indexedCsv ||
+      page.links?.[region.id] ||
+      page.contexts.some(
+        (c) =>
+          c.base[region.id] !== undefined ||
+          c.overrides[region.id] !== undefined,
+      )
+    )
+      throw Error("Use the CSV binding controls to change a live quantity.");
+  }
+}
+
+/** Reordering a projection must not silently change a calculation. Source
+ * columns retain their CSV indices and formulas are identified by name. */
+export function remapIndexedBindings(
+  edit: PageEdit,
+  dataset: string,
+  previous: IndexedAnalysis,
+  next: IndexedAnalysis | null,
+) {
+  const remap = (index: number) => {
+    const missing = () =>
+      Error(
+        "A live quantity needs this column. Change or remove its binding first.",
+      );
+    if (!next) throw missing();
+    if (index < previous.columns.length) {
+      const pos = next.columns.indexOf(previous.columns[index]);
+      if (pos < 0) throw missing();
+      return pos;
+    }
+    const name = previous.derive![index - previous.columns.length].name;
+    const matches =
+      next.derive?.flatMap((d, i) =>
+        d.name === name ? [next.columns.length + i] : [],
+      ) ?? [];
+    if (matches.length === 1) return matches[0];
+    if (
+      matches.includes(index) &&
+      previous.derive?.[index - previous.columns.length].formula ===
+        next.derive?.[index - next.columns.length].formula
+    )
+      return index;
+    throw missing();
+  };
+  for (const r of edit.page.regions) {
+    const b = r.indexedBinding;
+    if (!b || b.dataset !== dataset) continue;
+    const m = b.metric;
+    const metric =
+      "x" in m
+        ? { ...m, column: remap(m.column), x: remap(m.x) }
+        : { ...m, column: remap(m.column) };
+    edit.region(r.id)!.indexedBinding = { ...b, metric };
+  }
+}
+
+function plans(page: Page) {
+  const datasets = new Set(
+    page.regions.flatMap((r) =>
+      r.indexedBinding ? [r.indexedBinding.dataset] : [],
+    ),
+  );
+  return [...datasets].map((dataset) => {
+    const region = page.regions.find((r) => r.id === dataset)!;
+    const source = region.indexedCsv!;
+    const analysis = detailAnalysis(region.indexedAnalysis!);
+    const bindings = indexedBindingViews(page, dataset);
+    // The originating chart keeps its visual context. Its quantities, like
+    // peer quantities, always describe the active selection.
+    const { active } = indexedLinks(page.regions, dataset);
+    const request = {
+      offset: 0,
+      limit: 1,
+      metrics: bindings.map((b) => b.metric),
+      ...(active && { linked: active }),
+    };
+    const key = JSON.stringify([
+      source,
+      analysis,
+      request,
+      bindings.map((b) => [b.id, b.name]),
+    ]);
+    return { dataset, source, analysis, bindings, request, key };
+  });
+}
+type Plan = ReturnType<typeof plans>[number];
+type Scan = {
+  key: string;
+  controller: AbortController;
+  results?: Map<string, Reading>;
+};
+
+/** Session-owned adapter. Only accepted pages schedule scans. Synchronous
+ * draft readers can reuse results only for the exact same dependencies. */
+export function indexedBindingRuntime(
+  query: typeof queryIndexedCsv,
+  notify: () => void,
+) {
+  const scans = new Map<string, Scan>();
+  let views = new WeakMap<Page, Page>();
+  let jobs = new WeakMap<Region[], Plan[]>();
+  function tasks(page: Page) {
+    let values = jobs.get(page.regions);
+    if (!values) jobs.set(page.regions, (values = plans(page)));
+    return values;
+  }
+  async function run(plan: Plan, scan: Scan) {
+    const { dataset, source, analysis, request, bindings } = plan;
+    const result = new Map<string, Reading>();
+    try {
+      const { metrics } = await query(
+        source,
+        analysis,
+        request,
+        scan.controller.signal,
+      );
+      if (!metrics || metrics.length !== bindings.length)
+        throw Error(
+          "The CSV calculation did not return all requested quantities.",
+        );
+      bindings.forEach(({ id, name }, i) => {
+        const value = metrics[i];
+        try {
+          if (value.value === null || value.error)
+            throw Error(value.error || "No matching numeric observations.");
+          result.set(
+            id,
+            freeze({ result: value, text: indexedMetricText(name, value) }),
+          );
+        } catch (error) {
+          result.set(
+            id,
+            freeze({ result: value, error: (error as Error).message }),
+          );
+        }
+      });
+    } catch (error) {
+      for (const { id } of bindings)
+        result.set(
+          id,
+          freeze({
+            error:
+              error instanceof Error
+                ? error.message
+                : "Could not read this CSV.",
+          }),
+        );
+    }
+    if (scans.get(dataset) !== scan || scan.controller.signal.aborted) return;
+    scan.results = result;
+    views = new WeakMap();
+    notify();
+  }
+  return {
+    sync(page: Page) {
+      const pending = tasks(page);
+      for (const [id, scan] of scans)
+        if (!pending.some((p) => p.dataset === id && p.key === scan.key)) {
+          scans.delete(id);
+          scan.controller.abort();
+          views = new WeakMap();
+        }
+      for (const plan of pending) {
+        if (scans.has(plan.dataset)) continue;
+        const scan = { key: plan.key, controller: new AbortController() };
+        scans.set(plan.dataset, scan);
+        void run(plan, scan);
+      }
+    },
+    view(page: Page): Page {
+      const previous = views.get(page);
+      if (previous) return previous;
+      const resolved = new Map<string, Reading>();
+      for (const plan of tasks(page)) {
+        const scan = scans.get(plan.dataset);
+        if (scan?.key === plan.key && scan.results)
+          for (const [id, result] of scan.results) resolved.set(id, result);
+      }
+      if (!resolved.size) return page;
+      const next = Object.freeze({ ...page, regions: page.regions.slice() });
+      Object.freeze(next.regions);
+      readings.set(next.regions, resolved);
+      views.set(page, next);
+      return next;
+    },
+    dispose() {
+      for (const s of scans.values()) s.controller.abort();
+      scans.clear();
+      jobs = new WeakMap();
+      views = new WeakMap();
+    },
+  };
+}

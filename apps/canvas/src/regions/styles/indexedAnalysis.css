@@ -292,3 +292,99 @@
   fill-opacity: 0.12;
   stroke-dasharray: 4 2;
 }
+.ia-bindings,
+.ia-binding-values,
+.ia-binding-values > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ia-bindings {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--canvas-border);
+}
+.ia-binding-values {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.ia-binding-values > div {
+  background: var(--canvas-accent-tint);
+  border-radius: 6px;
+  gap: 0;
+}
+.er-app .ia-bindings button {
+  flex: none;
+  padding: 4px 6px;
+  font-size: 12px;
+  color: var(--canvas-accent);
+  white-space: nowrap;
+}
+.ia-bindings button span {
+  overflow: hidden;
+  max-width: 132px;
+  text-overflow: ellipsis;
+}
+.csv-chart-editor.ia-binding-dialog {
+  width: min(460px, calc(100vw - 24px));
+}
+.ia-binding-dialog footer {
+  flex-wrap: wrap;
+}
+.ia-metric-preview {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--canvas-bg);
+  font-variant-numeric: tabular-nums;
+}
+.ia-metric-preview strong {
+  font-size: 17px;
+  font-weight: 600;
+}
+.ia-metric-preview .ia-loading {
+  min-height: 46px;
+}
+.ia-binding-dialog small {
+  color: var(--canvas-muted);
+  font-size: 12px;
+}
+.ia-binding-dialog [role="alert"] {
+  color: var(--canvas-danger);
+}
+.ia-binding-dialog .csv-viz-body {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 410px) {
+  .ia-binding-dialog .csv-viz-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.er-app .ia-live-quantity {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 8px;
+  font-size: 20px;
+  color: var(--canvas-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ia-live-quantity svg {
+  align-self: center;
+  color: var(--canvas-accent);
+}
+.ia-live-quantity span,
+.ia-live-quantity strong {
+  color: var(--canvas-text);
+  font-weight: 500;
+}
+
+.ia-controls select.ia-transform {
+  width: 112px;
+  font-size: 12px;
+  color: var(--canvas-accent);
+}

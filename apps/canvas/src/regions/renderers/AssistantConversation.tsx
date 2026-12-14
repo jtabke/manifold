@@ -98,6 +98,10 @@ function ProposalReview({
       ...change,
       kind: "Investigation",
     })),
+    ...(proposal.diff.canvas.indexedBindings ?? []).map((change) => ({
+      ...change,
+      kind: "Live CSV quantity",
+    })),
     ...(proposal.diff.canvas.indexedViews ?? []).map((change) => ({
       ...change,
       kind:

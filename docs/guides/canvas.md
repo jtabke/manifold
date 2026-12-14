@@ -64,6 +64,9 @@ Select a mark to inspect its source row or the records in a group.
 Choose **Add linked view** to [connect charts and tables](live-table.md#link-charts-and-tables).
 In a linked analysis, select a mark or drag a numeric range to filter
 the others. Shift-select a mark to inspect it. **Clear** restores all results.
+Choose **Bind quantity** to [use the selection in worksheet equations](live-table.md#bind-a-live-worksheet-quantity).
+For a running average or a rate of change, [transform a sequence](live-table.md#transform-a-sequence)
+in the analysis editor.
 **Extract** copies a range and chosen columns into a portable worksheet
 table for equation bindings, joins and investigations.
 

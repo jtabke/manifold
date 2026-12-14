@@ -14,6 +14,7 @@ import {
   type IndexedSelection,
 } from "../indexedSelection";
 import type { IndexedCsv } from "../indexedCsv";
+import type { IndexedMetric } from "../indexedMetricSchema";
 import type {
   IndexedAnalysis,
   AnalysisItem,
@@ -26,6 +27,7 @@ import { columnLabels } from "./LiveQueryEditor";
 type Input = { source: IndexedCsv; analysis: IndexedAnalysis };
 export type AnalysisLinks = {
   count: number;
+  hasBindings?: boolean;
   active?: IndexedFilter;
   driving: boolean;
   add: () => void;
@@ -109,15 +111,28 @@ const pageSize = 8;
 const fmt = (n: number) => n.toLocaleString();
 
 export function useAnalysisResult(
-  { source, analysis, linked }: Input & { linked?: IndexedFilter },
+  {
+    source,
+    analysis,
+    linked,
+    metric,
+  }: Input & { linked?: IndexedFilter; metric?: IndexedMetric },
   offset = 0,
   membersOf?: number,
   preview = false,
   disabled = false,
 ) {
   const request = useMemo(
-    () => ({ source, analysis, offset, membersOf, linked }),
-    [source, analysis, offset, membersOf, linked?.analysis, linked?.selection],
+    () => ({ source, analysis, offset, membersOf, linked, metric }),
+    [
+      source,
+      analysis,
+      offset,
+      membersOf,
+      linked?.analysis,
+      linked?.selection,
+      metric,
+    ],
   );
   const [state, setState] = useState<{
     request: typeof request;
@@ -138,7 +153,8 @@ export function useAnalysisResult(
           {
             offset,
             ...(linked && { linked }),
-            limit: pageSize,
+            limit: metric ? 1 : pageSize,
+            ...(metric && { metrics: [metric] }),
             ...(membersOf !== undefined
               ? { membersOf }
               : analysis.visual
@@ -182,12 +198,16 @@ export function AnalysisStatus({ reading }: { reading: Reading }) {
       {reading.error ? (
         <>
           <span role="alert">{reading.error}</span>
-          <button onClick={reading.retry}>Retry</button>
+          <button type="button" onClick={reading.retry}>
+            Retry
+          </button>
         </>
       ) : (
         <>
           <span role="status">Scanning source rows…</span>
-          <button onClick={reading.cancel}>Stop</button>
+          <button type="button" onClick={reading.cancel}>
+            Stop
+          </button>
         </>
       )}
     </div>
@@ -241,7 +261,11 @@ export function AnalysisTable({
                           ? "Select group " + item.row
                           : "Select source row " + item.sourceRow
                       }
-                      title="Filter linked views"
+                      title={
+                        links.hasBindings
+                          ? "Filter worksheet quantities and linked views"
+                          : "Filter linked views"
+                      }
                       aria-pressed={!!selected}
                       onClick={() => links.select(pickRow(item))}
                     >
@@ -355,7 +379,9 @@ export function AnalysisVisual({
             " · "
           : ""}
         {links
-          ? "Select a mark to filter linked views · Shift-select to inspect"
+          ? links.hasBindings
+            ? "Select to update quantities · Shift-select to inspect"
+            : "Select a mark to filter linked views · Shift-select to inspect"
           : analysis.group
             ? "Rows identify groups"
             : "Rows identify source records"}
@@ -414,7 +440,8 @@ function ResultPage({
   showChart: (on: boolean) => void;
   reveal: (row: number) => void;
 }) {
-  const interactive = links && links.count > 1 ? links : undefined;
+  const interactive =
+    links && (links.count > 1 || links.hasBindings) ? links : undefined;
   const [offset, setOffset] = useState(0);
   const [group, setGroup] = useState<{ row: number; offset: number }>();
   const start = group?.offset ?? offset;
@@ -452,7 +479,7 @@ function ResultPage({
             </div>
           )
         )}
-        {interactive && (
+        {interactive && interactive.count > 1 && (
           <span className="ia-link-count">
             <Link2 size={14} />
             {interactive.count} linked
@@ -467,7 +494,7 @@ function ResultPage({
             Add linked view
           </button>
         )}
-        {interactive && (
+        {interactive && interactive.count > 1 && (
           <button
             aria-label="Unlink view"
             title="Keep this view independent"

@@ -80,7 +80,10 @@ export function useCanvasExploration({
       revertExploration();
     }
   }, [page, exploration]);
+  const bound = (id: string) =>
+    page.regions.some((r) => r.id === id && r.indexedBinding);
   const exploreValue = (id: string, value: number, anchor?: Element) => {
+    if (bound(id)) return;
     try {
       if (session.document !== version)
         throw Error("The worksheet changed. Try again.");
@@ -117,7 +120,7 @@ export function useCanvasExploration({
     requested?: VariationRange,
     initial?: number,
   ) => {
-    if (variation?.input === id && exploration) return;
+    if (bound(id) || (variation?.input === id && exploration)) return;
     const statement = accepted.statements.get(id);
     const quantity = statement && accepted.solved.values.get(statement.name);
     if (
@@ -152,6 +155,7 @@ export function useCanvasExploration({
       q = s && p.solved.values.get(s.name);
     if (
       !scrubEnabled ||
+      bound(id) ||
       !s ||
       !q ||
       p.kinds[id] !== "quantity" ||

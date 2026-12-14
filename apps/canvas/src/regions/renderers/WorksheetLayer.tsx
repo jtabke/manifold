@@ -1,3 +1,5 @@
+import { bindingReading, indexedBindingViews } from "../indexedBindings";
+import type { IndexedMetric } from "../indexedMetrics";
 import { indexedLinks } from "../indexedLinks";
 import type { IndexedSelection } from "../indexedSelection";
 import type { IndexedAnalysis } from "../indexedAnalysis";
@@ -122,6 +124,14 @@ function WorksheetCommands({
 
 type SheetData = {
   indexed: {
+    showAnalysis?: { dataset: string };
+    bind: (
+      dataset: string,
+      name: string,
+      metric: IndexedMetric,
+      id?: string,
+    ) => void;
+    removeBinding: (id: string) => void;
     addLinked: (id: string) => void;
     unlink: (id: string) => void;
     select: (id: string, selection: IndexedSelection | null) => void;
@@ -301,6 +311,7 @@ export function WorksheetLayer({
   }, [page.dataRelations]);
   return page.regions.map((region) => {
     const id = region.id,
+      reading = region.indexedBinding ? bindingReading(page, id) : undefined,
       links = region.indexedAnalysis
         ? indexedLinks(page.regions, id)
         : undefined,
@@ -472,6 +483,30 @@ export function WorksheetLayer({
         )}
         {editing === id ? (
           editor.render(id)
+        ) : region.indexedBinding ? (
+          <button
+            className="ia-live-quantity"
+            aria-label={"Show source for " + region.indexedBinding.name}
+            title={
+              reading?.error ?? "Show the source analysis and edit this binding"
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              editor.begin(id);
+            }}
+          >
+            <Link2 size={15} />
+            <span>{region.indexedBinding.name}</span> =
+            <strong>
+              {reading?.error
+                ? "Unavailable"
+                : !reading
+                  ? "Calculating…"
+                  : error
+                    ? "Check name"
+                    : displayWorksheetValue(q, region.displayUnit)}
+            </strong>
+          </button>
         ) : region.liveView ? (
           <LiveViewCard
             page={page}
@@ -487,6 +522,17 @@ export function WorksheetLayer({
             key={region.indexedCsv.key}
             source={region.indexedCsv}
             analysis={region.indexedAnalysis}
+            showAnalysis={
+              data.indexed.showAnalysis?.dataset === id
+                ? data.indexed.showAnalysis
+                : undefined
+            }
+            bindings={indexedBindingViews(page, id)}
+            bind={(name, metric, existing) =>
+              data.indexed.bind(id, name, metric, existing)
+            }
+            removeBinding={data.indexed.removeBinding}
+            revealBinding={data.traceLive}
             links={
               links && {
                 count: links.ids.length,
@@ -772,55 +818,57 @@ export function WorksheetLayer({
               follow={(row) => data.follow(dataRelation, row)}
             />
           )}
-        {error && editing !== id && (
-          <details
-            className="er-region-error"
-            key={error}
-            onClick={(e) => e.stopPropagation()}
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget))
-                e.currentTarget.open = false;
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                e.currentTarget.open = false;
-                e.currentTarget.querySelector("summary")?.focus();
-              }
-            }}
-            onToggle={(e) => {
-              if (e.currentTarget.open)
-                revealCanvasElement(
-                  e.currentTarget.querySelector(".er-region-error-details"),
-                  { block: "nearest", inline: "nearest" },
-                );
-            }}
-          >
-            <summary aria-label={error} title={error}>
-              !
-            </summary>
-            <div
-              className="er-region-error-details"
-              role="status"
-              style={{ maxWidth }}
+        {error &&
+          (!region.indexedBinding || reading?.text) &&
+          editing !== id && (
+            <details
+              className="er-region-error"
+              key={error}
+              onClick={(e) => e.stopPropagation()}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget))
+                  e.currentTarget.open = false;
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.open = false;
+                  e.currentTarget.querySelector("summary")?.focus();
+                }
+              }}
+              onToggle={(e) => {
+                if (e.currentTarget.open)
+                  revealCanvasElement(
+                    e.currentTarget.querySelector(".er-region-error-details"),
+                    { block: "nearest", inline: "nearest" },
+                  );
+              }}
             >
-              {error}
-              {s &&
-                references(s.expression)
-                  .filter((name) => !p.sources[name])
-                  .slice(0, 1)
-                  .map((name) => (
-                    <button
-                      key={name}
-                      onClick={() => editor.defineMissing(name)}
-                    >
-                      Define {name} here <Plus size={11} />
-                    </button>
-                  ))}
-            </div>
-          </details>
-        )}
+              <summary aria-label={error} title={error}>
+                !
+              </summary>
+              <div
+                className="er-region-error-details"
+                role="status"
+                style={{ maxWidth }}
+              >
+                {error}
+                {s &&
+                  references(s.expression)
+                    .filter((name) => !p.sources[name])
+                    .slice(0, 1)
+                    .map((name) => (
+                      <button
+                        key={name}
+                        onClick={() => editor.defineMissing(name)}
+                      >
+                        Define {name} here <Plus size={11} />
+                      </button>
+                    ))}
+              </div>
+            </details>
+          )}
         {kind === "note" &&
           !region.liveView &&
           !region.data &&

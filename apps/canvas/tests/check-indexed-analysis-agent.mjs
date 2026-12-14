@@ -117,6 +117,23 @@ try {
     command.properties.analysis.anyOf[1],
   );
   assert.equal(schema.properties.indexedCsv.properties.membersOf.minimum, 1);
+  for (const name of ["bindIndexedQuantity", "setIndexedMetric"]) {
+    assert.ok(capabilities.canvas.indexedBindings.includes(name));
+    const shape = capabilities.editSchema.properties.edits.items.oneOf.find(
+      (e) => e.properties.operation.const === name,
+    );
+    assert.equal(shape.additionalProperties, false);
+    assert.deepEqual(
+      shape.properties.metric,
+      schema.properties.indexedCsv.properties.metrics.items,
+    );
+    assert.ok(shape.required.includes("metric"));
+    assert.ok(
+      shape.required.includes(
+        name === "bindIndexedQuantity" ? "dataset" : "region",
+      ),
+    );
+  }
   for (const name of [
     "addLinkedAnalysis",
     "setIndexedSelection",
@@ -140,6 +157,12 @@ try {
   }
   await assert.rejects(query({ analysis: true }));
   for (const invalid of [
+    { metrics: [] },
+    { metrics: null },
+    { metrics: [{ op: "sum", column: 4 }] },
+    { metrics: [{ op: "mean", column: 1, x: 2 }] },
+    { metrics: [{ op: "integral", column: 1 }] },
+    { metrics: [{ op: "interpolate", column: 1, x: 2, at: "3" }] },
     { analysis: false },
     { analysis: null },
     { analysis: { ...analysis, columns: [7, 7] } },
@@ -164,6 +187,31 @@ try {
   ])
     await assert.rejects(query(invalid));
   assert.equal(scans, 0);
+  assert.match(capabilities.canvas.indexedAnalysis, /rollingMean/);
+  const sequence = await query({
+    analysis: {
+      columns: [0, 1],
+      derive: [
+        { name: "moving", formula: "rollingMean(c1, 2)" },
+        { name: "change", formula: "derivative(c2, c0)" },
+        { name: "twice", formula: "c3 * 2" },
+      ],
+    },
+    metrics: [{ op: "max", column: 4 }],
+  });
+  assert.deepEqual(
+    sequence.items.map((r) => r.values[4]),
+    [null, null, 3, 4],
+  );
+  assert.equal(sequence.metrics[0].value, 4);
+  await assert.rejects(
+    query({
+      analysis: {
+        columns: [0, 1],
+        derive: [{ name: "bad", formula: "rollingMean(c1, 0)" }],
+      },
+    }),
+  );
   const page = await query({}, { limit: 1 });
   assert.equal(page.matched, 3);
   assert.equal(page.total, 2);
@@ -308,6 +356,27 @@ try {
   );
   assert.equal((await query({ analysis: true })).filteredBy, undefined);
   assert.equal((await query({ analysis: true })).total, 2);
+  // On the driver, a metric preview follows the selection while the ordinary
+  // chart stays in context. Here B has power [4,8] at trials [2,4].
+  const fit = await query({
+    analysis: true,
+    metrics: [
+      { op: "slope", x: 2, column: 1 },
+      { op: "interpolate", x: 2, column: 1, at: 3 },
+      { op: "max", column: 3 },
+    ],
+  });
+  assert.equal(fit.filteredBy, dataset);
+  assert.equal(fit.matched, 2);
+  assert.deepEqual(
+    fit.metrics.map((m) => m.value),
+    [2, 6, 16],
+  );
+  assert.deepEqual(
+    fit.metrics.map((m) => m.count),
+    [2, 2, 2],
+  );
+  assert.equal(fit.metrics[1].unit, "W");
   const projected = await query({
     dataset: table.id,
     analysis: { columns: [0] },
@@ -380,6 +449,129 @@ try {
   );
   s.undo();
   assert.deepEqual(s.state, saved);
+  // Live quantities remain ordinary equation inputs after each asynchronous
+  // scan. The stored worksheet region records intent, never a cached answer.
+  const unwatch = s.watchIndexedBindings(reads.queryIndexedCsv);
+  const bind = {
+    operation: "bindIndexedQuantity",
+    dataset,
+    name: "peakPower",
+    metric: { op: "max", column: 3 },
+    as: "peak",
+  };
+  const revise = (region, metric) => ({
+    operation: "setIndexedMetric",
+    region,
+    metric,
+  });
+  for (const bad of [
+    { ...bind, name: "bad name" },
+    { ...bind, metric: { op: "min", column: -1 } },
+    { ...bind, metric: { op: "slope", column: 1 } },
+    { ...bind, result: { value: 2 } },
+    { ...bind, dataset: "missing" },
+    revise(dataset, { op: "count", column: 0 }),
+  ]) {
+    await assert.rejects(change(bad));
+    assert.deepEqual(s.state, saved);
+  }
+  await assert.rejects(change(bind, { ...bind, as: "duplicate" }));
+  await assert.rejects(
+    change(bind, revise("$peak", { op: "bogus", column: 0 })),
+  );
+  assert.deepEqual(s.state, saved);
+  assistant.begin("binding", "reviewed-edits");
+  const proposalBinding = await assistant.tool("binding", "prepare_edit", {
+    batch: batch(bind),
+    explanation: "Use peak power as a worksheet quantity",
+  });
+  assert.equal(proposalBinding.status, "pending");
+  const bindingChange = assistantReviewChanges(proposalBinding).find(
+    (row) => row.kind === "Live CSV quantity",
+  );
+  assert.equal(bindingChange.label, "peakPower");
+  assert.match(bindingChange.after, /max\(c3\).*lab.csv/);
+  assert.equal(bindingChange.before, null);
+  assert.ok(!JSON.stringify(proposalBinding).includes(source.key));
+  assert.deepEqual(s.state, saved);
+  assistant.apply(proposalBinding.id);
+  assistant.end("binding");
+  const bound = async () =>
+    (await call("inspect_canvas")).indexedDatasets[0].bindings?.[0];
+  const settled = async () => {
+    for (let i = 0; i < 100; i++) {
+      const view = await bound();
+      if (view?.status !== "pending") return view;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw Error("The live worksheet binding did not settle.");
+  };
+  const initialBinding = await settled();
+  const peak = initialBinding.id;
+  assert.equal(peak, bindingChange.id);
+  assert.equal(initialBinding.status, "ready");
+  assert.deepEqual(initialBinding.metric, bind.metric);
+  assert.equal(initialBinding.result.value, 16);
+  const beforeNote = scans;
+  assistant.begin("note", "reviewed-edits");
+  const note = await assistant.tool("note", "prepare_edit", {
+    batch: batch({ operation: "createNote", text: "Bench reading" }),
+    explanation: "Keep the measurement visible",
+  });
+  assert.ok(!note.diff.regions.some((r) => r.id === peak));
+  assert.ok(!note.validation.issues.some((issue) => issue.target === peak));
+  assert.equal(scans, beforeNote);
+  assistant.end("note");
+  const equation = await call("inspect_equation", { id: peak });
+  assert.equal(equation.region.quantity.value, 16);
+  assert.equal(equation.region.editable, false);
+  await assert.rejects(
+    change({
+      operation: "updateEquation",
+      region: peak,
+      text: "peakPower = 0",
+    }),
+  );
+  const dependent = await change({
+    operation: "createEquation",
+    text: "halfPeak = peakPower / 2",
+    as: "half",
+  });
+  const half = dependent.result.aliases.half;
+  const answer = async () =>
+    (await call("inspect_equation", { id: half })).region.quantity?.value;
+  assert.equal(await answer(), 8);
+  const dependencies = await call("inspect_dependencies", { id: half });
+  assert.ok(dependencies.nodes.some((node) => node.id === dataset));
+  await assert.rejects(change({ operation: "deleteObjects", ids: [peak] }));
+  await assert.rejects(change({ operation: "deleteObjects", ids: [dataset] }));
+  let finishScan;
+  delay = new Promise((resolve) => {
+    finishScan = resolve;
+  });
+  await change(select(dataset, { keys: ["A"] }));
+  const pendingReading = await bound();
+  assert.equal(pendingReading.status, "pending");
+  assert.equal(pendingReading.result, undefined);
+  assert.equal(await answer(), undefined);
+  finishScan();
+  delay = undefined;
+  assert.equal((await settled()).result.value, 12);
+  assert.equal(await answer(), 6);
+  await change(revise(peak, { op: "slope", column: 1, x: 2 }));
+  assert.equal((await settled()).status, "error");
+  assert.equal(await answer(), undefined);
+  await change(select(dataset, null));
+  assert.equal((await settled()).result.value, 2);
+  assert.equal(await answer(), 1);
+  await change({ operation: "deleteObjects", ids: [half, peak] });
+  assert.equal(await bound(), undefined);
+  s.undo();
+  assert.equal((await settled()).id, peak);
+  assert.equal(await answer(), 1);
+  for (let i = 0; i < 5; i++) s.undo();
+  unwatch();
+  assert.deepEqual(s.state, saved);
   await change({ ...edit, analysis: null });
   await assert.rejects(query({ analysis: true }));
   s.undo();
@@ -416,5 +608,5 @@ try {
   s.dispose();
 }
 console.log(
-  "Indexed analysis agent schema, full-source reads, sampled marks, member paging, linked views, review, Undo and cancellation pass.",
+  "Indexed analysis agent schema, full-source reads, sampled marks, member paging, linked views, live quantities, review, Undo and cancellation pass.",
 );

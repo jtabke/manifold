@@ -1,4 +1,5 @@
 import { freeze } from "@manifold/foundation";
+import type { IndexedMetric } from "./indexedMetricSchema.ts";
 import { indexedLinks } from "./indexedLinks.ts";
 import type { RegionSession } from "./document.ts";
 import type { CsvData } from "./dataSources.ts";
@@ -144,7 +145,15 @@ export async function inspectIndexedCsv(
   const plot = Object.hasOwn(request, "view");
   const query = Object.hasOwn(request, "analysis");
   const allowed = query
-    ? ["dataset", "analysis", "columns", "valueOffset", "membersOf", "buckets"]
+    ? [
+        "dataset",
+        "analysis",
+        "columns",
+        "valueOffset",
+        "membersOf",
+        "buckets",
+        "metrics",
+      ]
     : plot
       ? ["dataset", "view", "buckets"]
       : ["dataset", "columns", "valueOffset"];
@@ -171,9 +180,14 @@ export async function inspectIndexedCsv(
       session.state.regions,
       dataset as string,
     );
-    const linked = driver !== dataset ? active : undefined;
+    // Unlike the selecting chart, a worksheet binding always follows the
+    // selection. A metrics preview uses that same population for the rows.
+    const metrics = request.metrics as IndexedMetric[] | undefined;
+    const linked =
+      metrics !== undefined || driver !== dataset ? active : undefined;
     const range = {
       ...(linked ? { linked } : {}),
+      ...(metrics !== undefined ? { metrics } : {}),
       offset,
       limit,
       ...(buckets === undefined ? {} : { buckets }),
@@ -202,6 +216,7 @@ export async function inspectIndexedCsv(
     return freeze({
       ...info,
       ...(linked ? { filteredBy: driver } : {}),
+      ...(result.metrics ? { metrics: result.metrics } : {}),
       columns,
       columnsOmitted: width - columns.length,
       headers: columns.map((i) => result.headers[i]),

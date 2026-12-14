@@ -1,3 +1,4 @@
+import { bindingReading } from "./regions/indexedBindings.ts";
 /** Scoped synchronous domain operations. The caller supplies lifetime/conflict guards. */
 import * as f from "@manifold/foundation";
 import type { RegionSession, Point } from "./regions/document.ts";
@@ -38,7 +39,11 @@ export function worksheetSnapshot(session: RegionSession) {
     context: page.active,
     regions: effective(page).map((region) => {
       const statement = projection.statements.get(region.id);
-      const diagnostic = projection.errors.get(region.id) ?? null;
+      const reading = region.indexedBinding && bindingReading(page, region.id);
+      const diagnostic =
+        region.indexedBinding && !reading?.text
+          ? (reading?.error ?? "Waiting for the local CSV calculation.")
+          : (projection.errors.get(region.id) ?? null);
       const quantity =
         !diagnostic && statement
           ? projection.solved.values.get(statement.name)
@@ -56,7 +61,9 @@ export function worksheetSnapshot(session: RegionSession) {
         ...(region.equationWidth !== undefined
           ? { equationWidth: region.equationWidth }
           : {}),
-        name: statement?.anonymous ? null : (statement?.name ?? null),
+        name: statement?.anonymous
+          ? null
+          : (statement?.name ?? region.indexedBinding?.name ?? null),
         quantity: quantity ? { ...quantity, unit: unitLabel(quantity) } : null,
         diagnostic,
         constraint: projection.solved.constraints.get(region.id) ?? null,
@@ -64,6 +71,7 @@ export function worksheetSnapshot(session: RegionSession) {
           !region.liveView &&
           !region.data &&
           !region.indexedCsv &&
+          !region.indexedBinding &&
           !region.external &&
           !region.source,
       };
@@ -118,6 +126,7 @@ export function createHeadlessEdits(
       region.liveView ||
       region.data ||
       region.indexedCsv ||
+      region.indexedBinding ||
       region.external ||
       region.source
     )

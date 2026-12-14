@@ -251,6 +251,26 @@ export function assistantReviewChanges(
         ].join(" · "),
     );
   }
+  for (const { id, before, after } of canvas.indexedBindings ?? []) {
+    const placement = changes.get(id);
+    const change = add(
+      id,
+      "Live CSV quantity",
+      (after ?? before!).name,
+      before,
+      after,
+      ({ metric, source, dataset }) => {
+        const inputs = ["c" + metric.column];
+        if ("x" in metric) inputs.push("x=c" + metric.x);
+        if ("at" in metric) inputs.push("at=" + metric.at);
+        return (
+          metric.op + "(" + inputs.join(", ") + ") · " + (source || dataset)
+        );
+      },
+    );
+    if (placement?.at) change.at = placement.at;
+    if (placement?.previousAt) change.previousAt = placement.previousAt;
+  }
   for (const { id, before, after } of canvas.indexedViews ?? []) {
     const analysisChanged = !sameJson(before?.analysis, after?.analysis);
     const viewChanged = !sameJson(before?.view ?? null, after?.view ?? null);
@@ -271,7 +291,8 @@ export function assistantReviewChanges(
         if (linksChanged) {
           if (!links) parts.push("Independent");
           else {
-            parts.push(links.ids.length + " linked views");
+            if (links.ids.length > 1)
+              parts.push(links.ids.length + " linked views");
             const choice = links.selection;
             if (choice) {
               if ("row" in choice) parts.push("Source row " + choice.row);

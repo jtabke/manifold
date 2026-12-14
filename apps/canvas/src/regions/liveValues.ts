@@ -28,12 +28,28 @@ export function canonical(q: Quantity) {
   return { ...q, value: q.absolute ? 273.15 + 1 : 1 };
 }
 
+/** An optional trusted sequence step, compiled from a validated formula.
+ * Each evaluation gets fresh state and publishes its unit before its first value. */
+export type DerivedTransform = {
+  columns: number[];
+  prepare: (
+    units: string[],
+    index: number,
+  ) => {
+    compute: (values: Value[]) => Value;
+    finish?: () => void;
+  };
+};
+
 /** Units and domain errors survive block boundaries. A valid later observation
  * can establish a column's units even when its entire first block is missing. */
 export function prepareDerivedValues(
   units: string[],
   first: number,
-  expressions: { expression: Expression; columns: number[] }[],
+  expressions: (
+    | { expression: Expression; columns: number[] }
+    | DerivedTransform
+  )[],
   quantities = new Map<number, Quantity>(),
 ) {
   function unit(index: number) {
@@ -41,9 +57,11 @@ export function prepareDerivedValues(
     if (!one) quantities.set(index, (one = measurementUnit(units[index])));
     return one;
   }
-  const formulas = expressions.map(({ expression, columns }, i) => {
+  const formulas = expressions.map((step, i) => {
     const index = first + i;
-    for (const c of columns) if (c < first) unit(c);
+    for (const c of step.columns) if (c < first) unit(c);
+    if ("prepare" in step) return step.prepare(units, index);
+    const { expression, columns } = step;
     let result: Quantity | undefined, firstError: unknown;
     function compute(values: Value[]) {
       for (const c of columns) if (typeof values[c] !== "number") return null;
@@ -86,7 +104,7 @@ export function prepareDerivedValues(
       for (const formula of formulas) values.push(formula.compute(values));
     },
     finish(group?: Group) {
-      for (const formula of formulas) formula.finish();
+      for (const formula of formulas) formula.finish?.();
       if (group?.op === "sum" && unit(group.column).absolute)
         throw Error(
           "Use a temperature difference in K or select mean for absolute temperatures.",

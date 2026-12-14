@@ -239,6 +239,13 @@ Read `indexedCsv.headers`, `units`, `matched` (passing source records),
 result `row`, `memberCount`, `values` and, for individual observations,
 the original one-based `sourceRow`.
 
+An `analysis.derive` entry can use a complete sequence formula such as
+`rollingMean(c1, 5)`, `rollingStdev(c1, 5)`, `derivative(c1, c0)` or
+`cumulativeIntegral(c1, c0)`. Reference its output by position in a later
+formula. [Sequence transforms](../guides/live-table.md#transform-a-sequence)
+run in file order before selection and filters. Use a positive integer
+window size, at least two for sample standard deviation.
+
 To retain the analysis, use `setIndexedAnalysis` with `dataset` and the
 complete `analysis` object in a guarded batch. Use `analysis: null` to clear
 it. The base scatter view is independent. The following read inspects the
@@ -317,6 +324,76 @@ analysis. Removing an analysis also detaches that card. Editing the
 driving analysis clears its selection. A user refresh updates the linked
 cards together and clears the selection. The usual review, document
 conflict checks and Undo apply.
+
+### Bind live CSV quantities
+
+Read `capabilities.canvas.indexedBindings`. To preview several statistics
+in a single scan, call `inspect_canvas` with the saved power analysis from
+the example above. A complete analysis can also replace `true`.
+
+```json
+{
+  "indexedCsv": {
+    "dataset": "<id>",
+    "analysis": true,
+    "metrics": [
+      {"op":"mean","column":3},
+      {"op":"slope","column":3,"x":1},
+      {"op":"interpolate","column":3,"x":1,"at":13}
+    ]
+  }
+}
+```
+
+Metric columns refer to the projected columns followed by formulas, before
+grouping. With batch B selected, power is 24 W at 12 V and 42 W at 14 V.
+The three results are 33 W, 9 W/V and 33 W. Read `indexedCsv.metrics`
+in request order. Each result includes `value`, `unit` and `count`. A
+missing result has a null value and an explanation. The preview and its
+returned rows use the selected records, even on the selecting chart.
+A normal read without metrics keeps the chart's full context. Result paging,
+sampling and contributor drill-down do not restrict the metric calculation.
+
+- Use `column` with `count`, `sum`, `mean`, `min`, `max`, `stdev` (sample
+  standard deviation) or `rms` (root mean square). Count includes nonempty
+  text. The remaining statistics use numeric observations.
+- Add `x` for a linear fit's `slope`, `intercept` or `r2`, or a trapezoidal
+  `integral` in source order. The `column` index identifies Y.
+- For `interpolate`, set `x` and a numeric `at` in displayed X units. Missing
+  values break interpolation and integration segments. Check for an error
+  if there is no unique interpolated value.
+
+Use a guarded batch to bind a result on a saved analysis and consume it in
+an equation. The worksheet name differs from the optional creation alias.
+
+```json
+[
+  {
+    "operation":"bindIndexedQuantity",
+    "dataset":"<id>",
+    "name":"selectedPower",
+    "metric":{"op":"mean","column":3},
+    "as":"powerBinding"
+  },
+  {"operation":"createEquation","text":"energy = selectedPower * 2 s"}
+]
+```
+
+The optional top-level `at` positions the quantity on the canvas. Use
+`inspect_canvas.indexedDatasets[].bindings` to discover each worksheet
+region's `id`, `name`, `metric` and `status`. An accepted edit can return
+before the local scan finishes. Reinspect when `pending`. Use `result`
+when `ready`, or inspect `error` when unavailable. A change to the data,
+analysis or selection triggers another scan. Use `setIndexedSelection`
+on a bound dataset even when it has no linked peer. Use `selection: null`
+to restore the entire filtered population.
+
+Change a calculation with `setIndexedMetric`, passing `region` and the full
+`metric`. The worksheet ID and name stay the same. Use `inspect_dependencies`
+to trace the source and any active selection driver. Use `deleteObjects`
+with the binding's region ID in `ids` to remove it. Review dependent
+equations first. Remove bindings before clearing their analysis. Review,
+conflict checks and Undo work as for other canvas edits.
 
 ### Plot embedded CSVs
 

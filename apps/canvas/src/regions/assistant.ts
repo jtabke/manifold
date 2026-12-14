@@ -7,6 +7,7 @@ import {
 } from "./assistantIndexedCsv.ts";
 import { freeze } from "@manifold/foundation";
 import { bindLiveWorkspace } from "../headless.ts";
+import { worksheetSnapshot } from "../headlessAuthoring.ts";
 import {
   compareWorkspaces,
   summarizeWorkspace,
@@ -362,7 +363,13 @@ export function createCanvasAssistant(
             },
             { artifactExecutor: null },
           );
-          const candidate = bindLiveWorkspace(inspection);
+          // Keep the candidate evidence reader isolated. Only the staged
+          // worksheet knows which active CSV readings remain current. Its
+          // projection never initiates a scan while preparing a proposal.
+          const candidate = {
+            ...bindLiveWorkspace(inspection),
+            worksheet: () => worksheetSnapshot(staged),
+          };
           try {
             const diff = compareWorkspaces(workspace, candidate);
             const margins = diff.regions.flatMap(({ id, before, after }) =>
@@ -384,9 +391,9 @@ export function createCanvasAssistant(
                 margins,
                 canvas: canvasChanges(
                   inspectCanvas(session),
-                  inspectCanvas(inspection),
+                  inspectCanvas(staged),
                   session.state,
-                  inspection.state,
+                  staged.state,
                 ),
               },
               validation: validateWorkspace(candidate),

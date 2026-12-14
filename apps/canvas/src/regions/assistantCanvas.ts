@@ -3,6 +3,11 @@ import {
   indexedAnalysisHelp,
   type IndexedAnalysis,
 } from "./indexedAnalysisSchema.ts";
+import { indexedBindingViews } from "./indexedBindings.ts";
+import {
+  indexedMetricSchema,
+  type IndexedMetric,
+} from "./indexedMetricSchema.ts";
 import { indexedLinks } from "./indexedLinks.ts";
 import {
   indexedSelectionSchema,
@@ -441,6 +446,20 @@ const definitions = {
     },
     required: ["dataset", "analysis"],
   },
+  bindIndexedQuantity: {
+    properties: {
+      dataset: string,
+      name: { type: "string", pattern: "^[A-Za-z_][A-Za-z_0-9]*$" },
+      metric: indexedMetricSchema,
+      at: point,
+      as: string,
+    },
+    required: ["dataset", "name", "metric"],
+  },
+  setIndexedMetric: {
+    properties: { region: string, metric: indexedMetricSchema },
+    required: ["region", "metric"],
+  },
   addLinkedAnalysis: {
     properties: {
       dataset: string,
@@ -701,6 +720,8 @@ export function assistantCapabilities() {
       indexedAnalysis:
         indexedAnalysisHelp +
         " Use inspect_canvas.indexedDatasets[].analysis when saved. Pass indexedCsv:{dataset,analysis:true} to inspect saved results, or replace true with a complete analysis to preview it without editing. Read indexedCsv.items with one-based row, values, memberCount and sourceRow when ungrouped. Include membersOf with a one-based grouped row to page its contributors, or buckets (1–100) to page sampled visual marks in indexedCsv.marks. Keep buckets fixed across pages. matched counts rows after filtering. total counts result rows or contributors. pagination.total counts the current sequence, including when paging marks. Use top-level offset and limit and follow indexedCsv.pagination.nextOffset. Optional indexedCsv.columns and valueOffset page result columns and long values as for raw rows. Save with setIndexedAnalysis, dataset and the complete analysis or analysis:null to clear.",
+      indexedBindings:
+        "Preview one or several metrics in order with inspect_canvas indexedCsv:{dataset,analysis:true,metrics:[{op,column}]}. A complete analysis can replace true. Use projected and derived column indices before grouping. Metrics include all filtered source records in the active selection, including on its driver. Paging, sampling and group drill-down do not narrow the calculation. Each metric result has value, unit, count and optional error. Use mean, sum, min, max, count, stdev (sample), rms or add x for slope, intercept, r2 and integral. For interpolate supply x and at (displayed X value). Use bindIndexedQuantity with dataset, name, metric, optional position at and alias as to create a live worksheet quantity on a saved analysis. Reference its name in equations. Use setIndexedMetric with region and metric to change the calculation, or deleteObjects with ids to remove it. Read inspect_canvas.indexedDatasets[].bindings for region IDs, metric definitions and pending, ready or error status. Read result when ready. Selection, filters and source changes trigger asynchronous updates. Use setIndexedSelection on a bound card even without linked peers. Reinspect before using updated numbers.",
       indexedLinks:
         "With a saved indexed analysis, use addLinkedAnalysis with dataset, optional at, as and a complete independent analysis. Omit analysis for its detail table with the same columns, derivations and filters. Discover inspect_canvas.indexedDatasets[].links.ids and the active driver ID. The driver entry includes links.selection. Use setIndexedSelection with dataset and selection to replace it. For an ungrouped view select {row} using the one-based sourceRow, or {x,y,xRange:[low,high],yRange:[low,high]} in displayed values on an existing chart layer's projected or derived columns. For a group use {keys:[...]} in group.by order, excluding the aggregate. Matching source records from the driver filter every other linked analysis before its own calculations. Saved queries and previews report indexedCsv.filteredBy with the driver ID. The driver, raw rows and simple plots remain unfiltered by the link. Use selection:null on any peer to clear, or unlinkIndexedAnalysis with dataset to detach one view. Editing the driving analysis or refreshing the source clears the selection.",
       indexedCsv:
@@ -957,6 +978,22 @@ function describeLinks(page: Page, id: string) {
     ids,
     ...(driver ? { driver } : {}),
     ...(driver === id && active ? { selection: active.selection } : {}),
+  };
+}
+
+function describeBindings(page: Page, id: string) {
+  const bindings = indexedBindingViews(page, id);
+  if (!bindings.length) return {};
+  return {
+    bindings: bindings.map((binding) => ({
+      ...binding,
+      status:
+        binding.error || binding.result?.error || binding.result?.value === null
+          ? "error"
+          : binding.result
+            ? "ready"
+            : "pending",
+    })),
   };
 }
 
@@ -1312,7 +1349,14 @@ export function summarizeCanvas(
     ...(investigation ? { investigation } : {}),
     ...(chart ? { csvChart: chart } : {}),
     indexedDatasets: session.state.regions.flatMap(
-      ({ id, indexedCsv, indexedView, indexedAnalysis, indexedLink }) =>
+      ({
+        id,
+        indexedCsv,
+        indexedView,
+        indexedAnalysis,
+        indexedLink,
+        indexedSelection,
+      }) =>
         indexedCsv && ids.has(id)
           ? [
               {
@@ -1326,7 +1370,8 @@ export function summarizeCanvas(
                 digest: indexedCsv.digest,
                 view: indexedView ?? null,
                 ...(indexedAnalysis ? { analysis: indexedAnalysis } : {}),
-                ...(indexedLink
+                ...describeBindings(session.state, id),
+                ...(indexedLink || indexedSelection
                   ? { links: describeLinks(session.state, id) }
                   : {}),
               },
@@ -1671,9 +1716,29 @@ export function canvasChanges(
         ? [{ id: r.id, name: r.data.name, study: r.csvStudy }]
         : [],
     );
+  const indexedBindings = (state: Page) =>
+    state.regions.flatMap(({ id, indexedBinding }) =>
+      indexedBinding
+        ? [
+            {
+              id,
+              ...indexedBinding,
+              source: state.regions.find((r) => r.id === indexedBinding.dataset)
+                ?.indexedCsv?.name,
+            },
+          ]
+        : [],
+    );
   const indexedViews = (state: Page) =>
     state.regions.flatMap(
-      ({ id, indexedCsv, indexedView, indexedAnalysis, indexedLink }) =>
+      ({
+        id,
+        indexedCsv,
+        indexedView,
+        indexedAnalysis,
+        indexedLink,
+        indexedSelection,
+      }) =>
         indexedCsv
           ? [
               {
@@ -1681,7 +1746,9 @@ export function canvasChanges(
                 name: indexedCsv.name,
                 view: indexedView ?? null,
                 ...(indexedAnalysis ? { analysis: indexedAnalysis } : {}),
-                ...(indexedLink ? { links: describeLinks(state, id) } : {}),
+                ...(indexedLink || indexedSelection
+                  ? { links: describeLinks(state, id) }
+                  : {}),
                 ...(indexedView
                   ? {
                       xHeader: indexedCsv.headers[indexedView.x],
@@ -1737,6 +1804,7 @@ export function canvasChanges(
       }),
     ),
     investigations: changed(investigations(previous), investigations(page)),
+    indexedBindings: changed(indexedBindings(previous), indexedBindings(page)),
     indexedViews: changed(indexedViews(previous), indexedViews(page)).filter(
       (c) => (c.before && c.after) || c.before?.analysis || c.after?.analysis,
     ),
@@ -2196,6 +2264,20 @@ export function editCanvas(
         edit.analysis === null
           ? null
           : (object(edit.analysis) as IndexedAnalysis),
+      );
+    } else if (operation === "bindIndexedQuantity") {
+      if (typeof edit.name !== "string")
+        throw Error("Choose a worksheet quantity name.");
+      created = session.bindIndexedQuantity(
+        target(edit.dataset),
+        edit.name,
+        object(edit.metric) as IndexedMetric,
+        edit.at === undefined ? undefined : at(edit.at),
+      );
+    } else if (operation === "setIndexedMetric") {
+      session.setIndexedMetric(
+        target(edit.region),
+        object(edit.metric) as IndexedMetric,
       );
     } else if (operation === "addLinkedAnalysis") {
       created = session.addLinkedAnalysis(

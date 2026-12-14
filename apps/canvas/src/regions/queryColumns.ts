@@ -34,10 +34,11 @@ export function splitHeaders(headers: string[]) {
   return { headers: names, units };
 }
 
-export function appendDerivedColumns(
+export function appendDerivedColumns<T extends { columns: number[] } = never>(
   headers: string[],
   units: string[],
   derive: LiveQuery["derive"],
+  transform?: (formula: string, width: number) => T | undefined,
 ) {
   if (derive !== undefined && !Array.isArray(derive))
     throw Error("Use a list of derived columns.");
@@ -45,19 +46,26 @@ export function appendDerivedColumns(
     fields(d, schema.derive.items.properties);
     if (!text(d.name) || !text(d.formula))
       throw Error("Enter a column name and formula.");
-    const expression = parse("result = " + d.formula, undefined, 3).expression;
-    const columns = references(expression).map((name) => {
-      if (!/^c(0|[1-9]\d*)$/.test(name))
-        throw Error("Use column references c0, c1 and so on in formulas.");
-      const index = Number(name.slice(1));
-      checkColumn(index, headers.length);
-      return index;
-    });
+    const step =
+      transform?.(d.formula, headers.length) ??
+      arithmetic(d.formula, headers.length);
     headers.push(d.name);
     units.push("");
-    return { expression, columns };
+    return step;
   });
   return expressions;
+}
+
+function arithmetic(formula: string, width: number) {
+  const expression = parse("result = " + formula, undefined, 3).expression;
+  const columns = references(expression).map((name) => {
+    if (!/^c(0|[1-9]\d*)$/.test(name))
+      throw Error("Use column references c0, c1 and so on in formulas.");
+    const index = Number(name.slice(1));
+    checkColumn(index, width);
+    return index;
+  });
+  return { expression, columns };
 }
 
 export function checkFilter(

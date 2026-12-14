@@ -223,11 +223,14 @@ export async function evaluateIndexedAnalysis(
     const count = Math.min(n, source.rows - seen);
     records: for (let i = 0; i < count; i++) {
       const sourceRow = ++seen;
-      if (linked && !linked.accepts(block, i, sourceRow)) continue;
       const values: Value[] = [];
       for (let j = 0; j < columns.length; j++)
         values.push(cell(block.columns[j][i]));
+      // Evaluate each sequence in source order, before either view's
+      // filters. A brush changes membership without changing the values
+      // that made a record eligible for that brush.
       derive.append(values);
+      if (linked && !linked.accepts(block, i, sourceRow)) continue;
       for (const filter of filters)
         if (!matches(values, filter)) continue records;
       matched++;

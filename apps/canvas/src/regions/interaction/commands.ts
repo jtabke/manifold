@@ -359,6 +359,7 @@ export function resolveCommands(
   } else if (
     ["equation", "quantity", "term", "result", "plot", "note"].includes(t.kind)
   ) {
+    const bound = page.regions.some((r) => r.id === t.id && r.indexedBinding);
     const editLabel =
       t.kind === "term"
         ? `Edit definition of ${t.symbol}`
@@ -367,26 +368,31 @@ export function resolveCommands(
           : t.kind === "plot"
             ? "Edit source equation"
             : "Edit equation";
-    add(
-      "definition.edit",
-      t.kind === "note" ? "Edit note" : editLabel,
-      "edit",
-      "edit",
-      {
-        toolbar:
-          t.kind === "plot"
-            ? "Edit source"
-            : t.kind === "result"
-              ? undefined
-              : t.kind === "term"
-                ? "Edit definition"
-                : t.kind === "quantity"
-                  ? "Edit value"
-                  : "Edit",
-        unavailable: missing,
-        undo: editUndo,
-      },
-    );
+    if (bound)
+      add("definition.edit", "Show source analysis", "inspect", "edit", {
+        toolbar: "Source",
+      });
+    else
+      add(
+        "definition.edit",
+        t.kind === "note" ? "Edit note" : editLabel,
+        "edit",
+        "edit",
+        {
+          toolbar:
+            t.kind === "plot"
+              ? "Edit source"
+              : t.kind === "result"
+                ? undefined
+                : t.kind === "term"
+                  ? "Edit definition"
+                  : t.kind === "quantity"
+                    ? "Edit value"
+                    : "Edit",
+          unavailable: missing,
+          undo: editUndo,
+        },
+      );
     const livePlot =
       t.kind === "plot" && page.plots.find((plot) => plot.id === t.view);
     if (livePlot) {
@@ -436,7 +442,7 @@ export function resolveCommands(
         (t.kind === "quantity" || t.kind === "term") &&
         t.id &&
         p.kinds[t.id] === "quantity";
-      if (scalar)
+      if (scalar && !bound)
         add("quantity.vary", "Vary input", "vary", "explore", {
           toolbar: "Vary",
           unavailable: !c.canVary

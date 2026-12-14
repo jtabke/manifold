@@ -15,8 +15,9 @@ type Links = { ids: string[]; driver?: string; active?: IndexedFilter };
  * keeps its full context, and every peer evaluates the same source predicate. */
 export function indexedLinks(regions: readonly Region[], id: string): Links {
   const link = regions.find((r) => r.id === id)?.indexedLink;
-  if (!link) return { ids: [id] };
-  const peers = regions.filter((r) => r.indexedLink === link);
+  const peers = regions.filter((r) =>
+    link ? r.indexedLink === link : r.id === id,
+  );
   const driver = peers.find((r) => r.indexedSelection);
   const ids = peers.map((r) => r.id);
   if (!driver) return { ids };
@@ -41,7 +42,17 @@ export function validateIndexedLinks(regions: readonly Region[]) {
       indexedCsv,
       indexedAnalysis,
     } = region;
-    if (link === undefined && selection === undefined) continue;
+    if (link === undefined) {
+      if (selection === undefined) continue;
+      if (
+        !indexedCsv ||
+        !indexedAnalysis ||
+        !regions.some((r) => r.indexedBinding?.dataset === region.id)
+      )
+        throw Error("A standalone selection requires a bound CSV quantity.");
+      validateIndexedSelection(indexedCsv, indexedAnalysis, selection);
+      continue;
+    }
     if (
       !indexedCsv ||
       !indexedAnalysis ||

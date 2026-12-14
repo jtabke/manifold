@@ -121,12 +121,12 @@ export function worksheetDeletionReferences(
         true,
       );
     for (const region of page.regions)
-      if (region.source)
+      if (region.source || region.indexedBinding)
         add(
           region.id,
           "Worksheet region",
           regionLabel(region.id),
-          [region.source.dataset],
+          [region.source?.dataset ?? region.indexedBinding?.dataset],
           true,
         );
     for (const plot of page.plots)

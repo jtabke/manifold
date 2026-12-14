@@ -1,3 +1,4 @@
+import { queryIndexedCsv } from "../indexedCsvStore";
 import { ShareLiveView } from "../renderers/ShareLiveView";
 import { applyGoal } from "../goalSeek";
 import type { AcceptGoal } from "../renderers/GoalSeek";
@@ -376,6 +377,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     saved.store?.acknowledgeRecovery(session);
     return session;
   });
+  useEffect(() => session.watchIndexedBindings(queryIndexedCsv), [session]);
   const [workspace] = useState(() =>
     canvasWorkspace({
       session,
@@ -615,6 +617,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     unsupported?: string;
   };
   const [dataSelection, setDataSelection] = useState<DataSelection>();
+  const [showAnalysis, setShowAnalysis] = useState<{ dataset: string }>();
   const [collapsedData, setCollapsedData] = useState<string[]>([]);
   const [dataReview, setDataReview] = useState<{
     dataset: string;
@@ -1771,6 +1774,16 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     // should resume the draft, not replace it with the accepted text.
     if (editing === id || (editing && !commit())) {
       editor.current?.focus({ preventScroll: true });
+      return;
+    }
+    const binding = page.regions.find((r) => r.id === id)?.indexedBinding;
+    if (binding) {
+      const { dataset } = binding;
+      setShowAnalysis({ dataset });
+      setCollapsedData((ids) => ids.filter((v) => v !== dataset));
+      setSelected(dataset);
+      setCanvasSelection([dataset]);
+      void revealCanvasObject(dataset, undefined, true);
       return;
     }
     // A plot can stay on the parent canvas while its source is inside a model.
@@ -4004,16 +4017,26 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       );
     applyGoal(session, plot, target, near);
   };
+  function requireIndexedEdit() {
+    if (
+      exploration ||
+      !beforeModelAction() ||
+      session.document !== acceptedDocument
+    )
+      throw Error(
+        "Finish the current edit or preview before changing the analysis.",
+      );
+  }
+  function indexedPlacement(id: string) {
+    const left = viewportScroll(canvas.current).x / zoom;
+    return linkedPosition(page, id, readCanvasFrames(), {
+      left,
+      right: left + (canvas.current?.clientWidth || 1200) / zoom,
+    });
+  }
   function changeIndexedLinks(change: () => void) {
     try {
-      if (
-        exploration ||
-        !beforeModelAction() ||
-        session.document !== acceptedDocument
-      )
-        throw Error(
-          "Finish the current edit or preview before changing linked views.",
-        );
+      requireIndexedEdit();
       change();
     } catch (error) {
       setMessage((error as Error).message);
@@ -7023,22 +7046,25 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           });
                         },
                         indexed: {
+                          showAnalysis,
+                          bind: (dataset, name, metric, id) => {
+                            requireIndexedEdit();
+                            if (id) session.setIndexedMetric(id, metric);
+                            else
+                              session.bindIndexedQuantity(
+                                dataset,
+                                name,
+                                metric,
+                                indexedPlacement(dataset),
+                              );
+                          },
+                          removeBinding: (id) => {
+                            requireIndexedEdit();
+                            session.deleteRegions([id]);
+                          },
                           addLinked: (id) =>
                             changeIndexedLinks(() => {
-                              const left =
-                                viewportScroll(canvas.current).x / zoom;
-                              const at = linkedPosition(
-                                page,
-                                id,
-                                readCanvasFrames(),
-                                {
-                                  left,
-                                  right:
-                                    left +
-                                    (canvas.current?.clientWidth || 1200) /
-                                      zoom,
-                                },
-                              );
+                              const at = indexedPlacement(id);
                               const next = session.addLinkedAnalysis(
                                 id,
                                 undefined,

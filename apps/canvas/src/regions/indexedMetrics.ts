@@ -43,7 +43,7 @@ export function indexedMetricText(name: string, result: IndexedMetricResult) {
 
 /** Use displayed values for the fit, including the intercept at displayed
  * X = 0. Slopes and areas combine units, so convert these to SI. */
-function metricUnit(metric: IndexedMetric, units: string[]) {
+export function metricUnit(metric: IndexedMetric, units: string[]) {
   if (metric.op === "count") return { unit: "", factor: 1 };
   const unit = units[metric.column];
   const y = measurementUnit(unit);

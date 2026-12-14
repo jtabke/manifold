@@ -27,6 +27,13 @@ type Props = {
   close: () => void;
 };
 
+const sequenceExamples = [
+  ["rollingMean", "Rolling mean"],
+  ["rollingStdev", "Rolling deviation"],
+  ["derivative", "Derivative"],
+  ["cumulativeIntegral", "Cumulative integral"],
+] as const;
+
 function Projection({
   headers,
   columns,
@@ -444,10 +451,47 @@ export function IndexedAnalysisEditor({
                     <Plus size={14} />
                     Add formula
                   </button>
+                  <select
+                    className="ia-transform"
+                    aria-label="Add transform"
+                    disabled={!columns.length}
+                    value=""
+                    onChange={(e) => {
+                      const op = e.target.value;
+                      const title = sequenceExamples.find(
+                        ([key]) => key === op,
+                      )?.[1];
+                      if (!title) return;
+                      const y = derive.length
+                        ? names.length - 1
+                        : Math.min(1, columns.length - 1);
+                      const second = op.startsWith("rolling") ? "5" : "c0";
+                      let name: string = title;
+                      for (let n = 2; names.includes(name); n++)
+                        name = title + " " + n;
+                      patch("derive", [
+                        ...derive,
+                        { name, formula: op + "(c" + y + ", " + second + ")" },
+                      ]);
+                    }}
+                  >
+                    <option value="" disabled>
+                      Transform…
+                    </option>
+                    {sequenceExamples.map(([op, title]) => (
+                      <option key={op} value={op}>
+                        {title}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 {!!derive.length && (
                   <small>
                     Use c0, c1 and earlier results. Header units apply.
+                    {derive.some((d) =>
+                      sequenceExamples.some(([op]) => d.formula.startsWith(op)),
+                    ) &&
+                      " Windows use (column, rows). Derivatives and integrals use (Y, X). Each runs in source order before filtering."}
                   </small>
                 )}
                 {derive.map((d, i) => (

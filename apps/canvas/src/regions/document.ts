@@ -1,4 +1,11 @@
 import {
+  indexedBindingRuntime,
+  remapIndexedBindings,
+  validateIndexedBinding,
+  type IndexedBinding,
+} from "./indexedBindings.ts";
+import type { IndexedMetric } from "./indexedMetrics.ts";
+import {
   detachIndexedLink,
   detailAnalysis,
   indexedLinks,
@@ -164,6 +171,7 @@ export type Region = {
   indexedAnalysis?: IndexedAnalysis;
   indexedLink?: string;
   indexedSelection?: IndexedSelection;
+  indexedBinding?: IndexedBinding;
   csvView?: CsvVisualization;
   csvStudy?: CsvStudy;
   liveView?: LiveView;
@@ -362,7 +370,29 @@ export class RegionSession {
   }[] = [];
   private cursorOrigin?: Point;
   private cursorPage?: Page;
+  private bindingRuntime?: ReturnType<typeof indexedBindingRuntime>;
+  private projected(page: Page) {
+    return this.bindingRuntime?.view(page) ?? page;
+  }
+  /** The browser host supplies the scheduled CSV reader. Drafts, archives
+   * and headless inspection never initiate local reads by themselves. */
+  watchIndexedBindings(query: Parameters<typeof indexedBindingRuntime>[0]) {
+    if (this.staging || this.closed || this.bindingRuntime)
+      throw Error("This session cannot start another CSV reader.");
+    const runtime = indexedBindingRuntime(query, () => this.evaluate());
+    this.bindingRuntime = runtime;
+    runtime.sync(this.documentOwner.page);
+    return () => {
+      if (this.bindingRuntime !== runtime) return;
+      this.bindingRuntime = undefined;
+      runtime.dispose();
+      if (!this.closed) this.emit();
+    };
+  }
   get state(): Page {
+    return this.projected(this.authoredPage);
+  }
+  private get authoredPage(): Page {
     const base = this.documentOwner.page;
     if (!this.cursors.length) return base;
     if (this.cursorPage) return this.cursorPage;
@@ -421,6 +451,8 @@ export class RegionSession {
   }
   dispose() {
     if (this.closed) return;
+    if (!this.staging) this.bindingRuntime?.dispose();
+    this.bindingRuntime = undefined;
     this.documentOwner.dispose();
     this.closed = true;
     this.computationOwner?.dispose();
@@ -559,6 +591,7 @@ export class RegionSession {
       undefined,
       { artifactExecutor },
     );
+    staged.bindingRuntime = this.bindingRuntime;
     try {
       return use(staged);
     } finally {
@@ -623,9 +656,8 @@ export class RegionSession {
   }
   currentCalculation() {
     return captureWorksheet(
-      this.documentOwner.page,
+      this.projected(this.documentOwner.page),
       this.document,
-      project(this.documentOwner.page),
     );
   }
   clearRecentCalculations() {
@@ -766,6 +798,7 @@ export class RegionSession {
   };
   private emit() {
     if (this.staging) return;
+    this.bindingRuntime?.sync(this.documentOwner.page);
     const publication = this.pendingPublication;
     this.pendingPublication = undefined;
     this.version++;
@@ -862,14 +895,20 @@ export class RegionSession {
         ),
       ),
     );
+    for (const r of next.regions)
+      if (r.indexedBinding) used.add(r.indexedBinding.name);
     const names = new Map<string, string>();
     for (const region of source) {
       const statement = projection.statements.get(region.id);
-      if (!statement || statement.anonymous || statement.relation !== "=")
-        continue;
-      let name = `${statement.name}_copy`,
+      const original =
+        region.indexedBinding?.name ??
+        (statement && !statement.anonymous && statement.relation === "="
+          ? statement.name
+          : undefined);
+      if (!original) continue;
+      let name = `${original}_copy`,
         suffix = 2;
-      while (used.has(name)) name = `${statement.name}_copy${suffix++}`;
+      while (used.has(name)) name = `${original}_copy${suffix++}`;
       used.add(name);
       names.set(region.id, name);
     }
@@ -916,7 +955,19 @@ export class RegionSession {
       });
       // Ordinary duplication creates independent snapshots. Only the explicit
       // linked-view command subscribes a new card to an existing selection.
-      if (region.indexedLink) detachIndexedLink(next.regions.at(-1)!);
+      const copy = next.regions.at(-1)!;
+      if (region.indexedLink || region.indexedSelection)
+        detachIndexedLink(copy);
+      if (region.indexedBinding) {
+        const { dataset } = region.indexedBinding;
+        const name = names.get(region.id)!;
+        copy.text = name + " :=";
+        copy.indexedBinding = {
+          ...region.indexedBinding,
+          name,
+          dataset: mapping.get(dataset) ?? dataset,
+        };
+      }
       const at = placements[region.id] || positions(this.state)[region.id];
       next.layout[id] = { x: at.x + 24, y: at.y + 24 };
       const parent = next.models?.find((model) =>
@@ -969,6 +1020,13 @@ export class RegionSession {
     for (const r of next.regions)
       if (r.indexedLink && indexedLinks(next.regions, r.id).ids.length === 1)
         detachIndexedLink(r);
+    for (const r of next.regions)
+      if (
+        r.indexedSelection &&
+        !r.indexedLink &&
+        !next.regions.some((v) => v.indexedBinding?.dataset === r.id)
+      )
+        delete r.indexedSelection;
     markAutomatic(next, removed, false);
     for (const id of removed) {
       delete next.layout[id];
@@ -1147,7 +1205,11 @@ export class RegionSession {
   setIndexedSelection(id: string, selection: IndexedSelection | null) {
     const edit = new PageEdit(this.state);
     const { ids, driver, active } = indexedLinks(this.state.regions, id);
-    if (ids.length < 2) throw Error("Choose a linked analysis.");
+    if (
+      ids.length < 2 &&
+      !this.state.regions.some((r) => r.indexedBinding?.dataset === id)
+    )
+      throw Error("Choose a linked analysis or a CSV with bound quantities.");
     const region = edit.region(id)!;
     if (selection !== null) {
       validateIndexedSelection(
@@ -1162,12 +1224,62 @@ export class RegionSession {
       region.indexedSelection = structuredClone(selection);
     this.apply(edit.page);
   }
+  bindIndexedQuantity(
+    dataset: string,
+    name: string,
+    metric: IndexedMetric,
+    at?: Point,
+  ): string {
+    const page = this.state;
+    const binding = { dataset, name, metric };
+    validateIndexedBinding(page, binding);
+    if (page.contexts.some((c) => project(page, c.id).sources[name]?.length))
+      throw Error("That quantity already exists. Choose a distinct name.");
+    if (page.regions.length >= 256)
+      throw Error("This page supports up to 256 regions.");
+    const spot = at === undefined ? linkedPosition(page, dataset) : at;
+    if (
+      !spot ||
+      !Number.isFinite(spot.x) ||
+      !Number.isFinite(spot.y) ||
+      Math.abs(spot.x) + Math.abs(spot.y) >= 1e12
+    )
+      throw Error("Choose a finite canvas position.");
+    const edit = new PageEdit(page),
+      id = "region-" + crypto.randomUUID();
+    edit.page.regions = [
+      ...page.regions,
+      {
+        id,
+        text: name + " :=",
+        mathVersion: 3,
+        indexedBinding: clone(binding),
+      },
+    ];
+    edit.layout[id] = { x: spot.x, y: spot.y };
+    const parent = modelParent(page, dataset);
+    if (parent) edit.model(parent)!.members.push(id);
+    this.apply(edit.page);
+    return id;
+  }
+  setIndexedMetric(id: string, metric: IndexedMetric) {
+    const edit = new PageEdit(this.state);
+    const region = edit.region(id);
+    if (!region?.indexedBinding) throw Error("Choose a bound CSV quantity.");
+    const next = { ...region.indexedBinding, metric };
+    validateIndexedBinding(this.state, next);
+    if (sameJson(metric, region.indexedBinding.metric)) return;
+    region.indexedBinding = clone(next);
+    this.apply(edit.page);
+  }
   setIndexedAnalysis(id: string, analysis: IndexedAnalysis | null) {
     const edit = new PageEdit(this.state),
       region = edit.region(id);
     if (!region?.indexedCsv) throw Error("Choose an indexed CSV source.");
     if (analysis !== null) planIndexedAnalysis(region.indexedCsv, analysis);
     if (sameJson(region.indexedAnalysis ?? null, analysis)) return;
+    if (region.indexedAnalysis)
+      remapIndexedBindings(edit, id, region.indexedAnalysis, analysis);
     if (analysis === null && region.indexedLink) unlinkAnalysis(edit, id);
     delete region.indexedSelection;
     if (analysis === null) delete region.indexedAnalysis;
@@ -1264,6 +1376,7 @@ export class RegionSession {
       region.liveView ||
       region.data ||
       region.indexedCsv ||
+      region.indexedBinding ||
       region.external ||
       region.source
     )
@@ -1372,6 +1485,11 @@ export class RegionSession {
       next = edit.page,
       region = edit.region(id);
     if (!region) return { ok: false, error: "This region no longer exists." };
+    if (region.indexedBinding)
+      return {
+        ok: false,
+        error: "Edit this quantity from the source CSV binding controls.",
+      };
     if (region.indexedCsv)
       return {
         ok: false,
@@ -1674,11 +1792,7 @@ export class RegionSession {
   }
   evaluate() {
     if (this.staging) return;
-    const p = project(this.documentOwner.page);
-    this.recent.record(
-      captureWorksheet(this.documentOwner.page, this.document, p),
-      this.document,
-    );
+    this.recent.record(this.currentCalculation(), this.document);
     this.emit();
   }
   private convertPlotLimits(edit: PageEdit, id: string, unit?: string) {
@@ -2115,7 +2229,11 @@ export class RegionSession {
       p = project(next),
       base: Record<string, string> = {};
     for (const r of effective(next))
-      if (p.kinds[r.id] === "quantity" && !p.errors.has(r.id))
+      if (
+        !r.indexedBinding &&
+        p.kinds[r.id] === "quantity" &&
+        !p.errors.has(r.id)
+      )
         base[r.id] = r.text;
     const id = `alternative-${crypto.randomUUID()}`;
     next.contexts = [
@@ -2221,7 +2339,11 @@ export class RegionSession {
     const p = project(next),
       base: Record<string, string> = {};
     for (const r of effective(next))
-      if (p.kinds[r.id] === "quantity" && !p.errors.has(r.id))
+      if (
+        !r.indexedBinding &&
+        p.kinds[r.id] === "quantity" &&
+        !p.errors.has(r.id)
+      )
         base[r.id] = r.text;
     const id = `alternative-${crypto.randomUUID()}`;
     next.contexts = [

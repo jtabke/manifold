@@ -243,9 +243,10 @@ chart keeps both batches visible for comparison.
    view** keeps its analysis and detaches the card. Undo and Redo apply
    to these actions.
 
-Each linked set has one active selection. The selecting card's filters
-and selection determine which source records reach the other analyses.
-Each then applies its own formulas, filters and summary. Dragging a range
+Each linked set has one active selection. Each card calculates its columns
+in source order. The selecting card's filters and selection determine
+which records the other cards can include in their own filtered results
+and summaries. Dragging a range
 works on ungrouped charts with numeric axes and includes matching
 observations between sampled marks. For grouped charts, select a group
 to use its contributing records. The raw **Source**, simple **Chart**
@@ -256,6 +257,75 @@ Editing the selecting analysis clears its selection. Refreshing a file
 updates all linked cards together and clears the selection. If a required
 column is missing, every card retains its previous snapshot.
 [Agents can create and control the same links](../reference/mcp.md#link-indexed-analyses).
+
+### Bind a live worksheet quantity
+
+Use **Bind quantity** on a saved analysis to give a calculation a name
+you can use in equations. For example, fit a stress–strain curve and
+select the part of the curve you want to measure. Start with **File →
+Link CSV** and these five readings.
+
+```csv
+strain,stress [MPa]
+0,2
+0.001,202
+0.002,402
+0.003,502
+0.004,602
+```
+
+1. Choose **Analyze → Add chart**. Plot strain on X and stress on Y
+   as points. Choose **Save analysis**.
+2. Choose **Bind quantity**. Name it `modulus`, choose **Linear fit · slope**,
+   set **Value column** to stress and **X column** to strain. The preview
+   shows 150,000,000,000 Pa from five observations. Choose **Save quantity**.
+3. Write `ratio = modulus / (1 GPa)` on the worksheet. The answer is 150.
+   Drag around the first three points. The fitted slope becomes 200 GPa
+   and the equation updates to 200. You can bind **Linear fit · R²** as a
+   second quantity to check the fit.
+4. Select just one point. A single point cannot define a slope. The
+   quantity becomes unavailable and the previous answer disappears.
+   **Undo** restores the three-point fit. **Clear** returns to five points.
+
+The calculation uses every matching observation after filters and the
+active selection, before grouping or chart sampling. This also works on
+a single chart without a linked view. Select a group to measure the
+records behind it. Choose the quantity on the worksheet to find its
+source. Select its readout under the analysis to change the calculation
+or remove the binding. Resolve dependent equations before removing it.
+
+Other operations include count, sum, mean, minimum, maximum, sample
+standard deviation, root mean square, linear fit intercept, trapezoidal
+integral and linear interpolation. Count includes nonempty text. For
+interpolation, enter X in the displayed units. Missing values break
+segments. An ambiguous interpolation yields no answer.
+
+The workspace saves the definition and selection. Reopening recalculates
+the quantity from the local CSV snapshot. If the snapshot is missing,
+use **Refresh** to reconnect it. [Agents can preview and bind the same
+quantities](../reference/mcp.md#bind-live-csv-quantities).
+
+### Transform a sequence
+
+In the analysis editor, choose **Transform…** to insert an editable
+formula. With time in `c0` and a measurement in `c1`, try these formulas.
+
+| Formula | Result |
+| --- | --- |
+| `rollingMean(c1, 5)` | Mean of the current and four preceding readings |
+| `rollingStdev(c1, 5)` | Sample standard deviation over the same window |
+| `derivative(c1, c0)` | Change in measurement divided by change in time since the preceding row |
+| `cumulativeIntegral(c1, c0)` | Running signed trapezoidal integral, starting at zero |
+
+Use one transform per formula. For example, if the rolling mean is
+`c2`, add `derivative(c2, c0)` to measure the rate of change of the
+smoothed signal. You can use either column in later formulas, charts,
+filters, summaries and worksheet bindings.
+
+Transforms run in file order before filtering or selecting. Selecting part
+of a curve preserves the values you saw there. Windows require a full run
+of consecutive numeric readings. Missing or nonnumeric inputs start a new
+run. A repeated X leaves the derivative blank for that step.
 
 ### Embedded tables
 
