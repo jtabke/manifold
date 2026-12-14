@@ -1,6 +1,7 @@
 import { scaleUnitValue, unscaleUnitValue } from "../../notebook/scientific";
 import { memo, useId, useState, type PointerEvent } from "react";
 import type { Page, Plot } from "../document";
+import { responseQuantity } from "../responsePlot";
 import { project } from "../worksheetProjection";
 import {
   contourLevels,
@@ -18,6 +19,7 @@ import { fraction, heatmapPaths, isolines, ramp } from "./surfaceGeometry";
 import "../styles/surfaceStudy.css";
 
 type Props = {
+  gridPage?: Page;
   page: Page;
   plot: Plot;
   study: SurfaceStudy;
@@ -267,6 +269,7 @@ function Field({
 }
 
 export function SurfaceStudyEditor({
+  gridPage,
   page,
   plot,
   study,
@@ -281,7 +284,16 @@ export function SurfaceStudyEditor({
   }
   let grid: SurfaceGrid;
   try {
-    grid = surfaceGrid(page, plot, study);
+    // Moving along an axis changes the probe, but all sampled pairs remain valid.
+    grid = surfaceGrid(gridPage ?? page, plot, study);
+    if (gridPage) {
+      const p = project(page);
+      const axis = (a: StudyAxis) => ({
+        ...a,
+        value: responseQuantity(p, a.id)?.value ?? a.value,
+      });
+      grid = { ...grid, x: axis(grid.x), y: axis(grid.y) };
+    }
   } catch (e) {
     return <div role="alert">{(e as Error).message}</div>;
   }

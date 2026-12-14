@@ -49,6 +49,8 @@ import { GoalSeek, type GoalDraft, type AcceptGoal } from "./GoalSeek";
 import "../styles/liveView.css";
 
 type Props = {
+  trialBase?: Page;
+  trialInput?: string;
   page: Page;
   view: LiveView;
   onChange: (view: LiveView) => void;
@@ -97,7 +99,23 @@ function Reading({
   );
 }
 
+// A saved probe is local to this view. Start a trial at the worksheet's
+// operating point without editing the saved study or its instrument inputs.
+function followTrial(study: PlotStudy): PlotStudy {
+  const next = { ...study };
+  if (study.surface?.point) {
+    next.surface = { ...study.surface };
+    delete next.surface.point;
+  }
+  if (study.instruments?.inputs) {
+    next.instruments = { ...study.instruments };
+    delete next.instruments.inputs;
+  }
+  return next;
+}
+
 function InvestigationPanel({
+  gridPage,
   page,
   plot,
   kind,
@@ -108,6 +126,7 @@ function InvestigationPanel({
   plot: Plot;
   kind: "space" | "map" | "instruments";
   study: PlotStudy;
+  gridPage?: Page;
   update: (value: PlotStudy) => void;
 }) {
   const { surface, instruments } = study;
@@ -133,6 +152,7 @@ function InvestigationPanel({
   if (kind === "map" && surface)
     return (
       <SurfaceStudyEditor
+        gridPage={gridPage}
         page={current}
         plot={plot}
         study={surface}
@@ -164,6 +184,8 @@ type Preview =
   | { plot: Plot; study: PlotStudy; spaceTab: boolean; page: Page }
   | { panel: string; source: string; goal: GoalDraft };
 export function LiveViewCard({
+  trialBase,
+  trialInput,
   page,
   view,
   onChange,
@@ -177,7 +199,9 @@ export function LiveViewCard({
   const [draft, edit] = useState<Draft>();
   const [designName, nameDesign] = useState<string>();
   const [error, report] = useState("");
-  const [preview, setPreview] = useState<Preview>();
+  const savedProbe = useState<Preview>();
+  const trialProbe = useState<Preview>();
+  const [preview, setPreview] = trialBase ? trialProbe : savedProbe;
   const [size, resize] = useState<Pick<LiveView, "width" | "height">>();
   const drag = useRef<
     { x: number; y: number; scale: number; view: LiveView } | undefined
@@ -196,6 +220,12 @@ export function LiveViewCard({
   // Only the actively manipulated study drives readouts, response plots
   // and query predictions. Each saved study retains its own operating point.
   const active = useMemo(() => {
+    if (
+      trialBase &&
+      preview &&
+      ("goal" in preview ? preview.goal.page : preview.page) !== page
+    )
+      return;
     if (preview && "goal" in preview) {
       const { goal, source } = preview;
       const plot = page.plots.find((p) => p.id === source);
@@ -296,7 +326,7 @@ export function LiveViewCard({
     } catch {
       return;
     }
-  }, [page, panels, preview]);
+  }, [page, panels, preview, trialBase]);
   const displayed = active?.page ?? page;
   const open = (key?: string | null) => {
     report("");
@@ -403,12 +433,17 @@ export function LiveViewCard({
       );
     }
     const local = active?.plot?.id === id ? active : undefined;
+    const follow = trialBase && !local && panel.kind !== "space";
+    const study = local?.study ?? plot.study ?? {};
+    const onAxis =
+      trialInput === plot.input || trialInput === study.surface?.input;
     return (
       <InvestigationPanel
-        page={page}
+        page={panel.kind === "space" && trialBase ? trialBase : page}
+        gridPage={follow && onAxis ? trialBase : undefined}
         plot={plot}
         kind={panel.kind}
-        study={local?.study ?? plot.study ?? {}}
+        study={follow ? followTrial(study) : study}
         update={(study) =>
           setPreview({ plot, study, page, spaceTab: panel.kind === "space" })
         }
@@ -471,6 +506,11 @@ export function LiveViewCard({
                 ? "Preview · " + active.label
                 : view.title}
           </strong>
+          {trialBase && !draft && (
+            <span className="lv-trial">
+              {active?.page ? "View probe" : "Trial"}
+            </span>
+          )}
           {!draft && (
             <>
               <button
@@ -619,7 +659,9 @@ export function LiveViewCard({
                         </button>
                       )}
                       <small>
-                        {panel.kind !== "value" && viewKinds[panel.kind]}
+                        {trialBase && panel.kind === "space"
+                          ? "Saved search"
+                          : panel.kind !== "value" && viewKinds[panel.kind]}
                       </small>
                       {!readOnly && (
                         <>

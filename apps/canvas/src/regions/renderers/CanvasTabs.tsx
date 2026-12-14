@@ -12,12 +12,14 @@ import "../styles/canvasTabs.css";
 
 export function CanvasPanes({
   panesRef,
+  trial,
   controls: c,
   children,
   comparison,
   dashboard,
 }: {
   panesRef: Ref<HTMLDivElement>;
+  trial?: ReactNode;
   controls: CanvasTabControls;
   children: ReactNode;
   comparison?: ReactNode;
@@ -83,6 +85,7 @@ export function CanvasPanes({
           </div>
         )}
         {comparison}
+        {trial}
       </div>
       <div
         className="canvas-tabs"

@@ -1,0 +1,315 @@
+/* Focus is personal chrome. Keep every dock in flow so fitting the worksheet,
+   dropping a toolbar, and placing a menu all use the actual canvas bounds. */
+.er-app[data-workspace="focus"] {
+  --focus-rule: color-mix(in srgb, var(--canvas-border) 65%, transparent);
+  grid-template-rows: auto minmax(0, 1fr);
+
+  .er-header {
+    gap: 4px;
+    padding: 6px 12px;
+    border-color: var(--focus-rule);
+    background: var(--canvas-bg);
+  }
+  .er-brand .manifold-logo {
+    width: 26px;
+    height: 26px;
+    margin-right: 5px;
+  }
+  .er-document-identity {
+    padding-left: 6px;
+    gap: 5px;
+    border-left: 1px solid var(--focus-rule);
+  }
+  .er-document-identity > input {
+    field-sizing: content;
+    max-width: min(30vw, 280px);
+    width: auto;
+    padding: 5px 7px;
+    font-size: 13px;
+  }
+  .er-header > .er-command-menu > button,
+  .er-document-actions > button {
+    padding: 4px 7px;
+    min-height: 30px;
+    border-radius: 8px;
+  }
+  .er-header > .er-command-menu > button:not(:hover, [aria-expanded="true"]),
+  .er-document-actions .er-download-button:not(:hover) {
+    color: var(--canvas-muted);
+    background: transparent;
+    border-color: transparent;
+  }
+  .er-document-actions .focus-toggle {
+    color: var(--canvas-accent);
+    background: var(--canvas-accent-tint);
+    border-color: color-mix(in srgb, var(--canvas-accent) 25%, transparent);
+  }
+  .er-document-actions .focus-toggle:hover {
+    border-color: var(--canvas-accent);
+  }
+  .er-scenario-bar {
+    flex: 1 1 355px;
+    min-width: 0;
+    gap: 5px;
+    padding-top: 0;
+    border: 0;
+  }
+  .er-scenario-bar .er-contexts {
+    flex-wrap: nowrap;
+    margin: 0;
+    gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .er-scenario-bar :is(select, button) {
+    max-width: 150px;
+    min-height: 28px;
+    padding: 4px 6px;
+    flex: none;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    border: 0;
+    border-radius: 7px;
+  }
+  .er-scenario-bar :is(select, button):focus-visible {
+    outline-offset: -2px;
+  }
+  .er-scenario-bar select {
+    color: var(--canvas-accent);
+    background: var(--canvas-surface-soft);
+  }
+  @media (min-width: 1100px) {
+    .er-scenario-bar {
+      margin-inline: 12px;
+    }
+    .er-document-actions {
+      order: 1;
+    }
+    .er-document-identity {
+      flex: 1 1 115px;
+    }
+  }
+  @media (max-width: 1350px) {
+    .er-save-status[data-saved="true"] > span {
+      display: none;
+    }
+  }
+  @media (max-width: 1240px) {
+    .er-document-actions:has(.er-mcp-indicator)
+      :is(.er-download-button > span, kbd) {
+      display: none;
+    }
+  }
+  @media (max-width: 1099px) {
+    .er-scenario-bar {
+      flex-basis: 100%;
+    }
+    .er-document-identity > input {
+      max-width: min(100%, 230px);
+    }
+  }
+
+  .wc-toolbar-host {
+    color: var(--canvas-muted);
+    background: var(--canvas-bg);
+  }
+  .wc-toolbar-grip {
+    color: var(--canvas-muted);
+  }
+  .er-history-tools > .er-command-menu > button {
+    font-weight: 600;
+    color: var(--canvas-accent);
+  }
+  :is(.wc-toolbar-left, .wc-toolbar-right) .er-history-tools {
+    > :is(.er-command-menu, .er-canvas-actions-trigger) {
+      grid-column: 1 / -1;
+    }
+    > .er-command-menu > button,
+    > .er-canvas-actions-trigger {
+      width: 100%;
+      gap: 2px;
+      padding: 3px 1px;
+      font-size: 10px;
+    }
+    > .er-command-menu > button {
+      flex-direction: column;
+    }
+  }
+
+  /* The center group stays visually distinct without putting an overlay
+     on the first row of equations or capturing their pointer events. */
+  :is(.wc-toolbar-top, .wc-toolbar-bottom) {
+    .er-authoring-bar {
+      padding: 5px 12px 5px 0;
+      border: none;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 6px;
+      background: transparent;
+    }
+    .er-history-tools {
+      border: none;
+      padding: 0;
+    }
+    .drawing-toolbar-host:not([hidden]) {
+      order: 0;
+      padding: 3px 5px;
+      border: 1px solid var(--focus-rule);
+      border-radius: 12px;
+      box-shadow: 0 3px 10px
+        color-mix(in srgb, var(--canvas-shadow) 60%, transparent);
+      background: var(--canvas-surface);
+      color: var(--canvas-text);
+      gap: 4px;
+    }
+    .drawing-toolbar-host > .er-command-menu {
+      padding-right: 4px;
+      border-right: 1px solid var(--focus-rule);
+    }
+    .drawing-primary-tools {
+      gap: 1px;
+    }
+    .drawing-toolbar {
+      gap: 2px;
+    }
+    .er-view-tools {
+      grid-column: 3;
+    }
+    .er-zoom {
+      background: transparent;
+      border: none;
+    }
+    .er-authoring-bar button:not(.er-command-panel button) {
+      min-height: 29px;
+      height: 29px;
+      padding-block: 3px;
+      border-radius: 7px;
+    }
+  }
+  .canvas-tabs {
+    min-height: 32px;
+    padding-inline: 6px;
+    background: var(--canvas-bg);
+    border-color: var(--focus-rule);
+  }
+  .canvas-tab {
+    margin: 3px 0;
+    padding: 0 2px;
+    border: none;
+  }
+  .canvas-tab button {
+    margin: 0;
+    height: 26px;
+  }
+  .canvas-tab[data-current] {
+    color: var(--canvas-accent);
+    box-shadow: none;
+    border-radius: 7px;
+    background: var(--canvas-accent-tint);
+  }
+  @media (max-width: 900px) {
+    .er-header {
+      padding: 4px 7px;
+      gap: 2px;
+    }
+    .er-document-actions {
+      gap: 0;
+    }
+    .er-header > .er-command-menu > button,
+    .er-document-actions > button {
+      padding: 3px 6px;
+      gap: 3px;
+    }
+    .er-document-identity {
+      padding-left: 1px;
+      gap: 1px;
+    }
+    .er-scenario-bar .er-contexts {
+      flex: 1;
+    }
+    :is(.wc-toolbar-top, .wc-toolbar-bottom) {
+      .er-authoring-bar {
+        padding-right: 5px;
+        grid-template-columns: auto 1fr auto;
+        gap: 3px;
+      }
+      .er-history-tools > .er-command-menu > button > span,
+      .drawing-primary-tools > button:first-child > span {
+        display: none;
+      }
+      .drawing-toolbar-host:not([hidden]) {
+        justify-self: center;
+      }
+      .er-zoom button {
+        padding-inline: 5px;
+      }
+    }
+    .er-authoring-bar button:focus-visible {
+      outline-offset: -2px;
+    }
+  }
+  @media (max-width: 745px) {
+    .er-header > .er-command-menu > button > svg,
+    .er-scenario-bar > span {
+      display: none;
+    }
+    :is(.wc-toolbar-top, .wc-toolbar-bottom) {
+      .er-authoring-bar {
+        padding-block: 3px;
+        gap: 2px;
+      }
+      .drawing-toolbar-host:not([hidden]) {
+        grid-column: 1 / -1;
+        max-width: 100%;
+        box-sizing: border-box;
+        grid-row: 2;
+      }
+      .er-history-tools > .er-command-menu > button,
+      .er-zoom button {
+        padding-inline: 4px;
+      }
+    }
+  }
+  @media (max-width: 380px) {
+    .er-header > .er-command-menu > button,
+    .er-document-actions > button,
+    .er-document-actions .er-mcp-indicator {
+      padding-inline: 3px;
+    }
+    .er-document-identity > input {
+      padding-inline: 2px;
+    }
+    .er-scenario-bar select {
+      max-width: 105px;
+    }
+    :is(.wc-toolbar-top, .wc-toolbar-bottom) {
+      .er-history-tools > .er-canvas-actions-trigger {
+        padding-inline: 4px;
+      }
+      .er-canvas-actions-trigger > svg,
+      .er-history-tools > .er-command-menu > button > svg:last-child,
+      .er-zoom .er-command-menu > button > svg:last-child {
+        display: none;
+      }
+      .er-zoom button {
+        padding-inline: 3px;
+      }
+    }
+  }
+}
+@media (max-width: 700px) {
+  .er-document-actions > .focus-toggle > span {
+    display: none;
+  }
+}
+
+/* A selected input can have a wide equation box overlapping a nearby map.
+   Keep its layout controls off the map while reviewing the trial. */
+.er-app[data-workspace="focus"] .er-region.er-preview-region.is-selected {
+  & > .er-equation-display:not(:focus-visible),
+  & > .er-equation-resize {
+    opacity: 0;
+    pointer-events: none;
+  }
+}

@@ -1,0 +1,157 @@
+.trial-views {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  padding-block: 8px;
+  border-block: 1px solid var(--canvas-border);
+}
+.tv-tools,
+.tv-tools [role="group"],
+.tv-readings,
+.tv-readings span {
+  display: flex;
+  align-items: center;
+}
+.tv-tools,
+.tv-readings {
+  justify-content: space-between;
+  gap: 8px;
+}
+.tv-tools select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px;
+  text-overflow: ellipsis;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  border: 1px solid var(--canvas-border);
+  border-radius: 7px;
+  background: var(--canvas-surface);
+}
+.tv-tools [role="group"] {
+  background: var(--canvas-bg);
+  border-radius: 8px;
+  padding: 2px;
+}
+.er-app .tv-tools button {
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--canvas-muted);
+}
+.er-app .tv-tools button[aria-pressed="true"] {
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+}
+.tv-readings {
+  margin: 9px 2px 6px;
+  flex-wrap: wrap;
+  color: var(--canvas-muted);
+}
+.tv-readings span {
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.tv-readings span::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--canvas-accent);
+  flex: none;
+}
+.tv-readings span + span::before {
+  border-color: var(--canvas-warning);
+  background: var(--canvas-warning);
+}
+.tv-readings b {
+  color: var(--canvas-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.tv-readings span + span b {
+  color: var(--canvas-warning);
+}
+.tv-plot {
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  border-radius: 6px;
+}
+.tv-plot svg {
+  display: block;
+  overflow: visible;
+}
+.tv-plot text {
+  font-size: 11px;
+  fill: var(--canvas-muted);
+}
+.tv-scroll {
+  height: 154px;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.tv-scroll table {
+  color: var(--canvas-text);
+  font: inherit;
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.tv-scroll th,
+.tv-scroll td {
+  padding: 6px 12px;
+}
+.tv-scroll th {
+  position: sticky;
+  top: 0;
+  text-align: right;
+  background: var(--canvas-surface-soft);
+  color: var(--canvas-muted);
+  font-weight: 500;
+}
+.tv-scroll tbody tr {
+  cursor: pointer;
+}
+.tv-scroll tr[data-reference="true"],
+.tv-scroll tbody tr:hover {
+  background: var(--canvas-accent-tint);
+}
+.tv-scroll tr[aria-current="true"] {
+  background: var(--canvas-warning-tint);
+  color: var(--canvas-warning);
+}
+.er-app .tv-scroll button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  text-align: right;
+}
+.tv-math > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--canvas-border) 55%, transparent);
+  padding: 7px 4px;
+  overflow-wrap: anywhere;
+}
+.tv-math b {
+  flex: none;
+  max-width: 40%;
+  text-align: right;
+  font-weight: 500;
+  color: var(--canvas-muted);
+}
+.tv-math > div:first-child b {
+  color: var(--canvas-warning);
+}
+.tv-empty {
+  color: var(--canvas-muted);
+  font-size: 12px;
+}

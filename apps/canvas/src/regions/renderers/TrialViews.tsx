@@ -1,0 +1,496 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { unitLabel } from "../../notebook/math";
+import type { Page, Projection } from "../document";
+import {
+  previewPage,
+  proposeValue,
+  type Exploration,
+  type VariationRange,
+} from "../exploration";
+import { useValueGesture } from "../interaction/useValueGesture";
+import { responseQuantity } from "../responsePlot";
+import {
+  preferredWorksheetUnit,
+  displayWorksheetValue,
+} from "../worksheetDisplayUnit";
+import { worksheetInputUnit } from "../worksheetInputUnit";
+import {
+  affectedRows,
+  ancestors,
+  project,
+  sweep,
+} from "../worksheetProjection";
+import { autoScale, linkedScale } from "./linkedScale";
+import "../styles/trialViews.css";
+
+type Props = {
+  page: Page;
+  accepted: Projection;
+  current: Projection;
+  proposal: Exploration;
+  range: VariationRange;
+  output?: string;
+  onOutput: (id: string) => void;
+  reference?: number;
+  change: (value: number) => void;
+};
+const number = (v: number, digits = 6) => String(Number(v.toPrecision(digits)));
+const name = (p: Projection, id: string) => {
+  const s = p.statements.get(id);
+  return s?.anonymous ? p.texts[id] : (s?.name ?? p.texts[id]);
+};
+type Sample = { x: number; y?: number };
+type Axes = {
+  samples: Sample[];
+  input: ReturnType<typeof worksheetInputUnit>;
+  inputName: string;
+  outputName: string;
+  unit: string;
+  before: Sample;
+  trial: Sample;
+  change: Props["change"];
+  range: VariationRange;
+};
+const heading = (name: string, unit: string) =>
+  unit ? name + " (" + unit + ")" : name;
+
+function TrialPlot({
+  samples,
+  inputName,
+  input,
+  outputName,
+  unit,
+  before,
+  trial,
+  range,
+  change,
+}: Axes) {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, resize] = useState(360);
+  const horizontal = linkedScale(range.low, range.high, false)!;
+  const vertical = autoScale(
+    [
+      ...samples,
+      trial,
+      ...(horizontal.contains(before.x) ? [before] : []),
+    ].flatMap((p) => (p.y === undefined ? [] : [p.y])),
+    false,
+  );
+  const available = !!vertical;
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width) resize(entry.contentRect.width);
+    });
+    if (box.current) observer.observe(box.current);
+    return () => observer.disconnect();
+  }, [available]);
+  const restore = useRef(trial.x);
+  const drag = useValueGesture<undefined, number>({
+    preview: (_, value) => change(value),
+    finish: () => {},
+    revert: () => change(restore.current),
+  });
+  if (!vertical)
+    return <p className="tv-empty">No resolved samples in this range.</p>;
+  const ticks = vertical.ticks(4);
+  const left = Math.min(
+    width * 0.33,
+    Math.max(...ticks.map((t) => number(t, 4).length)) * 6.5 + 14,
+  );
+  const right = width - 20;
+  const x = (v: number) => left + horizontal.fraction(v) * (right - left);
+  const y = (v: number) => 112 - 97 * vertical.fraction(v);
+  const pick = (clientX: number) =>
+    horizontal.value(
+      (clientX - box.current!.getBoundingClientRect().left - left) /
+        (right - left),
+    );
+  const path = samples
+    .map((p, i) =>
+      p.y === undefined
+        ? ""
+        : (samples[i - 1]?.y === undefined ? "M" : "L") + x(p.x) + "," + y(p.y),
+    )
+    .join(" ");
+  return (
+    <div
+      ref={box}
+      className="tv-plot"
+      role="slider"
+      tabIndex={0}
+      aria-label={"Trial plot for " + inputName}
+      aria-valuemin={input.fromBase(range.low)}
+      aria-valuemax={input.fromBase(range.high)}
+      aria-valuenow={input.fromBase(trial.x)}
+      aria-valuetext={input.format(trial.x)}
+      title="Drag to try an input · Arrow keys to step · Shift for fine steps"
+      onPointerDown={(e) => {
+        if (drag.startPointer(e, undefined)) {
+          restore.current = trial.x;
+          drag.movePointer(e, pick(e.clientX));
+        }
+      }}
+      onPointerMove={(e) => {
+        if (drag.pointer(e)) drag.movePointer(e, pick(e.clientX));
+      }}
+      onPointerUp={(e) => drag.finishPointer(e, pick(e.clientX), true)}
+      onPointerCancel={drag.cancel}
+      onLostPointerCapture={drag.cancel}
+      onKeyDown={(e) => {
+        const step = range.step * (e.shiftKey ? 0.1 : 1);
+        let next;
+        switch (e.key) {
+          case "ArrowRight":
+          case "ArrowUp":
+            next = trial.x + step;
+            break;
+          case "ArrowLeft":
+          case "ArrowDown":
+            next = trial.x - step;
+            break;
+          case "Home":
+            next = range.low;
+            break;
+          case "End":
+            next = range.high;
+            break;
+          default:
+            return;
+        }
+        e.stopPropagation();
+        e.preventDefault();
+        if (!drag.pointer())
+          change(Math.max(range.low, Math.min(range.high, next)));
+      }}
+    >
+      <svg width="100%" height={154} aria-hidden="true">
+        {ticks.map((t) => (
+          <g key={t}>
+            <line
+              x1={left}
+              y1={y(t)}
+              x2={right}
+              y2={y(t)}
+              stroke="var(--canvas-border)"
+              opacity={t === 0 ? 1 : 0.55}
+            />
+            <text x={left - 8} y={y(t) + 3} textAnchor="end">
+              {number(t, 4)}
+            </text>
+          </g>
+        ))}
+        {linkedScale(
+          input.fromBase(range.low),
+          input.fromBase(range.high),
+          false,
+        )
+          ?.ticks(width < 320 ? 4 : 6)
+          .map((t) => (
+            <text
+              key={t}
+              x={x(input.toBase(t))}
+              y={130}
+              textAnchor={
+                x(input.toBase(t)) > width - number(t, 4).length * 3.5
+                  ? "end"
+                  : "middle"
+              }
+            >
+              {number(t, 4)}
+            </text>
+          ))}
+        <text x={(left + right) / 2} y={149} textAnchor="middle">
+          {heading(inputName, input.label)}
+        </text>
+        <path
+          d={path}
+          stroke="var(--canvas-accent)"
+          strokeWidth={2.4}
+          fill="none"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+        {horizontal.contains(before.x) && before.y !== undefined && (
+          <g stroke="var(--canvas-accent)">
+            <path d={`M${x(before.x)} 8V114`} strokeDasharray="3 4" />
+            <circle
+              cx={x(before.x)}
+              cy={y(before.y)}
+              r={4.5}
+              fill="var(--canvas-surface)"
+              strokeWidth={2}
+            />
+          </g>
+        )}
+        <path
+          d={`M${x(trial.x)} 8V114`}
+          stroke="var(--canvas-warning)"
+          strokeWidth={1.5}
+        />
+        {trial.y !== undefined && (
+          <circle
+            cx={x(trial.x)}
+            cy={y(trial.y)}
+            r={5}
+            stroke="var(--canvas-surface)"
+            strokeWidth={1.5}
+            fill="var(--canvas-warning)"
+          />
+        )}
+        <title>
+          {heading(outputName, unit)} vs {heading(inputName, input.label)}
+        </title>
+      </svg>
+    </div>
+  );
+}
+
+function TrialTable({
+  samples,
+  input,
+  inputName,
+  unit,
+  outputName,
+  before,
+  trial,
+  change,
+}: Axes) {
+  const host = useRef<HTMLDivElement>(null);
+  // Keep exact points between samples in the table as well as the plot.
+  // Stable sample keys preserve keyboard focus when a trial-only row moves.
+  const rows = samples.map((p, key) => ({ ...p, key }));
+  for (const [key, p] of [trial, before].entries()) {
+    if (
+      p.x >= samples[0]?.x &&
+      p.x <= samples.at(-1)!.x &&
+      !samples.some((s) => s.x === p.x) &&
+      (!key || before.x !== trial.x)
+    )
+      rows.push({ ...p, key: -1 - key });
+  }
+  rows.sort((a, b) => a.x - b.x);
+
+  useLayoutEffect(() => {
+    const el = host.current;
+    const row = el?.querySelector('tr[aria-current="true"]');
+    if (el && row) {
+      const offset =
+        row.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      if (offset < 32 || offset + row.clientHeight > el.clientHeight)
+        el.scrollTop += offset - el.clientHeight / 2;
+    }
+  }, [samples, trial.x, before.x]);
+  return (
+    <div className="tv-scroll" ref={host}>
+      <table aria-label="Trial samples">
+        <thead>
+          <tr>
+            <th>{heading(inputName, input.label)}</th>
+            <th>{heading(outputName, unit)}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ x, y, key }) => (
+            <tr
+              key={key}
+              data-reference={x === before.x}
+              aria-current={x === trial.x}
+              onClick={() => change(x)}
+            >
+              <td>
+                <button type="button" aria-label={"Try " + input.format(x)}>
+                  {number(input.fromBase(x))}
+                </button>
+              </td>
+              <td>{y === undefined ? "Undefined" : number(y)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function TrialMath({
+  page,
+  current,
+  output,
+}: {
+  page: Page;
+  current: Projection;
+  output: string;
+}) {
+  const ids = [
+    ...new Set([
+      output,
+      ...Object.values(current.bindings[output] ?? {}),
+      ...ancestors(current, output),
+    ]),
+  ];
+  const units = new Map(page.regions.map((r) => [r.id, r.displayUnit]));
+  return (
+    <section className="tv-scroll tv-math" aria-label="Trial math">
+      {ids.map((id) => {
+        const q = responseQuantity(current, id);
+        const value =
+          q && current.kinds[id] === "quantity" && !units.get(id)
+            ? worksheetInputUnit(current.statements.get(id), q).format(q.value)
+            : displayWorksheetValue(q, units.get(id));
+        return (
+          <div key={id} data-source={id}>
+            <code>{current.texts[id]}</code>
+            <b>{current.errors.get(id) ?? value}</b>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+export function TrialViews({
+  page,
+  accepted,
+  current,
+  proposal,
+  range,
+  output,
+  onOutput,
+  reference,
+  change,
+}: Props) {
+  const [view, setView] = useState("Plot");
+  const inputId = proposal.input;
+  const outputs = useMemo(() => {
+    const affected = affectedRows(accepted, [inputId]);
+    return page.regions
+      .map((r) => r.id)
+      .filter(
+        (id) =>
+          affected.has(id) &&
+          accepted.kinds[id] === "equation" &&
+          responseQuantity(accepted, id),
+      );
+  }, [page, accepted, inputId]);
+  const selected =
+    output && outputs.includes(output)
+      ? output
+      : (page.plots.find(
+          (plot) => plot.input === inputId && outputs.includes(plot.output),
+        )?.output ?? outputs[0]);
+  useEffect(() => {
+    if (selected && selected !== output) onOutput(selected);
+  }, [selected, output, onOutput]);
+  const baseline = useMemo(
+    () =>
+      reference === undefined
+        ? accepted
+        : project(previewPage(page, proposeValue(page, inputId, reference))),
+    [accepted, page, inputId, reference],
+  );
+  const input = worksheetInputUnit(
+    accepted.statements.get(inputId),
+    responseQuantity(accepted, inputId)!,
+  );
+  const target = responseQuantity(accepted, selected);
+  const preferred =
+    target &&
+    preferredWorksheetUnit(
+      target,
+      page.regions.find((r) => r.id === selected)?.displayUnit,
+    );
+  const unit = preferred?.label ?? (target ? unitLabel(target) : "");
+  const value = (p: Projection) => {
+    const q = responseQuantity(p, selected);
+    return q
+      ? (preferred?.fromBase(q.value) ??
+          (q.absolute ? q.value - 273.15 : q.value))
+      : undefined;
+  };
+  // Sweeps are made against the accepted projection. Trial moves update only
+  // the two exact readings, even when the gesture falls between samples.
+  const samples = useMemo(() => {
+    if (!selected) return [];
+    const [line] = sweep(page, {
+      input: inputId,
+      outputs: [selected],
+      low: range.low,
+      high: range.high,
+    });
+    return line.points.map(({ x, y }) => ({
+      x,
+      y:
+        y === undefined
+          ? undefined
+          : (preferred?.fromBase(line.unit?.absolute ? y + 273.15 : y) ?? y),
+    }));
+  }, [page, inputId, selected, range.low, range.high, preferred?.label]);
+  if (!selected)
+    return <p className="tv-empty">No downstream equations for this input.</p>;
+  const before = {
+    x: reference ?? responseQuantity(accepted, inputId)!.value,
+    y: value(baseline),
+  };
+  const trial = { x: proposal.value, y: value(current) };
+  const axes = {
+    input,
+    inputName: name(accepted, inputId),
+    outputName: name(accepted, selected),
+    samples,
+    unit,
+    before,
+    trial,
+    range,
+    change,
+  };
+  const show = (v?: number) =>
+    v === undefined ? "Undefined" : (number(v) + " " + unit).trim();
+  return (
+    <section
+      className="trial-views"
+      data-output={selected}
+      data-view={view.toLowerCase()}
+    >
+      <div className="tv-tools">
+        <select
+          aria-label="Trial output"
+          value={selected}
+          onChange={(e) => onOutput(e.target.value)}
+        >
+          {outputs.map((id) => (
+            <option value={id} key={id}>
+              {name(accepted, id)}
+            </option>
+          ))}
+        </select>
+        <div role="group" aria-label="Trial view">
+          {["Plot", "Table", "Math"].map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={view === mode}
+              onClick={() => setView(mode)}
+            >
+              {mode}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="tv-readings">
+        <span>
+          {reference === undefined ? "Baseline" : "Reference"}{" "}
+          <b>{show(before.y)}</b>
+        </span>
+        <span>
+          Trial <b>{show(trial.y)}</b>
+        </span>
+      </div>
+      {view === "Plot" ? (
+        <TrialPlot {...axes} />
+      ) : view === "Table" ? (
+        <TrialTable {...axes} />
+      ) : (
+        <TrialMath key={selected} {...{ page, current, output: selected }} />
+      )}
+    </section>
+  );
+}

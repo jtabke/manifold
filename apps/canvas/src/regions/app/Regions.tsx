@@ -1,3 +1,5 @@
+import { FocusLauncher, type TrialDisplay } from "../renderers/FocusTrial";
+import "../styles/focusWorkspace.css";
 import { keepDesignPoint } from "../designSpaceEdits";
 import { evaluateDesignSpace } from "../designSpace";
 import { queryIndexedCsv } from "../indexedCsvStore";
@@ -111,6 +113,7 @@ import { OrganizeWorkspaceDialog } from "../renderers/OrganizeWorkspaceDialog";
 import { planWorkspace, type WorkspacePlan } from "../workspaceLayout";
 import CanvasCleanupDialog from "../renderers/CanvasCleanupDialog";
 import {
+  PanelRightOpen,
   ArrowUpRight,
   Bookmark,
   ArrowLeft,
@@ -314,6 +317,23 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   const [pngTarget, setPngTarget] = useState<CommandTarget>();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const chrome = useWorkspaceChrome();
+  const [focusWorkspace, setFocusWorkspace] = useState(() => {
+    try {
+      return localStorage.getItem("manifold.focusWorkspace") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const toggleWorkspace = () => {
+    const next = !focusWorkspace;
+    setFocusWorkspace(next);
+    try {
+      localStorage.setItem("manifold.focusWorkspace", String(next));
+    } catch {
+      // Remain usable when device preferences cannot be saved.
+    }
+  };
+  const [trialDisplay, setTrialDisplay] = useState<TrialDisplay>();
   const assistantOpen = !!panelSide(chrome.preferences.layout, "assistant");
   const setAssistantOpen = (open: boolean) => chrome.show("assistant", open);
   // Removing the dock tab hides the chat; only ending it tears down the session.
@@ -339,7 +359,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   );
   const reviewHost = useRef<HTMLDivElement>(null);
   const [assistantAnchor, setAssistantAnchor] = useState<
-    Point & { focus?: string[] }
+    Point & { focus?: string[]; question?: string }
   >({
     x: 200,
     y: 120,
@@ -547,6 +567,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     startVariation,
     scrubFor,
     finishValue,
+    finishAsTrial,
     acceptExploration,
     keepExploration,
     setInput,
@@ -557,6 +578,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     page,
     accepted,
     explicit,
+    reviewScrubs: focusWorkspace,
     scrubEnabled: !trial || trial === "scrub",
     select: (id) => {
       if (traceRequest) traceSource(id);
@@ -565,6 +587,15 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     message: (text) => setMessage(text),
     compare: (value) => setComparison(value),
   });
+  const trialState =
+    variation &&
+    (trialDisplay?.input === variation.input
+      ? trialDisplay
+      : ({ input: variation.input } as TrialDisplay));
+  useEffect(() => {
+    if (!variation || variation.input !== trialDisplay?.input)
+      setTrialDisplay(undefined);
+  }, [variation?.input, trialDisplay?.input]);
   const [regionHeights, setRegionHeights] = useState<Record<string, number>>(
     () => Object.create(null),
   );
@@ -2522,7 +2553,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     message: setMessage,
     prepare: () => {
       if (
-        exploration ||
+        (exploration && !(focusWorkspace && variation)) ||
         gestureActive ||
         spatial.moving() ||
         relationshipNav.focus ||
@@ -3380,12 +3411,22 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         root?.querySelector(
           `[data-quantity-id="${id}"],[data-region-id="${id}"] .er-number`,
         ) ?? undefined;
-      const { range } = explorationRange(page, offer);
+      const { range, unit } = explorationRange(page, offer);
+      if (focusWorkspace)
+        setTrialDisplay({
+          input: offer.input,
+          output: offer.response?.output,
+          reference:
+            offer.trial?.reference === undefined
+              ? undefined
+              : unit.toBase(offer.trial.reference),
+        });
       setSelectionDetail(undefined);
       startVariation(
         offer.input,
         anchor?.closest("[data-model-id]") ?? anchor,
         range,
+        offer.trial ? unit.toBase(offer.trial.value) : undefined,
       );
       if (
         window.innerWidth < 980 ||
@@ -3406,6 +3447,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       );
     },
     inspect: () => ({
+      workspaceStyle: focusWorkspace ? "focus" : "standard",
       ...(variation && exploration
         ? {
             exploration: activeExploration(
@@ -3413,6 +3455,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
               exploration.input,
               exploration.value,
               variation.range,
+              focusWorkspace ? trialState : undefined,
             ),
           }
         : {}),
@@ -3492,9 +3535,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       return image;
     },
   };
-  const openAssistant = (at: Point, focus?: string[]) => {
+  const openAssistant = (at: Point, focus?: string[], question?: string) => {
     if (!workspaceEdits.finish() || !setAssistantOpen(true)) return false;
-    setAssistantAnchor({ x: at.x, y: at.y, focus });
+    setAssistantAnchor({ x: at.x, y: at.y, focus, question });
     setAssistantPoint(canvasPoint(at.x, at.y));
     setAssistantPresentation((value) => ({ ...value, minimized: false }));
     return true;
@@ -4675,12 +4718,49 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       }}
     />
   );
+  const trialPanel = variation && exploration && working !== page && (
+    <ExplorationControls
+      key={`${exploration.context}:${variation.input}`}
+      focus={
+        focusWorkspace && trialState
+          ? {
+              page,
+              working,
+              display: trialState,
+              update: setTrialDisplay,
+              ask: (ids, question) =>
+                openAssistant(
+                  actionPointer.current ?? {
+                    x: window.innerWidth / 2,
+                    y: window.innerHeight / 2,
+                  },
+                  ids,
+                  question,
+                ),
+            }
+          : undefined
+      }
+      proposal={exploration}
+      accepted={accepted}
+      current={p}
+      range={variation.range}
+      anchor={explorationAnchor}
+      change={(value) => exploreValue(variation.input, value, undefined, false)}
+      changeRange={changeRange}
+      accept={acceptExploration}
+      keep={() =>
+        keepExploration(focusWorkspace ? trialState?.output : undefined)
+      }
+      cancel={revertExploration}
+    />
+  );
   const content = createElement(
     ShortcutBindingsContext.Provider,
     { value: shortcutPreferences.bindings },
     <ArtifactComputationProvider session={session}>
       <main
         className={`er-app ${dashboard ? "is-dashboard" : ""} ${actionMenu ? "is-command-open" : ""} ${exploration ? "is-exploring" : ""} ${linkDrag ? "is-linking" : ""}`}
+        data-workspace={focusWorkspace ? "focus" : "standard"}
         aria-busy={hierarchy.transitioning}
         data-trial={trial || "combined"}
         data-interaction={explicit ? "A" : "B"}
@@ -4899,6 +4979,14 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             </button>
           </CanvasCommandMenu>
           <CanvasCommandMenu label="View">
+            <button aria-pressed={focusWorkspace} onClick={toggleWorkspace}>
+              <PanelRightOpen size={16} />
+              <span>
+                {focusWorkspace
+                  ? "Use standard workspace"
+                  : "Use Focus workspace"}
+              </span>
+            </button>
             <WorkspaceControls workspace={chrome} />
             <span className="er-command-heading">Canvas</span>
             <button
@@ -5004,6 +5092,20 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             aria-label="Document actions"
           >
             <div className="er-mcp-status-host" ref={setMcpStatusHost} />
+            <button
+              className="focus-toggle"
+              aria-label="Focus workspace"
+              title={
+                focusWorkspace
+                  ? "Return to standard workspace"
+                  : "Focus workspace · explore inputs across plots, tables and math"
+              }
+              aria-pressed={focusWorkspace}
+              onClick={toggleWorkspace}
+            >
+              <PanelRightOpen size={15} />
+              <span>Focus</span>
+            </button>
             <button
               aria-label="Search objects and commands"
               title="Search objects and commands"
@@ -5198,6 +5300,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           canvasShell={(children) => (
             <CanvasPanes
               panesRef={reviewHost}
+              trial={focusWorkspace ? trialPanel : undefined}
               controls={tabViews}
               dashboard={
                 dashboard && (
@@ -5291,6 +5394,21 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   <span>Actions</span>
                   <ChevronDown size={13} />
                 </button>
+                {focusWorkspace && !variation && !systemActive && (
+                  <FocusLauncher
+                    page={page}
+                    p={accepted}
+                    id={canvasSelection[0] ?? viewSelection ?? selected}
+                    start={(input, output) => {
+                      if (!workspaceEdits.finish()) return;
+                      setTrialDisplay({ input, output });
+                      setXray(undefined);
+                      setTraceRequest(undefined);
+                      setSelectionDetail(undefined);
+                      startVariation(input);
+                    }}
+                  />
+                )}
               </div>
               <div
                 className="drawing-toolbar-host"
@@ -5413,6 +5531,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                 setPreview={setAgentPreview}
                 showDesign={showDesign}
                 exploring={working !== page}
+                trialPage={
+                  focusWorkspace && variation && working !== page
+                    ? working
+                    : undefined
+                }
                 scope={hierarchy.scope}
                 key={acceptedDocument.document}
                 floating={assistantPresentation.floating}
@@ -6938,6 +7061,10 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                         quiet,
                         compare,
                         previewInput: exploration?.input,
+                        trialPage:
+                          focusWorkspace && variation && working !== page
+                            ? working
+                            : undefined,
                         inspected:
                           linkMenu?.mode === "inspect"
                             ? [
@@ -7295,11 +7422,14 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           comparisonContext={comparisonContext}
                           previewOnMove={trials.scrub}
                           previewOnRelease={
-                            trials.scrub && (explicit || !!variation)
+                            trials.scrub &&
+                            (focusWorkspace || explicit || !!variation)
                           }
-                          vary={(input, anchor, value) =>
-                            startVariation(input, anchor, undefined, value)
-                          }
+                          vary={(input, anchor, value) => {
+                            if (focusWorkspace && !variation)
+                              setTrialDisplay({ input, output: plot.output });
+                            startVariation(input, anchor, undefined, value);
+                          }}
                           configure={(settings, units) => {
                             if (
                               !beforeModelAction() ||
@@ -7314,7 +7444,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                               staged.configurePlot(plot.id, settings);
                             });
                           }}
-                          finishInput={finishValue}
+                          finishInput={
+                            focusWorkspace ? finishAsTrial : finishValue
+                          }
                           commands={() => paletteOpen("search")}
                           quiet={quiet}
                           revert={revertExploration}
@@ -7919,21 +8051,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             {spatial.error}
           </div>
         )}
-        {variation && exploration && working !== page && (
-          <ExplorationControls
-            key={`${exploration.context}:${variation.input}`}
-            proposal={exploration}
-            accepted={accepted}
-            current={p}
-            range={variation.range}
-            anchor={explorationAnchor}
-            change={(value) => exploreValue(variation.input, value)}
-            changeRange={changeRange}
-            accept={acceptExploration}
-            keep={keepExploration}
-            cancel={revertExploration}
-          />
-        )}
+        {!focusWorkspace && trialPanel}
         {!variation &&
           explicit &&
           exploration &&

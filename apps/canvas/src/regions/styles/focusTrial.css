@@ -1,0 +1,299 @@
+/* Keep the comparison beside the worksheet. A narrow canvas uses a sheet
+   whose header and actions stay reachable as the contents scroll. */
+.er-app[data-workspace="focus"] .canvas-panes:has(> .focus-trial) {
+  container: focus-panes / inline-size;
+}
+.er-app .er-exploration-controls.focus-trial {
+  position: relative;
+  flex: 0 0 clamp(374px, 33%, 510px);
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  width: auto;
+  box-sizing: border-box;
+  min-width: 0;
+  max-height: none;
+  background: var(--canvas-surface);
+  color: var(--canvas-text);
+  border: 0;
+  border-left: 1px solid var(--canvas-border);
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  z-index: 28;
+}
+.er-app .focus-trial {
+  & [hidden] {
+    display: none;
+  }
+  & > header {
+    display: flex;
+    align-items: center;
+    margin: 0;
+    padding: 12px 14px;
+    justify-content: flex-start;
+    border-bottom: 1px solid var(--focus-rule);
+    gap: 9px;
+  }
+  & > header strong {
+    font-weight: 600;
+    font-size: 16px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & > header span {
+    font-size: 12px;
+  }
+  & > header .ft-badge {
+    padding: 3px 7px;
+    border-radius: 6px;
+    color: var(--canvas-warning);
+    background: var(--canvas-warning-tint);
+    font-weight: 600;
+  }
+  & > header .ft-case {
+    margin-left: auto;
+    max-width: 42%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & > header button {
+    padding: 4px;
+  }
+  & button {
+    border-radius: 7px;
+    line-height: 1.35;
+  }
+  & button:disabled {
+    opacity: 0.5;
+  }
+  & :focus-visible {
+    outline: 2px solid var(--canvas-accent);
+    outline-offset: -2px;
+  }
+  & .ft-content {
+    padding: 13px 16px 6px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    min-height: 0;
+  }
+  & .er-explore-value {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  & .er-explore-value label {
+    color: var(--canvas-muted);
+    font-size: 12px;
+  }
+  & input[type="number"] {
+    box-sizing: border-box;
+    border-radius: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  & .er-explore-value input {
+    color: var(--canvas-text);
+    font-size: 16px;
+    width: 94px;
+    padding: 5px 7px;
+  }
+  & small {
+    font-size: 11px;
+  }
+  & .er-explore-value small {
+    margin-left: auto;
+    overflow-wrap: anywhere;
+  }
+  & input[type="range"] {
+    display: block;
+    cursor: pointer;
+    accent-color: var(--canvas-warning);
+    margin: 13px 0 4px;
+  }
+  & .ft-range summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--canvas-muted);
+    padding: 5px 0;
+  }
+  & .er-explore-range {
+    margin-top: 6px;
+  }
+  & summary {
+    cursor: pointer;
+  }
+  & summary:hover {
+    color: var(--canvas-accent);
+  }
+  & .ft-reference {
+    display: flex;
+    gap: 2px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: 1px 0 11px -5px;
+  }
+  & .ft-reference button {
+    font-size: 12px;
+    padding: 5px;
+    color: var(--canvas-accent);
+    overflow-wrap: anywhere;
+  }
+  & .ft-reference button:last-child:not(:nth-child(2)) {
+    color: var(--canvas-muted);
+  }
+  & .ft-effects {
+    padding-block: 5px;
+  }
+  & .ft-effects summary {
+    padding-block: 8px;
+    color: var(--canvas-text);
+    font-weight: 500;
+  }
+  & .ft-effects small {
+    float: right;
+    font-weight: 400;
+  }
+  & .ft-effects > div {
+    display: flex;
+    gap: 8px;
+    justify-content: space-between;
+    border-top: 1px solid var(--focus-rule);
+    padding-block: 8px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  & .ft-effects > div span + span {
+    text-align: right;
+  }
+  & [data-fail="true"] {
+    color: var(--canvas-danger);
+  }
+  & .ft-effects[open] + .ft-fail {
+    display: none;
+  }
+  & .ft-fail > div + div {
+    margin-top: 4px;
+  }
+  & .ft-fail {
+    color: var(--canvas-danger);
+    background: var(--canvas-danger-tint);
+    padding: 8px 10px;
+    margin: 4px 0 8px;
+    border-radius: 7px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  & .ft-actions:not([hidden]) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--canvas-border);
+  }
+  & .ft-actions > button {
+    color: var(--canvas-accent);
+    font-size: 12px;
+    padding: 5px;
+  }
+  & footer {
+    flex: 1;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    gap: 2px;
+    flex-wrap: wrap;
+  }
+  & footer button {
+    font-size: 12px;
+    padding: 7px 6px;
+    white-space: nowrap;
+  }
+  & footer .er-accept {
+    background: var(--canvas-accent-strong);
+    color: var(--canvas-on-accent);
+    font-weight: 600;
+  }
+  & footer .er-accept:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
+}
+@container focus-panes (max-width: 780px) {
+  .er-app .er-exploration-controls.focus-trial {
+    position: absolute;
+    inset: auto 0 0;
+    border-radius: 15px 15px 0 0;
+    border: 1px solid var(--canvas-border);
+    box-shadow: 0 -10px 28px var(--canvas-shadow);
+    max-height: 85%;
+    & > header {
+      padding: 7px 12px;
+    }
+    & .ft-actions {
+      padding: 7px 9px;
+    }
+    & .ft-content {
+      padding: 9px 12px;
+    }
+  }
+}
+.er-app .er-exploration-controls.focus-trial[data-minimized="true"] {
+  position: absolute;
+  inset: auto auto 12px 12px;
+  max-width: calc(100% - 24px);
+  border-radius: 13px;
+  border: 1px solid var(--canvas-border);
+  box-shadow: 0 5px 18px var(--canvas-shadow);
+  & header {
+    padding: 6px 9px;
+    border: 0;
+    gap: 7px;
+  }
+  & header strong {
+    font-size: 13px;
+  }
+  & header button svg {
+    transform: rotate(180deg);
+  }
+}
+.er-app .focus-input button {
+  width: 100%;
+  display: flex;
+  justify-content: flex-start;
+  text-align: left;
+  min-width: 200px;
+  white-space: normal;
+}
+.er-app .focus-input button span {
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+.er-app .focus-input small {
+  font: inherit;
+  color: var(--canvas-muted);
+}
+.er-app .focus-search {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 13px;
+  padding: 7px 9px;
+  border: 1px solid var(--canvas-border);
+  background: var(--canvas-bg);
+  border-radius: 7px;
+  color: var(--canvas-text);
+}
+
+.lv-trial {
+  color: var(--canvas-warning);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}

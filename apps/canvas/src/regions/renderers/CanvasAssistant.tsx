@@ -40,7 +40,8 @@ import {
   Pencil,
   Paperclip,
 } from "lucide-react";
-import type { Point, RegionSession } from "../document";
+import type { Page, Point, RegionSession } from "../document";
+import { scenarioReading } from "../designScenarios";
 import {
   MAX_QUEUED_ASSISTANT_MESSAGES,
   useCanvasAssistant,
@@ -81,6 +82,7 @@ export function CanvasAssistant({
   setPreview,
   showDesign,
   exploring,
+  trialPage,
   scope,
   selection,
   edits,
@@ -105,8 +107,9 @@ export function CanvasAssistant({
   }) => void;
   reveal: (id: string, input?: string) => Promise<boolean>;
   canvas: AssistantCanvasPort;
-  anchor: Point & { focus?: string[] };
+  anchor: Point & { focus?: string[]; question?: string };
   session: RegionSession;
+  trialPage?: Page;
   scope?: string;
   reviewHost?: React.RefObject<HTMLDivElement | null>;
   setPreview: (page: RegionSession["state"] | null | undefined) => void;
@@ -295,7 +298,23 @@ export function CanvasAssistant({
     ? assistantFocusStarters(focus.primary, readOnly)
     : [];
   const contextual = suggested.length > 0;
+  const readings =
+    trialPage && anchor.question && !turns.length && !minimized
+      ? {
+          saved: scenarioReading(session.state),
+          trial: scenarioReading(trialPage),
+        }
+      : undefined;
   const draftRevision = useRef(0);
+  const previousQuestion = useRef<typeof anchor | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!anchor.question || previousQuestion.current === anchor) return;
+    previousQuestion.current = anchor;
+    // Never send automatically or overwrite a question already being written.
+    const question = anchor.question;
+    setPrompt((draft) => (draft.trim() ? draft : question));
+    draftRevision.current++;
+  }, [anchor]);
   const requiresImageModel =
     screenshots.length > 0 && setup.acceptsImages === false;
   const canSend =
@@ -607,13 +626,17 @@ export function CanvasAssistant({
                 className="assistant-welcome"
                 aria-label="Get started with the assistant"
               >
-                {attached.length > 1 ? (
+                {attached.length > 1 || (readings && attached.length > 0) ? (
                   <>
                     <div className="assistant-focus-heading">
                       <Sparkles size={16} aria-hidden="true" />
                       Request focus
                     </div>
-                    <h3>{attached.length} objects</h3>
+                    <h3>
+                      {readings
+                        ? "Current trial"
+                        : attached.length + " objects"}
+                    </h3>
                     <ul className="assistant-focus-summary">
                       {attached.slice(0, 5).map((id) => {
                         const item = focus.lookup(id);
@@ -621,7 +644,14 @@ export function CanvasAssistant({
                           <li key={id}>
                             <strong>{contextName(id)}</strong>
                             <span>{item?.kind}</span>
-                            {item?.detail && <small>{item.detail}</small>}
+                            {readings && anchor.focus?.includes(id) ? (
+                              <small>
+                                Saved {readings.saved(id).value} → Trial{" "}
+                                {readings.trial(id).value}
+                              </small>
+                            ) : (
+                              item?.detail && <small>{item.detail}</small>
+                            )}
                           </li>
                         );
                       })}

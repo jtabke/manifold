@@ -184,6 +184,7 @@ type SheetProps = {
     expanded?: string;
     focusedInput?: string;
     previewInput?: string;
+    trialPage?: Page;
     inspected: readonly string[];
     overlay: "none" | "dependencies" | "requirements";
     related: ReadonlySet<string>;
@@ -511,13 +512,17 @@ export function WorksheetLayer({
           </button>
         ) : region.liveView ? (
           <LiveViewCard
-            page={page}
+            page={attention.trialPage ?? page}
+            trialBase={attention.trialPage ? page : undefined}
+            trialInput={
+              attention.trialPage ? attention.previewInput : undefined
+            }
             view={region.liveView}
             onChange={(view) => data.setLiveView(id, view)}
-            onKeep={data.keepStudy}
-            onGoal={data.applyGoal}
+            onKeep={attention.trialPage ? undefined : data.keepStudy}
+            onGoal={attention.trialPage ? undefined : data.applyGoal}
             onTrace={data.traceLive}
-            onShare={() => data.shareLive(id)}
+            onShare={attention.trialPage ? undefined : () => data.shareLive(id)}
             onAsk={() => data.askLive(id)}
           />
         ) : region.indexedCsv ? (

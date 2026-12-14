@@ -21,6 +21,7 @@ type Options = {
   page: Page;
   accepted: ReturnType<typeof project>;
   explicit: boolean;
+  reviewScrubs: boolean;
   scrubEnabled: boolean;
   select: (id: string) => void;
   message: (text: string) => void;
@@ -32,6 +33,7 @@ export function useCanvasExploration({
   page,
   accepted,
   explicit,
+  reviewScrubs,
   scrubEnabled,
   select,
   message,
@@ -82,7 +84,12 @@ export function useCanvasExploration({
   }, [page, exploration]);
   const bound = (id: string) =>
     page.regions.some((r) => r.id === id && r.indexedBinding);
-  const exploreValue = (id: string, value: number, anchor?: Element) => {
+  const exploreValue = (
+    id: string,
+    value: number,
+    anchor?: Element,
+    moving = true,
+  ) => {
     if (bound(id)) return;
     try {
       if (session.document !== version)
@@ -104,7 +111,7 @@ export function useCanvasExploration({
       const proposal = proposeValue(page, id, value);
       proposalRef.current = proposal;
       if (anchor) previewAnchor.current = anchor;
-      setGestureActive(true);
+      setGestureActive(moving);
       setLastEdit(undefined);
       select(id);
       setExploration(proposal);
@@ -168,7 +175,7 @@ export function useCanvasExploration({
       worksheet: worksheetScrub(s, q),
       range: variation?.input === id ? variation.range : undefined,
       explore: (value, anchor) => exploreValue(id, value, anchor),
-      finish: finishValue,
+      finish: reviewScrubs ? finishAsTrial : finishValue,
       revert: revertExploration,
     };
   };
@@ -216,8 +223,27 @@ export function useCanvasExploration({
     setGestureActive(false);
     if (immediate) applyProposal(proposalRef.current);
   }
+  // Promote a completed direct manipulation into the existing temporary
+  // variation. Ordinary editing and model slider transactions stay separate.
+  function finishAsTrial() {
+    setGestureActive(false);
+    const proposal = proposalRef.current;
+    if (variation || !isCurrentExploration(page, proposal)) return;
+    const statement = accepted.statements.get(proposal.input);
+    const quantity = statement && accepted.solved.values.get(statement.name);
+    if (!statement || !quantity) return revertExploration();
+    const range = variationRange(statement, quantity);
+    setVariation({
+      input: proposal.input,
+      range: {
+        ...range,
+        low: Math.min(proposal.value, range.low),
+        high: Math.max(proposal.value, range.high),
+      },
+    });
+  }
   const acceptExploration = () => applyProposal(exploration);
-  const keepExploration = () => {
+  const keepExploration = (selectedOutput?: string) => {
     if (!isCurrentExploration(page, exploration)) {
       revertExploration();
       return;
@@ -229,7 +255,7 @@ export function useCanvasExploration({
         exploration.text,
         exploration,
       );
-      const output = responseFor(page, input)?.output;
+      const output = selectedOutput ?? responseFor(page, input)?.output;
       if (output) compare({ context, output, input });
       revertExploration();
       setLastEdit(undefined);
@@ -266,6 +292,7 @@ export function useCanvasExploration({
     startVariation,
     scrubFor,
     finishValue,
+    finishAsTrial,
     acceptExploration,
     keepExploration,
     setInput,

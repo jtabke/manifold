@@ -105,6 +105,18 @@ export function AssistantExplorationCard({
           </small>
         </>
       )}
+      {offer.trial && (
+        <div className="assistant-exploration-summary">
+          <strong>
+            Trial {number(offer.trial.value)} {unit}
+          </strong>
+          {offer.trial.reference !== undefined && (
+            <span>
+              Reference {number(offer.trial.reference)} {unit}
+            </span>
+          )}
+        </div>
+      )}
       <button
         type="button"
         disabled={disabled}

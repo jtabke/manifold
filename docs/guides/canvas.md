@@ -727,6 +727,33 @@ are temporary and are discarded on reload or a scenario/model change. In **Vary*
 the configured step replaces the quick-edit step, and releasing the handle does
 not save the change.
 
+### Explore in the Focus workspace
+
+Choose **Focus** in the header or use the **View** menu. Manifold remembers
+this layout in your browser. You can switch back to the standard canvas at any
+time. Both layouts use the same worksheet and saved designs.
+
+Select a plot, result or folded model, then choose **Explore** to see its
+inputs first. You can also start without a selection. Pick a resolved input
+or drag a worksheet quantity or response plot handle. In Focus, releasing
+that drag leaves a temporary trial open for review. Ordinary equation edits
+and model controls keep their usual behavior.
+
+- Pick a downstream result and switch between **Plot**, **Table** and **Math**.
+  Drag the plot marker, use its arrow keys or choose a table row to try another
+  value. Math shows the equations used for that result. Expand the checks to
+  see affected values and margins. The trial follows you across canvas tabs.
+- Choose **Set reference** to compare against the current trial point as you
+  keep exploring. **Recall** returns to it within the range. **Clear** compares
+  against the saved baseline again. The reference lasts only for this trial.
+- Pinned readings and design maps follow the trial. **View probe** means a
+  separate local preview is driving that card. Use **Reset preview** to return
+  to the trial. A saved design-space search keeps its own sample set.
+- **Ask** opens chat with a draft about the trial and reference. Review it
+  before sending. An existing draft is preserved. Expand the minimized trial
+  to continue, then choose **Accept value**, **Keep as alternative** or
+  **Cancel**. Only one assigned input varies at a time.
+
 ### Display units and read response plots
 
 Choose **Units** beside an equation result to set its display unit, such as `mm`.

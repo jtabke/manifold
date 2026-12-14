@@ -147,6 +147,27 @@ await withCanvasBrowser(async (browser) => {
   await expect(live.locator(".lv-reading strong")).toHaveText("50 W");
   await button("Reset preview", live).click();
   await expect(live.locator(".lv-reading strong")).toHaveText("18 W");
+  const saved = await read();
+  await button("Focus workspace", page).click();
+  await button("Explore", page).click();
+  await button("Explore supply", page).click();
+  const trial = page.locator(".focus-trial");
+  const value = trial.getByLabel("Exploration value supply");
+  await value.fill("16");
+  await value.press("Enter");
+  await expect(live.locator(".surf-result")).toContainText("32 W");
+  await expect(live.locator(".lv-reading strong")).toHaveText("32 W");
+  await live.getByLabel("Probe supply", { exact: true }).press("End");
+  await expect(live.locator(".lv-trial")).toHaveText("View probe");
+  await expect(live.locator(".lv-reading strong")).toHaveText("50 W");
+  await expect(value).toHaveValue("16");
+  await button("Reset preview", live).click();
+  await expect(live.locator(".lv-trial")).toHaveText("Trial");
+  await expect(live.locator(".lv-reading strong")).toHaveText("32 W");
+  await button("Cancel", trial).click();
+  await expect(live.locator(".lv-reading strong")).toHaveText("18 W");
+  expect(await read()).toEqual(saved);
+  await button("Focus workspace", page).click();
   // A manual source edit must update the pinned view and the independent
   // measurement query together. Undo restores both without losing the pin.
   await button("Trace power", live).click();

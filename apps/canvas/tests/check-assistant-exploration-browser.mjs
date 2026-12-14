@@ -69,6 +69,9 @@ await withCanvasBrowser(async (browser) => {
               low: 12,
               high: 20,
               step: 0.5,
+              ...(text.startsWith("Compare points")
+                ? { value: 15, reference: 14 }
+                : {}),
               unit: "V",
             },
           },
@@ -170,6 +173,51 @@ await withCanvasBrowser(async (browser) => {
     await expect(panel.getByRole("alert")).toContainText("worksheet changed");
     await expect(vary).toHaveCount(0);
     await button("Undo").click();
+    await expect(card).toContainText("18 W");
+    await button("Hide chat").click();
+    await button("Focus workspace").click();
+    await button("Explore").click();
+    await button("Explore supply").click();
+    await vary.getByLabel("Trial output").selectOption(power);
+    await button("Set reference").click();
+    await vary.getByLabel("Exploration value supply").fill("16");
+    await vary.getByLabel("Exploration value supply").press("Enter");
+    active = undefined;
+    await button("Ask about trial").click();
+    await expect(input).toHaveValue(/supply = 16 V.*12 V.*18 W.*32 W/);
+    await expect(button("Expand trial")).toBeVisible();
+    await expect(vary.locator(".ft-actions")).toBeHidden();
+    await send("Inspect live");
+    await expect
+      .poll(() => active)
+      .toMatchObject({
+        input: supply,
+        output: power,
+        focus: true,
+        value: 16,
+        reference: 12,
+        unit: "V",
+      });
+    await button("Hide chat").click();
+    await button("Expand trial").click();
+    await expect(vary.getByLabel("Trial output")).toHaveValue(power);
+    await vary.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(card).toContainText("18 W");
+    await button("Ask agent about Heater power").click();
+    await send("Compare points");
+    const offered = panel
+      .getByRole("region", { name: "Exploration of supply" })
+      .last();
+    await expect(offered).toContainText("Trial 15 V");
+    await expect(offered).toContainText("Reference 14 V");
+    await offered
+      .getByRole("button", { name: "Explore supply · 12–20 V" })
+      .click();
+    await expect(vary.getByLabel("Exploration value supply")).toHaveValue("15");
+    await expect(vary.getByLabel("Trial output")).toHaveValue(power);
+    await button("Recall 14 V").click();
+    await expect(vary.getByLabel("Exploration value supply")).toHaveValue("14");
+    await vary.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(card).toContainText("18 W");
     expect(errors).toEqual([]);
   } finally {
