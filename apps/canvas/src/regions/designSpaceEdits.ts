@@ -40,6 +40,9 @@ export function resolveDesignSpace(
     ...space,
     variables: space.variables.map((v) => ({ ...v, id: id(v?.id) })),
     requirements: space.requirements.map(id),
+    ...(Array.isArray(space.constants)
+      ? { constants: space.constants.map(id) }
+      : {}),
     objective: { ...space.objective, id: id(space.objective?.id) },
     cases: space.cases.map((c) => ({ ...c, inputs: keyed(c?.inputs) })),
     ...(space.dimensions !== undefined
@@ -88,4 +91,35 @@ export function keepDesignPoint(
     throw Error("Choose a grid index and a new design name.");
   const assignments = designAssignments(session.state, space, index);
   return session.saveScenario(name, assignments);
+}
+
+/** Construct the same live panels as the canvas, with optional worksheet readouts. */
+export function pinDesignSpace(
+  session: RegionSession,
+  plot: string,
+  readings: readonly string[] = [],
+  at?: { x: number; y: number },
+) {
+  if (!sourcePlot(session, plot).study?.space)
+    throw Error("Save a design space before pinning it.");
+  if (!Array.isArray(readings) || new Set(readings).size !== readings.length)
+    throw Error("Choose distinct worksheet readings.");
+  const columns = Math.max(1, Math.min(3, readings.length));
+  return session.createLiveView(
+    {
+      title: "Design space",
+      width: 1040,
+      height: 780,
+      columns,
+      panels: [
+        { id: crypto.randomUUID(), kind: "space", source: plot, span: columns },
+        ...readings.map((source) => ({
+          id: crypto.randomUUID(),
+          kind: "value" as const,
+          source,
+        })),
+      ],
+    },
+    at,
+  );
 }

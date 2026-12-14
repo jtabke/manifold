@@ -29,9 +29,14 @@ import { liveQueryHelp } from "./liveTable.ts";
 import { customVisualHelp } from "./customVisual.ts";
 import { applyGoal, goalCurve, solveGoal } from "./goalSeek.ts";
 import { goalChecks, goalPreview } from "./goalPreview.ts";
-import { designSpaceHelp, designSpaceSchema } from "./designSpaceStudy.ts";
+import {
+  designSpaceHelp,
+  designSpaceSchema,
+  inspectDesignSpace,
+} from "./designSpaceStudy.ts";
 import {
   resolveDesignSpace,
+  pinDesignSpace,
   setDesignSpace,
   keepDesignPoint,
 } from "./designSpaceEdits.ts";
@@ -430,6 +435,10 @@ const definitions = {
       space: { anyOf: [designSpaceSchema, { type: "null" }] },
     },
     required: ["plot", "space"],
+  },
+  pinDesignSpace: {
+    properties: { plot: string, readings: extraOutputs, at: point, as: string },
+    required: ["plot"],
   },
   keepDesignPoint: {
     properties: {
@@ -1047,6 +1056,7 @@ export function summarizeCanvas(
     "liveView",
     "goal",
     "investigation",
+    "designSpace",
     "indexedCsv",
     "csvChart",
     "csvBin",
@@ -1132,6 +1142,20 @@ export function summarizeCanvas(
       text(request.id),
       request.panel === undefined ? undefined : text(request.panel),
       request.row,
+      Number(offset),
+      Number(limit),
+    );
+  }
+  let designSpace;
+  if (Object.hasOwn(options, "designSpace")) {
+    const request = object(options.designSpace);
+    fields(request, ["space", "index"]);
+    const space = resolveDesignSpace(request.space, text);
+    if (!space) throw Error("Provide design space settings for preview.");
+    if (request.index !== undefined) space.selected = request.index as number;
+    designSpace = inspectDesignSpace(
+      session.state,
+      space,
       Number(offset),
       Number(limit),
     );
@@ -1383,6 +1407,7 @@ export function summarizeCanvas(
     ...(liveView ? { liveView } : {}),
     ...(goal ? { goal } : {}),
     ...(investigation ? { investigation } : {}),
+    ...(designSpace ? { designSpace } : {}),
     ...(chart ? { csvChart: chart } : {}),
     indexedDatasets: session.state.regions.flatMap(
       ({
@@ -2312,6 +2337,13 @@ export function editCanvas(
         session,
         target(edit.plot),
         resolveDesignSpace(edit.space, target),
+      );
+    } else if (operation === "pinDesignSpace") {
+      created = pinDesignSpace(
+        session,
+        target(edit.plot),
+        edit.readings === undefined ? [] : extraLines(edit.readings),
+        edit.at === undefined ? undefined : at(edit.at),
       );
     } else if (operation === "keepDesignPoint") {
       keepDesignPoint(

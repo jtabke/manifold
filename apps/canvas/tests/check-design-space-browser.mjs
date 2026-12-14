@@ -42,6 +42,21 @@ await withCanvasBrowser(async (browser) => {
   await button("Search designs").click();
   await expect(editor.getByRole("alert")).toContainText("increasing");
   await field("supply maximum").fill("20");
+  await button("Add variable").click();
+  await field("ceiling samples").fill("3");
+  await field("Objective direction").selectOption("target");
+  await field("Objective target").fill("8");
+  await button("Search designs").click();
+  await expect(editor).toContainText(" / 75 meet all selected checks");
+  await field("Slice ceiling").press("End");
+  await expect(editor.getByLabel("Selected design")).toContainText("36 W");
+  await button("Edit search").click();
+  await button("Fix ceiling").click();
+  await field("Objective direction").selectOption("max");
+  await editor.locator(".ds-setup summary").first().click();
+  await field("Constant ceiling").check();
+  await expect(button("Add case")).toBeDisabled();
+  await field("Constant ceiling").uncheck();
   await button("Add case").click();
   await field("Case 1 name").fill("Derated");
   await field("Case 1 ceiling").fill("10");
@@ -86,6 +101,17 @@ await withCanvasBrowser(async (browser) => {
   await expect(live.locator(".lv-selection")).toContainText("20 V");
   await button("Reset preview", live).click();
   await expect(live.locator(".lv-selection")).toHaveCount(0);
+  await live.locator(".ds-rank").last().click();
+  await button("Keep as design", live).click();
+  await live.getByLabel("New design name").fill("Kept from panel");
+  await button("Save design", live).click();
+  await expect
+    .poll(async () => (await read()).contexts.at(-1).label)
+    .toBe("Kept from panel");
+  await button("Undo", page).click();
+  await expect
+    .poll(async () => (await read()).contexts.at(-1).label)
+    .toBe("Under both limits");
   expect(errors).toEqual([]);
 });
 console.log(

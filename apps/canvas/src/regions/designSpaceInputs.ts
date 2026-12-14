@@ -14,6 +14,7 @@ export type DesignSpace = {
   requirements: string[];
   objective: { id: string; mode: "min" | "max" | "target"; target?: number };
   cases: { name: string; inputs: Record<string, number> }[];
+  constants?: string[];
   selected?: number;
   dimensions?: Record<string, string>;
 };
@@ -128,6 +129,7 @@ export function validateDesignSpace(
       "requirements",
       "cases",
       "selected",
+      "constants",
       "dimensions",
     ]) ||
     !Array.isArray(space.variables) ||
@@ -199,6 +201,14 @@ export function validateDesignSpace(
     for (let i = 1; i < v.steps; i++)
       if (coordinate(v, i - 1) >= coordinate(v, i))
         throw Error("Use bounds with enough precision for distinct samples.");
+  const constants = space.constants ?? [];
+  if (
+    space.constants === null ||
+    !Array.isArray(constants) ||
+    new Set(constants).size !== constants.length ||
+    constants.some((id) => !ids.has(id) || varying.has(id))
+  )
+    throw Error("Choose distinct fixed inputs as constants.");
   const names = new Set(["nominal"]);
   const assumptions = new Set<string>();
   for (const c of cases) {
@@ -215,7 +225,12 @@ export function validateDesignSpace(
       );
     names.add(c.name.trim().toLowerCase());
     for (const [id, value] of Object.entries(c.inputs)) {
-      if (!ids.has(id) || varying.has(id) || !Number.isFinite(value))
+      if (
+        !ids.has(id) ||
+        varying.has(id) ||
+        constants.includes(id) ||
+        !Number.isFinite(value)
+      )
         throw Error(
           "Cases can change only fixed assumptions, using finite values.",
         );
@@ -245,7 +260,7 @@ export function validateDesignSpace(
     throw Error("Choose worksheet inequalities as requirements.");
   if (!options.outputs.some((o) => o.id === objective.id))
     throw Error("Resolve the design objective before exploring.");
-  for (const id of [...varying, ...assumptions])
+  for (const id of [...varying, ...assumptions, ...constants])
     if (!inputs.has(id))
       throw Error(
         "Variables and case inputs must be editable worksheet literals.",

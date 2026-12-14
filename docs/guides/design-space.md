@@ -34,11 +34,29 @@ current <= 1.2 A
    chosen variable assignments. The active scenario and nominal
    assumptions stay unchanged. Undo reverts this action together.
 5. **Pin to canvas** adds an interactive view. A preview drives linked
-   panels inside that view. Reset it before comparing against saved
+   panels inside that view. To save an eligible preview directly, choose
+   **Keep as design → Save design**. Reset it before comparing against saved
    worksheet readings outside the view. **Share** exports a snapshot
    with the equations needed to inspect the search offline.
 
+## Fixed inputs and constants
+
+Expand **fixed inputs** under the variable controls. Mark a unit conversion
+or other fixed number as a constant to keep it out of variable and case
+menus. This role belongs to the search. The original worksheet remains
+editable. Clear the mark to use that input again. An input used in a case
+becomes eligible once you remove its overrides.
+
 ## Reading the results
+
+Select a bar under **Passing points by case** to see that case on the map.
+Select it again to return to **All cases**. Green intensity represents the
+objective for passing points, or worst absolute error for an all-case target
+search. Red intensity represents the share of failed checks, so a region
+where every point fails can still show different failure patterns. Gray
+marks unresolved samples. The plot shows one slice and the bars cover
+the entire grid. Inspect the point details for exact verdicts and margins.
+
 
 A case is a set of changes to fixed worksheet inputs. Every case starts
 from the active worksheet independently. Multiple overrides in one case

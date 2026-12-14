@@ -42,6 +42,7 @@ export function studyReferences(study?: PlotStudy) {
       ...(study?.space
         ? [
             study.space.objective.id,
+            ...(study.space.constants ?? []),
             ...study.space.variables.map((v) => v.id),
             ...study.space.requirements,
             ...study.space.cases.flatMap((c) => Object.keys(c.inputs)),

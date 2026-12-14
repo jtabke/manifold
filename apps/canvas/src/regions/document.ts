@@ -1,3 +1,4 @@
+import { designSpaceDimensions } from "./designSpaceInputs.ts";
 import { authoredUnitSuffixes } from "../notebook/scientificParser.ts";
 import { checkFitPreview, type IndexedFitPreview } from "./indexedFit.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
@@ -1131,7 +1132,14 @@ export class RegionSession {
     } else {
       const plot = edit.plot(id)!;
       if (study === null) delete plot.study;
-      else plot.study = structuredClone(study as PlotStudy);
+      else {
+        plot.study = structuredClone(study as PlotStudy);
+        if (plot.study.space && !plot.study.space.dimensions)
+          plot.study.space.dimensions = designSpaceDimensions(
+            this.state,
+            plot.study.space,
+          );
+      }
     }
     this.apply(edit.page);
   }

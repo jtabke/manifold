@@ -1071,6 +1071,12 @@ preserves the other investigation views.
 }
 ```
 
+For a read-only preview call `inspect_canvas` with
+`designSpace: {space, index?}`. This returns `designSpace` with the same
+ranking, cases and point details without changing the saved settings.
+An optional `constants` array in the space lists fixed input IDs that may
+not be varied or overridden in a case.
+
 Use physical base values, including `target` only for mode `target`.
 Other modes are `min` and `max`. A case overrides fixed assigned inputs.
 The nominal case is implicit. An empty requirements array explicitly
@@ -1084,7 +1090,9 @@ case margins. The first variable varies fastest. Keep an eligible point
 using `keepDesignPoint` with `plot`, `index` (grid index, independent of
 rank) and a unique scenario `name`. This rechecks the staged worksheet and
 uses the normal proposal and Undo workflow. The active design stays
-unchanged. Use a live view panel of kind `space` with the plot ID as source
+unchanged. Use `pinDesignSpace` with `plot` and optional `readings`
+(worksheet IDs), `at` and `as` to create a live view. Alternatively use
+a live view panel of kind `space` with the plot ID as source
 to pin a saved search. See the [search guide](../guides/design-space.md)
 for numerical interpretation and preview limits.
 

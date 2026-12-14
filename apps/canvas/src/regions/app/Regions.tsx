@@ -6998,6 +6998,33 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                         toggle: toggleDataset,
                         investigate,
                         applyGoal: acceptGoal,
+                        keepStudy: (id, study, spaceTab, name) => {
+                          if (
+                            exploration ||
+                            !beforeModelAction() ||
+                            session.document !== acceptedDocument
+                          )
+                            throw Error(
+                              "Finish editing and reopen this preview.",
+                            );
+                          const plot = session.state.plots.find(
+                            (p) => p.id === id,
+                          );
+                          if (!plot)
+                            throw Error("This plot is no longer available.");
+                          if (spaceTab && study.space?.selected !== undefined)
+                            keepDesignPoint(
+                              session,
+                              id,
+                              study.space.selected,
+                              name,
+                            );
+                          else
+                            session.saveScenario(
+                              name,
+                              studyAssignments(session.state, plot, study),
+                            );
+                        },
                         setLiveView: (id, view) => {
                           if (
                             exploration ||

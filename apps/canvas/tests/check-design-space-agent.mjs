@@ -58,8 +58,21 @@ try {
   };
   const edit = { operation: "setDesignSpace", plot: id, space };
   const before = s.state;
+  const preview = call("inspect_canvas", {
+    designSpace: { space, index: 4 },
+    limit: 1,
+  }).designSpace;
+  assert.equal(preview.selected.pass, false);
+  assert.equal(preview.best.value, 8);
+  assert.equal(preview.items.length, 1);
+  assert.throws(() =>
+    call("inspect_canvas", { designSpace: { space, index: -1 } }),
+  );
+  assert.equal(s.state, before);
   for (const invalid of [
     { requirements: [power] },
+    { constants: [ceiling] },
+    { constants: [space.variables[0].id] },
     { selected: 25 },
     { objective: { id: power, mode: "target" } },
     { cases: [{ name: "case", inputs: { [space.variables[0].id]: 1 } }] },
@@ -101,6 +114,21 @@ try {
   assert.equal(s.state.contexts.at(-1).label, "Feasible");
   s.undo();
   assert.deepEqual(s.state, old);
+  const pin = {
+    operation: "pinDesignSpace",
+    plot: id,
+    readings: [power, powerCheck],
+  };
+  assert.throws(() => prepare({ ...pin, readings: [power, power] }));
+  a.apply(prepare(pin).id);
+  const viewRegion = s.state.regions.find((r) => r.liveView);
+  assert.equal(
+    call("inspect_canvas", {
+      liveView: { id: viewRegion.id, panel: viewRegion.liveView.panels[0].id },
+    }).liveView.inspect.args.investigation,
+    id,
+  );
+  s.undo();
   const restored = (await decodeWorkspace(archive(s.native()))).page;
   assert.deepEqual(restored.plots[0].study.space, view.study.space);
   const broken = structuredClone(restored);

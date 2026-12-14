@@ -52,6 +52,8 @@ or recovering errors. For TypeScript integrations use the
    new document ID rather than reusing the authoring batch's old guard.
    For Design Space, use `createPlot` if necessary, then `setDesignSpace` with the
    reviewed variables, cases, objective and requirement IDs. Use physical base units.
+   Optional `constants` exclude fixed inputs from variables and case overrides.
+   Use `pinDesignSpace` with a plot ID or alias and optional `readings` IDs to add a live view.
    Inspect the saved candidate with `design-space FILE --plot ID` before using
    `keepDesignPoint` with a feasible point's zero-based grid index in a new batch.
    Report which requirements and cases the search covered. A finite grid can miss

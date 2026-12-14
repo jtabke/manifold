@@ -24,7 +24,11 @@ import {
   inspectDesignSpace,
   suggestDesignSpace,
 } from "./regions/designSpaceStudy.ts";
-import { setDesignSpace, keepDesignPoint } from "./regions/designSpaceEdits.ts";
+import {
+  setDesignSpace,
+  keepDesignPoint,
+  pinDesignSpace,
+} from "./regions/designSpaceEdits.ts";
 
 export function modelInfo(session: RegionSession, item: string) {
   const revision = f.current(session.document, item);
@@ -95,6 +99,11 @@ export function designSnapshot(session: RegionSession) {
   const { plots, contexts, active } = session.state;
   return f.freeze({
     documentId: session.document.id,
+    designViews: session.state.regions.flatMap((r) =>
+      r.liveView?.panels.some((p) => p.kind === "space")
+        ? [{ id: r.id, view: r.liveView }]
+        : [],
+    ),
     plots: plots.map(({ id, input, output, extraOutputs, study }) => ({
       id,
       input,
@@ -260,6 +269,15 @@ export function createHeadlessEdits(
     },
     setDesignSpace(plot: string, space: DesignSpace | null) {
       return run("setDesignSpace", () => setDesignSpace(session, plot, space));
+    },
+    pinDesignSpace(
+      plot: string,
+      readings?: readonly string[],
+      at?: WorksheetPosition,
+    ) {
+      return run("pinDesignSpace", () =>
+        pinDesignSpace(session, plot, readings, at),
+      );
     },
     keepDesignPoint(plot: string, index: number, name: string) {
       return run("keepDesignPoint", () =>

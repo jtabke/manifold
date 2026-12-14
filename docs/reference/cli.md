@@ -125,6 +125,7 @@ for an example. Each edit has an `operation` and its fields:
 | `updateEquation`, `updateNote` | `region`, `text` | None |
 | `createPlot` | `output`, `input` | `extraOutputs`, `at`, `as` |
 | `setDesignSpace` | `plot`, `space` | None |
+| `pinDesignSpace` | `plot` | `readings`, `at`, `as` |
 | `keepDesignPoint` | `plot`, `index`, `name` | None |
 | `createModel` | `family` | `as` |
 | `setModelInput` | `model`, `input`, `value` | None |
@@ -217,6 +218,12 @@ zero-based grid `index` as `space.selected` in the saved settings and inspect
 the discovered plot ID, `index` set to the point's grid index (3 here), and a unique
 `name`. Manifold checks the same point again against the staged worksheet, then saves
 its variable assignments without switching scenarios. Case overrides stay in the study.
+
+Add optional `constants` to the space to exclude fixed input IDs from
+case overrides and variables. Use `pinDesignSpace` with a plot ID or
+creation alias and optional `readings` array of worksheet IDs for a linked
+view. The new view accepts a position and creation alias. Discover these
+panels in `designViews` and review them in `diff`.
 
 A search is a live worksheet projection. Reopen and inspect the saved file to see the
 current results. Grid coverage cannot establish global optimality, continuous feasibility

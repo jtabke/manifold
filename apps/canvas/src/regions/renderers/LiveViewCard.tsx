@@ -56,6 +56,12 @@ type Props = {
   onAsk?: () => void;
   readOnly?: boolean;
   onShare?: () => void;
+  onKeep?: (
+    plot: string,
+    study: PlotStudy,
+    spaceTab: boolean,
+    name: string,
+  ) => void;
   onGoal?: AcceptGoal;
 };
 
@@ -166,8 +172,10 @@ export function LiveViewCard({
   readOnly,
   onShare,
   onGoal,
+  onKeep,
 }: Props) {
   const [draft, edit] = useState<Draft>();
+  const [designName, nameDesign] = useState<string>();
   const [error, report] = useState("");
   const [preview, setPreview] = useState<Preview>();
   const [size, resize] = useState<Pick<LiveView, "width" | "height">>();
@@ -265,6 +273,16 @@ export function LiveViewCard({
       return {
         plot,
         study: preview.study,
+        canKeep: preview.spaceTab
+          ? !!(
+              s &&
+              s.selected !== undefined &&
+              evaluateDesignSpace(page, s).points[s.selected].pass
+            )
+          : edits.length > 0 &&
+            edits.every(
+              (a) => !page.regions.find((r) => r.id === a.region)?.source,
+            ),
         label: edits.map((e) => e.text).join(" · "),
         page: {
           ...page,
@@ -505,7 +523,51 @@ export function LiveViewCard({
           {active?.page && !active.goal && (
             <div className="lv-selection">
               <span>View preview · {active.label || "Current inputs"}</span>
-              <button onClick={() => setPreview(undefined)}>
+              {onKeep &&
+                !readOnly &&
+                active.canKeep &&
+                preview &&
+                "plot" in preview &&
+                (designName === undefined ? (
+                  <button onClick={() => nameDesign("")}>Keep as design</button>
+                ) : (
+                  <>
+                    <input
+                      aria-label="New design name"
+                      maxLength={80}
+                      autoFocus
+                      value={designName}
+                      onChange={(e) => nameDesign(e.target.value)}
+                    />
+                    <button
+                      disabled={!designName.trim()}
+                      onClick={() => {
+                        try {
+                          onKeep(
+                            preview.plot.id,
+                            preview.study,
+                            preview.spaceTab,
+                            designName,
+                          );
+                          setPreview(undefined);
+                          nameDesign(undefined);
+                          report("");
+                        } catch (e) {
+                          report((e as Error).message);
+                        }
+                      }}
+                    >
+                      Save design
+                    </button>
+                  </>
+                ))}
+              <button
+                onClick={() => {
+                  setPreview(undefined);
+                  nameDesign(undefined);
+                  report("");
+                }}
+              >
                 Reset preview
               </button>
             </div>

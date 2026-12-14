@@ -70,11 +70,13 @@ export function DesignSetup({
       p.statements.get(a.id),
       responseQuantity(p, a.id)!,
     ).toBase(value);
-  const fixed = inputs
+  const constants = draft.constants ?? [];
+  const stationary = inputs
     .filter((a) => !variables.some((v) => v.id === a.id))
     .sort(
       (a, b) => Number(likelyConstant(a.name)) - Number(likelyConstant(b.name)),
     );
+  const fixed = stationary.filter((a) => !constants.includes(a.id));
   const available = fixed.filter(
     (a) => !cases.some((c) => Object.hasOwn(c.inputs, a.id)),
   );
@@ -87,7 +89,13 @@ export function DesignSetup({
   const label = (a: Axis) => a.name + (a.unit ? " (" + a.unit + ")" : "");
   function submit() {
     try {
-      const space: DesignSpace = { variables, requirements, cases, objective };
+      const space: DesignSpace = {
+        variables,
+        requirements,
+        cases,
+        objective,
+        ...(constants.length ? { constants } : {}),
+      };
       space.dimensions = designSpaceDimensions(page, space);
       const result = evaluateDesignSpace(page, space);
       space.selected = result.ranked[0] ?? 0;
@@ -245,14 +253,32 @@ export function DesignSetup({
             Add variable
           </button>
           <details>
-            <summary>{fixed.length} fixed inputs</summary>
-            <div className="ds-tags">
-              {fixed.map((a) => (
-                <span key={a.id}>
-                  {a.name} · {display(a.value, a)}
-                </span>
-              ))}
-            </div>
+            <summary>
+              {stationary.length} fixed inputs · {constants.length} marked
+              constant
+            </summary>
+            <small>
+              Mark constants to exclude them from variable and stress case
+              choices in this search.
+            </small>
+            {stationary.map((a) => (
+              <label className="ds-check" key={a.id}>
+                <input
+                  type="checkbox"
+                  aria-label={"Constant " + a.name}
+                  disabled={cases.some((c) => Object.hasOwn(c.inputs, a.id))}
+                  checked={constants.includes(a.id)}
+                  onChange={(e) =>
+                    change({
+                      constants: e.target.checked
+                        ? [...constants, a.id]
+                        : constants.filter((id) => id !== a.id),
+                    })
+                  }
+                />
+                {a.name} · {display(a.value, a)}
+              </label>
+            ))}
           </details>
         </section>
         <section>

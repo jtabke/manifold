@@ -439,7 +439,20 @@ export function assistantReviewChanges(
                 )
                 .join(", ") + " (base units)",
               s.requirements.length + " checks",
-              s.cases.length + " stress cases",
+              ...(s.constants?.length
+                ? [
+                    "Constants " +
+                      s.constants.map((id) => symbol(id) ?? id).join(", "),
+                  ]
+                : []),
+              ...s.cases.map(
+                (c) =>
+                  c.name +
+                  " · " +
+                  Object.entries(c.inputs)
+                    .map(([id, value]) => (symbol(id) ?? id) + " " + value)
+                    .join(", "),
+              ),
               s.selected !== undefined ? "point #" + s.selected : "",
             ]
               .filter(Boolean)

@@ -40,7 +40,25 @@ try {
   const capabilities = agentCapabilities();
   roundtrip(capabilities);
   assert.equal(capabilities.execution.sampling, false);
-  assert.equal(capabilities.editSchema.properties.edits.items.oneOf.length, 11);
+  assert.deepEqual(
+    capabilities.editSchema.properties.edits.items.oneOf
+      .map((d) => d.properties.operation.const)
+      .sort(),
+    [
+      "createEquation",
+      "updateEquation",
+      "enableScientificMath",
+      "enableScientificMathV3",
+      "createNote",
+      "updateNote",
+      "createPlot",
+      "setDesignSpace",
+      "pinDesignSpace",
+      "keepDesignPoint",
+      "createModel",
+      "setModelInput",
+    ].sort(),
+  );
   assert.ok(
     capabilities.editSchema.properties.edits.items.oneOf.some(
       (s) => s.properties.operation.const === "enableScientificMath",

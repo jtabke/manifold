@@ -55,6 +55,7 @@ to an open browser tab. Export returns the same native archive format used by th
 | `designSpace(plot?, offset?, limit?)` | Discover variable, objective and requirement options. A plot ID requests suggestions and its current saved grid results. |
 | `createPlot(output, input, expectedDocumentId, extraOutputs?, at?)` | Create a worksheet response plot and return its ID. |
 | `setDesignSpace(plot, space, expectedDocumentId)` | Save a validated `DesignSpace`, or pass null to remove just the search. |
+| `pinDesignSpace(plot, expectedDocumentId, readings?, at?)` | Create a live search panel and optional linked worksheet readings. Returns its region ID. |
 | `keepDesignPoint(plot, index, name, expectedDocumentId)` | Check a grid index, save its variable assignments in a named scenario and return the scenario ID. |
 | `models()` | Discover all current scalar model instances with public input/output metadata and computation requests. |
 | `describeModel(item)` | Describe one model, including units, defaults, bindings, projections, edit bounds, output references, and result status. |
@@ -132,7 +133,7 @@ the same distinct `enableScientificMath` and `enableScientificMathV3` operations
 
 The transaction callback receives `createEquation`, `updateEquation`, `createNote`,
 `updateNote`, `enableScientificMath`, `enableScientificMathV3`, `createModel`, `setModelInput`,
-`createPlot`, `setDesignSpace` and `keepDesignPoint`. They use the staged document and need no
+`createPlot`, `setDesignSpace`, `pinDesignSpace` and `keepDesignPoint`. They use the staged document and need no
 individual document IDs. Do not call the live workspace, perform I/O, or start execution
 inside the callback. Calls to the live workspace (including nested transactions/disposal)
 are rejected. Returned promises/thenables are rejected as `INVALID_INPUT`; scoped editor

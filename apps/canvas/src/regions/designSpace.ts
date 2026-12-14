@@ -30,6 +30,7 @@ export type DesignCheck = {
   actual: number | null;
   bound: number | null;
   margin: number | null;
+  boundary?: string;
   unit: string;
   error?: string;
 };
@@ -136,6 +137,7 @@ function checkResult(
   return {
     id,
     pass: check.pass,
+    ...(check.boundary ? { boundary: check.boundary } : {}),
     actual: actual.value,
     bound,
     margin: Number.isFinite(margin) ? margin : null,

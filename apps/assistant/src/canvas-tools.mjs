@@ -1,3 +1,4 @@
+import { designSpaceSchema } from "../../canvas/src/regions/designSpaceSchema.ts";
 import { indexedFitSchema } from "../../canvas/src/regions/indexedFitSchema.ts";
 import { indexedMetricSchema } from "../../canvas/src/regions/indexedMetricSchema.ts";
 import { indexedAnalysisSchema } from "../../canvas/src/regions/indexedAnalysisSchema.ts";
@@ -56,6 +57,17 @@ export function canvasTools(
             additionalProperties: false,
           },
           investigation: { type: "string", minLength: 1, maxLength: 160 },
+          designSpace: {
+            type: "object",
+            description:
+              "Preview a design search before proposing edits. Supply settings in base units and optionally an original grid index for case margins.",
+            properties: {
+              space: designSpaceSchema,
+              index: { type: "integer", minimum: 0 },
+            },
+            required: ["space"],
+            additionalProperties: false,
+          },
           indexedCsv: {
             type: "object",
             properties: {

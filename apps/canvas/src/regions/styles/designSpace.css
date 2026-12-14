@@ -93,10 +93,9 @@
 }
 .ds-variable {
   display: grid;
-  grid-template-columns: minmax(110px, 1.65fr) repeat(
-      3,
-      minmax(62px, 1fr)
-    ) auto auto;
+  grid-template-columns:
+    minmax(110px, 1.65fr) repeat(3, minmax(62px, 1fr))
+    auto auto;
   gap: 6px;
   align-items: end;
 }
@@ -245,4 +244,28 @@
   .ds-grid {
     max-height: 180px;
   }
+}
+.er-app .ds button.ds-trial {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(60px, 2fr) auto;
+  align-items: center;
+  width: 100%;
+  margin-top: 5px;
+  padding: 6px;
+}
+.ds-track {
+  height: 7px;
+  border-radius: 4px;
+  background: var(--canvas-border);
+  overflow: hidden;
+}
+.ds-track i {
+  display: block;
+  height: 100%;
+  background: var(--canvas-success);
+}
+.ds-trial b {
+  min-width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }

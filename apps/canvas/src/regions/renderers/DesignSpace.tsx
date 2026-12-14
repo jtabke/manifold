@@ -46,11 +46,17 @@ function MapGrid({
       high = Math.max(...scores);
     const paths = new Map<number, string>();
     cells.forEach(({ pass, value }, i) => {
+      const cases = trial < 0 ? slice[i].cases : [slice[i].cases[trial]];
+      const failed = cases.reduce(
+        (n, c) => n + c.checks.filter((r) => r.pass === false).length,
+        0,
+      );
+      const checks = cases.length * space.requirements.length;
       const bin =
         pass === null
-          ? -2
+          ? -1
           : !pass
-            ? -1
+            ? -2 - Math.round((8 * failed) / Math.max(1, checks))
             : high === low
               ? 7
               : Math.round(7 * ((value! - low) / (high - low)));
@@ -59,7 +65,7 @@ function MapGrid({
       paths.set(bin, (paths.get(bin) ?? "") + path);
     });
     return { paths, low, high, passed: scores.length };
-  }, [offset, result, nx, ny, trial]);
+  }, [offset, result, nx, ny, trial, space.requirements.length]);
   const ix = point.index % nx,
     iy = Math.floor((point.index - offset) / nx);
   const move = (x: number, y: number) =>
@@ -132,14 +138,18 @@ function MapGrid({
                 key={bin}
                 d={d}
                 fill={
-                  bin === -2
+                  bin === -1
                     ? "var(--canvas-muted)"
-                    : bin === -1
+                    : bin < -1
                       ? "var(--canvas-danger)"
                       : "var(--canvas-success)"
                 }
                 opacity={
-                  bin < 0 ? (bin === -1 ? 0.24 : 0.55) : 0.34 + 0.09 * bin
+                  bin < 0
+                    ? bin === -1
+                      ? 0.55
+                      : 0.12 + (-bin - 2) * 0.095
+                    : 0.34 + 0.09 * bin
                 }
               />
             ))}
@@ -162,12 +172,12 @@ function MapGrid({
           {bucket.passed} {space.requirements.length ? "pass" : "resolved"} in
           view
         </span>
-        <span data-pass="false">Failed</span>
+        <span data-pass="false">Red intensity · share of failed checks</span>
         <span>Unresolved</span>
       </div>
       {bucket.passed > 0 && (
         <small>
-          Light to dark ·{" "}
+          Green intensity ·{" "}
           {trial < 0 && space.objective.mode === "target"
             ? "absolute error"
             : "objective"}{" "}
@@ -255,6 +265,13 @@ function Results({
   const label = (pt: DesignPoint) =>
     axes.map((a) => a.name + " " + display(pt.inputs[a.id], a)).join(" · ");
   const unknown = points.filter((p) => p.pass === null).length;
+  const firstFailure = point.cases.findIndex((c) => c.pass !== true);
+  const inspectCase =
+    trial >= 0
+      ? trial
+      : firstFailure >= 0
+        ? firstFailure
+        : (point.worstCase ?? 0);
   const perPage = 5;
   return (
     <>
@@ -334,6 +351,36 @@ function Results({
             })}
             <MapGrid {...{ point, space, result, axes, pick, trial }} />
           </section>
+          {cases.length > 1 && (
+            <section>
+              <h3>
+                Passing points by case{" "}
+                <small>All {points.length} combinations</small>
+              </h3>
+              {cases.map((c, i) => (
+                <button
+                  className="ds-trial"
+                  key={i}
+                  aria-pressed={trial === i}
+                  onClick={() => compare(trial === i ? -1 : i)}
+                >
+                  <span>{c.name}</span>
+                  <span className="ds-track">
+                    <i
+                      style={{
+                        width: (100 * c.passed) / points.length + "%",
+                      }}
+                    />
+                  </span>
+                  <b>{c.passed}</b>
+                </button>
+              ))}
+              <small>
+                Choose a case to inspect it. The ranking still requires every
+                case.
+              </small>
+            </section>
+          )}
           <section>
             <h3>
               Sensitivity <small>Other inputs held fixed</small>
@@ -372,15 +419,15 @@ function Results({
                 </span>
               ))}
             </div>
+            {cases.length > 1 && (
+              <small>
+                Meets {point.cases.filter((c) => c.pass).length} of{" "}
+                {cases.length} cases ·{" "}
+                {point.cases.filter((c) => c.pass === null).length} unresolved
+              </small>
+            )}
             {point.cases.map((c, i) => (
-              <details
-                key={i}
-                open={
-                  trial === i ||
-                  (trial < 0 &&
-                    (i === (point.worstCase ?? 0) || c.pass !== true))
-                }
-              >
+              <details key={i} open={inspectCase === i}>
                 <summary>
                   <span data-pass={c.pass ?? undefined}>
                     {c.name} · {units(c.value)}
@@ -404,7 +451,10 @@ function Results({
                 {c.error && <p>{c.error}</p>}
                 {c.checks.map((r) => (
                   <div key={r.id} className="ds-row">
-                    <span>{names.get(r.id)}</span>
+                    <span>
+                      {names.get(r.id)}
+                      {r.boundary && <small>{r.boundary}</small>}
+                    </span>
                     <b
                       title={"Actual " + r.actual + " · bound " + r.bound}
                       data-pass={r.pass ?? undefined}

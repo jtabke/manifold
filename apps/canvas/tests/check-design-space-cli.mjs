@@ -68,6 +68,12 @@ try {
           selected: 4,
         },
       },
+      {
+        operation: "pinDesignSpace",
+        plot: "$plot",
+        readings: ["$area", "$limit"],
+        as: "live",
+      },
     ],
   );
   const { x, y, area, gap, plot, limit, span } = authored.aliases;
@@ -83,6 +89,11 @@ try {
   );
   assert.equal(catalog.results, null);
   assert.equal(catalog.plots[0].id, plot);
+  assert.equal(catalog.designViews[0].id, authored.aliases.live);
+  assert.deepEqual(
+    catalog.designViews[0].view.panels.map((p) => p.kind),
+    ["space", "value", "value"],
+  );
   const space = catalog.plots[0].study.space;
   assert(space.dimensions[gap]);
   assert.deepEqual(space.cases[0].inputs, { [gap]: 0.01 });

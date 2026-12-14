@@ -368,6 +368,16 @@ function host(session: RegionSession, ownsSession = true) {
         edits.setDesignSpace(plot, space),
       );
     },
+    pinDesignSpace(
+      plot: string,
+      expectedDocumentId: string,
+      readings?: readonly string[],
+      at?: WorksheetPosition,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.pinDesignSpace(plot, readings, at),
+      );
+    },
     keepDesignPoint(
       plot: string,
       index: number,

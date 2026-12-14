@@ -146,6 +146,7 @@ type SheetData = {
       columns: number[],
     ) => void;
   };
+  keepStudy: import("react").ComponentProps<typeof LiveViewCard>["onKeep"];
   applyGoal: import("./GoalSeek").AcceptGoal;
   setLiveView: (id: string, view: LiveView) => void;
   traceLive: (id: string) => void;
@@ -513,6 +514,7 @@ export function WorksheetLayer({
             page={page}
             view={region.liveView}
             onChange={(view) => data.setLiveView(id, view)}
+            onKeep={data.keepStudy}
             onGoal={data.applyGoal}
             onTrace={data.traceLive}
             onShare={() => data.shareLive(id)}
