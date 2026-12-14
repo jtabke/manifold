@@ -257,6 +257,16 @@ check, plot or worksheet model. Use it to follow inputs and consumers,
 trace a value, edit its source, inspect checks, pin a result or open a
 model in a tab. The available actions depend on the selection.
 
+Choose **X-ray** beside Pan, or hold **F8** for a quick look while
+you’re outside an editor. A custom F8 binding takes precedence. Hover
+over a plot, model, check or equation to highlight its connections without
+changing your selection. The card shows values and checks for the active
+worksheet scenario, even when a plot is previewing a different trial.
+Choose **Hold X-ray** to keep the card on one object while moving around.
+Follow any row to inspect its source, including folded math, and use
+**Back in X-ray** to retrace your steps. Choose **Follow pointer** to
+resume hovering. Press **Escape** or release a held F8 to leave X-ray.
+
 The experimental tiled editor still opens saved arrangements through the
 **Editor arrangement** selector. New installations start with one canvas.
 

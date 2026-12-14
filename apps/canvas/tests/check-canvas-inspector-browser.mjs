@@ -39,6 +39,8 @@ await withCanvasBrowser(async (browser) => {
     viewport: { width: 1500, height: 950 },
   });
   const panel = page.getByRole("tabpanel", { name: "Inspector", exact: true });
+  const xray = page.getByRole("region", { name: "Canvas X-ray" });
+  const related = (id) => xray.locator(`[data-xray-related="${id}"]`);
   const trigger = (name) => page.getByRole("button", { name, exact: true });
   const action = (name) => panel.getByRole("button", { name, exact: true });
   const select = (id) =>
@@ -70,12 +72,53 @@ await withCanvasBrowser(async (browser) => {
   await expect(panel.getByRole("region", { name: "Used by" })).toContainText(
     "6 m",
   );
+  // X-ray follows the pointer independently of the inspector and its selection.
+  await trigger("X-ray").click();
+  await page.locator(`[data-region-id="${b}"] .er-math-line`).hover();
+  await expect(xray).toHaveAttribute("data-xray-id", b);
+  await expect(related(a)).toContainText("6 m");
+  await expect(related(x)).toContainText("3 m");
+  await expect(related(limit)).toContainText("9 m");
+  await expect(xray.locator(".xr-status span")).toHaveText([
+    "1 check",
+    "1 met",
+  ]);
+  await expect(
+    page.locator('.er-paper [data-xray="root"]').first(),
+  ).toBeVisible();
+  await trigger("Hold X-ray").click();
+  await page.locator(`[data-region-id="${x}"] .er-math-line`).hover();
+  await expect(xray).toHaveAttribute("data-xray-id", b);
+  await trigger("Follow pointer").click();
+  await inspecting(x);
+  await related(a).click();
+  await expect(xray).toHaveAttribute("data-xray-id", a);
+  await trigger("Back in X-ray").click();
+  await expect(xray).toHaveAttribute("data-xray-id", b);
+  await inspecting(x);
+  await page
+    .getByLabel("Model Span", { exact: true })
+    .getByRole("heading", { name: "Span" })
+    .hover();
+  await expect(xray).toHaveAttribute("data-xray-id", model);
+  await expect(related(d)).toContainText("2 m");
+  await expect(related(e)).toContainText("6 m");
+  await expect(page.locator(`[data-region-id="${d}"]`)).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(xray).toBeHidden();
+  await expect(page.locator(".er-paper [data-xray]")).toHaveCount(0);
+  await inspecting(x);
   expect((await readWorkspace(page)).page).toEqual(before);
   await action("Edit source").click();
   const writer = page.getByLabel("Write an engineering region", {
     exact: true,
   });
   await expect(writer).toHaveValue("x = 3 m");
+  await writer.focus();
+  await page.keyboard.down("F8");
+  await expect(xray).toBeHidden();
+  await expect(writer).toBeFocused();
+  await page.keyboard.up("F8");
   await writer.fill("x = 4 m");
   await writer.press("Escape");
   await select(b);
@@ -83,11 +126,23 @@ await withCanvasBrowser(async (browser) => {
   await expect(panel).toContainText("not met");
   await trigger("Undo").click();
   await expect(panel).toContainText("9 m");
-  await page.locator(`[data-plot-id="${plot}"]`).focus();
+  const chart = page.locator(`[data-plot-id="${plot}"]`);
+  await chart.focus();
   await inspecting(plot);
   await action("Fold math").click();
   await expect(page.locator(`[data-region-id="${a}"]`)).toBeHidden();
   await expect(panel).toContainText("9 m");
+  const folded = (await readWorkspace(page)).page;
+  await chart.focus();
+  await chart.hover();
+  await page.keyboard.down("F8");
+  await expect(xray).toHaveAttribute("data-xray-id", plot);
+  await expect(related(a)).toContainText("6 m");
+  await expect(page.locator(`[data-region-id="${a}"]`)).toBeHidden();
+  await page.keyboard.up("F8");
+  await expect(xray).toBeHidden();
+  await inspecting(plot);
+  expect((await readWorkspace(page)).page).toEqual(folded);
   await action("Show math").click();
   await expect(page.locator(`[data-region-id="${a}"]`)).toBeVisible();
   await page

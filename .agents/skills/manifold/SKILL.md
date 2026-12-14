@@ -38,6 +38,9 @@ or recovering errors. For TypeScript integrations use the
    For a design study, use `design-space FILE` to discover plots, scenarios, editable
    quantities, objectives and checks. Use `design-space FILE --plot ID` to get
    suggested settings and evaluate an existing search.
+   On the live canvas, use MCP `inspect_canvas` with `{"xray":{"id":"OBJECT_ID"}}`
+   to follow dependencies and checks through folded math. Pass a returned row ID to
+   continue. These values describe the active worksheet scenario, not a plot probe.
 2. **Bound the change.** Preserve unrelated objects, source and limits. Model inputs use
    their declared units; worksheet quantities may be normalized to base units. Equal labels
    or numbers do not connect independent worksheet/model inputs. If the requested unit or

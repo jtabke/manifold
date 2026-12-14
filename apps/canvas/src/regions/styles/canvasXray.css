@@ -1,0 +1,192 @@
+.xr-host {
+  position: sticky;
+  left: 0;
+  bottom: 0;
+  height: 0;
+  width: 100%;
+  z-index: 23;
+  pointer-events: none;
+}
+.xr-card {
+  box-sizing: border-box;
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  width: min(340px, calc(100% - 36px));
+  max-height: min(550px, 62dvh);
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas-surface);
+  border: 1px solid
+    color-mix(in srgb, var(--canvas-accent) 36%, var(--canvas-border));
+  border-radius: 14px;
+  box-shadow: 0 8px 34px var(--canvas-shadow);
+  color: var(--canvas-text);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow: hidden;
+  pointer-events: auto;
+}
+.xr-host[data-left="true"] .xr-card {
+  left: 18px;
+  right: auto;
+}
+.xr-card header,
+.xr-card h3,
+.xr-card h4,
+.xr-status,
+.xr-card button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.xr-card header {
+  padding: 10px 12px;
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+}
+.xr-card header span {
+  flex: 1;
+  color: var(--canvas-muted);
+  font-size: 11px;
+}
+.xr-card span,
+.xr-card b {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.xr-card header button {
+  padding: 4px;
+}
+.xr-card button:is(:hover, [aria-pressed="true"]) {
+  background: var(--canvas-accent-tint);
+  color: var(--canvas-accent);
+}
+.xr-card p {
+  margin: 0;
+  padding: 12px 14px;
+}
+.xr-card h3,
+.xr-card h4 {
+  margin: 0;
+  font-weight: 600;
+}
+.xr-card h3 {
+  font-size: 15px;
+  justify-content: space-between;
+}
+.xr-summary {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--canvas-border);
+}
+.xr-formula {
+  font-family: monospace;
+  font-size: 12px;
+  margin-top: 4px;
+  color: var(--canvas-muted);
+  overflow-wrap: anywhere;
+  max-height: 4.2em;
+  overflow: auto;
+}
+.xr-status {
+  font-size: 12px;
+  color: var(--canvas-muted);
+  margin-top: 5px;
+}
+.xr-card [data-pass="true"] {
+  color: var(--canvas-success);
+}
+.xr-card [data-pass="false"],
+.xr-card p[role="status"] {
+  color: var(--canvas-danger);
+}
+.xr-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 0 6px 8px;
+}
+.xr-card h4 {
+  font-size: 12px;
+  margin: 12px 8px 4px;
+  color: var(--canvas-muted);
+}
+.xr-card h4::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--xr-color);
+}
+.xr-card h4 span {
+  font-weight: 400;
+}
+.er-app .xr-group button {
+  width: 100%;
+  text-align: left;
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  justify-content: flex-start;
+}
+.xr-card button span {
+  flex: 1;
+}
+.xr-card button b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  max-width: 56%;
+}
+.xr-group button svg,
+.xr-card .xr-more {
+  color: var(--canvas-muted);
+}
+.xr-card footer {
+  padding: 9px 14px;
+  border-top: 1px solid var(--canvas-border);
+  color: var(--canvas-muted);
+  font-size: 11px;
+}
+.xr-group,
+[data-xray] {
+  --xr-color: var(--canvas-accent);
+}
+.xr-group[data-role="input"],
+[data-xray="input"] {
+  --xr-color: light-dark(#14679e, #7fc9ff);
+}
+.xr-group[data-role="check"],
+[data-xray="check"] {
+  --xr-color: var(--canvas-success);
+}
+.xr-group[data-role="consumer"],
+[data-xray="consumer"],
+[data-xray="plot"],
+.xr-group[data-role="plot"] {
+  --xr-color: light-dark(#995411, #f8be75);
+}
+[data-xray="failed"] {
+  --xr-color: var(--canvas-danger);
+}
+[data-xray="unknown"] {
+  --xr-color: var(--canvas-muted);
+}
+.er-app .er-paper [data-xray]:not(.er-region:has(> .er-math-line)),
+.er-app .er-paper .er-region[data-xray] > .er-math-line {
+  outline: 1.5px solid color-mix(in srgb, var(--xr-color) 75%, transparent);
+  outline-offset: 4px;
+  border-radius: 7px;
+  background-color: color-mix(in srgb, var(--xr-color) 7%, var(--canvas-bg));
+}
+.er-app .er-paper [data-xray="root"]:not(.er-region:has(> .er-math-line)),
+.er-app .er-paper .er-region[data-xray="root"] > .er-math-line {
+  outline: 2px solid var(--canvas-accent);
+  box-shadow: 0 0 0 7px var(--canvas-accent-tint);
+}
+@media (max-width: 680px) {
+  .xr-card {
+    max-height: 40dvh;
+  }
+}

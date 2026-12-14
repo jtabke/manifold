@@ -72,6 +72,7 @@ import { WorksheetLayer } from "../renderers/WorksheetLayer";
 import type { ModelSource } from "../authoredModels";
 import { useCanvasExploration } from "./useCanvasExploration";
 import { CommandPalette } from "../renderers/CommandPalette";
+import { CanvasXrayView, xrayTarget } from "../renderers/CanvasXray";
 import { CanvasNavigationControls } from "../renderers/CanvasNavigationControls";
 import { concepts } from "../renderers/paletteConcepts";
 import {
@@ -1424,6 +1425,35 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   useEffect(() => {
     if (traceRequest && !valueTrace) setTraceRequest(undefined);
   }, [traceRequest, valueTrace]);
+  const xrayAvailable =
+    traceAvailable &&
+    !dashboard &&
+    !valueTrace &&
+    !exploration &&
+    !investigation;
+  const [xray, setXray] = useState<{ temporary: boolean; initial?: string }>();
+  useEffect(() => {
+    setXray(undefined);
+  }, [tabs.active]);
+  const xrayKey = !Object.values(shortcutPreferences.bindings).some((keys) =>
+    keys.includes("F8"),
+  );
+  useEffect(() => {
+    if (!xrayAvailable) setXray(undefined);
+  }, [xrayAvailable]);
+  useEffect(() => {
+    if (!xray?.temporary) return;
+    const release = () => setXray(undefined);
+    const up = (event: KeyboardEvent) => {
+      if (event.key === "F8") release();
+    };
+    window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("keyup", up, true);
+      window.removeEventListener("blur", release);
+    };
+  }, [xray?.temporary]);
   const math = useMemo(
     () => plotMath(page, spatial.scene),
     [page, spatial.scene],
@@ -2154,6 +2184,42 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       !!event.target.closest(".er-trace-tray");
     const target = event.target instanceof Element ? event.target : null;
     if (!target || actionMenu) return;
+    if (
+      xrayAvailable &&
+      !event.defaultPrevented &&
+      !event.isComposing &&
+      !isDialogEvent(event) &&
+      !target.closest(
+        "input,textarea,select,[contenteditable=true],[role=menu],.mw-area:not([data-editor=canvas])",
+      )
+    ) {
+      if (event.key === "Escape" && xray) {
+        event.preventDefault();
+        setXray(undefined);
+        return;
+      }
+      if (
+        event.key === "F8" &&
+        xrayKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.shiftKey
+      ) {
+        event.preventDefault();
+        if (!event.repeat && !xray) {
+          const at = actionPointer.current;
+          const hit = at && document.elementFromPoint(at.x, at.y);
+          const pointed =
+            hit && canvas.current?.contains(hit) ? xrayTarget(hit) : undefined;
+          setXray({
+            temporary: true,
+            initial: pointed ?? canvasSelection[0] ?? viewSelection ?? selected,
+          });
+        }
+        return;
+      }
+    }
     const deleteKey =
       ["Delete", "Backspace"].includes(event.key) &&
       !event.altKey &&
@@ -5224,6 +5290,27 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
               <div className="er-view-tools">
                 <CanvasNavigationControls
                   shortcuts={openShortcuts}
+                  xray={
+                    systemActive || dashboard
+                      ? undefined
+                      : {
+                          active: !!xray,
+                          enabled: xrayAvailable,
+                          key: xrayKey,
+                          toggle: () =>
+                            setXray(
+                              xray
+                                ? undefined
+                                : {
+                                    temporary: false,
+                                    initial:
+                                      canvasSelection[0] ??
+                                      viewSelection ??
+                                      selected,
+                                  },
+                            ),
+                        }
+                  }
                   fitShortcut={shortcutLabel(
                     shortcutPreferences.bindings["canvas.fit"],
                   )}
@@ -5447,7 +5534,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                 // Portalled toolbars are React descendants, not canvas gestures.
                 if (
                   !e.currentTarget.contains(e.target as Node) ||
-                  (e.target as Element).closest(".er-trace-tray")
+                  (e.target as Element).closest(".er-trace-tray, .xr-card")
                 )
                   return;
                 // Connection input is idle or owned by exactly one pointer, across both kinds.
@@ -7636,6 +7723,17 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                     });
                     if (created) focusLiveView(created);
                   }}
+                />
+              )}
+              {xray && xrayAvailable && (
+                <CanvasXrayView
+                  key={tabs.active}
+                  canvas={canvas}
+                  page={page}
+                  projection={accepted}
+                  initial={xray.initial}
+                  temporary={xray.temporary}
+                  close={() => setXray(undefined)}
                 />
               )}
               {valueTrace && (

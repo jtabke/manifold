@@ -65,7 +65,13 @@ import {
 import { compareScenarios } from "./designScenarios.ts";
 import { dashboardConnections } from "./dashboardConnections.ts";
 import { sameJson } from "./immutableJson.ts";
-import type { Page, Plot, Point, RegionSession } from "./document.ts";
+import type {
+  Page,
+  Plot,
+  Point,
+  Projection,
+  RegionSession,
+} from "./document.ts";
 import {
   createDrawing,
   drawings,
@@ -93,6 +99,7 @@ import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import { modelParameterControls } from "./modelParameterControls.ts";
 import { planWorkspace } from "./workspaceLayout.ts";
 import { inspectSelection } from "./canvasInspector.ts";
+import { canvasXray } from "./canvasXray.ts";
 import {
   MODEL_EXTERIORS,
   MODEL_ICONS,
@@ -713,6 +720,7 @@ export function assistantCapabilities() {
       tabs: "inspect_canvas reports the user's personal canvas tabs in attention.tabs. Pass tabIds with one or two open IDs to read or compare their model scopes, selections, cameras and member IDs using standard object pagination. Use inspector or inspect_plot on the returned IDs and edit the shared worksheet by ID. Dashboard tabs report ordered model IDs and paged connections. Inspect attention.presentation for zoomBand and detailOverrides. Use setWorksheetModelAppearance for saved exteriors. Personal navigation, dashboard layout and zoom stay with the user.",
       inspector:
         "Pass inspector: {id} to inspect_canvas for an input, equation, check, live plot or worksheet model. Inspect related IDs, readouts, checks, and fold state in the accepted worksheet. Use inspector.pagination.hasMore with offset and limit for related rows. Trace by inspecting a related ID. Use inspect_workspace for full source, updateEquation for worksheet edits, setPlotMathFolded and setWorksheetModelFolded for disclosure. Panel visibility, pins and navigation are personal.",
+      xray: "Pass xray: {id} to inspect_canvas to trace a worksheet input, equation, check, plot or worksheet model through folded math in the accepted scenario. Read xray.rows for IDs, roles, direct links, values, diagnostics and check results. Follow xray.pagination.hasMore with offset and limit. Inspect another row by ID to follow it. Hover and display are personal. Use inspect_workspace for full source and the usual reviewed edit operations to change definitions or folding.",
       layout:
         "Pass layout: {} to inspect_canvas for a read-only preview of organizeWorkspace. Pass the same optional scope (worksheet model ID, omitted for root) and width (320–5000 world pixels) to either. layout.items follows object pagination and includes role, fixed, current geometry and proposed coordinates for each move. Inspect every page. Items with folded: true stay hidden and are arranged after visible details. Manually placed objects and groups stay fixed. Omit at when creating movable equations, notes, plots and worksheet models. Finish a new composition with organizeWorkspace in the same batch. Use placeObjects for explicit coordinates.",
       plotModel:
@@ -1063,6 +1071,7 @@ export function summarizeCanvas(
     "measurement",
     "layout",
     "inspector",
+    "xray",
     "plotModel",
     "modelControls",
     "exploration",
@@ -1281,11 +1290,13 @@ export function summarizeCanvas(
       },
     };
   }
-  let inspector;
-  if (Object.hasOwn(options, "inspector")) {
-    const request = object(options.inspector);
+  function inspectObject<T>(
+    raw: unknown,
+    read: (page: Page, p: Projection, id: string) => T | undefined,
+  ) {
+    const request = object(raw);
     fields(request, ["id"]);
-    const details = inspectSelection(
+    const details = read(
       session.state,
       project(session.state),
       text(request.id),
@@ -1294,18 +1305,31 @@ export function summarizeCanvas(
       throw Error(
         "Choose an existing worksheet input, equation, check, plot or model.",
       );
+    return details;
+  }
+  const end = Number(offset) + Number(limit);
+  const pagination = (total: number) => ({
+    offset,
+    limit,
+    total,
+    hasMore: end < total,
+  });
+  let inspector;
+  if (Object.hasOwn(options, "inspector")) {
+    const details = inspectObject(options.inspector, inspectSelection);
     inspector = {
       ...details,
-      related: details.related.slice(
-        Number(offset),
-        Number(offset) + Number(limit),
-      ),
-      pagination: {
-        offset,
-        limit,
-        total: details.related.length,
-        hasMore: Number(offset) + Number(limit) < details.related.length,
-      },
+      related: details.related.slice(Number(offset), end),
+      pagination: pagination(details.related.length),
+    };
+  }
+  let xray;
+  if (Object.hasOwn(options, "xray")) {
+    const details = inspectObject(options.xray, canvasXray);
+    xray = {
+      ...details,
+      rows: details.rows.slice(Number(offset), end),
+      pagination: pagination(details.rows.length),
     };
   }
   const snapshot = inspectCanvas(session);
@@ -1490,6 +1514,7 @@ export function summarizeCanvas(
     ...(exploration ? { exploration } : {}),
     ...(choices ? { exteriorSources: choices } : {}),
     ...(inspector ? { inspector } : {}),
+    ...(xray ? { xray } : {}),
     ...(layout ? { layout } : {}),
     ...(deletion ? { deletion } : {}),
     pagination: {

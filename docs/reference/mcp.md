@@ -627,6 +627,22 @@ are abbreviated to 240 characters. Read full worksheet source with
 pins and unaccepted local previews remain personal. Inspecting an ID leaves
 the user's selection and panels unchanged.
 
+For **X-ray**, pass `{"xray":{"id":"worksheet-object-id"}}` to
+`inspect_canvas`. Use an input, equation, check, plot or worksheet model
+ID from the accepted worksheet. `xray.context` identifies the active
+scenario. Each entry in `xray.rows` has an object ID, a role, a label,
+a displayed value and a `direct` flag. Roles include `input`, `equation`,
+`output`, `consumer`, `check` and `plot`. For checks read `pass` as
+true, false or null for unresolved. Review any `error` before using a
+value. Plot checks refer to the accepted worksheet. For a particular
+sample, use the [Design Space preview](#search-a-design-space) instead.
+Use top-level `offset` and `limit` with `xray.pagination.hasMore`
+to continue through the related objects, including folded mathematics.
+Pass another row's ID to follow it. X-ray reads the same relationships
+without moving the user's pointer, changing selection or opening the
+overlay. To revise a definition, inspect the full source with
+`inspect_workspace` and use `updateEquation` in the usual edit workflow.
+
 To preview **Organize workspace** without changing the document, call
 `inspect_canvas` with `{"layout":{}}`. Use the same `offset` and `limit` as
 for object inspection. Each page's `layout.items` reports IDs, roles, current

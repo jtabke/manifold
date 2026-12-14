@@ -46,6 +46,11 @@ const shortcutGroups: Record<string, readonly ShortcutEntry[]> = {
       "Zoom in / out",
       "Canvas focus, not while typing. Plus / minus keys.",
     ],
+    [
+      "Hold F8",
+      "X-ray",
+      "Point at worksheet objects to see inputs, equations and checks. Release to dismiss. A custom F8 binding takes priority.",
+    ],
     ["Shift + 1", "Fit all", "Canvas focus; customizable.", "canvas.fit"],
     [
       "Double middle-click",

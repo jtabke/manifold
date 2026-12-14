@@ -240,6 +240,19 @@ try {
   assert.equal((await call("look_at_canvas")).mimeType, "image/jpeg");
   // Enforce scopes in the owner, not only the Node adapter or tool annotations.
   const readonly = owner("read-only");
+  const beforeRead = session.document;
+  const { xray } = await readonly.call("trace", "inspect_canvas", {
+    xray: { id: accepted.result.aliases.force },
+  });
+  assert.equal(xray.rows[0].id, accepted.result.aliases.input);
+  assert.equal(xray.rows[0].role, "input");
+  await assert.rejects(
+    readonly.call("invalid-trace", "inspect_canvas", {
+      xray: { id: accepted.result.aliases.force, unfold: true },
+    }),
+    code("OPERATION_REJECTED"),
+  );
+  assert.equal(session.document, beforeRead);
   await assert.rejects(
     readonly.call("r", "prepare_edit", {}),
     code("PERMISSION_DENIED"),

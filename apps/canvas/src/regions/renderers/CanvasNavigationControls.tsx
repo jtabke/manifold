@@ -1,4 +1,4 @@
-import { Hand, HelpCircle } from "lucide-react";
+import { Hand, HelpCircle, ScanLine } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import { CanvasCommandMenu } from "./CanvasCommandMenu";
 import type { ZoomDisplay } from "../interaction/useCanvasNavigation";
@@ -13,6 +13,7 @@ export function CanvasNavigationControls({
   resetZoom,
   shortcuts,
   fitShortcut,
+  xray,
 }: {
   visible: boolean;
   hand: boolean;
@@ -24,6 +25,12 @@ export function CanvasNavigationControls({
   resetZoom: () => void;
   shortcuts: () => void;
   fitShortcut: string;
+  xray?: {
+    active: boolean;
+    enabled: boolean;
+    toggle: () => void;
+    key: boolean;
+  };
 }) {
   const zoom = useSyncExternalStore(display.subscribe, display.read);
   const percent = `${zoom < 0.25 ? Number((zoom * 100).toFixed(1)) : Math.round(zoom * 100)}%`;
@@ -39,6 +46,20 @@ export function CanvasNavigationControls({
         display: visible ? undefined : "none",
       }}
     >
+      {xray && (
+        <button
+          aria-label="X-ray"
+          aria-pressed={xray.active}
+          title={
+            "X-ray · Inspect worksheet connections" +
+            (xray.key ? " · Hold F8 for a quick look" : "")
+          }
+          disabled={!xray.enabled}
+          onClick={xray.toggle}
+        >
+          <ScanLine size={16} />
+        </button>
+      )}
       <button
         aria-label="Pan canvas"
         aria-pressed={hand}

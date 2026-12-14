@@ -600,6 +600,7 @@ export function LiveViewCard({
                     className="lv-panel"
                     style={{ gridColumn: "span " + spans[i] }}
                     data-panel={panel.id}
+                    data-xray-source={"query" in panel ? undefined : source}
                     data-display={panel.kind}
                     key={panel.id}
                   >
