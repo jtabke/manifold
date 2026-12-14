@@ -2,6 +2,7 @@
 import { immutable } from "../notebook/immutable.ts";
 import { calculate, type Quantity, type Solved } from "../notebook/math.ts";
 import type { Page } from "./document.ts";
+import { designFrontier } from "./designPareto.ts";
 import { proposeValue } from "./exploration.ts";
 import { responseQuantity, sameResponseUnits } from "./responsePlot.ts";
 import {
@@ -37,6 +38,7 @@ export type DesignCheck = {
 export type DesignCaseResult = {
   name: string;
   value: number | null;
+  values: (number | null)[];
   pass: boolean | null;
   checks: DesignCheck[];
   error?: string;
@@ -48,6 +50,8 @@ export type DesignPoint = {
   pass: boolean | null;
   score: number | null;
   worstCase: number | null;
+  scores: (number | null)[];
+  worstCases: (number | null)[];
   cases: DesignCaseResult[];
 };
 
@@ -105,7 +109,7 @@ function axis(page: Page, p: Projection, v: Variable) {
       );
     ticks.push(parsed);
   }
-  return { id, name: s.name, ticks };
+  return { id, ticks };
 }
 
 // Overrides are read directly during solving and may be absent from values.
@@ -150,16 +154,76 @@ function verdict(values: { pass: boolean | null }[], unavailable = false) {
   return unavailable || values.some((v) => v.pass === null) ? null : true;
 }
 
+/** Compile all goals and checks together. The caller supplies a validated
+ * search and one complete set of worksheet input overrides in base units. */
+export function createDesignSolver(page: Page, space: DesignSpace) {
+  const p = project(page);
+  const outputs = [space.objective, ...(space.objectives ?? [])].map(
+    (goal) => ({
+      ...goal,
+      name: p.statements.get(goal.id)!.name,
+      expected: responseQuantity(p, goal.id)!,
+    }),
+  );
+  const solve = worksheetProjection.studySolver(page, [
+    ...outputs.map((o) => o.id),
+    ...space.requirements,
+  ]);
+  return (inputs: Record<string, number>, name: string): DesignCaseResult => {
+    const params: Overrides = Object.create(null);
+    for (const [id, value] of Object.entries(inputs)) {
+      params[p.statements.get(id)!.name] = {
+        ...responseQuantity(p, id)!,
+        value,
+      };
+    }
+    const result = solve(params);
+    let error: string | undefined;
+    const values = outputs.map((o) => {
+      const raw = read(params, result, o.name);
+      if (
+        !raw ||
+        result.errors.has(o.id) ||
+        !sameResponseUnits(raw, o.expected) ||
+        !Number.isFinite(raw.value)
+      ) {
+        error ??=
+          o.name +
+          " · " +
+          (result.errors.get(o.id) ??
+            "Objective is unavailable in its original units.");
+        return null;
+      }
+      if (o.mode === "target" && !Number.isFinite(raw.value - o.target!))
+        error ??= o.name + " · Target error exceeds the numeric range.";
+      return raw.value;
+    });
+    const checks = space.requirements.map((id) =>
+      checkResult(id, params, result),
+    );
+    return {
+      name,
+      value: values[0],
+      values,
+      checks,
+      pass: verdict(checks, error !== undefined),
+      ...(error !== undefined && { error }),
+    };
+  };
+}
+
 function worstScore(
   cases: DesignCaseResult[],
   objective: DesignSpace["objective"],
+  goal: number,
 ) {
   const { mode, target } = objective;
   let score = mode === "max" ? Infinity : -Infinity,
     worstCase = 0;
   for (const [i, c] of cases.entries()) {
-    if (c.value === null) return { score: null, worstCase: null };
-    const n = mode === "target" ? Math.abs(c.value - target!) : c.value;
+    const value = c.values[goal];
+    if (value === null) return { score: null, worstCase: null };
+    const n = mode === "target" ? Math.abs(value - target!) : value;
     if (!Number.isFinite(n)) return { score: null, worstCase: null };
     if (mode === "max" ? n < score : n > score) {
       score = n;
@@ -216,23 +280,9 @@ function search(page: Page, p: Projection, space: DesignSpace) {
   const { objective, requirements } = space;
   const axes = space.variables.map((v) => axis(page, p, v));
   const count = axes.reduce((n, a) => n * a.ticks.length, 1);
-  const output = p.statements.get(objective.id)!;
-  const expected = responseQuantity(p, objective.id)!;
-  const solve = worksheetProjection.studySolver(page, [
-    objective.id,
-    ...requirements,
-  ]);
-  const trials = [{ name: "Nominal", inputs: {} }, ...space.cases].map(
-    ({ name, inputs }) => ({
-      name,
-      overrides: Object.fromEntries(
-        Object.entries(inputs as Record<string, number>).map(([id, value]) => [
-          p.statements.get(id)!.name,
-          { ...responseQuantity(p, id)!, value },
-        ]),
-      ) as Overrides,
-    }),
-  );
+  const goals = [objective, ...(space.objectives ?? [])];
+  const solve = createDesignSolver(page, space);
+  const trials = [{ name: "Nominal", inputs: {} }, ...space.cases];
   const failures = requirements.map((id) => ({ id, failed: 0, unresolved: 0 }));
   const cases = trials.map(({ name }) => ({
     name,
@@ -244,63 +294,58 @@ function search(page: Page, p: Projection, space: DesignSpace) {
   const ranked: number[] = [];
   for (let index = 0; index < count; index++) {
     const inputs: Record<string, number> = Object.create(null);
-    const values: Overrides = Object.create(null);
     let cursor = index;
-    for (const { id, name, ticks } of axes) {
+    for (const { id, ticks } of axes) {
       const q = ticks[cursor % ticks.length];
       inputs[id] = q.value;
-      values[name] = q;
       cursor = Math.floor(cursor / ticks.length);
     }
-    const results = trials.map(({ name, overrides }, i) => {
-      const params = i === 0 ? values : { ...values, ...overrides };
-      const result = solve(params);
-      const raw = read(params, result, output.name);
-      const value =
-        raw &&
-        !result.errors.has(objective.id) &&
-        sameResponseUnits(raw, expected) &&
-        Number.isFinite(raw.value)
-          ? raw.value
-          : null;
-      const checks = requirements.map((id) => checkResult(id, params, result));
-      const pass = verdict(checks, value === null);
-      cases[i][pass === null ? "unresolved" : pass ? "passed" : "failed"]++;
-      return {
+    const results = trials.map(({ name, inputs: overrides }, i) => {
+      const result = solve(
+        i === 0 ? inputs : { ...inputs, ...overrides },
         name,
-        value,
-        checks,
-        pass,
-        ...(value === null && {
-          error:
-            result.errors.get(objective.id) ??
-            "Objective is unavailable in its original units.",
-        }),
-      };
+      );
+      const { pass } = result;
+      cases[i][pass === null ? "unresolved" : pass ? "passed" : "failed"]++;
+      return result;
     });
     failures.forEach((row, i) => {
       if (results.some((c) => c.checks[i].pass === false)) row.failed++;
       if (results.some((c) => c.checks[i].pass === null)) row.unresolved++;
     });
-    const { score, worstCase } = worstScore(results, objective);
-    const pass = verdict(results, score === null);
+    const worst = goals.map((goal, j) => worstScore(results, goal, j));
+    const scores = worst.map((w) => w.score);
+    const worstCases = worst.map((w) => w.worstCase);
+    const pass = verdict(results, scores.includes(null));
     const point = {
       index,
       inputs,
       value: results[0].value,
       pass,
-      score,
-      worstCase,
+      score: scores[0],
+      worstCase: worstCases[0],
+      scores,
+      worstCases,
       cases: results,
     };
     points.push(point);
     if (pass) ranked.push(index);
   }
-  const direction = objective.mode === "max" ? -1 : 1;
-  ranked.sort((a, b) => direction * (points[a].score! - points[b].score!));
+  // Break primary ties in goal order so the first ranked design cannot
+  // be dominated. Equal vectors retain their original grid order.
+  ranked.sort((a, b) => {
+    const left = points[a].scores,
+      right = points[b].scores;
+    for (let j = 0; j < goals.length; j++) {
+      const delta = left[j]! - right[j]!;
+      if (delta !== 0) return goals[j].mode === "max" ? -delta : delta;
+    }
+    return a - b;
+  });
   return immutable({
     points,
     ranked,
+    frontier: designFrontier(ranked, points, goals),
     sensitivity: sensitivity(points, space),
     cases,
     failures,
@@ -322,6 +367,7 @@ export function evaluateDesignSpace(
     space.variables,
     space.requirements,
     space.objective,
+    space.objectives,
     space.cases,
   ]);
   const cached = recent.get(p);
