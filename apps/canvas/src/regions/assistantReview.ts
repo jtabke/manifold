@@ -252,16 +252,52 @@ export function assistantReviewChanges(
     );
   }
   for (const { id, before, after } of canvas.indexedViews ?? []) {
+    const analysisChanged = !sameJson(before?.analysis, after?.analysis);
+    const viewChanged = !sameJson(before?.view, after?.view);
     add(
       id,
-      "Indexed CSV view",
+      analysisChanged ? "Indexed CSV analysis" : "Indexed CSV view",
       (after ?? before!).name,
       before,
       after,
-      ({ view, xHeader, yHeader }) =>
-        view
-          ? `${yHeader} vs ${xHeader} · Rows ${view.start}–${view.end}`
-          : "Table",
+      ({ view, xHeader, yHeader, analysis }) => {
+        const parts: string[] = [];
+        if (viewChanged)
+          parts.push(
+            view
+              ? `${yHeader} vs ${xHeader} · Rows ${view.start}–${view.end}`
+              : "Table",
+          );
+        if (analysisChanged) {
+          if (!analysis) parts.push("No analysis");
+          else {
+            const { columns, derive, filters, group, visual } = analysis;
+            parts.push(
+              visual
+                ? visual.layers.map((l) => l.mark).join(" + ")
+                : "Results table",
+            );
+            if (group)
+              parts.push(
+                group.op +
+                  "(c" +
+                  group.column +
+                  ")" +
+                  (group.by.length
+                    ? " by " + group.by.map((i) => "c" + i).join(", ")
+                    : ""),
+              );
+            for (const f of filters ?? [])
+              parts.push(
+                "c" + f.column + " " + f.op + " " + JSON.stringify(f.value),
+              );
+            for (const d of derive ?? [])
+              parts.push(d.name + " = " + d.formula);
+            parts.push("Columns " + columns.map((c) => c + 1).join(", "));
+          }
+        }
+        return parts.join(" · ");
+      },
     );
   }
   for (const { id, before, after } of canvas.csvViews ?? []) {

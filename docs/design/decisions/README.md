@@ -105,6 +105,7 @@ contexts require retained identity, and a reliable Keep/Undo requires one owner.
 | [0047: Live canvas views](0047-live-canvas-views.md) | Cross-source panels, derived tables, selection lineage and portable snapshots. | Proposed. |
 | [0048: Layered visuals and goal seeking](0048-layered-visuals-and-goal-seeking.md) | Shared table marks and reversible input proposals backed by the worksheet. | Proposed. |
 | [0049: Local indexed CSV snapshots](0049-indexed-csv.md) | Separate immutable local columns from the portable document and preserve explicit row provenance. | Proposed. |
+| [0050: Full-source indexed analysis](0050-indexed-analysis.md) | Shared row arithmetic, grouped contributor scans and layered samples over local snapshots. | Proposed. |
 
 ## Record lifecycle and template
 

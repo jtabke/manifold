@@ -1,0 +1,236 @@
+.ia-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(968px, calc(100vw - 24px));
+  height: min(684px, calc(100dvh - 26px));
+  overflow: hidden;
+}
+.ia-workbench {
+  display: grid;
+  grid-template-columns: minmax(320px, 42%) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.ia-dialog .ia-controls,
+.ia-preview {
+  padding: 16px 20px;
+  overflow: auto;
+  scrollbar-width: thin;
+  min-width: 0;
+  overscroll-behavior: contain;
+}
+.ia-controls {
+  gap: 14px;
+  border-right: 1px solid var(--canvas-border);
+}
+.ia-controls > * {
+  flex: none;
+}
+.ia-controls code {
+  font-size: 11px;
+  color: var(--canvas-accent);
+}
+.ia-columns summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.ia-columns summary small {
+  margin-left: 8px;
+  font-weight: normal;
+}
+.ia-choice {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  gap: 9px 14px;
+  margin-block: 12px;
+}
+.ia-choice label {
+  min-width: 0;
+}
+.ia-choice span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ia-choice code {
+  margin-left: auto;
+}
+.ia-bar,
+.ia-switch,
+.ia-pages,
+.ia-pages form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ia-bar {
+  flex-wrap: wrap;
+}
+.ia-bar strong {
+  font-weight: 600;
+}
+.ia-bar strong + button,
+.ia-bar .ia-right,
+.ia-result > .ia-bar small {
+  margin-left: auto;
+}
+.er-app :is(.ia-controls, .ia-preview, .ia-result) button {
+  padding: 4px 6px;
+  font-size: 12px;
+  color: var(--canvas-accent);
+}
+.ia-switch {
+  background: var(--canvas-bg);
+  padding: 3px;
+  border-radius: 7px;
+  gap: 3px;
+}
+.er-app .ia-switch button {
+  color: var(--canvas-muted);
+  flex: 1;
+}
+.er-app .ia-switch button[aria-pressed="true"] {
+  background: var(--canvas-accent-tint);
+  color: var(--canvas-accent);
+  font-weight: 600;
+}
+.ia-step {
+  border-top: 1px solid var(--canvas-border);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+.ia-formula,
+.ia-filter {
+  display: grid;
+  align-items: end;
+  gap: 7px;
+  margin-top: 9px;
+}
+.ia-formula {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+}
+.ia-formula > input:last-child {
+  grid-column: 1/-1;
+  font-family: monospace;
+}
+.ia-filter {
+  grid-template-columns: minmax(0, 1.6fr) minmax(90px, 1fr) auto;
+}
+.ia-filter button {
+  align-self: center;
+  grid-area: 1/3/3/4;
+}
+.ia-groups {
+  margin-top: 8px;
+}
+.ia-groups button {
+  overflow-wrap: anywhere;
+  margin-top: 5px;
+  background: var(--canvas-accent-tint);
+}
+.ia-preview {
+  background: var(--canvas-bg);
+  font-variant-numeric: tabular-nums;
+}
+.ia-preview .cv-visual {
+  margin-top: 12px;
+  background: var(--canvas-surface);
+  border-radius: 10px;
+  padding: 12px;
+}
+.ia-preview > small {
+  display: block;
+  margin: 4px 0;
+}
+.ia-preview [role="alert"],
+.ia-dialog footer [role="alert"] {
+  color: var(--canvas-danger);
+  overflow-wrap: anywhere;
+}
+.ia-loading {
+  display: grid;
+  place-content: center;
+  min-height: 170px;
+  text-align: center;
+  color: var(--canvas-muted);
+  gap: 6px;
+}
+.ia-loading button {
+  justify-self: center;
+}
+.ia-result {
+  border-top: 1px solid var(--canvas-border);
+}
+.ia-result > .ia-bar {
+  min-height: 28px;
+  padding: 6px 0;
+}
+.ia-result .lv-point {
+  background: var(--canvas-bg);
+}
+.ia-table {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ia-preview .ia-table {
+  margin-top: 12px;
+  border: 1px solid var(--canvas-border);
+  border-radius: 8px;
+}
+.ia-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ia-table :is(td, th) {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--canvas-border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+  text-align: left;
+}
+.ia-table thead th {
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--canvas-muted);
+  background: var(--canvas-surface-soft);
+}
+.ia-table tbody tr:hover {
+  background: var(--canvas-accent-tint);
+}
+.ia-table tbody th {
+  font-weight: 400;
+  color: var(--canvas-muted);
+}
+.er-app .ia-table tbody th button {
+  padding: 0;
+}
+.ia-pages {
+  justify-content: center;
+}
+.ia-result .ia-pages input {
+  width: 72px;
+}
+@media (max-width: 760px) {
+  .ia-workbench {
+    display: block;
+    overflow: auto;
+  }
+  .ia-dialog .ia-controls,
+  .ia-preview {
+    padding: 12px;
+    border: none;
+    overflow: visible;
+  }
+  .ia-dialog footer {
+    flex-wrap: wrap;
+  }
+  .ia-dialog header small {
+    display: none;
+  }
+}

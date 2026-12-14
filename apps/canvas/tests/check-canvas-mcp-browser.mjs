@@ -564,11 +564,24 @@ try {
     sampled.indexedCsv.points.find((p) => p.row === 49999),
     { row: 49999, x: 49999, y: -42 },
   );
+  const analysis = {
+    columns: [0, 1],
+    derive: [{ name: "Double", formula: "c1 * 2" }],
+    filters: [{ column: 0, op: ">=", value: 49998 }],
+    group: { by: [], column: 2, op: "sum" },
+  };
+  const analysisPreview = await call("inspect_canvas", {
+    indexedCsv: { dataset, analysis },
+  });
+  assert.equal(analysisPreview.indexedCsv.matched, 3);
+  assert.deepEqual(analysisPreview.indexedCsv.items[0].values, [199908]);
+  assert.equal(analysisPreview.documentId, discovery.documentId);
   const changed = await call("edit_canvas", {
     batch: {
       expectedDocumentId: discovery.documentId,
       edits: [
         { operation: "setIndexedCsvView", dataset, view },
+        { operation: "setIndexedAnalysis", dataset, analysis },
         {
           operation: "extractIndexedCsv",
           dataset,
@@ -583,6 +596,15 @@ try {
   });
   const plotted = await call("inspect_canvas");
   assert.deepEqual(plotted.indexedDatasets[0].view, view);
+  assert.deepEqual(plotted.indexedDatasets[0].analysis, analysis);
+  const contributors = await call("inspect_canvas", {
+    indexedCsv: { dataset, analysis: true, membersOf: 1, columns: [2] },
+    offset: 1,
+    limit: 1,
+  });
+  assert.equal(contributors.indexedCsv.total, 3);
+  assert.equal(contributors.indexedCsv.items[0].sourceRow, 49999);
+  assert.deepEqual(contributors.indexedCsv.items[0].values, [-84]);
   const extracted = plotted.datasets.find(
     (d) => d.id === changed.result.aliases.tail,
   );
@@ -596,6 +618,7 @@ try {
   await call("undo", { expectedDocumentId: changed.documentId });
   const undone = await call("inspect_canvas");
   assert.equal(undone.indexedDatasets[0].view, null);
+  assert.equal(undone.indexedDatasets[0].analysis, undefined);
   assert.ok(!undone.datasets.some((d) => d.id === extracted.id));
   await call("undo", { expectedDocumentId: undone.documentId });
   await expect(source).toHaveCount(0);

@@ -7007,6 +7007,17 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           });
                         },
                         indexed: {
+                          setAnalysis: (id, analysis) => {
+                            if (
+                              exploration ||
+                              !beforeModelAction() ||
+                              session.document !== acceptedDocument
+                            )
+                              throw Error(
+                                "Finish the current edit or preview, then reopen the analysis.",
+                              );
+                            session.setIndexedAnalysis(id, analysis);
+                          },
                           setView: (id, view) => {
                             if (
                               exploration ||

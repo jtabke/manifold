@@ -100,7 +100,10 @@ function ProposalReview({
     })),
     ...(proposal.diff.canvas.indexedViews ?? []).map((change) => ({
       ...change,
-      kind: "Indexed CSV view",
+      kind:
+        change.before?.analysis || change.after?.analysis
+          ? "Indexed CSV analysis and view"
+          : "Indexed CSV view",
     })),
     ...(proposal.diff.canvas.csvViews ?? []).map((change) => ({
       ...change,

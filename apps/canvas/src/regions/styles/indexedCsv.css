@@ -1,9 +1,22 @@
 .indexed-csv {
   font-variant-numeric: tabular-nums;
 }
-.indexed-csv > header {
+.er-data.indexed-csv > header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
+  gap: 1px 7px;
   margin-bottom: 6px;
+}
+.indexed-csv > header > b,
+.indexed-csv > header > span {
+  grid-column: 2;
+}
+.indexed-csv > header > .er-data-collapse {
+  grid-area: 1/1/3/2;
+}
+.indexed-csv > header > .csv-viz-actions {
+  grid-area: 1/3/3/4;
 }
 .indexed-csv > header > span,
 .ic-controls,

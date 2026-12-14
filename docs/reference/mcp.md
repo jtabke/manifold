@@ -205,6 +205,61 @@ row and original column indices. Later refreshes leave the copy unchanged.
 ]
 ```
 
+### Analyze indexed sources
+
+Read `capabilities.canvas.indexedAnalysis` and the optional `analysis` in
+each `inspect_canvas.indexedDatasets` entry. To preview a full-source query
+without editing, pass this argument to `inspect_canvas` using the
+[batch, voltage and current example](../guides/live-table.md#analyze-a-local-csv).
+
+```json
+{
+  "indexedCsv": {
+    "dataset": "<id>",
+    "analysis": {
+      "columns": [0, 1, 2],
+      "derive": [{"name": "Power", "formula": "c1 * c2"}],
+      "filters": [{"column": 3, "op": ">", "value": 20}],
+      "group": {"by": [0], "op": "mean", "column": 3},
+      "visual": {"layers": [
+        {"mark": "bar", "x": 0, "y": 1},
+        {"mark": "point", "x": 0, "y": 1, "color": "#095e75"}
+      ]}
+    }
+  }
+}
+```
+
+`analysis.columns` selects source columns in order. Calculations, filters
+and group keys use zero-based positions in that selection followed by
+derived columns. Every filter must match. A group returns its keys in
+order followed by the aggregate. Visual layers reference this final schema.
+Read `indexedCsv.headers`, `units`, `matched` (passing source records),
+`total` (result count) and `items`. Each item includes its one-based
+result `row`, `memberCount`, `values` and, for individual observations,
+the original one-based `sourceRow`.
+
+To retain the analysis, use `setIndexedAnalysis` with `dataset` and the
+complete `analysis` object in a guarded batch. Use `analysis: null` to clear
+it. The base scatter view is independent. The following read inspects the
+first summary's records after saving.
+
+```json
+{"indexedCsv":{"dataset":"<id>","analysis":true,"membersOf":1},"offset":0,"limit":20}
+```
+
+Use `analysis: true` for the saved specification or provide a preview
+specification on each read. Omit `membersOf` to page ordinary results.
+For a visual, pass `buckets` (1–100) in place of `membersOf` to page
+sampled `marks`. Keep it fixed between pages. `breakBefore` lists the
+zero-based layers with a gap before that observation. Use `pagination.total`
+for the size of the requested sequence and `pagination.nextOffset` for
+continuation. The outer `indexedCsv.columns` selects returned values
+from the result schema. Long text supports the same `valueOffset` reads
+as raw rows. File access and refresh stay under user control.
+
+### Plot embedded CSVs
+
 To visualize an embedded CSV directly, read `capabilities.canvas.visualizations.csv`
 and `inspect_canvas.datasets`. Each dataset has ordered `headers` and a
 `csvView` that is `null` for a table. Use the existing dataset ID and

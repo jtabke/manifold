@@ -1,3 +1,4 @@
+import type { IndexedAnalysis } from "../indexedAnalysis";
 import { IndexedCsvRegion } from "./IndexedCsvRegion";
 import type { IndexedCsv, IndexedCsvView } from "../indexedCsv";
 import { LiveViewCard } from "./LiveViewCard";
@@ -119,6 +120,7 @@ function WorksheetCommands({
 
 type SheetData = {
   indexed: {
+    setAnalysis: (id: string, analysis: IndexedAnalysis | null) => void;
     setView: (id: string, view: IndexedCsvView | null) => void;
     refresh: (id: string, source: IndexedCsv) => void;
     extract: (
@@ -476,6 +478,8 @@ export function WorksheetLayer({
           <IndexedCsvRegion
             key={region.indexedCsv.key}
             source={region.indexedCsv}
+            analysis={region.indexedAnalysis}
+            saveAnalysis={(analysis) => data.indexed.setAnalysis(id, analysis)}
             view={region.indexedView}
             saveView={(view) => data.indexed.setView(id, view)}
             refresh={() => data.indexed.refresh(id, region.indexedCsv!)}

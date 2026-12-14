@@ -3,10 +3,22 @@ import type { RegionSession } from "./document.ts";
 import type { CsvData } from "./dataSources.ts";
 import { validateIndexedCsvView, type IndexedCsvView } from "./indexedCsv.ts";
 import { extractIndexedCsv } from "./indexedCsvExtract.ts";
-import { readIndexedRows, plotIndexedCsv } from "./indexedCsvStore.ts";
+import {
+  readIndexedRows,
+  plotIndexedCsv,
+  queryIndexedCsv,
+} from "./indexedCsvStore.ts";
+import {
+  planIndexedAnalysis,
+  validateAnalysisRequest,
+  type IndexedAnalysis,
+  type AnalysisItem,
+} from "./indexedAnalysis.ts";
 
 const localReads = { readIndexedRows, plotIndexedCsv };
-export type IndexedCsvReads = typeof localReads;
+export type IndexedCsvReads = typeof localReads & {
+  queryIndexedCsv?: typeof queryIndexedCsv;
+};
 export type PreparedExtracts = ReadonlyMap<object, CsvData>;
 
 function sourceFor(session: RegionSession, dataset: unknown) {
@@ -31,6 +43,89 @@ function selectColumns(value: unknown, width: number): number[] {
   return value;
 }
 
+function resultColumns(raw: unknown, width: number) {
+  return raw === undefined
+    ? Array.from({ length: Math.min(100, width) }, (_, i) => i)
+    : selectColumns(raw, width);
+}
+function checkValueOffset(raw: unknown, columns: number[], limit: number) {
+  const n = raw === undefined ? 0 : raw;
+  if (
+    typeof n !== "number" ||
+    !Number.isSafeInteger(n) ||
+    n < 0 ||
+    (n > 0 && (columns.length !== 1 || limit !== 1))
+  )
+    throw Error(
+      "Use a nonnegative valueOffset with one selected column and limit 1.",
+    );
+  return n;
+}
+function checkBuckets(raw: unknown) {
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > 100)
+    throw Error("Use 1–100 sample buckets for an indexed CSV plot.");
+  return raw;
+}
+
+// Leave room for the canvas summary, escaping and UTF-8 within both tool
+// transports. Shorten a page before splitting an oversized record.
+function boundedPage(
+  rows: Pick<AnalysisItem, "row" | "values">[],
+  columns: number[],
+  valueOffset: number,
+  offset: number,
+  limit: number,
+  total: number,
+) {
+  let remaining = 128_000;
+  const items = [];
+  for (const row of rows) {
+    const { values } = row;
+    if (
+      valueOffset &&
+      (typeof values[0] !== "string" || valueOffset > values[0].length)
+    )
+      throw Error("The requested valueOffset exceeds the cell length.");
+    const size = values.reduce<number>(
+      (n, v) => n + (typeof v === "string" ? v.length - valueOffset : 24),
+      0,
+    );
+    if (items.length && size > remaining) break;
+    const end = valueOffset + Math.floor(remaining / columns.length);
+    const truncated =
+      size > remaining
+        ? values.flatMap((v, j) =>
+            typeof v === "string" && v.length > end
+              ? [{ column: columns[j], nextValueOffset: end, length: v.length }]
+              : [],
+          )
+        : [];
+    items.push({
+      ...row,
+      values:
+        truncated.length || valueOffset
+          ? values.map((v) =>
+              typeof v === "string" ? v.slice(valueOffset, end) : v,
+            )
+          : values,
+      ...(truncated.length ? { truncated } : {}),
+    });
+    remaining -= size;
+    if (remaining <= 0) break;
+  }
+  const nextOffset = offset + items.length;
+  return {
+    items,
+    pagination: {
+      offset,
+      limit,
+      total,
+      nextOffset,
+      hasMore: nextOffset < total,
+    },
+  };
+}
+
 /** Only resolve a source through a region in the current workspace. No paths or storage keys. */
 export async function inspectIndexedCsv(
   session: RegionSession,
@@ -46,28 +141,77 @@ export async function inspectIndexedCsv(
   const { dataset } = request;
   const source = sourceFor(session, dataset);
   const plot = Object.hasOwn(request, "view");
-  const allowed = plot
-    ? ["dataset", "view", "buckets"]
-    : ["dataset", "columns", "valueOffset"];
+  const query = Object.hasOwn(request, "analysis");
+  const allowed = query
+    ? ["dataset", "analysis", "columns", "valueOffset", "membersOf", "buckets"]
+    : plot
+      ? ["dataset", "view", "buckets"]
+      : ["dataset", "columns", "valueOffset"];
   if (Object.keys(request).some((k) => !allowed.includes(k)))
-    throw Error("Choose either indexed CSV columns or a plot range.");
+    throw Error("Choose indexed CSV rows, a plot range or an analysis.");
   const info = {
     dataset,
     digest: source.digest,
     rowCount: source.rows,
     columnCount: source.headers.length,
   };
+  if (query) {
+    const analysis =
+      request.analysis === true
+        ? session.state.regions.find((r) => r.id === dataset)?.indexedAnalysis
+        : (request.analysis as IndexedAnalysis);
+    if (!analysis)
+      throw Error("Provide an analysis or save one on this indexed CSV first.");
+    const plan = planIndexedAnalysis(source, analysis);
+    const buckets =
+      request.buckets === undefined ? undefined : checkBuckets(request.buckets);
+    const membersOf = request.membersOf as number | undefined;
+    const range = {
+      offset,
+      limit,
+      ...(buckets === undefined ? {} : { buckets }),
+      ...(membersOf === undefined ? {} : { membersOf }),
+    };
+    validateAnalysisRequest(analysis, range);
+    const width =
+      analysis.group && !membersOf
+        ? analysis.group.by.length + 1
+        : plan.headers.length;
+    const columns = resultColumns(request.columns, width);
+    const valueOffset = checkValueOffset(request.valueOffset, columns, limit);
+    const run = reads.queryIndexedCsv ?? queryIndexedCsv;
+    const result = await run(source, analysis, range, signal);
+    const rows = buckets
+      ? result.marks.slice(offset, offset + limit)
+      : result.items;
+    const { items, pagination } = boundedPage(
+      rows.map((r) => ({ ...r, values: columns.map((i) => r.values[i]) })),
+      columns,
+      valueOffset,
+      offset,
+      limit,
+      buckets ? result.marks.length : result.total,
+    );
+    return freeze({
+      ...info,
+      columns,
+      columnsOmitted: width - columns.length,
+      headers: columns.map((i) => result.headers[i]),
+      units: columns.map((i) => result.units[i]),
+      matched: result.matched,
+      total: result.total,
+      ...(membersOf ? { membersOf } : {}),
+      ...(valueOffset ? { valueOffset } : {}),
+      ...(buckets ? { buckets, marks: items } : { items }),
+      pagination,
+    });
+  }
   if (plot) {
     const view = request.view as IndexedCsvView;
     validateIndexedCsvView(source, view);
-    const buckets = request.buckets === undefined ? limit : request.buckets;
-    if (
-      typeof buckets !== "number" ||
-      !Number.isInteger(buckets) ||
-      buckets < 1 ||
-      buckets > 100
-    )
-      throw Error("Use 1–100 sample buckets for an indexed CSV plot.");
+    const buckets = checkBuckets(
+      request.buckets === undefined ? limit : request.buckets,
+    );
     const { points, skipped } = await reads.plotIndexedCsv(
       source,
       view,
@@ -88,72 +232,30 @@ export async function inspectIndexedCsv(
       },
     });
   }
-  const columns =
-    request.columns === undefined
-      ? source.headers.slice(0, 100).map((_, i) => i)
-      : selectColumns(request.columns, source.headers.length);
+  const columns = resultColumns(request.columns, source.headers.length);
   if (offset >= source.rows)
     throw Error("Choose an offset within the indexed CSV.");
-  const valueOffset =
-    request.valueOffset === undefined ? 0 : request.valueOffset;
-  if (
-    typeof valueOffset !== "number" ||
-    !Number.isSafeInteger(valueOffset) ||
-    valueOffset < 0 ||
-    (valueOffset > 0 && (columns.length !== 1 || limit !== 1))
-  )
-    throw Error(
-      "Use a nonnegative valueOffset with one selected column and limit 1.",
-    );
+  const valueOffset = checkValueOffset(request.valueOffset, columns, limit);
   const rows = await reads.readIndexedRows(
     source,
     offset + 1,
     Math.min(source.rows - offset, limit),
     columns,
   );
-  // Leave room for the canvas summary, escaping and UTF-8 within both tool
-  // transports. Shorten a page before splitting an oversized record.
-  let remaining = 128_000;
-  const items = [];
-  for (const values of rows) {
-    const size = values.reduce((n, v) => n + v.length - valueOffset, 0);
-    if (items.length && size > remaining) break;
-    if (size < 0)
-      throw Error("The requested valueOffset exceeds the cell length.");
-    const end = valueOffset + Math.floor(remaining / columns.length);
-    const truncated =
-      size > remaining
-        ? values.flatMap((v, j) =>
-            v.length > end
-              ? [{ column: columns[j], nextValueOffset: end, length: v.length }]
-              : [],
-          )
-        : [];
-    items.push({
-      row: offset + items.length + 1,
-      values:
-        truncated.length || valueOffset
-          ? values.map((v) => v.slice(valueOffset, end))
-          : values,
-      ...(truncated.length ? { truncated } : {}),
-    });
-    remaining -= size;
-    if (remaining <= 0) break;
-  }
   return freeze({
     ...info,
     columns,
     columnsOmitted: source.headers.length - columns.length,
     headers: columns.map((i) => source.headers[i]),
     ...(valueOffset ? { valueOffset } : {}),
-    items,
-    pagination: {
+    ...boundedPage(
+      rows.map((values, i) => ({ values, row: offset + i + 1 })),
+      columns,
+      valueOffset,
       offset,
       limit,
-      total: source.rows,
-      nextOffset: offset + items.length,
-      hasMore: offset + items.length < source.rows,
-    },
+      source.rows,
+    ),
   });
 }
 

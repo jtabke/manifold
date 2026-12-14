@@ -1,3 +1,4 @@
+import { planIndexedAnalysis } from "./indexedAnalysis.ts";
 import {
   validateIndexedCsv,
   validateIndexedCsvView,
@@ -26,6 +27,7 @@ const validatedSources = new WeakMap<
   { headers: { length: number }; rows: { length: number } }
 >();
 const validatedStudies = new WeakSet<object>();
+const validatedAnalyses = new WeakSet<object>();
 const validatedCsvCharts = new WeakSet<object>();
 const validatedCells = new WeakMap<object, object>();
 const validatedCalculations = new WeakSet<object>();
@@ -167,7 +169,11 @@ export function validateWorkspaceData(
     fail();
   const ids = new Set(p.regions.map((r: { id: string }) => r.id));
   for (const r of p.regions) {
-    if (r.indexedView !== undefined && !r.indexedCsv) fail();
+    if (
+      (r.indexedView !== undefined || r.indexedAnalysis !== undefined) &&
+      !r.indexedCsv
+    )
+      fail();
     if (r.indexedCsv !== undefined) {
       validateIndexedCsv(r.indexedCsv);
       if (
@@ -181,6 +187,10 @@ export function validateWorkspaceData(
         fail();
       if (r.indexedView !== undefined)
         validateIndexedCsvView(r.indexedCsv, r.indexedView);
+      if (r.indexedAnalysis !== undefined && !validatedAnalyses.has(r)) {
+        planIndexedAnalysis(r.indexedCsv, r.indexedAnalysis);
+        if (deeplyFrozen(r)) validatedAnalyses.add(r);
+      }
     }
     if (r.external !== undefined) validateExternalReference(r.external);
     if ((r.csvView !== undefined || r.csvStudy !== undefined) && !r.data)

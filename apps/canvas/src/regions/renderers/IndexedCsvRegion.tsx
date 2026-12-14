@@ -8,10 +8,14 @@ import {
   RefreshCw,
   Table2,
   TableProperties,
+  SlidersHorizontal,
 } from "lucide-react";
 import type { IndexedCsv, IndexedCsvView } from "../indexedCsv";
 import { plotIndexedCsv, readIndexedRows } from "../indexedCsvStore";
 import { fitsCsvTable } from "../csvCapacity";
+import type { IndexedAnalysis } from "../indexedAnalysis";
+import { IndexedAnalysisEditor } from "./IndexedAnalysisEditor";
+import { IndexedAnalysisResult } from "./IndexedAnalysisResult";
 import { CsvChart } from "./CsvChart";
 import "../styles/csvChart.css";
 import "../styles/indexedCsv.css";
@@ -19,6 +23,8 @@ import "../styles/indexedCsv.css";
 type Props = {
   source: IndexedCsv;
   view?: IndexedCsvView;
+  analysis?: IndexedAnalysis;
+  saveAnalysis: (analysis: IndexedAnalysis | null) => void;
   saveView: (view: IndexedCsvView | null) => void;
   refresh: () => void;
   extract: (start: number, count: number, columns: number[]) => void;
@@ -535,6 +541,8 @@ function Plot({
 
 export function IndexedCsvRegion({
   source,
+  analysis,
+  saveAnalysis,
   view,
   saveView,
   extract,
@@ -545,6 +553,18 @@ export function IndexedCsvRegion({
   const [anchor, move] = useState(1);
   const [extractFrom, setExtractFrom] = useState<number>();
   const [showRows, setShowRows] = useState(false);
+  const [editor, edit] = useState<{ baseline?: IndexedAnalysis }>();
+  const [active, setActive] = useState(!!analysis);
+  const analyzing = active && analysis;
+  useEffect(() => {
+    setActive(!!analysis);
+    setExtractFrom(undefined);
+  }, [analysis]);
+  function reveal(row: number) {
+    move(row);
+    setShowRows(true);
+    setActive(false);
+  }
   const chart = view && !showRows;
   useEffect(() => {
     setShowRows(false);
@@ -580,53 +600,102 @@ export function IndexedCsvRegion({
             >
               <RefreshCw size={14} />
             </button>
-            <button
-              aria-expanded={extractFrom !== undefined}
-              onClick={() =>
-                setExtractFrom(
-                  extractFrom === undefined
-                    ? chart
-                      ? view.start
-                      : anchor
-                    : undefined,
-                )
-              }
-            >
-              <TableProperties size={14} />
-              Extract
-            </button>
-            <button
-              onClick={() => {
-                setExtractFrom(undefined);
-                if (chart) saveView(null);
-                else if (view) setShowRows(false);
-                else
-                  saveView({
-                    x: 0,
-                    y: Math.min(1, source.headers.length - 1),
-                    start: 1,
-                    end: source.rows,
-                  });
-              }}
-            >
-              {chart ? (
-                <>
+            {analyzing ? (
+              <>
+                <button onClick={() => setActive(false)}>
                   <Table2 size={14} />
-                  Table
-                </>
-              ) : (
-                <>
-                  <ChartNoAxesCombined size={14} />
-                  {view ? "Back to chart" : "Chart"}
-                </>
-              )}
-            </button>
+                  Source
+                </button>
+                <button onClick={() => edit({ baseline: analysis })}>
+                  <SlidersHorizontal size={14} />
+                  Edit analysis
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={() => {
+                    if (analysis) {
+                      setExtractFrom(undefined);
+                      setActive(true);
+                    } else edit({});
+                  }}
+                >
+                  <SlidersHorizontal size={14} />
+                  {analysis ? "Analysis" : "Analyze"}
+                </button>
+                <button
+                  aria-expanded={extractFrom !== undefined}
+                  onClick={() =>
+                    setExtractFrom(
+                      extractFrom === undefined
+                        ? chart
+                          ? view.start
+                          : anchor
+                        : undefined,
+                    )
+                  }
+                >
+                  <TableProperties size={14} />
+                  Extract
+                </button>
+                <button
+                  onClick={() => {
+                    setExtractFrom(undefined);
+                    if (chart) saveView(null);
+                    else if (view) setShowRows(false);
+                    else
+                      saveView({
+                        x: 0,
+                        y: Math.min(1, source.headers.length - 1),
+                        start: 1,
+                        end: source.rows,
+                      });
+                  }}
+                >
+                  {chart ? (
+                    <>
+                      <Table2 size={14} />
+                      Table
+                    </>
+                  ) : (
+                    <>
+                      <ChartNoAxesCombined size={14} />
+                      {view ? "Back to chart" : "Chart"}
+                    </>
+                  )}
+                </button>
+              </>
+            )}
           </div>
         )}
       </header>
+      {editor && (
+        <IndexedAnalysisEditor
+          source={source}
+          analysis={editor.baseline}
+          close={() => edit(undefined)}
+          save={(next) => {
+            if (JSON.stringify(editor.baseline) !== JSON.stringify(analysis))
+              throw Error(
+                "The analysis changed. Reopen the editor to see the latest version.",
+              );
+            saveAnalysis(next);
+            setActive(!!next);
+            setExtractFrom(undefined);
+          }}
+        />
+      )}
       {!collapsed && (
         <div data-canvas-controls="">
-          {extractFrom !== undefined ? (
+          {analyzing ? (
+            <IndexedAnalysisResult
+              key={JSON.stringify(analysis)}
+              source={source}
+              analysis={analyzing}
+              reveal={reveal}
+            />
+          ) : extractFrom !== undefined ? (
             <ExtractRows
               source={source}
               initial={extractFrom}
@@ -640,10 +709,7 @@ export function IndexedCsvRegion({
               source={source}
               view={view}
               saveView={saveView}
-              reveal={(row) => {
-                move(row);
-                setShowRows(true);
-              }}
+              reveal={reveal}
             />
           ) : (
             <RowWindow source={source} anchor={anchor} move={move} />

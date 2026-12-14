@@ -56,9 +56,13 @@ For large files, Manifold displays a **Local** table. You can also choose
 **File → Link CSV** to use this mode for any CSV. Watch progress or cancel
 while the file loads. Scroll in either direction, jump to a row, or choose
 **Chart** to plot two columns and zoom into a range of records. **Show row**
-takes you to the original measurement. **Extract** copies a range and chosen
-columns into a portable worksheet table for equations, investigations and
-other chart types.
+takes you to the original measurement.
+
+Choose **Analyze** to calculate new columns, filter records, summarize groups
+and layer charts across the [full local CSV](live-table.md#analyze-a-local-csv).
+Select a mark to inspect its source row or the records in a group.
+**Extract** copies a range and chosen columns into a portable worksheet
+table for equation bindings, joins and investigations.
 
 **Keep the original CSV with your workspace file.** A local table stores
 its values in this browser. On another device, use **Refresh** to select the

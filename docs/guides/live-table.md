@@ -151,22 +151,76 @@ plot reports skipped pairs. **Zoom** scans the selected range again, so
 narrowing the range reveals more detail. **Show row** uses the original
 record number. **Reset** scans the whole source.
 
-Use **Extract** to copy exact values for equations, joins, filters, layered
-charts and other worksheet operations. The copy keeps its source name,
+Use **Extract** to copy exact values for worksheet equation bindings,
+joins, normalization, sorting and portable investigations. The copy keeps its source name,
 fingerprint, starting row and column indices. It travels with the workspace
 and stays fixed when you refresh the source.
 
 **Refresh** reads a linked file only when you ask. Where persistent file
 access is unavailable, choose the file again. A changed source keeps the
 same region ID. Chart axes follow matching column names. If a selected
-column or the entire selected range disappears, the card returns to the
-table. An invalid refresh leaves the prior version untouched.
+column or the entire selected range disappears, the basic chart returns to
+the table. A saved analysis also follows column names. If the new file
+omits a column used by the analysis, refresh stops and keeps the current
+snapshot. Edit the analysis first or choose a compatible source.
 
 Keep the original CSV files for backup. A workspace file includes local
 source descriptions and chart settings. Reconnect the originals with
 **Refresh** in another browser or after clearing site storage. Prior
 snapshots remain in browser storage for Undo and older workspace copies.
 Deleting a card does not reclaim that space.
+
+### Analyze a local CSV
+
+Choose **Analyze** on a local source. This editor scans the entire snapshot,
+including records outside the current table page and basic chart zoom.
+**Stop** cancels the preview. **Cancel** closes the editor without changing
+the saved analysis.
+
+For example, use **File → Link CSV** with a file containing these rows.
+
+```csv
+batch,voltage [V],current [A]
+A,10,1
+B,12,2
+A,11,2
+B,14,3
+```
+
+1. Keep the columns in the order shown. **Add formula** named Power with
+   the expression `c1 * c2`. Power becomes `c3`. The header units give a
+   result in watts. A formula may use earlier calculated columns.
+2. **Add filter** on Power with `>` and `20`. All filters must match.
+   Three records remain. Use the text value type to compare batch names.
+3. Choose **Mean** under **Summary**, summarize Power, then **Group by**
+   batch. The result for B is 33 W from records 2 and 4. A has one record
+   with 22 W. Groups follow their first matching record. Leave grouping
+   keys empty for one summary across all matches.
+4. **Add chart** starts a bar layer for these groups. **Add layer** to
+   overlay points or labels. The layers use the final result columns.
+   The editor also supports lines, areas, rules and rectangles, including
+   additional channels for color and size.
+5. **Save analysis**, then choose B on the chart or click its member count
+   under **Results**. Select a row number to return to the original source
+   record. **Analysis** returns to the saved result. **Edit analysis** lets
+   you revise or remove it. These edits support shared Undo and Redo.
+
+The editor starts with the first eight columns on wide files. Use the
+column picker to change the selection. The displayed `c0`, `c1` and other
+references follow the selected order. Check them after changing the
+selection. Filters use displayed units and the same value type as the
+column. Missing values fail comparisons. **Count** counts present values,
+including text. Other summaries use numeric values. Member counts include
+every matching record in the group.
+
+Tables page the full results. Dense charts show sampled observations.
+Each layer retains endpoints and numeric channel extrema within consecutive
+spans. Gaps break lines and areas. A summary uses all matching records
+before chart sampling. Memory use for grouping grows with the number of
+distinct keys. The card stores one analysis and its optional chart with
+the source. Its basic scatter view stays available separately.
+
+Agents can [preview results, inspect contributors and save the analysis](../reference/mcp.md#analyze-indexed-sources).
 
 ### Embedded tables
 

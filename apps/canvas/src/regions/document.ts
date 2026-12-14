@@ -1,4 +1,9 @@
 import {
+  planIndexedAnalysis,
+  remapAnalysis,
+  type IndexedAnalysis,
+} from "./indexedAnalysis.ts";
+import {
   type LiveView,
   liveViewReferences,
   validateLiveView,
@@ -145,6 +150,7 @@ export type Region = {
   data?: CsvData;
   indexedCsv?: IndexedCsv;
   indexedView?: IndexedCsvView;
+  indexedAnalysis?: IndexedAnalysis;
   csvView?: CsvVisualization;
   csvStudy?: CsvStudy;
   liveView?: LiveView;
@@ -1085,8 +1091,24 @@ export class RegionSession {
               : Math.min(view.end, next.rows),
         };
     }
+    if (region.indexedAnalysis)
+      region.indexedAnalysis = remapAnalysis(
+        region.indexedAnalysis,
+        previous,
+        next,
+      );
     region.indexedCsv = structuredClone(next);
     region.text = "Data · " + next.name;
+    this.apply(edit.page);
+  }
+  setIndexedAnalysis(id: string, analysis: IndexedAnalysis | null) {
+    const edit = new PageEdit(this.state),
+      region = edit.region(id);
+    if (!region?.indexedCsv) throw Error("Choose an indexed CSV source.");
+    if (analysis !== null) planIndexedAnalysis(region.indexedCsv, analysis);
+    if (sameJson(region.indexedAnalysis ?? null, analysis)) return;
+    if (analysis === null) delete region.indexedAnalysis;
+    else region.indexedAnalysis = structuredClone(analysis);
     this.apply(edit.page);
   }
   setIndexedCsvView(id: string, view: IndexedCsvView | null) {
