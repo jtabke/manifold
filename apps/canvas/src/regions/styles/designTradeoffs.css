@@ -1,0 +1,99 @@
+.ds-trade {
+  display: grid;
+  grid-template-columns: fit-content(30%) minmax(0, 1fr);
+  gap: 4px 8px;
+  color: var(--canvas-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.ds-trade small,
+.ds-trade-x {
+  grid-column: 2;
+}
+.ds-trade small:last-child {
+  text-align: center;
+}
+.ds-trade-y,
+.ds-trade-x {
+  display: flex;
+  justify-content: space-between;
+}
+.ds-trade-x {
+  padding-inline: 2%;
+}
+.ds-trade-y {
+  flex-direction: column;
+  align-items: end;
+}
+.ds-trade-y:has(:only-child),
+.ds-trade-x:has(:only-child) {
+  justify-content: center;
+}
+.ds-trade-plot {
+  position: relative;
+  height: 206px;
+  border-radius: 6px;
+  background-color: var(--canvas-surface);
+  cursor: crosshair;
+}
+.ds-trade-plot::before {
+  content: "";
+  position: absolute;
+  inset: 4%;
+  background-image:
+    linear-gradient(var(--canvas-border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--canvas-border) 1px, transparent 1px);
+  background-size: 25% 25%;
+  box-shadow: inset -1px -1px var(--canvas-border);
+}
+.ds-trade-plot:focus-visible {
+  outline: 2px solid var(--canvas-accent);
+  outline-offset: 2px;
+}
+.ds-trade-plot svg {
+  position: relative;
+  display: block;
+}
+.ds-trade-plot path {
+  stroke: currentColor;
+  stroke-width: 4;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.6;
+}
+.ds-trade-failed {
+  color: var(--canvas-danger);
+}
+.ds-trade-front {
+  color: var(--canvas-accent);
+}
+.ds-trade-plot .ds-trade-front {
+  stroke-width: 7;
+  opacity: 1;
+}
+.ds-trade-plot i {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2px solid var(--canvas-text);
+  box-shadow:
+    0 0 0 1px var(--canvas-bg),
+    inset 0 0 0 1px var(--canvas-bg);
+}
+.ds-trade-plot .ds-trade-hover {
+  border: 1px solid var(--canvas-accent);
+}
+.ds-trade-tip {
+  position: absolute;
+  pointer-events: none;
+  color: var(--canvas-text);
+  background: var(--canvas-bg);
+  border: 1px solid var(--canvas-border);
+  border-radius: 6px;
+  padding: 4px 6px;
+  margin: 6px;
+  max-width: 48%;
+  box-sizing: border-box;
+}
