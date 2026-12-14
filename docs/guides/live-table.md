@@ -135,11 +135,44 @@ reference combines the CSV region ID with its original one-based data row.
 
 ## Size and responsiveness
 
-CSV imports have no separate file-size limit. Manifold stores the source
-in the workspace, so it counts toward the 64 MiB recovery budget shared
-with other data and retained history.
+Manifold streams UTF-8 CSV files in a background worker. The default
+import embeds tables that fit the worksheet working budget and are at most
+8 MiB. It automatically indexes larger sources in this browser. **Link CSV**
+always indexes the file. Available browser storage determines how much
+local data can be retained.
 
-Tall and wide tables share a working budget. For R data rows and C
+### Local sources
+
+A **Local** table reads the visible rows and columns on demand. Enter a
+one-based row number to jump directly to a measurement. **Chart** plots
+a sample over the chosen row range. Each group of consecutive rows
+contributes its first and last numeric pairs and both axes' extrema. The
+plot reports skipped pairs. **Zoom** scans the selected range again, so
+narrowing the range reveals more detail. **Show row** uses the original
+record number. **Reset** scans the whole source.
+
+Use **Extract** to copy exact values for equations, joins, filters, layered
+charts and other worksheet operations. The copy keeps its source name,
+fingerprint, starting row and column indices. It travels with the workspace
+and stays fixed when you refresh the source.
+
+**Refresh** reads a linked file only when you ask. Where persistent file
+access is unavailable, choose the file again. A changed source keeps the
+same region ID. Chart axes follow matching column names. If a selected
+column or the entire selected range disappears, the card returns to the
+table. An invalid refresh leaves the prior version untouched.
+
+Keep the original CSV files for backup. A workspace file includes local
+source descriptions and chart settings. Reconnect the originals with
+**Refresh** in another browser or after clearing site storage. Prior
+snapshots remain in browser storage for Undo and older workspace copies.
+Deleting a card does not reclaim that space.
+
+### Embedded tables
+
+Embedded sources and extracts count toward the 64 MiB recovery budget
+shared with other data and retained history. Tall and wide embedded
+tables share a working budget. For R data rows and C
 columns, the reader reserves R × (C + 4) + 40 × C slots up to 250,000.
 This includes room for row metadata and a visible page. For example,
 a 14-column table with 11,001 rows fits, as does a two-column file with

@@ -1,0 +1,38 @@
+.csv-imports {
+  position: fixed;
+  z-index: 200;
+  inset: auto 20px 32px auto;
+  max-width: calc(100vw - 40px);
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: white;
+  color: #253649;
+  border: 1px solid #d8e0e9;
+  box-shadow: 0 4px 20px #2c41521a;
+  font-size: 13px;
+}
+.csv-imports > div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.csv-imports span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 200px;
+}
+.csv-imports progress {
+  accent-color: #166e72;
+  width: min(24vw, 120px);
+  height: 6px;
+}
+.csv-imports button {
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}

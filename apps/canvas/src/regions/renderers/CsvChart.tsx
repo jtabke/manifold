@@ -102,15 +102,21 @@ export function CsvChart({
   chart,
   data,
   view,
+  sampled,
   selectedRow,
   reveal,
 }: {
-  chart: Chart;
-  data: CsvData;
-  view: CsvVisualization;
   selectedRow?: number;
   reveal?: (row: number) => void;
-}) {
+} & (
+  | { chart: Chart; data: CsvData; view: CsvVisualization; sampled?: false }
+  | {
+      chart: Chart & { kind: "scatter" };
+      data?: never;
+      view?: never;
+      sampled: true;
+    }
+)) {
   const { kind, items, xLabel, yLabel, skipped, totalRows } = chart;
   const g = useMemo(() => geometry(chart), [chart]);
   const [reading, read] = useState<number>();
@@ -127,7 +133,7 @@ export function CsvChart({
   const histogram = kind === "histogram";
   const rows = useMemo(
     () =>
-      bin !== undefined && histogram && bin < items.length
+      bin !== undefined && histogram && data && view && bin < items.length
         ? csvBinRows(data, view, bin)
         : [],
     [bin, data, view, items.length, histogram],
@@ -174,14 +180,29 @@ export function CsvChart({
       <div className="csv-viz-caption">
         <strong title={yLabel}>{yLabel}</strong>
         <small>
-          {totalRows - skipped}{" "}
-          {skipped ? "shown · " + skipped + " skipped" : "records"}
+          {sampled ? (
+            <>
+              {items.length.toLocaleString()}{" "}
+              {items.length + skipped < totalRows ? "sampled" : "shown"} of{" "}
+              {totalRows.toLocaleString()} rows
+              {skipped > 0 ? " · " + skipped.toLocaleString() + " skipped" : ""}
+            </>
+          ) : (
+            <>
+              {totalRows - skipped}{" "}
+              {skipped ? "shown · " + skipped + " skipped" : "records"}
+            </>
+          )}
         </small>
       </div>
       <svg
         viewBox="0 0 480 234"
         role="slider"
-        aria-label={`Inspect ${kind} chart of ${yLabel} by ${xLabel}`}
+        aria-label={
+          sampled
+            ? "Inspect sampled points"
+            : `Inspect ${kind} chart of ${yLabel} by ${xLabel}`
+        }
         aria-valuemin={1}
         aria-valuemax={items.length}
         aria-valuenow={index + 1}

@@ -52,7 +52,21 @@ connections to mathematical quantities require explicit review. Plot responses a
 compare alternatives through the existing quantities. The command palette opens
 with Ctrl/Cmd+K.
 
-To plot a CSV directly, choose **Chart** on the table. Selecting one numeric
+For large files, Manifold displays a **Local** table. You can also choose
+**File → Link CSV** to use this mode for any CSV. Watch progress or cancel
+while the file loads. Scroll in either direction, jump to a row, or choose
+**Chart** to plot two columns and zoom into a range of records. **Show row**
+takes you to the original measurement. **Extract** copies a range and chosen
+columns into a portable worksheet table for equations, investigations and
+other chart types.
+
+**Keep the original CSV with your workspace file.** A local table stores
+its values in this browser. On another device, use **Refresh** to select the
+source again. Refresh also reads changes from an existing link on request.
+Undo restores the previous snapshot. Existing extracts retain their values.
+See [CSV storage and working ranges](live-table.md#size-and-responsiveness).
+
+To plot an embedded CSV directly, choose **Chart** on the table. Selecting one numeric
 column first suggests a histogram. Select two columns for a scatter plot or a
 bar chart with category labels. Check the column choices in the preview.
 **Line**, **Step** and **Area** follow table order and break at missing pairs.

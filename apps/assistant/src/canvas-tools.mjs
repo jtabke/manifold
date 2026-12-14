@@ -23,7 +23,7 @@ export function canvasTools(
       name: "inspect_canvas",
       label: "Inspect canvas objects",
       description:
-        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Read scenarios and use compareScenarios with left and right scenario IDs for derived differences and margins. Pass tabIds with one or two IDs from attention.tabs to read or compare worksheet scopes or dashboard model IDs and connections. Read attention.presentation for zoom and model detail overrides. Pass inspector: {id} for worksheet values, dependencies, checks and fold state. Pass plotModel: {plot} to preview createModelFromPlot, or modelControls: {model} to read adjustable inputs, values, units and suggested ranges. Pass exploration with a worksheet input ID, low and high in authored units and optional output equation ID, step and matching unit to sample the response. Built-in chat offers this range for the user to open in Vary. Read worksheetModels[].appearance and pass exteriorSources: {model,kind} for eligible equation, response or artifact IDs. Pass layout: {} to preview organizeWorkspace or specify layout.scope (worksheet model ID) or layout.width (320–5000 canvas pixels). Read liveViews and pass liveView:{id} for its configuration and paged selection. Include panel to inspect values, units and paged rows. Include a one-based result row to page contributing source records. Pass investigation with a plot or CSV ID to read its views, selection, design map, components and suggested settings. Discover datasets, their csvView, and linked measurement sources. Pass csvChart with a dataset ID for paged chart values or histogram bins. For a histogram include csvBin with a zero-based bin index for paged one-based source rows. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or execution.",
+        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Read scenarios and use compareScenarios with left and right scenario IDs for derived differences and margins. Pass tabIds with one or two IDs from attention.tabs to read or compare worksheet scopes or dashboard model IDs and connections. Read attention.presentation for zoom and model detail overrides. Pass inspector: {id} for worksheet values, dependencies, checks and fold state. Pass plotModel: {plot} to preview createModelFromPlot, or modelControls: {model} to read adjustable inputs, values, units and suggested ranges. Pass exploration with a worksheet input ID, low and high in authored units and optional output equation ID, step and matching unit to sample the response. Built-in chat offers this range for the user to open in Vary. Read worksheetModels[].appearance and pass exteriorSources: {model,kind} for eligible equation, response or artifact IDs. Pass layout: {} to preview organizeWorkspace or specify layout.scope (worksheet model ID) or layout.width (320–5000 canvas pixels). Read liveViews and pass liveView:{id} for its configuration and paged selection. Include panel to inspect values, units and paged rows. Include a one-based result row to page contributing source records. Pass investigation with a plot or CSV ID to read its views, selection, design map, components and suggested settings. Discover datasets, their csvView, and linked measurement sources. For indexedDatasets pass indexedCsv with dataset and optional zero-based columns for paged rows, or view for sampled points. Pass csvChart with a dataset ID for paged chart values or histogram bins. For a histogram include csvBin with a zero-based bin index for paged one-based source rows. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or execution.",
       parameters: {
         type: "object",
         properties: {
@@ -53,6 +53,55 @@ export function canvasTools(
             additionalProperties: false,
           },
           investigation: { type: "string", minLength: 1, maxLength: 160 },
+          indexedCsv: {
+            type: "object",
+            properties: {
+              dataset: { type: "string", minLength: 1, maxLength: 160 },
+              valueOffset: {
+                type: "integer",
+                minimum: 0,
+                description:
+                  "Continue one long cell in UTF-16 code units, using a single column and limit 1.",
+              },
+              columns: {
+                type: "array",
+                maxItems: 100,
+                minItems: 1,
+                uniqueItems: true,
+                items: { type: "integer", minimum: 0 },
+              },
+              view: {
+                type: "object",
+                properties: {
+                  x: { type: "integer", minimum: 0 },
+                  y: { type: "integer", minimum: 0 },
+                  start: { type: "integer", minimum: 1 },
+                  end: { type: "integer", minimum: 1 },
+                },
+                required: ["x", "y", "start", "end"],
+                additionalProperties: false,
+              },
+              buckets: { type: "integer", minimum: 1, maximum: 100 },
+            },
+            required: ["dataset"],
+            anyOf: [
+              {
+                required: ["view"],
+                not: {
+                  anyOf: [
+                    { required: ["columns"] },
+                    { required: ["valueOffset"] },
+                  ],
+                },
+              },
+              {
+                not: {
+                  anyOf: [{ required: ["view"] }, { required: ["buckets"] }],
+                },
+              },
+            ],
+            additionalProperties: false,
+          },
           csvChart: { type: "string", minLength: 1, maxLength: 160 },
           csvBin: { type: "integer", minimum: 0 },
           compareScenarios: {

@@ -1,0 +1,129 @@
+.indexed-csv {
+  font-variant-numeric: tabular-nums;
+}
+.indexed-csv > header {
+  align-items: center;
+  margin-bottom: 6px;
+}
+.indexed-csv > header > span,
+.ic-controls,
+.ic-columns label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.indexed-csv .csv-viz-actions {
+  gap: 2px;
+}
+.indexed-csv .csv-viz-actions button[aria-expanded="true"] {
+  background: var(--canvas-accent-tint);
+}
+.ic-controls {
+  min-width: 0;
+  color: var(--canvas-muted);
+  font-size: 12px;
+}
+.ic-controls:not(.ic-controls .ic-controls) {
+  padding: 6px 0;
+}
+.indexed-csv .ic-controls button {
+  color: var(--canvas-accent);
+  font-size: 12px;
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+.ic-controls .ic-spacer {
+  margin-left: auto;
+}
+.indexed-csv .ic-controls button.ic-primary {
+  color: var(--canvas-on-accent);
+  background: var(--canvas-accent-strong);
+}
+.indexed-csv .ic-controls :is(input, select) {
+  min-width: 0;
+  box-sizing: border-box;
+  width: 94px;
+  border: 1px solid var(--canvas-border);
+  border-radius: 5px;
+  background: var(--canvas-bg);
+  color: var(--canvas-text);
+  font: inherit;
+  padding: 4px 6px;
+}
+.ic-axis,
+.ic-axis select {
+  flex: 1;
+}
+.ic-scroll {
+  border-block: 1px solid var(--canvas-border);
+  height: 250px;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+}
+.ic-window {
+  position: sticky;
+  top: 0;
+  font-size: 12px;
+  line-height: 25px;
+}
+.ic-window [role="row"] {
+  position: relative;
+  height: 26px;
+  background: var(--canvas-surface);
+  box-shadow: inset 0 -1px
+    color-mix(in srgb, var(--canvas-border) 45%, transparent);
+}
+.ic-window .ic-head[role="row"] {
+  background: var(--canvas-surface-soft);
+  font-weight: 600;
+}
+.ic-window [role="row"]:not(.ic-head):hover,
+.ic-window .ic-highlight[role="row"] {
+  background: var(--canvas-accent-tint);
+}
+.ic-window [role="row"] span,
+.ic-columns span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ic-window [role="row"] span {
+  display: block;
+  position: absolute;
+  top: 0;
+  padding: 0 10px;
+  box-sizing: border-box;
+}
+.ic-window [role="row"] span:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  color: var(--canvas-muted);
+  background: inherit;
+  border-right: 1px solid var(--canvas-border);
+  text-align: right;
+}
+.ic-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 10px;
+  padding: 12px 8px;
+  background: var(--canvas-bg);
+  border-radius: 6px;
+}
+.ic-columns label {
+  cursor: pointer;
+}
+.ic-columns input {
+  accent-color: var(--canvas-accent-strong);
+}
+.ic-loading {
+  display: grid;
+  min-height: 214px;
+  place-content: center;
+  color: var(--canvas-muted);
+}
+.indexed-csv [role="alert"] {
+  color: var(--canvas-danger);
+  padding: 6px;
+}

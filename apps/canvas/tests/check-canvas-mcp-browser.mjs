@@ -531,6 +531,74 @@ try {
   } finally {
     restored.dispose();
   }
+  // Real transport, worker and IndexedDB access. The user grants file access
+  // locally, then the agent works exclusively through the canvas region ID.
+  const csv = [
+    "time,reading",
+    ...Array.from(
+      { length: 50000 },
+      (_, i) => i + 1 + "," + (i === 49998 ? -42 : i),
+    ),
+  ].join("\n");
+  await page.getByLabel("Import CSV file", { exact: true }).setInputFiles({
+    name: "indexed.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(csv),
+  });
+  const source = page.locator('[aria-label="Data source indexed.csv"]');
+  await expect(source).toBeVisible();
+  const discovery = await call("inspect_canvas");
+  const [{ id: dataset, rowCount, digest }] = discovery.indexedDatasets;
+  assert.equal(rowCount, 50000);
+  const rowPage = await call("inspect_canvas", {
+    indexedCsv: { dataset, columns: [1] },
+    offset: 49998,
+    limit: 1,
+  });
+  assert.deepEqual(rowPage.indexedCsv.items, [{ row: 49999, values: ["-42"] }]);
+  const view = { x: 0, y: 1, start: 1, end: 50000 };
+  const sampled = await call("inspect_canvas", {
+    indexedCsv: { dataset, view, buckets: 1 },
+  });
+  assert.deepEqual(
+    sampled.indexedCsv.points.find((p) => p.row === 49999),
+    { row: 49999, x: 49999, y: -42 },
+  );
+  const changed = await call("edit_canvas", {
+    batch: {
+      expectedDocumentId: discovery.documentId,
+      edits: [
+        { operation: "setIndexedCsvView", dataset, view },
+        {
+          operation: "extractIndexedCsv",
+          dataset,
+          start: 49999,
+          count: 2,
+          columns: [0, 1],
+          at: { x: 450, y: 700 },
+          as: "tail",
+        },
+      ],
+    },
+  });
+  const plotted = await call("inspect_canvas");
+  assert.deepEqual(plotted.indexedDatasets[0].view, view);
+  const extracted = plotted.datasets.find(
+    (d) => d.id === changed.result.aliases.tail,
+  );
+  assert.equal(extracted.rowCount, 2);
+  assert.equal(extracted.origin.digest, digest);
+  assert.equal(extracted.origin.start, 49999);
+  const measurement = await call("inspect_canvas", {
+    measurement: { dataset: extracted.id, row: 1 },
+  });
+  assert.equal(measurement.measurement.cells[1].raw, "-42");
+  await call("undo", { expectedDocumentId: changed.documentId });
+  const undone = await call("inspect_canvas");
+  assert.equal(undone.indexedDatasets[0].view, null);
+  assert.ok(!undone.datasets.some((d) => d.id === extracted.id));
+  await call("undo", { expectedDocumentId: undone.documentId });
+  await expect(source).toHaveCount(0);
   await openDetails();
   await page.getByText(/^Agent activity \(/).click();
   await expect(

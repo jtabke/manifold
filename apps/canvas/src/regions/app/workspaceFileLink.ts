@@ -93,3 +93,16 @@ export const saveWorkspaceFileLink = (key: string, source: WorkspaceFileLink) =>
   linkStore("readwrite", (store) => store.put(source, key));
 export const removeWorkspaceFileLink = (key: string) =>
   linkStore("readwrite", (store) => store.delete(key));
+
+// A remembered CSV handle is usable only after an explicit Refresh in its
+// original local workspace. Files, exports and agent responses omit the handle.
+export const readCsvFileLink = (workspace: string, key: string) =>
+  linkStore<WorkspaceFileHandle | undefined>("readonly", (store) =>
+    store.get(["csv", workspace, key]),
+  );
+export const saveCsvFileLink = (
+  workspace: string,
+  key: string,
+  handle: WorkspaceFileHandle,
+) =>
+  linkStore("readwrite", (store) => store.put(handle, ["csv", workspace, key]));

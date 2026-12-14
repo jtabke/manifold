@@ -104,6 +104,7 @@ contexts require retained identity, and a reliable Keep/Undo requires one owner.
 | [0046: Portable investigations](0046-portable-investigations.md) | Linked selections, shared map and component inputs, guarded scenario saves and standalone offline presentation. | Proposed. |
 | [0047: Live canvas views](0047-live-canvas-views.md) | Cross-source panels, derived tables, selection lineage and portable snapshots. | Proposed. |
 | [0048: Layered visuals and goal seeking](0048-layered-visuals-and-goal-seeking.md) | Shared table marks and reversible input proposals backed by the worksheet. | Proposed. |
+| [0049: Local indexed CSV snapshots](0049-indexed-csv.md) | Separate immutable local columns from the portable document and preserve explicit row provenance. | Proposed. |
 
 ## Record lifecycle and template
 

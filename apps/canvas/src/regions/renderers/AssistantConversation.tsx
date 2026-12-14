@@ -98,6 +98,10 @@ function ProposalReview({
       ...change,
       kind: "Investigation",
     })),
+    ...(proposal.diff.canvas.indexedViews ?? []).map((change) => ({
+      ...change,
+      kind: "Indexed CSV view",
+    })),
     ...(proposal.diff.canvas.csvViews ?? []).map((change) => ({
       ...change,
       kind: "CSV view",

@@ -110,7 +110,19 @@ export function DataRegion({
         >
           {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
         </button>
-        <b title={data.name}>{data.name}</b>
+        <b
+          title={
+            data.origin
+              ? data.name +
+                " · Source columns " +
+                data.origin.columns.map((i) => i + 1).join(", ") +
+                " · Snapshot " +
+                data.origin.digest.slice(0, 12)
+              : data.name
+          }
+        >
+          {data.name}
+        </b>
         <span>{table.rows.length} measurements</span>
         {!collapsed && (
           <div className="csv-viz-actions">

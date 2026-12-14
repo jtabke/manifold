@@ -36,6 +36,7 @@ export function exportJsonCanvas(document: Document) {
       region.interfaceHidden ||
       region.liveView ||
       region.data ||
+      region.indexedCsv ||
       region.source ||
       region.external ||
       !region.text.trim()

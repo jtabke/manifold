@@ -28,7 +28,7 @@ import {
   exportSelectionPng,
   type PngBackground,
 } from "../renderers/selectionPng";
-import { MAX_CANVAS_LOCAL_BYTES } from "./canvasStorageBudget";
+import { useCsvImport } from "./useCsvImport";
 import { CanvasMcp } from "./CanvasMcp";
 import { isCanvasControlEvent, isDialogEvent } from "../interaction/modalInput";
 import {
@@ -1168,7 +1168,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         (a) => a.id === id || a.views?.some((v) => v.id === id),
       );
     if (region)
-      return `${p.statements.get(id)?.name || region.label || region.data?.name || region.text.slice(0, 48) || "Text"} · ${region.data ? "dataset" : p.kinds[id] || "note"}`;
+      return `${p.statements.get(id)?.name || region.label || region.data?.name || region.text.slice(0, 48) || "Text"} · ${region.data || region.indexedCsv ? "dataset" : p.kinds[id] || "note"}`;
     if (tool)
       return `${tool.editor} tool · ${p.statements.get(tool.object)?.name || tool.object}`;
     if (plot)
@@ -1776,7 +1776,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     // Open that scope before mounting the writer, keeping Back available.
     if (!hierarchy.visible(id) && page.regions.some((r) => r.id === id))
       hierarchy.reveal(id);
-    if (page.regions.find((r) => r.id === id)?.liveView) {
+    if (page.regions.some((r) => r.id === id && (r.liveView || r.indexedCsv))) {
       setSelected(id);
       setCanvasSelection([id]);
       void revealCanvasObject(id);
@@ -2726,6 +2726,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       setPalette(undefined);
     }
   };
+  const localCsv = page.regions.some((r) => r.indexedCsv);
+  const csvBackupNote =
+    "Keep the original CSV files with this workspace. Local tables need Refresh in a different browser.";
   const savePicker = workspaceSavePicker();
   const saveWorkspaceFile = async (
     mode: "save" | "download" | "rescue" = "save",
@@ -2771,9 +2774,13 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         setMessage("Finish or cancel pending edits before continuing.");
       else if (result === "saved")
         setMessage(
-          destination
-            ? `Workspace saved to ${destination.name}. Further edits autosave only in this browser.`
-            : "Workspace download started. Keep the .manifold file as a backup or to open on another device. Further edits autosave only in this browser, not to that file.",
+          localCsv
+            ? (destination
+                ? "Workspace saved. "
+                : "Workspace download started. ") + csvBackupNote
+            : destination
+              ? `Workspace saved to ${destination.name}. Further edits autosave only in this browser.`
+              : "Workspace download started. Keep the .manifold file as a backup or to open on another device. Further edits autosave only in this browser, not to that file.",
         );
     } catch (error) {
       setMessage(`Could not save workspace file: ${(error as Error).message}`);
@@ -3516,44 +3523,44 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     finish: finishValue,
     revert: revertExploration,
   };
-  const importCsv = async (file: File, point?: Point) => {
-    if (editing && !commit()) return;
-    try {
-      if (!/\.csv$/i.test(file.name)) throw Error("Choose a CSV file.");
-      // Avoid reading files that cannot fit even in an empty workspace.
-      if (file.size > MAX_CANVAS_LOCAL_BYTES)
-        throw Error("This CSV alone exceeds the workspace recovery budget.");
+  const {
+    load: importCsv,
+    choose: linkCsv,
+    controls: csvControls,
+    extract: extractCsv,
+  } = useCsvImport({
+    session,
+    workspace: STORAGE,
+    scope: hierarchy.scope,
+    message: setMessage,
+    prepare: () => {
+      if (exploration) {
+        setMessage("Finish the current preview before importing data.");
+        return false;
+      }
+      return !editing || commit();
+    },
+    position: (point) => {
       const at = point || {
         x: viewportScroll(canvas.current).x / zoom + 110,
         y: viewportScroll(canvas.current).y / zoom + 110,
       };
-      for (const f of readCanvasFrames())
+      for (const f of readCanvasFrames().sort((a, b) => a.y - b.y))
         if (
           at.x < f.x + f.width &&
-          at.x + 480 > f.x &&
+          at.x + 540 > f.x &&
           at.y < f.y + f.height &&
-          at.y + 250 > f.y
+          at.y + 360 > f.y
         )
           at.y = f.y + f.height + 50;
-      const id = session.importData(
-        file.name,
-        await file.text(),
-        at,
-        hierarchy.scope,
-      );
-      setEditing(undefined);
+      return at;
+    },
+    reveal: (id) => {
       setSelected(id);
       setPalette(undefined);
-      requestAnimationFrame(() =>
-        revealCanvasElement(
-          canvas.current?.querySelector(`[data-region-id="${id}"]`),
-          { block: "nearest", inline: "nearest" },
-        ),
-      );
-    } catch (error) {
-      setMessage((error as Error).message);
-    }
-  };
+      requestAnimationFrame(() => revealWorksheetObject(id));
+    },
+  });
   const fitObjectId = (element: Element) =>
     element.closest<SVGElement>("[data-drawing-id]")?.dataset.drawingId ||
     canvasObjectId(element);
@@ -3664,7 +3671,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       id,
       detail,
       ids,
-      !!page.regions.find((r) => r.id === id)?.data,
+      page.regions.some((r) => r.id === id && (r.data || r.indexedCsv)),
       !!page.models?.some((m) => m.id === id),
     );
     return {
@@ -4670,6 +4677,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             }}
           />
         )}
+        {csvControls}
         <input
           ref={csvFile}
           type="file"
@@ -4736,6 +4744,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
               <span>Export JSON Canvas map…</span>
             </button>
             {artifactMode && <small>{browserSaveStatus}</small>}
+            {localCsv && <small>{csvBackupNote}</small>}
             {workspace.copyOutOfDate() && (
               <small>
                 Canvas changed since you last saved or downloaded a file copy.
@@ -4761,6 +4770,14 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
               onClick={() => csvFile.current?.click()}
             >
               <span>Import CSV</span>
+              <ArrowUpRight size={15} />
+            </button>
+            <button
+              aria-label="Link CSV source"
+              title="Keep a local, refreshable snapshot outside the workspace file"
+              onClick={() => void linkCsv()}
+            >
+              <span>Link CSV</span>
               <ArrowUpRight size={15} />
             </button>
           </CanvasCommandMenu>
@@ -4854,7 +4871,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                 className="er-save-status"
                 data-saved={session.isSaved && !storageError}
                 aria-label="Workspace save status"
-                title="Autosaved in this browser on this device only. Save a portable file for backup; it is not updated automatically."
+                title={
+                  localCsv
+                    ? csvBackupNote
+                    : "Autosaved in this browser on this device only. Save a portable file for backup; it is not updated automatically."
+                }
               >
                 <span>{browserSaveStatus}</span>
               </span>
@@ -6984,6 +7005,27 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                             x: rect?.left ?? 90,
                             y: rect?.top ?? 90,
                           });
+                        },
+                        indexed: {
+                          setView: (id, view) => {
+                            if (
+                              exploration ||
+                              !beforeModelAction() ||
+                              session.document !== acceptedDocument
+                            ) {
+                              setMessage(
+                                "Finish the current edit or preview before changing the chart.",
+                              );
+                              return;
+                            }
+                            try {
+                              session.setIndexedCsvView(id, view);
+                            } catch (error) {
+                              setMessage((error as Error).message);
+                            }
+                          },
+                          refresh: (id, source) => void linkCsv({ id, source }),
+                          extract: extractCsv,
                         },
                         setCsvView: (id, view) => {
                           if (

@@ -43,14 +43,20 @@ type Bridge = {
   screenshots?: boolean;
   assistant: CanvasAssistant;
   active?: string;
-  activeTools: Set<string>;
+  activeTools: Map<string, AbortController>;
   stopping?: boolean;
   stopTimer?: number;
   requestedSettings?: AssistantSettings;
   resolveConnection?: (ready: boolean) => void;
 };
 
+function abortTools(current: Bridge) {
+  current.activeTools.forEach((controller) => controller.abort());
+  current.activeTools.clear();
+}
+
 function disposeBridge(current: Bridge | undefined) {
+  if (current) abortTools(current);
   clearTimeout(current?.stopTimer);
   current?.resolveConnection?.(false);
   current?.assistant.close();
@@ -242,7 +248,7 @@ export function useCanvasAssistant(
         assistant: createCanvasAssistant(session, () =>
           canvasPort.current.inspect(),
         ),
-        activeTools: new Set(),
+        activeTools: new Map(),
       };
       current.assistant.setPermissions(permission.current);
       const connected = new Promise<boolean>((resolve) => {
@@ -278,7 +284,7 @@ export function useCanvasAssistant(
             current.assistant.end(requestId);
             current.active = undefined;
             current.requestedSettings = undefined;
-            current.activeTools.clear();
+            abortTools(current);
             const stopped = current.stopping || message.cancelled;
             current.stopping = false;
             clearTimeout(current.stopTimer);
@@ -312,6 +318,7 @@ export function useCanvasAssistant(
               ].includes(status)
             )
               return;
+            current.activeTools.get(message.id)?.abort();
             current.activeTools.delete(message.id);
             updateTurn(requestId, (turn) => {
               if (turn.tools.some((tool) => tool.id === message.id))
@@ -371,7 +378,9 @@ export function useCanvasAssistant(
               !current.assistant.active(requestId)
             )
               return;
-            current.activeTools.add(id);
+            if (current.activeTools.has(id)) return;
+            const controller = new AbortController();
+            current.activeTools.set(id, controller);
             updateTurn(requestId, (turn) =>
               turn.tools.length < 51
                 ? {
@@ -384,37 +393,41 @@ export function useCanvasAssistant(
             const stillRunning = () =>
               bridge.current === current &&
               current.assistant.active(requestId) &&
-              current.activeTools.has(id);
+              current.activeTools.get(id) === controller;
             try {
               if (message.name === "look_at_canvas" && edits.read().editing)
                 throw Error(
                   "Finish or cancel the current canvas edit before capturing an image",
                 );
-              if (
-                name === "prepare_edit" &&
-                permission.current === "direct-edits" &&
-                edits.read().editing
-              )
-                throw Error(
-                  "Finish or cancel the current canvas edit before the assistant can apply changes.",
-                );
-              const result =
+              const guard = () => {
+                if (!stillRunning()) throw Error("Tool request cancelled.");
+                if (
+                  name === "prepare_edit" &&
+                  permission.current === "direct-edits" &&
+                  edits.read().editing
+                )
+                  throw Error(
+                    "Finish or cancel the current canvas edit before the assistant can apply changes.",
+                  );
+              };
+              guard();
+              const responseValue =
                 message.name === "look_at_canvas"
                   ? await canvasPort.current.capture(message.args)
-                  : message.name === "inspect_canvas"
-                    ? {
-                        ...current.assistant.tool(
-                          message.requestId,
-                          message.name,
-                          message.args,
-                        ),
-                        attention: canvasPort.current.inspect(),
-                      }
-                    : current.assistant.tool(
-                        message.requestId,
-                        message.name,
-                        message.args,
-                      );
+                  : await current.assistant.tool(
+                      message.requestId,
+                      message.name,
+                      message.args,
+                      guard,
+                      controller.signal,
+                    );
+              const result =
+                message.name === "inspect_canvas"
+                  ? {
+                      ...responseValue,
+                      attention: canvasPort.current.inspect(),
+                    }
+                  : responseValue;
               if (!stillRunning()) return;
               if (message.name === "look_at_canvas" && edits.read().editing)
                 throw Error(
@@ -703,6 +716,7 @@ export function useCanvasAssistant(
     current.stopping = true;
     pauseQueue("Request stopped.");
     current.assistant.end(id);
+    abortTools(current);
     updateTurn(id, (turn) => ({ ...turn, phase: "stopping" }));
     try {
       current.socket.send(JSON.stringify({ type: "cancel", requestId: id }));

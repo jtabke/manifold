@@ -1,3 +1,8 @@
+import {
+  validateIndexedCsv,
+  validateIndexedCsvView,
+  validateCsvOrigin,
+} from "./indexedCsv.ts";
 import { possibleCsvCell } from "./csvCapacity.ts";
 import { validateLiveView } from "./liveView.ts";
 import { validatePlotStudy } from "./investigations.ts";
@@ -34,6 +39,8 @@ function validateStoredCsv(data: Parameters<typeof readCsv>[0]) {
       headers: { length: parsed.headers.length },
       rows: { length: parsed.rows.length },
     };
+  if (data.origin !== undefined)
+    validateCsvOrigin(data.origin, shape.headers.length);
   if (Object.isFrozen(data)) validatedSources.set(data, shape);
   return shape;
 }
@@ -160,6 +167,21 @@ export function validateWorkspaceData(
     fail();
   const ids = new Set(p.regions.map((r: { id: string }) => r.id));
   for (const r of p.regions) {
+    if (r.indexedView !== undefined && !r.indexedCsv) fail();
+    if (r.indexedCsv !== undefined) {
+      validateIndexedCsv(r.indexedCsv);
+      if (
+        r.data !== undefined ||
+        r.liveView !== undefined ||
+        r.external !== undefined ||
+        r.source !== undefined ||
+        r.mathVersion !== undefined ||
+        r.text !== "Data · " + r.indexedCsv.name
+      )
+        fail();
+      if (r.indexedView !== undefined)
+        validateIndexedCsvView(r.indexedCsv, r.indexedView);
+    }
     if (r.external !== undefined) validateExternalReference(r.external);
     if ((r.csvView !== undefined || r.csvStudy !== undefined) && !r.data)
       fail();

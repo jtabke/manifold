@@ -248,6 +248,8 @@ export function commandSubject({
   page,
   artifacts,
 }: CommandContext) {
+  const indexed = page.regions.find((r) => r.id === target.id)?.indexedCsv;
+  if (indexed) return "Dataset " + indexed.name;
   if (page.regions.some((r) => r.id === target.id && r.liveView))
     return "Live view";
   const name = target.id && p.statements.get(target.id)?.name;
@@ -600,6 +602,14 @@ export function resolveCommands(
         keywords: ["compare", "scenario", "original"],
       });
     }
+  } else if (page.regions.some((r) => r.id === t.id && r.indexedCsv)) {
+    add("selection.fit", "Fit view", "focus", undefined, { frameIds: [t.id!] });
+    add(
+      "dataset.collapse",
+      c.collapsed ? "Expand data" : "Collapse data",
+      "layers",
+      "edit",
+    );
   } else if (t.kind === "dataset") {
     add("dataset.inspect", "Inspect data", "inspect", "inspect", {
       toolbar: "Inspect",

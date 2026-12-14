@@ -1,3 +1,5 @@
+import { IndexedCsvRegion } from "./IndexedCsvRegion";
+import type { IndexedCsv, IndexedCsvView } from "../indexedCsv";
 import { LiveViewCard } from "./LiveViewCard";
 import type { LiveView } from "../liveView";
 import { zoomBand } from "../semanticZoom";
@@ -116,6 +118,16 @@ function WorksheetCommands({
 }
 
 type SheetData = {
+  indexed: {
+    setView: (id: string, view: IndexedCsvView | null) => void;
+    refresh: (id: string, source: IndexedCsv) => void;
+    extract: (
+      id: string,
+      start: number,
+      count: number,
+      columns: number[],
+    ) => void;
+  };
   applyGoal: import("./GoalSeek").AcceptGoal;
   setLiveView: (id: string, view: LiveView) => void;
   traceLive: (id: string) => void;
@@ -304,6 +316,7 @@ export function WorksheetLayer({
       hasDisplay =
         s?.relation === "=" &&
         !region.data &&
+        !region.indexedCsv &&
         !region.external &&
         dataRelation?.output !== id &&
         editing !== id &&
@@ -458,6 +471,19 @@ export function WorksheetLayer({
             onTrace={data.traceLive}
             onShare={() => data.shareLive(id)}
             onAsk={() => data.askLive(id)}
+          />
+        ) : region.indexedCsv ? (
+          <IndexedCsvRegion
+            key={region.indexedCsv.key}
+            source={region.indexedCsv}
+            view={region.indexedView}
+            saveView={(view) => data.indexed.setView(id, view)}
+            refresh={() => data.indexed.refresh(id, region.indexedCsv!)}
+            extract={(start, count, columns) =>
+              data.indexed.extract(id, start, count, columns)
+            }
+            collapsed={data.collapsed.includes(id)}
+            toggleCollapsed={() => data.toggle(id)}
           />
         ) : region.data ? (
           <DataRegion
@@ -776,6 +802,7 @@ export function WorksheetLayer({
         {kind === "note" &&
           !region.liveView &&
           !region.data &&
+          !region.indexedCsv &&
           effectiveText &&
           editing !== id &&
           selected === id && (

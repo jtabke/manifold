@@ -6,6 +6,11 @@ import {
   summarizeWorkspace,
   validateWorkspace,
 } from "../agent.ts";
+import {
+  prepareIndexedExtracts,
+  type IndexedCsvReads,
+  type PreparedExtracts,
+} from "./assistantIndexedCsv.ts";
 import { createCanvasAssistant } from "./assistant.ts";
 import { editCanvas, type AssistantCanvasPort } from "./assistantCanvas.ts";
 import { inspectMcpFocus } from "./mcpInspection.ts";
@@ -76,7 +81,11 @@ export function createMcpCanvas(
   session: RegionSession,
   edits: WorkspaceEdits,
   canvas: AssistantCanvasPort,
-  options: { scope?: McpScope; agent?: string } = {},
+  options: {
+    scope?: McpScope;
+    agent?: string;
+    indexedReads?: IndexedCsvReads;
+  } = {},
 ) {
   const scope = options.scope ?? "read-only";
   const agent = (options.agent ?? "External agent").slice(0, 80);
@@ -94,7 +103,11 @@ export function createMcpCanvas(
     journals.set(session, journal);
   }
   const state = journal;
-  const assistant = createCanvasAssistant(session, () => canvas.inspect());
+  const assistant = createCanvasAssistant(
+    session,
+    () => canvas.inspect(),
+    options.indexedReads,
+  );
   const workspace = bindLiveWorkspace(session);
   let closed = false;
   let active:
@@ -175,7 +188,7 @@ export function createMcpCanvas(
               : "OPERATION_REJECTED",
             mcpErrorData(error).message,
           );
-  const mutate = (
+  const mutate = async (
     tool: string,
     args: Record<string, unknown>,
     run: () => unknown,
@@ -236,7 +249,10 @@ export function createMcpCanvas(
     state.signatureBytes += bytes;
     try {
       if (tool !== "cancel_compute") draftGuard();
-      const result = freeze(run());
+      const pending = run();
+      const result = freeze(
+        pending instanceof Promise ? await pending : pending,
+      );
       entry.status = "accepted";
       entry.result = result;
       entry.documentId = session.document.id;
@@ -421,7 +437,7 @@ export function createMcpCanvas(
               "Mutation belongs to another tab recovery session",
               "Query connect_canvas/operation_status. Do not replay ambiguous operations across reloads; inspect accepted work and explicitly plan a new action.",
             );
-          const accepted = mutate(name, args, () => {
+          const accepted = await mutate(name, args, () => {
             if (name === "edit_canvas") {
               const batch = args.batch as
                 | { expectedDocumentId?: string; edits?: unknown[] }
@@ -436,14 +452,29 @@ export function createMcpCanvas(
                   "INVALID_EDIT",
                   "Expected 1–50 bounded edits",
                 );
-              const result = session.atomic((staged) =>
-                editCanvas(staged, batch, () => canvas.inspect()),
-              );
-              return {
-                operationId: args.operationId,
-                documentId: session.document.id,
-                result,
+              const recheck = () => {
+                check(controller.signal);
+                draftGuard();
+                guard(batch.expectedDocumentId);
               };
+              const finish = (extracts?: PreparedExtracts) => {
+                recheck();
+                const result = session.atomic((staged) =>
+                  editCanvas(staged, batch, () => canvas.inspect(), extracts),
+                );
+                return {
+                  operationId: args.operationId,
+                  documentId: session.document.id,
+                  result,
+                };
+              };
+              const pending = prepareIndexedExtracts(
+                session,
+                batch,
+                recheck,
+                options.indexedReads,
+              );
+              return pending ? pending.then(finish) : finish();
             }
             if (name === "compute" || name === "start_compute")
               return startJob(args);
@@ -627,7 +658,16 @@ export function createMcpCanvas(
               ?.expectedDocumentId,
           );
         }
-        const result = assistant.tool(id, name, args);
+        const result = await assistant.tool(
+          id,
+          name,
+          args,
+          () => {
+            check(controller.signal);
+            if (name === "prepare_edit") draftGuard();
+          },
+          controller.signal,
+        );
         if (name === "prepare_edit") log(name, "proposed");
         return name === "inspect_canvas"
           ? { ...result, attention: canvas.inspect() }

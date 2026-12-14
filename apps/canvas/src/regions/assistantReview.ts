@@ -251,6 +251,19 @@ export function assistantReviewChanges(
         ].join(" · "),
     );
   }
+  for (const { id, before, after } of canvas.indexedViews ?? []) {
+    add(
+      id,
+      "Indexed CSV view",
+      (after ?? before!).name,
+      before,
+      after,
+      ({ view, xHeader, yHeader }) =>
+        view
+          ? `${yHeader} vs ${xHeader} · Rows ${view.start}–${view.end}`
+          : "Table",
+    );
+  }
   for (const { id, before, after } of canvas.csvViews ?? []) {
     add(
       id,

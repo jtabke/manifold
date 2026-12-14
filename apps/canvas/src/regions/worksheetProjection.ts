@@ -321,7 +321,7 @@ export function createWorksheetProjection() {
     const selected = page.regions.map((r) => ({
       id: r.id,
       text: c.overrides[r.id] ?? c.base[r.id] ?? r.text,
-      excluded: !!(r.data || r.external || r.liveView),
+      excluded: !!(r.data || r.indexedCsv || r.external || r.liveView),
       mathVersion: (r.mathVersion ?? 1) as MathVersion,
     }));
     scannedRows += selected.length;

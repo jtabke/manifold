@@ -89,6 +89,12 @@ import {
 } from "./pageLayout.ts";
 export { positions } from "./pageLayout.ts";
 import type { Document as FoundationDocument } from "@manifold/foundation";
+import {
+  validateIndexedCsv,
+  validateIndexedCsvView,
+  type IndexedCsv,
+  type IndexedCsvView,
+} from "./indexedCsv.ts";
 import { readCsv, csvQuantity, type CsvData } from "./dataSources.ts";
 import {
   evaluateDataset,
@@ -137,6 +143,8 @@ export type Region = {
   equationDisplay?: EquationDisplayMode;
   equationWidth?: number;
   data?: CsvData;
+  indexedCsv?: IndexedCsv;
+  indexedView?: IndexedCsvView;
   csvView?: CsvVisualization;
   csvStudy?: CsvStudy;
   liveView?: LiveView;
@@ -870,7 +878,10 @@ export class RegionSession {
       next.regions.push({
         ...region,
         id,
-        text: region.liveView ? region.text : rewrite(region.text, region.id),
+        text:
+          region.liveView || region.indexedCsv
+            ? region.text
+            : rewrite(region.text, region.id),
         ...(region.liveView
           ? { liveView: remapLiveView(region.liveView, mapping) }
           : {}),
@@ -965,7 +976,8 @@ export class RegionSession {
           ...page.regions.map(
             (r) =>
               places[r.id].y +
-              (r.liveView?.height ?? (r.data ? 350 : regionAdvance(r.text))) +
+              (r.liveView?.height ??
+                (r.data || r.indexedCsv ? 350 : regionAdvance(r.text))) +
               32,
           ),
           ...page.plots.map((p) => places[p.id].y + p.height + 32),
@@ -1026,8 +1038,79 @@ export class RegionSession {
     }
     this.apply(edit.page);
   }
-  importData(name: string, csv: string, at: Point, scope?: string): string {
-    const data = { name, csv };
+  importIndexedCsv(source: IndexedCsv, at: Point, scope?: string) {
+    validateIndexedCsv(source);
+    if (this.state.regions.length >= 256)
+      throw Error("This page supports up to 256 regions.");
+    const edit = new PageEdit(this.state),
+      id = "region-" + crypto.randomUUID();
+    edit.page.regions = [
+      ...edit.page.regions,
+      {
+        id,
+        text: "Data · " + source.name,
+        indexedCsv: structuredClone(source),
+      },
+    ];
+    edit.layout[id] = at;
+    if (scope) {
+      const model = edit.model(scope);
+      if (!model) throw Error("This worksheet model is no longer available.");
+      model.members.push(id);
+    }
+    this.apply(edit.page);
+    return id;
+  }
+  refreshIndexedCsv(id: string, previousKey: string, next: IndexedCsv) {
+    validateIndexedCsv(next);
+    const edit = new PageEdit(this.state),
+      region = edit.region(id);
+    if (!region?.indexedCsv || region.indexedCsv.key !== previousKey)
+      throw Error("This CSV source changed. Refresh it again.");
+    const previous = region.indexedCsv,
+      view = region.indexedView;
+    // Preserve bindings by header name even if the file changed column order.
+    if (view) {
+      const x = next.headers.indexOf(previous.headers[view.x]),
+        y = next.headers.indexOf(previous.headers[view.y]);
+      if (x < 0 || y < 0 || view.start > next.rows) delete region.indexedView;
+      else
+        region.indexedView = {
+          x,
+          y,
+          start: view.start,
+          end:
+            view.end === previous.rows
+              ? next.rows
+              : Math.min(view.end, next.rows),
+        };
+    }
+    region.indexedCsv = structuredClone(next);
+    region.text = "Data · " + next.name;
+    this.apply(edit.page);
+  }
+  setIndexedCsvView(id: string, view: IndexedCsvView | null) {
+    const edit = new PageEdit(this.state),
+      region = edit.region(id);
+    if (!region?.indexedCsv) throw Error("Choose an indexed CSV source.");
+    if (view !== null) validateIndexedCsvView(region.indexedCsv, view);
+    if (sameJson(region.indexedView ?? null, view)) return;
+    if (view === null) delete region.indexedView;
+    else region.indexedView = structuredClone(view);
+    this.apply(edit.page);
+  }
+  importData(
+    name: string,
+    csv: string,
+    at: Point,
+    scope?: string,
+    origin?: CsvData["origin"],
+  ): string {
+    const data = {
+      name,
+      csv,
+      ...(origin ? { origin: structuredClone(origin) } : {}),
+    };
     readCsv(data);
     if (this.state.regions.length >= 256)
       throw Error("This page supports up to 256 regions.");
@@ -1095,6 +1178,7 @@ export class RegionSession {
       !region ||
       region.liveView ||
       region.data ||
+      region.indexedCsv ||
       region.external ||
       region.source
     )
@@ -1203,6 +1287,11 @@ export class RegionSession {
       next = edit.page,
       region = edit.region(id);
     if (!region) return { ok: false, error: "This region no longer exists." };
+    if (region.indexedCsv)
+      return {
+        ok: false,
+        error: "Use the CSV source controls to update this dataset.",
+      };
     if (region.liveView)
       return {
         ok: false,
@@ -2289,7 +2378,7 @@ export class RegionSession {
     const closed = new Set(scene.closed);
     const movable = new Set([
       ...this.state.regions
-        .filter((r) => !r.data && !r.external && !r.liveView)
+        .filter((r) => !r.data && !r.indexedCsv && !r.external && !r.liveView)
         .map((r) => r.id),
       ...(this.state.models ?? []).map((model) => model.id),
     ]);

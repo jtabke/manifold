@@ -1,4 +1,10 @@
 /** Transient assistant proposals. The existing RegionSession remains the only writer. */
+import {
+  inspectIndexedCsv,
+  prepareIndexedExtracts,
+  type IndexedCsvReads,
+  type PreparedExtracts,
+} from "./assistantIndexedCsv.ts";
 import { freeze } from "@manifold/foundation";
 import { bindLiveWorkspace } from "../headless.ts";
 import {
@@ -43,6 +49,7 @@ export type AssistantProposal = Readonly<{
 export function createCanvasAssistant(
   session: RegionSession,
   inspect?: () => unknown,
+  indexedReads?: IndexedCsvReads,
 ) {
   const workspace = bindLiveWorkspace(session);
   let closed = false;
@@ -131,10 +138,30 @@ export function createCanvasAssistant(
         requestWorkspace = undefined;
       }
     },
-    tool(requestId: string, name: string, args: unknown) {
+    tool(
+      requestId: string,
+      name: string,
+      args: unknown,
+      guard?: () => void,
+      signal?: AbortSignal,
+    ) {
       check();
       if (!request || request !== requestId)
         throw Error("Assistant request is no longer active");
+      const baseline = session.document,
+        access = permissions;
+      const checkCurrent = () => {
+        check();
+        guard?.();
+        if (
+          request !== requestId ||
+          permissions !== access ||
+          session.document !== baseline
+        )
+          throw Error(
+            "The request, permissions or canvas changed during the indexed CSV read.",
+          );
+      };
       if (name === "inspect_workspace") {
         const snapshot = summarizeWorkspace(workspace);
         return freeze({
@@ -168,7 +195,7 @@ export function createCanvasAssistant(
       }
       if (name === "inspect_canvas") {
         const snapshot = summarizeCanvas(session, args, inspect);
-        return freeze({
+        const result = freeze({
           ...snapshot,
           references: [
             ...snapshot.objects
@@ -210,6 +237,19 @@ export function createCanvasAssistant(
             ),
           ],
         });
+        const options = args as Record<string, unknown>;
+        if (!Object.hasOwn(options, "indexedCsv")) return result;
+        return inspectIndexedCsv(
+          session,
+          options.indexedCsv,
+          Number(options.offset ?? 0),
+          Number(options.limit ?? 100),
+          indexedReads,
+          signal,
+        ).then((indexedCsv) => {
+          checkCurrent();
+          return freeze({ ...result, indexedCsv });
+        });
       }
       if (name === "inspect_plot") {
         const snapshot = inspectPlot(session, args);
@@ -249,124 +289,139 @@ export function createCanvasAssistant(
         JSON.stringify(batch).length > 100_000
       )
         throw Error("Expected an explanation and 1–50 bounded edits");
-      if (proposals.size >= 20)
-        throw Error(
-          "Proposal limit reached; reconnect to start a new conversation",
-        );
-      let preview: Page | undefined;
-      let inputs: { region: string; text: string }[] | undefined;
-      const plan = session.prepare((staged) => {
-        editCanvas(staged, batch, inspect);
-        // Only the local review surface gets the prepared worksheet. It is
-        // never serialized as part of a tool result or accepted as an edit.
-        const edits = (batch as { edits: { operation: string }[] }).edits;
-        if (permissions === "reviewed-edits") {
-          preview = staged.state;
-          if (
-            edits.every(
-              (e) =>
-                e.operation === "updateEquation" || e.operation === "applyGoal",
-            )
-          ) {
-            const current = project(session.state),
-              next = project(preview);
-            const rows = session.state.regions.filter(
-              (r) => current.texts[r.id] !== next.texts[r.id],
-            );
-            if (
-              rows.length &&
-              rows.length <= 50 &&
-              session.state.contexts.length < 16 &&
-              rows.every(({ id, source, external, data }) => {
-                const name = current.statements.get(id)?.name;
-                if (!name || source || external || data) return false;
-                const before = current.solved.values.get(name),
-                  after = next.solved.values.get(name);
-                return (
-                  before &&
-                  after &&
-                  same(before.dimension, after.dimension) &&
-                  !!before.absolute === !!after.absolute &&
-                  current.kinds[id] === "quantity" &&
-                  next.kinds[id] === "quantity" &&
-                  !current.errors.has(id) &&
-                  !next.errors.has(id) &&
-                  name === next.statements.get(id)?.name
-                );
-              })
-            )
-              inputs = rows.map(({ id }) => ({
-                region: id,
-                text: next.texts[id],
-              }));
-          }
-        }
-        // A disposable candidate reader reuses the normal result-currency implementation.
-        // It has no transport, storage, UI history or execution authority; the live owner is untouched.
-        const inspection = new RegionSession(
-          staged.state,
-          () => [],
-          staged.document,
-          staged.artifacts,
-          false,
-          {
-            foundation: {
-              document: staged.document,
-              receipts: [...session.foundation.evidence().entries()].map(
-                ([, receipt]) => receipt,
-              ),
-              resources: session.foundation.resources(),
-            },
-          },
-          { artifactExecutor: null },
-        );
-        const candidate = bindLiveWorkspace(inspection);
-        try {
-          const diff = compareWorkspaces(workspace, candidate);
-          const margins = diff.regions.flatMap(({ id, before, after }) =>
-            before?.constraint || after?.constraint
-              ? [
-                  {
-                    id,
-                    before:
-                      assessConstraint(session.state, id)?.summary ?? null,
-                    after: assessConstraint(staged.state, id)?.summary ?? null,
-                  },
-                ]
-              : [],
+      const finish = (extracts?: PreparedExtracts) => {
+        if (proposals.size >= 20)
+          throw Error(
+            "Proposal limit reached; reconnect to start a new conversation",
           );
-          return {
-            diff: {
-              ...diff,
-              margins,
-              canvas: canvasChanges(
-                inspectCanvas(session),
-                inspectCanvas(inspection),
-                session.state,
-                inspection.state,
-              ),
+        let preview: Page | undefined;
+        let inputs: { region: string; text: string }[] | undefined;
+        const plan = session.prepare((staged) => {
+          editCanvas(staged, batch, inspect, extracts);
+          // Only the local review surface gets the prepared worksheet. It is
+          // never serialized as part of a tool result or accepted as an edit.
+          const edits = (batch as { edits: { operation: string }[] }).edits;
+          if (permissions === "reviewed-edits") {
+            preview = staged.state;
+            if (
+              edits.every(
+                (e) =>
+                  e.operation === "updateEquation" ||
+                  e.operation === "applyGoal",
+              )
+            ) {
+              const current = project(session.state),
+                next = project(preview);
+              const rows = session.state.regions.filter(
+                (r) => current.texts[r.id] !== next.texts[r.id],
+              );
+              if (
+                rows.length &&
+                rows.length <= 50 &&
+                session.state.contexts.length < 16 &&
+                rows.every(({ id, source, external, data }) => {
+                  const name = current.statements.get(id)?.name;
+                  if (!name || source || external || data) return false;
+                  const before = current.solved.values.get(name),
+                    after = next.solved.values.get(name);
+                  return (
+                    before &&
+                    after &&
+                    same(before.dimension, after.dimension) &&
+                    !!before.absolute === !!after.absolute &&
+                    current.kinds[id] === "quantity" &&
+                    next.kinds[id] === "quantity" &&
+                    !current.errors.has(id) &&
+                    !next.errors.has(id) &&
+                    name === next.statements.get(id)?.name
+                  );
+                })
+              )
+                inputs = rows.map(({ id }) => ({
+                  region: id,
+                  text: next.texts[id],
+                }));
+            }
+          }
+          // A disposable candidate reader reuses the normal result-currency implementation.
+          // It has no transport, storage, UI history or execution authority; the live owner is untouched.
+          const inspection = new RegionSession(
+            staged.state,
+            () => [],
+            staged.document,
+            staged.artifacts,
+            false,
+            {
+              foundation: {
+                document: staged.document,
+                receipts: [...session.foundation.evidence().entries()].map(
+                  ([, receipt]) => receipt,
+                ),
+                resources: session.foundation.resources(),
+              },
             },
-            validation: validateWorkspace(candidate),
-          };
-        } finally {
-          candidate.dispose();
-          inspection.dispose();
-        }
+            { artifactExecutor: null },
+          );
+          const candidate = bindLiveWorkspace(inspection);
+          try {
+            const diff = compareWorkspaces(workspace, candidate);
+            const margins = diff.regions.flatMap(({ id, before, after }) =>
+              before?.constraint || after?.constraint
+                ? [
+                    {
+                      id,
+                      before:
+                        assessConstraint(session.state, id)?.summary ?? null,
+                      after:
+                        assessConstraint(staged.state, id)?.summary ?? null,
+                    },
+                  ]
+                : [],
+            );
+            return {
+              diff: {
+                ...diff,
+                margins,
+                canvas: canvasChanges(
+                  inspectCanvas(session),
+                  inspectCanvas(inspection),
+                  session.state,
+                  inspection.state,
+                ),
+              },
+              validation: validateWorkspace(candidate),
+            };
+          } finally {
+            candidate.dispose();
+            inspection.dispose();
+          }
+        });
+        const proposal: AssistantProposal = freeze({
+          id: crypto.randomUUID(),
+          requestId,
+          explanation,
+          documentId: plan.expected.id,
+          status: "pending",
+          ...(inputs ? { canSaveScenario: true } : {}),
+          ...plan.value,
+        });
+        const entry = { proposal, plan, preview, inputs };
+        // Granting direct access never applies an older pending proposal.
+        const result = permissions === "direct-edits" ? apply(entry) : proposal;
+        proposals.set(proposal.id, entry);
+        return result;
+      };
+      const pending = prepareIndexedExtracts(
+        session,
+        batch,
+        checkCurrent,
+        indexedReads,
+      );
+      if (!pending) return finish();
+      return pending.then((extracts) => {
+        checkCurrent();
+        return finish(extracts);
       });
-      const proposal: AssistantProposal = freeze({
-        id: crypto.randomUUID(),
-        requestId,
-        explanation,
-        documentId: plan.expected.id,
-        status: "pending",
-        ...(inputs ? { canSaveScenario: true } : {}),
-        ...plan.value,
-      });
-      const entry = { proposal, plan, preview, inputs };
-      // Granting direct access never applies an older pending proposal.
-      const result = permissions === "direct-edits" ? apply(entry) : proposal;
-      proposals.set(proposal.id, entry);
-      return result;
     },
     proposals() {
       check();

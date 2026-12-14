@@ -63,6 +63,7 @@ export function worksheetSnapshot(session: RegionSession) {
         editable:
           !region.liveView &&
           !region.data &&
+          !region.indexedCsv &&
           !region.external &&
           !region.source,
       };
@@ -113,7 +114,13 @@ export function createHeadlessEdits(
         item,
       });
     textInput(text, kind, region.mathVersion ?? 1);
-    if (region.liveView || region.data || region.external || region.source)
+    if (
+      region.liveView ||
+      region.data ||
+      region.indexedCsv ||
+      region.external ||
+      region.source
+    )
       throw new HeadlessError(
         "UNSUPPORTED_CONTENT",
         "Use a plain text worksheet region",
