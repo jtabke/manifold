@@ -1,3 +1,4 @@
+import { CSV_WORK_SLOTS } from "./csvCapacity.ts";
 /** An authored query stores source IDs and transformations, never a copy of its results. */
 import { immutable } from "../notebook/immutable.ts";
 import { project, type Projection } from "./worksheetProjection.ts";
@@ -196,6 +197,12 @@ function plan(page: Page, q: LiveQuery) {
     headers.push(normalize.method + "(" + headers[normalize.column] + ")");
     units.push("");
   }
+  // A very wide lookup can multiply a narrow source many times over.
+  // Reject the expansion before allocating rows, even if a later group is tiny.
+  if (left.rows.length * headers.length > CSV_WORK_SLOTS * 4)
+    throw Error(
+      "This query would materialize over a million cells. Reduce the source or lookup before joining.",
+    );
   if (filter !== undefined) {
     fields(filter, schema.filter.properties);
     checkColumn(filter.column, headers.length);

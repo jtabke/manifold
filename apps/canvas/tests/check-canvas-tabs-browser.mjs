@@ -117,5 +117,10 @@ await withCanvasBrowser(async (browser) => {
   await settled();
   await expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
   expect(await state()).toEqual(before);
+  for (let i = 0; i < 12; i++) await button("New canvas tab").click();
+  await expect(tab("View 13")).toHaveAttribute("aria-selected", "true");
+  await expect.poll(async () => (await memory())?.tabs?.items.length).toBe(13);
+  await page.reload();
+  await expect(tab("View 13")).toHaveAttribute("aria-selected", "true");
   expect(errors).toEqual([]);
 });

@@ -8,7 +8,6 @@ import {
   X,
 } from "lucide-react";
 import type { CanvasTabControls } from "../app/useCanvasTabs";
-import { tabLimit } from "../canvasTabs";
 import "../styles/canvasTabs.css";
 
 export function CanvasPanes({
@@ -207,7 +206,6 @@ export function CanvasPanes({
         <button
           aria-label="New canvas tab"
           title="New view of this canvas"
-          disabled={tabs.items.length >= tabLimit}
           onClick={() => c.add()}
         >
           <Plus size={16} />
@@ -215,7 +213,6 @@ export function CanvasPanes({
         <button
           aria-label="New dashboard"
           title="New dashboard of live model cards"
-          disabled={tabs.items.length >= tabLimit}
           onClick={c.openDashboard}
         >
           <LayoutDashboard size={15} />

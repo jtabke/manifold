@@ -103,7 +103,7 @@ await withCanvasBrowser(async (browser) => {
   await page.setViewportSize({ width: 1300, height: 820 });
   const lots = [
     "time,reading",
-    ...Array.from({ length: 10000 }, (_, i) => i + "," + (i % 70)),
+    ...Array.from({ length: 16000 }, (_, i) => i + "," + (i % 70)),
   ].join("\n");
   await input.setInputFiles({
     name: "range.csv",
@@ -115,9 +115,9 @@ await withCanvasBrowser(async (browser) => {
   await button("Apply chart", editor).click();
   const chart = dense.getByRole("slider");
   await chart.press("End");
-  await expect(chart).toHaveAttribute("aria-valuetext", /Row 10000/);
+  await expect(chart).toHaveAttribute("aria-valuetext", /Row 16000/);
   await chart.press("Enter");
-  const last = button("Select measurement row 10000", dense);
+  const last = button("Select measurement row 16000", dense);
   await expect(last).toHaveAttribute("aria-pressed", "true");
   await expect(last).toBeInViewport();
   await button("Back to chart", dense).click();

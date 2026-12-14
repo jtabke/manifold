@@ -1,3 +1,4 @@
+import { possibleCsvCell } from "./csvCapacity.ts";
 import { validateLiveView } from "./liveView.ts";
 import { validatePlotStudy } from "./investigations.ts";
 import { validateCsvStudy } from "./csvStudy.ts";
@@ -187,12 +188,7 @@ export function validateWorkspaceData(
       if (
         !object(v) ||
         !id(v.dataset) ||
-        !Number.isInteger(v.row) ||
-        Number(v.row) < 0 ||
-        Number(v.row) >= 10000 ||
-        !Number.isInteger(v.column) ||
-        Number(v.column) < 0 ||
-        Number(v.column) >= 12 ||
+        !possibleCsvCell(v.row, v.column) ||
         typeof v.raw !== "string" ||
         v.raw.length > 200 ||
         typeof v.unit !== "string" ||
@@ -227,7 +223,6 @@ export function validateWorkspaceData(
         r.paired !== true ||
         !Array.isArray(r.bindings) ||
         !r.bindings.length ||
-        r.bindings.length > 12 ||
         !object(r.scope)
       )
         fail();
@@ -238,6 +233,7 @@ export function validateWorkspaceData(
       if (!source) fail();
       const table = validateStoredCsv(source!);
       if (
+        r.bindings.length > table.headers.length ||
         !r.bindings.every(
           (b: unknown) =>
             object(b) &&
@@ -260,7 +256,7 @@ export function validateWorkspaceData(
         (r.scope.kind !== "records" ||
           !Array.isArray(r.scope.rows) ||
           !r.scope.rows.length ||
-          r.scope.rows.length > 10000 ||
+          r.scope.rows.length > table.rows.length ||
           !r.scope.rows.every(
             (i: unknown) =>
               Number.isInteger(i) &&

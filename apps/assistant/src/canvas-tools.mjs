@@ -116,7 +116,7 @@ export function canvasTools(
             type: "object",
             properties: {
               dataset: { type: "string", minLength: 1, maxLength: 160 },
-              row: { type: "integer", minimum: 1, maximum: 10000 },
+              row: { type: "integer", minimum: 1 },
             },
             required: ["dataset", "row"],
             additionalProperties: false,

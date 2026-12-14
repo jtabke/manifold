@@ -348,7 +348,6 @@ function ModelCard({
                               type="number"
                               defaultValue="1"
                               min="1"
-                              max="10000"
                               required
                             />
                           </label>
@@ -359,7 +358,6 @@ function ModelCard({
                               type="number"
                               defaultValue="1"
                               min="1"
-                              max="12"
                               required
                             />
                           </label>

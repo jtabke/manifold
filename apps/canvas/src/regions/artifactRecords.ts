@@ -1,3 +1,4 @@
+import { possibleCsvCell } from "./csvCapacity.ts";
 /** Native artifact validation without execution or UI dependencies. */
 import { validateReference } from "@manifold/foundation";
 import type { Artifact } from "./artifacts.ts";
@@ -125,12 +126,7 @@ export function validArtifactReceipt(
                 ].includes(k),
             ) ||
             !id(v.region) ||
-            !Number.isInteger(v.row) ||
-            Number(v.row) < 0 ||
-            Number(v.row) >= 10000 ||
-            !Number.isInteger(v.column) ||
-            Number(v.column) < 0 ||
-            Number(v.column) >= 12 ||
+            !possibleCsvCell(v.row, v.column) ||
             typeof v.raw !== "string" ||
             v.raw.length > 200 ||
             typeof v.unit !== "string" ||

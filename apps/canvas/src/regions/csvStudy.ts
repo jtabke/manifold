@@ -19,7 +19,7 @@ export type CsvStudy = {
   annotations?: { row: number; text: string }[];
 };
 
-const column = { type: "integer", minimum: 0, maximum: 11 };
+const column = { type: "integer", minimum: 0 };
 const layers = { type: "array", items: column, uniqueItems: true };
 const base = {
   id: { type: "string", minLength: 1, maxLength: 128, pattern: "\\S" },
@@ -48,7 +48,7 @@ export const csvStudySchema = {
         additionalProperties: false,
         required: ["row", "text"],
         properties: {
-          row: { type: "integer", minimum: 1, maximum: 10000 },
+          row: { type: "integer", minimum: 1 },
           text: {
             type: "string",
             minLength: 1,
@@ -61,7 +61,7 @@ export const csvStudySchema = {
     selectedRows: {
       type: "array",
       uniqueItems: true,
-      items: { type: "integer", minimum: 1, maximum: 10000 },
+      items: { type: "integer", minimum: 1 },
     },
     views: {
       type: "array",

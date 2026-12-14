@@ -100,3 +100,17 @@ Inspect `liveView: {id, panel}` for result columns, units, rows and source
 references. Add a one-based result `row` and page with `offset` and `limit`
 to recover all sources for a grouped or interpolated result. A source
 reference combines the CSV region ID with its original one-based data row.
+
+## Size and responsiveness
+
+An import still needs to fit the 1 MB CSV file budget. Tall and wide
+tables share a working budget. For R data rows and C columns, the reader
+reserves R × (C + 4) + 40 × C slots up to 250,000. This includes room for
+row metadata and a visible page. For example a 14-column, 11,001-row
+table fits, as does a two-column file with 16,000 rows. The actual source
+bounds determine which cells can be selected.
+
+A join can expand a small source into a very large intermediate table.
+Queries that would materialize more than a million cells before filtering
+require a smaller source or lookup. Queries run locally. Tables page their
+rows and identical projections can reuse a cached result.

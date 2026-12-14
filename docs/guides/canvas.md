@@ -177,8 +177,8 @@ tab. Changes to an equation or input update every view.
 
 Double-click a tab name or press **F2** to rename it. **Left**, **Right**,
 **Home** and **End** switch tabs when the strip has focus. Close a tab
-with its **×** or **Delete**. The last tab stays open. Up to 12 tabs per
-document are remembered in this browser. Tab navigation leaves the file
+with its **×** or **Delete**. The last tab stays open. Tabs are
+remembered within this browser’s workspace storage budget. Tab navigation leaves the file
 and Undo history unchanged. Edits made before switching still use Undo.
 
 **Compare tabs** shows the previous tab beside the editing canvas. With

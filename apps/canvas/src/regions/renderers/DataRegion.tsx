@@ -1,3 +1,4 @@
+import { CSV_PAGE_ROWS } from "../csvCapacity";
 import { useEffect, useMemo, useState } from "react";
 import {
   ChartNetwork,
@@ -80,7 +81,7 @@ export function DataRegion({
       : picked.columns;
   useEffect(() => {
     if (picked.rows.length === 1)
-      setStart(Math.floor(picked.rows[0] / 40) * 40);
+      setStart(Math.floor(picked.rows[0] / CSV_PAGE_ROWS) * CSV_PAGE_ROWS);
   }, [
     selection?.dataset,
     selection?.rows.join(","),
@@ -160,7 +161,7 @@ export function DataRegion({
           view={view}
           selectedRow={picked.rows[0]}
           reveal={(row) => {
-            setStart(Math.floor(row / 40) * 40);
+            setStart(Math.floor(row / CSV_PAGE_ROWS) * CSV_PAGE_ROWS);
             showTable(true);
             choose([row], [], "record");
           }}
@@ -198,116 +199,120 @@ export function DataRegion({
                 </tr>
               </thead>
               <tbody>
-                {table.rows.slice(start, start + 40).map((row, offset) => {
-                  const i = start + offset;
-                  return (
-                    <tr
-                      key={i}
-                      data-source-row={i}
-                      data-study-row={
-                        selectedRows?.includes(i + 1) || undefined
-                      }
-                      className={
-                        picked.rows.includes(i) && kind !== "series"
-                          ? kind === "record"
-                            ? "is-record-selected"
-                            : "has-selected-cell"
-                          : ""
-                      }
-                    >
-                      <td>
-                        <button
-                          autoFocus={
-                            tableVisible &&
-                            kind === "record" &&
-                            picked.rows[0] === i
-                          }
-                          aria-label={`Select measurement row ${i + 1}`}
-                          aria-pressed={
-                            kind !== "series" && picked.rows.includes(i)
-                          }
-                          onClick={(e) =>
-                            choose(
-                              e.shiftKey
-                                ? [...new Set([...picked.rows, i])]
-                                : [i],
-                              [],
-                              "record",
-                            )
-                          }
-                        >
-                          {i + 1}
-                        </button>
-                      </td>
-                      {row.map((value, j) => (
-                        <td
-                          key={j}
-                          data-source-cell={`${i}-${j}`}
-                          data-linked-quantity={
-                            bound.find(
-                              (b) =>
-                                b.row === i &&
-                                b.column === j &&
-                                b.id === selected,
-                            )?.id
-                          }
-                          className={
-                            kind === "series" && picked.columns.includes(j)
-                              ? "is-column-selected"
-                              : kind === "cell" &&
+                {table.rows
+                  .slice(start, start + CSV_PAGE_ROWS)
+                  .map((row, offset) => {
+                    const i = start + offset;
+                    return (
+                      <tr
+                        key={i}
+                        data-source-row={i}
+                        data-study-row={
+                          selectedRows?.includes(i + 1) || undefined
+                        }
+                        className={
+                          picked.rows.includes(i) && kind !== "series"
+                            ? kind === "record"
+                              ? "is-record-selected"
+                              : "has-selected-cell"
+                            : ""
+                        }
+                      >
+                        <td>
+                          <button
+                            autoFocus={
+                              tableVisible &&
+                              kind === "record" &&
+                              picked.rows[0] === i
+                            }
+                            aria-label={`Select measurement row ${i + 1}`}
+                            aria-pressed={
+                              kind !== "series" && picked.rows.includes(i)
+                            }
+                            onClick={(e) =>
+                              choose(
+                                e.shiftKey
+                                  ? [...new Set([...picked.rows, i])]
+                                  : [i],
+                                [],
+                                "record",
+                              )
+                            }
+                          >
+                            {i + 1}
+                          </button>
+                        </td>
+                        {row.map((value, j) => (
+                          <td
+                            key={j}
+                            data-source-cell={`${i}-${j}`}
+                            data-linked-quantity={
+                              bound.find(
+                                (b) =>
+                                  b.row === i &&
+                                  b.column === j &&
+                                  b.id === selected,
+                              )?.id
+                            }
+                            className={
+                              kind === "series" && picked.columns.includes(j)
+                                ? "is-column-selected"
+                                : kind === "cell" &&
+                                    picked.rows.includes(i) &&
+                                    picked.columns.includes(j)
+                                  ? "is-cell-selected"
+                                  : ""
+                            }
+                          >
+                            {numericCell(value) ? (
+                              <button
+                                aria-label={`Use row ${i + 1}, ${table.headers[j]}`}
+                                data-link-source={
+                                  bound.find(
+                                    (b) => b.row === i && b.column === j,
+                                  )?.id
+                                }
+                                title={
+                                  bound.find(
+                                    (b) => b.row === i && b.column === j,
+                                  )?.name
+                                }
+                                aria-pressed={
+                                  kind === "cell" &&
                                   picked.rows.includes(i) &&
                                   picked.columns.includes(j)
-                                ? "is-cell-selected"
-                                : ""
-                          }
-                        >
-                          {numericCell(value) ? (
-                            <button
-                              aria-label={`Use row ${i + 1}, ${table.headers[j]}`}
-                              data-link-source={
-                                bound.find((b) => b.row === i && b.column === j)
-                                  ?.id
-                              }
-                              title={
-                                bound.find((b) => b.row === i && b.column === j)
-                                  ?.name
-                              }
-                              aria-pressed={
-                                kind === "cell" &&
-                                picked.rows.includes(i) &&
-                                picked.columns.includes(j)
-                              }
-                              onClick={() => choose([i], [j], "cell")}
-                            >
-                              {value}
-                              <Link2 size={11} />
-                            </button>
-                          ) : (
-                            value
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-                  );
-                })}
+                                }
+                                onClick={() => choose([i], [j], "cell")}
+                              >
+                                {value}
+                                <Link2 size={11} />
+                              </button>
+                            ) : (
+                              value
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })}
               </tbody>
             </table>
           </div>
-          {table.rows.length > 40 && (
+          {table.rows.length > CSV_PAGE_ROWS && (
             <div className="er-data-paging">
               <button
                 disabled={!start}
-                onClick={() => setStart(Math.max(0, start - 40))}
+                onClick={() => setStart(Math.max(0, start - CSV_PAGE_ROWS))}
               >
                 Previous
               </button>
               <span>
-                {start + 1}–{Math.min(start + 40, table.rows.length)} of{" "}
-                {table.rows.length}
+                {start + 1}–{Math.min(start + CSV_PAGE_ROWS, table.rows.length)}{" "}
+                of {table.rows.length}
               </span>
               <button
-                disabled={start + 40 >= table.rows.length}
-                onClick={() => setStart(start + 40)}
+                disabled={start + CSV_PAGE_ROWS >= table.rows.length}
+                onClick={() => setStart(start + CSV_PAGE_ROWS)}
               >
                 Next
               </button>

@@ -1,3 +1,4 @@
+import { possibleCsvCell } from "./csvCapacity.ts";
 /** Installed model/source adapters. Portable documents supply data, never executable methods. */
 import * as f from "@manifold/foundation";
 import { rendererViews } from "./rendererViews.ts";
@@ -88,12 +89,7 @@ function observation(value: unknown): asserts value is CsvObservation {
     "A CSV observation must pin its exact source revision",
   );
   f.assert(
-    Number.isInteger(value.row) &&
-      Number(value.row) >= 0 &&
-      Number(value.row) < 10000 &&
-      Number.isInteger(value.column) &&
-      Number(value.column) >= 0 &&
-      Number(value.column) < 12,
+    possibleCsvCell(value.row, value.column),
     "Invalid CSV observation coordinates",
   );
   f.scalar({

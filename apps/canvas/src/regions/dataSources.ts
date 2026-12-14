@@ -1,3 +1,4 @@
+import { fitsCsvTable } from "./csvCapacity.ts";
 /** Local CSV evidence. Importing a table never creates computational bindings. */
 import {
   calculate,
@@ -63,15 +64,17 @@ export function readCsv(data: CsvData) {
   const headers = rows.shift();
   if (
     !headers?.length ||
-    headers.length > 12 ||
     !rows.length ||
-    rows.length > 10000 ||
     rows.some((r) => r.length !== headers.length) ||
     headers.some((h) => !h.trim() || h.length > 100) ||
     new Set(headers).size !== headers.length
   )
     throw Error(
-      "Use 1–12 distinct columns and 1–10,000 rows with matching column counts.",
+      "Use distinct headers and one or more rows with matching column counts.",
+    );
+  if (!fitsCsvTable(rows.length, headers.length))
+    throw Error(
+      "This CSV is too large to display. Import fewer columns or rows.",
     );
   const parsed = { headers, rows };
   rows.forEach(Object.freeze);

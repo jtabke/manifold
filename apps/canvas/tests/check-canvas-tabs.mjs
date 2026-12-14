@@ -65,6 +65,14 @@ const restore = (raw) =>
     new Set([model, x, y]),
   );
 assert.equal(restore(tabs).items[1].selected, y);
+const more = Array.from({ length: 20 }, (_, i) => ({
+  ...detail,
+  id: "canvas-" + i,
+}));
+assert.equal(
+  restore({ ...tabs, items: [...tabs.items, ...more] }).items.length,
+  tabs.items.length + 20,
+);
 assert.equal(restore({ ...tabs, active: "missing" }), undefined);
 assert.equal(
   restore({

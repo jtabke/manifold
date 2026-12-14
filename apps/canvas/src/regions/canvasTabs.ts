@@ -17,7 +17,6 @@ export type CanvasTabs = {
   items: CanvasTab[];
 };
 export const dashboardLimit = 24;
-export const tabLimit = 12;
 export function firstTab(): CanvasTabs {
   const id = crypto.randomUUID();
   return {
@@ -84,7 +83,7 @@ export function restoreTabs(
 ): CanvasTabs | undefined {
   if (!raw || typeof raw !== "object") return;
   const value = raw as CanvasTabs;
-  if (!Array.isArray(value.items) || value.items.length > tabLimit) return;
+  if (!Array.isArray(value.items)) return;
   const used = new Set<string>();
   const validCamera = (c: Camera) =>
     c &&

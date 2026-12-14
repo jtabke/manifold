@@ -134,7 +134,7 @@ const extraOutputs = {
   uniqueItems: true,
   items: string,
 };
-const csvColumn = { type: "integer", minimum: 0, maximum: 11 };
+const csvColumn = { type: "integer", minimum: 0 };
 const responseMarkSchema = { enum: RESPONSE_MARKS };
 const point = {
   type: "object",
@@ -256,7 +256,7 @@ const definitions = {
   defineMeasurement: {
     properties: {
       dataset: string,
-      row: { type: "integer", minimum: 1, maximum: 10000 },
+      row: { type: "integer", minimum: 1 },
       column: { type: "string", minLength: 1, maxLength: 100 },
       name: string,
       unit: { type: "string", minLength: 1, maxLength: 80 },

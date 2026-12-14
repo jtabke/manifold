@@ -1,3 +1,4 @@
+import { possibleCsvCell } from "./csvCapacity.ts";
 /** Session recency is bounded attention. Explicitly kept snapshots are portable typed content. */
 import { deeplyFrozen } from "./immutableJson.ts";
 import * as f from "@manifold/foundation";
@@ -257,12 +258,7 @@ export function validateWorksheetReceipt(
       );
     } else f.identity(raw.dataset);
     f.assert(
-      Number.isInteger(raw.row) &&
-        Number(raw.row) >= 0 &&
-        Number(raw.row) < 10000 &&
-        Number.isInteger(raw.column) &&
-        Number(raw.column) >= 0 &&
-        Number(raw.column) < 12 &&
+      possibleCsvCell(raw.row, raw.column) &&
         typeof raw.raw === "string" &&
         raw.raw.length <= 200 &&
         typeof raw.unit === "string" &&

@@ -1,3 +1,4 @@
+import { possibleCsvCell } from "./csvCapacity.ts";
 /** Schema and pure references for normalized sampling plan records. */
 import * as f from "@manifold/foundation";
 import { prepare, type Artifact, type Job } from "./artifactSampling.ts";
@@ -153,12 +154,7 @@ export const samplingPlanSchema: f.Schema = {
         f.assert(
           ids.has(source.region) &&
             !targets.has(source.region) &&
-            Number.isInteger(source.row) &&
-            Number(source.row) >= 0 &&
-            Number(source.row) < 10000 &&
-            Number.isInteger(source.column) &&
-            Number(source.column) >= 0 &&
-            Number(source.column) < 12 &&
+            possibleCsvCell(source.row, source.column) &&
             typeof source.raw === "string" &&
             source.raw.length <= 200 &&
             typeof source.unit === "string" &&

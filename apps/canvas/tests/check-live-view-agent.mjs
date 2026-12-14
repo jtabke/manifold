@@ -369,6 +369,37 @@ try {
   assert.equal((await inspect({ id: groupedId })).selectedCount, 0);
   s.undo();
   assert.equal((await inspect({ id: groupedId })).selectedCount, n);
+  const wide = s.importData(
+    "wide.csv",
+    [
+      Array.from({ length: 14 }, (_, i) => "Col" + i).join(","),
+      ...Array.from({ length: 11001 }, (_, i) => ",".repeat(13) + (i + 1)),
+    ].join("\n"),
+    { x: 705, y: 1900 },
+  );
+  const measurement = { dataset: wide, row: 11001 };
+  assert.deepEqual(
+    (await request("inspect_canvas", { measurement })).measurement.cells,
+    [{ column: "Col13", raw: "11001" }],
+  );
+  await apply({
+    operation: "defineMeasurement",
+    ...measurement,
+    column: "Col13",
+    unit: "W",
+    name: "extracted",
+    at: { x: 50, y: 1900 },
+  });
+  assert.equal(s.state.regions.at(-1).source.column, 13);
+  assert.equal(s.state.regions.at(-1).source.row, 11000);
+  await assert.rejects(
+    request("inspect_canvas", { measurement: { ...measurement, row: 11002 } }),
+  );
+  const { archive, decodeWorkspace } = await import(
+    "../src/regions/artifacts.ts"
+  );
+  const loaded = await decodeWorkspace(archive(s.native()));
+  assert.equal(loaded.page.regions.at(-1).source.raw, "11001");
 } finally {
   a.close();
   m.close();

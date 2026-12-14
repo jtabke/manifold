@@ -4,7 +4,6 @@ import {
   closeTab,
   firstTab,
   dashboardLimit,
-  tabLimit,
   withCurrent,
   type CanvasTab,
   type CanvasTabs,
@@ -37,10 +36,6 @@ export function useCanvasTabs(o: Options) {
   const select = (id: string, object?: string) =>
     navigate(activateTab(live(), id), false, object);
   const add = (scope?: string, compare = false, object?: string) => {
-    if (tabs.items.length >= tabLimit) {
-      o.message("Close a canvas tab before opening another.");
-      return;
-    }
     const saved = live();
     const model = o.page.models?.find((m) => m.id === scope);
     if (scope && !model) return;
@@ -76,10 +71,6 @@ export function useCanvasTabs(o: Options) {
     );
   };
   const openDashboard = () => {
-    if (tabs.items.length >= tabLimit) {
-      o.message("Close a canvas tab before opening a dashboard.");
-      return;
-    }
     const saved = live(),
       id = crypto.randomUUID();
     let name = "Dashboard";

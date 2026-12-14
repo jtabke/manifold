@@ -6,7 +6,7 @@ import {
   same,
   type Quantity,
 } from "../notebook/math.ts";
-import { ancestors, type Projection } from "./document.ts";
+import { ancestors, type Projection } from "./worksheetProjection.ts";
 
 function summaryValue(q: Quantity) {
   // Readout units only: don't reserve L or change how old worksheet source parses.

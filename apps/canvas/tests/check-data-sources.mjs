@@ -2,6 +2,7 @@ import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
 import assert from "node:assert/strict";
 import { RegionSession, project } from "../src/regions/document.ts";
 import {
+  readCsv,
   csvQuantity,
   measurementText,
   measurementUnit,
@@ -233,4 +234,12 @@ try {
 }
 console.log(
   "Compound measurement units, literal editing, independent SI values, Celsius, provenance/native handoff and atomic unit-arithmetic rejection pass.",
+);
+
+// A dense rectangular workload can exceed the materialization budget
+// even if mostly empty fields fit inside the file budget.
+assert.throws(
+  () =>
+    readCsv({ name: "dense.csv", csv: "a,b,c,d\n" + ",,,1\n".repeat(40000) }),
+  /too large/,
 );
