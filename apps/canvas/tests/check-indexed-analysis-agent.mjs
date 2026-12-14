@@ -4,7 +4,10 @@ import { mcpTools } from "../../assistant/src/mcp-tools.mjs";
 import { createCanvasAssistant } from "../src/regions/assistant.ts";
 import { assistantReviewChanges } from "../src/regions/assistantReview.ts";
 import { RegionSession } from "../src/regions/document.ts";
-import { evaluateIndexedAnalysis } from "../src/regions/indexedAnalysisEngine.ts";
+import {
+  evaluateIndexedAnalysis,
+  scanColumns,
+} from "../src/regions/indexedAnalysisEngine.ts";
 import { createMcpCanvas } from "../src/regions/mcp.ts";
 
 const s = new RegionSession();
@@ -64,7 +67,7 @@ const reads = {
       for (const first of [1, 3])
         yield {
           first,
-          columns: spec.columns.map((i) =>
+          columns: scanColumns(spec, request).map((i) =>
             rows.slice(first - 1, first + 1).map((r) => r[i] ?? String(i)),
           ),
         };
@@ -114,6 +117,27 @@ try {
     command.properties.analysis.anyOf[1],
   );
   assert.equal(schema.properties.indexedCsv.properties.membersOf.minimum, 1);
+  for (const name of [
+    "addLinkedAnalysis",
+    "setIndexedSelection",
+    "unlinkIndexedAnalysis",
+  ]) {
+    assert.ok(capabilities.canvas.indexedLinks.includes(name));
+    const shape = capabilities.editSchema.properties.edits.items.oneOf.find(
+      (e) => e.properties.operation.const === name,
+    );
+    assert.equal(shape.additionalProperties, false);
+    assert.ok(shape.required.includes("dataset"));
+    if (name === "setIndexedSelection") {
+      assert.ok(shape.required.includes("selection"));
+      assert.equal(shape.properties.selection.anyOf[1].oneOf.length, 3);
+    }
+    if (name === "addLinkedAnalysis")
+      assert.deepEqual(
+        shape.properties.analysis,
+        command.properties.analysis.anyOf[1],
+      );
+  }
   await assert.rejects(query({ analysis: true }));
   for (const invalid of [
     { analysis: false },
@@ -217,6 +241,145 @@ try {
     preview.indexedCsv.items,
   );
   assistant.end("review");
+  const link = { operation: "addLinkedAnalysis", dataset };
+  const detail = { ...link, as: "detail" };
+  const select = (dataset, selection) => ({
+    operation: "setIndexedSelection",
+    dataset,
+    selection,
+  });
+  const unlink = (dataset) => ({ operation: "unlinkIndexedAnalysis", dataset });
+  const saved = s.state;
+  await assert.rejects(change(select(dataset, { keys: ["A"] })));
+  await assert.rejects(change(unlink(dataset)));
+  for (const invalid of [
+    { ...link, analysis: null },
+    { ...link, analysis: { columns: [0, 0] } },
+    { ...link, at: { x: 1, y: "25" } },
+    { ...link, indexedLink: crypto.randomUUID() },
+    select(dataset, { keys: [] }),
+    select(dataset, { keys: [false] }),
+    select(dataset, { row: 1 }),
+    select("$detail", { row: 5 }),
+    select("$detail", { row: 1, keys: [] }),
+    select("$detail", { x: 0, y: 1, xRange: [1, 2], yRange: [3, 4] }),
+    select("$detail", { keys: ["A"] }),
+    select("unknown", null),
+    unlink("unknown"),
+  ]) {
+    await assert.rejects(change(detail, invalid));
+    assert.deepEqual(s.state, saved);
+  }
+  assistant.begin("links", "reviewed-edits");
+  const group = { keys: ["B"] };
+  const pendingLink = await assistant.tool("links", "prepare_edit", {
+    batch: batch(detail, select(dataset, group)),
+    explanation: "Show matching records in a linked table",
+  });
+  assert.equal(pendingLink.status, "pending");
+  const linkRows = assistantReviewChanges(pendingLink);
+  assert.match(
+    linkRows.find((row) => row.id === dataset).after,
+    /Group \["B"\]/,
+  );
+  assert.ok(
+    linkRows.some(
+      (row) =>
+        !row.before &&
+        /Filtered by linked selection.*Results table/.test(row.after),
+    ),
+  );
+  assert.ok(!JSON.stringify(pendingLink).includes(source.key));
+  assert.deepEqual(s.state, saved);
+  assistant.apply(pendingLink.id);
+  const [driver, table] = (await call("inspect_canvas")).indexedDatasets;
+  const ids = [dataset, table.id];
+  assert.deepEqual(driver.links, { ids, driver: dataset, selection: group });
+  assert.deepEqual(table.links, { ids, driver: dataset });
+  const { columns, derive, filters } = analysis;
+  assert.deepEqual(table.analysis, { columns, derive, filters });
+  const selected = await assistant.tool("links", "inspect_canvas", {
+    indexedCsv: { dataset: table.id, analysis: true },
+  });
+  assert.equal(selected.indexedCsv.filteredBy, dataset);
+  assert.deepEqual(
+    selected.indexedCsv.items.map((i) => i.sourceRow),
+    [2, 4],
+  );
+  assert.equal((await query({ analysis: true })).filteredBy, undefined);
+  assert.equal((await query({ analysis: true })).total, 2);
+  const projected = await query({
+    dataset: table.id,
+    analysis: { columns: [0] },
+  });
+  assert.deepEqual(
+    projected.items.map((i) => i.values),
+    [[2], [4]],
+  );
+  await assert.rejects(query({ dataset: table.id, linked: null }));
+  assistant.end("links");
+  const brush = { x: 0, y: 1, xRange: [3, 4], yRange: [5, 9] };
+  const scatter = {
+    columns: [0, 1],
+    visual: { layers: [{ mark: "point", x: 0, y: 1 }] },
+  };
+  const added = await change(
+    { ...detail, analysis: scatter, as: "chart", at: { x: 800, y: 45 } },
+    select("$chart", brush),
+  );
+  const chart = added.result.aliases.chart;
+  const linked = (await call("inspect_canvas")).indexedDatasets;
+  assert.deepEqual(linked.find((d) => d.id === chart).links, {
+    ids: [...ids, chart],
+    driver: chart,
+    selection: brush,
+  });
+  const summary = await query({ analysis: true });
+  assert.equal(summary.filteredBy, chart);
+  assert.deepEqual(
+    summary.items.map((i) => i.values),
+    [
+      ["A", 12],
+      ["B", 16],
+    ],
+  );
+  assert.deepEqual(
+    (await query({ analysis: true, membersOf: 1 })).items.map(
+      (i) => i.sourceRow,
+    ),
+    [3],
+  );
+  assert.deepEqual(
+    (await query({ analysis: true, buckets: 1 })).marks.map((i) => i.values),
+    [
+      ["A", 12],
+      ["B", 16],
+    ],
+  );
+  await assert.rejects(change(select(chart, { ...brush, xRange: [4, 3] })));
+  await assert.rejects(change(select(chart, { ...brush, y: 0 })));
+  await change(select(table.id, { row: 4 }));
+  assert.deepEqual(
+    (await query({ analysis: true })).items.map((i) => i.values),
+    [["B", 16]],
+  );
+  await change(select(dataset, null));
+  assert.equal((await query({ analysis: true })).matched, 3);
+  await change(unlink(chart));
+  const detached = (await call("inspect_canvas")).indexedDatasets;
+  assert.equal(detached.find((d) => d.id === chart).links, undefined);
+  assert.deepEqual(detached[0].links, { ids });
+  s.undo(); // Reattach.
+  s.undo(); // Restore the table's selection.
+  assert.equal((await query({ analysis: true })).filteredBy, table.id);
+  s.undo(); // Restore the brush.
+  s.undo(); // Remove the chart and brush together.
+  assert.deepEqual(
+    (await call("inspect_canvas")).indexedDatasets[0].links,
+    driver.links,
+  );
+  s.undo();
+  assert.deepEqual(s.state, saved);
   await change({ ...edit, analysis: null });
   await assert.rejects(query({ analysis: true }));
   s.undo();
@@ -253,5 +416,5 @@ try {
   s.dispose();
 }
 console.log(
-  "Indexed analysis agent schema, full-source reads, sampled marks, member paging, review, Undo and cancellation pass.",
+  "Indexed analysis agent schema, full-source reads, sampled marks, member paging, linked views, review, Undo and cancellation pass.",
 );

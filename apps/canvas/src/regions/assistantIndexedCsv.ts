@@ -1,4 +1,5 @@
 import { freeze } from "@manifold/foundation";
+import { indexedLinks } from "./indexedLinks.ts";
 import type { RegionSession } from "./document.ts";
 import type { CsvData } from "./dataSources.ts";
 import { validateIndexedCsvView, type IndexedCsvView } from "./indexedCsv.ts";
@@ -166,13 +167,19 @@ export async function inspectIndexedCsv(
     const buckets =
       request.buckets === undefined ? undefined : checkBuckets(request.buckets);
     const membersOf = request.membersOf as number | undefined;
+    const { driver, active } = indexedLinks(
+      session.state.regions,
+      dataset as string,
+    );
+    const linked = driver !== dataset ? active : undefined;
     const range = {
+      ...(linked ? { linked } : {}),
       offset,
       limit,
       ...(buckets === undefined ? {} : { buckets }),
       ...(membersOf === undefined ? {} : { membersOf }),
     };
-    validateAnalysisRequest(analysis, range);
+    validateAnalysisRequest(analysis, range, source);
     const width =
       analysis.group && !membersOf
         ? analysis.group.by.length + 1
@@ -194,6 +201,7 @@ export async function inspectIndexedCsv(
     );
     return freeze({
       ...info,
+      ...(linked ? { filteredBy: driver } : {}),
       columns,
       columnsOmitted: width - columns.length,
       headers: columns.map((i) => result.headers[i]),

@@ -222,6 +222,41 @@ the source. Its basic scatter view stays available separately.
 
 Agents can [preview results, inspect contributors and save the analysis](../reference/mcp.md#analyze-indexed-sources).
 
+### Link charts and tables
+
+After saving the batch chart above, choose **Add linked view**. Manifold
+places an independent detail table beside the chart when space permits.
+It starts with the same columns, formulas and filters. Select the B bar.
+The new table now shows the two readings behind 33 W. The original
+chart keeps both batches visible for comparison.
+
+1. In the new card choose **Edit analysis → Add chart**. Set X to voltage
+   and Y to current. Save the scatter plot, then **Clear** the selection.
+2. Drag around the point at 14 V and 3 A. The bar chart now shows just B
+   at 42 W. The scatter plot keeps its full context. If the chart uses
+   several X/Y pairs, **Range layer** selects which pair to use.
+3. Select another mark, or use the link button next to a result row or
+   group, to replace the selection. In a chart, use the arrow keys and
+   Enter to select a mark. Shift-click or Shift+Enter inspects the source
+   record or group members while keeping the selection.
+4. Choose **Clear** on any linked card to restore all results. **Unlink
+   view** keeps its analysis and detaches the card. Undo and Redo apply
+   to these actions.
+
+Each linked set has one active selection. The selecting card's filters
+and selection determine which source records reach the other analyses.
+Each then applies its own formulas, filters and summary. Dragging a range
+works on ungrouped charts with numeric axes and includes matching
+observations between sampled marks. For grouped charts, select a group
+to use its contributing records. The raw **Source**, simple **Chart**
+and **Extract** controls always use the unfiltered snapshot.
+
+The workspace saves the selection, including any selected group labels.
+Editing the selecting analysis clears its selection. Refreshing a file
+updates all linked cards together and clears the selection. If a required
+column is missing, every card retains its previous snapshot.
+[Agents can create and control the same links](../reference/mcp.md#link-indexed-analyses).
+
 ### Embedded tables
 
 Embedded sources and extracts count toward the 64 MiB recovery budget

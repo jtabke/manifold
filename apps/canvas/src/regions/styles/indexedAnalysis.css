@@ -75,7 +75,9 @@
 .ia-result > .ia-bar small {
   margin-left: auto;
 }
-.er-app :is(.ia-controls, .ia-preview, .ia-result) button {
+.er-app
+  :is(.ia-controls, .ia-preview, .ia-result, .ia-linked-selection)
+  button {
   padding: 4px 6px;
   font-size: 12px;
   color: var(--canvas-accent);
@@ -233,4 +235,60 @@
   .ia-dialog header small {
     display: none;
   }
+}
+.ia-link-count,
+.ia-linked-selection,
+.cv-brush-hint {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--canvas-muted);
+}
+.ia-linked-selection {
+  justify-content: space-between;
+  padding: 2px 4px 2px 10px;
+  border-radius: 7px;
+  margin-bottom: 8px;
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+}
+.ia-linked-selection span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ia-linked-selection button {
+  flex: none;
+}
+.er-app .ia-table tbody th .ia-pick {
+  margin-right: 5px;
+  padding: 3px;
+  color: var(--canvas-muted);
+}
+.er-app .ia-table tbody th .ia-pick:is(:hover, [aria-pressed="true"]) {
+  color: var(--canvas-accent);
+}
+.ia-table tr[data-chosen="true"] {
+  background: var(--canvas-accent-tint);
+}
+.cv-brush-hint {
+  align-self: end;
+  max-width: 100%;
+}
+.cv-brush-hint select {
+  min-width: 0;
+  max-width: 220px;
+  font: inherit;
+  background: var(--canvas-bg);
+  color: var(--canvas-text);
+  border: 1px solid var(--canvas-border);
+  border-radius: 5px;
+  padding: 3px;
+}
+.cv-plot .cv-brush {
+  stroke: var(--canvas-accent);
+  fill: var(--canvas-accent);
+  fill-opacity: 0.12;
+  stroke-dasharray: 4 2;
 }

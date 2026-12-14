@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Link2,
+  Plus,
+  Unlink2,
+  X,
+} from "lucide-react";
+import {
+  selectionPredicate,
+  type IndexedFilter,
+  type IndexedSelection,
+} from "../indexedSelection";
 import type { IndexedCsv } from "../indexedCsv";
 import type {
   IndexedAnalysis,
@@ -11,19 +24,100 @@ import { CustomVisual } from "./CustomVisual";
 import { columnLabels } from "./LiveQueryEditor";
 
 type Input = { source: IndexedCsv; analysis: IndexedAnalysis };
+export type AnalysisLinks = {
+  count: number;
+  active?: IndexedFilter;
+  driving: boolean;
+  add: () => void;
+  unlink: () => void;
+  select: (selection: IndexedSelection | null) => void;
+};
+
+function selectionLabel(
+  source: IndexedCsv,
+  { analysis, selection }: IndexedFilter,
+) {
+  if ("row" in selection) return "Row " + fmt(selection.row);
+  const column = (i: number) =>
+    i < analysis.columns.length
+      ? source.headers[analysis.columns[i]]
+      : analysis.derive![i - analysis.columns.length].name;
+  if ("keys" in selection)
+    return (
+      selection.keys
+        .map(
+          (key, i) =>
+            column(analysis.group!.by[i]) + " = " + (key ?? "missing"),
+        )
+        .join(" · ") || "All matching rows"
+    );
+  const range = (index: number, bounds: number[]) =>
+    column(index) + " " + bounds.map((n) => +n.toPrecision(5)).join(" – ");
+  return (
+    range(selection.x, selection.xRange) +
+    " · " +
+    range(selection.y, selection.yRange)
+  );
+}
+
+export function LinkedSelectionStatus({
+  source,
+  links,
+  raw = false,
+}: {
+  source: IndexedCsv;
+  links?: AnalysisLinks;
+  raw?: boolean;
+}) {
+  if (!links?.active) return null;
+  const label = selectionLabel(source, links.active);
+  return (
+    <div className="ia-linked-selection" role="status">
+      <span title={label}>
+        {raw
+          ? "Unfiltered source · Linked selection"
+          : links.driving
+            ? "Selected"
+            : "Filtered"}{" "}
+        · {label}
+      </span>
+      <button
+        aria-label="Clear selection"
+        title="Clear selection for all linked views"
+        onClick={() => links.select(null)}
+      >
+        <X size={14} /> Clear
+      </button>
+    </div>
+  );
+}
+
+function highlights(links?: AnalysisLinks) {
+  if (links?.driving && links.active) {
+    const { analysis, selection } = links.active;
+    return selectionPredicate(analysis, selection, "result");
+  }
+}
+
+function pickRow(item: AnalysisItem): IndexedSelection {
+  return item.sourceRow === undefined
+    ? { keys: item.values.slice(0, -1) }
+    : { row: item.sourceRow };
+}
+
 const pageSize = 8;
 const fmt = (n: number) => n.toLocaleString();
 
 export function useAnalysisResult(
-  { source, analysis }: Input,
+  { source, analysis, linked }: Input & { linked?: IndexedFilter },
   offset = 0,
   membersOf?: number,
   preview = false,
   disabled = false,
 ) {
   const request = useMemo(
-    () => ({ source, analysis, offset, membersOf }),
-    [source, analysis, offset, membersOf],
+    () => ({ source, analysis, offset, membersOf, linked }),
+    [source, analysis, offset, membersOf, linked?.analysis, linked?.selection],
   );
   const [state, setState] = useState<{
     request: typeof request;
@@ -43,6 +137,7 @@ export function useAnalysisResult(
           analysis,
           {
             offset,
+            ...(linked && { linked }),
             limit: pageSize,
             ...(membersOf !== undefined
               ? { membersOf }
@@ -102,13 +197,16 @@ export function AnalysisStatus({ reading }: { reading: Reading }) {
 export function AnalysisTable({
   result,
   members = false,
+  links,
   inspect,
 }: {
   result: AnalysisResult;
   members?: boolean;
+  links?: AnalysisLinks;
   inspect?: (item: AnalysisItem) => void;
 }) {
   const headers = columnLabels(result);
+  const matches = highlights(links);
   if (!result.items.length)
     return <p className="ia-loading">No matching rows.</p>;
   return (
@@ -131,9 +229,25 @@ export function AnalysisTable({
         <tbody>
           {result.items.map((item) => {
             const label = fmt(item.sourceRow ?? item.memberCount);
+            const selected = matches?.(item.values, item.sourceRow);
             return (
-              <tr key={item.row}>
+              <tr key={item.row} data-chosen={selected}>
                 <th scope="row">
+                  {links && (
+                    <button
+                      className="ia-pick"
+                      aria-label={
+                        item.sourceRow === undefined
+                          ? "Select group " + item.row
+                          : "Select source row " + item.sourceRow
+                      }
+                      title="Filter linked views"
+                      aria-pressed={!!selected}
+                      onClick={() => links.select(pickRow(item))}
+                    >
+                      <Link2 size={14} />
+                    </button>
+                  )}
                   {inspect ? (
                     <button
                       aria-label={
@@ -173,7 +287,9 @@ export function AnalysisVisual({
   analysis,
   result,
   inspect,
+  links,
 }: {
+  links?: AnalysisLinks;
   analysis: IndexedAnalysis;
   result: AnalysisResult;
   inspect?: (item: AnalysisItem) => void;
@@ -192,21 +308,42 @@ export function AnalysisVisual({
     }),
     [result],
   );
+  const filter = links?.driving ? links.active?.selection : undefined;
+  const selected = useMemo(() => {
+    if (!links) return table.rows.find((r) => r.row === picked)?.sources;
+    const matches = highlights(links);
+    return matches
+      ? table.rows
+          .filter((r) => matches(r.values, r.sourceRow))
+          .flatMap((r) => r.sources)
+      : undefined;
+  }, [table, !!links, filter, links?.active?.analysis, picked]);
   if (!analysis.visual) return null;
   if (!result.marks.length)
     return <p className="ia-loading">No matching marks.</p>;
-  const selected = table.rows.find((r) => r.sources[0].id === String(picked));
   return (
     <>
       <CustomVisual
         table={table}
         spec={analysis.visual}
-        selection={selected?.sources}
-        select={([source]) => {
+        selection={selected}
+        linked={!!links}
+        brush={
+          links && !analysis.group
+            ? {
+                range: filter && "x" in filter ? filter : undefined,
+                select: links.select,
+              }
+            : undefined
+        }
+        select={([source], drill) => {
           const item = result.marks.find((m) => String(m.row) === source.id);
           if (item) {
-            pick(item.row);
-            inspect?.(item);
+            if (links && !drill) links.select(pickRow(item));
+            else {
+              pick(item.row);
+              inspect?.(item);
+            }
           }
         }}
       />
@@ -217,10 +354,13 @@ export function AnalysisVisual({
             fmt(result.total) +
             " · "
           : ""}
-        {analysis.group
-          ? "Rows identify groups"
-          : "Rows identify source records"}
-        {inspect &&
+        {links
+          ? "Select a mark to filter linked views · Shift-select to inspect"
+          : analysis.group
+            ? "Rows identify groups"
+            : "Rows identify source records"}
+        {!links &&
+          inspect &&
           (analysis.group
             ? " · Select a mark to inspect members"
             : " · Select a mark to show its record")}
@@ -232,13 +372,57 @@ export function AnalysisVisual({
 export function IndexedAnalysisResult({
   source,
   analysis,
+  links,
   reveal,
-}: Input & { reveal: (row: number) => void }) {
+}: Input & { links?: AnalysisLinks; reveal: (row: number) => void }) {
   const [chart, showChart] = useState(!!analysis.visual);
+  const linked = links?.driving ? undefined : links?.active;
+  const key = useMemo(
+    () => JSON.stringify(linked),
+    [linked?.analysis, linked?.selection],
+  );
+  return (
+    <section className="ia-result" aria-label="Saved analysis">
+      <ResultPage
+        key={key}
+        source={source}
+        analysis={analysis}
+        links={links}
+        linked={linked}
+        chart={chart}
+        showChart={showChart}
+        reveal={reveal}
+      />
+    </section>
+  );
+}
+
+// Reset paging and group ordinals when the incoming filter changes. Keep
+// a reader's chosen table or chart open while the matching records update.
+function ResultPage({
+  source,
+  analysis,
+  links,
+  linked,
+  chart,
+  showChart,
+  reveal,
+}: Input & {
+  links?: AnalysisLinks;
+  linked?: IndexedFilter;
+  chart: boolean;
+  showChart: (on: boolean) => void;
+  reveal: (row: number) => void;
+}) {
+  const interactive = links && links.count > 1 ? links : undefined;
   const [offset, setOffset] = useState(0);
   const [group, setGroup] = useState<{ row: number; offset: number }>();
   const start = group?.offset ?? offset;
-  const reading = useAnalysisResult({ source, analysis }, start, group?.row);
+  const reading = useAnalysisResult(
+    { source, analysis, linked },
+    start,
+    group?.row,
+  );
   const { result } = reading;
   const inspect = (item: AnalysisItem) => {
     if (item.sourceRow !== undefined) reveal(item.sourceRow);
@@ -249,7 +433,7 @@ export function IndexedAnalysisResult({
   const pages = result ? Math.ceil(result.total / pageSize) : 0;
   const page = Math.floor(start / pageSize) + 1;
   return (
-    <section className="ia-result" aria-label="Saved analysis">
+    <>
       <div className="ia-bar">
         {group ? (
           <button onClick={() => setGroup(undefined)}>
@@ -268,6 +452,30 @@ export function IndexedAnalysisResult({
             </div>
           )
         )}
+        {interactive && (
+          <span className="ia-link-count">
+            <Link2 size={14} />
+            {interactive.count} linked
+          </span>
+        )}
+        {links && (
+          <button
+            onClick={links.add}
+            title="Add a linked detail table. Use Edit analysis to customize it."
+          >
+            <Plus size={14} />
+            Add linked view
+          </button>
+        )}
+        {interactive && (
+          <button
+            aria-label="Unlink view"
+            title="Keep this view independent"
+            onClick={interactive.unlink}
+          >
+            <Unlink2 size={14} />
+          </button>
+        )}
         {result && (
           <small>
             {group
@@ -282,16 +490,23 @@ export function IndexedAnalysisResult({
           </small>
         )}
       </div>
+      <LinkedSelectionStatus source={source} links={interactive} />
       {!result ? (
         <AnalysisStatus reading={reading} />
       ) : chart && !group ? (
-        <AnalysisVisual analysis={analysis} result={result} inspect={inspect} />
+        <AnalysisVisual
+          analysis={analysis}
+          result={result}
+          inspect={inspect}
+          links={interactive}
+        />
       ) : (
         <>
           <AnalysisTable
             key={start}
             result={result}
             members={!!group}
+            links={group ? undefined : interactive}
             inspect={inspect}
           />
           {pages > 1 && (
@@ -334,6 +549,6 @@ export function IndexedAnalysisResult({
           )}
         </>
       )}
-    </section>
+    </>
   );
 }

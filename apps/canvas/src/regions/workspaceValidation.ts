@@ -1,3 +1,4 @@
+import { validateIndexedLinks } from "./indexedLinks.ts";
 import { planIndexedAnalysis } from "./indexedAnalysis.ts";
 import {
   validateIndexedCsv,
@@ -229,6 +230,7 @@ export function validateWorkspaceData(
         fail();
     }
   }
+  validateIndexedLinks(p.regions);
   for (const r of p.regions) {
     if (r.source) {
       const source = r.source,

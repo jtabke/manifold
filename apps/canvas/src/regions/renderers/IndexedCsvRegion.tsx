@@ -15,7 +15,11 @@ import { plotIndexedCsv, readIndexedRows } from "../indexedCsvStore";
 import { fitsCsvTable } from "../csvCapacity";
 import type { IndexedAnalysis } from "../indexedAnalysis";
 import { IndexedAnalysisEditor } from "./IndexedAnalysisEditor";
-import { IndexedAnalysisResult } from "./IndexedAnalysisResult";
+import {
+  IndexedAnalysisResult,
+  LinkedSelectionStatus,
+  type AnalysisLinks,
+} from "./IndexedAnalysisResult";
 import { CsvChart } from "./CsvChart";
 import "../styles/csvChart.css";
 import "../styles/indexedCsv.css";
@@ -24,6 +28,7 @@ type Props = {
   source: IndexedCsv;
   view?: IndexedCsvView;
   analysis?: IndexedAnalysis;
+  links?: AnalysisLinks;
   saveAnalysis: (analysis: IndexedAnalysis | null) => void;
   saveView: (view: IndexedCsvView | null) => void;
   refresh: () => void;
@@ -542,6 +547,7 @@ function Plot({
 export function IndexedCsvRegion({
   source,
   analysis,
+  links,
   saveAnalysis,
   view,
   saveView,
@@ -674,6 +680,7 @@ export function IndexedCsvRegion({
         <IndexedAnalysisEditor
           source={source}
           analysis={editor.baseline}
+          linked={links?.driving ? undefined : links?.active}
           close={() => edit(undefined)}
           save={(next) => {
             if (JSON.stringify(editor.baseline) !== JSON.stringify(analysis))
@@ -688,11 +695,15 @@ export function IndexedCsvRegion({
       )}
       {!collapsed && (
         <div data-canvas-controls="">
+          {!analyzing && (
+            <LinkedSelectionStatus source={source} links={links} raw />
+          )}
           {analyzing ? (
             <IndexedAnalysisResult
               key={JSON.stringify(analysis)}
               source={source}
               analysis={analyzing}
+              links={links}
               reveal={reveal}
             />
           ) : extractFrom !== undefined ? (

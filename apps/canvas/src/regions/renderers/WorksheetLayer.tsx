@@ -1,3 +1,5 @@
+import { indexedLinks } from "../indexedLinks";
+import type { IndexedSelection } from "../indexedSelection";
 import type { IndexedAnalysis } from "../indexedAnalysis";
 import { IndexedCsvRegion } from "./IndexedCsvRegion";
 import type { IndexedCsv, IndexedCsvView } from "../indexedCsv";
@@ -120,6 +122,9 @@ function WorksheetCommands({
 
 type SheetData = {
   indexed: {
+    addLinked: (id: string) => void;
+    unlink: (id: string) => void;
+    select: (id: string, selection: IndexedSelection | null) => void;
     setAnalysis: (id: string, analysis: IndexedAnalysis | null) => void;
     setView: (id: string, view: IndexedCsvView | null) => void;
     refresh: (id: string, source: IndexedCsv) => void;
@@ -296,6 +301,9 @@ export function WorksheetLayer({
   }, [page.dataRelations]);
   return page.regions.map((region) => {
     const id = region.id,
+      links = region.indexedAnalysis
+        ? indexedLinks(page.regions, id)
+        : undefined,
       at = places[id],
       s = p.statements.get(id),
       dataRelation = (page.dataRelations || []).find(
@@ -479,6 +487,16 @@ export function WorksheetLayer({
             key={region.indexedCsv.key}
             source={region.indexedCsv}
             analysis={region.indexedAnalysis}
+            links={
+              links && {
+                count: links.ids.length,
+                active: links.active,
+                driving: links.driver === id,
+                add: () => data.indexed.addLinked(id),
+                unlink: () => data.indexed.unlink(id),
+                select: (selection) => data.indexed.select(id, selection),
+              }
+            }
             saveAnalysis={(analysis) => data.indexed.setAnalysis(id, analysis)}
             view={region.indexedView}
             saveView={(view) => data.indexed.setView(id, view)}

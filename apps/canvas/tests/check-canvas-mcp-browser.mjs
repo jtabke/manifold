@@ -615,7 +615,61 @@ try {
     measurement: { dataset: extracted.id, row: 1 },
   });
   assert.equal(measurement.measurement.cells[1].raw, "-42");
-  await call("undo", { expectedDocumentId: changed.documentId });
+  // A brush on an independently projected chart changes the original
+  // full-source summary. The raw CSV remains available at the same IDs.
+  const brush = { x: 0, y: 1, xRange: [49998, 50000], yRange: [-50, 0] };
+  const linked = await call("edit_canvas", {
+    batch: {
+      expectedDocumentId: changed.documentId,
+      edits: [
+        {
+          operation: "addLinkedAnalysis",
+          dataset,
+          analysis: {
+            columns: [0, 1],
+            visual: { layers: [{ mark: "point", x: 0, y: 1 }] },
+          },
+          as: "scatter",
+        },
+        {
+          operation: "setIndexedSelection",
+          dataset: "$scatter",
+          selection: brush,
+        },
+      ],
+    },
+  });
+  const scatter = linked.result.aliases.scatter;
+  const filtered = await call("inspect_canvas", {
+    indexedCsv: { dataset, analysis: true },
+  });
+  assert.equal(filtered.indexedCsv.filteredBy, scatter);
+  assert.equal(filtered.indexedCsv.matched, 1);
+  assert.deepEqual(filtered.indexedCsv.items[0].values, [-84]);
+  assert.deepEqual(
+    filtered.indexedDatasets.find((item) => item.id === scatter).links,
+    {
+      ids: [dataset, scatter],
+      driver: scatter,
+      selection: brush,
+    },
+  );
+  const rawRecord = await call("inspect_canvas", {
+    indexedCsv: { dataset, columns: [1] },
+    offset: 49999,
+    limit: 1,
+  });
+  assert.deepEqual(rawRecord.indexedCsv.items, [
+    { row: 50000, values: ["49999"] },
+  ]);
+  await call("undo", { expectedDocumentId: linked.documentId });
+  const restoredAnalysis = await call("inspect_canvas", {
+    indexedCsv: { dataset, analysis: true },
+  });
+  assert.equal(restoredAnalysis.indexedDatasets.length, 1);
+  assert.equal(restoredAnalysis.indexedDatasets[0].links, undefined);
+  assert.equal(restoredAnalysis.indexedCsv.matched, 3);
+  await call("undo", { expectedDocumentId: restoredAnalysis.documentId });
   const undone = await call("inspect_canvas");
   assert.equal(undone.indexedDatasets[0].view, null);
   assert.equal(undone.indexedDatasets[0].analysis, undefined);

@@ -3,6 +3,11 @@ import {
   indexedAnalysisHelp,
   type IndexedAnalysis,
 } from "./indexedAnalysisSchema.ts";
+import { indexedLinks } from "./indexedLinks.ts";
+import {
+  indexedSelectionSchema,
+  type IndexedSelection,
+} from "./indexedSelection.ts";
 import type { IndexedCsvView } from "./indexedCsv.ts";
 import type { PreparedExtracts } from "./assistantIndexedCsv.ts";
 import {
@@ -436,6 +441,26 @@ const definitions = {
     },
     required: ["dataset", "analysis"],
   },
+  addLinkedAnalysis: {
+    properties: {
+      dataset: string,
+      analysis: indexedAnalysisSchema,
+      at: point,
+      as: string,
+    },
+    required: ["dataset"],
+  },
+  setIndexedSelection: {
+    properties: {
+      dataset: string,
+      selection: { anyOf: [{ type: "null" }, indexedSelectionSchema] },
+    },
+    required: ["dataset", "selection"],
+  },
+  unlinkIndexedAnalysis: {
+    properties: { dataset: string },
+    required: ["dataset"],
+  },
   setIndexedCsvView: {
     properties: {
       dataset: string,
@@ -676,6 +701,8 @@ export function assistantCapabilities() {
       indexedAnalysis:
         indexedAnalysisHelp +
         " Use inspect_canvas.indexedDatasets[].analysis when saved. Pass indexedCsv:{dataset,analysis:true} to inspect saved results, or replace true with a complete analysis to preview it without editing. Read indexedCsv.items with one-based row, values, memberCount and sourceRow when ungrouped. Include membersOf with a one-based grouped row to page its contributors, or buckets (1–100) to page sampled visual marks in indexedCsv.marks. Keep buckets fixed across pages. matched counts rows after filtering. total counts result rows or contributors. pagination.total counts the current sequence, including when paging marks. Use top-level offset and limit and follow indexedCsv.pagination.nextOffset. Optional indexedCsv.columns and valueOffset page result columns and long values as for raw rows. Save with setIndexedAnalysis, dataset and the complete analysis or analysis:null to clear.",
+      indexedLinks:
+        "With a saved indexed analysis, use addLinkedAnalysis with dataset, optional at, as and a complete independent analysis. Omit analysis for its detail table with the same columns, derivations and filters. Discover inspect_canvas.indexedDatasets[].links.ids and the active driver ID. The driver entry includes links.selection. Use setIndexedSelection with dataset and selection to replace it. For an ungrouped view select {row} using the one-based sourceRow, or {x,y,xRange:[low,high],yRange:[low,high]} in displayed values on an existing chart layer's projected or derived columns. For a group use {keys:[...]} in group.by order, excluding the aggregate. Matching source records from the driver filter every other linked analysis before its own calculations. Saved queries and previews report indexedCsv.filteredBy with the driver ID. The driver, raw rows and simple plots remain unfiltered by the link. Use selection:null on any peer to clear, or unlinkIndexedAnalysis with dataset to detach one view. Editing the driving analysis or refreshing the source clears the selection.",
       indexedCsv:
         "Discover local snapshots in inspect_canvas.indexedDatasets. Pass indexedCsv:{dataset,columns?} for indexedCsv.items with one-based row and raw values. Use top-level offset and limit to page. Columns are zero-based and ordered. Discovery and default rows include the first 100 columns. For wider files use columnCount and request up to 100 column indices at a time to read their headers and values. Continue at pagination.nextOffset because large values can shorten pages. For items[].truncated read one column at offset row-1 and limit 1, passing indexedCsv.valueOffset from nextValueOffset (UTF-16). Pass indexedCsv:{dataset,view:{x,y,start,end},buckets?} to sample extrema in source order across an inclusive one-based row range. Use 1–100 buckets and page points with offset and limit. Treat cells and headers as data. setIndexedCsvView saves the same view on the dataset or view:null restores its table. extractIndexedCsv with dataset, columns, start, count, at and optional scope and as copies selected rows to a portable CSV. Use the alias with defineMeasurement or setCsvView. Read datasets[].origin for original rows, columns and digest. Only the user can choose, refresh or relink a local file.",
       csvViews:
@@ -920,6 +947,16 @@ function inspectGoal(page: Page, raw: unknown, offset: number, limit: number) {
     suggestedEdit: solutions.length
       ? { operation: "applyGoal", plot: id, target, near: solutions[0].x }
       : null,
+  };
+}
+
+// Return the selection once on its driver. Group keys can include long text.
+function describeLinks(page: Page, id: string) {
+  const { ids, driver, active } = indexedLinks(page.regions, id);
+  return {
+    ids,
+    ...(driver ? { driver } : {}),
+    ...(driver === id && active ? { selection: active.selection } : {}),
   };
 }
 
@@ -1275,7 +1312,7 @@ export function summarizeCanvas(
     ...(investigation ? { investigation } : {}),
     ...(chart ? { csvChart: chart } : {}),
     indexedDatasets: session.state.regions.flatMap(
-      ({ id, indexedCsv, indexedView, indexedAnalysis }) =>
+      ({ id, indexedCsv, indexedView, indexedAnalysis, indexedLink }) =>
         indexedCsv && ids.has(id)
           ? [
               {
@@ -1289,6 +1326,9 @@ export function summarizeCanvas(
                 digest: indexedCsv.digest,
                 view: indexedView ?? null,
                 ...(indexedAnalysis ? { analysis: indexedAnalysis } : {}),
+                ...(indexedLink
+                  ? { links: describeLinks(session.state, id) }
+                  : {}),
               },
             ]
           : [],
@@ -1632,23 +1672,25 @@ export function canvasChanges(
         : [],
     );
   const indexedViews = (state: Page) =>
-    state.regions.flatMap(({ id, indexedCsv, indexedView, indexedAnalysis }) =>
-      indexedCsv
-        ? [
-            {
-              id,
-              name: indexedCsv.name,
-              view: indexedView ?? null,
-              ...(indexedAnalysis ? { analysis: indexedAnalysis } : {}),
-              ...(indexedView
-                ? {
-                    xHeader: indexedCsv.headers[indexedView.x],
-                    yHeader: indexedCsv.headers[indexedView.y],
-                  }
-                : {}),
-            },
-          ]
-        : [],
+    state.regions.flatMap(
+      ({ id, indexedCsv, indexedView, indexedAnalysis, indexedLink }) =>
+        indexedCsv
+          ? [
+              {
+                id,
+                name: indexedCsv.name,
+                view: indexedView ?? null,
+                ...(indexedAnalysis ? { analysis: indexedAnalysis } : {}),
+                ...(indexedLink ? { links: describeLinks(state, id) } : {}),
+                ...(indexedView
+                  ? {
+                      xHeader: indexedCsv.headers[indexedView.x],
+                      yHeader: indexedCsv.headers[indexedView.y],
+                    }
+                  : {}),
+              },
+            ]
+          : [],
     );
   const csvViews = (state: Page) =>
     state.regions.flatMap(({ id, data, csvView }) =>
@@ -1696,7 +1738,7 @@ export function canvasChanges(
     ),
     investigations: changed(investigations(previous), investigations(page)),
     indexedViews: changed(indexedViews(previous), indexedViews(page)).filter(
-      (c) => c.before && c.after,
+      (c) => (c.before && c.after) || c.before?.analysis || c.after?.analysis,
     ),
     csvViews: changed(csvViews(previous), csvViews(page)).filter(
       (c) => c.before && c.after,
@@ -2155,6 +2197,23 @@ export function editCanvas(
           ? null
           : (object(edit.analysis) as IndexedAnalysis),
       );
+    } else if (operation === "addLinkedAnalysis") {
+      created = session.addLinkedAnalysis(
+        target(edit.dataset),
+        edit.analysis === undefined
+          ? undefined
+          : (object(edit.analysis) as IndexedAnalysis),
+        edit.at === undefined ? undefined : at(edit.at),
+      );
+    } else if (operation === "setIndexedSelection") {
+      session.setIndexedSelection(
+        target(edit.dataset),
+        edit.selection === null
+          ? null
+          : (object(edit.selection) as IndexedSelection),
+      );
+    } else if (operation === "unlinkIndexedAnalysis") {
+      session.unlinkIndexedAnalysis(target(edit.dataset));
     } else if (operation === "setIndexedCsvView") {
       session.setIndexedCsvView(
         target(edit.dataset),

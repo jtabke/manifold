@@ -1,6 +1,17 @@
 import {
+  detachIndexedLink,
+  detailAnalysis,
+  indexedLinks,
+  linkedPosition,
+  refreshIndexedRegion,
+  unlinkAnalysis,
+} from "./indexedLinks.ts";
+import {
+  validateIndexedSelection,
+  type IndexedSelection,
+} from "./indexedSelection.ts";
+import {
   planIndexedAnalysis,
-  remapAnalysis,
   type IndexedAnalysis,
 } from "./indexedAnalysis.ts";
 import {
@@ -151,6 +162,8 @@ export type Region = {
   indexedCsv?: IndexedCsv;
   indexedView?: IndexedCsvView;
   indexedAnalysis?: IndexedAnalysis;
+  indexedLink?: string;
+  indexedSelection?: IndexedSelection;
   csvView?: CsvVisualization;
   csvStudy?: CsvStudy;
   liveView?: LiveView;
@@ -901,6 +914,9 @@ export class RegionSession {
             }
           : {}),
       });
+      // Ordinary duplication creates independent snapshots. Only the explicit
+      // linked-view command subscribes a new card to an existing selection.
+      if (region.indexedLink) detachIndexedLink(next.regions.at(-1)!);
       const at = placements[region.id] || positions(this.state)[region.id];
       next.layout[id] = { x: at.x + 24, y: at.y + 24 };
       const parent = next.models?.find((model) =>
@@ -950,6 +966,9 @@ export class RegionSession {
     if (blockers.length) throw new DeletionBlocked(blockers);
     const next = clone(this.state);
     next.regions = next.regions.filter((r) => !removed.has(r.id));
+    for (const r of next.regions)
+      if (r.indexedLink && indexedLinks(next.regions, r.id).ids.length === 1)
+        detachIndexedLink(r);
     markAutomatic(next, removed, false);
     for (const id of removed) {
       delete next.layout[id];
@@ -1073,32 +1092,74 @@ export class RegionSession {
       region = edit.region(id);
     if (!region?.indexedCsv || region.indexedCsv.key !== previousKey)
       throw Error("This CSV source changed. Refresh it again.");
-    const previous = region.indexedCsv,
-      view = region.indexedView;
-    // Preserve bindings by header name even if the file changed column order.
-    if (view) {
-      const x = next.headers.indexOf(previous.headers[view.x]),
-        y = next.headers.indexOf(previous.headers[view.y]);
-      if (x < 0 || y < 0 || view.start > next.rows) delete region.indexedView;
-      else
-        region.indexedView = {
-          x,
-          y,
-          start: view.start,
-          end:
-            view.end === previous.rows
-              ? next.rows
-              : Math.min(view.end, next.rows),
-        };
-    }
-    if (region.indexedAnalysis)
-      region.indexedAnalysis = remapAnalysis(
-        region.indexedAnalysis,
-        previous,
-        next,
+    const snapshot = structuredClone(next);
+    for (const peer of indexedLinks(this.state.regions, id).ids)
+      refreshIndexedRegion(edit.region(peer)!, snapshot);
+    this.apply(edit.page);
+  }
+  addLinkedAnalysis(
+    id: string,
+    analysis?: IndexedAnalysis,
+    at?: Point,
+  ): string {
+    const edit = new PageEdit(this.state);
+    const origin = edit.region(id);
+    if (!origin?.indexedCsv || !origin.indexedAnalysis)
+      throw Error("Choose a saved indexed CSV analysis.");
+    if (edit.page.regions.length >= 256)
+      throw Error("This page supports up to 256 regions.");
+    const spec =
+      analysis === undefined
+        ? detailAnalysis(origin.indexedAnalysis)
+        : analysis;
+    planIndexedAnalysis(origin.indexedCsv, spec);
+    const position = at === undefined ? linkedPosition(this.state, id) : at;
+    if (
+      !position ||
+      !Number.isFinite(position.x) ||
+      !Number.isFinite(position.y) ||
+      Math.abs(position.x) + Math.abs(position.y) >= 1e12
+    )
+      throw Error("Choose a finite canvas position.");
+    const peer = "region-" + crypto.randomUUID();
+    origin.indexedLink ??= crypto.randomUUID();
+    edit.page.regions = [
+      ...edit.page.regions,
+      {
+        id: peer,
+        text: origin.text,
+        indexedCsv: origin.indexedCsv,
+        indexedAnalysis: structuredClone(spec),
+        indexedLink: origin.indexedLink,
+      },
+    ];
+    edit.layout[peer] = { x: position.x, y: position.y };
+    const parent = modelParent(this.state, id);
+    if (parent) edit.model(parent)!.members.push(peer);
+    this.apply(edit.page);
+    return peer;
+  }
+  unlinkIndexedAnalysis(id: string) {
+    const edit = new PageEdit(this.state);
+    unlinkAnalysis(edit, id);
+    this.apply(edit.page);
+  }
+  setIndexedSelection(id: string, selection: IndexedSelection | null) {
+    const edit = new PageEdit(this.state);
+    const { ids, driver, active } = indexedLinks(this.state.regions, id);
+    if (ids.length < 2) throw Error("Choose a linked analysis.");
+    const region = edit.region(id)!;
+    if (selection !== null) {
+      validateIndexedSelection(
+        region.indexedCsv!,
+        region.indexedAnalysis!,
+        selection,
       );
-    region.indexedCsv = structuredClone(next);
-    region.text = "Data · " + next.name;
+      if (driver === id && sameJson(active?.selection, selection)) return;
+    } else if (!driver) return;
+    if (driver) delete edit.region(driver)!.indexedSelection;
+    if (selection !== null)
+      region.indexedSelection = structuredClone(selection);
     this.apply(edit.page);
   }
   setIndexedAnalysis(id: string, analysis: IndexedAnalysis | null) {
@@ -1107,6 +1168,8 @@ export class RegionSession {
     if (!region?.indexedCsv) throw Error("Choose an indexed CSV source.");
     if (analysis !== null) planIndexedAnalysis(region.indexedCsv, analysis);
     if (sameJson(region.indexedAnalysis ?? null, analysis)) return;
+    if (analysis === null && region.indexedLink) unlinkAnalysis(edit, id);
+    delete region.indexedSelection;
     if (analysis === null) delete region.indexedAnalysis;
     else region.indexedAnalysis = structuredClone(analysis);
     this.apply(edit.page);

@@ -193,6 +193,7 @@ import { useDatasetStates } from "./useDatasetStates";
 import { worksheetTrace, type TraceRequest } from "../worksheetTrace";
 import { PinnedResults } from "../renderers/PinnedResults";
 import { WorksheetTraceView } from "../renderers/WorksheetTrace";
+import { linkedPosition } from "../indexedLinks";
 import { placeDataResult } from "../dataFeedback";
 import { DataRelationshipOverlay } from "../renderers/DataRelationshipOverlay";
 import { useRelationshipNavigation } from "../interaction/useRelationshipNavigation";
@@ -4003,6 +4004,21 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       );
     applyGoal(session, plot, target, near);
   };
+  function changeIndexedLinks(change: () => void) {
+    try {
+      if (
+        exploration ||
+        !beforeModelAction() ||
+        session.document !== acceptedDocument
+      )
+        throw Error(
+          "Finish the current edit or preview before changing linked views.",
+        );
+      change();
+    } catch (error) {
+      setMessage((error as Error).message);
+    }
+  }
   const placeLiveView = (view: LiveView) => {
     const at = {
       x: viewportScroll(canvas.current).x / zoom + 80,
@@ -7007,6 +7023,42 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                           });
                         },
                         indexed: {
+                          addLinked: (id) =>
+                            changeIndexedLinks(() => {
+                              const left =
+                                viewportScroll(canvas.current).x / zoom;
+                              const at = linkedPosition(
+                                page,
+                                id,
+                                readCanvasFrames(),
+                                {
+                                  left,
+                                  right:
+                                    left +
+                                    (canvas.current?.clientWidth || 1200) /
+                                      zoom,
+                                },
+                              );
+                              const next = session.addLinkedAnalysis(
+                                id,
+                                undefined,
+                                at,
+                              );
+                              setCanvasSelection([]);
+                              setSelected(next);
+                              setAreaSelection(next);
+                              requestAnimationFrame(
+                                () => void revealCanvasObject(next),
+                              );
+                            }),
+                          unlink: (id) =>
+                            changeIndexedLinks(() =>
+                              session.unlinkIndexedAnalysis(id),
+                            ),
+                          select: (id, selection) =>
+                            changeIndexedLinks(() =>
+                              session.setIndexedSelection(id, selection),
+                            ),
                           setAnalysis: (id, analysis) => {
                             if (
                               exploration ||

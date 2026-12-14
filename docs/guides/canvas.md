@@ -61,6 +61,9 @@ takes you to the original measurement.
 Choose **Analyze** to calculate new columns, filter records, summarize groups
 and layer charts across the [full local CSV](live-table.md#analyze-a-local-csv).
 Select a mark to inspect its source row or the records in a group.
+Choose **Add linked view** to [connect charts and tables](live-table.md#link-charts-and-tables).
+In a linked analysis, select a mark or drag a numeric range to filter
+the others. Shift-select a mark to inspect it. **Clear** restores all results.
 **Extract** copies a range and chosen columns into a portable worksheet
 table for equation bindings, joins and investigations.
 

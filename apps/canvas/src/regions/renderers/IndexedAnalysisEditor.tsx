@@ -7,6 +7,7 @@ import {
   type IndexedAnalysis,
 } from "../indexedAnalysis";
 import { comparisons, summaries } from "../querySchema";
+import type { IndexedFilter } from "../indexedSelection";
 import type { IndexedCsv } from "../indexedCsv";
 import { columnLabels, Column } from "./LiveQueryEditor";
 import { CustomVisualEditor } from "./CustomVisual";
@@ -21,6 +22,7 @@ import "../styles/indexedAnalysis.css";
 type Props = {
   source: IndexedCsv;
   analysis?: IndexedAnalysis;
+  linked?: IndexedFilter;
   save: (analysis: IndexedAnalysis | null) => void;
   close: () => void;
 };
@@ -302,6 +304,7 @@ function Summary({
 export function IndexedAnalysisEditor({
   source,
   analysis,
+  linked,
   save,
   close,
 }: Props) {
@@ -362,7 +365,7 @@ export function IndexedAnalysisEditor({
     warning = (e as Error).message;
   }
   const reading = useAnalysisResult(
-    { source, analysis: draft },
+    { source, analysis: draft, linked },
     0,
     undefined,
     true,
@@ -524,7 +527,7 @@ export function IndexedAnalysisEditor({
         </div>
         <section className="ia-preview">
           <div className="ia-bar">
-            <strong>Preview</strong>
+            <strong>Preview{linked && " · linked selection"}</strong>
             {!visual ? (
               <button disabled={!output.length} onClick={editChart}>
                 <Plus size={14} />

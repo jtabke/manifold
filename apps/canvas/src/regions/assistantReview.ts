@@ -253,15 +253,43 @@ export function assistantReviewChanges(
   }
   for (const { id, before, after } of canvas.indexedViews ?? []) {
     const analysisChanged = !sameJson(before?.analysis, after?.analysis);
-    const viewChanged = !sameJson(before?.view, after?.view);
-    add(
+    const viewChanged = !sameJson(before?.view ?? null, after?.view ?? null);
+    const linksChanged = !sameJson(before?.links, after?.links);
+    const placement = changes.get(id);
+    const change = add(
       id,
-      analysisChanged ? "Indexed CSV analysis" : "Indexed CSV view",
+      linksChanged
+        ? "Linked CSV analysis"
+        : analysisChanged
+          ? "Indexed CSV analysis"
+          : "Indexed CSV view",
       (after ?? before!).name,
       before,
       after,
-      ({ view, xHeader, yHeader, analysis }) => {
+      ({ view, xHeader, yHeader, analysis, links }) => {
         const parts: string[] = [];
+        if (linksChanged) {
+          if (!links) parts.push("Independent");
+          else {
+            parts.push(links.ids.length + " linked views");
+            const choice = links.selection;
+            if (choice) {
+              if ("row" in choice) parts.push("Source row " + choice.row);
+              else if ("keys" in choice)
+                parts.push(
+                  choice.keys.length
+                    ? "Group " + JSON.stringify(choice.keys)
+                    : "All matching rows",
+                );
+              else
+                parts.push(
+                  "c" + choice.x + " " + choice.xRange.join("–"),
+                  "c" + choice.y + " " + choice.yRange.join("–"),
+                );
+            } else if (links.driver) parts.push("Filtered by linked selection");
+            else parts.push("No selection");
+          }
+        }
         if (viewChanged)
           parts.push(
             view
@@ -299,6 +327,8 @@ export function assistantReviewChanges(
         return parts.join(" · ");
       },
     );
+    if (placement?.at) change.at = placement.at;
+    if (placement?.previousAt) change.previousAt = placement.previousAt;
   }
   for (const { id, before, after } of canvas.csvViews ?? []) {
     add(

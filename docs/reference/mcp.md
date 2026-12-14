@@ -258,6 +258,66 @@ continuation. The outer `indexedCsv.columns` selects returned values
 from the result schema. Long text supports the same `valueOffset` reads
 as raw rows. File access and refresh stay under user control.
 
+### Link indexed analyses
+
+Read `capabilities.canvas.indexedLinks`. Each linked card is a separate
+dataset region with its own saved analysis. After saving the grouped power
+example above, these edits add a scatter plot and select batch B on the
+original chart.
+
+```json
+[
+  {
+    "operation": "addLinkedAnalysis",
+    "dataset": "<id>",
+    "analysis": {
+      "columns": [1, 2],
+      "visual": {"layers": [{"mark": "point", "x": 0, "y": 1}]}
+    },
+    "as": "scatter"
+  },
+  {
+    "operation": "setIndexedSelection",
+    "dataset": "<id>",
+    "selection": {"keys": ["B"]}
+  }
+]
+```
+
+Omit `analysis` to create a detail table with the same columns, formulas
+and filters. Supply `at` to position the new card. Later edits in the same
+batch can refer to `$scatter`. After applying the batch, read the new ID
+from the edit result's aliases or `inspect_canvas.indexedDatasets`.
+Each linked entry includes `links.ids` for all members, including itself.
+An active selection adds `links.driver`, the ID of the card controlling
+the filter. Its own entry also includes `links.selection`.
+
+Read the scatter plot with `indexedCsv: {dataset: "<scatter-id>", analysis: true}`.
+The result reports `filteredBy` with the original card ID. Only records 2
+and 4 contribute. Saved and preview analyses on peers apply the driver's
+filters and selection before their own calculations and aggregation.
+The driver retains its full analysis. Raw rows and simple scatter views
+remain independent. Sampled marks do not determine which records match.
+
+To change the driver, use `setIndexedSelection` with the new card's
+`dataset` ID and one of the following `selection` values.
+
+- `{"keys":["B"]}` matches typed keys in `group.by` order. Copy the
+  key values from the result, excluding the aggregate. Use `[]` for a
+  single summary with no grouping columns.
+- `{"row":4}` selects one ungrouped result by its one-based `sourceRow`.
+- `{"x":0,"y":1,"xRange":[11,14],"yRange":[2.5,3.5]}` selects an
+  inclusive rectangle on an ungrouped chart. Use the layer's column
+  indices and displayed values, including for logarithmic axes.
+  In the example this would update the original mean to 42 W for B.
+- `null` clears the selection from any linked card.
+
+Use `unlinkIndexedAnalysis` with `dataset` to detach a card and keep its
+analysis. Removing an analysis also detaches that card. Editing the
+driving analysis clears its selection. A user refresh updates the linked
+cards together and clears the selection. The usual review, document
+conflict checks and Undo apply.
+
 ### Plot embedded CSVs
 
 To visualize an embedded CSV directly, read `capabilities.canvas.visualizations.csv`

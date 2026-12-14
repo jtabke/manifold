@@ -59,6 +59,7 @@ function scale(values: Value[], log = false) {
   return {
     bounds: lo === hi ? compact(lo) : compact(lo) + "–" + compact(hi),
     ticks: axis.ticks(5),
+    value: axis.value,
     ratio: (v: Value) => axis.fraction(Number(v)),
   };
 }
@@ -98,6 +99,9 @@ function compose(table: LiveTable, spec: CustomVisualSpec) {
         (spec[k === "x" ? "xLabel" : "yLabel"] ?? names.join(" · ")) +
         (log ? " (log)" : ""),
       ticks: s.ticks,
+      valueAt: s.value
+        ? (pixel: number) => s.value((pixel - from) / (to - from))
+        : undefined,
       position: (v: Value) => from + (to - from) * s.ratio(v),
     };
   };
@@ -222,7 +226,15 @@ type Scene = ReturnType<typeof compose>;
 type Series = Scene["series"][number];
 type Mark = Series["marks"][number];
 type Choice = { layer: number; index: number };
+type BrushRange = {
+  x: number;
+  y: number;
+  xRange: [number, number];
+  yRange: [number, number];
+};
 type Props = {
+  linked?: boolean;
+  brush?: { range?: BrushRange; select: (range: BrushRange) => void };
   table: LiveTable;
   spec: CustomVisualSpec;
   selection: LiveView["selection"];
@@ -412,7 +424,141 @@ export function CustomVisual(props: Props) {
   if (typeof scene === "string") return <small>{scene}</small>;
   return <Chart {...props} scene={scene} />;
 }
+type PlotEvent = React.PointerEvent<SVGSVGElement>;
+function position(e: PlotEvent) {
+  const matrix = e.currentTarget.getScreenCTM();
+  if (!matrix) return;
+  return new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
+}
+
+// Use the numeric scale of the rendered chart, including its log transform.
+// Capturing on the pressed SVG element preserves ordinary mark clicks while
+// allowing a brush that starts on a mark to finish outside the plot.
+function useBrush(scene: Scene, brush: Props["brush"]) {
+  const { X, Y, series } = scene;
+  const [index, setIndex] = useState(() =>
+    Math.max(
+      0,
+      series.findIndex(
+        ({ layer }) => layer.x === brush?.range?.x && layer.y === brush.range.y,
+      ),
+    ),
+  );
+  const [drag, setDrag] = useState<{
+    id: number;
+    start: DOMPoint;
+    end: DOMPoint;
+    scene: Scene;
+    x: number;
+    y: number;
+  }>();
+  const suppressClick = useRef(false);
+  const enabled = brush && !!X.valueAt && !!Y.valueAt;
+  const layer = series[index]?.layer ?? series[0].layer;
+  const range = enabled && brush.range;
+  const moving = drag && drag.scene === scene && enabled ? drag : undefined;
+  const start =
+    moving?.start ??
+    (range
+      ? { x: X.position(range.xRange[0]), y: Y.position(range.yRange[0]) }
+      : undefined);
+  const end =
+    moving?.end ??
+    (range
+      ? { x: X.position(range.xRange[1]), y: Y.position(range.yRange[1]) }
+      : undefined);
+  const clampX = (n: number) => Math.max(left, Math.min(right, n));
+  const clampY = (n: number) => Math.max(top, Math.min(bottom, n));
+  const rect = start && end && (
+    <rect
+      className="cv-brush"
+      pointerEvents="none"
+      x={clampX(Math.min(start.x, end.x))}
+      y={clampY(Math.min(start.y, end.y))}
+      width={Math.abs(clampX(start.x) - clampX(end.x))}
+      height={Math.abs(clampY(start.y) - clampY(end.y))}
+    />
+  );
+  const down = (e: PlotEvent) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    suppressClick.current = false;
+    if (!enabled || e.shiftKey) return;
+    const p = position(e);
+    if (!p) return;
+    // Leave a little room around the axes to include observations at a log-scale edge.
+    if (
+      p.x < left - 12 ||
+      p.x > right + 12 ||
+      p.y < top - 12 ||
+      p.y > bottom + 12
+    )
+      return;
+    (e.target as Element).setPointerCapture(e.pointerId);
+    setDrag({
+      id: e.pointerId,
+      start: p,
+      end: p,
+      scene,
+      x: layer.x,
+      y: layer.y,
+    });
+  };
+  const move = (e: PlotEvent) => {
+    if (moving?.id !== e.pointerId) return false;
+    const end = position(e);
+    if (end) setDrag({ ...moving, end });
+    return true;
+  };
+  const up = (e: PlotEvent) => {
+    if (moving?.id !== e.pointerId || !brush || !X.valueAt || !Y.valueAt)
+      return false;
+    setDrag(undefined);
+    const end = position(e);
+    if (!end) return true;
+    const { start, x, y } = moving;
+    if (Math.hypot(end.x - start.x, end.y - start.y) < 4) return false;
+    suppressClick.current = true;
+    brush.select({
+      x,
+      y,
+      xRange: [
+        X.valueAt(Math.min(start.x, end.x)),
+        X.valueAt(Math.max(start.x, end.x)),
+      ],
+      yRange: [
+        Y.valueAt(Math.max(start.y, end.y)),
+        Y.valueAt(Math.min(start.y, end.y)),
+      ],
+    });
+    return true;
+  };
+  const cancel = (e: PlotEvent) => {
+    if (moving?.id === e.pointerId) setDrag(undefined);
+  };
+  const hint = enabled && (
+    <label className="cv-brush-hint">
+      Drag to filter by range
+      {series.some((s) => s.layer.x !== layer.x || s.layer.y !== layer.y) && (
+        <select
+          aria-label="Range layer"
+          value={index}
+          onChange={(e) => setIndex(Number(e.target.value))}
+        >
+          {series.map((s, i) => (
+            <option key={i} value={i}>
+              {i + 1} · {s.name}
+            </option>
+          ))}
+        </select>
+      )}
+    </label>
+  );
+  return { enabled, down, move, up, cancel, hint, rect, suppressClick };
+}
+
 function Chart({
+  linked,
+  brush,
   table,
   spec,
   selection,
@@ -447,13 +593,10 @@ function Chart({
       ),
     ].join(" · ");
   };
-  const locate = (e: React.PointerEvent<SVGSVGElement>) => {
-    const matrix = e.currentTarget.getScreenCTM();
-    if (!matrix) return;
-    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(
-      matrix.inverse(),
-    );
-    return nearest(scene, p.x, p.y);
+  const area = useBrush(scene, brush);
+  const locate = (e: PlotEvent) => {
+    const p = position(e);
+    return p && nearest(scene, p.x, p.y);
   };
   const total = series.reduce(
     (n, s) => n + table.rows.length - s.marks.length,
@@ -490,6 +633,7 @@ function Chart({
           ))}
         </div>
       )}
+      {area.hint}
       <small>{Y.label}</small>
       <div className="cv-plot">
         <svg viewBox={`0 0 ${width} ${height}`} aria-hidden>
@@ -521,7 +665,10 @@ function Chart({
             Y.label +
             " by " +
             X.label +
-            ". Left and right inspect rows. Up and down change layers. Enter selects. Shift+Enter toggles."
+            ". Left and right inspect rows. Up and down change layers. " +
+            (linked
+              ? "Enter filters linked views. Shift+Enter inspects the source."
+              : "Enter selects. Shift+Enter toggles.")
           }
           onKeyDown={(e) => {
             const { index, layer: i } = active;
@@ -557,32 +704,31 @@ function Chart({
             else return;
             e.preventDefault();
           }}
-          onPointerMove={
-            dense
-              ? (e) => {
-                  const next = locate(e);
-                  if (
-                    next &&
-                    (active.layer !== next.layer || active.index !== next.index)
-                  )
-                    cursor(next);
-                }
-              : undefined
-          }
-          onPointerUp={
-            dense
-              ? (e) => {
-                  if (e.button !== 0) return;
-                  const next = locate(e);
-                  if (next)
-                    select(
-                      table.rows[series[next.layer].marks[next.index].row]
-                        .sources,
-                      e.shiftKey,
-                    );
-                }
-              : undefined
-          }
+          style={area.enabled ? { touchAction: "none" } : undefined}
+          onPointerDown={area.down}
+          onPointerCancel={area.cancel}
+          onLostPointerCapture={area.cancel}
+          onClickCapture={(e) => {
+            if (area.suppressClick.current) e.stopPropagation();
+          }}
+          onPointerMove={(e) => {
+            if (area.move(e) || !dense) return;
+            const next = locate(e);
+            if (
+              next &&
+              (active.layer !== next.layer || active.index !== next.index)
+            )
+              cursor(next);
+          }}
+          onPointerUp={(e) => {
+            if (e.button !== 0 || area.up(e) || !dense) return;
+            const next = locate(e);
+            if (next)
+              select(
+                table.rows[series[next.layer].marks[next.index].row].sources,
+                e.shiftKey,
+              );
+          }}
         >
           {!dense &&
             series.map((s, i) => (
@@ -606,6 +752,7 @@ function Chart({
                 ))}
               </g>
             ))}
+          {area.rect}
           <circle
             className="cv-focus"
             cx={point.x}
@@ -625,7 +772,11 @@ function Chart({
         aria-live="polite"
         data-calculated-row={point.row}
         aria-pressed={chosen.has(point.row)}
-        title="Select this row. Shift-click to toggle."
+        title={
+          linked
+            ? "Filter linked views. Shift-click to inspect."
+            : "Select this row. Shift-click to toggle."
+        }
         onClick={(e) => select(row.sources, e.shiftKey)}
       >
         {detail(layer, point.row)}
