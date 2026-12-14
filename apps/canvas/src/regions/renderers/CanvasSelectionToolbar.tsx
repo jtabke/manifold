@@ -37,9 +37,17 @@ export function CanvasSelectionToolbar({
       const sx = bounds.x * scale - scroll.x,
         sy = bounds.y * scale - scroll.y;
       const x = Math.max(margin, Math.min(right, sx));
+      const end = Math.max(
+        margin,
+        Math.min(right, sx + bounds.width * scale - width),
+      );
       const candidates = [
         { x, y: sy - height - gap },
         { x, y: sy + bounds.height * scale + gap },
+        // A wide toolbar can fit beside a neighboring plot when its other
+        // edge is aligned with the selection.
+        { x: end, y: sy - height - gap },
+        { x: end, y: sy + bounds.height * scale + gap },
         { x: sx + bounds.width * scale + gap, y: sy },
         { x: sx - width - gap, y: sy },
       ];

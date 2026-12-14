@@ -134,7 +134,8 @@ an in-app floating presentation; other panels remain docked.
 
 Choose **Insert → Live view** to start empty. To start with existing objects,
 select worksheet values, notes, plots or datasets together and choose
-**Create live view**. The same command appears in search. A new view links
+**Live view** on the selection toolbar. Search for **Create live view**
+to run the same command. A new view links
 to the sources at their existing positions. You can move it with the left
 grip or resize it from the bottom corner. Use **Edit layout** for its title,
 size and column count. The panels wrap when the view narrows.

@@ -6,6 +6,7 @@ import { expect } from "@playwright/test";
 import { openCanvasPage, withCanvasBrowser } from "./browser-harness.mjs";
 import { readWorkspace } from "./browser-workspace.mjs";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
+import { RegionSession } from "../src/regions/document.ts";
 import { heater } from "./visualization-fixture.mjs";
 await withCanvasBrowser(async (browser) => {
   const { session, dataset, power, id } = heater();
@@ -155,6 +156,80 @@ await withCanvasBrowser(async (browser) => {
   await expect(page.locator(".lv-card")).toHaveCount(1);
   await expect.poll(async () => (await read()).plots[0].study).toBeUndefined();
   expect(errors).toEqual([]);
+  await page.close();
+
+  const pair = new RegionSession();
+  pair.write(pair.create({ x: 45, y: 80 }), "length = 2 m");
+  pair.write(pair.create({ x: 45, y: 170 }), "width = 3 m");
+  const selected = await openCanvasPage(browser, {
+    storage: legacyWorkspace(pair.state, []),
+    viewport: { width: 838, height: 960 },
+  });
+  pair.dispose();
+  const inputs = selected.page.locator('.er-region[data-kind="quantity"]');
+  await inputs.first().click();
+  await inputs.last().click({ modifiers: ["Shift"] });
+  await button("Create live view", selected.page).click();
+  await expect(selected.page.locator(".lv-reading strong")).toHaveText([
+    "2 m",
+    "3 m",
+  ]);
+  await button("Undo", selected.page).click();
+  await expect(selected.page.locator(".lv-card")).toHaveCount(0);
+  await expect(inputs).toHaveCount(2);
+  expect(selected.errors).toEqual([]);
+  await selected.page.close();
+
+  const large = new RegionSession();
+  const source = large.importData(
+    "run.csv",
+    [
+      "time [s],power [W]",
+      ...Array.from({ length: 16000 }, (_, i) => i + "," + (i % 70)),
+    ].join("\n"),
+    { x: 1340, y: 110 },
+  );
+  large.createLiveView(
+    {
+      title: "Sweep",
+      width: 870,
+      height: 600,
+      columns: 2,
+      panels: [
+        { kind: "scatter", id: "points", query: { source } },
+        { kind: "table", id: "records", query: { source } },
+        { kind: "line", id: "path", query: { source } },
+        { kind: "bar", id: "bars", query: { source } },
+      ],
+    },
+    { x: 100, y: 85 },
+  );
+  const dense = await openCanvasPage(browser, {
+    storage: legacyWorkspace(large.state, []),
+  });
+  large.dispose();
+  const panel = dense.page.locator('[data-panel="points"]');
+  await expect(dense.page.locator('[data-dense-count="16000"]')).toHaveCount(3);
+  const chart = panel.locator(".lv-chart svg");
+  expect(await chart.locator("*").count()).toBeLessThan(60);
+  await chart.press("End");
+  await chart.press("Enter");
+  await expect(panel.locator(".lv-point")).toContainText("Row 16000");
+  const last = dense.page.locator(
+    '[data-calculated-row="15999"][data-chosen="true"]',
+  );
+  await button("Show selection", dense.page).click();
+  await expect(last).toHaveCount(1);
+  await chart.press("Home");
+  await expect(panel.locator(".lv-point")).toContainText("Row 1 ");
+  // Use the focused point's actual coordinates to exercise pointer hit testing.
+  const dot = await chart.locator(".lv-probe").boundingBox();
+  await dense.page.mouse.click(dot.x + dot.width / 2, dot.y + dot.height / 2);
+  await button("Show selection", dense.page).click();
+  await expect(
+    dense.page.locator('tr[data-calculated-row="0"]'),
+  ).toHaveAttribute("data-chosen", "true");
+  expect(dense.errors).toEqual([]);
 });
 console.log(
   "Canvas composition, unit-aware prediction, linked chart selection, persistence and pinned investigation Undo pass.",

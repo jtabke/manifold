@@ -4367,13 +4367,15 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     }
   }, [choosingOverlap, overlaps.ids]);
   const actionMenuItems = [
-    ...menuCommands,
+    // Keep the numbered Undo and All actions shortcuts in their usual slots.
+    ...menuCommands.filter((command) => command.id !== "view.create"),
     ...globalCommands.filter(
       (command) =>
         ["canvas.fit", "canvas.undo", "search.open", "help.shortcuts"].includes(
           command.id,
         ) && !menuCommands.some((item) => item.id === command.id),
     ),
+    ...menuCommands.filter((command) => command.id === "view.create"),
   ].map((command) => presentCommand(command, executeCommand));
   const listActions = [
     ...actionMenuItems,
@@ -7520,8 +7522,12 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                       page.regions.some((r) => r.id === id) ||
                       page.plots.some((plot) => plot.id === id),
                   ) && (
-                    <button onClick={() => createLiveView(canvasSelection)}>
-                      Create live view
+                    <button
+                      aria-label="Create live view"
+                      title="Create live view from selection"
+                      onClick={() => createLiveView(canvasSelection)}
+                    >
+                      Live view
                     </button>
                   )}
                 {selectedFrames.length > 1 && (
