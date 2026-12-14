@@ -1,0 +1,47 @@
+.ds .ds-grid,
+.ds .ds-trade-plot {
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+}
+.ds-grid:focus-visible {
+  outline: 2px solid var(--canvas-accent);
+  outline-offset: 2px;
+}
+.ds-brush-rect {
+  box-sizing: border-box;
+  pointer-events: none;
+  position: absolute;
+  border: 1px solid var(--canvas-accent);
+  background-color: color-mix(in srgb, var(--canvas-accent) 20%, transparent);
+  box-shadow: 0 0 0 1px var(--canvas-bg);
+}
+.ds-grid .ds-brushed {
+  fill: var(--canvas-accent);
+  fill-opacity: 0.38;
+  stroke: var(--canvas-text);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.ds-reference {
+  position: absolute;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--canvas-accent);
+  box-sizing: border-box;
+  width: 19px;
+  height: 19px;
+  box-shadow: 0 0 0 1px var(--canvas-bg);
+  border-radius: 3px;
+}
+.ds-reference b {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  font-size: 11px;
+  border-radius: 4px;
+  color: var(--canvas-on-accent);
+  background: var(--canvas-accent-strong);
+}

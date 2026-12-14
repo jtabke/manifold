@@ -31,7 +31,7 @@
 }
 .ds-trade-plot {
   position: relative;
-  height: 206px;
+  height: var(--ds-chart-height, 320px);
   border-radius: 6px;
   background-color: var(--canvas-surface);
   cursor: crosshair;
@@ -60,6 +60,11 @@
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
   opacity: 0.6;
+}
+.ds-trade-plot .ds-brushed {
+  color: var(--canvas-text);
+  stroke-width: 11;
+  opacity: 0.75;
 }
 .ds-trade-failed {
   color: var(--canvas-danger);

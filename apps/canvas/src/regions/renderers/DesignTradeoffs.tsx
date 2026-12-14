@@ -1,4 +1,4 @@
-import { useMemo, useState, type MouseEvent } from "react";
+import { useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import type {
   DesignPoint,
@@ -7,6 +7,12 @@ import type {
   designSpaceOptions,
 } from "../designSpace";
 import { fmt } from "./designFormatting";
+import {
+  ReferenceMarker,
+  useDesignGesture,
+  type BrushControls,
+  type Position,
+} from "./DesignGesture";
 import "../styles/designTradeoffs.css";
 
 type Context = {
@@ -166,13 +172,15 @@ function projectScores(
 }
 
 type Dot = ReturnType<typeof projectScores>["dots"][number];
-function nearest(e: MouseEvent<HTMLDivElement>, dots: Dot[]) {
-  const box = e.currentTarget.getBoundingClientRect();
+function nearest(
+  { u, v, width, height }: Position & { width: number; height: number },
+  dots: Dot[],
+) {
   let distance = Infinity;
   let closest = dots[0];
   for (const dot of dots) {
-    const dx = e.clientX - box.left - (dot.u / 100) * box.width;
-    const dy = e.clientY - box.top - (dot.v / 100) * box.height;
+    const dx = (u - dot.u) * width;
+    const dy = (v - dot.v) * height;
     const next = dx * dx + dy * dy;
     if (next < distance || (next === distance && dot.group === "frontier")) {
       distance = next;
@@ -189,25 +197,59 @@ export function TradeoffChart({
   result,
   pick,
   caseName,
-}: Context & {
-  point: DesignPoint;
-  result: Comparison;
-  pick: (index: number) => void;
-  caseName?: string;
-}) {
+  brushMode,
+  brush,
+}: Context &
+  BrushControls & {
+    point: DesignPoint;
+    result: Comparison;
+    pick: (index: number) => void;
+    caseName?: string;
+  }) {
   const goals = [space.objective, ...(space.objectives ?? [])];
   const outputs = goals.map((g) => options.outputs.find((o) => o.id === g.id)!);
   const [[x, y], axes] = useState([0, 1]);
   const [includeFailed, show] = useState(false);
   const showFailed = includeFailed || !result.frontier.length;
-  const [hint, preview] = useState<Dot>();
+  const [hint, preview] = useState<number>();
   const { dots, frontier, paths, horizontal, vertical } = useMemo(
     () => projectScores(result, x, y, showFailed),
     [result, x, y, showFailed],
   );
   const current = dots.find((d) => d.index === point.index);
   const hover =
-    hint && hint !== current && dots.includes(hint) ? hint : undefined;
+    hint === undefined || hint === point.index
+      ? undefined
+      : dots.find((d) => d.index === hint);
+  const reference =
+    space.reference === undefined
+      ? undefined
+      : dots.find((d) => d.index === space.reference);
+  const marked = useMemo(() => {
+    if (!space.selection?.length) return "";
+    const ids = new Set(space.selection);
+    return dots
+      .filter((d) => ids.has(d.index))
+      .map((d) => "M" + d.u.toFixed(4) + " " + d.v.toFixed(4) + "h0")
+      .join("");
+  }, [dots, space.selection]);
+  const { handlers, rectangle } = useDesignGesture({
+    index: point.index,
+    selection: space.selection,
+    brushMode,
+    brush,
+    pick,
+    visible: !!current,
+    hit: (p) => nearest(p, dots).index,
+    hover: preview,
+    within: ({ left, top, right, bottom }) =>
+      dots
+        .filter(
+          (d) => d.u >= left && d.u <= right && d.v >= top && d.v <= bottom,
+        )
+        .map((d) => d.index)
+        .sort((a, b) => a - b),
+  });
   const title = (i: number) => {
     const g = goals[i];
     return (
@@ -242,12 +284,6 @@ export function TradeoffChart({
           {caseName && " in this case"}
         </small>
       </h3>
-      {caseName && (
-        <small>
-          Scores and eligibility reflect this case only. Keep requires passing
-          every case.
-        </small>
-      )}
       {goals.length > 2 && (
         <div className="ds-line">
           {[x, y].map((idx, i) => (
@@ -269,18 +305,6 @@ export function TradeoffChart({
           ))}
         </div>
       )}
-      {frontier.length ? (
-        <small>
-          No other eligible sample improves a frontier point without sacrificing
-          another goal.
-          {goals.length > 2 && " All goals count, including hidden axes."}
-        </small>
-      ) : (
-        <small>
-          No design qualified for the frontier. Review unresolved scores and
-          failed checks.
-        </small>
-      )}
       {dots.length ? (
         <div className="ds-trade">
           <small>{title(y)}</small>
@@ -295,11 +319,11 @@ export function TradeoffChart({
             tabIndex={0}
             className="ds-trade-plot"
             aria-label="Trade-off plot"
-            aria-description="Use left and right to step through the frontier, or up and down for all visible points."
-            onClick={(e) => pick(nearest(e, dots).index)}
-            onMouseMove={(e) => preview(nearest(e, dots))}
-            onMouseLeave={() => preview(undefined)}
+            aria-description="Use left and right for the frontier, up and down for visible points. Shift-drag to select a region. Space toggles a point."
+            {...handlers}
             onKeyDown={(e) => {
+              handlers.onKeyDown(e);
+              if (e.defaultPrevented) return;
               if (
                 ![
                   "ArrowLeft",
@@ -312,6 +336,7 @@ export function TradeoffChart({
               )
                 return;
               e.preventDefault();
+              e.stopPropagation();
               preview(undefined);
               move(e.key);
             }}
@@ -323,10 +348,13 @@ export function TradeoffChart({
               height="100%"
               aria-hidden="true"
             >
+              {marked && <path className="ds-brushed" d={marked} />}
               <path className="ds-trade-failed" d={paths.failed} />
               <path className="ds-trade-other" d={paths.other} />
               <path className="ds-trade-front" d={paths.frontier} />
             </svg>
+            {rectangle}
+            {reference && <ReferenceMarker {...reference} />}
             {current && (
               <i style={{ left: current.u + "%", top: current.v + "%" }} />
             )}
@@ -377,45 +405,27 @@ export function TradeoffChart({
           </label>
         )}
       </div>
-      {dots.length > 0 && (
-        <small>
-          Click a point or use ↑ ↓ to step through samples.
-          {!!frontier.length && " Use ← → for the frontier."}
-        </small>
-      )}
-      <div aria-live="polite">
-        <h3>
-          Point #{point.index}{" "}
-          <small>
-            {current?.group === "frontier"
-              ? "On frontier"
-              : point.pass
-                ? "Dominated"
-                : point.pass === null
-                  ? "Unresolved"
-                  : "Failed checks"}
-            {caseName && " · " + caseName}
-          </small>
-        </h3>
-        {goals.map((g, i) => {
-          const worst = point.worstCases[i];
-          return (
-            <div className="ds-row" key={g.id}>
-              <span>
-                {title(i)}
-                {g.mode === "target" && " · target " + fmt(g.target!)}
-              </span>
-              <b>
-                {score(point, i)}
-                {worst !== null &&
-                  !caseName &&
-                  point.cases.length > 1 &&
-                  " · " + point.cases[worst].name}
-              </b>
-            </div>
-          );
-        })}
-      </div>
+      <small aria-live="polite">
+        #{point.index} ·{" "}
+        {current?.group === "frontier"
+          ? "On frontier"
+          : point.pass
+            ? "Dominated"
+            : point.pass === null
+              ? "Unresolved"
+              : "Failed checks"}
+        {goals.length > 2 && " · All goals count"}
+        {space.reference !== undefined &&
+          !reference &&
+          " · A hidden in this view"}
+        {caseName && " · Keep requires every case"}
+        {!!dots.length &&
+          (brushMode
+            ? " · Drag to select"
+            : frontier.length
+              ? " · ← → frontier, ↑ ↓ samples"
+              : " · ↑ ↓ samples")}
+      </small>
     </section>
   );
 }
