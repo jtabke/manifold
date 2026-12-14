@@ -62,9 +62,14 @@ try {
   assert.equal(shelf.properties.ids.uniqueItems, true);
   assert.equal(shelf.properties.ids.minItems, 1);
   assert.equal(shelf.additionalProperties, false);
+  const goals = shelf.properties.tradeSpace;
+  assert.deepEqual(goals.required, ["x", "y", "xMode", "yMode"]);
+  assert.deepEqual(goals.properties.xMode.enum, ["min", "max"]);
+  assert.deepEqual(goals.properties.yMode.enum, ["min", "max"]);
+  assert.equal(goals.additionalProperties, false);
   assert.match(
     assistant.tool("sweep", "capabilities", {}).canvas.designScenarios,
-    /candidateShelf.*candidates.*fromScenario.*keepInputs/,
+    /candidateShelf.*candidates\.metrics\.items.*candidates\.tradeSpace.*dominatedBy.*frontier.*fromScenario.*keepInputs/,
   );
   assert.equal(schema.properties.value.type, "number");
   assert.equal(schema.properties.reference.type, "number");
@@ -416,8 +421,32 @@ try {
     value: 15,
     others: [{ input: resistance, value: 9 }],
   };
+  const tradeSpace = { x: width, y: power, xMode: "min", yMode: "max" };
+  const shortlist = { ids: ["original", seed], tradeSpace };
+  const discovery = call("inspect_canvas", {
+    candidates: { ids: [seed] },
+  }).candidates;
+  assert.equal(discovery.tradeSpace, undefined);
+  assert.equal(
+    discovery.rows.some((r) => r.id === width),
+    false,
+  );
+  assert.deepEqual(
+    discovery.metrics.items.find((m) => m.id === width),
+    {
+      id: width,
+      label: "width",
+      kind: "quantity",
+      unit: "mm",
+    },
+  );
+  assert.equal(discovery.metrics.items.find((m) => m.id === power).unit, "W");
+  assert.equal(
+    discovery.metrics.items.some((m) => m.id === check),
+    false,
+  );
   const withTrial = call("inspect_canvas", {
-    candidates: { ids: ["original", seed] },
+    candidates: shortlist,
     exploration: trialRequest,
   });
   const matrix = withTrial.candidates;
@@ -439,6 +468,42 @@ try {
   assert.equal(withTrial.exploration.trial.keepInputs.length, 4);
   assert.equal(withTrial.exploration.working, undefined);
   assert.equal(withTrial.working, undefined);
+  const trade = matrix.tradeSpace;
+  assert.deepEqual(trade.goals, tradeSpace);
+  assert.deepEqual(trade.frontier, ["original"]);
+  assert.deepEqual(
+    trade.points.map(({ id, x, status }) => [id, x, status]),
+    [
+      ["trial", 5, "failed"],
+      ["original", 3, "frontier"],
+      [seed, 5, "dominated"],
+    ],
+  );
+  assert.equal(trade.points[0].trial, true);
+  assert.equal(trade.points[0].y, 25);
+  assert.equal(trade.points[0].checks[0].id, check);
+  assert.equal(trade.points[0].checks[0].pass, false);
+  assert.equal(trade.points[0].checks[0].margin, "1 W over");
+  assert.equal(trade.points[1].active, true);
+  assert.equal(trade.points[2].dominatedBy, "original");
+  const exact = call("inspect_canvas", {
+    candidates: shortlist,
+    exploration: { ...request, value: 12.04 },
+  }).candidates.tradeSpace;
+  assert.deepEqual(exact.frontier, ["trial"]);
+  assert.ok(Math.abs(exact.points[0].y - 12.04 ** 2 / 8) < 1e-12);
+  assert.equal(exact.points[1].dominatedBy, "trial");
+  const unresolvedPoint = call("inspect_canvas", {
+    candidates: { ...shortlist, tradeSpace: { ...tradeSpace, y: gap } },
+    exploration: {
+      ...request,
+      value: 16,
+      others: [{ input: resistance, value: 16 }],
+    },
+  }).candidates.tradeSpace.points[0];
+  assert.equal(unresolvedPoint.status, "unresolved");
+  assert.equal(unresolvedPoint.y, undefined);
+  assert.match(unresolvedPoint.yError, /zero/i);
   for (const candidates of [
     { ids: [] },
     { ids: [seed, seed] },
@@ -446,6 +511,13 @@ try {
     { ids: seed },
     { ids: [null] },
     { ids: [seed], apply: true },
+    { ...shortlist, tradeSpace: null },
+    { ...shortlist, tradeSpace: { ...tradeSpace, x: power } },
+    { ...shortlist, tradeSpace: { ...tradeSpace, y: check } },
+    { ...shortlist, tradeSpace: { ...tradeSpace, x: "missing" } },
+    { ...shortlist, tradeSpace: { ...tradeSpace, xMode: "target" } },
+    { ...shortlist, tradeSpace: { x: width, y: power, xMode: "min" } },
+    { ...shortlist, tradeSpace: { ...tradeSpace, selected: seed } },
   ])
     assert.throws(() => call("inspect_canvas", { candidates }));
   for (const overrides of [
@@ -463,6 +535,7 @@ try {
   assert.equal(session.state.active, "original");
   const candidates = { ids: [seed, branch, "original"] };
   const table = call("inspect_canvas", { candidates }).candidates;
+  assert.deepEqual(table.metrics, discovery.metrics);
   assert.deepEqual(
     table.columns.map((c) => c.id),
     candidates.ids,
@@ -489,18 +562,55 @@ try {
           scenarioIds: candidates.ids,
           filter: "all",
           query: "",
+          tradeSpace: { ...tradeSpace, selected: seed },
         },
       }),
     },
     { scope: "read" },
   );
   try {
+    const beforeRead = session.document;
+    const capabilities = await reader.call("read", "capabilities", {});
+    assert.match(capabilities.canvas.designScenarios, /candidates\.tradeSpace/);
     const page = await reader.call("read", "inspect_canvas", {
       candidates,
       offset: 1,
       limit: 2,
     });
     assert.deepEqual(page.attention.candidateShelf.scenarioIds, candidates.ids);
+    const { selected, ...axes } = page.attention.candidateShelf.tradeSpace;
+    assert.equal(selected, seed);
+    assert.deepEqual(axes, tradeSpace);
+    const mapped = await reader.call("read", "inspect_canvas", {
+      candidates: {
+        ids: page.attention.candidateShelf.scenarioIds,
+        tradeSpace: { ...axes, x: supply, y: resistance },
+      },
+    });
+    assert.deepEqual(
+      mapped.candidates.tradeSpace.points.map(({ id, x, y }) => [id, x, y]),
+      [
+        [seed, 13, 10],
+        [branch, 15, 9],
+        ["original", 12, 8],
+      ],
+    );
+    assert.deepEqual(page.candidates.metrics, {
+      items: table.metrics.items.slice(1, 3),
+      pagination: {
+        offset: 1,
+        limit: 2,
+        total: table.metrics.items.length,
+        hasMore: true,
+      },
+    });
+    const ranked = await reader.call("read", "inspect_canvas", {
+      candidates: { ...shortlist, tradeSpace: axes },
+      exploration: trialRequest,
+      offset: 1,
+      limit: 1,
+    });
+    assert.deepEqual(ranked.candidates.tradeSpace, trade);
     assert.deepEqual(page.candidates.rows, table.rows.slice(1, 3));
     assert.deepEqual(page.candidates.pagination, {
       offset: 1,
@@ -517,6 +627,12 @@ try {
         candidates: { ids: ["missing"] },
       }),
     );
+    await assert.rejects(
+      reader.call("read", "inspect_canvas", {
+        candidates: { ...shortlist, tradeSpace: { ...axes, yMode: "target" } },
+      }),
+    );
+    assert.equal(session.document, beforeRead);
   } finally {
     reader.close();
   }

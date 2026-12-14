@@ -63,6 +63,10 @@ import {
   type AssistantExploration,
 } from "./assistantExploration.ts";
 import { candidateComparison } from "./candidateDesigns.ts";
+import {
+  candidateMetrics,
+  candidateTradeSpace,
+} from "./candidateTradeSpace.ts";
 import { compareScenarios } from "./designScenarios.ts";
 import { dashboardConnections } from "./dashboardConnections.ts";
 import { sameJson } from "./immutableJson.ts";
@@ -710,7 +714,7 @@ export function assistantCapabilities() {
     ...base,
     canvas: {
       designScenarios:
-        "inspect_canvas lists scenarios and the active ID. For the candidate shelf, read attention.candidateShelf when open (scenarioIds, filter, query, optional referenceId). To compare against a saved candidate, include its ID in candidates.ids alongside an exploration. Read the exact held reference values from attention.exploration. Pass candidates: {ids:[scenario IDs]} for side-by-side readings in that order. Follow candidates.pagination with offset and limit. Combine with exploration to prepend a temporary trial. Explore candidate with exploration.fromScenario to seed a trial. Save candidate with saveScenario and trial.keepInputs. Back to trial, filtering, and visual layout are personal controls. Pass compareScenarios: {left,right} using distinct IDs to inspect changed values, checks and margins. saveScenario takes a unique name and inputs [{region,text}] with compatible worksheet assignments. The active design stays unchanged. selectScenario switches the working scenario. promoteScenario copies compatible inputs to Original, activates Original and retains the named scenario. Use the reviewed edit workflow. In chat only the user can switch visual overlays, keep a proposal, apply or dismiss it.",
+        "inspect_canvas lists scenarios and the active ID. For the candidate shelf, read attention.candidateShelf when open (scenarioIds, filter, query, optional referenceId and tradeSpace with goals and optional selected ID). To compare against a saved candidate, include its ID in candidates.ids alongside an exploration. Read the exact held reference values from attention.exploration. Pass candidates: {ids:[scenario IDs]} for side-by-side readings in that order. Follow candidates.pagination and candidates.metrics.pagination with offset and limit. Pick distinct numeric IDs from candidates.metrics.items and add candidates.tradeSpace: {x,y,xMode,yMode} with min or max for each direction. Read tradeSpace.points in column order for coordinates, checks, status and dominatedBy. tradeSpace.frontier lists nondominated IDs among eligible points across the full comparison. Combine with an exact exploration to include a temporary trial in both the table and trade space. Explore candidate with exploration.fromScenario to seed a trial. Save candidate with saveScenario and trial.keepInputs. Back to trial, filtering, and visual layout are personal controls. Pass compareScenarios: {left,right} using distinct IDs to inspect changed values, checks and margins. saveScenario takes a unique name and inputs [{region,text}] with compatible worksheet assignments. The active design stays unchanged. selectScenario switches the working scenario. promoteScenario copies compatible inputs to Original, activates Original and retains the named scenario. Use the reviewed edit workflow. In chat only the user can switch visual overlays, keep a proposal, apply or dismiss it.",
       coordinates:
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Group only objects in the same worksheet scope. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
       requestFocus:
@@ -1181,6 +1185,15 @@ export function summarizeCanvas(
         Number(limit),
       )
     : undefined;
+  const portion = <T>(values: readonly T[]) => ({
+    items: values.slice(Number(offset), Number(offset) + Number(limit)),
+    pagination: {
+      offset,
+      limit,
+      total: values.length,
+      hasMore: Number(offset) + Number(limit) < values.length,
+    },
+  });
   let chart;
   if (Object.hasOwn(options, "csvChart")) {
     const dataset = text(options.csvChart);
@@ -1188,15 +1201,6 @@ export function summarizeCanvas(
     if (!region?.data || !region.csvView)
       throw Error("Choose an imported dataset with an active CSV chart.");
     const result = csvChart(region.data, region.csvView);
-    const portion = <T>(values: readonly T[]) => ({
-      items: values.slice(Number(offset), Number(offset) + Number(limit)),
-      pagination: {
-        offset,
-        limit,
-        total: values.length,
-        hasMore: Number(offset) + Number(limit) < values.length,
-      },
-    });
     let binRows;
     if (Object.hasOwn(options, "csvBin")) {
       const index = options.csvBin;
@@ -1291,25 +1295,39 @@ export function summarizeCanvas(
   let candidates;
   if (Object.hasOwn(options, "candidates")) {
     const request = object(options.candidates);
-    fields(request, ["ids"]);
+    fields(request, ["ids", "tradeSpace"]);
     if (!Array.isArray(request.ids))
       throw Error("Choose a list of saved design IDs.");
-    candidates = candidateComparison(
-      session.state,
-      request.ids.map(text),
-      evaluation?.working,
-    );
+    const ids = request.ids.map(text);
+    const trial = evaluation?.working;
+    const matrix = candidateComparison(session.state, ids, trial);
+    let tradeSpace;
+    if (Object.hasOwn(request, "tradeSpace")) {
+      const goals = object(request.tradeSpace);
+      fields(goals, ["x", "y", "xMode", "yMode"]);
+      const modes = ["min", "max"] as const;
+      tradeSpace = candidateTradeSpace(
+        session.state,
+        ids,
+        {
+          x: text(goals.x),
+          y: text(goals.y),
+          xMode: choice(modes, goals.xMode, "X direction"),
+          yMode: choice(modes, goals.yMode, "Y direction"),
+        },
+        trial,
+      );
+    }
+    candidates = {
+      ...matrix,
+      metrics: portion(candidateMetrics(session.state)),
+      ...(tradeSpace ? { tradeSpace } : {}),
+    };
   }
-  const pageRows = <T extends { rows: unknown[] }>(matrix: T) => ({
-    ...matrix,
-    rows: matrix.rows.slice(Number(offset), Number(offset) + Number(limit)),
-    pagination: {
-      offset,
-      limit,
-      total: matrix.rows.length,
-      hasMore: Number(offset) + Number(limit) < matrix.rows.length,
-    },
-  });
+  const pageRows = <T extends { rows: unknown[] }>(matrix: T) => {
+    const { items, pagination } = portion(matrix.rows);
+    return { ...matrix, rows: items, pagination };
+  };
   let modelControls;
   if (Object.hasOwn(options, "modelControls")) {
     const request = object(options.modelControls);
@@ -1318,16 +1336,7 @@ export function summarizeCanvas(
     const model = session.state.models?.find((m) => m.id === id);
     if (!model) throw Error("Choose an existing worksheet model.");
     const controls = modelParameterControls(session.state, model);
-    modelControls = {
-      model: id,
-      items: controls.slice(Number(offset), Number(offset) + Number(limit)),
-      pagination: {
-        offset,
-        limit,
-        total: controls.length,
-        hasMore: Number(offset) + Number(limit) < controls.length,
-      },
-    };
+    modelControls = { model: id, ...portion(controls) };
   }
   let choices;
   if (Object.hasOwn(options, "exteriorSources")) {

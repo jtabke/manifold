@@ -144,6 +144,55 @@ for differing inputs, differing results and all worksheet checks. Read each
 cell’s `value`, optional `error`, `pass` and `margin`. Use top-level `offset`
 and `limit` to follow `candidates.pagination` across rows.
 
+For a trade-off chart, first read `candidates.metrics.items`. Each entry
+has a worksheet `id`, `label`, `kind` and `unit`. This list includes resolved
+numeric inputs and equations even when their values are identical across
+all columns. Follow `candidates.metrics.pagination` separately with the same
+top-level `offset` and `limit`. Choose two distinct IDs and a direction
+(`min` or `max`) for each. This example favors lower supply voltage and
+higher power.
+
+```json
+{
+  "candidates": {
+    "ids": ["original", "first-id"],
+    "tradeSpace": {
+      "x": "supply-id",
+      "y": "power-id",
+      "xMode": "min",
+      "yMode": "max"
+    }
+  }
+}
+```
+
+`candidates.tradeSpace` returns `goals`, `points` in column order and
+`frontier` IDs for the whole comparison, independent of row pagination.
+Each point uses the exact worksheet evaluation in the listed metric units.
+Supplying an exact `exploration` adds the temporary `trial` point to the
+same ranking. Only points with both coordinates and all worksheet checks
+passing can reach the frontier.
+
+- A `frontier` point has no eligible competitor at least as good on both
+  axes and strictly better on one. A `dominated` point names such a
+  competitor in `dominatedBy`.
+- A `failed` point violates at least one check. Otherwise a missing coordinate
+  or undecided check gives `unresolved`. Read `xError`, `yError` and
+  `checks` for diagnostics, margins and any provisional or binding flags.
+
+To reproduce an open chart, use `attention.candidateShelf.scenarioIds` and
+copy the four axis fields from `attention.candidateShelf.tradeSpace`.
+Its optional `selected` ID identifies a scenario or `trial`. Match it to
+`points[].id` and include the active `exploration` as described below.
+Selection, hover and chart visibility remain personal. To locate the same
+designs on a linked plot or map, request their coordinates using the plot's
+input and output IDs or the map's two input IDs. Match by ID across requests.
+Use the original goals for the status on linked marks. A different pair of
+axes or directions can change the frontier. Other inputs can differ between
+a saved design and the curve or map, so use the design's own results for
+its values and check margins. For a saved plot
+comparison, see [linked plots](#configure-linked-plots-and-measured-points).
+
 Pass `{"compareScenarios":{"left":"original","right":"alternative-id"}}` to
 `inspect_canvas` for changed worksheet values and requirement margins. Use
 `comparison.pagination` with the usual offset and limit. The selected comparison

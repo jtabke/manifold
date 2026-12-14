@@ -4,7 +4,12 @@ import { evaluationWork, resetEvaluationWork } from "../src/notebook/math.ts";
 import {
   candidateComparison,
   candidatePoint,
+  candidateQuantity,
 } from "../src/regions/candidateDesigns.ts";
+import {
+  candidateMetrics,
+  candidateTradeSpace,
+} from "../src/regions/candidateTradeSpace.ts";
 import {
   archive,
   decodeWorkspace,
@@ -115,6 +120,20 @@ try {
   const brokenRows = candidateComparison(broken, ["original", fine]).rows;
   assert.ok(brokenRows.find((r) => r.id === force).cells[1].error);
   assert.ok(brokenRows.find((r) => r.id === limit).cells[1].error);
+  const goals = { x: force, y: power, xMode: "min", yMode: "max" };
+  const unresolved = candidateTradeSpace(broken, [fine], goals);
+  assert.deepEqual(unresolved.frontier, []);
+  assert.equal(unresolved.points[0].status, "unresolved");
+  assert.ok(unresolved.points[0].xError);
+  assert.ok(unresolved.points[0].yError);
+  assert.ok(unresolved.points[0].checks[0].error);
+  const units = candidateTradeSpace(
+    altered({ [force]: "F = 20 s" }),
+    [fine],
+    goals,
+  );
+  assert.equal(units.points[0].x, undefined);
+  assert.match(units.points[0].xError, /units/);
   // A changed shared equation can invalidate a previously valid candidate.
   shelf.switchContext("original");
   const singular = shelf.create();
@@ -139,14 +158,94 @@ try {
     ]),
   );
   candidateComparison(shelf.state, ids);
+  candidateTradeSpace(shelf.state, ids, goals);
   const nextTrial = previewValues(shelf.state, [{ input: force, value: 18 }]);
   project(nextTrial);
   resetEvaluationWork();
   const after = candidateComparison(shelf.state, ids, nextTrial);
   assert.equal(after.rows.find((r) => r.id === power).cells[0].value, "54 W");
+  assert.equal(candidateQuantity(shelf.state, ids[0], power).value, 90);
+  assert.deepEqual(
+    candidateTradeSpace(shelf.state, ids, goals, nextTrial).frontier,
+    ["trial"],
+  );
   assert.equal(evaluationWork().assignments, 0);
 } finally {
   shelf.dispose();
+}
+
+// Trade axes share the working design's units. Rank the unrounded values,
+// retain every exact tie, and keep excluded designs available for inspection.
+const trade = new RegionSession(original);
+try {
+  trade.write(speed, "v = 3000 mm/s");
+  trade.setResultDisplayUnit(power, "kW");
+  const equal = trade.saveScenario("Equal", [
+    { region: speed, text: "v = 3 m/s" },
+  ]);
+  const lower = trade.saveScenario("Lower", [
+    { region: force, text: "F = 19.999999 N" },
+  ]);
+  const edge = trade.saveScenario("Edge", [
+    { region: speed, text: "v = 3.75 m/s" },
+  ]);
+  const over = trade.saveScenario("Over", [
+    { region: speed, text: "v = 4 m/s" },
+  ]);
+  const page = trade.state;
+  const ids = [lower, "original", equal, edge, over];
+  const goals = { x: speed, y: power, xMode: "min", yMode: "max" };
+  assert.deepEqual(candidateMetrics(page), [
+    { id: power, label: "P", unit: "kW", kind: "equation" },
+    { id: force, label: "F", unit: "N", kind: "quantity" },
+    { id: speed, label: "v", unit: "mm/s", kind: "quantity" },
+  ]);
+  const { points, frontier } = candidateTradeSpace(page, ids, goals);
+  assert.deepEqual(frontier, ["original", equal, edge]);
+  assert.equal(points[0].status, "dominated");
+  assert.ok(["original", equal].includes(points[0].dominatedBy));
+  assert.equal(points[1].active, true);
+  assert.equal(points[2].x, 3000);
+  assert.equal(points[3].y, 0.075);
+  assert.equal(points[3].checks[0].binding, true);
+  assert.equal(points[4].status, "failed");
+  assert.equal(points[4].checks[0].margin, "5 W over");
+  assert.equal(points[4].checks[0].binding, false);
+  const reverse = candidateTradeSpace(page, ids, {
+    ...goals,
+    xMode: "max",
+    yMode: "min",
+  });
+  assert.deepEqual(reverse.frontier, [edge, lower]);
+  const trial = previewValues(page, [{ input: force, value: 25 }]);
+  const live = candidateTradeSpace(page, ids, goals, trial);
+  assert.deepEqual(live.frontier, ["trial"]);
+  assert.equal(live.points[0].trial, true);
+  assert.equal(live.points[4].dominatedBy, "trial");
+  assert.equal(trade.state, page);
+  for (const patch of [
+    { x: limit },
+    { x: power },
+    { y: "missing" },
+    { yMode: "target" },
+  ])
+    assert.throws(() => candidateTradeSpace(page, ids, { ...goals, ...patch }));
+  for (const invalid of [[], [edge, edge], ["missing"]])
+    assert.throws(() => candidateTradeSpace(page, invalid, goals));
+
+  trade.write(limit, "P < 75 W");
+  const strict = candidateTradeSpace(trade.state, [edge], goals);
+  assert.deepEqual(strict.frontier, []);
+  assert.equal(strict.points[0].checks[0].margin, "At excluded boundary");
+  assert.equal(strict.points[0].checks[0].binding, true);
+  const check = trade.create();
+  trade.write(check, "P > missing");
+  const missing = candidateTradeSpace(trade.state, ["original"], goals);
+  assert.deepEqual(missing.frontier, []);
+  assert.equal(missing.points[0].status, "unresolved");
+  assert.ok(missing.points[0].checks[1].error);
+} finally {
+  trade.dispose();
 }
 
 // Trial edits are atomic even if an earlier edit alone would not solve.

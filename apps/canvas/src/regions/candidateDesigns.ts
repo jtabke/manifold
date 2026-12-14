@@ -68,6 +68,8 @@ function readings(page: Page) {
   return new Map(
     page.regions.map(({ id, label }) => {
       const kind = p.kinds[id];
+      const quantity = responseQuantity(p, id);
+      const condition = p.solved.constraints.get(id);
       return [
         id,
         {
@@ -77,11 +79,16 @@ function readings(page: Page) {
               ? p.texts[id]
               : label || p.statements.get(id)?.name || p.texts[id],
           cell: Object.freeze(read(id)),
-          quantity: responseQuantity(p, id),
+          quantity,
+          binding: !!condition && quantity?.value === condition.bound.value,
         },
       ] as const;
     }),
   );
+}
+
+export function candidateQuantity(page: Page, scenario: string, id: string) {
+  return column(page, scenario).get(id)?.quantity;
 }
 
 // An open shelf can contain more designs than the worksheet's solve cache.
@@ -111,7 +118,7 @@ function precise(q: Quantity, displayed: string) {
   return `${q.absolute ? q.value - 273.15 : q.value} ${unitLabel(q)}`.trim();
 }
 
-export function candidateComparison(
+export function candidateColumns(
   page: Page,
   ids: readonly string[],
   trial?: Page,
@@ -138,6 +145,15 @@ export function candidateComparison(
       trial: true,
     });
   }
+  return { columns, values };
+}
+
+export function candidateComparison(
+  page: Page,
+  ids: readonly string[],
+  trial?: Page,
+) {
+  const { columns, values } = candidateColumns(page, ids, trial);
   const rows = page.regions.flatMap(({ id }) => {
     const entries = values.map((map) => map.get(id)!);
     const source =
