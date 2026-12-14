@@ -45,7 +45,7 @@ export const mcpTools = [
     tool(
       name,
       name === "prepare_edit"
-        ? "Stage 1–50 edits without publication. Proposal-only connections require the human to Apply in the canvas; edit/full-control connections can use apply_proposal. Read capabilities first."
+        ? "Stage 1–50 edits without publication. Read review.changedIds, review.effectIds, impact (additional affected plots and worksheet models), diff and validation. Proposal-only connections require the human to Apply in the canvas; edit/full-control connections can use apply_proposal. Read capabilities first."
         : name === "inspect_workspace"
           ? "Read the live worksheet, models, exact computation references and evidence currency. Use compact:true for discovery; focused inspection tools return details."
           : description,

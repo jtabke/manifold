@@ -3,6 +3,7 @@ import { RegionSession } from "../src/regions/document.ts";
 import { createMcpCanvas } from "../src/regions/mcp.ts";
 import { MCP_MUTATIONS } from "../src/regions/mcpProtocol.ts";
 import { openHeadlessWorkspace } from "../src/headless.ts";
+import { mcpTools } from "../../assistant/src/mcp-tools.mjs";
 
 const makeSession = () =>
   new RegionSession(undefined, () => [], undefined, [], false, undefined, {
@@ -418,6 +419,69 @@ try {
 } finally {
   mcp.close();
   session.dispose();
+}
+
+// Proposal results include indirect effects that have no definition diff.
+const preview = makeSession();
+const reviewer = createMcpCanvas(preview, edits, canvas, {
+  scope: "proposal-only",
+});
+try {
+  const schema = mcpTools.find((t) => t.name === "prepare_edit");
+  assert.match(schema.description, /review\.effectIds.*impact/);
+  assert.equal(schema.inputSchema.additionalProperties, false);
+  assert.deepEqual(Object.keys(schema.inputSchema.properties).sort(), [
+    "batch",
+    "explanation",
+  ]);
+  const add = (text) => {
+    const id = preview.create();
+    assert.ok(preview.write(id, text).ok);
+    return id;
+  };
+  const x = add("x = 2 m"),
+    length = add("length = 3*x"),
+    check = add("length <= 8 m");
+  const plot = preview.addPlot(length, x);
+  const initial = preview.document;
+  const request = {
+    explanation: "Inspect the longer span.",
+    batch: {
+      expectedDocumentId: initial.id,
+      edits: [{ operation: "updateEquation", region: x, text: "x = 3 m" }],
+    },
+  };
+  await assert.rejects(
+    reviewer.call("fake-impact", "prepare_edit", { ...request, impact: [] }),
+    code("INVALID_EDIT"),
+  );
+  assert.equal(reviewer.state().proposals.length, 0);
+  const result = await reviewer.call("preview", "prepare_edit", request);
+  assert.equal(result.status, "pending");
+  assert.deepEqual(result.review.changedIds, [x]);
+  assert.deepEqual(
+    new Set(result.review.effectIds),
+    new Set([length, check, plot]),
+  );
+  assert.equal(result.impact.length, 1);
+  const [effect] = result.impact;
+  assert.equal(effect.id, plot);
+  assert.equal(effect.kind, "plot");
+  assert.equal(effect.effect, true);
+  assert.match(effect.before, /6 m/);
+  assert.match(effect.after, /9 m/);
+  assert(Object.isFrozen(effect));
+  assert.equal(preview.document, initial);
+  reviewer.dismissProposal(result.id);
+  assert.equal(
+    (await reviewer.call("status", "proposal_status", { id: result.id }))
+      .status,
+    "dismissed",
+  );
+  assert.equal(preview.document, initial);
+} finally {
+  reviewer.close();
+  preview.dispose();
 }
 
 const boundedSession = makeSession();

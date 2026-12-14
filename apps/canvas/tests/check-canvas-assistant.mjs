@@ -19,13 +19,17 @@ const assistant = createCanvasAssistant(session);
 try {
   const model = workspace.createModel("spring", workspace.read().id);
   const x = workspace.createEquation("x := 2 mm", workspace.read().id);
-  workspace.createEquation("F = (10 N/mm)*x", workspace.read().id);
+  const force = workspace.createEquation(
+    "F = (10 N/mm)*x",
+    workspace.read().id,
+  );
   const initial = workspace.read();
   const original = workspace.export();
   assistant.begin("one");
   assert.throws(() => assistant.begin("two"), /already running/);
   const review = assistant.tool("one", "capabilities", {}).canvas.editReview;
   assert.match(review, /prepare_edit.*pending/);
+  assert.match(review, /review\.changedIds.*review\.effectIds.*impact/);
   assert.match(
     review,
     /diff\.regions.*diff\.models.*diff\.canvas.*validation\.issues/,
@@ -113,6 +117,13 @@ try {
     3,
   );
   const created = proposal.diff.regions.find((r) => !r.before).id;
+  assert.deepEqual(
+    new Set(proposal.review.changedIds),
+    new Set([x, model, created]),
+  );
+  assert.deepEqual(proposal.review.effectIds, [force]);
+  assert.deepEqual(proposal.impact, []);
+  assert(Object.isFrozen(proposal.review.effectIds));
   assert(proposal.validation.admitted);
   assistant.end("one");
   assert.throws(

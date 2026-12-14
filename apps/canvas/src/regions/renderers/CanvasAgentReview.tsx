@@ -19,8 +19,8 @@ import {
 } from "../assistantReview";
 import type { RegionSession } from "../document";
 import { canvasZoom, scrollCanvasTo } from "../interaction/canvasViewport";
-import { modelParent, modelPath } from "../models";
-import { plotMath } from "../plotMath";
+import { ProposalHighlights } from "./ProposalHighlights";
+import { revealCanvasElement } from "../interaction/canvasViewport";
 import "../styles/canvasAgentReview.css";
 
 type Props = {
@@ -43,8 +43,11 @@ type Props = {
 
 function Summary({ change: c }: { change: AssistantReviewChange }) {
   return (
-    <span className="ar-summary">
-      <strong>{c.label}</strong>
+    <span className="ar-summary" data-failed={!!c.failedCheck}>
+      <strong>
+        {c.label}
+        {c.effect && <small>{c.kind} effect</small>}
+      </strong>
       <span className="ar-diff">
         {c.before === null ? <span>New {c.kind}</span> : <del>{c.before}</del>}
         <ArrowRight size={13} aria-label="to" />
@@ -58,214 +61,6 @@ function Summary({ change: c }: { change: AssistantReviewChange }) {
       </span>
     </span>
   );
-}
-
-// Position a separate, non-interactive layer over the accepted canvas. Never
-// insert preview rows in the document, selection surface or capture target.
-function Highlights({
-  session,
-  changes,
-  selected,
-  scope,
-  proposal,
-}: {
-  session: RegionSession;
-  changes: AssistantReviewChange[];
-  selected: number;
-  scope?: string;
-  proposal: AssistantProposal;
-}) {
-  const layer = useRef<HTMLDivElement>(null);
-  const page = session.state;
-  useLayoutEffect(() => {
-    const overlay = layer.current!;
-    const panes = overlay.closest(".canvas-panes")!;
-    const panel =
-      overlay.parentElement!.querySelector<HTMLElement>(".ar-panel")!;
-    const math = plotMath(page, session.scene);
-    const modelChanges = proposal.diff.canvas.worksheetModels;
-    const updates = changes.map((c, i) => ({ c, i })).slice(0, 8);
-    if (selected >= updates.length && changes[selected])
-      updates.unshift({ c: changes[selected], i: selected });
-    else if (selected > 0) updates.unshift(...updates.splice(selected, 1));
-    const items = updates.map(({ c, i }) => {
-      const marker = document.createElement("div");
-      marker.className = "ar-marker";
-      marker.dataset.agentHighlight = c.id;
-      marker.dataset.active = String(i === selected);
-      marker.dataset.change =
-        c.before === null ? "add" : c.after === null ? "remove" : "edit";
-      const badge = document.createElement("span");
-      badge.textContent =
-        c.before === null ? "+ " + (c.after || c.label) : String(i + 1);
-      marker.append(badge);
-      overlay.append(marker);
-      const parent = modelParent(page, c.id);
-      const owners = modelPath(page, parent)
-        .reverse()
-        .map((m) => m.id);
-      if (math.folded.has(c.id)) {
-        for (const [id, ids] of math.equations)
-          if (ids.includes(c.id)) owners.unshift(id);
-      }
-      const newOwner = modelChanges.find((m) =>
-        m.after?.members.includes(c.id),
-      )?.id;
-      return { c, marker, owners, newOwner };
-    });
-    let frame = 0;
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(position);
-    };
-    const resize = new ResizeObserver(schedule);
-    const tracked = new Set<Element>();
-    function position() {
-      frame = 0;
-      const dashboard = panes.querySelector(".canvas-dashboard-pane");
-      const root =
-        dashboard ?? panes.querySelector(".canvas-primary .er-canvas");
-      if (!root) return;
-      const bounds = root.getBoundingClientRect(),
-        base = panes.getBoundingClientRect();
-      Object.assign(overlay.style, {
-        left: bounds.left - base.left + "px",
-        top: bounds.top - base.top + "px",
-        width: bounds.width + "px",
-        height: bounds.height + "px",
-      });
-      const paper = dashboard
-        ? null
-        : root.querySelector<HTMLElement>(".er-paper");
-      const origin = paper?.getBoundingClientRect();
-      const scale = canvasZoom(paper?.closest(".er-canvas") ?? null, 1);
-      const seen = new Set<Element>();
-      const next = new Set<Element>([root, panel]);
-      let anchor: DOMRect | undefined;
-      let added = false;
-      for (const { c, marker, owners, newOwner } of items) {
-        marker.hidden = true;
-        let rect:
-          | Pick<DOMRect, "left" | "top" | "width" | "height">
-          | undefined;
-        if (c.before === null) {
-          if (!c.at || !origin || scope !== newOwner) continue;
-          added = true;
-          rect = {
-            left: origin.left + c.at.x * scale,
-            top: origin.top + c.at.y * scale,
-            width: 0,
-            height: 0,
-          };
-        } else {
-          let target: Element | null = null;
-          for (const id of [c.id, ...owners]) {
-            const key = CSS.escape(id);
-            target = root.querySelector(
-              `[data-region-id="${key}"],[data-plot-id="${key}"],[data-model-id="${key}"],[data-independent-model="${key}"]:not([data-comparison="true"]),[data-drawing-id="${key}"],[data-view-id="${key}"],[data-group-id="${key}"],[data-model-analysis="${key}"],[data-artifact-id="${key}"],[data-tool-id="${key}"]`,
-            );
-            if (target?.getClientRects().length) break;
-          }
-          if (!target) continue;
-          if (c.input)
-            target =
-              target.querySelector(
-                `[data-model-input="${CSS.escape(c.input)}"]`,
-              ) ?? target;
-          if (seen.has(target)) continue;
-          seen.add(target);
-          next.add(target);
-          const box = target.getBoundingClientRect();
-          if (!anchor) anchor = box;
-          rect = box;
-          if (!rect.width && !rect.height) continue;
-        }
-        const left = rect.left - bounds.left,
-          top = rect.top - bounds.top;
-        Object.assign(marker.style, {
-          left: left - 4 + "px",
-          top: top - 4 + "px",
-          width: rect.width + 8 + "px",
-          height: rect.height + 8 + "px",
-        });
-        marker.hidden = false;
-      }
-      // Keep a single affected card visible alongside its details when space
-      // permits. With multiple targets, leave the review at the canvas edge.
-      const width = panel.offsetWidth;
-      const beside =
-        anchor &&
-        !added &&
-        seen.size === 1 &&
-        anchor.bottom > bounds.top &&
-        anchor.top < bounds.bottom &&
-        anchor.right > bounds.left &&
-        anchor.left < bounds.right;
-      const x =
-        beside && anchor
-          ? anchor.right + width + 44 <= bounds.right
-            ? anchor.right + 22
-            : anchor.left - width - 44 >= bounds.left
-              ? anchor.left - width - 22
-              : undefined
-          : undefined;
-      if (x !== undefined && anchor) {
-        panel.style.position = "absolute";
-        panel.style.margin = "0";
-        panel.style.left = x - base.left + "px";
-        panel.style.top =
-          Math.max(
-            12,
-            Math.min(
-              anchor.top - base.top,
-              base.height - panel.offsetHeight - 14,
-            ),
-          ) + "px";
-      } else {
-        panel.style.position =
-          panel.style.margin =
-          panel.style.left =
-          panel.style.top =
-            "";
-      }
-      for (const el of tracked)
-        if (!next.has(el)) {
-          resize.unobserve(el);
-          tracked.delete(el);
-        }
-      for (const el of next)
-        if (!tracked.has(el)) {
-          resize.observe(el);
-          tracked.add(el);
-        }
-    }
-    const observer = new MutationObserver((records) => {
-      if (records.some((r) => !overlay.parentElement?.contains(r.target)))
-        schedule();
-    });
-    observer.observe(panes, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["style", "class", "hidden"],
-    });
-    panes.addEventListener("scroll", schedule, true);
-    panes.addEventListener("canvaszoom", schedule, true);
-    position();
-    return () => {
-      cancelAnimationFrame(frame);
-      resize.disconnect();
-      observer.disconnect();
-      panes.removeEventListener("scroll", schedule, true);
-      panes.removeEventListener("canvaszoom", schedule, true);
-      overlay.replaceChildren();
-      panel.style.position =
-        panel.style.margin =
-        panel.style.left =
-        panel.style.top =
-          "";
-    };
-  }, [changes, selected, session, page, scope, proposal.diff]);
-  return <div ref={layer} aria-hidden="true" className="ar-highlights" />;
 }
 
 export function CanvasAgentReview(props: Props) {
@@ -330,10 +125,14 @@ function Review({
   const [feedback, setFeedback] = useState("");
   const [collapsed, setCollapsed] = useState(false);
   const panel = useRef<HTMLElement>(null);
+  const anchors = useRef(new Map<string, Element>());
   const changes = useMemo(() => {
     const names = new Map(objects.map((item) => [item.id, item.label]));
-    return assistantReviewChanges(proposal, (id) => names.get(id));
-  }, [proposal.diff, objects]);
+    return [
+      ...assistantReviewChanges(proposal, (id) => names.get(id)),
+      ...proposal.impact,
+    ];
+  }, [proposal.diff, proposal.impact, objects]);
   const stale = proposal.status === "stale";
   const [showProposed, toggleProposed] = useState(true);
   const [name, setName] = useState<string>();
@@ -370,10 +169,17 @@ function Review({
   const locate = async (c: AssistantReviewChange, i: number) => {
     select(i);
     const panes = panel.current?.closest(".canvas-panes");
-    const canvas = panes?.querySelector<HTMLElement>(".er-canvas");
+    const canvas = panes?.querySelector<HTMLElement>(
+      ".canvas-primary .er-canvas",
+    );
     const dashboard = panes?.querySelector(".canvas-dashboard-pane");
     let found = false;
-    if (c.before === null) {
+    // Follow a visible folded owner without entering it or changing selection.
+    const anchor = anchors.current.get(c.id);
+    if (anchor?.isConnected) {
+      revealCanvasElement(anchor, { block: "nearest", inline: "nearest" });
+      found = true;
+    } else if (c.before === null) {
       const owner = proposal.diff.canvas.worksheetModels.find((m) =>
         m.after?.members.includes(c.id),
       )?.id;
@@ -385,24 +191,7 @@ function Review({
         });
         found = true;
       }
-    } else if (dashboard) {
-      const ids = [
-        c.id,
-        ...modelPath(session.state, modelParent(session.state, c.id))
-          .reverse()
-          .map((m) => m.id),
-      ];
-      for (const id of ids) {
-        const card = dashboard.querySelector(
-          `[data-model-id="${CSS.escape(id)}"]`,
-        );
-        if (card) {
-          card.scrollIntoView({ block: "center" });
-          found = true;
-          break;
-        }
-      }
-    } else found = await reveal(c.id, c.input);
+    } else if (!dashboard) found = await reveal(c.id, c.input);
     setFeedback(
       found
         ? ""
@@ -412,14 +201,33 @@ function Review({
     );
     if (found) setExpanded(false);
   };
+  const step = (offset: number) => {
+    const next = (selected + changes.length + offset) % changes.length;
+    void locate(changes[next], next);
+  };
   const edits = changes.length - effects;
   const count = effects
     ? `${edits} ${edits === 1 ? "edit" : "edits"} · ${effects} ${effects === 1 ? "effect" : "effects"}`
     : changes.length + " " + (changes.length === 1 ? "change" : "changes");
   return (
     <div className="ar-layer">
-      {!stale && !collapsed && (!candidate || showProposed) && (
-        <Highlights {...{ changes, session, scope, proposal, selected }} />
+      {!stale && !exploring && !collapsed && (
+        <ProposalHighlights
+          {...{
+            changes,
+            session,
+            scope,
+            proposal,
+            selected,
+            anchors,
+            showProposed,
+          }}
+          onSelect={(index) => {
+            select(index);
+            setExpanded(false);
+            setFeedback("");
+          }}
+        />
       )}
       <section
         className="ar-panel"
@@ -453,7 +261,7 @@ function Review({
             {collapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
           {navigation}
-          {candidate && !collapsed && (
+          {!stale && !exploring && changes.length > 0 && !collapsed && (
             <div
               className="ar-preview-toggle"
               role="group"
@@ -532,7 +340,11 @@ function Review({
                 <p>{proposal.explanation}</p>
                 <ol>
                   {changes.map((c, i) => (
-                    <li key={c.id} data-effect={c.effect}>
+                    <li
+                      key={c.id}
+                      data-effect={c.effect}
+                      data-selected={i === selected}
+                    >
                       <span className="ar-number">{i + 1}</span>
                       <Summary change={c} />
                       {!stale && (
@@ -562,6 +374,7 @@ function Review({
                     {JSON.stringify(
                       {
                         changes: proposal.diff,
+                        impact: proposal.impact,
                         validation: proposal.validation,
                       },
                       null,
@@ -571,9 +384,29 @@ function Review({
                 </details>
               </div>
             ) : active ? (
-              <div className="ar-current">
+              <div className="ar-current" data-effect={active.effect}>
+                {!stale && changes.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label="Previous change"
+                    title="Previous change"
+                    onClick={() => step(-1)}
+                  >
+                    <ChevronLeft size={15} />
+                  </button>
+                )}
                 <span className="ar-number">{selected + 1}</span>
                 <Summary change={active} />
+                {!stale && changes.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label="Next change"
+                    title="Next change"
+                    onClick={() => step(1)}
+                  >
+                    <ChevronRight size={15} />
+                  </button>
+                )}
                 {!stale && (
                   <button
                     type="button"

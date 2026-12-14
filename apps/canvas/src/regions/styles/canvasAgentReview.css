@@ -14,25 +14,38 @@
   overflow: hidden;
 }
 .ar-marker {
+  --ar-color: var(--canvas-accent);
   position: absolute;
-  border: 2px solid var(--canvas-accent);
-  border-radius: 10px;
+  border: 2px solid var(--ar-color);
+  border-radius: 9px;
   box-shadow: 0 0 0 2px var(--canvas-bg);
 }
-.ar-marker[data-active="true"] {
-  box-shadow:
-    0 0 0 3px var(--canvas-accent-tint),
-    0 0 0 1px var(--canvas-accent) inset;
-}
-.ar-marker[data-change="remove"] {
-  border-color: var(--canvas-danger);
+.ar-marker[data-effect="true"] {
+  --ar-color: light-dark(#14679e, #7fc9ff);
   border-style: dashed;
 }
-.ar-marker > span,
-.ar-number {
+.ar-marker[data-active="true"] {
+  border-style: solid;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--ar-color) 20%, transparent);
+}
+.ar-marker[data-change="remove"],
+.ar-marker[data-failed="true"] {
+  --ar-color: var(--canvas-danger);
+}
+.ar-marker[data-change="remove"] {
+  border-style: dashed;
+}
+.ar-marker[data-change="add"] {
+  --ar-color: var(--canvas-success);
+  border-color: transparent;
+  box-shadow: none;
+}
+.ar-number,
+.ar-marker b {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   min-width: 19px;
   height: 19px;
   padding: 0 4px;
@@ -42,35 +55,70 @@
   font:
     600 11px "DM Sans Variable",
     sans-serif;
-  border-radius: 50%;
+  border-radius: 12px;
 }
-.ar-marker > span {
+.er-app .ar-marker > button {
+  pointer-events: auto;
   position: absolute;
-  top: -10px;
-  left: -10px;
-  color: var(--canvas-on-accent);
-  background: var(--canvas-accent-strong);
-  box-shadow: 0 0 0 2px var(--canvas-bg);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 4px;
+  width: max-content;
+  max-width: min(288px, 65cqw);
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid
+    color-mix(in srgb, var(--ar-color) 68%, var(--canvas-border));
+  border-radius: 9px;
+  background: var(--canvas-surface);
+  color: var(--ar-color);
+  box-shadow: 0 2px 6px var(--canvas-shadow);
 }
-.ar-marker[data-change="add"] {
-  border: none;
-  box-shadow: none;
+.er-app .ar-marker > button:hover {
+  background: color-mix(in srgb, var(--ar-color) 12%, var(--canvas-surface));
 }
-.ar-marker[data-change="add"] > span {
-  display: block;
+.ar-marker b {
+  background: color-mix(in srgb, var(--ar-color) 15%, var(--canvas-surface));
+  color: inherit;
+}
+.ar-marker span {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
-  max-width: min(235px, 60cqw);
-  padding: 7px 10px;
-  left: 4px;
-  top: 4px;
-  border: 1px dashed var(--canvas-success);
-  border-radius: 7px;
-  font-size: 12px;
-  color: var(--canvas-success);
-  background: var(--canvas-success-tint);
-  height: auto;
+}
+.ar-marker small {
+  font-size: 11px;
+  color: var(--canvas-muted);
+}
+.ar-marker small:empty {
+  display: none;
+}
+.ar-marker[data-active="true"] b {
+  background: var(--ar-color);
+  color: var(--canvas-bg);
+}
+.ar-summary small {
+  margin-left: 7px;
+  color: var(--canvas-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.ar-panel [data-effect="true"] .ar-number {
+  background: light-dark(#e7f4ff, #1f3549);
+  color: light-dark(#14679e, #7fc9ff);
+}
+.ar-panel [data-effect="true"]:has(.ar-failed) .ar-number {
+  background: var(--canvas-danger-tint);
+  color: var(--canvas-danger);
+}
+.ar-details li[data-selected="true"] {
+  background: var(--canvas-accent-tint);
+}
+.ar-panel .ar-current button {
+  padding: 5px;
 }
 .ar-panel {
   position: relative;
@@ -108,10 +156,6 @@
 }
 .ar-summary ins.ar-failed {
   color: var(--canvas-danger);
-}
-.ar-details li[data-effect] .ar-number {
-  background: var(--canvas-surface-soft);
-  color: var(--canvas-muted);
 }
 .ar-panel[data-collapsed="true"] {
   width: auto;

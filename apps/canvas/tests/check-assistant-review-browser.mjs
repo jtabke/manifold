@@ -11,7 +11,7 @@ import { RegionSession } from "../src/regions/document.ts";
 
 await withCanvasBrowser(async (browser) => {
   const session = new RegionSession();
-  const [supply, , , power] = [
+  const [supply, resistance, , power, limit] = [
     "supply = 12 V",
     "resistance = 8 ohm",
     "current = supply / resistance",
@@ -97,7 +97,10 @@ await withCanvasBrowser(async (browser) => {
     const preview = page.getByRole("region", { name: "Agent edit preview" });
     const action = (name) => preview.getByRole("button", { name, exact: true });
     const card = page.locator('[data-model-id="' + model + '"]:visible');
-    const highlighted = page.locator('[data-agent-highlight="' + supply + '"]');
+    const marks = page.locator("[data-agent-highlight]");
+    const marker = (id) =>
+      page.locator(`[data-agent-highlight="${id}"]:visible`).first();
+    const highlighted = marker(supply);
     const ask = async (text) => {
       const input = panel.getByRole("textbox", {
         name: "Ask about or edit the canvas",
@@ -110,12 +113,15 @@ await withCanvasBrowser(async (browser) => {
     const before = await readWorkspace(page);
     await ask("Try 16 V");
     await expect(preview).toContainText("supply = 16 V");
-    await expect(preview).toContainText("1 edit · 3 effects");
+    await expect(preview).toContainText("1 edit · 5 effects");
     await expect(preview).toContainText(
       "Check would fail · power <= 24 W · 32 W",
     );
     await button("Hide chat").click();
     await expect(highlighted).toBeVisible();
+    await expect(marks).toHaveCount(1);
+    await expect(highlighted).toHaveAttribute("data-failed", "true");
+    await expect(highlighted).toContainText("+5");
     await expect(card).toHaveAttribute("data-folded", "true");
     await expect(card).toContainText("18 W");
     const curve = card.locator('[data-proposed-curve="' + power + '"]');
@@ -130,9 +136,11 @@ await withCanvasBrowser(async (browser) => {
       await checks.evaluate((el) => el.scrollHeight <= el.clientHeight + 1),
     ).toBe(true);
     await action("Current").click();
+    await expect(marks).toHaveCount(0);
     await expect(curve).toHaveCount(0);
     await expect(card).not.toContainText("32 W");
     await action("Proposed").click();
+    await expect(highlighted).toBeVisible();
     await expect(curve).toBeVisible();
     await action("Review changes").click();
     await expect
@@ -153,6 +161,45 @@ await withCanvasBrowser(async (browser) => {
     expect(restore.y).toBeGreaterThanOrEqual(tools.y + tools.height);
     await action("Hide changes").click();
     await page.setViewportSize({ width: 1280, height: 900 });
+    // Follow the same proposal inside its folded model. The plot definition
+    // stays unchanged, but its working point responds to the new voltage.
+    await button("Open calculations for Heater power").click();
+    const chart = page.locator(`[data-plot-id="${plot}"]`);
+    await expect(chart).toBeVisible();
+    await expect(highlighted).toContainText(/12 V.* → .*16 V/);
+    await expect(marker(resistance)).toHaveCount(0);
+    for (const id of [power, limit, plot])
+      await expect(marker(id)).toHaveAttribute("data-effect", "true");
+    await expect(marker(power)).toContainText("18 W → 32 W");
+    await expect(marker(limit)).toContainText("Passes → Fails");
+    await expect(marker(plot)).toContainText(/18 W.* → .*32 W/);
+    await action("Next change").click();
+    await expect(highlighted).toHaveAttribute("data-active", "false");
+    await expect(
+      page
+        .locator(
+          '[data-agent-highlight][data-effect="true"][data-active="true"]:visible',
+        )
+        .first(),
+    ).toBeVisible();
+    await action("Previous change").click();
+    await expect(highlighted).toHaveAttribute("data-active", "true");
+    await button("Inspect proposed change to power").click();
+    await expect(marker(power)).toHaveAttribute("data-active", "true");
+    await expect(action("Locate power on canvas")).toBeVisible();
+    await action("Review changes").click();
+    await action("Locate power vs supply on canvas").click();
+    await expect(marker(plot)).toHaveAttribute("data-active", "true");
+    await expect(chart).toBeInViewport();
+    await action("Current").click();
+    await expect(marks).toHaveCount(0);
+    await action("Proposed").click();
+    await expect(marker(plot)).toHaveAttribute("data-active", "true");
+    expect((await readWorkspace(page)).page).toEqual(before.page);
+    await action("Review changes").click();
+    await action("Locate supply on canvas").click();
+    await expect(highlighted).toHaveAttribute("data-active", "true");
+    await button("Back through models").click();
     await button("New dashboard").click();
     await expect
       .poll(async () => {
@@ -176,11 +223,14 @@ await withCanvasBrowser(async (browser) => {
     await expect(preview).toContainText("supply = 16 V");
     await action("Dismiss").click();
     await expect(preview).toContainText("supply = 13 V");
+    await expect(highlighted).toContainText(/12 V.* → .*13 V/);
+    expect((await readWorkspace(page)).page).toEqual(before.page);
     await button("Hide chat").click();
     await action("Review changes").click();
     await expect(preview).toContainText("Passes · 21.125 W");
     await action("Apply edit").click();
     await expect(preview).toHaveCount(0);
+    await expect(marks).toHaveCount(0);
     await expect
       .poll(
         async () =>
@@ -188,8 +238,20 @@ await withCanvasBrowser(async (browser) => {
             .text,
       )
       .toBe("supply = 13 V");
+    // Undo invalidates a pending comparison against the newly accepted input.
+    await button("Restore canvas assistant").click();
+    await ask("Try 16 V again");
+    await button("Hide chat").click();
+    await expect(highlighted).toContainText(/13 V.* → .*16 V/);
     await button("Undo").click();
+    await expect(preview).toContainText("Canvas changed");
+    await expect(action("Apply edit")).toBeDisabled();
+    await expect(marks).toHaveCount(0);
+    await expect(curve).toHaveCount(0);
+    await action("Dismiss").click();
+    await expect(preview).toHaveCount(0);
     await expect(card).toContainText("18 W");
+    expect((await readWorkspace(page)).page).toEqual(before.page);
     await button("Restore canvas assistant").click();
     await ask("Try 13 V again");
     await button("Hide chat").click();
@@ -221,5 +283,5 @@ await withCanvasBrowser(async (browser) => {
   }
 });
 console.log(
-  "Agent review tracks a folded model across tabs, compares pending edits, and applies only the chosen batch.",
+  "Agent review follows input edits, calculated values, checks and plots across model scopes, compares pending edits, and applies only the chosen batch.",
 );

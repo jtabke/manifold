@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { bindLiveWorkspace } from "../src/headless.ts";
 import { createCanvasAssistant } from "../src/regions/assistant.ts";
 import { assistantReviewChanges } from "../src/regions/assistantReview.ts";
+import { proposalImpact } from "../src/regions/proposalImpact.ts";
 import { RegionSession } from "../src/regions/document.ts";
 
 const session = new RegionSession();
@@ -130,11 +131,78 @@ try {
   assert.match(card.after, /Folded.*response/);
   assert.deepEqual(card.at, { x: 370, y: 160 });
   assistant.end("review2");
+  assistant.apply(folded.id);
+  const offset = equation("offset = 3 mm");
+  const gain = equation("gain = 12 N/mm");
+  const other = equation("load = gain*(offset - 3 mm)");
+  const otherPlot = session.addPlot(other, offset);
+  session.setPlotMathFolded(otherPlot, true);
+  session.setResultDisplayUnit(f, "kg*m/s^2");
+  assistant.begin("impact");
+  const accepted = session.document;
+  const impact = (...edits) => {
+    const proposal = assistant.tool("impact", "prepare_edit", {
+      explanation: "Review folded plots",
+      batch: { expectedDocumentId: accepted.id, edits },
+    });
+    const candidate = assistant.preview(proposal.id);
+    const rows = proposalImpact(session.state, candidate, proposal.diff);
+    assert.deepEqual(proposal.impact, rows);
+    const existing = new Set(assistantReviewChanges(proposal).map((c) => c.id));
+    assert.ok(rows.every((row) => row.effect && !existing.has(row.id)));
+    assert.equal(session.document, accepted);
+    return rows;
+  };
+  const adjust = { operation: "updateEquation", region: x, text: "x := 4 mm" };
+  const effects = impact(adjust);
+  assert.deepEqual(
+    effects.map((c) => [c.id, c.kind, c.label]),
+    [
+      [plot.id, "plot", "F vs x"],
+      [card.id, "worksheet model", "Force response"],
+    ],
+  );
+  for (const effect of effects) {
+    assert.equal(effect.before, "F 20 kg*m/s^2 · 1 check met");
+    assert.equal(effect.after, "F 40 kg*m/s^2 · 1 failed");
+  }
+  assert.deepEqual(
+    impact({
+      operation: "updateEquation",
+      region: offset,
+      text: "offset = 4 mm",
+    }).map((c) => c.id),
+    [otherPlot],
+  );
+  assert.ok(
+    !impact(adjust, {
+      operation: "setPlotMathFolded",
+      plot: plot.id,
+      folded: false,
+    }).some((c) => c.id === plot.id),
+  );
+  // Both responses are zero at the active offset, but the slope changes.
+  const [slope] = impact({
+    operation: "updateEquation",
+    region: gain,
+    text: "gain = 17 N/mm",
+  });
+  assert.equal(slope.id, otherPlot);
+  assert.equal(slope.before, "gain = 12 N/mm");
+  assert.equal(slope.after, "gain = 17 N/mm");
+  const [brokenCheck] = impact({
+    operation: "updateEquation",
+    region: check,
+    text: "F <= missing_limit",
+  });
+  assert.equal(brokenCheck.id, plot.id);
+  assert.match(brokenCheck.after, /1 unresolved/);
+  assistant.end("impact");
 } finally {
   assistant.close();
   workspace.dispose();
   session.dispose();
 }
 console.log(
-  "Canvas review projects immutable proposal IDs, worksheet effects, model inputs, drawings, plots and placements.",
+  "Canvas review projects immutable proposals, unit-aware impacts through folded plots and models, unresolved checks, drawings and placements.",
 );

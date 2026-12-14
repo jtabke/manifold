@@ -362,9 +362,16 @@ are navigation aids, not evidence that a claim or numerical result has been vali
 Choose **Review changes** on the canvas to inspect the same batch as the proposal in
 chat. For example, if the assistant proposes changing displacement from 2 mm to 3 mm,
 the original input stays at 2 mm until you apply the batch. The preview distinguishes
-edits from their calculated effects and flags failing checks. Changes inside a folded model
-highlight its card. Use the locate button beside a change to see where it belongs.
-When several proposals are pending, use the arrows to review each one separately.
+edits from their calculated effects and flags failing checks. Each visible object gets
+an outline. Numbered labels show the current and proposed values where space permits.
+A dashed outline indicates a downstream effect. A red outline flags a failing check
+or removal. Plots and models can appear as effects even if their definitions stay
+the same. Several hidden changes share one label on their folded model or plot.
+
+Select a label to see its details. **Previous change** and **Next change** walk
+through the batch, including effects outside the viewport. The locate button
+beside a change takes you to its object or folded card. When several proposals
+are pending, use the arrows in the header to review each one separately.
 If an intervening edit changes the worksheet, **Apply edit** becomes unavailable.
 Ask for a refreshed proposal.
 

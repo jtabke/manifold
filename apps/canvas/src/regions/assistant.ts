@@ -18,6 +18,11 @@ import { same } from "../notebook/math.ts";
 import { assessConstraint } from "./systemAssessment.ts";
 import { assistantObjectReference } from "./assistantReferences.ts";
 import {
+  assistantReviewChanges,
+  type AssistantReviewChange,
+} from "./assistantReview.ts";
+import { proposalImpact } from "./proposalImpact.ts";
+import {
   ASSISTANT_PERMISSIONS,
   isAssistantPermission,
   type AssistantPermission,
@@ -40,6 +45,8 @@ export type AssistantProposal = Readonly<{
   status: "pending" | "applied" | "dismissed" | "stale" | "saved";
   savedScenario?: string;
   canSaveScenario?: boolean;
+  review: { changedIds: string[]; effectIds: string[] };
+  impact: AssistantReviewChange[];
   diff: ReturnType<typeof compareWorkspaces> & {
     canvas: ReturnType<typeof canvasChanges>;
     margins: { id: string; before: string | null; after: string | null }[];
@@ -387,17 +394,37 @@ export function createCanvasAssistant(
                   ]
                 : [],
             );
+            const prepared = {
+              ...diff,
+              margins,
+              canvas: canvasChanges(
+                inspectCanvas(session),
+                inspectCanvas(staged),
+                session.state,
+                staged.state,
+              ),
+            };
+            // Index the same frozen effects the reviewer sees. No preview
+            // session, geometry from the DOM or publish authority crosses here.
+            const changes = assistantReviewChanges({ diff: prepared });
+            const impact = proposalImpact(
+              session.state,
+              staged.state,
+              prepared,
+              changes,
+            );
+            const review: AssistantProposal["review"] = {
+              changedIds: [],
+              effectIds: [],
+            };
+            for (const { id, effect } of [...changes, ...impact]) {
+              if (effect) review.effectIds.push(id);
+              else review.changedIds.push(id);
+            }
             return {
-              diff: {
-                ...diff,
-                margins,
-                canvas: canvasChanges(
-                  inspectCanvas(session),
-                  inspectCanvas(staged),
-                  session.state,
-                  staged.state,
-                ),
-              },
+              diff: prepared,
+              review,
+              impact,
               validation: validateWorkspace(candidate),
             };
           } finally {

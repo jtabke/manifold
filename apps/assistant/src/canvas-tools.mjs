@@ -364,7 +364,7 @@ export function canvasTools(
       name: "prepare_edit",
       label: "Prepare canvas edit",
       description:
-        "Validate 1–50 canvas edits against their expected document. Review edits mode stages a proposal; Edit without review mode applies it immediately, with Undo. Check the returned status. Does not execute computations. Read capabilities for the exact batch schema first.",
+        "Validate 1–50 canvas edits against their expected document. Review edits mode stages a proposal; Edit without review mode applies it immediately, with Undo. Check the returned status. Pending proposals include review.changedIds, review.effectIds, impact (additional affected plots and worksheet models), diff and validation. Does not execute computations. Read capabilities for the exact batch schema first.",
       parameters: {
         type: "object",
         properties: {

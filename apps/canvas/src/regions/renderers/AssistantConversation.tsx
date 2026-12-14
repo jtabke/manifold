@@ -299,6 +299,20 @@ function ProposalReview({
             </div>
           );
         })}
+        {proposal.impact.map((change) => (
+          <div className="assistant-source-diff" key={change.id}>
+            <div className="assistant-change-heading">
+              <strong>{change.label}</strong>
+              <button type="button" onClick={() => show(change.id)}>
+                <Focus size={13} aria-hidden="true" /> Show {change.kind} on
+                canvas
+              </button>
+            </div>
+            <p>
+              <del>{change.before}</del> → <ins>{change.after}</ins>
+            </p>
+          </div>
+        ))}
         {canvasChanges.length > 0 && (
           <div className="assistant-canvas-changes">
             {canvasChanges.map((change) => (

@@ -77,10 +77,23 @@ a human applied, dismissed or invalidated its proposal. Proposals are connection
 
 The built-in Pi assistant has separate permissions. Its default **Review edits** mode shows
 pending changes on the canvas even when chat is hidden. Only the user can apply or dismiss
-that review. The built-in assistant can inspect the proposed effects by ID in the
-`prepare_edit` response (`diff.regions`, `diff.models`, `diff.canvas` and `validation.issues`).
-It can use `inspect_workspace` or `inspect_canvas` to check the accepted state afterward.
-External MCP clients can only query their own connection's proposals with `proposal_status`.
+that review. External MCP clients can only query their own connection's proposals
+with `proposal_status`.
+
+Both built-in reviewed edits and MCP `prepare_edit` return the spatial review data
+for the proposed batch. Read `review.changedIds` for edited objects and
+`review.effectIds` for downstream effects. Match IDs to `diff.regions`,
+`diff.models`, `diff.canvas` and `diff.margins` for exact changes, then check
+`validation.issues`. The `impact` array describes additional affected plots
+and worksheet models even when their definitions stay unchanged. Each entry
+has an `id`, `kind`, `label`, `before` and `after` summaries, and `effect: true`.
+These summaries describe the prepared worksheet. They do not evaluate a new
+plot sweep or certify that every design meets its requirements.
+
+The review index and summaries are generated from the staged edit. Do not
+supply them as arguments. The human controls which objects to highlight and
+where to navigate. Use `inspect_workspace` or `inspect_canvas` to check the
+accepted state afterward.
 
 Connected `connect_canvas` responses include the actual `scope` and tab recovery `sessionId`.
 Client names are self-reported labels, not verified identities. All read-capable scopes can

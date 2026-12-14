@@ -56,7 +56,7 @@ function worksheetValue(row: Region, other: Region | null) {
 /** Project the frozen proposal only. Captions can use known names, but never
  * infer identity from a name or rerun a computation on the current document. */
 export function assistantReviewChanges(
-  { diff }: AssistantProposal,
+  { diff }: Pick<AssistantProposal, "diff">,
   name?: (id: string) => string | undefined,
 ): AssistantReviewChange[] {
   const { canvas } = diff;
