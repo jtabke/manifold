@@ -23,17 +23,13 @@ const selector = attributes.map((a) => "[" + a + "]").join(",");
 
 // A pinned readout can stand in for an offscreen source. Index the rendered
 // objects once per layout pass instead of querying the DOM per dependency.
-function targets(root: Element, bounds: DOMRect) {
+function targets(root: Element, bounds: DOMRect, ids: Set<string>) {
   const nodes = new Map<string, Element>();
   for (const el of root.querySelectorAll(selector)) {
-    if (
-      el.getAttribute("data-comparison") === "true" ||
-      !el.getClientRects().length
-    )
-      continue;
+    if (el.getAttribute("data-comparison") === "true") continue;
     for (const attr of attributes) {
       const id = el.getAttribute(attr);
-      if (!id) continue;
+      if (!id || !ids.has(id) || !el.getClientRects().length) continue;
       const previous = nodes.get(id);
       if (
         previous &&
@@ -57,6 +53,11 @@ const intersects = (a: Box, b: Box) =>
 function comparison(c: AssistantReviewChange) {
   if (c.before === null) return "+ " + (c.after || c.label);
   if (c.after === null) return "Remove " + c.label;
+  if (c.effect && (c.kind === "plot" || c.kind === "worksheet model")) {
+    const [before] = c.before.split(" · ");
+    const [after] = c.after.split(" · ");
+    if (before !== after) return before + " → " + after;
+  }
   const value = (s: string) =>
     c.kind === "input" && s.split("=")[0].trim() === c.label && s.includes("=")
       ? s.slice(s.indexOf("=") + 1).trim()
@@ -110,6 +111,7 @@ export function ProposalHighlights({
     });
     // Keep the selected row visible even when many changes share one card.
     if (selected > 0) items.unshift(...items.splice(selected, 1));
+    const ids = new Set(items.flatMap(({ c, owners }) => [c.id, ...owners]));
     const markers = new Map<string, HTMLDivElement>();
     function makeMarker(c: AssistantReviewChange, i: number) {
       const marker = document.createElement("div");
@@ -124,7 +126,8 @@ export function ProposalHighlights({
       badge.tabIndex = -1;
       badge.dataset.changeIndex = String(i);
       badge.setAttribute("aria-label", "Inspect proposed change to " + c.label);
-      badge.title = c.label + " · " + comparison(c);
+      badge.title =
+        c.label + " · " + (c.before ?? "New") + " → " + (c.after ?? "Removed");
       const number = document.createElement("b");
       number.textContent = String(i + 1);
       const detail = document.createElement("span");
@@ -160,7 +163,7 @@ export function ProposalHighlights({
         : root.querySelector<HTMLElement>(".er-paper");
       const origin = paper?.getBoundingClientRect();
       const scale = canvasZoom(paper?.closest(".er-canvas") ?? null, 1);
-      const nodes = targets(root, bounds);
+      const nodes = targets(root, bounds, ids);
       const next = new Set<Element>([root, panel]);
       const groups = new Map<
         Element | string,
@@ -186,7 +189,6 @@ export function ProposalHighlights({
               `[data-model-input="${CSS.escape(c.input)}"]`,
             ) ?? target;
         if (target) anchors.current.set(c.id, target);
-        if (!showProposed) continue;
         const group = groups.get(target ?? c.id);
         if (group) {
           group.count++;
@@ -220,19 +222,23 @@ export function ProposalHighlights({
         height: bounds.height + "px",
       });
       const remaining = new Set(markers.keys());
+      // Measure the same anchors on both sides of the comparison so
+      // switching modes doesn't move the toggle away from the pointer.
+      const visible = [...groups.values()].filter(({ rect }) =>
+        intersects(rect, bounds),
+      );
       const badges: { marker: HTMLElement; rect: DOMRect }[] = [];
       for (const {
         item: { c, i },
         rect,
         count,
         failed,
-      } of groups.values()) {
-        if (!intersects(rect, bounds)) continue;
+      } of showProposed ? visible : []) {
         const marker = markers.get(c.id) ?? makeMarker(c, i);
         remaining.delete(c.id);
         marker.dataset.failed = String(failed);
         marker.querySelector("small")!.textContent =
-          count > 1 ? "+" + (count - 1) : "";
+          count > 1 ? "+" + (count - 1) + " more" : "";
         Object.assign(marker.style, {
           left: rect.left - bounds.left - 4 + "px",
           top: rect.top - bounds.top - 4 + "px",
@@ -264,6 +270,7 @@ export function ProposalHighlights({
         );
         const options = [
           [x, y],
+          [x, y + height / 2],
           [x, rect.bottom + 6],
           [rect.right + 8, Math.max(bounds.top + 2, rect.top)],
         ];
@@ -271,6 +278,22 @@ export function ProposalHighlights({
           ([left, top]) =>
             left + width <= bounds.right &&
             top + height <= bounds.bottom &&
+            !badges.some(
+              (other) =>
+                other.rect !== rect &&
+                intersects(other.rect, {
+                  left,
+                  top,
+                  right: left + width,
+                  bottom: top + height,
+                }) &&
+                !(
+                  other.rect.left <= rect.left &&
+                  other.rect.top <= rect.top &&
+                  other.rect.right >= rect.right &&
+                  other.rect.bottom >= rect.bottom
+                ),
+            ) &&
             !occupied.some((a) =>
               intersects(a, {
                 left,
@@ -292,13 +315,13 @@ export function ProposalHighlights({
         badge.style.left = left - rect.left + 2 + "px";
         badge.style.top = top - rect.top + 2 + "px";
       });
-      const anchor = badges[0]?.rect;
+      const anchor = visible[0]?.rect;
       // Keep a single affected card visible alongside its details when space
       // permits. With multiple targets, leave the review at the canvas edge.
       const width = panel.offsetWidth;
       const beside =
         anchor &&
-        badges.length === 1 &&
+        visible.length === 1 &&
         anchor.bottom > bounds.top &&
         anchor.top < bounds.bottom &&
         anchor.right > bounds.left &&

@@ -249,9 +249,28 @@ try {
   await expect(review.locator("pre")).toContainText(
     "Human-approved assumption",
   );
-  await review
+  await review.getByRole("button", { name: "Preview on canvas" }).click();
+  const spatial = page.getByRole("region", { name: "Agent edit preview" });
+  await expect(spatial).toContainText("External proposal");
+  await expect(spatial).toContainText("Human-approved assumption");
+  await expect(connectionPanel).toHaveCount(0);
+  await expect(page.locator("[data-agent-highlight]")).toContainText(
+    "Human-approved assumption",
+  );
+  await spatial.getByRole("button", { name: "Current", exact: true }).click();
+  await expect(page.locator("[data-agent-highlight]")).toHaveCount(0);
+  assert.equal(
+    (await call("inspect_workspace")).documentId,
+    initial.documentId,
+  );
+  await spatial.getByRole("button", { name: "Close external preview" }).click();
+  await expect(spatial).toHaveCount(0);
+  await expect(review).toContainText("pending");
+  await review.getByRole("button", { name: "Preview on canvas" }).click();
+  await spatial
     .getByRole("button", { name: "Apply agent proposal", exact: true })
     .click();
+  await expect(spatial).toHaveCount(0);
   assert.equal(
     (await call("proposal_status", { id: proposed.id })).status,
     "applied",
@@ -259,9 +278,38 @@ try {
   await expect(
     page.getByLabel("1 pending agent proposal", { exact: true }),
   ).toHaveCount(0);
+  // Large reviews have no eight-marker cutoff. Disconnect while the preview
+  // is still open to verify that a revoked session cannot leave ghosts.
+  const acceptedId = (await call("inspect_workspace")).documentId;
+  await call("prepare_edit", {
+    explanation: "Ten assumptions",
+    batch: {
+      expectedDocumentId: acceptedId,
+      edits: Array.from({ length: 10 }, (_, i) => ({
+        operation: "createNote",
+        text: "Assumption " + (i + 1),
+        at: { x: 100 + 240 * (i % 5), y: 155 + 130 * Math.floor(i / 5) },
+      })),
+    },
+  });
+  await openDetails();
+  await review
+    .filter({ hasText: "Ten assumptions" })
+    .getByRole("button", { name: "Preview on canvas" })
+    .click();
+  await expect(page.locator("[data-agent-highlight]")).toHaveCount(10);
+  await expect(
+    page.getByRole("button", {
+      name: "Inspect proposed change to Assumption 10",
+      exact: true,
+    }),
+  ).toBeVisible();
   await disconnect();
+  await expect(spatial).toHaveCount(0);
+  await expect(page.locator("[data-agent-highlight]")).toHaveCount(0);
   await connect("edit");
   const baseline = await call("inspect_workspace");
+  assert.equal(baseline.documentId, acceptedId);
   const args = {
     operationId: crypto.randomUUID(),
     expectedSessionId: sessionId,

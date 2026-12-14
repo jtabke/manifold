@@ -13,6 +13,10 @@ import { mcpErrorData, McpError, type McpScope } from "../mcpProtocol";
 import "../styles/mcp.css";
 import type { RegionSession } from "../document";
 import type { AssistantCanvasPort } from "../assistantCanvas";
+import {
+  CanvasAgentReview,
+  type AgentReviewProps,
+} from "../renderers/CanvasAgentReview";
 import { ExternalAgentSetup } from "../renderers/ExternalAgentSetup";
 import type { WorkspaceEdits } from "./workspaceFiles";
 
@@ -99,6 +103,7 @@ function readSetupLink(
 /** A private fragment requests a connection. Only a human's selected scope grants authority. */
 export function CanvasMcp({
   statusHost,
+  review,
   setupOpen,
   closeSetup,
   session,
@@ -106,6 +111,14 @@ export function CanvasMcp({
   canvas,
 }: {
   statusHost: HTMLElement | null;
+  review: Pick<
+    AgentReviewProps,
+    "scope" | "setPreview" | "exploring" | "reveal"
+  > & {
+    host: React.RefObject<HTMLDivElement | null>;
+    selected?: string;
+    select: (id?: string) => void;
+  };
   setupOpen: boolean;
   closeSetup: () => void;
   session: RegionSession;
@@ -204,6 +217,17 @@ export function CanvasMcp({
       }}
     />
   ) : null;
+  const reviewing =
+    status === "connected" && endpoint
+      ? view?.proposals.find(
+          (p) =>
+            p.id === review.selected &&
+            (p.status === "pending" || p.status === "stale"),
+        )
+      : undefined;
+  useLayoutEffect(() => {
+    if (review.selected && !reviewing) review.select();
+  }, [review.selected, review.select, reviewing]);
   if (!endpoint) return setup;
   const connect = () => {
     disconnect();
@@ -345,6 +369,36 @@ export function CanvasMcp({
   return (
     <>
       {setup}
+      {reviewing &&
+        review.host.current &&
+        createPortal(
+          <CanvasAgentReview
+            proposals={[reviewing]}
+            session={session}
+            scope={review.scope}
+            preview={(id) => bridge.current?.owner?.previewProposal(id)}
+            setPreview={review.setPreview}
+            closeExternal={() => {
+              review.select();
+              setExpanded(true);
+            }}
+            busy={!!view?.current}
+            exploring={review.exploring}
+            reveal={review.reveal}
+            resolve={(proposal, apply) => {
+              const owner = bridge.current?.owner;
+              if (!owner) return "The external agent disconnected.";
+              try {
+                if (apply) owner.approveProposal(proposal.id);
+                else owner.dismissProposal(proposal.id);
+                setError("");
+              } catch (failure) {
+                return mcpErrorData(failure).message;
+              }
+            }}
+          />,
+          review.host.current,
+        )}
       {statusHost &&
         createPortal(
           <button
@@ -507,6 +561,7 @@ export function CanvasMcp({
                       {JSON.stringify(
                         {
                           changes: proposal.diff,
+                          impact: proposal.impact,
                           validation: proposal.validation,
                         },
                         null,
@@ -514,6 +569,16 @@ export function CanvasMcp({
                       )}
                     </pre>
                   </details>
+                  <button
+                    type="button"
+                    disabled={proposal.status !== "pending"}
+                    onClick={() => {
+                      review.select(proposal.id);
+                      closePanel();
+                    }}
+                  >
+                    Preview on canvas
+                  </button>
                   <button
                     disabled={proposal.status !== "pending" || !!view.current}
                     onClick={() => {

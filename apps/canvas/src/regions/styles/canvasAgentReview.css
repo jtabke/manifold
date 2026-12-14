@@ -127,7 +127,7 @@
   flex-direction: column;
   gap: 9px;
   margin: 12px;
-  width: min(502px, calc(100% - 24px));
+  width: min(528px, calc(100% - 24px));
   max-height: calc(100% - 24px);
   padding: 12px 14px;
   box-sizing: border-box;
@@ -193,6 +193,9 @@
   font-size: 12px;
   padding: 6px 8px;
   border-radius: 7px;
+}
+.ar-panel footer:has(.ar-keep) button:not(.ar-apply) {
+  padding-inline: 5px;
 }
 .ar-panel footer button:first-child {
   margin-right: auto;

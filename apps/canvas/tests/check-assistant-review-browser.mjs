@@ -135,10 +135,22 @@ await withCanvasBrowser(async (browser) => {
     expect(
       await checks.evaluate((el) => el.scrollHeight <= el.clientHeight + 1),
     ).toBe(true);
+    const toggle = preview.getByRole("group", { name: "Canvas preview" });
+    // Wait for the chat dock to finish closing before comparing positions.
+    await expect
+      .poll(async () => {
+        const target = await card.boundingBox();
+        return (await preview.boundingBox()).x >= target.x + target.width;
+      })
+      .toBe(true);
+    const beforeToggle = await toggle.boundingBox();
     await action("Current").click();
     await expect(marks).toHaveCount(0);
     await expect(curve).toHaveCount(0);
     await expect(card).not.toContainText("32 W");
+    const afterToggle = await toggle.boundingBox();
+    expect(Math.abs(beforeToggle.x - afterToggle.x)).toBeLessThan(2);
+    expect(Math.abs(beforeToggle.y - afterToggle.y)).toBeLessThan(2);
     await action("Proposed").click();
     await expect(highlighted).toBeVisible();
     await expect(curve).toBeVisible();

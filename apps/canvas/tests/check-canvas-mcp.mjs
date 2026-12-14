@@ -472,7 +472,13 @@ try {
   assert.match(effect.after, /9 m/);
   assert(Object.isFrozen(effect));
   assert.equal(preview.document, initial);
+  assert.equal(
+    reviewer.previewProposal(result.id).regions.find((r) => r.id === x).text,
+    "x = 3 m",
+  );
+  assert.equal(reviewer.previewProposal("missing"), undefined);
   reviewer.dismissProposal(result.id);
+  assert.equal(reviewer.previewProposal(result.id), undefined);
   assert.equal(
     (await reviewer.call("status", "proposal_status", { id: result.id }))
       .status,

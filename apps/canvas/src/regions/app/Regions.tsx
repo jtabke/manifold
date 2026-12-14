@@ -439,6 +439,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     }
     openStudy({ id, page, version: acceptedDocument });
   };
+  const [externalReview, setExternalReview] = useState<string>();
   const [agentPreview, setAgentPreview] = useState<Page | null>();
   const [designs, setDesigns] = useState<DesignPair>();
   const pair =
@@ -4705,6 +4706,15 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             reviewHost.current,
           )}
         <CanvasMcp
+          review={{
+            host: reviewHost,
+            selected: externalReview,
+            select: setExternalReview,
+            setPreview: setAgentPreview,
+            exploring: working !== page,
+            scope: hierarchy.scope,
+            reveal: revealCanvasObject,
+          }}
           statusHost={mcpStatusHost}
           setupOpen={externalAgentSetupOpen}
           closeSetup={closeExternalAgentSetup}
@@ -5399,7 +5409,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             ),
             assistant: (assistantOpen || keepAssistantMounted) && (
               <CanvasAssistant
-                reviewHost={reviewHost}
+                reviewHost={externalReview ? undefined : reviewHost}
                 setPreview={setAgentPreview}
                 showDesign={showDesign}
                 exploring={working !== page}

@@ -74,6 +74,10 @@ MCP annotations. Change scopes by disconnecting, selecting the new scope and rec
 agents must never enable or escalate their own permissions. Proposal-only approval uses the
 exact prepared commands and rejects stale work. `proposal_status` lets an agent check whether
 a human applied, dismissed or invalidated its proposal. Proposals are connection-scoped.
+A user can [preview a pending proposal on the canvas](../guides/agent-tools.md#review-an-external-proposal-on-the-canvas)
+from the external agent connection. Closing this preview leaves the proposal pending.
+The staged worksheet and personal review controls stay in the browser. Saving the
+inputs as an alternative is available only in the built-in assistant review.
 
 The built-in Pi assistant has separate permissions. Its default **Review edits** mode shows
 pending changes on the canvas even when chat is hidden. Only the user can apply or dismiss

@@ -108,7 +108,7 @@ export function CanvasAssistant({
   anchor: Point & { focus?: string[] };
   session: RegionSession;
   scope?: string;
-  reviewHost: React.RefObject<HTMLDivElement | null>;
+  reviewHost?: React.RefObject<HTMLDivElement | null>;
   setPreview: (page: RegionSession["state"] | null | undefined) => void;
   showDesign: (id: string) => void;
   exploring: boolean;
@@ -376,7 +376,7 @@ export function CanvasAssistant({
   return (
     <>
       {proposals.length > 0 &&
-        reviewHost.current &&
+        reviewHost?.current &&
         createPortal(
           <CanvasAgentReview
             preview={assistant.preview}

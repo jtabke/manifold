@@ -18,20 +18,24 @@ import {
   type AssistantReviewChange,
 } from "../assistantReview";
 import type { RegionSession } from "../document";
-import { canvasZoom, scrollCanvasTo } from "../interaction/canvasViewport";
+import {
+  canvasZoom,
+  scrollCanvasTo,
+  revealCanvasElement,
+} from "../interaction/canvasViewport";
 import { ProposalHighlights } from "./ProposalHighlights";
-import { revealCanvasElement } from "../interaction/canvasViewport";
 import "../styles/canvasAgentReview.css";
 
-type Props = {
+export type AgentReviewProps = {
   proposals: AssistantProposal[];
   session: RegionSession;
   scope?: string;
-  objects: readonly AssistantFocusObject[];
+  objects?: readonly AssistantFocusObject[];
   busy: boolean;
   preview: (id: string) => RegionSession["state"] | undefined;
   setPreview: (page: RegionSession["state"] | null | undefined) => void;
-  showDesign: (id: string) => void;
+  showDesign?: (id: string) => void;
+  closeExternal?: () => void;
   exploring: boolean;
   resolve: (
     proposal: AssistantProposal,
@@ -43,7 +47,7 @@ type Props = {
 
 function Summary({ change: c }: { change: AssistantReviewChange }) {
   return (
-    <span className="ar-summary" data-failed={!!c.failedCheck}>
+    <span className="ar-summary">
       <strong>
         {c.label}
         {c.effect && <small>{c.kind} effect</small>}
@@ -63,7 +67,7 @@ function Summary({ change: c }: { change: AssistantReviewChange }) {
   );
 }
 
-export function CanvasAgentReview(props: Props) {
+export function CanvasAgentReview(props: AgentReviewProps) {
   const [chosen, setChosen] = useState<string>();
   const open = props.proposals.filter(
     (p) => p.status === "pending" || p.status === "stale",
@@ -119,7 +123,11 @@ function Review({
   setPreview,
   exploring,
   showDesign,
-}: Props & { proposal: AssistantProposal; navigation: React.ReactNode }) {
+  closeExternal,
+}: AgentReviewProps & {
+  proposal: AssistantProposal;
+  navigation: React.ReactNode;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [selected, select] = useState(0);
   const [feedback, setFeedback] = useState("");
@@ -127,7 +135,7 @@ function Review({
   const panel = useRef<HTMLElement>(null);
   const anchors = useRef(new Map<string, Element>());
   const changes = useMemo(() => {
-    const names = new Map(objects.map((item) => [item.id, item.label]));
+    const names = new Map(objects?.map((item) => [item.id, item.label]));
     return [
       ...assistantReviewChanges(proposal, (id) => names.get(id)),
       ...proposal.impact,
@@ -155,7 +163,7 @@ function Review({
       return;
     const error = resolve(proposal, true, name);
     if (error) setFeedback(error);
-    else showDesign(session.state.contexts.at(-1)!.id);
+    else showDesign?.(session.state.contexts.at(-1)!.id);
   };
   const issues = proposal.validation.issues;
   const active = changes[selected];
@@ -257,10 +265,25 @@ function Review({
             }
             onClick={() => setCollapsed(!collapsed)}
           >
-            {stale ? "Canvas changed" : "Proposed edit"} · {count}
+            {stale
+              ? "Canvas changed"
+              : closeExternal
+                ? "External proposal"
+                : "Proposed edit"}{" "}
+            · {count}
             {collapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
           {navigation}
+          {closeExternal && (
+            <button
+              type="button"
+              onClick={closeExternal}
+              title="Close preview and keep proposal pending"
+              aria-label="Close external preview"
+            >
+              <X size={14} />
+            </button>
+          )}
           {!stale && !exploring && changes.length > 0 && !collapsed && (
             <div
               className="ar-preview-toggle"
@@ -482,7 +505,7 @@ function Review({
                     <ChevronUp size={14} />
                   )}
                 </button>
-                {proposal.canSaveScenario && !stale && (
+                {showDesign && proposal.canSaveScenario && !stale && (
                   <button
                     type="button"
                     className="ar-keep"
@@ -504,7 +527,7 @@ function Review({
                   onClick={() => setFeedback(resolve(proposal, true) ?? "")}
                 >
                   <Check size={15} />
-                  Apply edit
+                  {closeExternal ? "Apply agent proposal" : "Apply edit"}
                 </button>
               </footer>
             )}

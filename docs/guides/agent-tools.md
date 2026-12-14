@@ -127,6 +127,16 @@ Moving/removing the installation invalidates its generated configuration; regene
 `manifold-mcp` or `manifold mcp` can also launch the stdio server directly. Do not
 wrap it in `npm run` in MCP configuration. It requires no Pi provider or credentials.
 
+### Review an external proposal on the canvas
+
+Open **External agent connection** and choose **Preview on canvas** on a
+pending proposal. Switch between **Current** and **Proposed** and select
+a numbered label to inspect the change. Use **Review changes** to include
+offscreen items and diagnostics. **Close external preview** leaves the
+proposal pending. **Dismiss** rejects it. **Apply agent proposal** accepts
+the reviewed batch in one Undo step. An intervening edit makes the preview
+stale. Request a fresh proposal in that case.
+
 ### Read-only in-chat preview
 
 MCP Apps-compatible hosts can display the image from `look_at_canvas` inside chat.

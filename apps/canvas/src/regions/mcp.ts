@@ -372,6 +372,11 @@ export function createMcpCanvas(
         subscriptions.delete(listener);
       };
     },
+    // For the local review surface only. Never route the candidate Page
+    // through call(), connection state, or proposal_status.
+    previewProposal(id: string) {
+      return !closed ? assistant.preview(id) : undefined;
+    },
     /** Only a local review button can accept a proposal under proposal-only authority. */
     dismissProposal(id: string) {
       if (closed)
