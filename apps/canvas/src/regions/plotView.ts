@@ -1,4 +1,5 @@
 import { isResponseMark, type ResponseMark } from "./visualization.ts";
+import { possibleCsvCell } from "./csvCapacity.ts";
 import type { Quantity } from "../notebook/math.ts";
 import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import type { Page, Plot } from "./document.ts";
@@ -96,9 +97,7 @@ export function validPlotView(view: PlotView, outputs: readonly string[]) {
         typeof m.dataset === "string" &&
         !!m.dataset &&
         m.xColumn !== m.yColumn &&
-        [m.xColumn, m.yColumn].every(
-          (c) => Number.isInteger(c) && c >= 0 && c < 12,
-        )))
+        [m.xColumn, m.yColumn].every((c) => possibleCsvCell(0, c))))
   );
 }
 

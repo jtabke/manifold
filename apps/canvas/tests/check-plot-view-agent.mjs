@@ -255,6 +255,24 @@ try {
     assert.deepEqual(inspectViaSession().view.yRange, [1, 200]);
     session.setEquationDisplay(power, { unit: "kW" });
     assert.deepEqual(inspectViaSession().view.yRange, [0.001, 0.2]);
+    const wide = session.importData(
+      "wide.csv",
+      Array.from({ length: 12 }, (_, i) => "col" + i).join(",") +
+        ",Supply [V],Power [W]\n" +
+        ",".repeat(12) +
+        "12,18",
+      { x: 600, y: 420 },
+    );
+    const columns = { dataset: wide, xColumn: 12, yColumn: 13 };
+    await edit({ view: { measurements: columns } });
+    assert.deepEqual(
+      (await mcpCall("inspect_plot", { id })).settings.view.measurements,
+      columns,
+    );
+    await assert.rejects(
+      edit({ view: { measurements: { ...columns, yColumn: 14 } } }),
+    );
+    assert.deepEqual(inspectViaSession().view.measurements, columns);
     function inspectViaSession() {
       return session.state.plots.find((p) => p.id === id);
     }
