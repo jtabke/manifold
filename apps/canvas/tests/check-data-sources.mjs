@@ -236,10 +236,31 @@ console.log(
   "Compound measurement units, literal editing, independent SI values, Celsius, provenance/native handoff and atomic unit-arithmetic rejection pass.",
 );
 
+// Preserve escaped quotes and embedded newlines in long text fields.
+const note = "µ".repeat(1_100_000);
+assert.deepEqual(
+  readCsv({
+    name: "notes.csv",
+    csv:
+      '\uFEFFnote,x\r\n"' +
+      note +
+      ',""ok""\r\nend",2\r\n' +
+      ",\n".repeat(50000),
+  }).rows,
+  [[note + ',"ok"\nend', "2"]],
+);
 // A dense rectangular workload can exceed the materialization budget
-// even if mostly empty fields fit inside the file budget.
+// even when most fields are empty.
 assert.throws(
   () =>
     readCsv({ name: "dense.csv", csv: "a,b,c,d\n" + ",,,1\n".repeat(40000) }),
+  /too large/,
+);
+
+// An exact fit can end in blank records, but a later value still counts.
+const full = "x,y\n" + "1,2\n".repeat(41653) + ",\n";
+assert.equal(readCsv({ name: "full.csv", csv: full }).rows.length, 41653);
+assert.throws(
+  () => readCsv({ name: "over.csv", csv: full + "3,4" }),
   /too large/,
 );

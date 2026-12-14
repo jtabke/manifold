@@ -12,53 +12,71 @@ import {
 import { canonicalUnit, scientificUnits } from "../notebook/scientific.ts";
 export type CsvData = { name: string; csv: string };
 const csvCache = new Map<string, { headers: string[]; rows: string[][] }>();
+const tableTooLarge = () =>
+  Error("This CSV is too large to display. Import fewer columns or rows.");
 export function readCsv(data: CsvData) {
   if (
     !data ||
     typeof data.name !== "string" ||
     !data.name.trim() ||
     data.name.length > 160 ||
-    typeof data.csv !== "string" ||
-    data.csv.length > 1_000_000
+    typeof data.csv !== "string"
   )
-    throw Error("Use a named CSV under 1 MB.");
+    throw Error("Use a named CSV with a file name of 160 characters or fewer.");
   const cached = csvCache.get(data.csv);
   if (cached) return cached;
   const rows: string[][] = [];
-  let row: string[] = [],
-    cell = "",
-    quoted = false,
-    closed = false;
   const text = data.csv.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  for (let i = 0; i < text.length; i++) {
+  let row: string[] = [],
+    start = 0,
+    quoted = false,
+    closed = false,
+    overflow = false;
+  // Slice whole fields so a long value doesn't build a string one character at a time.
+  for (let i = 0; i <= text.length; i++) {
     const c = text[i];
     if (c === '"') {
-      if (quoted && text[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else if (!quoted && cell.length) throw Error("Quote a whole CSV cell.");
-      else {
-        closed = quoted;
-        quoted = !quoted;
-      }
-    } else if (!quoted && (c === "," || c === "\n")) {
-      row.push(cell);
-      cell = "";
-      closed = false;
-      if (c === "\n") {
-        rows.push(row);
-        row = [];
-      }
-    } else {
-      if (closed && !quoted)
-        throw Error("Unexpected text after a quoted CSV cell.");
-      cell += c;
+      if (quoted && text[i + 1] === '"') i++;
+      else if (quoted) {
+        quoted = false;
+        closed = true;
+      } else if (i === start) quoted = true;
+      else throw Error("Quote a whole CSV cell.");
+      continue;
     }
-  }
-  if (quoted) throw Error("A CSV quote is not closed.");
-  if (cell.length || row.length) {
+    if (quoted) {
+      if (i === text.length) throw Error("A CSV quote is not closed.");
+      continue;
+    }
+    if (i < text.length && c !== "," && c !== "\n") {
+      if (closed) throw Error("Unexpected text after a quoted CSV cell.");
+      continue;
+    }
+    const cell = closed
+      ? text.slice(start + 1, i - 1).replaceAll('""', '"')
+      : text.slice(start, i);
+    start = i + 1;
+    closed = false;
+    // Stop allocating once the table cannot fit. Empty trailing records are ignored.
+    if (
+      !overflow &&
+      !fitsCsvTable(
+        Math.max(1, rows.length),
+        Math.max(rows[0]?.length ?? 0, row.length + 1),
+      )
+    ) {
+      overflow = true;
+      if (row.some((value) => value.trim())) throw tableTooLarge();
+    }
+    if (overflow) {
+      if (cell.trim()) throw tableTooLarge();
+      continue;
+    }
     row.push(cell);
-    rows.push(row);
+    if (c !== ",") {
+      rows.push(row);
+      row = [];
+    }
   }
   while (rows.at(-1)?.every((v) => !v.trim())) rows.pop();
   const headers = rows.shift();
@@ -71,10 +89,6 @@ export function readCsv(data: CsvData) {
   )
     throw Error(
       "Use distinct headers and one or more rows with matching column counts.",
-    );
-  if (!fitsCsvTable(rows.length, headers.length))
-    throw Error(
-      "This CSV is too large to display. Import fewer columns or rows.",
     );
   const parsed = { headers, rows };
   rows.forEach(Object.freeze);

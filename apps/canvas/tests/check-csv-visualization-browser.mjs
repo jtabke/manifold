@@ -102,9 +102,16 @@ await withCanvasBrowser(async (browser) => {
   await expect.poll(read).toEqual(before);
   await page.setViewportSize({ width: 1300, height: 820 });
   const lots = [
-    "time,reading",
-    ...Array.from({ length: 16000 }, (_, i) => i + "," + (i % 70)),
+    "time,reading,a,b,c,d,e,f",
+    ...Array.from({ length: 16000 }, (_, i) =>
+      [
+        i,
+        i % 70,
+        ...Array.from({ length: 6 }, (_, j) => Math.sin(i + j).toFixed(14)),
+      ].join(","),
+    ),
   ].join("\n");
+  expect(lots.length).toBeGreaterThan(1_000_000);
   await input.setInputFiles({
     name: "range.csv",
     mimeType: "text/csv",
@@ -113,6 +120,15 @@ await withCanvasBrowser(async (browser) => {
   const dense = page.locator('[aria-label="Data source range.csv"]');
   await button("Chart", dense).click();
   await button("Apply chart", editor).click();
+  await expect
+    .poll(async () => {
+      const saved = (await read()).regions.find(
+        (r) => r.data?.name === "range.csv",
+      );
+      return !!saved?.csvView && saved.data.csv === lots;
+    })
+    .toBe(true);
+  await page.reload();
   const chart = dense.getByRole("slider");
   await chart.press("End");
   await expect(chart).toHaveAttribute("aria-valuetext", /Row 16000/);

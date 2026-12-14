@@ -28,6 +28,7 @@ import {
   exportSelectionPng,
   type PngBackground,
 } from "../renderers/selectionPng";
+import { MAX_CANVAS_LOCAL_BYTES } from "./canvasStorageBudget";
 import { CanvasMcp } from "./CanvasMcp";
 import { isCanvasControlEvent, isDialogEvent } from "../interaction/modalInput";
 import {
@@ -3519,7 +3520,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     if (editing && !commit()) return;
     try {
       if (!/\.csv$/i.test(file.name)) throw Error("Choose a CSV file.");
-      if (file.size > 1_000_000) throw Error("Use a CSV under 1 MB.");
+      // Avoid reading files that cannot fit even in an empty workspace.
+      if (file.size > MAX_CANVAS_LOCAL_BYTES)
+        throw Error("This CSV alone exceeds the workspace recovery budget.");
       const at = point || {
         x: viewportScroll(canvas.current).x / zoom + 110,
         y: viewportScroll(canvas.current).y / zoom + 110,

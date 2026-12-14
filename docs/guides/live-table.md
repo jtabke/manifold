@@ -135,12 +135,15 @@ reference combines the CSV region ID with its original one-based data row.
 
 ## Size and responsiveness
 
-An import still needs to fit the 1 MB CSV file budget. Tall and wide
-tables share a working budget. For R data rows and C columns, the reader
-reserves R × (C + 4) + 40 × C slots up to 250,000. This includes room for
-row metadata and a visible page. For example a 14-column, 11,001-row
-table fits, as does a two-column file with 16,000 rows. The actual source
-bounds determine which cells can be selected.
+CSV imports have no separate file-size limit. Manifold stores the source
+in the workspace, so it counts toward the 64 MiB recovery budget shared
+with other data and retained history.
+
+Tall and wide tables share a working budget. For R data rows and C
+columns, the reader reserves R × (C + 4) + 40 × C slots up to 250,000.
+This includes room for row metadata and a visible page. For example,
+a 14-column table with 11,001 rows fits, as does a two-column file with
+16,000 rows. The actual source bounds determine which cells can be selected.
 
 A join can expand a small source into a very large intermediate table.
 Queries that would materialize more than a million cells before filtering

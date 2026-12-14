@@ -564,14 +564,16 @@ try {
   assert.equal((await inspect({ id: groupedId })).selectedCount, 0);
   s.undo();
   assert.equal((await inspect({ id: groupedId })).selectedCount, n);
-  const wide = s.importData(
-    "wide.csv",
-    [
-      Array.from({ length: 14 }, (_, i) => "Col" + i).join(","),
-      ...Array.from({ length: 11001 }, (_, i) => ",".repeat(13) + (i + 1)),
-    ].join("\n"),
-    { x: 705, y: 1900 },
-  );
+  const wideCsv = [
+    Array.from({ length: 14 }, (_, i) => "Col" + i).join(","),
+    ...Array.from(
+      { length: 11000 },
+      (_, i) => (i.toFixed(6) + ",").repeat(13) + (i + 1),
+    ),
+    ",".repeat(13) + "11001",
+  ].join("\n");
+  assert.ok(wideCsv.length > 1_000_000);
+  const wide = s.importData("wide.csv", wideCsv, { x: 705, y: 1900 });
   const measurement = { dataset: wide, row: 11001 };
   assert.deepEqual(
     (await request("inspect_canvas", { measurement })).measurement.cells,
