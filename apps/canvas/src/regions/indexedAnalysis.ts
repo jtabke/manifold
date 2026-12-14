@@ -13,6 +13,10 @@ import {
   type IndexedAnalysis,
 } from "./indexedAnalysisSchema.ts";
 import type { IndexedCsv } from "./indexedCsv.ts";
+import {
+  validateIndexedSelection,
+  type IndexedFilter,
+} from "./indexedSelection.ts";
 export {
   indexedAnalysisSchema,
   indexedAnalysisHelp,
@@ -25,6 +29,8 @@ export type AnalysisRequest = {
   buckets?: number;
   /** One-based summary row whose individual contributors should be returned. */
   membersOf?: number;
+  /** Recompute the driver's selection over the snapshot before this query. */
+  linked?: IndexedFilter;
 };
 export type AnalysisJob = {
   kind: "analysis";
@@ -88,12 +94,14 @@ export function describeIndexedAnalysis(
 export function validateAnalysisRequest(
   analysis: IndexedAnalysis,
   request: AnalysisRequest,
+  source?: IndexedCsv,
 ) {
   fields(request, {
     offset: true,
     limit: true,
     buckets: true,
     membersOf: true,
+    linked: true,
   });
   const { offset, limit, buckets, membersOf } = request;
   if (
@@ -119,6 +127,14 @@ export function validateAnalysisRequest(
     throw Error(
       "Choose a positive bucket count for a visual on the analysis result.",
     );
+  if (request.linked !== undefined) {
+    if (!source) throw Error("Choose a source for the linked analysis.");
+    fields(request.linked, { analysis: true, selection: true });
+    const { analysis: driver, selection } = request.linked;
+    const plan = planIndexedAnalysis(source, driver);
+    validateIndexedSelection(source, driver, selection);
+    return plan;
+  }
 }
 
 export function remapAnalysis(

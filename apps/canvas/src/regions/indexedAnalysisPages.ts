@@ -29,6 +29,7 @@ function scanKey(analysis: IndexedAnalysis, request: AnalysisRequest) {
     group,
     membersOf,
     buckets,
+    request.linked,
     buckets &&
       visual && [
         visual.xLog,
@@ -74,7 +75,7 @@ export function analysisPages(
   ): Promise<AnalysisResult> => {
     signal?.throwIfAborted();
     const plan = planIndexedAnalysis(source, analysis);
-    validateAnalysisRequest(analysis, request);
+    validateAnalysisRequest(analysis, request, source);
     const { offset, limit } = request;
     const query = scanKey(analysis, request);
     const hit = recent.find(
@@ -107,7 +108,7 @@ export function analysisPages(
         kind: "analysis",
         source,
         analysis: structuredClone(analysis),
-        request: { ...request, limit: size },
+        request: { ...structuredClone(request), limit: size },
       },
       signal,
     );

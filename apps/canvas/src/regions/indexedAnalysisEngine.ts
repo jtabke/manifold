@@ -12,6 +12,7 @@ import {
 } from "./indexedAnalysis.ts";
 import type { IndexedCsv } from "./indexedCsv.ts";
 import type { CsvBlock } from "./indexedCsvEngine.ts";
+import { selectionPredicate, type IndexedFilter } from "./indexedSelection.ts";
 import {
   cell,
   matches,
@@ -129,6 +130,39 @@ function visualSample(
   };
 }
 
+/** Each column is fetched once, retaining the target's projection as a prefix. */
+export function scanColumns(
+  analysis: IndexedAnalysis,
+  request: AnalysisRequest,
+) {
+  return request.linked
+    ? [...new Set([...analysis.columns, ...request.linked.analysis.columns])]
+    : analysis.columns;
+}
+
+function prepareLinkedFilter(
+  scan: number[],
+  { analysis, selection }: IndexedFilter,
+  { units, expressions }: ReturnType<typeof planIndexedAnalysis>,
+) {
+  const indices = new Map(scan.map((column, i) => [column, i]));
+  const projection = analysis.columns.map((column) => indices.get(column)!);
+  const derive = prepareDerivedValues(units, projection.length, expressions);
+  const filters = analysis.filters ?? [];
+  const selected = selectionPredicate(analysis, selection, "source");
+  return {
+    accepts(block: CsvBlock, i: number, row: number) {
+      const values: Value[] = [];
+      for (const index of projection)
+        values.push(cell(block.columns[index][i]));
+      derive.append(values);
+      for (const filter of filters) if (!matches(values, filter)) return false;
+      return selected(values, row);
+    },
+    finish: () => derive.finish(analysis.group),
+  };
+}
+
 export async function evaluateIndexedAnalysis(
   blocks: AsyncIterable<CsvBlock>,
   source: IndexedCsv,
@@ -136,7 +170,9 @@ export async function evaluateIndexedAnalysis(
   request: AnalysisRequest,
 ): Promise<AnalysisResult> {
   const { headers, units, expressions } = planIndexedAnalysis(source, analysis);
-  validateAnalysisRequest(analysis, request);
+  const driver = validateAnalysisRequest(analysis, request, source);
+  const scan = scanColumns(analysis, request);
+  const linked = driver && prepareLinkedFilter(scan, request.linked!, driver);
   const { columns, filters = [], group, visual } = analysis;
   const { offset, limit, membersOf, buckets } = request;
   const derive = prepareDerivedValues(units, columns.length, expressions);
@@ -175,7 +211,7 @@ export async function evaluateIndexedAnalysis(
     const n = block.columns[0]?.length;
     if (
       block.first !== seen + 1 ||
-      block.columns.length !== columns.length ||
+      block.columns.length !== scan.length ||
       !n ||
       block.columns.some((c) => c.length !== n)
     )
@@ -185,8 +221,10 @@ export async function evaluateIndexedAnalysis(
     const count = Math.min(n, source.rows - seen);
     records: for (let i = 0; i < count; i++) {
       const sourceRow = ++seen;
+      if (linked && !linked.accepts(block, i, sourceRow)) continue;
       const values: Value[] = [];
-      for (const column of block.columns) values.push(cell(column[i]));
+      for (let j = 0; j < columns.length; j++)
+        values.push(cell(block.columns[j][i]));
       derive.append(values);
       for (const filter of filters)
         if (!matches(values, filter)) continue records;
@@ -219,6 +257,7 @@ export async function evaluateIndexedAnalysis(
   }
   if (seen !== source.rows)
     throw Error("The indexed CSV is incomplete. Refresh the source.");
+  linked?.finish();
   derive.finish(group);
   if (membersOf !== undefined && target === undefined)
     throw Error("Choose an existing summary row to inspect its contributors.");
