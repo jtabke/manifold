@@ -51,6 +51,11 @@ to an open browser tab. Export returns the same native archive format used by th
 | `enableScientificMathV3(region, expectedDocumentId)` | Explicit, undoable v3 opt-in; reserved-name collisions remain diagnostics. |
 | `createNote(text, expectedDocumentId, at?)` / `updateNote(region, text, expectedDocumentId)` | Create/update plain worksheet prose without silently interpreting it as mathematics. |
 | `transaction(expectedDocumentId, edits => value)` | Compose synchronous high-level worksheet/model edits into one publication and one Undo. Return the callback's value after successful publication. |
+| `designs()` | Inspect plot sources, saved study settings and scenario assignments without evaluating grids. |
+| `designSpace(plot?, offset?, limit?)` | Discover variable, objective and requirement options. A plot ID requests suggestions and its current saved grid results. |
+| `createPlot(output, input, expectedDocumentId, extraOutputs?, at?)` | Create a worksheet response plot and return its ID. |
+| `setDesignSpace(plot, space, expectedDocumentId)` | Save a validated `DesignSpace`, or pass null to remove just the search. |
+| `keepDesignPoint(plot, index, name, expectedDocumentId)` | Check a grid index, save its variable assignments in a named scenario and return the scenario ID. |
 | `models()` | Discover all current scalar model instances with public input/output metadata and computation requests. |
 | `describeModel(item)` | Describe one model, including units, defaults, bindings, projections, edit bounds, output references, and result status. |
 | `inspectModel(item)` | Read the lower-level scalar model instance, its definition, bindings, and selected revisions. |
@@ -68,7 +73,7 @@ to an open browser tab. Export returns the same native archive format used by th
 
 `Command`, `Document`, `Json`, `Reference`, `Scope`, `ModelFamily`, `ModelDescription`,
 `HeadlessErrorCode`, `HeadlessOptions`, `HeadlessWorkspace`, `HeadlessEdits`, `WorksheetPosition`,
-and `WorksheetSnapshot` types are exported by the entry point. Advanced callers can use
+`DesignSpace`, and `WorksheetSnapshot` types are exported by the entry point. Advanced callers can use
 `@manifold/foundation` for selectors, reference contracts, and immutable collection helpers.
 For example, `workspace.reference(instanceId, modelPort("force"))` projects a public model
 port, where `modelPort` is imported from `@manifold/foundation`.
@@ -126,7 +131,8 @@ New equations use mathematics v3. Updates and imports preserve each region's ver
 the same distinct `enableScientificMath` and `enableScientificMathV3` operations.
 
 The transaction callback receives `createEquation`, `updateEquation`, `createNote`,
-`updateNote`, `enableScientificMath`, `enableScientificMathV3`, `createModel`, and `setModelInput`. They use the staged document and need no
+`updateNote`, `enableScientificMath`, `enableScientificMathV3`, `createModel`, `setModelInput`,
+`createPlot`, `setDesignSpace` and `keepDesignPoint`. They use the staged document and need no
 individual document IDs. Do not call the live workspace, perform I/O, or start execution
 inside the callback. Calls to the live workspace (including nested transactions/disposal)
 are rejected. Returned promises/thenables are rejected as `INVALID_INPUT`; scoped editor
@@ -137,6 +143,19 @@ A thrown callback or any rejected scoped edit aborts the whole transaction, **ev
 callback catches the edit error**. There is no partial commit, savepoint, or intermediate
 accepted root. An empty transaction is not an Undo checkpoint. Results/IDs are usable only
 after successful return. The initial document ID guard rejects stale work before the callback.
+
+The [Design Space file example](cli.md#design-space) describes the same search settings,
+base-unit conventions, named cases, paging and scenario rules. Within a transaction use
+the string IDs returned by the scoped edits. For a search already saved on a plot,
+inspect the best point before keeping it in one undoable step.
+
+```ts
+const search = workspace.designSpace(plotId);
+const point = search.results?.best;
+if (point) {
+  workspace.keepDesignPoint(plotId, point.index, "Reviewed candidate", search.documentId);
+}
+```
 
 ## Discovery and errors
 

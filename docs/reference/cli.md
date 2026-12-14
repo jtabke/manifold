@@ -47,11 +47,12 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `create` | `--output FILE` | Empty native workspace plus its inspection snapshot and output path. |
 | `inspect` | `FILE [--compact]` | Document identity/root ID, worksheet and model snapshots. |
 | `worksheet` | `FILE [--region ID] [--compact]` | Effective worksheet context, regions and document ID. |
+| `design-space` | `FILE [--plot ID [--offset N --limit N]]` | Discover worksheet plots, scenarios, variable choices and checks. Supply a plot ID for suggested settings and results from its saved search. |
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. |
 | `validate` | `FILE [--strict]` | Admission/content report; strict mode exits 3 when issues exist. |
-| `diff` | `BASELINE CANDIDATE` | Document IDs, shared-identity flag and semantic region/model changes. |
+| `diff` | `BASELINE CANDIDATE` | Document IDs, shared-identity flag and semantic region, model, plot study and scenario changes. |
 | `compute` | `FILE --request ID --output FILE [--timeout-ms N]` | Request ID, document ID, completion/receipt summary and output path. |
 
 All commands accept `--json`. Responses carry `protocolVersion: 1`; it identifies the
@@ -122,6 +123,9 @@ for an example. Each edit has an `operation` and its fields:
 | --- | --- | --- |
 | `createEquation`, `createNote` | `text` | `as`, `at` |
 | `updateEquation`, `updateNote` | `region`, `text` | None |
+| `createPlot` | `output`, `input` | `extraOutputs`, `at`, `as` |
+| `setDesignSpace` | `plot`, `space` | None |
+| `keepDesignPoint` | `plot`, `index`, `name` | None |
 | `createModel` | `family` | `as` |
 | `setModelInput` | `model`, `input`, `value` | None |
 
@@ -140,7 +144,9 @@ transient drag previews are not agent operations.
 
 Creation's optional `as` names match `[A-Za-z][A-Za-z0-9_-]*`, are unique within the batch,
 and are returned as an `aliases` object mapping names to accepted IDs. `$name` in a subsequent
-`region` or `model` field refers to that creation. Forward, unknown and cross-batch aliases
+`region`, `model` or `plot` field refers to that creation. The same syntax works for plot input
+and output IDs, variable IDs, objective and requirement IDs and case input keys.
+Forward, unknown and cross-batch aliases
 reject. Use returned IDs in later invocations. A batch has at most 1,000 operations.
 
 All edits publish through one existing headless transaction: one accepted root and one
@@ -148,10 +154,79 @@ in-process Undo step. Any rejected operation aborts the entire batch. Stale docu
 reject before edits. A successful edit may retain incomplete/unresolved source as a draft,
 just as the canvas does; editing success does not mean the mathematics is valid.
 
+## Design Space
+
+Run `design-space FILE` to list plot IDs and saved studies, active and saved scenarios,
+and the available `options.inputs`, `options.outputs` and `options.requirements`.
+Run `design-space FILE --plot ID` for the plot's `suggested` settings and `results`.
+Results are null until you save a search. Plot choices and suggestions are starting
+points. Review every range and requirement.
+
+For example, this batch builds a worksheet, a response plot and a two-variable search.
+Replace the document ID with the one reported by `create` for an empty workspace.
+
+```json
+{
+  "expectedDocumentId": "<document ID>",
+  "edits": [
+    { "operation": "createEquation", "as": "x", "text": "x = 20 mm" },
+    { "operation": "createEquation", "as": "y", "text": "y = 20 mm" },
+    { "operation": "createEquation", "as": "gap", "text": "gap = 5 mm" },
+    { "operation": "createEquation", "as": "area", "text": "area = x*y" },
+    { "operation": "createEquation", "text": "span = x + y + gap" },
+    { "operation": "createEquation", "as": "limit", "text": "span <= 46 mm" },
+    { "operation": "createEquation", "as": "min", "text": "y >= 15 mm" },
+    { "operation": "createPlot", "input": "$x", "output": "$area", "as": "plot" },
+    {
+      "operation": "setDesignSpace",
+      "plot": "$plot",
+      "space": {
+        "variables": [
+          { "id": "$x", "low": 0.01, "high": 0.03, "steps": 3 },
+          { "id": "$y", "low": 0.01, "high": 0.03, "steps": 3 }
+        ],
+        "requirements": ["$limit", "$min"],
+        "objective": { "id": "$area", "mode": "max" },
+        "cases": [{ "name": "Wide", "inputs": { "$gap": 0.01 } }]
+      }
+    }
+  ]
+}
+```
+
+Use base units for bounds, input values, overrides and targets. An input's `unit` is
+its display label. Convert a displayed value with `base = displayed * scale + offset`.
+Omit `dimensions` on initial setup so Manifold records unit compatibility. Preserve
+the returned dimensions when editing bounds for those same sources. If the sources
+or dimensions change, review the new units before requesting fresh dimensions.
+Setting `space` to null removes only the search and preserves other plot investigations.
+
+The first variable advances fastest. Each range includes both ends. The named cases
+override fixed inputs independently of the nominal design. Ranking requires a resolved
+objective and passing selected checks in every case. Empty `requirements` means no
+checks. Modes `min` and `max` rank the worst case. Mode `target` requires a numeric
+`target` and minimizes the largest absolute error. Read `results.summary`, `cases`,
+`failures` and `sensitivity` before choosing a point. `items` is in grid order and
+`ranked` in score order. Both use `--offset` (zero-based) and `--limit` (1–100,
+default 25) with separate `pagination` and `rankedPagination` fields.
+
+The example's only point that fits both cases has x = 10 mm and y = 20 mm.
+Read `results.best` for its full checks. To examine another point, include its
+zero-based grid `index` as `space.selected` in the saved settings and inspect
+`results.selected`. For a new scenario, submit `keepDesignPoint` with `plot` set to
+the discovered plot ID, `index` set to the point's grid index (3 here), and a unique
+`name`. Manifold checks the same point again against the staged worksheet, then saves
+its variable assignments without switching scenarios. Case overrides stay in the study.
+
+A search is a live worksheet projection. Reopen and inspect the saved file to see the
+current results. Grid coverage cannot establish global optimality, continuous feasibility
+or engineering safety. This operation creates no execution receipt.
+
 ## Comparison and validation
 
 `diff` compares public semantic snapshots: changed source, positions, quantities, constraints,
-input bindings/defaults, output values, and request outcome/currency. It ignores revision-only
+input bindings/defaults, output values, request outcome/currency, response plot sources
+and study settings, and scenario assignments. Comparing files does not run searches. It ignores revision-only
 projection provenance and object key order. It is not an exhaustive native-archive diff: ink,
 datasets, analysis definitions, and other undiscovered schemas are outside this initial report.
 `sameDocument` indicates whether the files share a stable document identity; unrelated files

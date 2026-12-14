@@ -8,8 +8,8 @@ compatibility: Requires Node 22.18+ and either the installed Manifold tools or a
 # Manifold engineering workspaces
 
 Use the existing CLI, not a second mutation engine or edits to the archive's JSON internals.
-The interface is experimental. It supports plain worksheet authoring
-and scalar models; discover other limits rather than assuming a general solver or live canvas bridge.
+The interface is experimental. It supports plain worksheet authoring, worksheet
+Design Space searches and scalar models. Discover the supported operations before editing.
 
 ## Locate the tool and its contracts
 
@@ -35,6 +35,9 @@ or recovering errors. For TypeScript integrations use the
    omits revision trees, receipt keys and request references. Discover
    opaque region, input, output and request IDs. Labels are not unique. Record the reviewed
    `documentId`, source, input units, diagnostics, constraints and evidence currency.
+   For a design study, use `design-space FILE` to discover plots, scenarios, editable
+   quantities, objectives and checks. Use `design-space FILE --plot ID` to get
+   suggested settings and evaluate an existing search.
 2. **Bound the change.** Preserve unrelated objects, source and limits. Model inputs use
    their declared units; worksheet quantities may be normalized to base units. Equal labels
    or numbers do not connect independent worksheet/model inputs. If the requested unit or
@@ -47,6 +50,12 @@ or recovering errors. For TypeScript integrations use the
    derive outputs from those inputs, unchanged requirement constraints and plain-language
    assumptions. Save the initial worksheet before revising a discovered input; inspect its
    new document ID rather than reusing the authoring batch's old guard.
+   For Design Space, use `createPlot` if necessary, then `setDesignSpace` with the
+   reviewed variables, cases, objective and requirement IDs. Use physical base units.
+   Inspect the saved candidate with `design-space FILE --plot ID` before using
+   `keepDesignPoint` with a feasible point's zero-based grid index in a new batch.
+   Report which requirements and cases the search covered. A finite grid can miss
+   feasible points and its ranking applies only to the samples evaluated.
 4. **Review consequences.** Diff baseline/candidate and validate the candidate. Successful
    editing can retain drafts or unresolved equations. `admitted` is not `clean` and neither
    certifies engineering safety. `validate --strict` exit 3 is an issues report, not a reason

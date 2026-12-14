@@ -80,8 +80,11 @@ node apps/canvas/tools/manifold.mjs models design.json --compact
 Read the current `documentId`, worksheet source, diagnostics and model metadata. Discover
 public input/output and request IDs rather than guessing storage schemas or selectors.
 Labels are not unique identifiers. `capabilities` supplies the edit JSON Schema and creatable
-model families. The initial high-level interface covers plain worksheet text and scalar
-models, not every canvas schema or analysis.
+model families. For a [Design Space search](../reference/cli.md#design-space),
+run `node apps/canvas/tools/manifold.mjs design-space design.json` to discover
+plot, input, objective and requirement IDs. Add `--plot ID` to inspect the plot's
+suggested settings and evaluate its saved search. The file interface covers
+worksheet text, response plots, design searches and scalar models.
 
 Compact discovery reduces provenance noise without changing the default full JSON contract.
 For full dimensions, selectors or evidence provenance, omit `--compact` and focus on

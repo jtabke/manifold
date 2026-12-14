@@ -11,11 +11,13 @@ Usage: manifold <command> [workspace.json] [options]
   create --output FILE                 Create an empty native workspace
   inspect FILE [--compact]             Inspect worksheet, models and result currency
   worksheet FILE [--region ID] [--compact]  Inspect worksheet source and derived values
+  design-space FILE [--plot ID [--offset N --limit N]]
+                                       Discover settings or query a saved design grid
   models FILE [--compact]              Discover models and public ports/requests
   model FILE --model ID [--compact]    Inspect one discovered model
   edit FILE --changes FILE --output FILE  Apply an atomic JSON edit batch
   validate FILE [--strict]              Report content issues; strict exits 3 if any
-  diff BASELINE CANDIDATE               Compare source, values and result currency
+  diff BASELINE CANDIDATE               Compare worksheet, studies, scenarios and results
   compute FILE --request ID --output FILE [--timeout-ms N]
                                        Execute one discovered model request
 All responses are JSON on stdout (--json is accepted). Errors go to stderr.
@@ -42,6 +44,7 @@ function parse(args) {
     create: ["output"],
     inspect: ["compact"],
     worksheet: ["region", "compact"],
+    "design-space": ["plot", "offset", "limit"],
     models: ["compact"],
     model: ["model", "compact"],
     edit: ["changes", "output"],
@@ -86,6 +89,12 @@ function parse(args) {
   };
   for (const name of required[command] ?? [])
     if (!options[name]) fail(`Missing --${name}`);
+  for (const name of ["offset", "limit"]) {
+    if (options[name] === undefined) continue;
+    if (!options.plot) fail(`--${name} requires --plot`);
+    if (!/^\d+$/.test(options[name]))
+      fail(`--${name} must be a nonnegative integer`);
+  }
   if (
     options["timeout-ms"] !== undefined &&
     (!/^\d+$/.test(options["timeout-ms"]) ||
@@ -228,6 +237,13 @@ async function main() {
         }
         break;
       }
+      case "design-space":
+        data = workspace.designSpace(
+          options.plot,
+          options.offset === undefined ? undefined : Number(options.offset),
+          options.limit === undefined ? undefined : Number(options.limit),
+        );
+        break;
       case "models":
         data = {
           documentId: workspace.read().id,

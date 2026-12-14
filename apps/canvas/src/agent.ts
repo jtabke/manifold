@@ -10,6 +10,8 @@ import type { HeadlessWorkspace } from "./headless.ts";
 import { HeadlessError } from "./headlessErrors.ts";
 import { modelFamilies } from "./regions/modelFamilies.ts";
 import { sameJson } from "./regions/immutableJson.ts";
+import { designSpaceSchema } from "./regions/designSpaceStudy.ts";
+import { resolveDesignSpace } from "./regions/designSpaceEdits.ts";
 import {
   functionsForVersion,
   scientificConstants,
@@ -33,6 +35,22 @@ const operations = {
   enableScientificMathV3: { region: string },
   createNote: { text, as: alias, at: position },
   updateNote: { region: string, text },
+  createPlot: {
+    output: string,
+    input: string,
+    extraOutputs: { type: "array", items: string, uniqueItems: true },
+    as: alias,
+    at: position,
+  },
+  setDesignSpace: {
+    plot: string,
+    space: { anyOf: [designSpaceSchema, { type: "null" }] },
+  },
+  keepDesignPoint: {
+    plot: string,
+    index: { type: "integer", minimum: 0 },
+    name: { ...string, maxLength: 80 },
+  },
   createModel: { family: { enum: Object.keys(modelFamilies) }, as: alias },
   setModelInput: {
     model: string,
@@ -47,6 +65,9 @@ const required = {
   enableScientificMathV3: ["region"],
   createNote: ["text"],
   updateNote: ["region", "text"],
+  createPlot: ["output", "input"],
+  setDesignSpace: ["plot", "space"],
+  keepDesignPoint: ["plot", "index", "name"],
   createModel: ["family"],
   setModelInput: ["model", "input", "value"],
 } as const;
@@ -60,6 +81,7 @@ export function agentCapabilities() {
       "create",
       "inspect",
       "worksheet",
+      "design-space",
       "models",
       "model",
       "edit",
@@ -72,6 +94,8 @@ export function agentCapabilities() {
       default: "full",
       compactCommands: ["inspect", "worksheet", "models", "model"],
       regionFilter: "worksheet --region ID",
+      designSpace:
+        "File CLI: design-space FILE lists plots, saved studies, scenarios, options.inputs, outputs and requirements. Use createPlot then setDesignSpace with plot ID and space in base units (base = displayed * scale + offset). Leave dimensions out on creation to capture them. Use null to remove only the search. design-space FILE --plot ID [--offset N --limit 1..100] returns suggested settings and results, including items in grid order, ranked feasible points and a detailed best point. Nominal plus every named case must pass all selected checks. Keep a reviewed results.ranked entry using keepDesignPoint {plot,index,name} with its zero-based grid index, not its rank. This rechecks the point and saves the variable assignments as a scenario without switching the active design. A bounded worksheet search has no checked computation receipt.",
       worksheetInputEdit: {
         inspect: "worksheet --region ID",
         operation: "updateEquation",
@@ -142,7 +166,7 @@ export function agentCapabilities() {
       additionalProperties: false,
     },
     aliases:
-      "Optional 'as' names on creation; refer to earlier creations with '$name' in region/model fields. Names match [A-Za-z][A-Za-z0-9_-]* and must be unique per batch.",
+      "Optional 'as' names on creation; refer to earlier creations with '$name' in region/model/plot references, plot input and output IDs, design variable, objective and requirement IDs, and case input keys. Names match [A-Za-z][A-Za-z0-9_-]* and must be unique per batch.",
   });
 }
 
@@ -206,6 +230,21 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             Math.abs(value) > 1e12
           )
             invalid("Expected a finite input within ±1e12");
+        } else if (field === "index") {
+          if (
+            typeof value !== "number" ||
+            !Number.isSafeInteger(value) ||
+            value < 0
+          )
+            invalid("Expected a nonnegative grid index");
+        } else if (field === "extraOutputs") {
+          if (
+            !Array.isArray(value) ||
+            value.some((v) => typeof v !== "string" || !v.length)
+          )
+            invalid("Expected worksheet output IDs");
+        } else if (field === "space") {
+          if (value !== null) record(value);
         } else if (field === "at") {
           const at = record(value);
           keys(at, ["x", "y"]);
@@ -248,6 +287,27 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
           break;
         case "updateNote":
           editor.updateNote(target(edit.region as string), edit.text as string);
+          break;
+        case "createPlot":
+          created = editor.createPlot(
+            target(edit.output as string),
+            target(edit.input as string),
+            (edit.extraOutputs as string[] | undefined)?.map(target),
+            at,
+          );
+          break;
+        case "setDesignSpace":
+          editor.setDesignSpace(
+            target(edit.plot as string),
+            resolveDesignSpace(edit.space, target),
+          );
+          break;
+        case "keepDesignPoint":
+          editor.keepDesignPoint(
+            target(edit.plot as string),
+            edit.index as number,
+            edit.name as string,
+          );
           break;
         case "createModel":
           created = editor.createModel(
@@ -485,6 +545,8 @@ export function compareWorkspaces(
 ) {
   const a = inspectWorkspace(before),
     b = inspectWorkspace(after);
+  const left = before.designs(),
+    right = after.designs();
   function changes<T extends { id: string }>(
     left: readonly T[],
     right: readonly T[],
@@ -550,5 +612,7 @@ export function compareWorkspaces(
     sameDocument: a.document === b.document,
     regions: changes(a.worksheet.regions, b.worksheet.regions),
     models: changes(semanticModels(a), semanticModels(b)),
+    plots: changes(left.plots, right.plots),
+    scenarios: changes(left.scenarios, right.scenarios),
   });
 }

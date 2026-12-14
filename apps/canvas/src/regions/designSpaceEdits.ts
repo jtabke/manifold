@@ -1,0 +1,91 @@
+import type { RegionSession } from "./document.ts";
+import {
+  type DesignSpace,
+  designSpaceDimensions,
+  validateDesignSpace,
+} from "./designSpaceInputs.ts";
+import { designAssignments } from "./designSpaceStudy.ts";
+
+/** Resolve only reference fields. The full shape is checked by the domain
+ * validator after resolution, including any unknown nested properties. */
+export function resolveDesignSpace(
+  value: unknown,
+  target: (id: string) => string,
+): DesignSpace | null {
+  if (value === null) return null;
+  const id = (raw: string) => {
+    if (typeof raw !== "string" || !raw)
+      throw Error("Choose a worksheet ID or an earlier creation alias.");
+    return target(raw);
+  };
+  function keyed<T>(record: Record<string, T>) {
+    if (!record || typeof record !== "object" || Array.isArray(record))
+      throw Error("Use an object keyed by worksheet IDs.");
+    const entries = Object.entries(record).map(
+      ([key, v]) => [id(key), v] as const,
+    );
+    const mapped = Object.fromEntries(entries);
+    if (Object.keys(mapped).length !== entries.length)
+      throw Error("Use one value per worksheet input.");
+    return mapped;
+  }
+  const space = value as DesignSpace;
+  if (
+    !Array.isArray(space.variables) ||
+    !Array.isArray(space.cases) ||
+    !Array.isArray(space.requirements)
+  )
+    throw Error("Provide variables, requirements and cases for Design Space.");
+  return {
+    ...space,
+    variables: space.variables.map((v) => ({ ...v, id: id(v?.id) })),
+    requirements: space.requirements.map(id),
+    objective: { ...space.objective, id: id(space.objective?.id) },
+    cases: space.cases.map((c) => ({ ...c, inputs: keyed(c?.inputs) })),
+    ...(space.dimensions !== undefined
+      ? { dimensions: keyed(space.dimensions) }
+      : {}),
+  };
+}
+
+function sourcePlot(session: RegionSession, plot: string) {
+  const source = session.state.plots.find((p) => p.id === plot);
+  if (!source) throw Error("Choose a worksheet response plot.");
+  return source;
+}
+
+/** Edit only this part of the investigation, preserving other saved views. */
+export function setDesignSpace(
+  session: RegionSession,
+  plot: string,
+  space: DesignSpace | null,
+) {
+  const study = { ...sourcePlot(session, plot).study };
+  if (space === null) delete study.space;
+  else {
+    validateDesignSpace(session.state, space);
+    study.space = space.dimensions
+      ? space
+      : {
+          ...space,
+          dimensions: designSpaceDimensions(session.state, space),
+        };
+  }
+  session.setInvestigation(plot, Object.keys(study).length ? study : null);
+}
+
+/** Re-evaluate the selected index on the staged worksheet. An agent cannot
+ * supply its own values or its own evidence of feasibility. */
+export function keepDesignPoint(
+  session: RegionSession,
+  plot: string,
+  index: number,
+  name: string,
+) {
+  const space = sourcePlot(session, plot).study?.space;
+  if (!space) throw Error("Save a design space on this plot first.");
+  if (!Number.isSafeInteger(index) || index < 0 || typeof name !== "string")
+    throw Error("Choose a grid index and a new design name.");
+  const assignments = designAssignments(session.state, space, index);
+  return session.saveScenario(name, assignments);
+}

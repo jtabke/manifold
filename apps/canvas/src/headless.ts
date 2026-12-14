@@ -8,11 +8,15 @@ import { modelReference } from "./regions/modelCommands.ts";
 import type { ModelFamily } from "./regions/modelFamilies.ts";
 import {
   createHeadlessEdits,
+  designSnapshot,
+  inspectDesign,
   modelInfo,
   worksheetSnapshot,
   type HeadlessEdits,
   type WorksheetPosition,
 } from "./headlessAuthoring.ts";
+import type { DesignSpace } from "./regions/designSpaceInputs.ts";
+export type { DesignSpace } from "./regions/designSpaceInputs.ts";
 export type {
   HeadlessEdits,
   WorksheetPosition,
@@ -295,6 +299,16 @@ function host(session: RegionSession, ownsSession = true) {
       check();
       return headlessOperation("worksheet", () => worksheetSnapshot(session));
     },
+    designs() {
+      check();
+      return headlessOperation("designs", () => designSnapshot(session));
+    },
+    designSpace(plot?: string, offset?: number, limit?: number) {
+      check();
+      return headlessOperation("designSpace", () =>
+        inspectDesign(session, plot, offset, limit),
+      );
+    },
     transaction,
     createEquation(
       text: string,
@@ -332,6 +346,36 @@ function host(session: RegionSession, ownsSession = true) {
     updateNote(item: string, text: string, expectedDocumentId: string) {
       return transaction(expectedDocumentId, (edits) =>
         edits.updateNote(item, text),
+      );
+    },
+    createPlot(
+      output: string,
+      input: string,
+      expectedDocumentId: string,
+      extraOutputs?: readonly string[],
+      at?: WorksheetPosition,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.createPlot(output, input, extraOutputs, at),
+      );
+    },
+    setDesignSpace(
+      plot: string,
+      space: DesignSpace | null,
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.setDesignSpace(plot, space),
+      );
+    },
+    keepDesignPoint(
+      plot: string,
+      index: number,
+      name: string,
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.keepDesignPoint(plot, index, name),
       );
     },
     createModel(family: ModelFamily, expectedDocumentId: string) {

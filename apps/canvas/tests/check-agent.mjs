@@ -40,7 +40,7 @@ try {
   const capabilities = agentCapabilities();
   roundtrip(capabilities);
   assert.equal(capabilities.execution.sampling, false);
-  assert.equal(capabilities.editSchema.properties.edits.items.oneOf.length, 8);
+  assert.equal(capabilities.editSchema.properties.edits.items.oneOf.length, 11);
   assert.ok(
     capabilities.editSchema.properties.edits.items.oneOf.some(
       (s) => s.properties.operation.const === "enableScientificMath",

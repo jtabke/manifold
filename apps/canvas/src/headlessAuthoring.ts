@@ -16,6 +16,15 @@ import {
 } from "./regions/modelCommands.ts";
 import { modelFamilies, type ModelFamily } from "./regions/modelFamilies.ts";
 import { HeadlessError, headlessOperation } from "./headlessErrors.ts";
+import {
+  designSpaceOptions,
+  type DesignSpace,
+} from "./regions/designSpaceInputs.ts";
+import {
+  inspectDesignSpace,
+  suggestDesignSpace,
+} from "./regions/designSpaceStudy.ts";
+import { setDesignSpace, keepDesignPoint } from "./regions/designSpaceEdits.ts";
 
 export function modelInfo(session: RegionSession, item: string) {
   const revision = f.current(session.document, item);
@@ -80,6 +89,61 @@ export function worksheetSnapshot(session: RegionSession) {
 }
 export type WorksheetSnapshot = ReturnType<typeof worksheetSnapshot>;
 export type WorksheetPosition = Readonly<Point>;
+
+/** Authored state only. Diff and discovery never run a grid implicitly. */
+export function designSnapshot(session: RegionSession) {
+  const { plots, contexts, active } = session.state;
+  return f.freeze({
+    documentId: session.document.id,
+    plots: plots.map(({ id, input, output, extraOutputs, study }) => ({
+      id,
+      input,
+      output,
+      extraOutputs: extraOutputs ?? [],
+      study: study ?? null,
+    })),
+    scenarios: contexts.map(({ id, label, base, overrides }) => ({
+      id,
+      label,
+      active: id === active,
+      base,
+      overrides,
+    })),
+  });
+}
+
+export function inspectDesign(
+  session: RegionSession,
+  plot?: string,
+  offset = 0,
+  limit = 25,
+) {
+  if (
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 100
+  )
+    throw new HeadlessError(
+      "INVALID_INPUT",
+      "Use a nonnegative offset and a limit of 1–100.",
+    );
+  const page = session.state;
+  const source = page.plots.find((p) => p.id === plot);
+  if (plot !== undefined && !source)
+    throw new HeadlessError("ITEM_NOT_FOUND", "Worksheet plot not found", {
+      item: plot,
+    });
+  const space = source?.study?.space;
+  return f.freeze({
+    ...designSnapshot(session),
+    options: designSpaceOptions(page),
+    plot: plot ?? null,
+    suggested: source ? (suggestDesignSpace(page, source) ?? null) : null,
+    results: space ? inspectDesignSpace(page, space, offset, limit) : null,
+  });
+}
 
 export function createHeadlessEdits(
   session: RegionSession,
@@ -181,6 +245,26 @@ export function createHeadlessEdits(
     },
     updateNote(item: string, text: string) {
       return run("updateNote", () => write(item, text, "note"));
+    },
+    createPlot(
+      output: string,
+      input: string,
+      extraOutputs: readonly string[] = [],
+      at?: WorksheetPosition,
+    ) {
+      return run("createPlot", () => {
+        const plot = session.addPlot(output, input, extraOutputs);
+        if (at !== undefined) session.arrange({ [plot]: at });
+        return plot;
+      });
+    },
+    setDesignSpace(plot: string, space: DesignSpace | null) {
+      return run("setDesignSpace", () => setDesignSpace(session, plot, space));
+    },
+    keepDesignPoint(plot: string, index: number, name: string) {
+      return run("keepDesignPoint", () =>
+        keepDesignPoint(session, plot, index, name),
+      );
     },
     createModel(family: ModelFamily) {
       return run("createModel", () => {
