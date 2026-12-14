@@ -188,6 +188,20 @@ try {
     fit.points.map((p) => p.row),
     [2, 3],
   );
+  const grid = await inspect(
+    request,
+    { curve: true },
+    { offset: 20, limit: 1 },
+  );
+  assert.equal(grid.pagination.total, 161);
+  assert.equal(grid.fit.points, undefined);
+  assert.equal(grid.fit.previewId, fit.previewId);
+  const [interpolated] = grid.fit.curve;
+  near(interpolated.x, 0.5);
+  near(interpolated.predicted, 2);
+  assert.ok(interpolated.lower < 2 && interpolated.upper > 2);
+  await assert.rejects(inspect(true, { curve: true }));
+  await assert.rejects(inspect(request, { curve: "true" }));
   near(fit.points[0].predicted, 3);
   near(fit.points[0].residual, -0.4);
   assert.ok(fit.points[0].lower < 3 && fit.points[0].upper > 3);

@@ -111,6 +111,9 @@ await withCanvasBrowser(async (browser) => {
   await expect(dialog).toContainText("Observations 4");
   await expect(dialog).toContainText("RMSE 0.1 W");
   await expect(dialog).toContainText("Residuals W");
+  expect(
+    await dialog.locator("polyline").evaluate((el) => el.points.numberOfItems),
+  ).toBeGreaterThan(100);
   await expect(dialog.locator("polygon")).toHaveCount(1);
   const figure = dialog.getByRole("group", { name: /Fitted curve/ });
   await figure.press("End");

@@ -68,7 +68,12 @@ export function canvasTools(
               fit: {
                 anyOf: [{ const: true }, indexedFitSchema],
                 description:
-                  "Discover a saved model's inputs with true or preview a least-squares fit over the filtered and selected observations. Use this field alone with dataset.",
+                  "Discover a saved model's inputs with true or preview a least-squares fit over the filtered and selected observations. Add curve:true to a preview for predictions between observations.",
+              },
+              curve: {
+                const: true,
+                description:
+                  "With a fit preview, page model predictions and confidence bounds across the measured range.",
               },
               metrics: {
                 type: "array",
@@ -110,6 +115,17 @@ export function canvasTools(
               buckets: { type: "integer", minimum: 1, maximum: 100 },
             },
             required: ["dataset"],
+            allOf: [
+              {
+                anyOf: [
+                  { not: { required: ["curve"] } },
+                  {
+                    required: ["fit"],
+                    properties: { fit: { type: "object" } },
+                  },
+                ],
+              },
+            ],
             anyOf: [
               {
                 required: ["fit"],

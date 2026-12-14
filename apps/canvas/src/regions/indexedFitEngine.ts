@@ -2,6 +2,7 @@ import { same, unitLabel, type Quantity } from "../notebook/math.ts";
 import { measurementUnit } from "./dataSources.ts";
 import { solveFit } from "./fitSolver.ts";
 import type {
+  FitCurvePoint,
   FitRequest,
   FitPoint,
   IndexedFitResult,
@@ -125,6 +126,26 @@ export function fitObservations(
         const interval = solved.interval(p.x);
         if (interval) [p.lower, p.upper] = interval;
       }
+      // Evaluate the equation between measurements as well. These
+      // predictions never enter the objective, residuals or sample count.
+      const start = points[0].x,
+        end = points[points.length - 1].x;
+      const curve: FitCurvePoint[] = [];
+      const segments = start === end ? 0 : 160;
+      for (let i = 0; i <= segments; i++) {
+        const t = segments ? i / segments : 0;
+        const input = start * (1 - t) + end * t;
+        if (curve.at(-1)?.x === input) continue;
+        const predicted = predict(input, values);
+        const band = predicted === null ? null : solved.interval(input);
+        curve.push({
+          x: input,
+          predicted,
+          lower: band?.[0] ?? null,
+          upper: band?.[1] ?? null,
+        });
+        if (checkpoint && i % 32 === 0) await checkpoint();
+      }
       return {
         parameters: parameters.map(({ id, name, unit, value }, i) => ({
           id,
@@ -144,6 +165,7 @@ export function fitObservations(
         xUnit,
         yUnit,
         points,
+        curve,
       };
     },
   };

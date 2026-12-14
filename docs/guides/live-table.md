@@ -456,6 +456,11 @@ supply [V],measured [W]
    in the active scenario. The example now gives 5 W at the original
    worksheet input of 1 V. **Undo** restores both inputs together.
 
+The curve evaluates the worksheet equation between measurements, within
+the observed input range. Gaps appear where an evaluated input gives no
+finite result. The readout follows actual observations. On dense plots
+the display sample retains extreme residuals in each span of inputs.
+
 To keep a live residual column, choose **Edit analysis → Add formula**
 and enter `c1 - c2` for this example. Plot it against supply or bind its
 root mean square as a worksheet quantity. Changing the selection after

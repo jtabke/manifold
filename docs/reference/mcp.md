@@ -385,7 +385,7 @@ omitting it and updating dependent column indices. Check
 
 Read `capabilities.canvas.indexedFit`. Start with a saved indexed analysis
 containing a worksheet model, such as the power comparison above. Preview
-and discovery both use `inspect_canvas`. Use `fit` alone with `dataset`.
+and discovery both use `inspect_canvas`. Pass `fit` with `dataset`.
 
 ```json
 {"indexedCsv":{"dataset":"<experiment-id>","fit":true}}
@@ -429,9 +429,16 @@ Read `indexedCsv.fit` for the following results.
 - `previewId` identifies the host's fit in this session. Previewing leaves
   the worksheet unchanged.
 
-Top-level `offset` and `limit` page discovery columns or sampled points.
-Follow `indexedCsv.pagination.nextOffset` while `hasMore` is true. The
-sample size can be smaller than the number of pairs used for fitting.
+Add `"curve": true` alongside `fit` in the preview request to read
+`indexedCsv.fit.curve` instead of the observations. Each entry contains
+`x`, `predicted`, `lower` and `upper`. These are model evaluations within
+the measured input range. A null prediction marks a gap. Only the measured
+pairs enter the fit.
+
+Top-level `offset` and `limit` page discovery columns, sampled points or
+curve values. Follow `indexedCsv.pagination.nextOffset` while `hasMore` is
+true. The sample size can be smaller than the number of pairs used for
+fitting.
 
 To change the model, review the preview and submit this edit in a
 guarded batch. Supply only the dataset and host-issued preview ID.

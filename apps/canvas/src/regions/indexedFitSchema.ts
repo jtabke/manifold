@@ -54,6 +54,12 @@ export type FitPoint = {
   lower: number | null;
   upper: number | null;
 };
+export type FitCurvePoint = {
+  x: number;
+  predicted: number | null;
+  lower: number | null;
+  upper: number | null;
+};
 export type IndexedFitResult = {
   parameters: FitEstimate[];
   count: number;
@@ -64,6 +70,7 @@ export type IndexedFitResult = {
   xUnit: string;
   yUnit: string;
   points: FitPoint[];
+  curve: FitCurvePoint[];
 };
 
 /** Private worker input. Only the worksheet host supplies quantities and scales. */

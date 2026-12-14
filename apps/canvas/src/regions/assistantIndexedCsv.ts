@@ -150,7 +150,7 @@ export async function inspectIndexedCsv(
   const query = Object.hasOwn(request, "analysis");
   const fitting = Object.hasOwn(request, "fit");
   const allowed = fitting
-    ? ["dataset", "fit"]
+    ? ["dataset", "fit", "curve"]
     : query
       ? [
           "dataset",
@@ -175,6 +175,13 @@ export async function inspectIndexedCsv(
     columnCount: source.headers.length,
   };
   if (fitting) {
+    if (
+      request.curve !== undefined &&
+      (request.curve !== true || request.fit === true)
+    )
+      throw Error(
+        "Use curve:true with a fit preview to page fitted predictions.",
+      );
     const page = session.state;
     const region = page.regions.find((r) => r.id === dataset);
     const analysis = region?.indexedAnalysis;
@@ -215,15 +222,17 @@ export async function inspectIndexedCsv(
     // Store the host's preview only while this read is still authorized.
     // The private key includes snapshot details and never goes over either transport.
     const previewId = session.rememberIndexedFit(preview);
-    const { points, ...summary } = preview.result;
+    const { points, curve, ...summary } = preview.result;
     return freeze({
       ...shared,
       fit: {
         ...summary,
         previewId,
-        points: points.slice(offset, offset + limit),
+        ...(request.curve
+          ? { curve: curve.slice(offset, offset + limit) }
+          : { points: points.slice(offset, offset + limit) }),
       },
-      pagination: pagination(points.length),
+      pagination: pagination(request.curve ? curve.length : points.length),
     });
   }
   if (query) {

@@ -186,6 +186,38 @@ try {
   near(recovered.result.parameters[0].value, 6);
   near(recovered.result.parameters[1].value, 3);
   near(recovered.result.r2, 1);
+  // The model curve must follow the nonlinear equation between samples.
+  const midpoint = recovered.result.curve[80];
+  near(midpoint.predicted, 6 * Math.exp(-midpoint.x / 3));
+  assert.equal(
+    recovered.result.points.some((p) => p.x === midpoint.x),
+    false,
+  );
+  const x = write("coordinate = 1"),
+    gain = write("scaleFactor = 1");
+  const root = write("rootResponse = scaleFactor * sqrt(coordinate^2 - 1)");
+  const gapId = s.importIndexedCsv(
+    source(
+      "domain.csv",
+      ["coordinate", "measurement"],
+      [
+        [-2, 3],
+        [-1, 0],
+        [1, 0],
+        [2, 3],
+      ],
+    ),
+    { x: 0, y: 1100 },
+  );
+  s.setIndexedAnalysis(gapId, {
+    columns: [0, 1],
+    model: { column: 0, input: x, output: root },
+  });
+  const gap = await preview(gapId, { observed: 1, parameters: [gain] });
+  assert.equal(gap.result.count, 4);
+  assert.equal(gap.result.curve[80].predicted, null);
+  assert.equal(gap.result.curve[80].lower, null);
+  near(gap.result.curve[0].predicted, 3);
   const cancelled = new AbortController();
   cancelled.abort();
   await assert.rejects(

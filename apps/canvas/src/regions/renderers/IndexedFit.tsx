@@ -86,7 +86,7 @@ function FitChart({
   xLabel: string;
   yLabel: string;
 }) {
-  const { points, xUnit, yUnit } = result;
+  const { points, curve, xUnit, yUnit } = result;
   const [index, select] = useState(0);
   const reading = points[index];
   const g = useMemo(() => {
@@ -94,13 +94,16 @@ function FitChart({
       points.map((p) => p.x),
       false,
     )!;
+    const grid = [...curve, ...points].sort((a, b) => a.x - b.x);
     const vertical = autoScale(
-      points.flatMap((p) => [
-        p.observed,
-        p.predicted,
-        p.lower ?? p.predicted,
-        p.upper ?? p.predicted,
-      ]),
+      [
+        ...points.map((p) => p.observed),
+        ...grid.flatMap((p) =>
+          p.predicted === null
+            ? []
+            : [p.predicted, p.lower ?? p.predicted, p.upper ?? p.predicted],
+        ),
+      ],
       false,
     )!;
     const max = Math.max(...points.map((p) => Math.abs(p.residual))) || 1;
@@ -108,7 +111,12 @@ function FitChart({
     const x = (v: number) => 72 + 404 * horizontal.fraction(v);
     const y = (v: number) => 175 - 160 * vertical.fraction(v);
     const r = (v: number) => 292 - 72 * residual.fraction(v);
-    const fit = points.map((p) => [x(p.x), y(p.predicted)].join(",")).join(" ");
+    const fit: string[] = [];
+    let line: string[] = [];
+    function finishLine() {
+      if (line.length) fit.push(line.join(" "));
+      line = [];
+    }
     const bands: string[] = [];
     let upper: string[] = [],
       lower: string[] = [];
@@ -117,7 +125,9 @@ function FitChart({
       upper = [];
       lower = [];
     };
-    for (const p of points) {
+    for (const p of grid) {
+      if (p.predicted === null) finishLine();
+      else line.push(x(p.x) + "," + y(p.predicted));
       if (p.lower === null || p.upper === null) {
         flush();
         continue;
@@ -126,6 +136,7 @@ function FitChart({
       lower.push(x(p.x) + "," + y(p.lower));
     }
     flush();
+    finishLine();
     return {
       x,
       y,
@@ -136,7 +147,7 @@ function FitChart({
       yt: vertical.ticks(5),
       rt: residual.ticks(4),
     };
-  }, [points]);
+  }, [points, curve]);
   const move = (e: PointerEvent<SVGSVGElement>) => {
     const matrix = e.currentTarget.getScreenCTM();
     if (!matrix) return;
@@ -210,7 +221,17 @@ function FitChart({
         {g.bands.map((shape, i) => (
           <polygon key={i} points={shape} />
         ))}
-        <polyline points={g.fit} />
+        {g.fit.map((line, i) => (
+          <polyline key={i} points={line} />
+        ))}
+        {points[0].x === points.at(-1)!.x && (
+          <circle
+            className="if-fitted-dot"
+            cx={g.x(points[0].x)}
+            cy={g.y(points[0].predicted)}
+            r="4"
+          />
+        )}
         {points.map((p, i) => (
           <g key={i}>
             <circle

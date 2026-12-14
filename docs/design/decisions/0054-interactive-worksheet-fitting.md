@@ -28,7 +28,9 @@ Accumulate QR factors one row at a time. Reject invalid trial steps and
 report rank deficiency or nonconvergence. Use the final factor and
 residual variance for approximate local Student intervals for parameters
 and the mean response. Display a bounded sample including extreme
-residuals with source-row references. The sample never drives the solve.
+residuals with source-row references. Evaluate the fitted equation and
+its mean interval at additional inputs within the measured range to show
+curvature and domain gaps. Neither display sample drives the solve.
 
 Keep previews outside the document. Validate snapshot identity, worksheet
 dependencies, active scenario, analysis and selection again on apply.

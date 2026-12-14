@@ -187,6 +187,9 @@
 .if-chart circle {
   fill: var(--canvas-success);
 }
+.if-chart .if-fitted-dot {
+  fill: var(--canvas-accent);
+}
 .if-cursor line {
   stroke: var(--canvas-muted);
   stroke-dasharray: 3 3;
