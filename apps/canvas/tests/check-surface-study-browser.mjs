@@ -45,6 +45,14 @@ await withCanvasBrowser(async (browser) => {
   await field("Contours").uncheck();
   await expect(editor.locator("[data-isoline]")).toHaveCount(0);
   await field("Contours").check();
+  await change("Contour levels", "10,10");
+  await expect(button("Save investigation")).toBeDisabled();
+  await change("Contour levels", "12, 24");
+  await expect(editor.locator("[data-isoline]")).toHaveCount(2);
+  await expect(editor.locator('[data-isoline="24"]')).toHaveAttribute(
+    "d",
+    /^M/,
+  );
   const rect = await map.boundingBox();
   await page.mouse.click(
     rect.x + (rect.width * 2) / 3,
@@ -87,6 +95,7 @@ await withCanvasBrowser(async (browser) => {
     resolution: 13,
     point: [20, 4],
     contours: true,
+    levels: [12, 24],
   };
   await expect
     .poll(async () => (await view()).plots[0].study)
@@ -101,6 +110,7 @@ await withCanvasBrowser(async (browser) => {
   await page.reload();
   await open();
   await expect(result).toHaveText("100 WFail");
+  await expect(field("Contour levels")).toHaveValue("12, 24");
   await button("Remove investigation").click();
   await expect.poll(async () => (await view()).plots[0].study).toBeUndefined();
   expect(errors).toEqual([]);

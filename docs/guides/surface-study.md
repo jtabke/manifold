@@ -21,8 +21,10 @@ and slide the resistance to 12 ohm. The output falls to about 21.33 W.
   A 25 × 25 grid evaluates 625 combinations. The live preview supports 2–100
   samples per axis, up to 10,000 evaluations.
 - Color represents the primary result in its worksheet display unit.
-  **Contours** traces four equally spaced levels between the minimum and
-  maximum. These lines interpolate within cells with four valid corners.
+  **Contours** defaults to four equally spaced levels between the minimum and
+  maximum. Enter comma-separated **Levels** in the displayed unit to follow
+  specific values, such as `12, 24` W. Clear the field to restore automatic
+  spacing. Levels outside the map range are identified. The lines interpolate within cells with four valid corners.
   Missing or incompatible values leave gaps.
 - Hatching marks samples where a check directly on that output fails.
   A pass requires every such check to resolve and pass. A sampled grid
@@ -59,6 +61,7 @@ and retain any existing `study.instruments` when replacing a map.
       "yRange": [4, 12],
       "resolution": 25,
       "contours": true,
+      "levels": [12, 24],
       "point": [16, 8]
     }
   }
@@ -66,6 +69,8 @@ and retain any existing `study.instruments` when replacing a map.
 ```
 
 The API uses base input units for ranges, points and sample coordinates.
+Supply optional `levels` in base output units. Read `contourLevels` in
+`output.unit`. The stored levels stay fixed when display units change.
 Multiply a displayed input by its axis `scale` and add `offset` to convert
 to base units. Omit `point` to reset the probe. Inspect the saved
 `investigation.surface` for `selected`, `summary`, check IDs and `items`.

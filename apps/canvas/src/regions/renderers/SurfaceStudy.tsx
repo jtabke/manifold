@@ -2,6 +2,7 @@ import { memo, useId, useState, type PointerEvent } from "react";
 import type { Page, Plot } from "../document";
 import { project } from "../worksheetProjection";
 import {
+  contourLevels,
   initialAxisRange,
   surfaceGrid,
   surfaceProbe,
@@ -29,14 +30,15 @@ const label = (a: { name: string; unit: string }) =>
   a.name + (a.unit ? " (" + a.unit + ")" : "");
 const clamp = (v: number, lo: number, hi: number) =>
   Math.min(Math.max(v, lo), hi);
-const levelFractions = [0.2, 0.4, 0.6, 0.8];
 
 const SurfaceLayer = memo(function SurfaceLayer({
   grid,
   contours,
+  levels,
 }: {
   grid: SurfaceGrid;
   contours: boolean;
+  levels?: number[];
 }) {
   const pattern = useId();
   const { paths, failures } = heatmapPaths(grid);
@@ -69,25 +71,26 @@ const SurfaceLayer = memo(function SurfaceLayer({
         min !== null &&
         max !== null &&
         min !== max &&
-        levelFractions.map((t) => {
-          const level = (1 - t) * min + t * max;
-          return (
-            <path
-              key={t}
-              data-isoline={level}
-              d={isolines(grid, level)}
-              fill="none"
-              stroke="#171329"
-              strokeOpacity=".8"
-              strokeWidth="1.45"
-              vectorEffect="non-scaling-stroke"
-            >
-              <title>
-                {fmt(level)} {grid.output.unit}
-              </title>
-            </path>
-          );
-        })}
+        contourLevels(grid, levels)
+          .filter((n) => n >= min && n <= max)
+          .map((level) => {
+            return (
+              <path
+                key={level}
+                data-isoline={level}
+                d={isolines(grid, level)}
+                fill="none"
+                stroke="#171329"
+                strokeOpacity=".8"
+                strokeWidth="1.45"
+                vectorEffect="non-scaling-stroke"
+              >
+                <title>
+                  {fmt(level)} {grid.output.unit}
+                </title>
+              </path>
+            );
+          })}
     </>
   );
 });
@@ -296,6 +299,7 @@ export function SurfaceStudyEditor({
   };
   const update = (patch: Partial<SurfaceStudy>) => {
     const next = { ...study, ...patch };
+    if (next.levels === undefined) delete next.levels;
     if (next.point && (patch.xRange || patch.yRange || patch.input)) {
       const [a, b] = next.point;
       if (
@@ -327,6 +331,10 @@ export function SurfaceStudyEditor({
   const px = 100 * fraction(selected.x, ...study.xRange),
     py = 100 * fraction(selected.y, ...study.yRange);
   const { min, max } = summary;
+  const levels = contourLevels(grid, study.levels);
+  const levelText = study.levels
+    ? levels.map((n) => fmt(n, 12)).join(", ")
+    : "";
   const options = surfaceStudyOptions(page, plot);
   const reading =
     value === null ? "Unavailable" : fmt(value, 7) + " " + output.unit;
@@ -394,6 +402,38 @@ export function SurfaceStudyEditor({
             />{" "}
             Contours
           </label>
+          {study.contours && (
+            <label>
+              Levels {output.unit}
+              <input
+                type="text"
+                aria-label="Contour levels"
+                title="Enter comma-separated output values or leave blank for automatic levels"
+                placeholder="Automatic"
+                key={levelText}
+                defaultValue={levelText}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                  }
+                }}
+                onBlur={(e) => {
+                  const value = e.currentTarget.value.trim();
+                  if (value === levelText) return;
+                  e.currentTarget.value = levelText;
+                  const values = value
+                    .split(",")
+                    .map((part) =>
+                      part.trim()
+                        ? Number(part) * output.scale + output.offset
+                        : NaN,
+                    );
+                  update({ levels: value ? values : undefined });
+                }}
+              />
+            </label>
+          )}
         </div>
       )}
       {message && (
@@ -440,7 +480,11 @@ export function SurfaceStudyEditor({
                 if (e.currentTarget.hasPointerCapture(e.pointerId)) pin(e);
               }}
             >
-              <SurfaceLayer grid={grid} contours={study.contours} />
+              <SurfaceLayer
+                grid={grid}
+                contours={study.contours}
+                levels={study.levels}
+              />
               <path
                 d={"M" + px + " 0V100M0 " + (100 - py) + "H100"}
                 stroke="#ffffffb0"
@@ -461,21 +505,36 @@ export function SurfaceStudyEditor({
                 <>
                   <div style={{ backgroundImage: ramp }}>
                     {study.contours &&
-                      levelFractions.map((t) => (
-                        <i
-                          key={t}
-                          style={{ left: t * 100 + "%" }}
-                          title={
-                            fmt(min * (1 - t) + max * t) + " " + output.unit
-                          }
-                        />
-                      ))}
+                      levels
+                        .filter((n) => n >= min && n <= max)
+                        .map((n) => (
+                          <i
+                            key={n}
+                            style={{ left: fraction(n, min, max) * 100 + "%" }}
+                            title={fmt(n) + " " + output.unit}
+                          />
+                        ))}
                   </div>
                   <span>
                     {fmt(max)} {output.unit}
                   </span>
                 </>
               )}
+            </div>
+          )}
+          {study.contours && study.levels && (
+            <div className="surf-status">
+              Contours ·{" "}
+              {levels
+                .map(
+                  (n) =>
+                    fmt(n) +
+                    (min === null || max === null || n < min || n > max
+                      ? " (outside range)"
+                      : ""),
+                )
+                .join(", ")}{" "}
+              {output.unit}
             </div>
           )}
           <div className="surf-status">

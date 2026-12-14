@@ -164,7 +164,13 @@ export function assistantReviewChanges(
       ({ study }) =>
         [
           study.views.map((v) => v.title || v.kind).join(", ") || "Table",
-          (study.selectedRows?.length ?? 0) + " rows selected",
+          study.selectedRows?.length
+            ? "Rows " +
+              study.selectedRows.slice(0, 5).join(", ") +
+              (study.selectedRows.length > 5
+                ? "… (" + study.selectedRows.length + " total)"
+                : "")
+            : "All rows",
           (study.annotations?.length ?? 0) + " notes",
         ].join(" · "),
     );
@@ -225,6 +231,9 @@ export function assistantReviewChanges(
               s.resolution +
               " × " +
               s.resolution +
+              (s.contours
+                ? " · contours " + (s.levels?.join(", ") ?? "auto")
+                : " · no contours") +
               (s.point
                 ? " · point " + s.point.join(", ") + " (base units)"
                 : ""),

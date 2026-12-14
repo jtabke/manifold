@@ -1,6 +1,5 @@
 import { validatePlotStudy } from "./investigations.ts";
 import { validateCsvStudy } from "./csvStudy.ts";
-const validatedStudies = new WeakSet<object>();
 /** Full application validation for Page + Artifact payloads during import/recovery. */
 import { deeplyFrozen } from "@manifold/foundation";
 import { validPlotView } from "./plotView.ts";
@@ -19,6 +18,7 @@ const validatedSources = new WeakMap<
   object,
   { headers: { length: number }; rows: { length: number } }
 >();
+const validatedStudies = new WeakSet<object>();
 const validatedCsvCharts = new WeakSet<object>();
 const validatedCells = new WeakMap<object, object>();
 const validatedCalculations = new WeakSet<object>();

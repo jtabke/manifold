@@ -38,6 +38,7 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.surf-study input[type="text"],
 .surf-study input[type="number"],
 .surf-study .surf-sampling select {
   box-sizing: border-box;
@@ -49,6 +50,9 @@
   color: var(--canvas-text);
   border: 1px solid var(--canvas-border);
   border-radius: 6px;
+}
+.surf-study input[type="text"] {
+  width: 110px;
 }
 .surf-study input::-webkit-inner-spin-button {
   display: none;

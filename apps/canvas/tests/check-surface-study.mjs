@@ -1,3 +1,4 @@
+import { assistantReviewChanges } from "../src/regions/assistantReview.ts";
 import assert from "node:assert/strict";
 import { createCanvasAssistant } from "../src/regions/assistant.ts";
 import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
@@ -55,6 +56,9 @@ try {
     { resolution: 1000 },
     { resolution: 4.5 },
     { contours: 0 },
+    { levels: [2, 2] },
+    { levels: [] },
+    { levels: ["watts"] },
     { point: [12, 13] },
     { point: [12] },
     { xRange: [20, 20] },
@@ -113,7 +117,12 @@ try {
     value: 16,
     pass: true,
   });
+  const custom = propose({ ...surface, levels: [12, 24] });
+  assert.match(assistantReviewChanges(custom)[0].after, /contours 12, 24/);
+  a.apply(custom.id);
+  assert.deepEqual(inspect().surface.contourLevels, [12, 24]);
   s.setResultDisplayUnit(power, "kW");
+  assert.deepEqual(inspect().surface.contourLevels, [0.012, 0.024]);
   assert.equal(inspect().surface.selected.value, 0.016);
   assert.equal(inspect().surface.output.unit, "kW");
   s.setInvestigation(id, null);

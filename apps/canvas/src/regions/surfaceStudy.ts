@@ -24,6 +24,7 @@ export type SurfaceStudy = {
   yRange: Pair;
   resolution: number;
   contours: boolean;
+  levels?: number[];
   point?: Pair;
 };
 
@@ -44,11 +45,17 @@ export const surfaceStudySchema = {
     yRange: pair,
     resolution: { type: "integer", minimum: 2, maximum: 100 },
     contours: { type: "boolean" },
+    levels: {
+      type: "array",
+      minItems: 1,
+      uniqueItems: true,
+      items: { type: "number" },
+    },
     point: pair,
   },
 };
 export const surfaceStudyHelp =
-  "Design map of the primary equation. Use the plot input for x and choose a different assigned upstream quantity ID as input for y. Set xRange and yRange to increasing [low,high] in physical base units (base = displayed * scale + offset), resolution to 2–100 samples per axis, contours to true or false. Optional point:[x,y] in base units pins a precise probe within the ranges. Omit point to track the current design within bounds. Items run left to right, lowest y first. Values use output.unit, null means unavailable. pass is null for unchecked or unresolved samples. A sampled map cannot certify an interval.";
+  "Design map of the primary equation. Use the plot input for x and choose a different assigned upstream quantity ID as input for y. Set xRange and yRange to increasing [low,high] in physical base units (base = displayed * scale + offset), resolution to 2–100 samples per axis, contours to true or false. Optional levels are distinct contour heights in physical base units. Omit for automatic spacing. Read contourLevels in output.unit. Optional point:[x,y] in base units pins a precise probe within the ranges. Omit point to track the current design within bounds. Items run left to right, lowest y first. Values use output.unit, null means unavailable. pass is null for unchecked or unresolved samples. A sampled map cannot certify an interval.";
 
 function axis(p: Projection, id: string) {
   const quantity = responseQuantity(p, id);
@@ -134,7 +141,17 @@ export function validateSurfaceStudy(
     typeof study.contours !== "boolean"
   )
     throw Error("Choose a design map and contour setting.");
-  const { input, xRange, yRange, resolution, point } = study;
+  const { input, xRange, yRange, resolution, point, levels } = study;
+  if (
+    levels !== undefined &&
+    (!Array.isArray(levels) ||
+      !levels.length ||
+      !levels.every(Number.isFinite) ||
+      new Set(levels).size !== levels.length)
+  )
+    throw Error(
+      "Enter distinct numeric contour levels, separated by commas, or clear the field for automatic levels.",
+    );
   if (
     typeof input !== "string" ||
     input === plot.input ||
@@ -207,6 +224,8 @@ function sampleMap(page: Page, plot: Plot, study: SurfaceStudy) {
     id: plot.output,
     name: statement.anonymous ? p.texts[plot.output] : statement.name,
     unit: pref?.label ?? unitLabel(q),
+    scale: q.absolute ? 1 : (pref?.toBase(1) ?? 1),
+    offset: q.absolute ? 273.15 : 0,
   };
   const checks = [...p.statements].flatMap(([id, s]) =>
     p.kinds[id] === "constraint" && p.bindings[id]?.[s.name] === plot.output
@@ -291,6 +310,16 @@ export function surfaceProbe(grid: SurfaceGrid, point?: Pair) {
     col < 0 || row < 0 ? read(a, b) : items[row * xs.length + col];
   return { selected, col, row };
 }
+/** A custom isoline is a physical value, even when the display unit changes. */
+export function contourLevels(grid: SurfaceGrid, levels?: number[]) {
+  const {
+    summary: { min, max },
+    output,
+  } = grid;
+  if (levels) return levels.map((n) => (n - output.offset) / output.scale);
+  if (min === null || max === null || min === max) return [];
+  return [0.2, 0.4, 0.6, 0.8].map((t) => (1 - t) * min + t * max);
+}
 export function inspectSurfaceStudy(
   page: Page,
   plot: Plot,
@@ -307,6 +336,7 @@ export function inspectSurfaceStudy(
     output,
     summary,
     checks,
+    contourLevels: study.contours ? contourLevels(grid, study.levels) : [],
     selected,
     items: items.slice(offset, offset + limit),
     pagination: {
