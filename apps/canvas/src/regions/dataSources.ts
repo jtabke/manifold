@@ -1,3 +1,5 @@
+import { numericCell } from "./csvNumber.ts";
+export { numericCell } from "./csvNumber.ts";
 import { fitsCsvTable } from "./csvCapacity.ts";
 /** Local CSV evidence. Importing a table never creates computational bindings. */
 import {
@@ -10,7 +12,8 @@ import {
   type Quantity,
 } from "../notebook/math.ts";
 import { canonicalUnit, scientificUnits } from "../notebook/scientific.ts";
-export type CsvData = { name: string; csv: string };
+import type { CsvOrigin } from "./indexedCsv.ts";
+export type CsvData = { name: string; csv: string; origin?: CsvOrigin };
 const csvCache = new Map<string, { headers: string[]; rows: string[][] }>();
 const tableTooLarge = () =>
   Error("This CSV is too large to display. Import fewer columns or rows.");
@@ -99,11 +102,6 @@ export function readCsv(data: CsvData) {
   csvCache.set(data.csv, parsed);
   return parsed;
 }
-export const numericCell = (raw: string) =>
-  raw.length <= 100 &&
-  /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(raw.trim()) &&
-  Number.isFinite(Number(raw)) &&
-  Math.abs(Number(raw)) <= 1e12;
 export function csvQuantity(
   data: CsvData,
   row: number,
