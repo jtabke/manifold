@@ -1,3 +1,4 @@
+import { scaleUnitValue, unscaleUnitValue } from "../notebook/scientific.ts";
 import { display, same, type Quantity } from "../notebook/math.ts";
 import { measurementUnit } from "./dataSources.ts";
 
@@ -13,10 +14,11 @@ export function worksheetDisplayUnit(q: Quantity, label: string) {
   }
   const scale = unit.absolute ? 1 : unit.value;
   const fromBase = (value: number) =>
-    (value - (unit.absolute ? 273.15 : 0)) / scale;
+    unscaleUnitValue(value - (unit.absolute ? 273.15 : 0), scale);
   if (!Number.isFinite(fromBase(q.value)))
     throw Error("The result is out of range in this unit.");
-  const toBase = (n: number) => n * scale + (unit.absolute ? 273.15 : 0);
+  const toBase = (n: number) =>
+    scaleUnitValue(n, scale) + (unit.absolute ? 273.15 : 0);
   return { label, fromBase, toBase };
 }
 

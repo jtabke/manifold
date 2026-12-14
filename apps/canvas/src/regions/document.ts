@@ -1,3 +1,4 @@
+import { authoredUnitSuffixes } from "../notebook/scientificParser.ts";
 import { checkFitPreview, type IndexedFitPreview } from "./indexedFit.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import { proposeValue } from "./exploration.ts";
@@ -1612,7 +1613,26 @@ export class RegionSession {
         error: "Edit this live view using its panel controls.",
       };
     const context = edit.context(next.active)!;
-    const unchanged = effective(next).find((r) => r.id === id)?.text === text;
+    const previousText = effective(next).find((r) => r.id === id)?.text;
+    if (
+      region.mathVersion === 3 &&
+      text !== previousText &&
+      /(?:lb|nmi)\b/.test(text)
+    ) {
+      const p = project(this.state);
+      text = authoredUnitSuffixes(
+        text,
+        (name) =>
+          !!(
+            p.sources[name]?.length ||
+            bindings?.[name] ||
+            next.links?.[id]?.[name]
+          ),
+      );
+      if (text.length > 5000)
+        return { ok: false, error: "Keep this region under 5,000 characters." };
+    }
+    const unchanged = previousText === text;
     if (
       !unchanged &&
       context.id !== "original" &&

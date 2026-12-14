@@ -2,6 +2,7 @@
 import {
   create,
   unitDependencies,
+  createUnitDependencies,
   floorDependencies,
   ceilDependencies,
   roundDependencies,
@@ -11,12 +12,16 @@ import type { Dimension, Quantity } from "./math.ts";
 const math = create(
   {
     unitDependencies,
+    createUnitDependencies,
     floorDependencies,
     ceilDependencies,
     roundDependencies,
   },
   { number: "number", predictable: true, matrix: "Array" },
 );
+
+// A fixed unit on this private Math.js instance. No document can register units.
+math.createUnit("nmi", "1852 m");
 
 /** First four entries preserve the historical plain-data quantity contract; trailing zeros are omitted. */
 const bases = ["kg", "m", "s", "K", "A", "mol", "cd", "rad"] as const;
@@ -47,6 +52,8 @@ export const scientificUnits = new Set([
   "in",
   "ft",
   "lbf",
+  "lb",
+  "nmi",
   "Hz",
   "ms",
   "min",
@@ -162,11 +169,43 @@ export function scientificLengthUnit(name: string): number {
     throw Error("Choose a length unit, not an angle, mass or other dimension.");
   return q.value;
 }
+/** Unit scales defined in decimal should round once, after conversion.
+ * For instance 220 lb and 99.7903214 kg must land on the same double.
+ * Do not introduce a tolerance on any comparison or round arbitrary math. */
+export function scaleUnitValue(value: number, scale: number) {
+  if (scale !== 0.45359237 || !Number.isFinite(value) || value === 0)
+    return value * scale;
+  if (
+    Number.isInteger(value) &&
+    Math.abs(value) <= Number.MAX_SAFE_INTEGER / 45359237
+  )
+    return (value * 45359237) / 1e8;
+  const [mantissa, exponent = "0"] = String(value).split("e");
+  const [integer, fraction = ""] = mantissa.split(".");
+  const coefficient = BigInt(integer + fraction) * 45359237n;
+  return Number(coefficient + "e" + (Number(exponent) - fraction.length - 8));
+}
+
+/** Recover the shortest pound reading only if it maps back to this exact
+ * stored value. Binary division by the scale can miss by one last digit. */
+export function unscaleUnitValue(value: number, scale: number) {
+  const raw = value / scale;
+  if (scale !== 0.45359237 || !Number.isFinite(raw)) return raw;
+  for (let digits = 1; digits <= 16; digits++) {
+    const shown = Number(raw.toPrecision(digits));
+    if (scaleUnitValue(shown, scale) === value) return shown;
+  }
+  return raw;
+}
+
 export function scientificQuantity(value: number, unit: string): Quantity {
   if (unit === "1") return plain(value);
   const direct = cachedUnits.get(unit);
   if (direct)
-    return { value: finite(value * direct.value), dimension: direct.dimension };
+    return {
+      value: finite(scaleUnitValue(value, direct.value)),
+      dimension: direct.dimension,
+    };
   const compound = cachedCompoundUnits.get(unit);
   if (compound)
     return {

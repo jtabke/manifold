@@ -1,3 +1,4 @@
+import { scaleUnitValue } from "../notebook/scientific.ts";
 /** Common row arithmetic for embedded tables and streamed CSV blocks. */
 import {
   evaluate,
@@ -19,7 +20,9 @@ export function finiteValue(n: number) {
   return Number.isFinite(n) ? n : null;
 }
 export function toBase(one: Quantity, value: number) {
-  return one.absolute ? value + (one.value - 1) : value * one.value;
+  return one.absolute
+    ? value + (one.value - 1)
+    : scaleUnitValue(value, one.value);
 }
 export function shown(q: Quantity) {
   return finiteValue(q.absolute ? q.value - 273.15 : q.value);

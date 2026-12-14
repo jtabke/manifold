@@ -759,11 +759,22 @@ export function WorksheetLayer({
               <span
                 className={`er-condition ${condition.pass ? "is-pass" : "is-fail"} ${math.requirementTarget === id ? "is-linked" : ""}`}
                 role="status"
-                title="This authored mathematical condition only; not physical validation"
+                title={
+                  condition.boundary ??
+                  "This check evaluates only the authored mathematical condition."
+                }
+                aria-description={condition.boundary}
               >
                 {condition.pass ? <Check size={14} /> : <X size={14} />}{" "}
                 {previewDependent ? "Preview · " : ""}
                 {condition.pass ? "Satisfied" : "Not satisfied"}
+                {condition.boundary && (
+                  <span>
+                    {q?.value === condition.bound.value
+                      ? "· Equal to limit"
+                      : "· Rounds to limit"}
+                  </span>
+                )}
               </span>
             )}
           </div>

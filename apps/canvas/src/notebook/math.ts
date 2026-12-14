@@ -3,6 +3,7 @@ import {
   scientificBinary,
   scientificCall,
   scientificUnit,
+  scientificQuantity,
   functionsForVersion,
   scientificConstants,
 } from "./scientific.ts";
@@ -104,7 +105,9 @@ export function expressionBody(
   )
     return body;
   if (!/^[\d.(+\-−]/.test(body)) return;
-  if (!/^[A-Za-z_0-9\s.+*/^×·()−-]+$/.test(body)) return;
+  const plainBody =
+    mathVersion === 3 ? body.replace(/\[(lb|nmi)\]/g, "$1") : body;
+  if (!/^[A-Za-z_0-9\s.+*/^×·()−-]+$/.test(plainBody)) return;
   // Adjacent prose words are not an implicit product. A trailing '=' can still
   // explicitly request mathematical interpretation of an ambiguous expression.
   for (const pair of body.matchAll(
@@ -302,6 +305,15 @@ export function evaluate(
       throw Error("°C needs a plain numeric value.");
     return { value: n.value + 273.15, dimension: temperature, absolute: true };
   }
+  if (
+    mathVersion >= 2 &&
+    op === "*" &&
+    right.kind === "unit" &&
+    right.name === "lb" &&
+    (left.kind === "number" ||
+      (left.kind === "unary" && left.expression.kind === "number"))
+  )
+    return scientificQuantity(child(left).value, right.name);
   const a = child(left),
     b = child(right);
   let result: Quantity;
@@ -391,14 +403,17 @@ export function quantityLiteral(expression: Expression): boolean {
     unit(expression.right)
   );
 }
+type CheckedConstraint = Readonly<{
+  pass: boolean;
+  bound: Quantity;
+  statement: Statement;
+  boundary?: string;
+}>;
 export type Solved = Readonly<{
   statements: ReadonlyMap<string, Statement>;
   values: ReadonlyMap<string, Quantity>;
   errors: ReadonlyMap<string, string>;
-  constraints: ReadonlyMap<
-    string,
-    Readonly<{ pass: boolean; bound: Quantity; statement: Statement }>
-  >;
+  constraints: ReadonlyMap<string, CheckedConstraint>;
 }>;
 export type PreparedCalculation = Readonly<{
   id: string;
@@ -597,10 +612,7 @@ function runPrepared(
 ): Solved {
   let errors: Map<string, string> | undefined;
   const values = new Map<string, Quantity>(),
-    constraints = new Map<
-      string,
-      Readonly<{ pass: boolean; bound: Quantity; statement: Statement }>
-    >(),
+    constraints = new Map<string, CheckedConstraint>(),
     visiting = new Set<string>();
   const resolve = (name: string): Quantity => {
     if (Object.hasOwn(overrides, name)) return overrides[name];
@@ -648,10 +660,13 @@ function runPrepared(
           throw Error(
             `The result ${s.name} and its limit mix absolute temperature and a temperature difference. Use matching temperature conventions.`,
           );
+        const pass = passes(s.relation, actual.value, bound.value);
+        const boundary = comparisonDetail(actual, bound, pass);
         constraints.set(
           id,
           immutable({
-            pass: passes(s.relation, actual.value, bound.value),
+            pass,
+            ...(boundary ? { boundary } : {}),
             bound,
             statement: s,
           }),
@@ -774,6 +789,22 @@ export function references(e: Expression): string[] {
   const out = new Set<string>();
   collectReferences(e, out);
   return [...out];
+}
+
+/** Explain visually equal readings without changing the inequality. */
+function comparisonDetail(actual: Quantity, bound: Quantity, pass: boolean) {
+  const delta = actual.value - bound.value;
+  if (delta === 0)
+    return pass ? undefined : "Equal values fail a strict limit.";
+  // Avoid formatting the usual well-separated samples in study sweeps.
+  if (
+    Math.abs(delta) >
+      1e-5 * Math.max(Math.abs(actual.value), Math.abs(bound.value)) ||
+    display(actual) !== display(bound)
+  )
+    return;
+  const unit = actual.absolute ? "K" : unitLabel(actual);
+  return `Rounded readings coincide. Actual ${actual.value}, limit ${bound.value}, actual minus limit ${delta} ${unit}`.trim();
 }
 
 export function passes(

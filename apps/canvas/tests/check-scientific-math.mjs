@@ -54,6 +54,7 @@ import {
 import {
   editWorkspace as applyAgentEdits,
   agentCapabilities,
+  summarizeWorksheet,
 } from "../src/agent.ts";
 
 const close = (a, b) =>
@@ -69,6 +70,10 @@ const expression = (text) =>
 // Unit-only entry fields share one bounded suffix grammar. Worksheet formulas
 // retain ordinary variable binding outside explicit numeric unit suffixes.
 for (const [unit, canonical, scale] of [
+  ["lb", "kg", 0.45359237],
+  ["nmi", "m", 1852],
+  ["lb/nmi", "kg/m", 0.45359237 / 1852],
+  ["nmi/h", "m/s", 1852 / 3600],
   ["min", "s", 60],
   ["min^-1", "s^-1", 1 / 60],
   ["V*A", "W", 1],
@@ -358,6 +363,68 @@ assert.equal(
   )[1].span.end,
   nested.raw.length,
 );
+// Unadorned symbols keep their old meaning in saved v1–v3 definitions.
+for (const mathVersion of [1, 2, 3]) {
+  for (const symbol of ["lb", "nmi"]) {
+    const old = parse("legacy = 2 " + symbol, undefined, mathVersion);
+    assert.deepEqual(references(old.expression), [symbol]);
+    assert.equal(
+      evaluate(
+        old.expression,
+        () => ({ value: 3, dimension: [0, 0, 0, 0] }),
+        mathVersion,
+      ).value,
+      6,
+    );
+  }
+}
+assert.throws(() => parse("mass = 2 [lb]", undefined, 2));
+assert.throws(() => parse("mass = 2 [unknown]", undefined, 3));
+assert.equal(optimizationConvert(220, "lb", "kg"), 99.7903214);
+assert.equal(optimizationQuantity("99.7903214 kg", "lb"), 220);
+assert.equal(optimizationQuantity("220 lb", "kg"), 99.7903214);
+assert.equal(optimizationQuantity("2.5 lb", "kg"), 1.133980925);
+assert.throws(() => optimizationConvert(220, "lb", "lbf"));
+const lbs = new RegionSession();
+try {
+  const add = (text) => {
+    const id = lbs.create();
+    assert.equal(lbs.write(id, text).ok, true);
+    return id;
+  };
+  const mass = add("payload = 220 lb");
+  const doubled = add("doubled = 2*payload");
+  const range = makeArtifact(
+    lbs.state,
+    doubled,
+    "Plot doubled versus payload from 55 to 220 lb",
+  );
+  assert.deepEqual([range.low, range.high], [24.94758035, 99.7903214]);
+  const legacy = add("lb = 3");
+  const product = add("twice = 2 lb");
+  const explicit = add("constant = 2 [lb]");
+  const now = project(lbs.state);
+  assert.equal(now.solved.values.get("payload").value, 99.7903214);
+  assert.equal(now.bindings[product].lb, legacy);
+  assert.equal(now.solved.values.get("twice").value, 6);
+  assert.equal(now.solved.values.get("constant").value, 0.90718474);
+  assert.equal(now.kinds[explicit], "quantity");
+  const proposed = proposeValue(lbs.state, mass, 24.94758035);
+  assert.equal(proposed.text, "payload := 55 [lb]");
+  assert.equal(
+    project(previewPage(lbs.state, proposed)).solved.values.get("payload")
+      .value,
+    24.94758035,
+  );
+  assert.equal(lbs.write(mass, proposed.text).ok, true);
+  lbs.undo();
+  assert.equal(
+    project(lbs.state).solved.values.get("payload").value,
+    99.7903214,
+  );
+} finally {
+  lbs.dispose();
+}
 // New unit symbols do not consume common variable names or reciprocal expressions.
 for (const mathVersion of [2, 3]) {
   const variables = calculate(
@@ -722,11 +789,38 @@ close(
   (500 * Math.sqrt(3)) / 2,
 );
 assert.ok(agentCapabilities().mathematics.functions.includes("cos"));
+for (const unit of ["lb", "lbf", "nmi"])
+  assert.ok(agentCapabilities().mathematics.units.includes(unit));
+applyAgentEdits(api, {
+  expectedDocumentId: api.read().id,
+  edits: [
+    "cargo = 99.7903214 kg",
+    "cargo >= 220 lb",
+    "cargo < 220 lb",
+    "cargo >= 220 lbf",
+    "course = 8 nmi + 2 nmi",
+    "oldScale = 0.45359237 kg",
+    "cargo >= 220*oldScale",
+  ].map((text) => ({ operation: "createEquation", text })),
+});
+const inspectLimits = (owner) => {
+  const rows = summarizeWorksheet(owner).regions;
+  const check = rows.filter((r) => r.kind === "constraint");
+  assert.equal(check[0].constraint.pass, true);
+  assert.equal(check[1].constraint.pass, false);
+  assert.match(check[1].constraint.boundary, /Equal values/);
+  assert.match(check[2].diagnostic, /units/);
+  assert.equal(check[3].constraint.pass, false);
+  assert.match(check[3].constraint.boundary, /99.79032140000001/);
+  assert.equal(rows.find((r) => r.name === "course").quantity.value, 18520);
+};
+inspectLimits(api);
 const apiRound = await openHeadlessWorkspace(api.export());
 assert.equal(
   apiRound.worksheet().regions.find((r) => r.name === "Fx").mathVersion,
   3,
 );
+inspectLimits(apiRound);
 const oldApi = await openHeadlessWorkspace(archive(historical.native()));
 assert.equal(
   oldApi.worksheet().regions.find((r) => r.id === "y").mathVersion,

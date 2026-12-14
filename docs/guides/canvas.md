@@ -563,8 +563,23 @@ and round retain Math.js's numerical tolerance near integer/half boundaries
 `cbrt(-8 m^3)` returns -2 m and divides dimension exponents by three. `sqrt(9 m^2)` returns 3 m. Functions reject
 incompatible units, non-real/non-finite results and absolute Celsius temperatures.
 The unit catalog includes the original engineering units plus `rad`, `deg`, `in`,
-`ft`, `lbf`, `Hz`, `ms`, `min`, `h`, `g`, `A`, `V`, `ohm`, `mol` and `cd`.
+`ft`, `lb`, `lbf`, `nmi`, `Hz`, `ms`, `min`, `h`, `g`, `A`, `V`, `ohm`, `mol` and `cd`.
 Results, model ports and Vary controls use canonical SI units, including radians.
+
+In v3, enter `payload = 220 lb` for pound mass or `leg = 8 nmi` for nautical
+miles. Use `lbf` for force. New worksheet edits store the units as `[lb]` and
+`[nmi]` to preserve existing formulas that use those names as variables.
+If you already have such a variable, type `220 [lb]` to request the unit.
+Use explicit brackets for these units inside compound expressions such as
+`2 ([lb]/[nmi])`. In measurement, display and optimization unit fields use
+plain `lb` or `nmi`.
+
+One pound is 0.45359237 kg and one nautical mile is 1852 m. A direct
+pound literal converts with one rounding step, so `99.7903214 kg` and
+`220 lb` compare equal. General computations still use floating point.
+Checks compare unrounded values. Hover **Rounds to limit** for both values
+and their difference when they would otherwise display identically.
+**Equal to limit** explains why equality fails a strict inequality.
 
 Function/constant names are reserved in scientific source. New unit names are recognized
 in numeric unit suffixes, so `2 A` means amperes while `A := 2 m^2` and `1/A` can still

@@ -21,6 +21,7 @@ import {
   unitLabel,
   same,
 } from "../notebook/math.ts";
+import { authoredUnitSuffixes } from "../notebook/scientificParser.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import {
   ancestors,
@@ -175,10 +176,13 @@ export function makeArtifact(
     const sample = calculate([
       {
         id: "range",
-        text: `range_value := ${value} ${match[5]}`,
+        text: authoredUnitSuffixes(
+          `range_value := ${value} ${match[5]}`,
+          () => false,
+        ),
         x: 0,
         y: 0,
-        mathVersion: 2,
+        mathVersion: /\b(lb|nmi)\b/.test(match[5]) ? 3 : 2,
       },
     ]).values.get("range_value");
     if (

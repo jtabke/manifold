@@ -1,3 +1,4 @@
+import { scaleUnitValue, unscaleUnitValue } from "../notebook/scientific.ts";
 import {
   quantityLiteral,
   same,
@@ -41,9 +42,9 @@ export function worksheetInputUnit(
       })
       .join("")
       .trim();
-    const unit = source.startsWith("/")
-      ? `1${source}`
-      : source.replace(/^[*·×]\s*/, "");
+    const unit = (
+      source.startsWith("/") ? `1${source}` : source.replace(/^[*·×]\s*/, "")
+    ).replace(/\[(lb|nmi)\]/g, "$1");
     try {
       const one = measurementUnit(unit);
       if (same(one.dimension, q.dimension) && !!one.absolute === !!q.absolute) {
@@ -55,13 +56,13 @@ export function worksheetInputUnit(
       /* Arithmetic without a simple unit suffix uses its canonical unit. */
     }
   }
-  const fromBase = (value: number) => (value - offset) / scale;
+  const fromBase = (value: number) => unscaleUnitValue(value - offset, scale);
   return {
     label,
     suffix,
     scale,
     fromBase,
-    toBase: (value: number) => value * scale + offset,
+    toBase: (value: number) => scaleUnitValue(value, scale) + offset,
     format: (value: number) =>
       `${Number(fromBase(value).toPrecision(6))} ${label}`.trim(),
   };

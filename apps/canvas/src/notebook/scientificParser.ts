@@ -22,11 +22,15 @@ const oldUnits = new Set([
   "K",
   "degC",
 ]);
+// Suffixes added after v3 use explicit source tokens. Do not reinterpret
+// historical "2 lb" (a product with the variable lb) when reading a file.
+const legacySuffix = (name: string) =>
+  scientificUnits.has(name) && name !== "lb" && name !== "nmi";
 const number = (e: Expression): boolean =>
   e.kind === "number" || (e.kind === "unary" && number(e.expression));
 const unitTree = (e: Expression): boolean =>
   e.kind === "unit" ||
-  (e.kind === "name" && (scientificUnits.has(e.name) || e.name === "degC")) ||
+  (e.kind === "name" && (legacySuffix(e.name) || e.name === "degC")) ||
   (e.kind === "binary" &&
     (e.op === "^"
       ? unitTree(e.left) && number(e.right)
@@ -79,7 +83,7 @@ export function parseScientific(text: string, version: 2 | 3 = 2): Statement {
     throw Error(`${name} is reserved for scientific mathematics.`);
   const tokens: string[] = [];
   const pattern =
-    /\s*(?:(\d*\.\d+|\d+(?:\.\d*)?)(?:[eE]([+-]?\d+))?|([A-Za-z_][A-Za-z_0-9]*)|([(),+\-*/^]))/gy;
+    /\s*(?:(\d*\.\d+|\d+(?:\.\d*)?)(?:[eE]([+-]?\d+))?|([A-Za-z_][A-Za-z_0-9]*)|([(),+\-*/^]|\[(?:lb|nmi)\]))/gy;
   let cursor = 0;
   while (cursor < body.length) {
     pattern.lastIndex = cursor;
@@ -110,6 +114,8 @@ export function parseScientific(text: string, version: 2 | 3 = 2): Statement {
     }
     if (token && /^\d|^\./.test(token))
       return { kind: "number", value: Number(token) };
+    if (version === 3 && token?.startsWith("["))
+      return { kind: "unit", name: token.slice(1, -1) };
     if (token && /^[A-Za-z_]/.test(token)) {
       if (["__proto__", "constructor", "prototype"].includes(token))
         throw Error("That name is reserved.");
@@ -176,7 +182,7 @@ export function parseScientific(text: string, version: 2 | 3 = 2): Statement {
       let op = tokens[i],
         implicit = false;
       if (op === "*" || op === "/") i++;
-      else if (op === "(" || /^[A-Za-z_\d.]/.test(op)) {
+      else if (op === "(" || op.startsWith("[") || /^[A-Za-z_\d.]/.test(op)) {
         op = "*";
         implicit = true;
       } else break;
@@ -224,4 +230,22 @@ export function parseScientific(text: string, version: 2 | 3 = 2): Statement {
     raw: text,
     mathVersion: version,
   };
+}
+
+/** Called only for edits, never when reading stored source. New symbols are
+ * disambiguated on write so previously authored variable references survive. */
+export function authoredUnitSuffixes(
+  text: string,
+  isVariable: (name: string) => boolean,
+) {
+  if (
+    !/^\s*[A-Za-z_]\w*\s*(?::=|[=<>≤≥])/.test(text) &&
+    !text.trimEnd().endsWith("=")
+  )
+    return text;
+  return text.replace(
+    /(?<![\w.])((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*)(lb|nmi)\b/g,
+    (source, amount, name) =>
+      isVariable(name) ? source : amount + "[" + name + "]",
+  );
 }

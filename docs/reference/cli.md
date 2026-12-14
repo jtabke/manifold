@@ -79,6 +79,12 @@ receipt, `current` means a matching successful receipt, and other statuses are `
 outcome, and physical validity. Projection provenance remains available for inspection; raw
 persistent document collections and receipt context maps are deliberately not exposed.
 
+In a new v3 worksheet edit, `lb` is pound mass, `lbf` is pound force and `nmi` is
+nautical miles. New edits normalize `220 lb` and `8 nmi` to explicit `[lb]` and
+`[nmi]` units. Use brackets directly to disambiguate a variable with the same name.
+When rounding hides a comparison difference, read `constraint.boundary` alongside
+the unrounded quantity, bound and verdict.
+
 ### Compact discovery and focused details
 
 Discovery remains **full by default**, preserving existing protocol-1 responses. Opt into

@@ -468,6 +468,52 @@ try {
     "This result is unitless",
   );
   await units.getByRole("button", { name: "Cancel" }).click();
+  const unitPage = await browser.newPage();
+  try {
+    unitPage.on("pageerror", (error) => errors.push(error.message));
+    await unitPage.goto(
+      process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310",
+    );
+    await startWriting(unitPage);
+    const writer = unitPage.getByLabel("Write an engineering region", {
+      exact: true,
+    });
+    for (const line of [
+      "payload = 99.7903214 kg",
+      "payload >= 220 lb",
+      "payload < 220 lb",
+      "factor = 0.45359237 kg",
+      "payload >= 220*factor",
+      "leg = 8 nmi",
+      "route = leg + 2 nmi",
+    ]) {
+      await writer.fill(line);
+      await writer.press("Enter");
+    }
+    await writer.press("Escape");
+    const checks = unitPage.locator(".er-condition");
+    await expect(checks.nth(0)).toHaveText("Satisfied");
+    await expect(checks.nth(1)).toContainText("Equal to limit");
+    await expect(checks.nth(2)).toContainText("Rounds to limit");
+    await expect(checks.nth(2)).toHaveAttribute("title", /99.79032140000001/);
+    await unitPage
+      .getByRole("button", { name: "Display options for route" })
+      .click();
+    const dialog = unitPage.getByRole("dialog", { name: "Equation display" });
+    await dialog.getByRole("textbox", { name: "Display unit" }).fill("nmi");
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await expect(unitPage.locator('[data-result-for="route"]')).toHaveText(
+      "= 10 nmi",
+    );
+    await readWorkspace(unitPage);
+    await unitPage.reload();
+    await expect(checks.nth(0)).toHaveText("Satisfied");
+    await expect(unitPage.locator('[data-result-for="route"]')).toHaveText(
+      "= 10 nmi",
+    );
+  } finally {
+    await unitPage.close();
+  }
   expect(errors).toEqual([]);
   console.log(
     "Canvas equation resize, display modes, result units, plot colors, highlighting, automatic axes and reload pass.",

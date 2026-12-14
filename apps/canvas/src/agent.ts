@@ -89,6 +89,8 @@ export function agentCapabilities() {
       functions: Object.keys(functionsForVersion(3)),
       constants: Object.keys(scientificConstants),
       units: [...scientificUnits],
+      unitEntry:
+        "In v3, type 220 lb (mass, distinct from lbf) or 8 nmi. New worksheet edits store [lb] and [nmi] explicitly. Use brackets directly when a variable shares that name. Compare unrounded quantity and bound in base units. A constraint.boundary explains apparent ties.",
       realScalarsOnly: true,
       expressionTokens: 256,
       nesting: 32,
@@ -363,6 +365,9 @@ export function summarizeWorksheet(workspace: HeadlessWorkspace) {
         ? {
             pass: region.constraint.pass,
             bound: region.constraint.bound.value,
+            ...(region.constraint.boundary
+              ? { boundary: region.constraint.boundary }
+              : {}),
             unit: region.quantity?.unit ?? null,
           }
         : null,

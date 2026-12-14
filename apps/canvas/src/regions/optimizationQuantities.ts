@@ -1,3 +1,4 @@
+import { scaleUnitValue, unscaleUnitValue } from "../notebook/scientific.ts";
 /** Literal-only entry using the worksheet's trusted unit grammar, never model references. */
 import { same } from "../notebook/math.ts";
 import { measurementUnit, parseLiteralQuantity } from "./dataSources.ts";
@@ -27,7 +28,7 @@ export function optimizationQuantity(text: string, unit: string): number {
   if (bare) return finite(Number(text.replaceAll("−", "-")));
   if (!same(q.dimension, scale.dimension))
     throw Error(`Use units compatible with ${unit}.`);
-  return finite(q.value / scale.value);
+  return finite(unscaleUnitValue(q.value, scale.value));
 }
 export function optimizationConvert(
   value: number,
@@ -38,5 +39,7 @@ export function optimizationConvert(
     b = linearUnit(to);
   if (!same(a.dimension, b.dimension))
     throw Error(`Use units compatible with ${from}.`);
-  return finite(finite(finite(value) * a.value) / b.value);
+  return finite(
+    unscaleUnitValue(finite(scaleUnitValue(finite(value), a.value)), b.value),
+  );
 }

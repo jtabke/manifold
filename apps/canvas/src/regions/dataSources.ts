@@ -11,7 +11,11 @@ import {
   type Expression,
   type Quantity,
 } from "../notebook/math.ts";
-import { canonicalUnit, scientificUnits } from "../notebook/scientific.ts";
+import {
+  canonicalUnit,
+  scientificUnits,
+  scaleUnitValue,
+} from "../notebook/scientific.ts";
 import type { CsvOrigin } from "./indexedCsv.ts";
 export type CsvData = { name: string; csv: string; origin?: CsvOrigin };
 const csvCache = new Map<string, { headers: string[]; rows: string[][] }>();
@@ -196,7 +200,8 @@ function prepareUnitExpression(expression: Expression) {
   // Keep the suffix a unit-only tree so the existing parser marks all names as
   // units, including A and V. Reciprocal 1 becomes a negative unit power.
   const suffix = (e: Expression): string => {
-    if (e.kind === "unit") return e.name;
+    if (e.kind === "unit")
+      return e.name === "lb" || e.name === "nmi" ? "[" + e.name + "]" : e.name;
     if (e.kind === "number") return "";
     if (e.kind !== "binary") throw unitError();
     const left = suffix(e.left);
@@ -248,14 +253,17 @@ export function parseLiteralQuantity(text: string): Quantity {
 }
 
 function originalMeasurementBody(raw: string, unit: string) {
-  const normalized = unit.trim().replace(/\bN\b/g, "(kg*m/s^2)");
+  const normalized = unit
+    .trim()
+    .replace(/\bN\b/g, "(kg*m/s^2)")
+    .replace(/\b(lb|nmi)\b/g, "[$1]");
   return `${Number(raw)}${normalized && normalized !== "1" ? ` ${normalized}` : ""}`;
 }
 
 function measurementValue(raw: string, one: Quantity) {
   const value = one.absolute
     ? Number(raw) + (one.value - 1)
-    : Number(raw) * one.value;
+    : scaleUnitValue(Number(raw), one.value);
   if (!Number.isFinite(value))
     throw Error("The measurement is not a finite real quantity.");
   return value;
