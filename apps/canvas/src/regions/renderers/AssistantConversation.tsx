@@ -94,6 +94,10 @@ function ProposalReview({
       ...change,
       kind: "Drawing",
     })),
+    ...(proposal.diff.canvas.investigations ?? []).map((change) => ({
+      ...change,
+      kind: "Investigation",
+    })),
     ...(proposal.diff.canvas.csvViews ?? []).map((change) => ({
       ...change,
       kind: "CSV view",

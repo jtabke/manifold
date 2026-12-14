@@ -1,3 +1,4 @@
+import { studyReferences } from "./investigations.ts";
 import type { Artifact } from "./artifactSampling.ts";
 import type { Page } from "./document.ts";
 import { plotOutputs } from "./responsePlot.ts";
@@ -125,6 +126,7 @@ export function worksheetDeletionReferences(
         [
           plot.input,
           ...plotOutputs(plot),
+          ...studyReferences(plot.study),
           ...(plot.view?.measurements ? [plot.view.measurements.dataset] : []),
         ],
         true,

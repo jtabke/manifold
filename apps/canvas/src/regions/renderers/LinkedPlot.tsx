@@ -33,6 +33,7 @@ type Props = {
   plot: Plot;
   contexts: [string] | [string, string];
   compact?: boolean;
+  onRow?: (row: number) => void;
   onValue?: (x: number, anchor: Element) => void;
   onRange?: (low: number, high: number) => void;
   proposed?: Page;
@@ -166,9 +167,13 @@ function Panel({
   selection,
   setSelection,
   pins,
+  onRow,
   onValue,
   onRange,
-}: Pick<Props, "page" | "plot" | "compact" | "onValue" | "onRange" | "pins"> & {
+}: Pick<
+  Props,
+  "page" | "plot" | "compact" | "onRow" | "onValue" | "onRange" | "pins"
+> & {
   view: View;
   ids: string[];
   measurements: Measurements;
@@ -192,6 +197,15 @@ function Panel({
   const x = (base: number) =>
     left + scale.fraction(input.fromBase(base)) * (right - left);
   const visibleX = (base: number) => scale.contains(input.fromBase(base));
+  const selectedRows = useMemo(
+    () =>
+      new Set(
+        page.regions.find(
+          (r) => r.id === plot.view?.measurements?.dataset,
+        )?.csvStudy?.selectedRows,
+      ),
+    [page, plot.view?.measurements?.dataset],
+  );
   const points = measurements?.points.filter((p) => visibleX(p.x)) ?? [];
   const current = ids.map((id) => {
     const res = responseQuantity(projection, id);
@@ -491,7 +505,25 @@ function Panel({
                       data-measurement-row={p.row}
                       cx={x(p.x)}
                       cy={y(p.y)}
-                      r={3.25}
+                      data-highlighted={selectedRows.has(p.row) || undefined}
+                      opacity={
+                        !selectedRows.size || selectedRows.has(p.row) ? 1 : 0.45
+                      }
+                      role={onRow ? "button" : undefined}
+                      aria-label={
+                        onRow ? "Select measured row " + p.row : undefined
+                      }
+                      tabIndex={onRow ? 0 : undefined}
+                      onKeyDown={(e) => {
+                        if (onRow && (e.key === "Enter" || e.key === " ")) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onRow(p.row);
+                        }
+                      }}
+                      style={onRow ? { cursor: "pointer" } : undefined}
+                      onClick={onRow ? () => onRow(p.row) : undefined}
+                      r={selectedRows.has(p.row) ? 5 : 3.25}
                       fill="var(--canvas-success)"
                       stroke="var(--canvas-surface)"
                     >
@@ -622,6 +654,7 @@ export function LinkedPlot(props: Props) {
 }
 
 function ResponsePanels({
+  onRow,
   page,
   plot,
   contexts,
@@ -719,6 +752,7 @@ function ResponsePanels({
             selection={selection}
             setSelection={setSelection}
             pins={pins}
+            onRow={onRow}
             onValue={onValue}
             onRange={onRange}
           />

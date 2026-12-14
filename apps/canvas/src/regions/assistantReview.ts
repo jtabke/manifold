@@ -154,6 +154,21 @@ export function assistantReviewChanges(
         : Object.values(assignments ?? {}).join(" · ") || "Saved alternative",
     );
   }
+  for (const { id, before, after } of canvas.investigations ?? []) {
+    add(
+      id,
+      "investigation",
+      (after ?? before!).name,
+      before,
+      after,
+      ({ study }) =>
+        [
+          study.views.map((v) => v.title || v.kind).join(", ") || "Table",
+          (study.selectedRows?.length ?? 0) + " rows selected",
+          (study.annotations?.length ?? 0) + " notes",
+        ].join(" · "),
+    );
+  }
   for (const { id, before, after } of canvas.csvViews ?? []) {
     add(
       id,
@@ -201,6 +216,29 @@ export function assistantReviewChanges(
         );
         const configuration = p === after ? nextSettings : previousSettings;
         const summary: string[] = [];
+        if (p.study?.surface) {
+          const s = p.study.surface;
+          summary.push(
+            "Design map · " +
+              (symbol(s.input) || "second input") +
+              " · " +
+              s.resolution +
+              " × " +
+              s.resolution +
+              (s.point
+                ? " · point " + s.point.join(", ") + " (base units)"
+                : ""),
+          );
+        }
+        if (p.study?.instruments)
+          summary.push(
+            "Components · " +
+              p.study.instruments.marks.length +
+              " marks · " +
+              p.study.instruments.sliders.length +
+              " sliders",
+          );
+
         if (configuration) {
           const {
             settings: { low, high, view },

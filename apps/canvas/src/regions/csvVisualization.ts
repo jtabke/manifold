@@ -64,7 +64,7 @@ function histogram(rows: string[][], column: number, count?: number) {
 
 /** Values stay in their source column units. Never sort, synthesize or
  * interpolate a missing measurement. Row numbers match the source table. */
-function derive(
+export function csvChartWithBins(
   data: CsvData,
   view: CsvVisualization,
 ): { chart: Chart; members?: number[][] } {
@@ -127,7 +127,7 @@ function derive(
 }
 
 export function csvChart(data: CsvData, view: CsvVisualization): Chart {
-  return derive(data, view).chart;
+  return csvChartWithBins(data, view).chart;
 }
 
 export function csvBinRows(
@@ -135,7 +135,7 @@ export function csvBinRows(
   view: CsvVisualization,
   binIndex: number,
 ) {
-  const { members } = derive(data, view);
+  const { members } = csvChartWithBins(data, view);
   if (
     !members ||
     !Number.isInteger(binIndex) ||

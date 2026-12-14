@@ -13,6 +13,7 @@ import {
   type CSSProperties,
 } from "react";
 import {
+  ChartNetwork,
   Maximize2,
   ChartSpline,
   GripVertical,
@@ -90,6 +91,7 @@ export function CurveRegion({
   inspect,
   runChecked,
   checkedUnavailable,
+  investigate,
   configure,
   setOutputs,
   branch,
@@ -108,6 +110,7 @@ export function CurveRegion({
   previewOnMove: boolean;
   previewOnRelease: boolean;
   vary: (input: string, anchor: Element, value?: number) => void;
+  investigate: () => void;
   configure: (settings: PlotSettings, units: Record<string, string>) => void;
   finishInput: () => void;
   commands: () => void;
@@ -433,6 +436,15 @@ export function CurveRegion({
             onClick={() => setEditor(session.document)}
           >
             <Maximize2 size={14} />
+          </button>
+          <button
+            aria-label="Investigate"
+            title="Investigate · Explore inputs and create interactive components"
+            disabled={page !== session.state}
+            className={plot.study ? "iv-saved" : ""}
+            onClick={investigate}
+          >
+            <ChartNetwork size={15} />
           </button>
           <AskAgentButton
             name={`${outputs.map(outputName).join(", ")} vs ${input?.name || "input"}`}

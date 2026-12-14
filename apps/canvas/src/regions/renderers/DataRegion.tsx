@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  ChartNetwork,
   ChartNoAxesCombined,
   Table2,
   Link2,
@@ -15,6 +16,9 @@ import { csvChart } from "../csvVisualization";
 import "../styles/csvChart.css";
 export function DataRegion({
   view,
+  investigate,
+  selectedRows,
+  savedStudy,
   saveView,
   version,
   data,
@@ -33,6 +37,9 @@ export function DataRegion({
   data: CsvData;
   version: unknown;
   view?: CsvVisualization;
+  investigate: () => void;
+  selectedRows?: number[];
+  savedStudy: boolean;
   saveView: (view: CsvVisualization | null) => void;
   dataset: string;
   selection?: DataSelection;
@@ -106,6 +113,16 @@ export function DataRegion({
         <span>{table.rows.length} measurements</span>
         {!collapsed && (
           <div className="csv-viz-actions">
+            <button
+              aria-label="Investigate"
+              title="Investigate · Link charts and source rows"
+              className={savedStudy ? "iv-saved" : ""}
+              onClick={investigate}
+            >
+              <ChartNetwork size={15} />
+              {!view && "Investigate"}
+              {selectedRows?.length ? " · " + selectedRows.length : ""}
+            </button>
             {view && (
               <button onClick={() => showTable(!tableVisible)}>
                 <Table2 size={13} />
@@ -187,6 +204,9 @@ export function DataRegion({
                     <tr
                       key={i}
                       data-source-row={i}
+                      data-study-row={
+                        selectedRows?.includes(i + 1) || undefined
+                      }
                       className={
                         picked.rows.includes(i) && kind !== "series"
                           ? kind === "record"

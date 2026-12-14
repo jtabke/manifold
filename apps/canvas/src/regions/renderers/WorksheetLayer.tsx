@@ -114,6 +114,7 @@ function WorksheetCommands({
 }
 
 type SheetData = {
+  investigate: (id: string) => void;
   setCsvView: (id: string, view: CsvVisualization | null) => void;
   states: DatasetStates;
   selection?: DataSelection;
@@ -442,6 +443,9 @@ export function WorksheetLayer({
           editor.render(id)
         ) : region.data ? (
           <DataRegion
+            investigate={() => data.investigate(id)}
+            selectedRows={region.csvStudy?.selectedRows}
+            savedStudy={!!region.csvStudy}
             version={version}
             view={region.csvView}
             saveView={(view) => data.setCsvView(id, view)}

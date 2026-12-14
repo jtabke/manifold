@@ -1,0 +1,49 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+input,
+select {
+  font: inherit;
+}
+button {
+  cursor: pointer;
+}
+#root.er-app {
+  display: block;
+  position: static;
+  min-height: 100vh;
+  padding: clamp(12px, 3vw, 42px);
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+}
+#root > article {
+  max-width: 1240px;
+  margin: auto;
+}
+.report-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 22px;
+}
+.report-heading h1 {
+  font-size: 24px;
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+}
+.er-app .report-heading button {
+  border-color: var(--canvas-border);
+  padding: 7px 14px;
+  white-space: nowrap;
+}
+#root > article > p {
+  font-size: 12px;
+  color: var(--canvas-muted);
+  margin-top: 22px;
+}

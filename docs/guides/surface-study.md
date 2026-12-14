@@ -1,0 +1,75 @@
+# Explore a design map
+
+Choose **Investigate** on a live worksheet plot. **Design map** appears
+when the primary output depends on two or more resolved assigned inputs.
+The horizontal axis is the plot input. Choose another upstream quantity
+for the vertical axis if several are available. The map uses the active
+design for the remaining inputs, including any changes previewed on
+**Components**.
+
+For example, plot `power = supply * current` against `supply = 12 V` with
+`resistance = 8 ohm`, `current = supply / resistance` and a check of
+`power <= 24 W`. Set the horizontal range to 8–20 V and the vertical
+range to 4–12 ohm. The original point produces 18 W. Set the probe to
+16 V and 8 ohm to see 32 W and a failed check. Keep the voltage at 16 V
+and slide the resistance to 12 ohm. The output falls to about 21.33 W.
+
+## Read the map
+
+- Enter axis bounds in the displayed input units. **Samples / axis** sets
+  the number of evenly spaced inputs on each axis, including both endpoints.
+  A 25 × 25 grid evaluates 625 combinations. The live preview supports 2–100
+  samples per axis, up to 10,000 evaluations.
+- Color represents the primary result in its worksheet display unit.
+  **Contours** traces four equally spaced levels between the minimum and
+  maximum. These lines interpolate within cells with four valid corners.
+  Missing or incompatible values leave gaps.
+- Hatching marks samples where a check directly on that output fails.
+  A pass requires every such check to resolve and pass. A sampled grid
+  cannot establish a continuous guarantee between observations.
+- Select or drag on the map to probe a sample. Each chart beside it varies
+  one input while holding the other at the probe. Use the sliders or arrow
+  keys to step through samples. Type a value beside either slider and press
+  Enter to evaluate an exact point between samples.
+- **Reset probe** follows the active design again. When an input falls
+  outside the displayed range, the unpinned probe shows the nearest edge.
+
+**Save investigation** stores the input IDs, physical bounds, resolution,
+contour preference and optional probe. Reopening evaluates the current
+equations. Worksheet assignments remain unchanged. For editable inputs,
+choose **Keep as design** to name and save a separate alternative. Use
+Undo to restore the previous configuration.
+
+## Agent workflow
+
+Read `capabilities.canvas.investigations.surface`. Call `inspect_canvas`
+with `investigation` set to the plot ID. Use `investigation.options` for
+eligible second inputs and `investigation.suggested.surface` for an initial
+configuration. Use `setInvestigation` in an [edit batch](../reference/mcp.md)
+and retain any existing `study.instruments` when replacing a map.
+
+```json
+{
+  "operation": "setInvestigation",
+  "source": "<plot ID>",
+  "study": {
+    "surface": {
+      "input": "<resistance region ID>",
+      "xRange": [8, 20],
+      "yRange": [4, 12],
+      "resolution": 25,
+      "contours": true,
+      "point": [16, 8]
+    }
+  }
+}
+```
+
+The API uses base input units for ranges, points and sample coordinates.
+Multiply a displayed input by its axis `scale` and add `offset` to convert
+to base units. Omit `point` to reset the probe. Inspect the saved
+`investigation.surface` for `selected`, `summary`, check IDs and `items`.
+Values use `output.unit`. Each row runs left to right, starting with the
+lowest vertical coordinate. Follow `pagination` with `offset` and `limit`.
+An unavailable value is null. A null `pass` gives no assurance. A sampled
+map is a live worksheet preview without a checked computation receipt.

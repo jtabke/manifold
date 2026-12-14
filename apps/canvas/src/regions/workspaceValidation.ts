@@ -1,3 +1,6 @@
+import { validatePlotStudy } from "./investigations.ts";
+import { validateCsvStudy } from "./csvStudy.ts";
+const validatedStudies = new WeakSet<object>();
 /** Full application validation for Page + Artifact payloads during import/recovery. */
 import { deeplyFrozen } from "@manifold/foundation";
 import { validPlotView } from "./plotView.ts";
@@ -156,10 +159,15 @@ export function validateWorkspaceData(
   const ids = new Set(p.regions.map((r: { id: string }) => r.id));
   for (const r of p.regions) {
     if (r.external !== undefined) validateExternalReference(r.external);
-    if (r.csvView !== undefined && !r.data) fail();
+    if ((r.csvView !== undefined || r.csvStudy !== undefined) && !r.data)
+      fail();
     if (r.data !== undefined) {
       try {
         validateStoredCsv(r.data);
+        if (r.csvStudy !== undefined && !validatedStudies.has(r)) {
+          validateCsvStudy(r.data, r.csvStudy);
+          if (deeplyFrozen(r)) validatedStudies.add(r);
+        }
         if (r.csvView !== undefined && !validatedCsvCharts.has(r)) {
           csvChart(r.data, r.csvView);
           if (
@@ -320,6 +328,8 @@ export function validateWorkspaceData(
     )
   )
     fail();
+  for (const plot of p.plots)
+    if (plot.study !== undefined) validatePlotStudy(p, plot, plot.study, true);
   for (const a of value.artifacts) {
     if (
       !object(a) ||

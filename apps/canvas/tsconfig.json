@@ -17,6 +17,7 @@
     "src/headless.ts",
     "src/agent.ts",
     "src/main.tsx",
+    "src/regions/studyViewer.tsx",
     "vite.config.ts",
     "tests/contracts/*.ts"
   ]

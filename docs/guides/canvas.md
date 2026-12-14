@@ -679,6 +679,39 @@ to its curve at the same x.
 Focus **Read points** and use Left or Right to step through samples, or Home and
 End to jump to the ends of the sampled range.
 
+### Investigate and share a result
+
+Choose **Investigate** on a live plot or imported CSV. On a plot, look
+beside **Expand plot**. Start from the question you want to answer.
+
+- [Follow measurements across views](csv-study.md). Brush a range or choose
+  a bin. The selection follows original row numbers across the charts and
+  table. If a response uses that dataset as an overlay, select a measured
+  point under **Linked responses** to find the original row. Large overlays
+  retain a subset of observations. The CSV views use the full table.
+- [Explore a design map](surface-study.md). Change two inputs together and
+  check the cross sections, failed samples and precise operating point.
+- [Build interactive components](instruments.md). Connect input sliders to
+  readings, drawings and constraint indicators. The map and components
+  follow the same probe. You can use either view on its own.
+
+**Save investigation** stores the views and selection on the source. A
+saved selection highlights the original table and matching plot measurements.
+For editable inputs, **Keep as design** saves a named alternative in the
+same Undo step. Use **Save & ask** and **Explain this selection** to draft
+a question with the source attached. Review and send it when ready.
+
+Save a normal Manifold workspace to continue editing on another computer.
+**Share → Download HTML** creates a separate offline interactive snapshot
+of the current investigation, including preview changes. The file contains
+the linked equations, active values, relevant checks, document and scenario
+names, and the complete source table for a CSV investigation. Filtering or
+selecting rows does not redact them. Review the data before sharing.
+
+The recipient can explore the snapshot in a browser and choose **Reset view**.
+Their changes stay in that window. Later worksheet edits require a fresh
+export. An exported view carries no chat history or access to the live canvas.
+
 ### Compare outputs and measurements in a linked plot
 
 Select a live response plot and choose **Expand plot**. Hide **Settings** for a

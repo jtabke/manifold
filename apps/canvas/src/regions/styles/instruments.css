@@ -1,0 +1,132 @@
+.ins-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 30%);
+  gap: 22px;
+  align-items: start;
+  min-width: 0;
+  font-size: 13px;
+}
+.ins-editor[data-present] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ins-panel,
+.ins-right,
+.ins-controls {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+}
+.ins-display {
+  background: var(--canvas-bg);
+  color: var(--canvas-text);
+  border: 1px solid var(--canvas-border);
+  border-radius: 10px;
+  max-height: 400px;
+  overflow: auto;
+}
+.ins-display svg {
+  display: block;
+  margin: 0 auto;
+  width: 100%;
+  height: auto;
+  font-family: "DM Sans Variable", sans-serif;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+.ins-controls {
+  padding: 6px;
+}
+.ins-heading,
+.ins-knob,
+.ins-right > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ins-knob > label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px;
+  flex: 1;
+  min-width: 140px;
+}
+.ins-knob output,
+.ins-knob small:last-child {
+  text-align: right;
+}
+.ins-knob output {
+  font-weight: 600;
+  color: var(--canvas-accent);
+}
+.ins-knob input[type="range"] {
+  accent-color: var(--canvas-accent);
+  grid-column: 1/-1;
+  width: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.ins-controls p,
+.ins-display p {
+  font-size: 12px;
+  color: var(--canvas-warning);
+  margin: 4px;
+}
+.ins-editor small,
+.ins-right label,
+.ins-right details {
+  color: var(--canvas-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ins-right label {
+  display: grid;
+  gap: 3px;
+}
+.ins-right :is(select, textarea) {
+  background: var(--canvas-bg);
+  border: 1px solid var(--canvas-border);
+  border-radius: 6px;
+  color: var(--canvas-text);
+  font: inherit;
+  padding: 7px;
+  min-width: 0;
+  width: 100%;
+}
+.ins-right textarea {
+  height: 320px;
+  resize: vertical;
+  font: 12px/1.55 monospace;
+  tab-size: 2;
+}
+.ins-right code {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ins-right summary {
+  cursor: pointer;
+}
+.ins-editor .ins-right button {
+  border: 1px solid var(--canvas-border);
+  color: var(--canvas-accent);
+}
+.ins-editor .ins-right button:hover {
+  background: var(--canvas-accent-tint);
+}
+.ins-error {
+  grid-column: 1/-1;
+  color: var(--canvas-danger);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .ins-editor {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .ins-right {
+    border-top: 1px solid var(--canvas-border);
+    padding-top: 12px;
+  }
+}

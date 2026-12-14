@@ -2,6 +2,7 @@
 import {
   expressionBody,
   references,
+  compileRowCalculation,
   prepareCalculation,
   solvePrepared,
   type PreparedCalculation,
@@ -516,6 +517,16 @@ export function createWorksheetProjection() {
   return Object.freeze({
     project: (page: Page, context = page.active) =>
       get(page, context).projection,
+    // Use the same prepared bindings (including guarded broken links) for
+    // every cell of a design map. Only upstream rows and output checks can
+    // affect its values. The compiled plan retains no per-sample history.
+    studySolver(page: Page, outputs: readonly string[]) {
+      const { projection, state } = get(page);
+      const ids = new Set(
+        outputs.flatMap((id) => [id, ...ancestors(projection, id)]),
+      );
+      return compileRowCalculation(state.rows.filter((row) => ids.has(row.id)));
+    },
     semanticKey(page: Page, context = page.active) {
       const entry = get(page, context);
       return (entry.semantic ||= JSON.stringify(

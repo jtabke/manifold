@@ -12,6 +12,7 @@ export type AssistantFocusObject = {
   label: string;
   kind: string;
   detail?: string;
+  investigation?: boolean;
 };
 
 const abbreviated = (text: string, limit: number) => {
@@ -117,6 +118,13 @@ export function assistantFocusObjects(
     add(tool.id, "tool", tool.editor, objects.get(tool.object)?.label);
   for (const { id, mark } of drawings(document))
     add(id, "drawing", mark.text || mark.kind);
+  for (const item of [
+    ...page.plots.filter((p) => p.study),
+    ...page.regions.filter((r) => r.csvStudy),
+  ]) {
+    const focus = objects.get(item.id);
+    if (focus) focus.investigation = true;
+  }
   return [...objects.values()];
 }
 
@@ -131,9 +139,19 @@ export function assistantFocusStarters(
     prompt:
       "Offer an interactive exploration of the attached input, or the main adjustable input driving this response. Use the existing worksheet and explain how the output and checks change across the range.",
   };
+  const study = item.investigation
+    ? [
+        {
+          label: "Explain this selection",
+          prompt:
+            "Inspect the saved investigation for the attached object. Explain the selected rows or operating point, trace the result back to its sources and checks, and flag any missing evidence. Keep the working design unchanged.",
+        },
+      ]
+    : [];
   switch (item.kind) {
     case "plot":
       return [
+        ...study,
         {
           label: "Explain this plot",
           prompt:
@@ -216,6 +234,7 @@ export function assistantFocusStarters(
       ];
     case "dataset":
       return [
+        ...study,
         {
           label: "Summarize this dataset",
           prompt:

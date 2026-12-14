@@ -1,0 +1,305 @@
+.csv-study {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--canvas-text);
+  min-width: 0;
+}
+.cs-actions,
+.cs-legends,
+.cs-legends span,
+.cs-mapping,
+.cs-records label,
+.cs-layers label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.csv-study .cs-actions {
+  flex-wrap: wrap;
+}
+.csv-study .cs-actions button,
+.csv-study .cs-table button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px;
+  color: var(--canvas-muted);
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 6px;
+  font: inherit;
+}
+.csv-study .cs-actions button:hover,
+.csv-study .cs-actions button[aria-expanded="true"],
+.csv-study .cs-add,
+.csv-study .cs-table button:hover {
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+}
+.csv-study button:disabled {
+  opacity: 0.4;
+}
+.csv-study .cs-actions button.cs-add {
+  margin-left: auto;
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+  padding-inline: 10px;
+}
+.csv-study small {
+  font-size: 11px;
+  color: var(--canvas-muted);
+}
+.cs-views {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  align-items: start;
+  gap: 12px;
+  margin: 12px 0;
+}
+.cs-views section,
+.cs-records {
+  min-width: 0;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--canvas-border);
+  background: var(--canvas-bg);
+}
+.cs-views section:only-child .cs-plot {
+  max-width: 800px;
+  margin: auto;
+}
+.csv-study .cs-views .cs-actions {
+  gap: 2px;
+  flex-wrap: nowrap;
+  margin-bottom: 7px;
+}
+.cs-views .cs-actions strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+.cs-views .cs-actions small {
+  margin-right: 5px;
+}
+.cs-plot svg {
+  display: block;
+  width: 100%;
+  touch-action: none;
+  cursor: crosshair;
+  overflow: visible;
+}
+.cs-plot svg:focus-visible {
+  outline: 1px solid var(--canvas-accent);
+}
+.cs-plot text {
+  font:
+    11px "DM Sans Variable",
+    sans-serif;
+  fill: var(--canvas-muted);
+}
+.cs-readout {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--canvas-muted);
+  background: var(--canvas-surface);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.cs-legends {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.cs-legends i {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+}
+.cs-legends small {
+  white-space: nowrap;
+}
+.cs-mapping {
+  font-size: 11px;
+  color: var(--canvas-muted);
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+.cs-mapping i {
+  width: 60px;
+  height: 6px;
+  border-radius: 3px;
+}
+.cs-edit {
+  display: grid;
+  gap: 9px;
+  margin: 9px 0;
+  padding: 10px;
+  background: var(--canvas-surface);
+  border-radius: 8px;
+}
+.cs-edit label {
+  font-size: 12px;
+  min-width: 0;
+  color: var(--canvas-muted);
+}
+.cs-edit select,
+.cs-edit input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--canvas-border);
+  border-radius: 6px;
+  padding: 5px;
+  background: var(--canvas-bg);
+  color: var(--canvas-text);
+  margin-top: 3px;
+  font: inherit;
+}
+.cs-edit [role="alert"] {
+  color: var(--canvas-danger);
+  margin: 0;
+}
+.csv-study input[type="checkbox"] {
+  accent-color: var(--canvas-accent);
+}
+.cs-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 10px;
+}
+.cs-layers summary {
+  cursor: pointer;
+}
+.cs-layers label {
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+.cs-records .cs-actions {
+  margin-bottom: 7px;
+}
+.cs-records .cs-actions span {
+  color: var(--canvas-muted);
+  margin-left: auto;
+  font-size: 12px;
+}
+.cs-table {
+  overflow: auto;
+  max-height: 275px;
+  scrollbar-width: thin;
+}
+.cs-table table {
+  width: 100%;
+  font-size: 12px;
+  text-align: left;
+  border-collapse: collapse;
+}
+.cs-table th,
+.cs-table td {
+  max-width: 24em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--canvas-border);
+}
+.cs-table thead th {
+  background: var(--canvas-bg);
+  color: var(--canvas-muted);
+  position: sticky;
+  z-index: 1;
+  top: 0;
+}
+.cs-table tr[data-selected] {
+  background: var(--canvas-accent-tint);
+}
+.csv-study .cs-table button {
+  color: var(--canvas-accent);
+  padding: 2px 4px;
+  min-width: 25px;
+}
+.csv-study .cs-table button[aria-pressed="true"] {
+  border-color: var(--canvas-accent);
+}
+@media (max-width: 550px) {
+  .cs-views section,
+  .cs-records {
+    padding: 7px;
+  }
+  .csv-study > .cs-actions small {
+    order: 3;
+    width: 100%;
+  }
+  .cs-plot text {
+    font-size: 13px;
+  }
+}
+.cs-columns {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.cs-columns span {
+  font-size: 11px;
+  cursor: grab;
+  white-space: nowrap;
+  background: var(--canvas-accent-tint);
+  color: var(--canvas-accent);
+  padding: 4px 7px;
+  border-radius: 6px;
+}
+.cs-fields label[data-drop] select {
+  outline: 1px dashed var(--canvas-accent);
+}
+.cs-fields label[data-drop]:hover select {
+  background: var(--canvas-accent-tint);
+}
+
+.cs-legends i[data-layer="1"] {
+  border-radius: 0;
+}
+.cs-legends i[data-layer="2"] {
+  border-radius: 0;
+  transform: rotate(45deg);
+}
+.cs-annotate,
+.cs-annotations {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.cs-annotate input {
+  min-width: 0;
+  flex: 1;
+  background: var(--canvas-bg);
+  border: 1px solid var(--canvas-border);
+  border-radius: 6px;
+  padding: 6px 9px;
+  color: var(--canvas-text);
+  font: inherit;
+}
+.csv-study .cs-annotations button {
+  display: block;
+  white-space: nowrap;
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+  padding: 4px 8px;
+  border-radius: 5px;
+}

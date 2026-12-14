@@ -1,3 +1,5 @@
+import { Investigation } from "../renderers/Investigation";
+import { studyAssignments } from "../investigations";
 import { zoomBand } from "../semanticZoom";
 import "../styles/semanticZoom.css";
 import {
@@ -403,6 +405,24 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   useSyncExternalStore(views.subscribe, session.notificationVersion);
   const page = session.state;
   const acceptedDocument = session.document;
+  const [investigation, openStudy] = useState<{
+    id: string;
+    page: Page;
+    version: typeof acceptedDocument;
+  }>();
+  const investigate = (id: string) => {
+    if (
+      !beforeModelAction() ||
+      session.document !== acceptedDocument ||
+      exploration
+    ) {
+      setMessage(
+        "Finish the current edit or exploration before investigating.",
+      );
+      return;
+    }
+    openStudy({ id, page, version: acceptedDocument });
+  };
   const [agentPreview, setAgentPreview] = useState<Page | null>();
   const [designs, setDesigns] = useState<DesignPair>();
   const pair =
@@ -6836,6 +6856,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                         selectedQuantity: areaSelection || selectedId,
                         collapsed: collapsedData,
                         toggle: toggleDataset,
+                        investigate,
                         setCsvView: (id, view) => {
                           if (
                             exploration ||
@@ -6872,6 +6893,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                       .filter((plot) => hierarchy.visible(plot.id))
                       .map((plot) => (
                         <CurveRegion
+                          investigate={() => investigate(plot.id)}
                           key={plot.id}
                           session={session}
                           workingPage={working}
@@ -7253,6 +7275,37 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   </div>
                 </div>
               </div>
+              {investigation && (
+                <Investigation
+                  ask={(at) => askAboutObject(investigation.id, at)}
+                  id={investigation.id}
+                  page={investigation.page}
+                  stale={acceptedDocument !== investigation.version}
+                  close={() => openStudy(undefined)}
+                  save={(study, name) => {
+                    if (
+                      session.document !== investigation.version ||
+                      !beforeModelAction() ||
+                      session.document !== investigation.version
+                    )
+                      throw Error(
+                        "The worksheet changed. Reopen the investigation.",
+                      );
+                    session.atomic((staged) => {
+                      staged.setInvestigation(investigation.id, study);
+                      if (name && study && !("views" in study)) {
+                        const plot = staged.state.plots.find(
+                          (p) => p.id === investigation.id,
+                        )!;
+                        staged.saveScenario(
+                          name,
+                          studyAssignments(staged.state, plot, study),
+                        );
+                      }
+                    });
+                  }}
+                />
+              )}
               {valueTrace && (
                 <WorksheetTraceView
                   trace={valueTrace}

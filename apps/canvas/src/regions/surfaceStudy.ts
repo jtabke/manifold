@@ -1,0 +1,319 @@
+import { unitLabel } from "../notebook/math.ts";
+import type { Page, Plot } from "./document.ts";
+import { validBounds } from "./plotView.ts";
+import {
+  responseQuantity,
+  sameResponseUnits,
+  scaledResponsePlot,
+} from "./responsePlot.ts";
+import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
+import { worksheetInputUnit } from "./worksheetInputUnit.ts";
+import {
+  ancestors,
+  project,
+  worksheetProjection,
+  type Projection,
+} from "./worksheetProjection.ts";
+
+type Pair = [number, number];
+/** Persist physical input coordinates. Changing authored units keeps a
+ * previously selected point on the same part of the response. */
+export type SurfaceStudy = {
+  input: string;
+  xRange: Pair;
+  yRange: Pair;
+  resolution: number;
+  contours: boolean;
+  point?: Pair;
+};
+
+const pair = {
+  type: "array",
+  items: { type: "number" },
+  minItems: 2,
+  maxItems: 2,
+};
+// At most one CSV-sized (10,000 observation) batch per live map.
+export const surfaceStudySchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["input", "xRange", "yRange", "resolution", "contours"],
+  properties: {
+    input: { type: "string", minLength: 1 },
+    xRange: pair,
+    yRange: pair,
+    resolution: { type: "integer", minimum: 2, maximum: 100 },
+    contours: { type: "boolean" },
+    point: pair,
+  },
+};
+export const surfaceStudyHelp =
+  "Design map of the primary equation. Use the plot input for x and choose a different assigned upstream quantity ID as input for y. Set xRange and yRange to increasing [low,high] in physical base units (base = displayed * scale + offset), resolution to 2–100 samples per axis, contours to true or false. Optional point:[x,y] in base units pins a precise probe within the ranges. Omit point to track the current design within bounds. Items run left to right, lowest y first. Values use output.unit, null means unavailable. pass is null for unchecked or unresolved samples. A sampled map cannot certify an interval.";
+
+function axis(p: Projection, id: string) {
+  const quantity = responseQuantity(p, id);
+  const s = p.statements.get(id);
+  if (
+    !quantity ||
+    !s ||
+    p.kinds[id] !== "quantity" ||
+    p.sources[s.name]?.length !== 1
+  )
+    return;
+  const unit = worksheetInputUnit(s, quantity);
+  return {
+    id,
+    name: s.name,
+    unit: unit.label,
+    value: quantity.value,
+    scale: unit.scale,
+    offset: unit.toBase(0),
+  };
+}
+export function surfaceStudyOptions(page: Page, plot: Plot) {
+  const p = project(page);
+  const upstream = ancestors(p, plot.output);
+  if (
+    !responseQuantity(p, plot.output) ||
+    !axis(p, plot.input) ||
+    !upstream.includes(plot.input)
+  )
+    return [];
+  return upstream.flatMap((id) => {
+    const item = id !== plot.input && axis(p, id);
+    return item ? [item] : [];
+  });
+}
+export type StudyAxis = ReturnType<typeof surfaceStudyOptions>[number];
+export function initialAxisRange(a: StudyAxis): Pair {
+  const radius = Math.abs(a.value - a.offset) / 2 || a.scale;
+  return [
+    Math.max(-Number.MAX_VALUE, a.value - radius),
+    Math.min(Number.MAX_VALUE, a.value + radius),
+  ];
+}
+export function defaultSurfaceStudy(
+  page: Page,
+  plot: Plot,
+): SurfaceStudy | undefined {
+  const y = surfaceStudyOptions(page, plot)[0];
+  if (!y) return;
+  const { low, high } = scaledResponsePlot(page, plot);
+  return {
+    input: y.id,
+    xRange: [low, high],
+    yRange: initialAxisRange(y),
+    resolution: 25,
+    contours: true,
+  };
+}
+function isPair(v: unknown): v is Pair {
+  return (
+    Array.isArray(v) &&
+    v.length === 2 &&
+    Number.isFinite(v[0]) &&
+    Number.isFinite(v[1])
+  );
+}
+function at(r: Pair, i: number, n: number) {
+  return i === n - 1 ? r[1] : r[0] + (r[1] - r[0]) * (i / (n - 1));
+}
+export function validateSurfaceStudy(
+  page: Page,
+  plot: Plot,
+  study: SurfaceStudy,
+  structuralOnly = false,
+) {
+  if (
+    !study ||
+    typeof study !== "object" ||
+    Array.isArray(study) ||
+    Object.keys(study).some(
+      (k) => !Object.hasOwn(surfaceStudySchema.properties, k),
+    ) ||
+    typeof study.contours !== "boolean"
+  )
+    throw Error("Choose a design map and contour setting.");
+  const { input, xRange, yRange, resolution, point } = study;
+  if (
+    typeof input !== "string" ||
+    input === plot.input ||
+    input === plot.output ||
+    !page.regions.some((r) => r.id === input)
+  )
+    throw Error("Choose a different worksheet input for the vertical axis.");
+  if (!Number.isInteger(resolution) || resolution < 2 || resolution > 100)
+    throw Error(
+      "Choose 2 to 100 samples per axis for up to 10,000 evaluations.",
+    );
+  for (const r of [xRange, yRange]) {
+    if (
+      !isPair(r) ||
+      !validBounds(...r) ||
+      Array.from(
+        { length: resolution - 1 },
+        (_, i) => at(r, i, resolution) < at(r, i + 1, resolution),
+      ).includes(false)
+    )
+      throw Error(
+        "Use increasing bounds with enough precision for every sample.",
+      );
+  }
+  if (
+    point !== undefined &&
+    (!isPair(point) ||
+      point[0] < xRange[0] ||
+      point[0] > xRange[1] ||
+      point[1] < yRange[0] ||
+      point[1] > yRange[1])
+  )
+    throw Error("Place the probe inside both axis ranges.");
+  if (structuralOnly) return;
+  const y = surfaceStudyOptions(page, plot).find((a) => a.id === input);
+  const x = axis(project(page), plot.input);
+  if (!x || !y)
+    throw Error(
+      "Resolve both assigned inputs and their connection to the plotted equation.",
+    );
+  if (
+    [x, y].some((a, i) =>
+      (i ? yRange : xRange).some(
+        (v) => !Number.isFinite((v - a.offset) / a.scale),
+      ),
+    )
+  )
+    throw Error("These bounds cannot be displayed in the input units.");
+}
+
+export type StudySample = {
+  x: number;
+  y: number;
+  value: number | null;
+  pass: boolean | null;
+};
+function sampleMap(page: Page, plot: Plot, study: SurfaceStudy) {
+  const p = project(page),
+    x = axis(p, plot.input)!,
+    y = axis(p, study.input)!;
+  const qx = responseQuantity(p, x.id)!,
+    qy = responseQuantity(p, y.id)!,
+    q = responseQuantity(p, plot.output)!;
+  const statement = p.statements.get(plot.output)!;
+  const pref = preferredWorksheetUnit(
+    q,
+    page.regions.find((r) => r.id === plot.output)?.displayUnit,
+  );
+  const output = {
+    id: plot.output,
+    name: statement.anonymous ? p.texts[plot.output] : statement.name,
+    unit: pref?.label ?? unitLabel(q),
+  };
+  const checks = [...p.statements].flatMap(([id, s]) =>
+    p.kinds[id] === "constraint" && p.bindings[id]?.[s.name] === plot.output
+      ? [id]
+      : [],
+  );
+  const solve = worksheetProjection.studySolver(page, [plot.output, ...checks]);
+  function read(a: number, b: number): StudySample {
+    const result = solve({
+      [x.name]: { ...qx, value: a },
+      [y.name]: { ...qy, value: b },
+    });
+    const raw = result.values.get(statement.name);
+    const n =
+      raw && !result.errors.has(plot.output) && sameResponseUnits(q, raw)
+        ? (pref?.fromBase(raw.value) ??
+          (raw.absolute ? raw.value - 273.15 : raw.value))
+        : NaN;
+    const value = Number.isFinite(n) ? n : null;
+    let pass: boolean | null = checks.length && value !== null ? true : null;
+    if (pass === true)
+      for (const id of checks) {
+        const state = result.errors.has(id)
+          ? undefined
+          : result.constraints.get(id);
+        if (!state) pass = null;
+        else if (!state.pass) {
+          pass = false;
+          break;
+        }
+      }
+    return { x: a, y: b, value, pass };
+  }
+  const { resolution: n } = study;
+  const ticks = (range: Pair) =>
+    Array.from({ length: n }, (_, i) => at(range, i, n));
+  const xs = ticks(study.xRange),
+    ys = ticks(study.yRange);
+  const items = ys.flatMap((b) => xs.map((a) => read(a, b)));
+  const values = items.flatMap((v) => (v.value === null ? [] : [v.value]));
+  const failed = items.filter((v) => v.pass === false).length;
+  const passed = items.filter((v) => v.pass === true).length;
+  const summary = {
+    min: values.length ? Math.min(...values) : null,
+    max: values.length ? Math.max(...values) : null,
+    failed,
+    passed,
+    unavailable: items.length - values.length,
+    unresolved: checks.length ? values.length - passed - failed : 0,
+  };
+  return { x, y, output, checks, items, summary, xs, ys, read };
+}
+export type SurfaceGrid = ReturnType<typeof sampleMap>;
+const recent = new WeakMap<Projection, { key: string; grid: SurfaceGrid }>();
+/** Changing the selection, contour preference or inspected page never
+ * requires recalculating the grid. Keep one derivation per live projection. */
+export function surfaceGrid(page: Page, plot: Plot, study: SurfaceStudy) {
+  validateSurfaceStudy(page, plot, study);
+  const p = project(page);
+  const key = JSON.stringify([
+    plot.input,
+    study.input,
+    plot.output,
+    study.xRange,
+    study.yRange,
+    study.resolution,
+    page.regions.find((r) => r.id === plot.output)?.displayUnit,
+  ]);
+  const previous = recent.get(p);
+  if (previous?.key === key) return previous.grid;
+  const grid = sampleMap(page, plot, study);
+  recent.set(p, { key, grid });
+  return grid;
+}
+export function surfaceProbe(grid: SurfaceGrid, point?: Pair) {
+  const { x, y, xs, ys, items, read } = grid;
+  const a = point?.[0] ?? Math.max(xs[0], Math.min(xs.at(-1)!, x.value));
+  const b = point?.[1] ?? Math.max(ys[0], Math.min(ys.at(-1)!, y.value));
+  const col = xs.indexOf(a),
+    row = ys.indexOf(b);
+  const selected =
+    col < 0 || row < 0 ? read(a, b) : items[row * xs.length + col];
+  return { selected, col, row };
+}
+export function inspectSurfaceStudy(
+  page: Page,
+  plot: Plot,
+  study: SurfaceStudy,
+  offset = 0,
+  limit = 25,
+) {
+  const grid = surfaceGrid(page, plot, study);
+  const { x, y, output, summary, checks, items } = grid;
+  const { selected } = surfaceProbe(grid, study.point);
+  return {
+    x,
+    y,
+    output,
+    summary,
+    checks,
+    selected,
+    items: items.slice(offset, offset + limit),
+    pagination: {
+      offset,
+      limit,
+      total: items.length,
+      hasMore: offset + limit < items.length,
+    },
+  };
+}

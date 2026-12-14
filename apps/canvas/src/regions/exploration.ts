@@ -1,13 +1,8 @@
 /** View-local proposals: existing arithmetic, no writes or evaluation receipts. */
 import type { Quantity, Statement } from "../notebook/math.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
-import {
-  project,
-  semanticKey,
-  ancestors,
-  type Page,
-  type Plot,
-} from "./document.ts";
+import { project, semanticKey, ancestors } from "./worksheetProjection.ts";
+import type { Page, Plot } from "./document.ts";
 export type Exploration = {
   input: string;
   context: string;

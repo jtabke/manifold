@@ -1,3 +1,11 @@
+import {
+  type Study,
+  type PlotStudy,
+  sourceOf,
+  studyReferences,
+  validateStudy,
+} from "./investigations.ts";
+import type { CsvStudy } from "./csvStudy.ts";
 import { csvChart } from "./csvVisualization.ts";
 import type { CsvVisualization } from "./visualization.ts";
 import { planModelFromPlot, type PlotModelOptions } from "./plotModel.ts";
@@ -124,6 +132,7 @@ export type Region = {
   equationWidth?: number;
   data?: CsvData;
   csvView?: CsvVisualization;
+  csvStudy?: CsvStudy;
   external?: ExternalReference;
   source?: {
     dataset: string;
@@ -141,6 +150,7 @@ export type Context = {
 };
 export type Plot = {
   view?: PlotView;
+  study?: PlotStudy;
   id: string;
   output: string;
   extraOutputs?: string[];
@@ -234,6 +244,7 @@ function withoutEmpty(page: Page, retained: readonly string[] = []): Page {
     for (const target of Object.values(bindings)) protectedIds.add(target);
   for (const plot of page.plots) {
     protectedIds.add(plot.input);
+    for (const id of studyReferences(plot.study)) protectedIds.add(id);
     for (const out of plotOutputs(plot)) protectedIds.add(out);
   }
   const empty = new Set<string>();
@@ -924,6 +935,22 @@ export class RegionSession {
       model.outputs = model.outputs.filter((id) => !removed.has(id));
     }
     this.apply(next);
+  }
+  setInvestigation(id: string, study: Study | null) {
+    const source = sourceOf(this.state, id);
+    if (study !== null) validateStudy(this.state, source, study);
+    if (sameJson(source.study ?? null, study)) return;
+    const edit = new PageEdit(this.state);
+    if (source.kind === "csv") {
+      const region = edit.region(id)!;
+      if (study === null) delete region.csvStudy;
+      else region.csvStudy = structuredClone(study as CsvStudy);
+    } else {
+      const plot = edit.plot(id)!;
+      if (study === null) delete plot.study;
+      else plot.study = structuredClone(study as PlotStudy);
+    }
+    this.apply(edit.page);
   }
   setCsvView(id: string, view: CsvVisualization | null) {
     const edit = new PageEdit(this.state);
