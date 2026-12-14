@@ -726,7 +726,7 @@ export function assistantCapabilities() {
       plotModel:
         "Preview a live plot's proposed model with inspect_canvas and plotModel: {plot}. Review members, equations, checks, shared sources left outside and required ports. createModelFromPlot takes the plot ID or creation alias and creates a folded worksheet model with the original plot as its response exterior. Omit name, inputs, outputs and at to use the plan. Supply complete port lists when overriding them. Use as for a model alias.",
       exploration:
-        "Pass exploration: {input,low,high,step?,unit?,output?,value?,reference?} to inspect_canvas for a temporary worksheet range. Include value to evaluate an exact in-range trial and optional reference to compare. Follow exploration.trial.pagination with offset and limit for affected equation values and check margins in trial.rows. Read attention.workspaceStyle for focus or standard. attention.exploration reports active input, bounds, value and optional Focus output and reference. Reuse those fields in exploration to inspect the same trial, omitting the focus flag. Use stable worksheet IDs and the input’s authored units. An optional downstream equation selects the response. Read derived response points and gaps, never infer safety or a continuous guarantee from samples. In built-in chat the last valid range in a completed turn offers the user an Explore button. Only the user can open, accept, keep or cancel this preview. For a requested persistent change use updateEquation through the existing edit workflow.",
+        "Pass exploration: {input,low,high,step?,unit?,output?,value?,reference?,others?} to inspect_canvas for a temporary worksheet range. Include value to evaluate an exact in-range trial and optional reference to compare. Hold additional distinct inputs with others: [{input,value,unit?,low?,high?,step?,reference?}] in each input’s authored units. The sweep varies only input. trial.others reports normalized values and ranges. A reference on any input compares the entire design, defaulting omitted references to accepted values. Follow exploration.trial.pagination with offset and limit for affected equation values and check margins in trial.rows. Read attention.workspaceStyle for focus or standard. attention.exploration reports active input, bounds, value and optional Focus output, reference and others. Reuse those fields in exploration to inspect the same trial, omitting the focus flag. Use stable worksheet IDs and the input’s authored units. An optional downstream equation selects the response. Read derived response points and gaps, never infer safety or a continuous guarantee from samples. In built-in chat the last valid range in a completed turn offers the user an Explore button. Only the user can open, accept, keep or cancel this preview. For a requested persistent change, submit updateEquation edits together in one guarded batch or use saveScenario with all changed assignments through the existing edit workflow.",
       modelControls:
         "Use inspect_canvas with modelControls: {model} for adjustable inputs on response and parameter exteriors. Read items and follow modelControls.pagination with offset and limit. Values and suggested low, high and step use the displayed input units. Inspect the original input ID with inspect_workspace and edit its assignment using updateEquation, preserving its name and units. Drag previews are temporary.",
       modelAppearance:
@@ -1231,38 +1231,53 @@ export function summarizeCanvas(
   let exploration;
   if (Object.hasOwn(options, "exploration")) {
     const request = object(options.exploration);
-    fields(request, [
-      "input",
-      "output",
-      "low",
-      "high",
-      "step",
-      "unit",
-      "value",
-      "reference",
-    ]);
-    if (
-      typeof request.low !== "number" ||
-      typeof request.high !== "number" ||
-      (request.step !== undefined && typeof request.step !== "number") ||
-      (request.value !== undefined && typeof request.value !== "number") ||
-      (request.reference !== undefined &&
-        typeof request.reference !== "number") ||
-      (request.unit !== undefined && typeof request.unit !== "string")
-    )
+    const keys = ["input", "value", "unit", "low", "high", "step", "reference"];
+    fields(request, [...keys, "output", "others"]);
+    const readAxis = (axis: Record<string, unknown>) => {
+      const { low, high, step, value, reference, unit } = axis;
+      if (
+        (low !== undefined && typeof low !== "number") ||
+        (high !== undefined && typeof high !== "number") ||
+        (step !== undefined && typeof step !== "number") ||
+        (value !== undefined && typeof value !== "number") ||
+        (reference !== undefined && typeof reference !== "number") ||
+        (unit !== undefined && typeof unit !== "string")
+      )
+        throw Error(
+          "Provide numeric bounds and values in each worksheet input’s unit.",
+        );
+      return {
+        input: text(axis.input),
+        low,
+        high,
+        step,
+        value,
+        reference,
+        unit,
+      };
+    };
+    const axis = readAxis(request);
+    if (axis.low === undefined || axis.high === undefined)
       throw Error("Provide a numeric range in the worksheet input’s unit.");
+    if (request.others !== undefined && !Array.isArray(request.others))
+      throw Error("Provide the other trial inputs as an array.");
+    const others = request.others?.map((raw: unknown) => {
+      const item = object(raw);
+      fields(item, keys);
+      const other = readAxis(item);
+      if (other.value === undefined)
+        throw Error("Provide a trial value for each other input.");
+      return { ...other, value: other.value };
+    });
     exploration = inspectExploration(
       session.state,
       session.document.id,
       {
-        input: text(request.input),
-        low: request.low,
-        high: request.high,
-        step: request.step,
-        unit: request.unit,
+        ...axis,
+        low: axis.low,
+        high: axis.high,
         output: request.output === undefined ? undefined : text(request.output),
-        value: request.value,
-        reference: request.reference,
+        others,
       },
       Number(offset),
       Number(limit),

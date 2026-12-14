@@ -159,25 +159,30 @@ External clients can inspect the same samples. Opening, accepting, keeping or
 canceling the live slider remains a personal action. Read `attention.exploration`
 for active preview bounds and value. `attention.workspaceStyle` identifies the
 user’s `focus` or `standard` workspace. Focus trials also report `focus: true`,
-the selected `output` ID and a held `reference` value when present. To review
-the same trial, pass the active `input`, `low`, `high`, `step`, `unit`, `value`,
-`output` and `reference` back to `inspect_canvas` under `exploration`. Omit
-the display-only `focus` flag. Switching views, setting a personal reference
-and opening the agent are user controls.
+the selected `output` ID, a held `reference` and additional inputs in `others`
+when present. To review the same trial, pass the active `input`, `low`, `high`,
+`step`, `unit`, `value`, `output`, `reference` and `others` back to
+`inspect_canvas` under `exploration`. Omit the display-only `focus` flag.
+Switching views, setting a personal reference and opening the agent are user
+controls.
 
-For example, this read-only request compares a 16 V trial to the accepted
-worksheet and a 10 V reference.
+This read-only request compares a 16 V, 16 ohm design with the accepted
+worksheet and a 10 V, 4 ohm reference. The response curve varies voltage
+from 12 to 20 V while holding resistance at 16 ohm.
 
 ```json
 {
   "exploration": {
-    "input": "input-id",
-    "output": "equation-id",
+    "input": "supply-id",
+    "output": "power-id",
     "low": 12,
     "high": 20,
     "unit": "V",
     "value": 16,
-    "reference": 10
+    "reference": 10,
+    "others": [
+      { "input": "resistance-id", "value": 16, "reference": 4 }
+    ]
   }
 }
 ```
@@ -185,16 +190,39 @@ worksheet and a 10 V reference.
 The optional `value` uses the input’s authored unit and must lie in the range.
 It evaluates the worksheet at that value even between sampled points. The
 optional `reference` uses the same unit and can be outside a narrowed range.
-Providing only a reference compares against the bounded starting point.
-`exploration.trial.rows` returns affected equations and checks by ID, including
-folded sources. Each row has `current`, `trial` and, if requested, `reference`
-readings. Every reading has a displayed `value`. Resolved checks also have
+Without a primary `value`, the trial starts at the bounded starting point.
+
+Each optional `others` entry requires a distinct, editable assigned `input` ID
+and a numeric `value`. Include `unit`, `low`, `high`, `step` or `reference` as
+needed in that input’s own authored unit. Omitted bounds use the usual input
+range extended to include the trial value. Read `exploration.trial.others`
+for the resulting units and bounds. `exploration.trial.names` maps the
+design’s input IDs to worksheet names. A reference on any input compares the
+entire design, using accepted values for omitted references. To sweep a
+different input, exchange its entry with the primary input and choose an
+output that depends on the new primary. Check `response.error` if a held
+value leaves the response unresolved.
+
+To try a design map point, inspect the plot’s `investigation` for both axis
+IDs and their units. Supply those coordinates in authored units as the primary
+`value` and an entry in `others`. Include any other held inputs. The local
+view probe is private until the user chooses **Use map point**. Inspect
+`attention.exploration` for that combined trial. An agent can offer its
+own point through a completed chat exploration. Opening it remains a user action.
+
+`exploration.trial.rows` returns the union of affected equations and checks
+across all trial inputs by ID, including folded sources. Each row has
+`current`, `trial` and, if requested, `reference` readings. Every reading
+has a displayed `value`. Resolved checks also have
 `pass` and a `margin` summary. Missing `pass` on a check means unresolved.
 Read any `error` before interpreting the result. Use top-level `offset` and
 `limit` to continue while `exploration.trial.pagination.hasMore` is true.
 These reads use the accepted worksheet and leave the user's trial and
-document untouched. For persistent edits, use `updateEquation` or
-`saveScenario` through the normal edit and approval workflow.
+document untouched. To apply a requested design, group `updateEquation`
+edits for all changed assignments into one batch guarded by the current
+`expectedDocumentId`. To preserve a separate design, submit a single
+`saveScenario` with those assignments. Both use the normal edit and approval
+workflow.
 
 For a worksheet input from an imported CSV, use `inspect_canvas` to discover
 `datasets` on the current object page. Request `{"measurement":{"dataset":"<id>","row":2}}`

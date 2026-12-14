@@ -12,7 +12,19 @@ import {
 const session = new RegionSession();
 const assistant = createCanvasAssistant(session);
 try {
-  const [supply, resistance, current, power, check, width, thermal, gap] = [
+  const [
+    supply,
+    resistance,
+    current,
+    power,
+    check,
+    width,
+    thermal,
+    gap,
+    area,
+    delta,
+    edge,
+  ] = [
     "supply = 12 V",
     "resistance = 8 ohm",
     "current = supply / resistance",
@@ -23,6 +35,7 @@ try {
     "ratio = 1 V / (supply - 16 V)",
     "area = width * width",
     "delta = thermal - 10 degC",
+    "edge = 1 mm / (width - 1 mm * delta / (1 K))",
   ].map((text) => {
     const id = session.create();
     assert.ok(session.write(id, text).ok);
@@ -44,6 +57,12 @@ try {
   assert.equal(schema.additionalProperties, false);
   assert.equal(schema.properties.value.type, "number");
   assert.equal(schema.properties.reference.type, "number");
+  assert.deepEqual(schema.properties.others.items.required, ["input", "value"]);
+  assert.equal(schema.properties.others.items.additionalProperties, false);
+  assert.match(
+    assistant.tool("sweep", "capabilities", {}).canvas.exploration,
+    /others.*saveScenario/,
+  );
   const tools = canvasTools(() => {}, { permissions: "read-only" });
   assert.deepEqual(
     tools.find((t) => t.name === "inspect_canvas").parameters.properties
@@ -171,6 +190,102 @@ try {
   const { focus, ...tempRange } = tempTrial;
   assert.ok(focus);
   assert.equal(inspect(tempRange).trial.rows[0].trial.value, "19 K");
+  // Only supply varies in the curve. The comparison includes independent
+  // effects and uses each input's unit, including the temperature offset.
+  const held = [
+    { input: resistance, value: 16, reference: 4 },
+    {
+      input: width,
+      value: 7,
+      reference: 3,
+      low: 4,
+      high: 9,
+      step: 0.1,
+      unit: "mm",
+    },
+    { input: thermal, value: 29, reference: 10, unit: "°C" },
+  ];
+  const multi = inspect({ ...focused, others: held });
+  const rows = multi.trial.rows;
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    [current, power, check, gap, area, delta, edge],
+  );
+  assert.equal(multi.response.points[0].y, 9);
+  assert.equal(multi.response.points.at(-1).y, 25);
+  assert.equal(multi.response.points.at(-1).pass, false);
+  assert.equal(rows[1].current.value, "18 W");
+  assert.equal(rows[1].trial.value, "16 W");
+  assert.equal(rows[1].reference.value, "25 W");
+  assert.equal(rows[2].trial.margin, "8 W margin");
+  assert.equal(rows[2].reference.pass, false);
+  assert.equal(rows[4].trial.value, "0.000049 m²");
+  assert.equal(rows[5].trial.value, "19 K");
+  assert.equal(rows[5].reference.value, "0 K");
+  assert.equal(multi.trial.others[0].high, 16);
+  assert.deepEqual(multi.trial.others[1], held[1]);
+  const partial = inspect({
+    ...request,
+    others: [held[0], { input: width, value: 7 }],
+  }).trial;
+  assert.equal(partial.value, 12);
+  assert.equal(partial.reference, 12);
+  assert.equal(partial.others[1].reference, 3);
+  assert.equal(partial.rows[1].reference.value, "36 W");
+  const unresolved = inspect({
+    ...request,
+    others: [{ input: resistance, value: 0 }],
+  });
+  assert.match(unresolved.response.error, /zero/i);
+  assert.match(unresolved.trial.rows[0].trial.error, /zero/i);
+  assert.ok(!("reference" in unresolved.trial.rows[0]));
+  const singular = inspect({
+    input: width,
+    low: 3,
+    high: 9,
+    value: 4,
+    output: edge,
+    others: [{ input: thermal, value: 13 }],
+  });
+  assert.equal(singular.response.points.length, 81);
+  assert.equal(singular.response.points[0].y, undefined);
+  assert.ok(Number.isFinite(singular.response.points[1].y));
+  // Reconstruct the same request from an active trial's base-unit state.
+  const liveOthers = multi.trial.others.map((other) => {
+    const { range, unit } = explorationRange(session.state, other);
+    return {
+      input: other.input,
+      range,
+      value: unit.toBase(other.value),
+      reference: unit.toBase(other.reference),
+    };
+  });
+  const { focus: isLive, ...live } = activeExploration(
+    session.state,
+    supply,
+    16,
+    explorationRange(session.state, request).range,
+    { output: power, reference: 10, others: liveOthers },
+  );
+  assert.equal(isLive, true);
+  assert.deepEqual(inspect(live), multi);
+  for (const others of [
+    null,
+    {},
+    [null],
+    [held[0], held[0]],
+    [{ input: supply, value: 14 }],
+    [{ input: resistance }],
+    [{ input: power, value: 2 }],
+    [{ ...held[0], value: "16" }],
+    [{ ...held[0], reference: Infinity }],
+    [{ ...held[0], unit: "V" }],
+    [{ ...held[0], step: 0 }],
+    [{ ...held[0], high: 15 }],
+    [{ ...held[0], high: null }],
+    [{ ...held[0], accept: true }],
+  ])
+    assert.throws(() => inspect({ ...request, others }));
   for (const override of [
     { value: NaN },
     { value: "14" },
@@ -230,6 +345,8 @@ try {
     assert.equal(active, true);
     assert.deepEqual(view, focused);
     assert.deepEqual((await read(view)).exploration.trial, trial);
+    assert.deepEqual((await read(live)).exploration, multi);
+    await assert.rejects(read({ ...request, others: [held[0], held[0]] }));
     await assert.rejects(read({ ...request, value: 21 }));
     await assert.rejects(read({ ...request, reference: "10 V" }));
     await assert.rejects(read({ ...request, high: 10 }));

@@ -2,8 +2,8 @@ import { unitLabel } from "../notebook/math.ts";
 import type { Page } from "./document.ts";
 import {
   boundedValue,
-  previewPage,
-  proposeValue,
+  previewValues,
+  canVaryInput,
   responseFor,
   variationRange,
   type VariationRange,
@@ -23,30 +23,40 @@ type RequestedRange = {
   high: number;
   step?: number;
   unit?: string;
+  value?: number;
+  reference?: number;
+};
+
+type OtherInput = Partial<RequestedRange> & {
+  input: string;
+  value: number;
 };
 
 /** Agent and slider ranges use the input's authored units. The worksheet
  * solver, including the offset for temperatures, works in base units. */
-export function explorationRange(page: Page, request: RequestedRange) {
-  const { input, low, high } = request;
+export function explorationRange(
+  page: Page,
+  request: RequestedRange | OtherInput,
+) {
+  const { input } = request;
   const p = project(page);
   const s = p.statements.get(input);
   const q = s && p.solved.values.get(s.name);
-  if (
-    !s ||
-    !q ||
-    p.errors.has(input) ||
-    p.kinds[input] !== "quantity" ||
-    p.sources[s.name]?.length !== 1
-  )
+  if (!s || !q || !canVaryInput(page, p, input))
     throw Error("Explore a resolved, uniquely assigned worksheet input.");
   const unit = worksheetInputUnit(s, q);
   if (request.unit !== undefined && request.unit !== unit.label)
     throw Error("Use the input's displayed unit for this exploration.");
+  // An input held during a sweep still needs a usable range when selected
+  // as the next axis. Extend only omitted bounds to include its trial point.
+  const defaults = variationRange(s, q);
+  const point = request.value ?? unit.fromBase(q.value);
+  const low = request.low ?? Math.min(unit.fromBase(defaults.low), point);
+  const high = request.high ?? Math.max(unit.fromBase(defaults.high), point);
   const span = high - low;
   const step =
     request.step === undefined
-      ? Math.min(variationRange(s, q).step / unit.scale, span)
+      ? Math.min(defaults.step / unit.scale, span)
       : request.step;
   if (
     ![low, high, step, span].every(Number.isFinite) ||
@@ -71,7 +81,16 @@ export function explorationRange(page: Page, request: RequestedRange) {
     throw Error(
       "Choose a range and step that can be represented in the input's unit.",
     );
-  return { name: s.name, unit, range, start, current: q.value, step };
+  return {
+    name: s.name,
+    unit,
+    range,
+    start,
+    current: q.value,
+    step,
+    low,
+    high,
+  };
 }
 
 /** Follow the accepted bindings even when a trial makes an equation undefined.
@@ -79,11 +98,11 @@ export function explorationRange(page: Page, request: RequestedRange) {
 export function explorationEffects(
   page: Page,
   working: Page,
-  input: string,
+  input: string | readonly string[],
   reference?: Page,
 ) {
   const p = project(page);
-  const affected = affectedRows(p, [input]);
+  const affected = affectedRows(p, typeof input === "string" ? [input] : input);
   const accepted = scenarioReading(page),
     trial = scenarioReading(working);
   const compare = reference && scenarioReading(reference);
@@ -112,25 +131,60 @@ export function inspectExploration(
   documentId: string,
   request: RequestedRange & {
     output?: string;
-    value?: number;
-    reference?: number;
+    others?: OtherInput[];
   },
   offset = 0,
   limit = 100,
 ) {
-  const { input, low, high } = request;
-  const { name, unit, range, start, current, step } = explorationRange(
-    page,
-    request,
-  );
-  const { value, reference } = request;
-  if (
-    value !== undefined &&
-    (!Number.isFinite(value) || value < low || value > high)
-  )
-    throw Error("Choose a finite trial value within the exploration range.");
-  if (reference !== undefined && !Number.isFinite(reference))
-    throw Error("Choose a finite reference in the input’s authored unit.");
+  const { input, low, high, value, others = [] } = request;
+  const compare =
+    request.reference !== undefined ||
+    others.some((other) => other.reference !== undefined);
+  const normalize = (axis: RequestedRange | OtherInput) => {
+    const resolved = explorationRange(page, axis);
+    const { unit, low, high, step, current, start } = resolved;
+    const trial =
+      axis.value ?? boundedValue(unit.fromBase(current), { low, high, step });
+    if (!Number.isFinite(trial) || trial < low || trial > high)
+      throw Error("Choose a finite trial value within the exploration range.");
+    const reference = compare
+      ? (axis.reference ?? unit.fromBase(current))
+      : undefined;
+    if (reference !== undefined && !Number.isFinite(reference))
+      throw Error("Choose a finite reference in the input’s authored unit.");
+    return {
+      ...resolved,
+      point: {
+        input: axis.input,
+        value: axis.value === undefined ? start : unit.toBase(trial),
+      },
+      held: {
+        input: axis.input,
+        value:
+          axis.reference === undefined ? current : unit.toBase(axis.reference),
+      },
+      display: {
+        input: axis.input,
+        unit: unit.label,
+        low,
+        high,
+        step,
+        value: trial,
+        ...(reference !== undefined ? { reference } : {}),
+      },
+    };
+  };
+  const primary = normalize(request);
+  const { name, unit, range, start, current, step } = primary;
+  const companions = others.map(normalize);
+  const axes = [primary, ...companions];
+  const working =
+    value !== undefined || compare || companions.length
+      ? previewValues(
+          page,
+          axes.map((axis) => axis.point),
+        )
+      : undefined;
   const p = project(page);
   const output =
     request.output ??
@@ -147,7 +201,15 @@ export function inspectExploration(
       throw Error(
         "Choose an output equation that depends on the exploration input.",
       );
-    const [line] = sweep(page, {
+    // A held value may invalidate the output at the accepted x even though
+    // the trial point is valid. Seed the sweep with that point when needed.
+    const fixed = previewValues(
+      page,
+      companions.map((axis) => axis.point),
+    );
+    const slice =
+      working && project(fixed).errors.has(output) ? working : fixed;
+    const [line] = sweep(slice, {
       input,
       outputs: [output],
       low: range.low,
@@ -157,6 +219,9 @@ export function inspectExploration(
       output,
       name: statement.name,
       unit: line.unit ? unitLabel(line.unit) : null,
+      ...(!line.points.length && project(slice).errors.has(output)
+        ? { error: project(slice).errors.get(output) }
+        : {}),
       points: line.points.map((point) => ({
         ...point,
         x: unit.fromBase(point.x),
@@ -164,17 +229,29 @@ export function inspectExploration(
     };
   }
   let trial;
-  if (value !== undefined || reference !== undefined) {
-    const at = (x: number) => previewPage(page, proposeValue(page, input, x));
+  if (working) {
     const rows = explorationEffects(
       page,
-      at(value === undefined ? start : unit.toBase(value)),
-      input,
-      reference === undefined ? undefined : at(unit.toBase(reference)),
+      working,
+      axes.map((axis) => axis.point.input),
+      compare
+        ? previewValues(
+            page,
+            axes.map((axis) => axis.held),
+          )
+        : undefined,
     );
     trial = {
-      value: value ?? unit.fromBase(start),
-      ...(reference !== undefined ? { reference } : {}),
+      value: primary.display.value,
+      ...(compare ? { reference: primary.display.reference } : {}),
+      ...(companions.length
+        ? {
+            others: companions.map((axis) => axis.display),
+            names: Object.fromEntries(
+              axes.map((axis) => [axis.point.input, axis.name]),
+            ),
+          }
+        : {}),
       rows: rows.slice(offset, offset + limit),
       pagination: {
         offset,
@@ -208,28 +285,57 @@ export function activeExploration(
   input: string,
   value: number,
   range: VariationRange,
-  focus?: { output?: string; reference?: number },
+  focus?: {
+    output?: string;
+    reference?: number;
+    others?: readonly {
+      input: string;
+      value: number;
+      range: VariationRange;
+      reference?: number;
+    }[];
+  },
 ) {
-  const p = project(page),
-    s = p.statements.get(input),
-    q = s && p.solved.values.get(s.name);
-  if (!q || !s) return;
-  const unit = worksheetInputUnit(s, q);
+  const p = project(page);
+  const describe = (
+    input: string,
+    value: number,
+    range: VariationRange,
+    reference?: number,
+  ) => {
+    const s = p.statements.get(input),
+      q = s && p.solved.values.get(s.name);
+    if (!q || !s) return;
+    const unit = worksheetInputUnit(s, q);
+    return {
+      input,
+      unit: unit.label,
+      value: unit.fromBase(value),
+      low: unit.fromBase(range.low),
+      high: unit.fromBase(range.high),
+      step: range.step / unit.scale,
+      ...(reference !== undefined
+        ? { reference: unit.fromBase(reference) }
+        : {}),
+    };
+  };
+  const axis = describe(input, value, range, focus?.reference);
+  if (!axis) return;
+  const others = [];
+  for (const other of focus?.others ?? []) {
+    const point = describe(
+      other.input,
+      other.value,
+      other.range,
+      other.reference,
+    );
+    if (!point) return;
+    others.push(point);
+  }
   return {
-    input,
-    unit: unit.label,
-    value: unit.fromBase(value),
-    low: unit.fromBase(range.low),
-    high: unit.fromBase(range.high),
-    step: range.step / unit.scale,
-    ...(focus
-      ? {
-          focus: true,
-          ...(focus.output ? { output: focus.output } : {}),
-          ...(focus.reference !== undefined
-            ? { reference: unit.fromBase(focus.reference) }
-            : {}),
-        }
-      : {}),
+    ...axis,
+    ...(focus ? { focus: true } : {}),
+    ...(focus?.output ? { output: focus.output } : {}),
+    ...(others.length ? { others } : {}),
   };
 }
