@@ -268,6 +268,7 @@ export function ExplorationControls({
           current={current}
           range={range}
           change={change}
+          disabled={!!rangeError || !!error || invalid}
           controls={controls}
           limits={rangeFields}
           actions={actions}

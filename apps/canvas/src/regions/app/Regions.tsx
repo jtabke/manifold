@@ -1,3 +1,5 @@
+import { useCandidateShelf } from "./useCandidateShelf";
+import { CandidateShelf } from "../renderers/CandidateShelf";
 import { FocusLauncher, type TrialDisplay } from "../renderers/FocusTrial";
 import "../styles/focusWorkspace.css";
 import { keepDesignPoint } from "../designSpaceEdits";
@@ -558,6 +560,8 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     exploration,
     variation,
     slicePage,
+    snapshot,
+    resumeTrial,
     trialFromProbe,
     removeAxis,
     referenceAction,
@@ -1242,6 +1246,24 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     drawing,
     setRegionHeights,
   });
+  const shelf = useCandidateShelf({
+    session,
+    page,
+    enabled: designPanel,
+    snapshot,
+    resume: resumeTrial,
+    display: trialState,
+    update: setTrialDisplay,
+    busy: () =>
+      !!(
+        workspaceEdits.read().editing ||
+        gestureActive ||
+        spatial.moving() ||
+        session.foundation.preview() ||
+        (exploration && !snapshot)
+      ),
+    narrow: () => (reviewHost.current?.clientWidth ?? window.innerWidth) <= 780,
+  });
   const drawingFrames = spatial.drawing.frames;
   const drawingBounds = useMemo(
     () => frameBounds(drawingFrames),
@@ -1795,7 +1817,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   const pointControls = artifactFocus?.target === "point" && linkedArtifact;
   function undo(mode: "workspace" | "artifact" | "recovery" = "workspace") {
     if (mode === "workspace" && exploration) {
-      revertExploration();
+      if (shelf.undoCandidate) session.undo();
+      else if (shelf.back) shelf.back();
+      else revertExploration();
       return;
     }
     session.undo();
@@ -2491,7 +2515,8 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         return;
       }
       if (exploration) {
-        revertExploration();
+        if (shelf.back) shelf.back();
+        else revertExploration();
         return;
       }
       if (artifactFocus) {
@@ -3467,6 +3492,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       );
     },
     inspect: () => ({
+      ...(shelf.attention ? { candidateShelf: shelf.attention } : {}),
       workspaceStyle: focusWorkspace ? "focus" : "standard",
       ...(variation && exploration
         ? {
@@ -4746,19 +4772,29 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   );
   const trialPanel = variation && exploration && working !== page && (
     <ExplorationControls
-      key={`${exploration.context}:${variation.input}`}
+      key={`${exploration.context}:${variation.input}:${shelf.revision}`}
       focus={
         designPanel && trialState
           ? {
               page,
               working,
               display: trialState,
+              saveCandidate: shelf.save,
+              back: shelf.back,
               slicePage,
               others: variation.others,
               reference: variation.reference,
-              referenceAction,
+              referenceAction: (action) => {
+                if (action !== "recall" && trialState.referenceId)
+                  setTrialDisplay({ ...trialState, referenceId: undefined });
+                referenceAction(action);
+              },
               activate: (id) => startVariation(id),
-              removeAxis,
+              removeAxis: (id) => {
+                if (trialState.referenceId)
+                  setTrialDisplay({ ...trialState, referenceId: undefined });
+                removeAxis(id);
+              },
               update: setTrialDisplay,
               ask: (ids, question) =>
                 openAssistant(
@@ -4781,7 +4817,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       changeRange={changeRange}
       accept={acceptExploration}
       keep={() => keepExploration(designPanel ? trialState?.output : undefined)}
-      cancel={revertExploration}
+      cancel={shelf.back ?? revertExploration}
     />
   );
   const content = createElement(
@@ -5330,6 +5366,23 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           canvasShell={(children) => (
             <CanvasPanes
               panesRef={reviewHost}
+              candidates={
+                designPanel
+                  ? {
+                      count: page.contexts.length - 1,
+                      toggle: () =>
+                        shelf.setView({ ...shelf.view, open: !shelf.open }),
+                      panel: shelf.open && (
+                        <CandidateShelf
+                          shelf={shelf}
+                          page={page}
+                          trial={snapshot ? working : undefined}
+                          output={trialState?.output}
+                        />
+                      ),
+                    }
+                  : undefined
+              }
               trial={designPanel ? trialPanel : undefined}
               controls={tabViews}
               dashboard={

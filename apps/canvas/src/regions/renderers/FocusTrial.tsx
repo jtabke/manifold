@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ChartSpline,
+  ArrowLeft,
   ChevronDown,
   ChevronRight,
   RotateCcw,
@@ -22,10 +23,13 @@ import { ancestors } from "../worksheetProjection";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import type { Page, Projection } from "../document";
 import { CanvasCommandMenu } from "./CanvasCommandMenu";
+import { SaveCandidate } from "./CandidateShelf";
 import { TrialViews } from "./TrialViews";
 import "../styles/focusTrial.css";
 
 export type TrialDisplay = {
+  candidate?: string;
+  referenceId?: string;
   input: string;
   output?: string;
   view?: string;
@@ -41,6 +45,8 @@ export type FocusTrialContext = {
   removeAxis: (id: string) => void;
   referenceAction: (action: "set" | "clear" | "recall") => void;
   display: TrialDisplay;
+  saveCandidate: (name: string) => string;
+  back?: () => void;
   update: (state: TrialDisplay) => void;
   ask: (ids: string[], question: string) => boolean;
 };
@@ -189,6 +195,7 @@ export function FocusTrial({
   range,
   change,
   controls,
+  disabled,
   limits,
   actions,
   error,
@@ -200,6 +207,7 @@ export function FocusTrial({
   range: VariationRange;
   change: (value: number) => void;
   controls: ReactNode;
+  disabled: boolean;
   limits: ReactNode;
   actions: ReactNode;
   error: ReactNode;
@@ -218,6 +226,10 @@ export function FocusTrial({
     referenceAction,
   } = context;
   const { input, output, minimized } = display;
+  const source = page.contexts.find((c) => c.id === display.candidate)?.label;
+  const referenceLabel = page.contexts.find(
+    (c) => c.id === display.referenceId,
+  )?.label;
   const scenario = page.contexts.find((c) => c.id === page.active)?.label;
   const axes = [
     { input, value: proposal.value, range, reference },
@@ -272,7 +284,9 @@ export function FocusTrial({
   });
   const status = checks.length
     ? [
-        checks.length + " " + (checks.length === 1 ? "check" : "checks"),
+        checks.length +
+          " affected " +
+          (checks.length === 1 ? "check" : "checks"),
         failures.length ? failures.length + " failed" : "",
         unknowns.length ? unknowns.length + " unresolved" : "",
         !failures.length && !unknowns.length ? "all met" : "",
@@ -321,6 +335,16 @@ export function FocusTrial({
         </button>
       </header>
       <div className="ft-content" hidden={minimized}>
+        {(source || context.back) && (
+          <div className="cs-origin">
+            {context.back && (
+              <button onClick={context.back}>
+                <ArrowLeft size={13} /> Back to trial
+              </button>
+            )}
+            {source && <span title={source}>From {source}</span>}
+          </div>
+        )}
         <div className="ft-inputs">
           {multi && (
             <div className="ft-axes" role="group" aria-label="Trial inputs">
@@ -361,13 +385,20 @@ export function FocusTrial({
                 ))}
             </div>
           )}
-          <FocusLauncher
-            page={page}
-            p={accepted}
-            id={output}
-            exclude={inputIds}
-            start={activate}
-          />
+          <div className="cs-actions">
+            <FocusLauncher
+              page={page}
+              p={accepted}
+              id={output}
+              exclude={inputIds}
+              start={activate}
+            />
+            <SaveCandidate
+              page={page}
+              save={context.saveCandidate}
+              disabled={disabled}
+            />
+          </div>
         </div>
         <div className="ft-controls">
           {controls}
@@ -378,6 +409,9 @@ export function FocusTrial({
             {limits}
           </details>
         </div>
+        {referenceLabel && (
+          <div className="cs-reference">Reference · {referenceLabel}</div>
+        )}
         <div className="ft-reference">
           <button
             title="Compare the next value with this point"

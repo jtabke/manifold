@@ -129,7 +129,12 @@ reconnect after a reload; a reload creates a **new recovery session**.
 Read `inspect_canvas.scenarios` for saved design IDs, labels, and the active design.
 The Focus candidate shelf uses those same scenarios. While it is open,
 `attention.candidateShelf` reports `open`, `scenarioIds`, `filter` and `query`.
-Filtering and **Back to trial** are personal controls.
+An optional `referenceId` identifies the saved column bookmarked as a trial
+reference. Read the held per-input values from `attention.exploration`.
+To compare a trial with a candidate without changing the user's reference,
+include that scenario in `candidates.ids` and pass the trial as `exploration`
+in the same request. Filtering, bookmarking and **Back to trial** are
+personal controls.
 
 Pass `{"candidates":{"ids":["original","first-id","second-id"]}}` to
 `inspect_canvas` to compare saved candidates. Choose one or more distinct IDs.

@@ -386,7 +386,8 @@ For proposals that only update compatible assigned worksheet inputs, **Keep as
 alternative** saves the proposed inputs under a name without switching your working
 design. Equations and layout remain shared. A proposal that also changes relationships,
 model structure, drawings, or other content must be reviewed as one batch.
-Scenario count and the number of input assignments per saved scenario are governed by workspace storage budgets. Older builds may reject files with more than 16 scenarios.
+The workspace storage budgets apply to saved scenarios and their assignments.
+Older builds may reject files with more than 16 scenarios.
 
 Open **Compare designs** on the scenario bar and select two designs to compare
 changed inputs, results, and check margins side by side. If one of them is the active
@@ -764,6 +765,34 @@ and model controls keep their usual behavior.
   alternative** creates a branch and preserves the baseline. Either action
   takes one Undo. **Cancel** discards all trial inputs. A multi-input trial
   stays visible if you switch back to the standard layout during review.
+
+### Collect and compare candidates
+
+In **Focus**, open **Candidates** beside the canvas tabs. A candidate is a
+named worksheet scenario. Existing scenarios are already on the shelf.
+They share the worksheet equations, so editing a formula updates the results
+for all candidates.
+
+1. During a trial, choose **Save candidate**, enter a unique name and press
+   Enter. Manifold saves the inputs and leaves both the working scenario and
+   the live trial in place. Keep exploring and save another point. **Undo**
+   removes the latest save. Use **Save file** to take candidates with you.
+2. Compare the live trial, working design and saved candidates side by side.
+   The shelf lists differing inputs and results plus every worksheet check.
+   The trial panel counts only checks affected by the inputs being varied.
+   Filter by type or search by row name. The **Candidates** menu inside the
+   shelf lets you choose which saved columns to show.
+3. Choose the bookmark on a saved column to use it as the trial reference.
+   Your live input values stay put. **Recall design** moves to the reference.
+4. Choose **Explore** on a column to try a variation of that candidate. It
+   opens a temporary trial with that design as its reference. **Save candidate**
+   captures a new variant. **Back to trial** restores the previous trial,
+   including its reference, ranges and view. Trials and their navigation
+   history are temporary and disappear on reload.
+
+**Accept design** changes the working scenario shown in the header.
+**Keep as alternative** saves a separate scenario and switches to it.
+On narrow screens, close the shelf to return to the trial controls.
 
 ### Display units and read response plots
 

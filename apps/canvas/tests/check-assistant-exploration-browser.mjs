@@ -31,6 +31,7 @@ await withCanvasBrowser(async (browser) => {
   const storage = legacyWorkspace(session.state, []);
   session.dispose();
   let active,
+    shelf,
     rejected = false;
   const companion = await startCompanion({
     port: 0,
@@ -44,8 +45,10 @@ await withCanvasBrowser(async (browser) => {
       dispose() {},
       async prompt(text) {
         if (text.startsWith("Inspect live")) {
-          active = (await call("inspect_canvas", {}, undefined)).attention
-            .exploration;
+          const attention = (await call("inspect_canvas", {}, undefined))
+            .attention;
+          active = attention.exploration;
+          shelf = attention.candidateShelf;
           return;
         }
         if (text.startsWith("Invalid range")) {
@@ -190,6 +193,12 @@ await withCanvasBrowser(async (browser) => {
     await vary.getByLabel("Exploration value supply").fill("16");
     await vary.getByLabel("Exploration value supply").press("Enter");
     active = undefined;
+    await button("Candidates").click();
+    await button("Use Original as reference").click();
+    await page
+      .getByRole("region", { name: "Candidate shelf" })
+      .getByRole("button", { name: "Checks", exact: true })
+      .click();
     await button("Ask about trial").click();
     await expect(input).toHaveValue(/supply = 16 V.*12 V.*18 W.*32 W/);
     await expect(button("Expand trial")).toBeVisible();
@@ -205,6 +214,14 @@ await withCanvasBrowser(async (browser) => {
         reference: 12,
         unit: "V",
       });
+    expect(shelf).toMatchObject({
+      open: true,
+      scenarioIds: ["original"],
+      referenceId: "original",
+      filter: "constraint",
+      query: "",
+    });
+    await button("Candidates").click();
     await button("Hide chat").click();
     await button("Expand trial").click();
     await expect(vary.getByLabel("Trial output")).toHaveValue(power);

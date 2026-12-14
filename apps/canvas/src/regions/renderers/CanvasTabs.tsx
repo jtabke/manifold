@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type Ref, type ReactNode } from "react";
 import {
   Columns2,
+  Columns3,
   LayoutDashboard,
   Layers2,
   Pencil,
@@ -13,6 +14,7 @@ import "../styles/canvasTabs.css";
 export function CanvasPanes({
   panesRef,
   trial,
+  candidates,
   controls: c,
   children,
   comparison,
@@ -20,6 +22,7 @@ export function CanvasPanes({
 }: {
   panesRef: Ref<HTMLDivElement>;
   trial?: ReactNode;
+  candidates?: { count: number; toggle: () => void; panel: ReactNode };
   controls: CanvasTabControls;
   children: ReactNode;
   comparison?: ReactNode;
@@ -56,6 +59,7 @@ export function CanvasPanes({
           aria-label={name}
         >
           {children}
+          {!dashboard && candidates?.panel}
           {c.dragging && tabs.items.length > 1 && (
             <div
               className="canvas-split-target"
@@ -82,6 +86,7 @@ export function CanvasPanes({
             aria-label={name}
           >
             {dashboard}
+            {candidates?.panel}
           </div>
         )}
         {comparison}
@@ -221,6 +226,17 @@ export function CanvasPanes({
           <LayoutDashboard size={15} />
         </button>
         <div className="canvas-tabs-spacer" />
+        {candidates && (
+          <button
+            aria-label="Candidates"
+            aria-pressed={!!candidates.panel}
+            title="Compare saved designs and the current trial"
+            className="cs-toggle"
+            onClick={candidates.toggle}
+          >
+            <Columns3 size={14} /> Candidates <span>{candidates.count}</span>
+          </button>
+        )}
         <button
           aria-label="Rename canvas tab"
           title="Rename tab (F2)"

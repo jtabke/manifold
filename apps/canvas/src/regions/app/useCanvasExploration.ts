@@ -27,6 +27,7 @@ type Axis = {
 };
 export type HeldAxis = Axis & { value: number };
 type Variation = Axis & { others?: HeldAxis[] };
+export type TrialSnapshot = { proposal: Exploration; variation: Variation };
 
 type Options = {
   session: RegionSession;
@@ -406,6 +407,15 @@ export function useCanvasExploration({
     exploration,
     variation,
     slicePage,
+    snapshot:
+      valid && variation ? { proposal: exploration, variation } : undefined,
+    resumeTrial: (snapshot: TrialSnapshot) => {
+      if (!isCurrentExploration(session.state, snapshot.proposal))
+        throw Error("The worksheet changed. Open the design again.");
+      previewAnchor.current = undefined;
+      setVariation(snapshot.variation);
+      publish(snapshot.proposal);
+    },
     referenceAction,
     trialFromProbe,
     removeAxis,

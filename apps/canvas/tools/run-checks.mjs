@@ -26,6 +26,7 @@ const names = [
   "check-assistant-exploration.mjs",
   "check-assistant-exploration-browser.mjs",
   "check-focus-workspace-browser.mjs",
+  "check-candidate-shelf-browser.mjs",
   "check-assistant-review.mjs",
   "check-design-scenarios.mjs",
   "check-assistant-review-browser.mjs",
