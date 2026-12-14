@@ -146,12 +146,95 @@ assert.equal(left.document.document, right.document.document);
 const la = left.branch(),
   ra = right.branch();
 assert.notEqual(la, ra);
+// Scenario capacity follows the workspace storage budget. Keep a complete
+// assignment set in one transaction even with a large candidate collection.
+const candidates = testSession({
+  regions: Array.from({ length: 54 }, (_, i) => ({
+    id: `region-${i + 1}`,
+    text: `mass${i} = 1 kg`,
+  })),
+  contexts: [{ id: "original", label: "Original", base: {}, overrides: {} }],
+  active: "original",
+  origin: { x: 110, y: 110 },
+  layout: {},
+  plots: [],
+});
+try {
+  for (let i = 1; i <= 17; i++) candidates.saveScenario("Design " + i, []);
+  const assignments = candidates.state.regions.map(({ id }, i) => ({
+    region: id,
+    text: `mass${i} = ${i + 2} kg`,
+  }));
+  const prior = candidates.document,
+    beforeCandidate = candidates.state;
+  assert.throws(
+    () =>
+      candidates.saveScenario("Duplicate", [...assignments, assignments[0]]),
+    /distinct/,
+  );
+  assert.throws(
+    () => candidates.saveScenario("Design 1", assignments),
+    /different name/,
+  );
+  assert.equal(candidates.document, prior);
+  const id = candidates.saveScenario("All inputs", assignments);
+  assert.equal(candidates.state.active, "original");
+  assert.equal(candidates.state.contexts.length, 19);
+  assert.equal(project(candidates.state).solved.values.get("mass53").value, 1);
+  const saved = candidates.state;
+  candidates.undo();
+  assert.deepEqual(candidates.state, beforeCandidate);
+  candidates.redo();
+  assert.deepEqual(candidates.state, saved);
+  const file = await decodeWorkspace(archive(candidates.native()));
+  assert.deepEqual(file.page.contexts, saved.contexts);
+  assert.equal(project(file.page, id).solved.values.get("mass53").value, 55);
+  const localBackend = f.memoryBackend();
+  const local = canvasLocalStore(localBackend, hash);
+  await local.load();
+  await local.save(candidates);
+  const reopened = await canvasLocalStore(localBackend, hash).load();
+  assert.deepEqual(reopened.page.contexts, saved.contexts);
+  const first = assignments[0].region;
+  assert.ok(candidates.write(first, "mass0 = 4 kg").ok);
+  const edit = candidates.branchEdit(first, saved);
+  assert.equal(
+    project(candidates.state, edit).solved.values.get("mass0").value,
+    4,
+  );
+  assert.equal(
+    project(candidates.state, "original").solved.values.get("mass0").value,
+    1,
+  );
+} finally {
+  candidates.dispose();
+}
+// Checked artifacts own a sampling-plan reference for every design. All
+// references must survive native export and recovery beyond the old limit.
+const plotted = session();
+try {
+  for (let i = 1; i <= 17; i++)
+    plotted.saveScenario("Travel " + i, [
+      { region: plotted.artifacts[0].input, text: `x := ${i + 1} mm` },
+    ]);
+  const opened = resume(await decodeWorkspace(archive(plotted.native())));
+  try {
+    const last = plotted.state.contexts.at(-1).id;
+    opened.switchContext(last);
+    assert.equal(opened.state.active, last);
+    const job = prepare(opened.state, opened.artifacts[0]);
+    assert.equal(job.context, last);
+    assert.ok(
+      Math.abs(project(opened.state).solved.values.get("F").value - 180) <
+        1e-10,
+    );
+  } finally {
+    opened.dispose();
+  }
+} finally {
+  plotted.dispose();
+}
 // The owner rejects work beyond its supported recovery contract before publication.
-const bound = session();
-for (let n = bound.state.contexts.length; n < 16; n++) bound.branch();
-const prior = bound.capture();
-assert.throws(() => bound.branch(), /16 scenarios/);
-assert.equal(bound.document, prior.document);
 const fullPage = {
   regions: Array.from({ length: 256 }, (_, i) => ({
     id: `region-${i + 1}`,

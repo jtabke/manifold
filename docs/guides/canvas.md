@@ -386,7 +386,7 @@ For proposals that only update compatible assigned worksheet inputs, **Keep as
 alternative** saves the proposed inputs under a name without switching your working
 design. Equations and layout remain shared. A proposal that also changes relationships,
 model structure, drawings, or other content must be reviewed as one batch.
-The worksheet supports 16 scenarios including Original.
+Scenario count and the number of input assignments per saved scenario are governed by workspace storage budgets. Older builds may reject files with more than 16 scenarios.
 
 Open **Compare designs** on the scenario bar and select two designs to compare
 changed inputs, results, and check margins side by side. If one of them is the active

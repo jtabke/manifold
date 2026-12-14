@@ -327,8 +327,6 @@ export function createCanvasAssistant(
               );
               if (
                 rows.length &&
-                rows.length <= 50 &&
-                session.state.contexts.length < 16 &&
                 rows.every(({ id, source, external, data }) => {
                   const name = current.statements.get(id)?.name;
                   if (!name || source || external || data) return false;

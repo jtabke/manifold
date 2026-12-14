@@ -249,9 +249,7 @@ export const canvasSchemas = f.createSchemas([
     validate(body) {
       artifactRecord(body);
       f.assert(
-        f.object(body) &&
-          f.object(body.plans) &&
-          Object.keys(body.plans).length <= 16,
+        f.object(body) && f.object(body.plans),
         "Invalid sampling plan index",
       );
       for (const [context, ref] of Object.entries(body.plans)) {

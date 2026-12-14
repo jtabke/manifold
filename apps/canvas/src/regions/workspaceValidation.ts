@@ -154,7 +154,6 @@ export function validateWorkspaceData(
   if (
     !Array.isArray(p.contexts) ||
     !p.contexts.length ||
-    p.contexts.length > 16 ||
     !p.contexts.every(
       (c: unknown) =>
         object(c) &&

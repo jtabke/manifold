@@ -198,6 +198,18 @@ try {
   assert.equal(brokenCheck.id, plot.id);
   assert.match(brokenCheck.after, /1 unresolved/);
   assistant.end("impact");
+  // A long design history must not hide Keep for a compatible proposal.
+  for (let i = 1; i <= 16; i++) session.saveScenario("Design " + i, []);
+  assistant.begin("many");
+  const proposal = assistant.tool("many", "prepare_edit", {
+    explanation: "Keep a larger displacement as a separate design",
+    batch: { expectedDocumentId: session.document.id, edits: [adjust] },
+  });
+  assert.equal(proposal.canSaveScenario, true);
+  const saved = assistant.keepScenario(proposal.id, "Longer");
+  assert.equal(session.state.contexts.at(-1).id, saved);
+  assert.equal(session.state.active, "original");
+  assistant.end("many");
 } finally {
   assistant.close();
   workspace.dispose();

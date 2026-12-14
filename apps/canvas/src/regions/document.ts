@@ -2254,11 +2254,8 @@ export class RegionSession {
       )
     )
       throw Error("Choose a different name for this alternative.");
-    if (
-      inputs.length > 50 ||
-      new Set(inputs.map((i) => i.region)).size !== inputs.length
-    )
-      throw Error("Choose up to 50 distinct assigned inputs.");
+    if (new Set(inputs.map((i) => i.region)).size !== inputs.length)
+      throw Error("Choose distinct assigned inputs.");
     return this.withDraft((staged) => {
       const before = project(this.state);
       const id = staged.branch();
@@ -2362,8 +2359,6 @@ export class RegionSession {
     });
   }
   branch(): string {
-    if (this.state.contexts.length >= 16)
-      throw Error("This workspace supports up to 16 scenarios.");
     const next = new PageEdit(this.state).page,
       p = project(next),
       base: Record<string, string> = {};
@@ -2439,8 +2434,6 @@ export class RegionSession {
     });
   }
   branchEdit(input: string, before: Page): string {
-    if (this.state.contexts.length >= 16)
-      throw Error("This workspace supports up to 16 scenarios.");
     const current = project(this.state),
       baseline = project(before);
     const prior = baseline.statements.get(input),
