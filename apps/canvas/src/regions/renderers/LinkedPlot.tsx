@@ -7,6 +7,8 @@ import {
   useState,
   type PointerEvent,
 } from "react";
+import type { CandidateLinkState } from "./CandidateLink";
+import { CandidateMarks } from "./CandidateMarks";
 import { unitLabel } from "../../notebook/math";
 import type { Page, Plot } from "../document";
 import { createResponsePanels, responsePath } from "../comparisonResponse";
@@ -33,6 +35,7 @@ type Props = {
   plot: Plot;
   contexts: [string] | [string, string];
   compact?: boolean;
+  candidates?: CandidateLinkState;
   onRow?: (row: number) => void;
   onValue?: (x: number, anchor: Element) => void;
   onRange?: (low: number, high: number) => void;
@@ -162,6 +165,7 @@ function Panel({
   scale,
   index,
   compact,
+  candidates,
   last,
   probe,
   selection,
@@ -172,7 +176,14 @@ function Panel({
   onRange,
 }: Pick<
   Props,
-  "page" | "plot" | "compact" | "onRow" | "onValue" | "onRange" | "pins"
+  | "page"
+  | "plot"
+  | "compact"
+  | "candidates"
+  | "onRow"
+  | "onValue"
+  | "onRange"
+  | "pins"
 > & {
   view: View;
   ids: string[];
@@ -388,7 +399,7 @@ function Panel({
           </small>
         ) : (
           <svg
-            role="img"
+            role={candidates ? "group" : "img"}
             aria-label={
               ids.map((id) => label(page, id)).join(", ") + " response"
             }
@@ -630,6 +641,18 @@ function Panel({
                 />
               )}
             </g>
+            {candidates && (
+              <CandidateMarks
+                link={candidates}
+                page={page}
+                input={plot.input}
+                outputs={ids}
+                x={x}
+                y={y}
+                bounds={[left, top, right, bottom]}
+                clearProbe={() => probe.setHover(undefined)}
+              />
+            )}
           </svg>
         )}
       </div>
@@ -659,6 +682,7 @@ function ResponsePanels({
   plot,
   contexts,
   compact,
+  candidates,
   proposed,
   pins,
   onRange,
@@ -747,6 +771,7 @@ function ResponsePanels({
             scale={scale}
             last={i === rows.length - 1}
             compact={compact}
+            candidates={candidates}
             index={probe.index}
             probe={probe}
             selection={selection}

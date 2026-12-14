@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState, useLayoutEffect } from "react";
 import {
   Bookmark,
+  ChartScatter,
+  Table2,
   Check,
   ChevronDown,
   Columns3,
@@ -10,6 +12,7 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { TradeSpace } from "./TradeSpace";
 import { candidateComparison } from "../candidateDesigns";
 import type { Page } from "../document";
 import type { ShelfView, useCandidateShelf } from "../app/useCandidateShelf";
@@ -34,14 +37,17 @@ export function CandidateShelf({
   output?: string;
   shelf: Shelf;
 }) {
-  const { ids, view, setView, explore } = shelf;
+  const { ids, view, setView, explore, trade } = shelf;
   const [maximized, expand] = useState(false);
   const [choosing, choose] = useState(false);
   const [error, report] = useState("");
   const scroll = useRef<HTMLDivElement>(null);
   const { columns, rows } = useMemo(
-    () => candidateComparison(page, ids, trial),
-    [page, ids, trial],
+    () =>
+      trade.show
+        ? { columns: [], rows: [] }
+        : candidateComparison(page, ids, trial),
+    [page, ids, trial, trade.show],
   );
   const checks = rows.filter((r) => r.kind === "constraint");
   const shown = rows.filter(
@@ -72,6 +78,7 @@ export function CandidateShelf({
     <section
       className="candidate-shelf"
       data-maximized={maximized}
+      data-trade={trade.show}
       data-canvas-controls=""
       aria-label="Candidate shelf"
       onKeyDown={(e) => {
@@ -79,7 +86,7 @@ export function CandidateShelf({
         if (e.key === "Escape") {
           e.preventDefault();
           if (choosing) choose(false);
-          else if (view.query) setView({ ...view, query: "" });
+          else if (!trade.show && view.query) setView({ ...view, query: "" });
           else close();
         }
       }}
@@ -93,27 +100,54 @@ export function CandidateShelf({
         >
           <Columns3 size={15} /> Candidates <ChevronDown size={13} />
         </button>
-        <div className="cs-filters" role="group" aria-label="Compare values">
-          {filters.map(([key, label]) => (
-            <button
-              key={key}
-              aria-pressed={view.filter === key}
-              onClick={() => setFilter(key)}
+        <button
+          className="cs-view"
+          onClick={() => {
+            trade.toggle();
+            report("");
+          }}
+        >
+          {trade.show ? (
+            <>
+              <Table2 size={15} />
+              Comparison table
+            </>
+          ) : (
+            <>
+              <ChartScatter size={15} />
+              Trade space
+            </>
+          )}
+        </button>
+        {!trade.show && (
+          <>
+            <div
+              className="cs-filters"
+              role="group"
+              aria-label="Compare values"
             >
-              {label}
-            </button>
-          ))}
-        </div>
-        <label className="cs-search">
-          <Search size={13} />
-          <input
-            type="search"
-            aria-label="Filter candidate rows"
-            placeholder="Find a value"
-            value={view.query}
-            onChange={(e) => setView({ ...view, query: e.target.value })}
-          />
-        </label>
+              {filters.map(([key, label]) => (
+                <button
+                  key={key}
+                  aria-pressed={view.filter === key}
+                  onClick={() => setFilter(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <label className="cs-search">
+              <Search size={13} />
+              <input
+                type="search"
+                aria-label="Filter candidate rows"
+                placeholder="Find a value"
+                value={view.query}
+                onChange={(e) => setView({ ...view, query: e.target.value })}
+              />
+            </label>
+          </>
+        )}
         <button
           aria-label={
             maximized ? "Reduce candidate shelf" : "Expand candidate shelf"
@@ -162,135 +196,145 @@ export function CandidateShelf({
           {error}
         </div>
       )}
-      <div className="cs-scroll" ref={scroll}>
-        <table aria-label="Candidate comparison">
-          <thead>
-            <tr>
-              <th scope="col">
-                {shown.length} {shown.length === 1 ? "value" : "values"}
-              </th>
-              {columns.map((column, index) => {
-                const failed = checks.filter(
-                  (c) => c.cells[index].pass === false,
-                ).length;
-                const unknown = checks.filter(
-                  (c) => c.cells[index].pass === undefined,
-                ).length;
-                return (
-                  <th
-                    key={column.id}
-                    scope="col"
-                    data-trial={column.trial}
-                    data-design={column.id}
-                  >
-                    <div>
-                      <strong title={column.label}>{column.label}</strong>
-                      {column.trial ? (
-                        <small>Live</small>
-                      ) : (
-                        <>
-                          {trial && (
+      {trade.show ? (
+        <TradeSpace shelf={shelf} report={report} />
+      ) : (
+        <div className="cs-scroll" ref={scroll}>
+          <table aria-label="Candidate comparison">
+            <thead>
+              <tr>
+                <th scope="col">
+                  {shown.length} {shown.length === 1 ? "value" : "values"}
+                </th>
+                {columns.map((column, index) => {
+                  const failed = checks.filter(
+                    (c) => c.cells[index].pass === false,
+                  ).length;
+                  const unknown = checks.filter(
+                    (c) => c.cells[index].pass === undefined,
+                  ).length;
+                  return (
+                    <th
+                      key={column.id}
+                      scope="col"
+                      data-trial={column.trial}
+                      data-design={column.id}
+                    >
+                      <div>
+                        <strong title={column.label}>{column.label}</strong>
+                        {column.trial ? (
+                          <small>Live</small>
+                        ) : (
+                          <>
+                            {trial && (
+                              <button
+                                aria-label={
+                                  "Use " + column.label + " as reference"
+                                }
+                                title="Compare against this design without changing the trial"
+                                aria-pressed={shelf.referenceId === column.id}
+                                onClick={() => {
+                                  try {
+                                    shelf.reference(column.id);
+                                    report("");
+                                  } catch (e) {
+                                    report((e as Error).message);
+                                  }
+                                }}
+                              >
+                                <Bookmark
+                                  size={13}
+                                  fill={
+                                    shelf.referenceId === column.id
+                                      ? "currentColor"
+                                      : "none"
+                                  }
+                                />
+                              </button>
+                            )}
                             <button
-                              aria-label={
-                                "Use " + column.label + " as reference"
+                              aria-label={"Explore candidate " + column.label}
+                              title={
+                                "Explore " +
+                                column.label +
+                                " in a temporary trial"
                               }
-                              title="Compare against this design without changing the trial"
-                              aria-pressed={shelf.referenceId === column.id}
                               onClick={() => {
                                 try {
-                                  shelf.reference(column.id);
+                                  explore(column.id);
                                   report("");
                                 } catch (e) {
                                   report((e as Error).message);
                                 }
                               }}
                             >
-                              <Bookmark
-                                size={13}
-                                fill={
-                                  shelf.referenceId === column.id
-                                    ? "currentColor"
-                                    : "none"
-                                }
-                              />
+                              Explore <CornerUpRight size={12} />
                             </button>
-                          )}
-                          <button
-                            aria-label={"Explore candidate " + column.label}
-                            title={
-                              "Explore " +
-                              column.label +
-                              " in a temporary trial"
-                            }
-                            onClick={() => {
-                              try {
-                                explore(column.id);
-                                report("");
-                              } catch (e) {
-                                report((e as Error).message);
-                              }
-                            }}
-                          >
-                            Explore <CornerUpRight size={12} />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                    <small data-failed={failed > 0 || unknown > 0}>
-                      {column.active && "Working · "}
-                      {checks.length
-                        ? [
-                            failed ? failed + " failed" : "",
-                            unknown ? unknown + " unresolved" : "",
-                            !failed && !unknown
-                              ? checks.length + "/" + checks.length + " checks"
-                              : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")
-                        : "No checks"}
-                    </small>
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((row) => (
-              <tr
-                key={row.id}
-                data-kind={row.kind}
-                data-highlight={row.id === output}
-              >
-                <th scope="row" title={row.label}>
-                  {row.label}
-                </th>
-                {row.cells.map((cell, i) => (
-                  <td
-                    key={columns[i].id}
-                    data-trial={columns[i].trial}
-                    data-failed={cell.pass === false || !!cell.error}
-                    title={
-                      cell.error || cell.assignment || cell.margin || cell.value
-                    }
-                  >
-                    {cell.error ? "Unresolved" : cell.margin || cell.value}
-                  </td>
-                ))}
+                          </>
+                        )}
+                      </div>
+                      <small data-failed={failed > 0 || unknown > 0}>
+                        {column.active && "Working · "}
+                        {checks.length
+                          ? [
+                              failed ? failed + " failed" : "",
+                              unknown ? unknown + " unresolved" : "",
+                              !failed && !unknown
+                                ? checks.length +
+                                  "/" +
+                                  checks.length +
+                                  " checks"
+                                : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")
+                          : "No checks"}
+                      </small>
+                    </th>
+                  );
+                })}
               </tr>
-            ))}
-          </tbody>
-        </table>
-        {!shown.length && (
-          <p>
-            {view.query || view.filter !== "all"
-              ? "No matching values."
-              : page.contexts.length === 1
-                ? "Explore an input, then save a candidate to compare it here."
-                : "These designs have the same worksheet values."}
-          </p>
-        )}
-      </div>
+            </thead>
+            <tbody>
+              {shown.map((row) => (
+                <tr
+                  key={row.id}
+                  data-kind={row.kind}
+                  data-highlight={row.id === output}
+                >
+                  <th scope="row" title={row.label}>
+                    {row.label}
+                  </th>
+                  {row.cells.map((cell, i) => (
+                    <td
+                      key={columns[i].id}
+                      data-trial={columns[i].trial}
+                      data-failed={cell.pass === false || !!cell.error}
+                      title={
+                        cell.error ||
+                        cell.assignment ||
+                        cell.margin ||
+                        cell.value
+                      }
+                    >
+                      {cell.error ? "Unresolved" : cell.margin || cell.value}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!shown.length && (
+            <p>
+              {view.query || view.filter !== "all"
+                ? "No matching values."
+                : page.contexts.length === 1
+                  ? "Explore an input, then save a candidate to compare it here."
+                  : "These designs have the same worksheet values."}
+            </p>
+          )}
+        </div>
+      )}
     </section>
   );
 }

@@ -35,6 +35,7 @@ import { InstrumentsEditor } from "./Instruments";
 import { DesignSpaceView } from "./DesignSpace";
 import { evaluateDesignSpace } from "../designSpace";
 import { proposeValue } from "../exploration";
+import { useCandidateLink, type CandidateLinkState } from "./CandidateLink";
 import { SurfaceStudyEditor } from "./SurfaceStudy";
 import { LinkedPlot } from "./LinkedPlot";
 import { ComparisonPlot } from "./ComparisonPlot";
@@ -121,6 +122,7 @@ function followTrial(study: PlotStudy): PlotStudy {
 
 function InvestigationPanel({
   gridPage,
+  candidates,
   page,
   plot,
   kind,
@@ -132,6 +134,7 @@ function InvestigationPanel({
   kind: "space" | "map" | "instruments";
   study: PlotStudy;
   gridPage?: Page;
+  candidates?: CandidateLinkState;
   update: (value: PlotStudy) => void;
 }) {
   const { surface, instruments } = study;
@@ -158,6 +161,7 @@ function InvestigationPanel({
     return (
       <SurfaceStudyEditor
         gridPage={gridPage}
+        candidates={candidates}
         page={current}
         plot={plot}
         study={surface}
@@ -203,6 +207,8 @@ export function LiveViewCard({
   onKeep,
   onTrial,
 }: Props) {
+  const link = useCandidateLink();
+  const candidates = readOnly ? undefined : link;
   const [draft, edit] = useState<Draft>();
   const [designName, nameDesign] = useState<string>();
   const [error, report] = useState("");
@@ -435,6 +441,7 @@ export function LiveViewCard({
           <div className="lv-response">
             <LinkedPlot
               page={linked}
+              candidates={candidates}
               plot={plot}
               contexts={[page.active]}
               onRow={(row) => select([{ id: dataset, row }])}
@@ -445,6 +452,7 @@ export function LiveViewCard({
       return (
         <ComparisonPlot
           page={displayed}
+          candidates={candidates}
           plot={plot}
           inspect={readOnly ? undefined : onTrace}
         />
@@ -457,6 +465,7 @@ export function LiveViewCard({
       trialInput === plot.input || trialInput === study.surface?.input;
     return (
       <InvestigationPanel
+        candidates={candidates}
         page={panel.kind === "space" && trialBase ? trialBase : page}
         gridPage={follow && onAxis ? (trialSlice ?? trialBase) : undefined}
         plot={plot}

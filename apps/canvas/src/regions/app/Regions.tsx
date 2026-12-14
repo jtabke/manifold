@@ -1,3 +1,4 @@
+import { CandidateLinks } from "../renderers/CandidateLink";
 import { useCandidateShelf } from "./useCandidateShelf";
 import { CandidateShelf } from "../renderers/CandidateShelf";
 import { FocusLauncher, type TrialDisplay } from "../renderers/FocusTrial";
@@ -1247,6 +1248,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     setRegionHeights,
   });
   const shelf = useCandidateShelf({
+    working,
     session,
     page,
     enabled: designPanel,
@@ -5364,66 +5366,68 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
 
         <WorkspaceDock
           canvasShell={(children) => (
-            <CanvasPanes
-              panesRef={reviewHost}
-              candidates={
-                designPanel
-                  ? {
-                      count: page.contexts.length - 1,
-                      toggle: () =>
-                        shelf.setView({ ...shelf.view, open: !shelf.open }),
-                      panel: shelf.open && (
-                        <CandidateShelf
-                          shelf={shelf}
-                          page={page}
-                          trial={snapshot ? working : undefined}
-                          output={trialState?.output}
-                        />
-                      ),
-                    }
-                  : undefined
-              }
-              trial={designPanel ? trialPanel : undefined}
-              controls={tabViews}
-              dashboard={
-                dashboard && (
-                  <CanvasDashboard
-                    historyButtons={historyButtons}
-                    key={tabs.active}
-                    page={working}
-                    ids={dashboard}
-                    change={tabViews.setCards}
-                    renderModel={(m) => renderCard(m, true)}
-                  />
-                )
-              }
-              comparison={
-                comparedTab && (
-                  <CanvasComparison
-                    key={comparedTab.id}
-                    name={comparedTab.name}
-                    scope={comparedTab.scope}
-                    selected={comparedTab.selected}
-                    camera={comparedTab.camera}
-                    page={working}
-                    scene={spatial.scene}
-                    frames={spatial.frames}
-                    drawing={spatial.drawing}
-                    artifacts={artifacts}
-                    preview={working !== page}
-                    zoomSpeed={navigation.zoomSpeed}
-                    onCamera={(camera) =>
-                      tabViews.moveComparison(comparedTab.id, camera)
-                    }
-                    onEdit={(id) => tabViews.select(comparedTab.id, id)}
-                    onSwap={() => tabViews.select(comparedTab.id)}
-                    onClose={() => tabViews.split()}
-                  />
-                )
-              }
-            >
-              {children}
-            </CanvasPanes>
+            <CandidateLinks link={shelf.trade.link}>
+              <CanvasPanes
+                panesRef={reviewHost}
+                candidates={
+                  designPanel
+                    ? {
+                        count: page.contexts.length - 1,
+                        toggle: () =>
+                          shelf.setView({ ...shelf.view, open: !shelf.open }),
+                        panel: shelf.open && (
+                          <CandidateShelf
+                            shelf={shelf}
+                            page={page}
+                            trial={snapshot ? working : undefined}
+                            output={trialState?.output}
+                          />
+                        ),
+                      }
+                    : undefined
+                }
+                trial={designPanel ? trialPanel : undefined}
+                controls={tabViews}
+                dashboard={
+                  dashboard && (
+                    <CanvasDashboard
+                      historyButtons={historyButtons}
+                      key={tabs.active}
+                      page={working}
+                      ids={dashboard}
+                      change={tabViews.setCards}
+                      renderModel={(m) => renderCard(m, true)}
+                    />
+                  )
+                }
+                comparison={
+                  comparedTab && (
+                    <CanvasComparison
+                      key={comparedTab.id}
+                      name={comparedTab.name}
+                      scope={comparedTab.scope}
+                      selected={comparedTab.selected}
+                      camera={comparedTab.camera}
+                      page={working}
+                      scene={spatial.scene}
+                      frames={spatial.frames}
+                      drawing={spatial.drawing}
+                      artifacts={artifacts}
+                      preview={working !== page}
+                      zoomSpeed={navigation.zoomSpeed}
+                      onCamera={(camera) =>
+                        tabViews.moveComparison(comparedTab.id, camera)
+                      }
+                      onEdit={(id) => tabViews.select(comparedTab.id, id)}
+                      onSwap={() => tabViews.select(comparedTab.id)}
+                      onClose={() => tabViews.split()}
+                    />
+                  )
+                }
+              >
+                {children}
+              </CanvasPanes>
+            </CandidateLinks>
           )}
           detachedPanels={detachedPanels}
           workspace={chrome}

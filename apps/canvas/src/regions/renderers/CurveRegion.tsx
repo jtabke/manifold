@@ -1,3 +1,5 @@
+import { useCandidateLink } from "./CandidateLink";
+import { CandidateMarks } from "./CandidateMarks";
 import { ScenarioTable } from "./ScenarioBars";
 import { LinkedPlot } from "./LinkedPlot";
 import { PlotEditor } from "./PlotEditor";
@@ -138,6 +140,7 @@ export function CurveRegion({
   traceOutput: (id: string) => void;
   toggleMath: () => void;
 }) {
+  const candidates = useCandidateLink();
   const page = workingPage,
     p = project(page),
     at = plot.at || positions(page)[plot.id];
@@ -695,6 +698,7 @@ export function CurveRegion({
           {linked ? (
             <div className="er-linked-frame">
               <LinkedPlot
+                candidates={candidates}
                 page={page}
                 plot={domain}
                 contexts={ids}
@@ -709,7 +713,7 @@ export function CurveRegion({
           ) : hasValues ? (
             <svg
               viewBox={`0 0 ${width} ${height}`}
-              role="img"
+              role={candidates ? "group" : "img"}
               aria-label="Live response curve"
               aria-description={
                 overlays.length
@@ -896,6 +900,18 @@ export function CurveRegion({
                   top={top}
                   bottom={bottom}
                   outputs={sampleOutputs}
+                />
+              )}
+              {candidates && (
+                <CandidateMarks
+                  link={candidates}
+                  page={page}
+                  input={plot.input}
+                  outputs={highlight ? [highlight] : outputs}
+                  x={x}
+                  y={y}
+                  bounds={[left, top, right, bottom]}
+                  clearProbe={() => probe.setHover(undefined)}
                 />
               )}
               <text x={(left + right) / 2} y={height - 34} textAnchor="middle">

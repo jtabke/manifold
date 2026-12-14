@@ -199,6 +199,7 @@ await withCanvasBrowser(async (browser) => {
       .getByRole("region", { name: "Candidate shelf" })
       .getByRole("button", { name: "Checks", exact: true })
       .click();
+    await button("Trade space").click();
     await button("Ask about trial").click();
     await expect(input).toHaveValue(/supply = 16 V.*12 V.*18 W.*32 W/);
     await expect(button("Expand trial")).toBeVisible();
@@ -217,6 +218,13 @@ await withCanvasBrowser(async (browser) => {
     expect(shelf).toMatchObject({
       open: true,
       scenarioIds: ["original"],
+      tradeSpace: {
+        x: supply,
+        y: power,
+        xMode: "min",
+        yMode: "max",
+        selected: "trial",
+      },
       referenceId: "original",
       filter: "constraint",
       query: "",

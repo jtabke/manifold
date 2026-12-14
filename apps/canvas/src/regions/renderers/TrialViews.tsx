@@ -1,3 +1,5 @@
+import { useCandidateLink } from "./CandidateLink";
+import { CandidateMarks } from "./CandidateMarks";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { unitLabel } from "../../notebook/math";
 import type { Page, Projection } from "../document";
@@ -61,6 +63,10 @@ const heading = (name: string, unit: string) =>
   unit ? name + " (" + unit + ")" : name;
 
 function TrialPlot({
+  page,
+  inputId,
+  outputId,
+  displayed,
   samples,
   inputName,
   input,
@@ -71,7 +77,13 @@ function TrialPlot({
   trial,
   range,
   change,
-}: Axes) {
+}: Axes & {
+  page: Page;
+  inputId: string;
+  outputId: string;
+  displayed: (n: number) => number;
+}) {
+  const candidates = useCandidateLink();
   const box = useRef<HTMLDivElement>(null);
   const [width, resize] = useState(360);
   const horizontal = linkedScale(range.low, range.high, false)!;
@@ -90,7 +102,7 @@ function TrialPlot({
     });
     if (box.current) observer.observe(box.current);
     return () => observer.disconnect();
-  }, [available]);
+  }, [available, !!candidates]);
   const restore = useRef(trial.x);
   const drag = useValueGesture<undefined, number>({
     preview: (_, value) => change(value),
@@ -119,7 +131,7 @@ function TrialPlot({
         : (samples[i - 1]?.y === undefined ? "M" : "L") + x(p.x) + "," + y(p.y),
     )
     .join(" ");
-  return (
+  const slider = (
     <div
       ref={box}
       className="tv-plot"
@@ -263,6 +275,28 @@ function TrialPlot({
         </title>
       </svg>
     </div>
+  );
+  return candidates ? (
+    <div className="tv-linked">
+      {slider}
+      <svg width="100%" height="154" className="tv-candidates">
+        <CandidateMarks
+          link={candidates}
+          page={page}
+          input={inputId}
+          outputs={[outputId]}
+          x={x}
+          y={(v) => y(displayed(v))}
+          operating={{
+            x: x(trial.x),
+            y: trial.y !== undefined ? y(trial.y) : undefined,
+          }}
+          bounds={[left, 15, right, 112]}
+        />
+      </svg>
+    </div>
+  ) : (
+    slider
   );
 }
 
@@ -581,7 +615,15 @@ export function TrialViews({
           {current.errors.get(selected) ?? "No resolved samples in this range."}
         </p>
       ) : view === "Plot" ? (
-        <TrialPlot {...axes} />
+        <TrialPlot
+          {...axes}
+          page={page}
+          inputId={inputId}
+          outputId={selected}
+          displayed={(n) =>
+            preferred?.fromBase(target?.absolute ? n + 273.15 : n) ?? n
+          }
+        />
       ) : view === "Table" ? (
         <TrialTable {...axes} />
       ) : (

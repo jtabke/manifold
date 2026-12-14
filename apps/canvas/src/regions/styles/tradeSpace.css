@@ -1,0 +1,347 @@
+.candidate-shelf {
+  &[data-trade="true"]:not([data-maximized="true"]) {
+    flex-basis: min(54%, 450px);
+  }
+  & button.cs-view {
+    color: var(--canvas-accent);
+    white-space: nowrap;
+  }
+  &[data-trade="true"] .cs-view {
+    margin-right: auto;
+  }
+  & [data-status="frontier"] {
+    --ts-color: var(--canvas-success);
+  }
+  & [data-status="failed"] {
+    --ts-color: var(--canvas-danger);
+  }
+  & [data-status="dominated"] {
+    --ts-color: var(--canvas-muted);
+  }
+  & [data-status="unresolved"] {
+    --ts-color: var(--canvas-warning);
+  }
+  & .ts-layout {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(260px, 31%, 380px);
+    overflow: auto;
+  }
+  & .ts-plot,
+  & .ts-detail {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    padding: 12px 16px;
+  }
+  & .ts-plot {
+    min-height: 235px;
+  }
+  & .ts-axes,
+  & .ts-axis,
+  & .ts-legend,
+  & .ts-legend div,
+  & .ts-legend span,
+  & .ts-actions,
+  & .ts-summary {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  & .ts-axis {
+    flex: 1;
+    min-width: 0;
+    padding-left: 9px;
+    background: var(--canvas-bg);
+    border: 1px solid var(--canvas-border);
+    border-radius: 7px;
+    gap: 2px;
+    color: var(--canvas-muted);
+  }
+  & .ts-layout select {
+    min-width: 0;
+    cursor: pointer;
+    color: var(--canvas-text);
+    background: var(--canvas-bg);
+    padding: 5px 3px;
+    border: 0;
+    border-radius: 6px;
+    font: inherit;
+    text-overflow: ellipsis;
+  }
+  & .ts-axis select:first-of-type {
+    flex: 1;
+  }
+  & .ts-axis select:last-child {
+    color: var(--canvas-accent);
+    flex: none;
+  }
+  & .ts-chart {
+    position: relative;
+    flex: 1;
+    min-height: 130px;
+    color: var(--canvas-muted);
+    overflow: hidden;
+  }
+  & .ts-chart svg {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  & .ts-chart line {
+    stroke: var(--canvas-border);
+    stroke-width: 1;
+  }
+  & .ts-chart text {
+    font-size: 11px;
+    fill: currentColor;
+  }
+  & .ts-chart .ts-label {
+    fill: var(--canvas-text);
+    font-weight: 500;
+  }
+  & button.ts-mark {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    justify-content: center;
+    background: transparent;
+    border-radius: 50%;
+    color: var(--ts-color);
+  }
+  & .ts-mark i,
+  & .ts-legend i {
+    display: block;
+    width: 9px;
+    height: 9px;
+    background: var(--ts-color);
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px var(--canvas-surface);
+  }
+  & [data-status="dominated"] i {
+    background: var(--canvas-surface);
+    box-shadow:
+      inset 0 0 0 2px var(--ts-color),
+      0 0 0 2px var(--canvas-surface);
+  }
+  & [data-status="failed"] i {
+    border-radius: 2px;
+  }
+  & .ts-mark[data-trial="true"] i {
+    border-radius: 1px;
+    transform: rotate(45deg);
+  }
+  & .ts-mark[data-highlighted="true"],
+  & .ts-mark:hover,
+  & .ts-mark:focus-visible {
+    box-shadow: inset 0 0 0 1.5px var(--canvas-accent);
+    background: var(--canvas-accent-tint);
+    z-index: 1;
+  }
+  & .ts-mark small {
+    position: absolute;
+    bottom: 15px;
+    left: 17px;
+    line-height: 1;
+    color: var(--canvas-text);
+    pointer-events: none;
+  }
+  & .ts-mark span {
+    position: absolute;
+    pointer-events: none;
+    background: var(--canvas-surface);
+    color: var(--canvas-text);
+    box-shadow: 0 0 0 1px var(--canvas-border);
+    line-height: 1.4;
+    padding: 2px 6px;
+    white-space: nowrap;
+    border-radius: 5px;
+    max-width: 135px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & .ts-legend {
+    flex-wrap: wrap;
+    gap: 5px 15px;
+    color: var(--canvas-muted);
+    font-size: 11px;
+  }
+  & .ts-legend div {
+    gap: 4px;
+    color: var(--canvas-success);
+  }
+  & .ts-legend button {
+    padding: 3px;
+  }
+  & .ts-legend button:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  & .ts-detail {
+    overflow: auto;
+    border-left: 1px solid var(--canvas-border);
+    gap: 7px;
+    overflow-wrap: anywhere;
+    align-self: stretch;
+  }
+  & .ts-detail > select {
+    flex-shrink: 0;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 6px;
+    border: 1px solid var(--canvas-border);
+  }
+  & .ts-detail small {
+    color: var(--canvas-muted);
+    font-size: 11px;
+  }
+  & .ts-detail .ts-delta {
+    display: inline-block;
+    text-align: right;
+    min-width: 65px;
+    padding-left: 8px;
+    color: var(--canvas-success);
+    font-size: 12px;
+  }
+  & .ts-summary {
+    color: var(--ts-color);
+    font-weight: 500;
+  }
+  & .ts-summary button {
+    color: var(--canvas-accent);
+    padding: 0;
+  }
+  & .ts-detail :is(dl, dd, ul) {
+    padding: 0;
+    margin: 0;
+  }
+  & .ts-detail dl div,
+  & .ts-detail li {
+    display: flex;
+    align-items: baseline;
+    padding: 4px 0;
+    gap: 6px;
+  }
+  & .ts-detail dt {
+    color: var(--canvas-muted);
+  }
+  & .ts-detail dd,
+  & .ts-detail strong {
+    margin-left: auto;
+    text-align: right;
+    font-weight: 500;
+  }
+  & .ts-detail dd {
+    font-size: 13px;
+  }
+  & .ts-actions button {
+    background: var(--canvas-bg);
+    color: var(--canvas-text);
+    padding: 6px 10px;
+  }
+  & .ts-actions button:first-child {
+    background: var(--canvas-accent);
+    color: var(--canvas-bg);
+  }
+  & .ts-actions button:hover {
+    box-shadow: 0 0 0 1px var(--canvas-accent);
+  }
+  & .ts-heading {
+    border-top: 1px solid var(--canvas-border);
+    padding-top: 9px;
+    margin-top: 3px;
+    color: var(--canvas-muted);
+    font-weight: 500;
+  }
+  & .ts-detail li svg {
+    flex-shrink: 0;
+    align-self: center;
+    color: var(--ts-color);
+  }
+  & .ts-detail li strong {
+    color: var(--ts-color);
+    flex-shrink: 0;
+    max-width: 47%;
+  }
+}
+@container candidates (max-width:590px) {
+  .candidate-shelf {
+    & .ts-layout {
+      display: block;
+    }
+    & .ts-plot {
+      min-height: 276px;
+      height: 48%;
+      padding: 9px;
+    }
+    & .ts-detail {
+      border-left: 0;
+      border-top: 1px solid var(--canvas-border);
+      overflow: visible;
+    }
+  }
+}
+@container candidates (590px < width <= 750px) {
+  .candidate-shelf {
+    & .ts-layout {
+      grid-template-columns: minmax(0, 1fr) 225px;
+    }
+    & .ts-plot,
+    & .ts-detail {
+      padding: 9px;
+      gap: 6px;
+    }
+    & .ts-actions button {
+      padding-inline: 7px;
+    }
+  }
+}
+@container candidates (max-width:750px) {
+  .candidate-shelf {
+    & .ts-axis {
+      padding-left: 5px;
+    }
+    & .ts-axes {
+      gap: 2px;
+    }
+    & .ts-axes button {
+      padding: 4px;
+    }
+    & .ts-legend {
+      gap: 3px 8px;
+    }
+    & .ts-legend span {
+      gap: 4px;
+    }
+    & .ts-axis select:last-child {
+      padding-left: 0;
+    }
+    & header {
+      flex-wrap: wrap;
+      gap: 3px;
+    }
+    & .cs-filters {
+      order: 1;
+    }
+    & .cs-search {
+      order: 2;
+      flex: 1;
+      width: 0;
+    }
+    & .cs-view {
+      margin-right: auto;
+    }
+  }
+}
+@container focus-panes (max-width:780px) {
+  .canvas-primary
+    .candidate-shelf[data-trade="true"]:not([data-maximized="true"]),
+  .canvas-dashboard-pane
+    .candidate-shelf[data-trade="true"]:not([data-maximized="true"]) {
+    flex-basis: 82%;
+  }
+}

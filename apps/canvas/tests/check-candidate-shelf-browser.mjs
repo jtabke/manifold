@@ -115,6 +115,71 @@ await withCanvasBrowser(async (browser) => {
     "22.5 W",
     "32 W",
   ]);
+  const beforeTrade = await state();
+  const scenario = (name) =>
+    beforeTrade.contexts.find((c) => c.label === name).id;
+  const selected = shelf.getByLabel("Selected candidate");
+  const trade = () => button("Trade space", shelf).click();
+  const matrix = () => button("Comparison table", shelf).click();
+  await trade();
+  await expect(shelf.getByLabel("X metric")).toHaveValue(supply);
+  await expect(shelf.getByLabel("Y metric")).toHaveValue(power);
+  await expect(shelf.locator(".ts-legend")).toContainText(
+    "Pareto frontier · 3",
+  );
+  await expect(selected).toHaveValue("trial");
+  await expect(shelf.locator(".ts-delta")).toHaveText(["-1", "+1.525"]);
+  await button("Peak variant ↗", shelf).click();
+  await expect(selected).toHaveValue(scenario("Peak variant"));
+  await expect(value).toHaveValue("14");
+  await button("Next frontier design", shelf).click();
+  await expect(selected).toHaveValue(scenario("Efficient"));
+  await button("Inspect Peak", shelf).click();
+  await expect(shelf.locator(".ts-summary")).toHaveText("1 failed check");
+  await expect(shelf.locator(".ts-detail li")).toContainText("8 W");
+  await button("Use Peak as reference", shelf).click();
+  await expect(value).toHaveValue("14");
+  await expect(trial.locator(".tv-readings")).toContainText("32 W");
+  await open("Peak");
+  await expect(value).toHaveValue("16");
+  await expect(shelf.locator(".ts-mark")).toHaveCount(4);
+  await shelf.locator('[data-point="' + scenario("Peak") + '"]').click();
+  await expect(selected).toHaveValue("trial");
+  await action("Back to trial");
+  await expect(value).toHaveValue("14");
+  await shelf.getByLabel("X objective").selectOption("max");
+  await expect(shelf.locator(".ts-legend")).toContainText(
+    "Pareto frontier · 1",
+  );
+  await button("Swap axes", shelf).click();
+  await expect(shelf.getByLabel("X metric")).toHaveValue(power);
+  await shelf.getByLabel("Y metric").selectOption(power);
+  await expect(shelf.getByLabel("X metric")).toHaveValue(supply);
+  await action("Plot");
+  const mark = trial.locator('[data-candidate-mark="original"]');
+  await mark.click();
+  await expect(selected).toHaveValue("original");
+  await expect(value).toHaveValue("14");
+  await expect(mark).toHaveAttribute("aria-pressed", "true");
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(selected).toBeInViewport();
+  await expect(shelf.locator(".ts-summary")).toBeInViewport();
+  await button("Choose candidates", shelf).click();
+  await shelf.getByLabel("Efficient", { exact: true }).uncheck();
+  await button("Done", shelf).click();
+  await expect(shelf.locator(".ts-legend")).toContainText(
+    "Pareto frontier · 2",
+  );
+  await expect(
+    trial.locator('[data-candidate-mark="' + scenario("Efficient") + '"]'),
+  ).toHaveCount(0);
+  await button("Choose candidates", shelf).click();
+  await button("Show all", shelf).click();
+  await button("Done", shelf).click();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await matrix();
+  await expect(mark).toHaveCount(0);
+  expect(await state()).toEqual(beforeTrade);
   await button("Choose candidates", shelf).click();
   await shelf.getByLabel("Peak", { exact: true }).uncheck();
   await button("Done", shelf).click();
@@ -138,6 +203,12 @@ await withCanvasBrowser(async (browser) => {
     "22.5 W",
     "32 W",
   ]);
+  await trade();
+  await selected.selectOption(scenario("Efficient"));
+  await expect(shelf.locator(".ts-chart")).toBeVisible();
+  expect(await shelf.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
   await open("Efficient");
   await expect(shelf).toHaveCount(0);
   await expect(trial).toBeVisible();
@@ -148,5 +219,5 @@ await withCanvasBrowser(async (browser) => {
   expect(errors).toEqual([]);
 });
 console.log(
-  "Named trial capture, Undo, comparison, filters, reversible branches and mobile reopen pass.",
+  "Candidate capture, Pareto navigation, linked trial, check margins, filters, Undo, branching and mobile reopen pass.",
 );

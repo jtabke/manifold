@@ -1,3 +1,4 @@
+import { useTradeSpace } from "./useTradeSpace";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Page, RegionSession } from "../document";
 import { candidatePoint } from "../candidateDesigns";
@@ -73,6 +74,7 @@ function candidateTrial(
 }
 
 export function useCandidateShelf({
+  working,
   session,
   page,
   enabled,
@@ -83,6 +85,7 @@ export function useCandidateShelf({
   busy,
   narrow,
 }: {
+  working: Page;
   session: RegionSession;
   page: Page;
   enabled: boolean;
@@ -122,6 +125,14 @@ export function useCandidateShelf({
     [page.active, page.contexts, view.selected],
   );
   const open = enabled && view.open;
+  const trade = useTradeSpace(
+    page,
+    ids,
+    open,
+    snapshot ? working : undefined,
+    display?.input,
+    display?.output,
+  );
   const check = () => {
     if (
       session.document !== version ||
@@ -186,6 +197,7 @@ export function useCandidateShelf({
       : undefined;
   return {
     open,
+    trade,
     view,
     setView,
     ids,
@@ -200,6 +212,7 @@ export function useCandidateShelf({
       ? {
           open: true,
           scenarioIds: ids,
+          ...(trade.attention ? { tradeSpace: trade.attention } : {}),
           filter: view.filter,
           query: view.query,
           ...(display?.referenceId ? { referenceId: display.referenceId } : {}),

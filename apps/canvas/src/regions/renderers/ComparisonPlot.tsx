@@ -1,3 +1,5 @@
+import type { CandidateLinkState } from "./CandidateLink";
+import { CandidateMarks } from "./CandidateMarks";
 import { LinkedPlot } from "./LinkedPlot";
 import { memo, useContext, useId, useMemo, type ReactNode } from "react";
 import { unitLabel } from "../../notebook/math";
@@ -28,12 +30,14 @@ export const ComparisonPlot = memo(function ComparisonPlot({
   plot,
   inspect,
   primary,
+  candidates,
   action,
 }: {
   page: Page;
   plot: Plot;
   inspect?: (id: string) => void;
   primary?: string;
+  candidates?: CandidateLinkState;
   action?: ReactNode;
 }) {
   const p = project(page);
@@ -138,13 +142,14 @@ export const ComparisonPlot = memo(function ComparisonPlot({
       {linked ? (
         <LinkedPlot
           compact
+          candidates={candidates}
           page={page}
           plot={scaledResponsePlot(page, plot)}
           contexts={[page.active]}
           proposed={inspect ? proposed : undefined}
         />
       ) : (
-        <svg viewBox="0 0 450 220" aria-hidden="true">
+        <svg viewBox="0 0 450 220" aria-hidden={candidates ? undefined : true}>
           {inspect && (
             <>
               <defs>
@@ -244,6 +249,17 @@ export const ComparisonPlot = memo(function ComparisonPlot({
               top={15}
               right={421}
               color={outputs.length > 1 ? color : undefined}
+            />
+          )}
+          {candidates && (
+            <CandidateMarks
+              link={candidates}
+              page={page}
+              input={plot.input}
+              outputs={outputs}
+              x={x}
+              y={(v) => (min === max && v !== min ? NaN : y(v))}
+              bounds={[71, 22, 421, 184]}
             />
           )}
         </svg>

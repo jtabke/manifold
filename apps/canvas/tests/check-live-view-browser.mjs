@@ -149,6 +149,23 @@ await withCanvasBrowser(async (browser) => {
   await expect(live.locator(".lv-reading strong")).toHaveText("18 W");
   const saved = await read();
   await button("Focus workspace", page).click();
+  await button("Candidates", page).click();
+  await button("Trade space", page).click();
+  const boost = saved.contexts.find((c) => c.label === "Boost").id;
+  const mapPoint = live.locator(
+    '.surf-chart [data-candidate-mark="' + boost + '"]',
+  );
+  const responsePoint = plot
+    .locator('[data-candidate-mark="' + boost + '"]')
+    .first();
+  await expect(mapPoint).toHaveAttribute("data-status", "failed");
+  await mapPoint.hover();
+  await expect(responsePoint).toHaveAttribute("aria-pressed", "true");
+  await mapPoint.click();
+  await expect(page.getByLabel("Selected candidate")).toHaveValue(boost);
+  await expect(live.locator(".lv-reading strong")).toHaveText("18 W");
+  await button("Close candidate shelf", page).click();
+  await expect(mapPoint).toHaveCount(0);
   await button("Explore", page).click();
   await button("Explore supply", page).click();
   const trial = page.locator(".focus-trial");

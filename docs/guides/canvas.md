@@ -794,6 +794,39 @@ for all candidates.
 **Keep as alternative** saves a separate scenario and switches to it.
 On narrow screens, close the shelf to return to the trial controls.
 
+### Find a trade-off between two goals
+
+Choose **Focus → Candidates → Trade space**. Pick two worksheet inputs or
+results, then choose **Min** or **Max** for each. For example, minimize
+supply voltage while maximizing power. If a Design Space already defines
+two compatible objectives, the chart starts with those goals.
+
+The chart compares the working design, visible candidates and any live
+trial. Use **Candidates** to change the comparison. The green Pareto
+frontier connects the best trade-offs among designs that pass every
+worksheet check. No other passing design shown improves on one goal
+without giving up ground on the other. Ties stay on the frontier. The line
+doesn't evaluate intermediate designs. Use **Design Space** to sample
+ranges or test multiple cases.
+
+- Step along the frontier with the arrows. Select any point to see its
+  values and check margins. For a dominated design, follow the named
+  alternative to see which design matches or improves both goals.
+- Select a failed design to see which checks failed and by how much.
+  Use the design dropdown to inspect missing values. A design with an
+  unresolved value or check stays off the frontier.
+- Hover or select a saved design on a linked response plot or pinned map
+  to find it in the chart. Several designs can occupy the same position.
+  Click again to cycle through them. Other inputs can differ from the
+  ones held fixed in a map or curve, so a marker can sit off the curve.
+- **Explore** opens the selected design as a trial. **Reference** compares
+  it with the current trial. Selecting a point alone leaves the trial and
+  working values unchanged. **Comparison table** hides the linked markers.
+
+The chart settings and selection are local to your session. Agents can
+inspect the goals, selection and results using
+[candidate inspection](../reference/mcp.md).
+
 ### Display units and read response plots
 
 Choose **Units** beside an equation result to set its display unit, such as `mm`.

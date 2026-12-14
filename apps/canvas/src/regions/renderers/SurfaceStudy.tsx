@@ -1,3 +1,5 @@
+import type { CandidateLinkState } from "./CandidateLink";
+import { CandidateMarks } from "./CandidateMarks";
 import { scaleUnitValue, unscaleUnitValue } from "../../notebook/scientific";
 import { memo, useId, useState, type PointerEvent } from "react";
 import type { Page, Plot } from "../document";
@@ -19,6 +21,7 @@ import { fraction, heatmapPaths, isolines, ramp } from "./surfaceGeometry";
 import "../styles/surfaceStudy.css";
 
 type Props = {
+  candidates?: CandidateLinkState;
   gridPage?: Page;
   page: Page;
   plot: Plot;
@@ -269,6 +272,7 @@ function Field({
 }
 
 export function SurfaceStudyEditor({
+  candidates,
   gridPage,
   page,
   plot,
@@ -544,6 +548,19 @@ export function SurfaceStudyEditor({
               />
             </svg>
             <i style={{ left: px + "%", bottom: py + "%" }} />
+            {candidates && (
+              <CandidateMarks
+                link={candidates}
+                page={page}
+                input={x.id}
+                outputs={[y.id]}
+                x={(v) => 100 * fraction(v, ...study.xRange)}
+                y={(v) => 100 - 100 * fraction(v, ...study.yRange)}
+                operating={{ x: px, y: 100 - py }}
+                surface
+                bounds={[0, 0, 100, 100]}
+              />
+            )}
             <AxisTicks axis={x} range={study.xRange} />
             <span className="surf-horizontal">{label(x)}</span>
           </div>
