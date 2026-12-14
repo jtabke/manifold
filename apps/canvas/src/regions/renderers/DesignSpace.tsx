@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { ChevronLeft, ChevronRight, SlidersHorizontal } from "lucide-react";
+
 import type { Page } from "../document";
 import {
   designSpaceOptions,
@@ -7,7 +7,6 @@ import {
   projectDesignCase,
   type DesignSpace,
   type DesignSpaceResult,
-  type DesignPoint,
 } from "../designSpace";
 import { DesignSetup } from "./DesignSetup";
 import { fmt, display } from "./designFormatting";
@@ -16,216 +15,32 @@ import { UncertaintyResults } from "./DesignUncertainty";
 import { refinement } from "../designRefinement";
 import "../styles/designSpace.css";
 
+import { PointDetails, RankedDesigns } from "./DesignDetails";
+import { MapGrid } from "./DesignMap";
+import {
+  DesignPointComparison,
+  DesignSelectionSummary,
+} from "./DesignPointComparison";
+import { DesignDiagnosis } from "./DesignDiagnosis";
+import { DesignProbe, probeCase } from "./DesignProbe";
+import {
+  SlidersHorizontal,
+  MousePointer2,
+  BoxSelect,
+  Sliders,
+  Grid2X2,
+  ChartScatter,
+  ChartNoAxesColumn,
+} from "lucide-react";
+import "../styles/designExplorer.css";
 type Options = ReturnType<typeof designSpaceOptions>;
-type Axis = Options["inputs"][number];
-const verdict = (p: boolean | null) =>
-  p === null ? "Unresolved" : p ? "Meets checks" : "Fails checks";
-// Use the same cell boundaries for painting and hit testing. Adaptive axes
-// allocate each interval to the nearest sample, preserving physical scale.
-function cellsForAxis(v?: DesignSpace["variables"][number]) {
-  const n = v?.steps ?? 1;
-  const ticks = v?.samples;
-  const edges = Array.from({ length: n + 1 }, (_, i) => {
-    if (!ticks || !v || i === 0 || i === n) return i;
-    return (
-      (n *
-        ((ticks[i - 1] - v.low) / (v.high - v.low) +
-          (ticks[i] - v.low) / (v.high - v.low))) /
-      2
-    );
-  });
-  return {
-    edges,
-    center: (i: number) => (edges[i] + edges[i + 1]) / (2 * n),
-    index: (fraction: number) => {
-      const end = edges.findIndex((x) => x > fraction * n);
-      return end < 0 ? n - 1 : Math.max(0, end - 1);
-    },
-  };
-}
-function MapGrid({
-  space,
-  result,
-  point,
-  axes,
-  pick,
-  trial,
-}: {
-  space: DesignSpace;
-  result: DesignSpaceResult;
-  point: DesignPoint;
-  axes: Axis[];
-  pick: (index: number) => void;
-  trial: number;
-}) {
-  const { variables } = space;
-  const nx = variables[0].steps,
-    ny = variables[1]?.steps ?? 1;
-  const offset = point.index - (point.index % (nx * ny));
-  const bucket = useMemo(() => {
-    const slice = result.points.slice(offset, offset + nx * ny);
-    const cells = slice.map((p) =>
-      trial < 0 ? { pass: p.pass, value: p.score } : p.cases[trial],
-    );
-    const scores = cells.flatMap((c) =>
-      c.pass && c.value !== null ? [c.value] : [],
-    );
-    const low = Math.min(...scores),
-      high = Math.max(...scores);
-    const horizontal = cellsForAxis(variables[0]),
-      vertical = cellsForAxis(variables[1]);
-    const paths = new Map<number, string>();
-    cells.forEach(({ pass, value }, i) => {
-      const cases = trial < 0 ? slice[i].cases : [slice[i].cases[trial]];
-      const failed = cases.reduce(
-        (n, c) => n + c.checks.filter((r) => r.pass === false).length,
-        0,
-      );
-      const checks = cases.length * space.requirements.length;
-      const bin =
-        pass === null
-          ? -1
-          : !pass
-            ? -2 - Math.round((8 * failed) / Math.max(1, checks))
-            : high === low
-              ? 7
-              : Math.round(7 * ((value! - low) / (high - low)));
-      const col = i % nx,
-        row = Math.floor(i / nx);
-      const x = horizontal.edges,
-        y = vertical.edges;
-      const path = `M${x[col]} ${ny - y[row + 1]}H${x[col + 1]}V${ny - y[row]}H${x[col]}Z`;
-      paths.set(bin, (paths.get(bin) ?? "") + path);
-    });
-    return { paths, horizontal, vertical, low, high, passed: scores.length };
-  }, [offset, result, nx, ny, variables, trial, space.requirements.length]);
-  const ix = point.index % nx,
-    iy = Math.floor((point.index - offset) / nx);
-  const move = (x: number, y: number) =>
-    pick(
-      offset +
-        Math.max(0, Math.min(ny - 1, y)) * nx +
-        Math.max(0, Math.min(nx - 1, x)),
-    );
-  const [x, y] = axes;
-  const describe = axes
-    .map((a) => a.name + " " + display(point.inputs[a.id], a))
-    .join(", ");
-  return (
-    <>
-      <div className="ds-map">
-        {y && (
-          <div className="ds-side">
-            <span>{display(variables[1].high, y)}</span>
-            <b>{y.name}</b>
-            <span>{display(variables[1].low, y)}</span>
-          </div>
-        )}
-        <div
-          className="ds-grid"
-          style={{ height: ny === 1 ? 80 : 232 }}
-          role="group"
-          tabIndex={0}
-          aria-label={"Design grid. Arrow keys to move. " + describe}
-          onKeyDown={(e) => {
-            if (
-              ![
-                "ArrowUp",
-                "ArrowDown",
-                "ArrowLeft",
-                "ArrowRight",
-                "Home",
-                "End",
-              ].includes(e.key)
-            )
-              return;
-            e.preventDefault();
-            move(
-              e.key === "Home"
-                ? 0
-                : e.key === "End"
-                  ? nx - 1
-                  : ix +
-                    Number(e.key === "ArrowRight") -
-                    Number(e.key === "ArrowLeft"),
-              iy + Number(e.key === "ArrowUp") - Number(e.key === "ArrowDown"),
-            );
-          }}
-          onClick={(e) => {
-            const b = e.currentTarget.getBoundingClientRect();
-            move(
-              bucket.horizontal.index((e.clientX - b.left) / b.width),
-              bucket.vertical.index((b.bottom - e.clientY) / b.height),
-            );
-          }}
-        >
-          <svg
-            width="100%"
-            height="100%"
-            viewBox={"0 0 " + nx + " " + ny}
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            {[...bucket.paths].map(([bin, d]) => (
-              <path
-                key={bin}
-                d={d}
-                fill={
-                  bin === -1
-                    ? "var(--canvas-muted)"
-                    : bin < -1
-                      ? "var(--canvas-danger)"
-                      : "var(--canvas-success)"
-                }
-                opacity={
-                  bin < 0
-                    ? bin === -1
-                      ? 0.55
-                      : 0.12 + (-bin - 2) * 0.095
-                    : 0.34 + 0.09 * bin
-                }
-              />
-            ))}
-          </svg>
-          <i
-            style={{
-              left: bucket.horizontal.center(ix) * 100 + "%",
-              top: (1 - bucket.vertical.center(iy)) * 100 + "%",
-            }}
-          />
-        </div>
-        <div className="ds-base">
-          <span>{display(variables[0].low, x)}</span>
-          <b>{x.name}</b>
-          <span>{display(variables[0].high, x)}</span>
-        </div>
-      </div>
-      <div className="ds-legend">
-        <span data-pass="true">
-          {bucket.passed} {space.requirements.length ? "pass" : "resolved"} in
-          view
-        </span>
-        <span data-pass="false">Red intensity · share of failed checks</span>
-        <span>Unresolved</span>
-      </div>
-      {bucket.passed > 0 && (
-        <small>
-          Green intensity ·{" "}
-          {trial < 0 && space.objective.mode === "target"
-            ? "absolute error"
-            : "objective"}{" "}
-          {fmt(bucket.low)} – {fmt(bucket.high)}
-        </small>
-      )}
-    </>
-  );
-}
 type Props = {
   page: Page;
   space: DesignSpace;
   change: (space: DesignSpace) => void;
   readOnly?: boolean;
   editing?: boolean;
+  hold?: (active: boolean) => void;
   setup?: (value: boolean) => void;
 };
 export function DesignSpaceView({
@@ -234,8 +49,11 @@ export function DesignSpaceView({
   change,
   readOnly,
   editing,
+  hold,
   setup,
 }: Props) {
+  const [preview, stage] = useState<DesignSpace>();
+  const active = preview ?? space;
   const options = useMemo(() => designSpaceOptions(page), [page]);
   if (editing)
     return (
@@ -251,13 +69,24 @@ export function DesignSpaceView({
     );
   let result: DesignSpaceResult;
   try {
-    result = evaluateDesignSpace(page, space);
+    result = evaluateDesignSpace(page, active);
   } catch (e) {
     return (
       <div role="alert">
         {(e as Error).message}{" "}
-        {!readOnly && (
-          <button onClick={() => setup?.(true)}>Edit search</button>
+        {preview ? (
+          <button
+            onClick={() => {
+              stage(undefined);
+              hold?.(false);
+            }}
+          >
+            Discard trial
+          </button>
+        ) : (
+          !readOnly && (
+            <button onClick={() => setup?.(true)}>Edit search</button>
+          )
         )}
       </div>
     );
@@ -273,12 +102,36 @@ export function DesignSpaceView({
           space.uncertainty,
           space.requirements,
         ])}
-        {...{ page, options, space, change, result, readOnly, setup }}
+        {...{ page, options, result, readOnly, setup }}
+        space={active}
+        change={preview ? stage : change}
+        preview={!!preview}
+        stage={(next) => {
+          stage(next);
+          hold?.(!!next);
+        }}
+        accept={() => {
+          if (preview) {
+            change(preview);
+            stage(undefined);
+            hold?.(false);
+          }
+        }}
       />
     </div>
   );
 }
+type Panel =
+  | "Point"
+  | "Why"
+  | "Ranked"
+  | "Compare"
+  | "Selection"
+  | "Uncertainty";
 function Results({
+  preview,
+  stage,
+  accept,
   page,
   space,
   options,
@@ -286,16 +139,24 @@ function Results({
   result,
   readOnly,
   setup,
-}: Props & { options: Options; result: DesignSpaceResult }) {
-  const [trial, compare] = useState(-1);
-  const [start, scroll] = useState(0);
+}: Props & {
+  options: Options;
+  result: DesignSpaceResult;
+  preview: boolean;
+  stage: (s?: DesignSpace) => void;
+  accept: () => void;
+}) {
+  // A read-only panel can explore its own view without changing linked
+  // value cards until a point is actually picked.
+  const [localFocus, focusLocally] = useState<DesignSpace["focus"]>();
+  const focus = readOnly ? (localFocus ?? space.focus) : space.focus;
+  const trial = preview ? space.cases.length : (focus?.caseIndex ?? -1);
   const multi = !!space.objectives?.length;
   const chart = useMemo(
     () =>
       multi && trial >= 0 ? projectDesignCase(space, result, trial) : result,
     [multi, trial, result],
   );
-  const [onlyFrontier, filter] = useState(multi);
   const [issue, report] = useState("");
   function refine(local: boolean) {
     try {
@@ -304,20 +165,15 @@ function Results({
         throw Error(
           "No more midpoints fit. Reduce samples or cases in Edit search.",
         );
-      const next = {
-        ...space,
-        variables: proposal.variables,
-        selected: proposal.selected,
-      };
+      const { total, ...settings } = proposal;
+      const next = { ...space, ...settings };
       evaluateDesignSpace(page, next);
       report("");
-      scroll(0);
       change(next);
     } catch (e) {
       report((e as Error).message);
     }
   }
-  const list = onlyFrontier ? result.frontier : result.ranked;
   const { points, ranked, cases, sensitivity, failures } = result;
   const { variables, objective, requirements } = space;
   const point = points[space.selected ?? ranked[0] ?? 0];
@@ -327,368 +183,395 @@ function Results({
   const units = (value: number | null) =>
     fmt(value) + (value === null ? "" : " " + output.unit);
   const pick = (selected: number) => change({ ...space, selected });
-  const label = (pt: DesignPoint) =>
-    axes.map((a) => a.name + " " + display(pt.inputs[a.id], a)).join(" · ");
   const unknown = points.filter((p) => p.pass === null).length;
-  const firstFailure = point.cases.findIndex((c) => c.pass !== true);
-  const inspectCase =
-    trial >= 0
-      ? trial
-      : firstFailure >= 0
-        ? firstFailure
-        : (point.worstCase ?? 0);
-  const perPage = 5;
+  const [panel, inspect] = useState<Panel>(
+    space.reference !== undefined
+      ? "Compare"
+      : space.selection?.length
+        ? "Selection"
+        : !ranked.length
+          ? "Why"
+          : "Point",
+  );
+  const view = focus?.view ?? (multi ? "tradeoffs" : "map");
+  function show(
+    view: NonNullable<DesignSpace["focus"]>["view"],
+    caseIndex = trial,
+  ) {
+    const focus = { view, ...(caseIndex >= 0 ? { caseIndex } : {}) };
+    if (readOnly) focusLocally(focus);
+    else change({ ...space, focus });
+  }
+  const [brushMode, mode] = useState(false);
+  const fixed = options.inputs.filter(
+    (i) =>
+      !space.constants?.includes(i.id) && !variables.some((v) => v.id === i.id),
+  );
+  const editingAllowed = !readOnly && !preview;
+  const choose = (index: number) => {
+    pick(index);
+    inspect("Point");
+  };
+  function brush(indices: number[]) {
+    const next = { ...space, selected: point.index };
+    if (indices.length) next.selection = indices;
+    else delete next.selection;
+    change(next);
+    inspect(indices.length ? "Selection" : "Point");
+    mode(false);
+  }
+  function reference() {
+    const next = { ...space, selected: point.index };
+    if (space.reference === undefined) {
+      next.reference = point.index;
+      inspect("Compare");
+    } else {
+      delete next.reference;
+      inspect("Point");
+    }
+    change(next);
+  }
+  const linked = { space, options, result, point, change, pick: choose };
+  const gestures = { pick, brush, brushMode };
+  const panels: Panel[] = ["Point", "Why", "Ranked"];
+  if (space.reference !== undefined) panels.push("Compare");
+  if (space.selection?.length) panels.push("Selection");
+  if (space.uncertainty) panels.push("Uncertainty");
+  const tab = panels.includes(panel) ? panel : "Point";
+  function startTrial() {
+    try {
+      const next = probeCase(
+        page,
+        { ...space, selected: point.index },
+        fixed[0],
+      );
+      next.focus = {
+        view: view === "overview" ? "map" : view,
+        caseIndex: next.cases.length,
+      };
+      evaluateDesignSpace(page, next);
+      report("");
+      stage(next);
+    } catch (e) {
+      report((e as Error).message);
+    }
+  }
+  const stats = cases[trial];
   return (
-    <>
-      <div className="ds-top">
-        <div>
-          <h3>
-            {objective.mode === "target"
-              ? "Target " + units(objective.target!)
-              : objective.mode === "max"
-                ? "Maximize"
-                : "Minimize"}{" "}
-            · {output.name}
-          </h3>
-          <small>
-            {multi && <>{1 + space.objectives!.length} objectives · </>}
-            {variables.length} variables · {requirements.length} of{" "}
-            {options.requirements.length} checks · {cases.length}{" "}
-            {cases.length === 1 ? "case" : "cases"} · Active worksheet inputs
-          </small>
-        </div>
-        {cases.length > 1 && (
-          <select
-            aria-label="Map case"
-            value={trial}
-            onChange={(e) => compare(Number(e.target.value))}
-          >
-            <option value={-1}>All cases</option>
-            {cases.map((c, i) => (
-              <option key={i} value={i}>
-                {c.name} · {c.passed} pass
-              </option>
-            ))}
-          </select>
-        )}
-        {!readOnly && (
-          <button onClick={() => setup?.(true)}>
-            <SlidersHorizontal size={15} />
-            Edit search
-          </button>
-        )}
-      </div>
-      <div className="ds-results">
-        <div className="ds-stack">
-          {multi && trial === -1 && !ranked.length && cases[0].passed > 0 && (
-            <div className="ds-top">
-              <small>
-                No point passes every case. Compare the nominal trade-offs.
-              </small>
-              <button onClick={() => compare(0)}>
-                Explore nominal · {cases[0].passed} pass
-              </button>
-            </div>
-          )}
+    <div className="ds-explorer" data-view={view}>
+      <div className="ds-toolbar">
+        <div
+          className="ds-actions ds-switch"
+          role="group"
+          aria-label="Chart view"
+        >
           {multi && (
-            <TradeoffChart
-              caseName={cases[trial]?.name}
-              {...{ space, options, pick }}
-              point={chart.points[point.index]}
-              result={chart}
-            />
+            <button
+              aria-pressed={view === "tradeoffs"}
+              onClick={() => show("tradeoffs")}
+            >
+              <ChartScatter size={15} />
+              Trade-offs
+            </button>
           )}
-          <section>
-            <div className="ds-top">
+          <button aria-pressed={view === "map"} onClick={() => show("map")}>
+            <Grid2X2 size={15} />
+            Input map
+          </button>
+          <button
+            aria-pressed={view === "overview"}
+            onClick={() => show("overview")}
+          >
+            <ChartNoAxesColumn size={15} />
+            Overview
+          </button>
+        </div>
+        <div className="ds-actions">
+          {cases.length > 1 && (
+            <select
+              aria-label="Map case"
+              value={trial}
+              disabled={preview}
+              onChange={(e) => show(view, Number(e.target.value))}
+            >
+              <option value={-1}>All cases · {ranked.length} pass</option>
+              {cases.map((c, i) => (
+                <option key={i} value={i}>
+                  {c.name} · {c.passed} pass
+                </option>
+              ))}
+            </select>
+          )}
+          {editingAllowed && (
+            <>
+              {fixed.length > 0 && (
+                <button onClick={startTrial}>
+                  <Sliders size={15} />
+                  What if
+                </button>
+              )}
+              <button onClick={() => setup?.(true)}>
+                <SlidersHorizontal size={15} />
+                Edit search
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      {preview && (
+        <DesignProbe
+          key={Object.keys(space.cases.at(-1)!.inputs)[0]}
+          inputs={fixed}
+          page={page}
+          space={space}
+          update={stage}
+          finish={(keep) => {
+            if (keep) accept();
+            else stage(undefined);
+          }}
+        />
+      )}
+      {issue && <p role="alert">{issue}</p>}
+      <div className="ds-work">
+        <div className="ds-stage">
+          <div className="ds-top ds-chart-head">
+            <div>
               <h3>
-                {trial >= 0 ? cases[trial].passed : ranked.length} /{" "}
-                {points.length}{" "}
+                {stats ? stats.passed : ranked.length} / {points.length}{" "}
                 {requirements.length
                   ? "meet all selected checks"
                   : "resolved without checks"}
-                {trial >= 0 && " · " + cases[trial].name}
               </h3>
-            </div>
-            {unknown > 0 && (
-              <small>{unknown} unresolved points excluded from ranking</small>
-            )}
-            {variables.slice(2).map((v, j) => {
-              const stride = variables
-                .slice(0, j + 2)
-                .reduce((n, a) => n * a.steps, 1);
-              const at = Math.floor(point.index / stride) % v.steps;
-              return (
-                <label className="ds-line" key={v.id}>
-                  {axes[j + 2].name}
-                  <input
-                    type="range"
-                    aria-label={"Slice " + axes[j + 2].name}
-                    min={0}
-                    max={v.steps - 1}
-                    step={1}
-                    value={at}
-                    onChange={(e) =>
-                      pick(point.index + (Number(e.target.value) - at) * stride)
-                    }
-                  />
-                  {display(point.inputs[v.id], axes[j + 2])}
-                </label>
-              );
-            })}
-            <MapGrid {...{ point, space, result, axes, pick, trial }} />
-            {!readOnly && (
-              <>
-                <div className="ds-line">
-                  <button onClick={() => refine(false)}>Refine search</button>
-                  <button onClick={() => refine(true)}>
-                    Refine near point
-                  </button>
-                </div>
-                <small>
-                  Keep existing points and sample between them. All-case
-                  refinement favors{" "}
-                  {ranked.length
-                    ? "trade-offs and pass boundaries"
-                    : "smaller relative violations"}
-                  . Local refinement follows point #{point.index}.
-                </small>
-                {issue && <p role="alert">{issue}</p>}
-              </>
-            )}
-          </section>
-          {cases.length > 1 && (
-            <section>
-              <h3>
-                Passing points by case{" "}
-                <small>All {points.length} combinations</small>
-              </h3>
-              {cases.map((c, i) => (
-                <button
-                  className="ds-trial"
-                  key={i}
-                  aria-pressed={trial === i}
-                  onClick={() => compare(trial === i ? -1 : i)}
-                >
-                  <span>{c.name}</span>
-                  <span className="ds-track">
-                    <i
-                      style={{
-                        width: (100 * c.passed) / points.length + "%",
-                      }}
-                    />
-                  </span>
-                  <b>{c.passed}</b>
-                </button>
-              ))}
               <small>
-                Choose a case to inspect it. The ranking still requires every
-                case.
+                {requirements.length} of {options.requirements.length} checks ·{" "}
+                {stats?.name ??
+                  (cases.length === 1
+                    ? "Nominal"
+                    : cases.length + " cases")}{" "}
+                ·{" "}
+                {objective.mode === "max"
+                  ? "Maximize"
+                  : objective.mode === "min"
+                    ? "Minimize"
+                    : "Target " + units(objective.target!)}{" "}
+                {output.name}
+                {!!(stats?.unresolved ?? unknown) &&
+                  " · " + (stats?.unresolved ?? unknown) + " unresolved"}
               </small>
+            </div>
+            {trial === -1 && !ranked.length && cases[0].passed > 0 && (
+              <button onClick={() => show(view, 0)}>
+                Explore nominal · {cases[0].passed} pass
+              </button>
+            )}
+            {view !== "overview" && (
+              <div
+                className="ds-actions ds-switch"
+                role="group"
+                aria-label="Chart interaction"
+              >
+                <button aria-pressed={!brushMode} onClick={() => mode(false)}>
+                  <MousePointer2 size={14} />
+                  Probe
+                </button>
+                <button
+                  aria-pressed={brushMode}
+                  title="Drag a rectangle or hold Shift while dragging"
+                  onClick={() => mode(true)}
+                >
+                  <BoxSelect size={14} />
+                  Brush
+                </button>
+              </div>
+            )}
+          </div>
+
+          {multi && (
+            <div hidden={view !== "tradeoffs"}>
+              <TradeoffChart
+                caseName={stats?.name}
+                {...{ space, options, ...gestures }}
+                point={chart.points[point.index]}
+                result={chart}
+              />
+            </div>
+          )}
+          {view === "map" && (
+            <section className="ds-map-frame">
+              <MapGrid
+                {...{ point, space, result, axes, trial, ...gestures }}
+              />
             </section>
           )}
-          <section>
-            <h3>
-              Sensitivity <small>Other inputs held fixed</small>
-            </h3>
-            {sensitivity.map((s) => (
-              <div className="ds-row" key={s.id}>
-                <b>{axes.find((a) => a.id === s.id)!.name}</b>
-                <span>Span {units(s.span)}</span>
-                <span>
-                  {s.switches}/{s.pairs} pass changes
-                </span>
-              </div>
-            ))}
-            <small>
-              Largest primary objective range in a single slice and changes of
-              verdict between resolved neighbors.
-            </small>
-          </section>
-        </div>
-        <div className="ds-stack">
-          <section aria-label="Selected design" aria-live="polite">
-            <h3>
-              Point #{point.index}
-              {cases.length > 1 && " · All cases"}
-              <span data-pass={point.pass ?? undefined}>
-                {requirements.length
-                  ? verdict(point.pass)
-                  : point.pass
-                    ? "Resolved"
-                    : "Unresolved"}
-              </span>
-            </h3>
-            <div className="ds-tags">
-              {axes.map((a) => (
-                <span key={a.id}>
-                  {a.name} <b>{display(point.inputs[a.id], a)}</b>
-                </span>
-              ))}
-            </div>
-            {cases.length > 1 && (
-              <small>
-                Meets {point.cases.filter((c) => c.pass).length} of{" "}
-                {cases.length} cases ·{" "}
-                {point.cases.filter((c) => c.pass === null).length} unresolved
-              </small>
-            )}
-            {point.cases.map((c, i) => (
-              <details key={i} open={inspectCase === i}>
-                <summary>
-                  <span data-pass={c.pass ?? undefined}>
-                    {c.name} · {units(c.value)}
-                    {c.pass === false
-                      ? " · failed"
-                      : c.pass === null
-                        ? " · unresolved"
-                        : ""}
-                  </span>
-                </summary>
-                {i > 0 && (
-                  <small>
-                    {Object.entries(space.cases[i - 1].inputs)
-                      .map(([id, n]) => {
-                        const a = options.inputs.find((a) => a.id === id)!;
-                        return a.name + " " + display(n, a);
-                      })
-                      .join(" · ")}
-                  </small>
-                )}
-                {space.objectives?.map((goal, k) => {
-                  const o = options.outputs.find((a) => a.id === goal.id)!;
-                  return (
-                    <div className="ds-row" key={o.id}>
-                      <span>{o.name}</span>
-                      <b>
-                        {fmt(c.values[k + 1])} {o.unit}
-                      </b>
-                    </div>
-                  );
-                })}
-                {c.error && <p>{c.error}</p>}
-                {c.checks.map((r) => (
-                  <div key={r.id} className="ds-row">
-                    <span>
-                      {names.get(r.id)}
-                      {r.boundary && <small>{r.boundary}</small>}
-                    </span>
-                    <b
-                      title={"Actual " + r.actual + " · bound " + r.bound}
-                      data-pass={r.pass ?? undefined}
+          {view === "overview" && (
+            <div className="ds-stack">
+              {cases.length > 1 && (
+                <section>
+                  <h3>
+                    Passing points by case{" "}
+                    <small>All {points.length} combinations</small>
+                  </h3>
+                  {cases.map((c, i) => (
+                    <button
+                      className="ds-trial"
+                      key={i}
+                      aria-pressed={trial === i}
+                      disabled={preview}
+                      onClick={() => {
+                        show("map", trial === i ? -1 : i);
+                      }}
                     >
-                      {r.error ??
-                        (r.pass ? "Met" : "Failed") +
-                          " · " +
-                          fmt(r.margin) +
-                          " " +
-                          r.unit}
-                    </b>
+                      <span>{c.name}</span>
+                      <span className="ds-track">
+                        <i
+                          style={{
+                            width: (100 * c.passed) / points.length + "%",
+                          }}
+                        />
+                      </span>
+                      <b>{c.passed}</b>
+                    </button>
+                  ))}
+                  <small>
+                    Choose a case to inspect it. The ranking still requires
+                    every case.
+                  </small>
+                </section>
+              )}
+              <section>
+                <h3>
+                  Sensitivity <small>Other inputs held fixed</small>
+                </h3>
+                {sensitivity.map((s) => (
+                  <div className="ds-row" key={s.id}>
+                    <b>{axes.find((a) => a.id === s.id)!.name}</b>
+                    <span>Span {units(s.span)}</span>
+                    <span>
+                      {s.switches}/{s.pairs} pass changes
+                    </span>
                   </div>
                 ))}
-              </details>
-            ))}
-            <small>
-              Signed margins shown in base units. Keep saves only the design
-              variables.
-            </small>
-          </section>
-          {space.uncertainty && (
-            <UncertaintyResults {...{ page, space, options, point }} />
-          )}
-          <section>
-            <h3>
-              {onlyFrontier ? "Frontier designs" : "Ranked designs"}
-              {cases.length > 1 && " · All cases"}{" "}
-              <small>
-                {objective.mode === "target"
-                  ? "Worst absolute error"
-                  : "Worst case"}
-              </small>
-            </h3>
-            {multi && (
-              <div className="ds-line">
-                <button
-                  aria-pressed={onlyFrontier}
-                  onClick={() => {
-                    filter(true);
-                    scroll(0);
-                  }}
-                >
-                  Frontier · {result.frontier.length}
-                </button>
-                <button
-                  aria-pressed={!onlyFrontier}
-                  onClick={() => {
-                    filter(false);
-                    scroll(0);
-                  }}
-                >
-                  All passing · {ranked.length}
-                </button>
-              </div>
-            )}
-            {!ranked.length && (
-              <p>
-                No sampled point qualifies. Review failed checks, assumptions
-                and ranges.
-              </p>
-            )}
-            {list.slice(start, start + perPage).map((idx, i) => (
-              <button
-                className="ds-rank"
-                aria-pressed={point.index === idx}
-                key={idx}
-                onClick={() => pick(idx)}
-              >
-                <span>
-                  {start + i + 1}. {label(points[idx])}
-                </span>
-                <b>{units(points[idx].score)}</b>
-              </button>
-            ))}
-            {list.length > perPage && (
-              <div className="ds-top">
-                <button
-                  disabled={!start}
-                  onClick={() => scroll(start - perPage)}
-                  aria-label="Previous designs"
-                >
-                  <ChevronLeft size={14} />
-                </button>
                 <small>
-                  {start + 1}–{Math.min(start + perPage, list.length)} of{" "}
-                  {list.length}
+                  Largest primary objective range in a single slice and changes
+                  of verdict between resolved neighbors.
                 </small>
+              </section>
+              {failures.length > 0 && (
+                <section>
+                  <h3>What ruled points out?</h3>
+                  {failures.map((f) => (
+                    <div key={f.id} className="ds-row">
+                      <span>{names.get(f.id)}</span>
+                      <b>
+                        {f.failed} failed
+                        {f.unresolved
+                          ? " · " + f.unresolved + " unresolved"
+                          : ""}
+                      </b>
+                    </div>
+                  ))}
+                  <small>
+                    Counts can overlap. A sampled search can miss solutions
+                    between points.
+                  </small>
+                </section>
+              )}
+            </div>
+          )}
+          <div className="ds-controls">
+            <div className="ds-sliders">
+              {variables.map((v, j) => {
+                const stride = variables
+                  .slice(0, j)
+                  .reduce((n, a) => n * a.steps, 1);
+                const at = Math.floor(point.index / stride) % v.steps;
+                const a = axes[j];
+                return (
+                  <label key={v.id}>
+                    <span>{a.name}</span>
+                    <input
+                      type="range"
+                      aria-label={(j < 2 ? "Probe " : "Slice ") + a.name}
+                      min={0}
+                      max={v.steps - 1}
+                      value={at}
+                      aria-valuetext={display(point.inputs[v.id], a)}
+                      onChange={(e) =>
+                        pick(
+                          point.index + (e.target.valueAsNumber - at) * stride,
+                        )
+                      }
+                    />
+                    <b>{display(point.inputs[v.id], a)}</b>
+                  </label>
+                );
+              })}
+            </div>
+            {editingAllowed && (
+              <div className="ds-actions ds-refine">
                 <button
-                  disabled={start + perPage >= list.length}
-                  onClick={() => scroll(start + perPage)}
-                  aria-label="Next designs"
+                  onClick={() => refine(false)}
+                  title="Sample near trade-offs and pass boundaries or the smallest relative violations"
                 >
-                  <ChevronRight size={14} />
+                  Refine search
+                </button>
+                <button
+                  onClick={() => refine(true)}
+                  title="Add samples either side of this point"
+                >
+                  Refine near point
                 </button>
               </div>
             )}
-          </section>
-          {failures.length > 0 && (
-            <section>
-              <h3>What ruled points out?</h3>
-              {failures.map((f) => (
-                <div key={f.id} className="ds-row">
-                  <span>{names.get(f.id)}</span>
-                  <b>
-                    {f.failed} failed
-                    {f.unresolved ? " · " + f.unresolved + " unresolved" : ""}
-                  </b>
-                </div>
-              ))}
-              <small>
-                Counts can overlap. A sampled search can miss solutions between
-                points.
-              </small>
-            </section>
-          )}
+          </div>
         </div>
+        <aside className="ds-inspector">
+          <div className="ds-inspector-head">
+            <div className="ds-actions">
+              <button onClick={reference}>
+                {space.reference === undefined
+                  ? "Set reference"
+                  : "Clear reference"}
+              </button>
+              {space.reference !== undefined && tab !== "Compare" && (
+                <small>
+                  A #{space.reference} · B #{point.index}
+                </small>
+              )}
+              {!!space.selection?.length && (
+                <button aria-label="Clear selection" onClick={() => brush([])}>
+                  Clear {space.selection.length} selected
+                </button>
+              )}
+            </div>
+            <div
+              className="ds-actions ds-switch"
+              role="group"
+              aria-label="Inspect design"
+            >
+              {panels.map((p) => (
+                <button
+                  key={p}
+                  aria-pressed={tab === p}
+                  onClick={() => inspect(p)}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="ds-inspector-content" key={tab}>
+            {tab === "Why" && <DesignDiagnosis {...linked} />}
+            {tab === "Compare" && <DesignPointComparison {...linked} />}
+            {tab === "Selection" && <DesignSelectionSummary {...linked} />}
+            {tab === "Point" && <PointDetails {...linked} trial={trial} />}
+            {tab === "Uncertainty" && space.uncertainty && (
+              <UncertaintyResults {...{ page, space, options, point }} />
+            )}
+            {tab === "Ranked" && <RankedDesigns {...linked} pick={pick} />}
+          </div>
+        </aside>
       </div>
-    </>
+    </div>
   );
 }

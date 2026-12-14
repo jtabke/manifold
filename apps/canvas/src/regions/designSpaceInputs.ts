@@ -19,7 +19,10 @@ export type DesignSpace = {
   uncertainty?: { ranges: Range[]; samples: number; seed: number };
   cases: { name: string; inputs: Record<string, number> }[];
   constants?: string[];
+  focus?: { view: "map" | "tradeoffs" | "overview"; caseIndex?: number };
   selected?: number;
+  reference?: number;
+  selection?: number[];
   dimensions?: Record<string, string>;
 };
 
@@ -138,6 +141,9 @@ export function validateDesignSpace(
       "requirements",
       "cases",
       "selected",
+      "focus",
+      "reference",
+      "selection",
       "constants",
       "dimensions",
     ]) ||
@@ -222,11 +228,32 @@ export function validateDesignSpace(
     throw Error(
       `Reduce samples or cases to fit ${MAX_DESIGN_CHECKS} individual requirement checks.`,
     );
+  const focus = space.focus;
   if (
-    selected !== undefined &&
-    (!Number.isInteger(selected) || selected < 0 || selected >= total)
+    focus !== undefined &&
+    (!fields(focus, ["view", "caseIndex"]) ||
+      !["map", "tradeoffs", "overview"].includes(focus.view) ||
+      (focus.view === "tradeoffs" && goals.length < 2) ||
+      (focus.caseIndex !== undefined &&
+        (!Number.isInteger(focus.caseIndex) ||
+          focus.caseIndex < 0 ||
+          focus.caseIndex > cases.length)))
   )
+    throw Error("Choose a chart and case from this design search.");
+  const inGrid = (index: number) =>
+    Number.isInteger(index) && index >= 0 && index < total;
+  if (selected !== undefined && !inGrid(selected))
     throw Error("Choose a point in this design grid.");
+  if (space.reference !== undefined && !inGrid(space.reference))
+    throw Error("Choose a reference point in this design grid.");
+  if (
+    space.selection !== undefined &&
+    (!Array.isArray(space.selection) ||
+      space.selection.length > total ||
+      new Set(space.selection).size !== space.selection.length ||
+      !space.selection.every(inGrid))
+  )
+    throw Error("Choose distinct selection indices in this design grid.");
   for (const v of variables)
     for (let i = 1; i < v.steps; i++)
       if (coordinate(v, i - 1) >= coordinate(v, i))

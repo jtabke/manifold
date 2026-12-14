@@ -102,7 +102,15 @@ export function DesignSetup({
       };
       space.dimensions = designSpaceDimensions(page, space);
       const result = evaluateDesignSpace(page, space);
-      space.selected = result.ranked[0] ?? 0;
+      const sameGrid =
+        JSON.stringify(variables) === JSON.stringify(initial.variables);
+      if (sameGrid) {
+        if (initial.reference !== undefined)
+          space.reference = initial.reference;
+        if (initial.selection) space.selection = initial.selection;
+      }
+      space.selected =
+        (sameGrid ? initial.selected : undefined) ?? result.ranked[0] ?? 0;
       run(space);
     } catch (e) {
       report((e as Error).message);
@@ -466,6 +474,12 @@ export function DesignSetup({
             Up to {MAX_DESIGN_EVALUATIONS.toLocaleString()} evaluations per
             preview.
           </small>
+          {(initial.reference !== undefined || initial.selection?.length) &&
+          JSON.stringify(variables) !== JSON.stringify(initial.variables) ? (
+            <small>
+              Changing this grid clears the reference and selected group.
+            </small>
+          ) : null}
           {error && <p role="alert">{error}</p>}
           <div className="ds-line">
             <button className="ds-primary" onClick={submit}>

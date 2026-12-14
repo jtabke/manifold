@@ -155,6 +155,7 @@ function PlotBody({
           (surface || i) && (
             <button
               className="iv-remove"
+              disabled={dirty}
               onClick={() => {
                 const next = { ...study };
                 delete next.space;
@@ -209,6 +210,7 @@ function PlotBody({
           }}
           editing={editing}
           setup={setup}
+          hold={(active) => valid?.(!active)}
           readOnly={readOnly}
         />
       )}

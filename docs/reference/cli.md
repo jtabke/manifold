@@ -220,8 +220,28 @@ The `caseFrontiers` array for multi-goal, multi-case studies contains paged
 single-case scores and indices with a separate `passesAll` verdict.
 `best` prioritizes the first objective, then later ones in order.
 
-Read `refinements.adaptive` or `refinements.local` and copy only its
-`variables` and remapped `selected` into the existing space. Check the
+To reproduce a chart selection, use these optional fields in `space`.
+
+| Field | Meaning |
+| --- | --- |
+| `focus` | `{"view":"map","caseIndex":0}` shows nominal. Choose `map`, `tradeoffs` (multiple goals) or `overview`. Named cases start at 1. Omit `caseIndex` for all cases. |
+| `selected` | The probe B, a zero-based grid index. |
+| `reference` | Grid index A. Omit it to clear the comparison. |
+| `selection` | Distinct grid indices in a brushed group, independent of B. Omit or use an empty array to clear. |
+
+Read `results.comparison` for signed B minus A differences and per-case
+verdicts. `results.selection` includes ranges, counts and candidate indices.
+Both use the complete set of cases regardless of chart focus. Inspect
+`results.diagnosis` for blockers, unresolved checks and the nearest other
+passing design. Without passing points it can return a sampled `conflict`
+or a `nearMiss`. These are explanations of the evaluated grid. See the
+[guide](../guides/design-space.md#explore-without-leaving-the-chart) for distances
+and shortfall scoring. To try a fixed input on a separate candidate, append
+a named case with that override and inspect the resulting search.
+
+Read `refinements.adaptive` or `refinements.local` and copy its
+`variables`, remapped `selected`, and any returned `reference` and `selection`
+into the existing space. Check the
 new `total` before submitting `setDesignSpace`. Null means no split is
 available. Inspect again before keeping a point. Explicit `variables[].samples`
 must have `steps` strictly increasing base values from `low` through `high`.

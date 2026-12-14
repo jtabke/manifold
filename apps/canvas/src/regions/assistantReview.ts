@@ -473,7 +473,26 @@ export function assistantReviewChanges(
                     .map(([id, value]) => (symbol(id) ?? id) + " " + value)
                     .join(", "),
               ),
+              s.focus
+                ? s.focus.view +
+                  " · " +
+                  (s.focus.caseIndex === undefined
+                    ? "all cases"
+                    : s.focus.caseIndex === 0
+                      ? "nominal"
+                      : s.cases[s.focus.caseIndex - 1].name)
+                : "",
               s.selected !== undefined ? "point #" + s.selected : "",
+              s.reference !== undefined ? "reference #" + s.reference : "",
+              s.selection?.length
+                ? s.selection.length +
+                  " selected points · " +
+                  s.selection
+                    .slice(0, 8)
+                    .map((i) => "#" + i)
+                    .join(", ") +
+                  (s.selection.length > 8 ? "…" : "")
+                : "",
             ]
               .filter(Boolean)
               .join(" · "),

@@ -1083,11 +1083,22 @@ The nominal case is implicit. An empty requirements array explicitly
 removes all checks from the ranking. Omit `dimensions` when defining new
 axes to capture their dimensions. Use `space: null` to remove the search.
 
+Preview the explorer with `inspect_canvas({designSpace:{space,index}})`.
+The optional index selects probe B without editing. Set `space.reference`
+to A and `space.selection` to a list of distinct grid indices for a group.
+Read `comparison`, `selection` and `diagnosis` on the returned `designSpace`.
+Append a named case in the preview for a what-if override, updating the
+dimension guard for new inputs. Propose `setDesignSpace` with the reviewed
+settings to save. Optional `focus` chooses the chart and displayed case.
+The [common file contract](cli.md#design-space) lists fields and how to
+clear selections. Point eligibility always requires the full set of cases.
+
 Optional `objectives` adds distinct goals after `objective`. Use
 `inspect_canvas({designSpace:{space,index}})` for read-only frontier and
 uncertainty results before proposing an edit. Read `frontier` for paged
 all-case trade-offs and `caseFrontiers` for single-case comparisons.
-Copy `variables` and `selected` from `refinements.adaptive` or
+Copy `variables`, `selected` and any remapped
+`reference` and `selection` from `refinements.adaptive` or
 `refinements.local` into the reviewed space and propose `setDesignSpace`
 to refine it. Optional `uncertainty` holds fixed-input `ranges`, draw
 count `samples` and `seed`. These draws leave case eligibility unchanged.

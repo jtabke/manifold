@@ -26,6 +26,7 @@ export {
 } from "./designSpaceInputs.ts";
 
 export type DesignCheck = {
+  relation?: string;
   id: string;
   pass: boolean | null;
   actual: number | null;
@@ -141,6 +142,7 @@ function checkResult(
   return {
     id,
     pass: check.pass,
+    relation: check.statement.relation,
     ...(check.boundary ? { boundary: check.boundary } : {}),
     actual: actual.value,
     bound,
@@ -324,13 +326,24 @@ export function projectDesignCase(
   return rankDesigns(points, ranked, goals);
 }
 
-function search(page: Page, p: Projection, space: DesignSpace) {
+function search(
+  page: Page,
+  p: Projection,
+  space: DesignSpace,
+  previous?: { keys: string[]; points: DesignPoint[] },
+) {
   const { objective, requirements } = space;
   const axes = space.variables.map((v) => axis(page, p, v));
   const count = axes.reduce((n, a) => n * a.ticks.length, 1);
   const goals = [objective, ...(space.objectives ?? [])];
   const solve = createDesignSolver(page, space);
   const trials = [{ name: "Nominal", inputs: {} }, ...space.cases];
+  // Live assumption sliders only change one case. The caller verifies the
+  // worksheet projection, axes, objectives and checks before reusing rows.
+  const retain = [
+    true,
+    ...space.cases.map((c, i) => JSON.stringify(c) === previous?.keys[i]),
+  ];
   const failures = requirements.map((id) => ({ id, failed: 0, unresolved: 0 }));
   const cases = trials.map(({ name }) => ({
     name,
@@ -349,10 +362,10 @@ function search(page: Page, p: Projection, space: DesignSpace) {
       cursor = Math.floor(cursor / ticks.length);
     }
     const results = trials.map(({ name, inputs: overrides }, i) => {
-      const result = solve(
-        i === 0 ? inputs : { ...inputs, ...overrides },
-        name,
-      );
+      const result =
+        previous && retain[i]
+          ? previous.points[index].cases[i]
+          : solve(i === 0 ? inputs : { ...inputs, ...overrides }, name);
       const { pass } = result;
       cases[i][pass === null ? "unresolved" : pass ? "passed" : "failed"]++;
       return result;
@@ -390,7 +403,7 @@ function search(page: Page, p: Projection, space: DesignSpace) {
 export type DesignSpaceResult = ReturnType<typeof search>;
 const recent = new WeakMap<
   Projection,
-  { key: string; result: DesignSpaceResult }
+  { key: string; keys: string[]; result: DesignSpaceResult }
 >();
 export function evaluateDesignSpace(
   page: Page,
@@ -403,11 +416,22 @@ export function evaluateDesignSpace(
     space.requirements,
     space.objective,
     space.objectives,
-    space.cases,
   ]);
+  const keys = space.cases.map((c) => JSON.stringify(c));
   const cached = recent.get(p);
-  if (cached?.key === key) return cached.result;
-  const result = search(page, p, space);
-  recent.set(p, { key, result });
+  const compatible = cached?.key === key ? cached : undefined;
+  if (
+    compatible &&
+    keys.length === compatible.keys.length &&
+    keys.every((k, i) => k === compatible.keys[i])
+  )
+    return compatible.result;
+  const result = search(
+    page,
+    p,
+    space,
+    compatible && { keys: compatible.keys, points: compatible.result.points },
+  );
+  recent.set(p, { key, keys, result });
   return result;
 }

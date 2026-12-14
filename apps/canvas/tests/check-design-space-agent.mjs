@@ -80,6 +80,32 @@ try {
   ])
     assert.throws(() => prepare({ ...edit, space: { ...space, ...invalid } }));
   assert.match(caps.canvas.investigations.designSpace, /caseFrontiers/);
+  assert.match(caps.canvas.investigations.designSpace, /diagnosis/);
+  const schema = caps.editSchema.properties.edits.items.oneOf.find(
+    (d) => d.properties.operation.const === "setDesignSpace",
+  ).properties.space.anyOf[0].properties;
+  for (const key of ["focus", "selection", "reference"]) assert.ok(schema[key]);
+  assert.equal(preview.diagnosis.index, 4);
+  assert.ok(preview.diagnosis.blockers.length);
+  assert.equal(preview.diagnosis.conflict, null);
+  assert.ok(preview.diagnosis.nearestPassing.changes.length);
+  const testTrial = call("inspect_canvas", {
+    designSpace: {
+      space: {
+        ...space,
+        cases: [
+          ...space.cases,
+          { name: "Try ceiling", inputs: { [ceiling]: 1 } },
+        ],
+        focus: { view: "map", caseIndex: 2 },
+      },
+    },
+  }).designSpace;
+  assert.equal(testTrial.cases[2].passed, 0);
+  assert.ok(testTrial.diagnosis.conflict.rows.length > 0);
+  assert.equal(testTrial.diagnosis.nearestPassing, null);
+  assert.ok(testTrial.diagnosis.nearMiss);
+  assert.equal(s.state, before);
   const uncertainty = {
     ranges: [{ id: ceiling, low: 4, high: 12 }],
     seed: 23,
@@ -90,8 +116,23 @@ try {
     objectives: [{ id: current, mode: "min" }],
     uncertainty,
     selected: preview.best.index,
+    reference: 4,
+    selection: [0, 4, preview.best.index],
+    focus: { view: "tradeoffs", caseIndex: 1 },
   };
   for (const patch of [
+    { reference: 25 },
+    { reference: -1 },
+    { selection: [0, 0] },
+    { selection: [-1] },
+    { selection: [25] },
+    { selection: null },
+    { selection: [1.5] },
+    { focus: { view: "bogus" } },
+    { focus: { view: "map", caseIndex: 2 } },
+    { focus: { view: "map", caseIndex: -1 } },
+    { focus: { view: "map", script: "bad" } },
+    { objectives: [] },
     { objectives: [multi.objective] },
     { objectives: [{ id: current, mode: "target" }] },
     { uncertainty: { ...uncertainty, seed: -1 } },
@@ -114,10 +155,15 @@ try {
   assert.equal(comparison.caseFrontiers[0].items[0].passesAll, false);
   assert.equal(comparison.uncertainty.passed, 16);
   assert.equal(s.state, before);
-  const { variables, selected, total } = comparison.refinements.local;
+  assert.equal(comparison.selection.total, 3);
+  assert.equal(comparison.comparison.reference, 4);
+  assert.equal(comparison.comparison.selected, preview.best.index);
+  assert.equal(comparison.comparison.selectedPass, true);
+  const { variables, selected, reference, selection, total } =
+    comparison.refinements.local;
   const refined = prepare({
     ...edit,
-    space: { ...multi, variables, selected },
+    space: { ...multi, variables, selected, reference, selection },
   });
   assert.ok(
     assistantReviewChanges(refined).some((c) =>
@@ -128,6 +174,9 @@ try {
   const saved = inspect();
   assert.equal(saved.space.summary.total, total);
   assert.equal(saved.space.uncertainty.index, selected);
+  assert.deepEqual(saved.space.comparison.inputs, comparison.comparison.inputs);
+  assert.deepEqual(saved.space.selection.inputs, comparison.selection.inputs);
+  assert.deepEqual(saved.study.space.focus, multi.focus);
   assert.deepEqual(saved.space.selected.inputs, comparison.selected.inputs);
   assert.deepEqual(
     saved.space.uncertainty.objectives,

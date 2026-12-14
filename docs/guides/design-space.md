@@ -29,7 +29,7 @@ current <= 1.2 A
    point or use arrow keys on the map. Expand a case to see the signed
    margins. A negative margin fails. At zero, strict comparisons fail and
    inclusive comparisons pass. Unresolved checks cannot qualify a point.
-4. Select a ranked design and choose **Keep as design**. Enter a name and
+4. Open **Ranked**, select a design and choose **Keep as design**. Enter a name and
    choose **Save investigation**. The new scenario contains only the
    chosen variable assignments. The active scenario and nominal
    assumptions stay unchanged. Undo reverts this action together.
@@ -38,6 +38,54 @@ current <= 1.2 A
    **Keep as design → Save design**. Reset it before comparing against saved
    worksheet readings outside the view. **Share** exports a snapshot
    with the equations needed to inspect the search offline.
+
+## Explore without leaving the chart
+
+**Input map**, **Trade-offs** and **Overview** share a probe. Trade-offs
+appears when a search has multiple goals. Drag the probe on either chart
+or scrub an input below it to visit sampled designs. For higher dimensions
+the sliders select slices. The inspector shows **Point**, **Why** and
+**Ranked** alongside the chart. Additional panels appear as needed.
+On narrow screens the inspector moves below the chart.
+
+- **Compare two points.** Choose **Set reference** to hold A. Pick B in
+  either chart. **Compare** shows B minus A for inputs, worst-case scores,
+  individual case outputs and signed margins. Open a case for its details.
+  Swap A and B or clear the reference to start over.
+- **Explore a group.** Choose **Brush** and drag a rectangle, or hold Shift
+  while dragging. A map selects touched cells in the current slice. A
+  scatter plot selects visible dots inside the box. Space toggles the
+  focused point in the group. Escape during a drag cancels it. **Selection**
+  shows ranges, per-case counts and up to five eligible candidates. Its
+  frontier count refers to the whole search. Brushing changes neither
+  requirements nor the ranking.
+- **Try a fixed input.** Choose **What if**, pick an assumption and drag
+  its slider or enter a value in the input's displayed unit. This adds a
+  temporary case alongside the original ones and uses the same evaluation
+  budget. **Discard trial** restores the earlier search. **Add as case**
+  keeps it in the draft. Save the investigation to retain it. Named cases
+  do not edit the worksheet or the nominal uncertainty distribution.
+- **Explain a failure.** Open **Why** to see the selected point's failed
+  checks, unresolved results and the required margin increases. For strict
+  inequalities reaching the boundary still fails. The closest passing
+  alternative minimizes Euclidean distance using each input's full range
+  as its scale. It may be a different design from the primary winner.
+
+If no sample passes, **Why** opens first unless a comparison or group is
+already selected. A grid conflict lists case and requirement pairs whose
+known failures together cover every sample. Removing any listed pair breaks
+that coverage. Other explanations may exist. Disjoint observed passing
+ranges can reveal a conflict along an input. A near miss still fails. It
+minimizes the largest normalized deficit plus the average per-case sum of
+normalized deficits. Each check uses its largest observed deficit as the
+scale. Points with missing checks or goals are excluded. These findings
+apply to the sampled grid only.
+
+Saving preserves chart, case, reference, group and selected point. In a
+pinned panel or offline export, navigation and comparisons are local previews.
+Use the source investigation to save changes or add a trial. Refinement
+remaps existing indices to the same coordinates. A manual grid change
+clears the old reference and group.
 
 ## Explore the trade-offs
 
@@ -82,7 +130,7 @@ the worksheet has changed.
 Choose **Add uncertain input** for a fixed input. Set the bounds, sample
 count and seed. For the heater, vary ceiling from 4 to 12 W. At 8 W,
 16 of 32 stratified draws meet the power check. Select other points to
-compare them under the same draws. Open **Ranges and checks** for the
+compare them under the same draws. Open **Uncertainty → Ranges and checks** for the
 assumptions and failure counts.
 
 Each input is independently uniform on the specified interval. One random
@@ -103,8 +151,8 @@ becomes eligible once you remove its overrides and uncertainty range.
 
 ## Reading the results
 
-Select a bar under **Passing points by case** to see that case on the map.
-Select it again to return to **All cases**. Green intensity represents the
+Open **Overview** and select a bar under **Passing points by case** to see that case on the map.
+Use the case menu to return to **All cases**. Green intensity represents the
 objective for passing points, or worst absolute error for an all-case target
 search. Red intensity represents the share of failed checks, so a region
 where every point fails can still show different failure patterns. Gray

@@ -10,12 +10,14 @@ type Gap = { axis: number; left: number; mid: number; priority: number };
 type Proposal = {
   variables: DesignSpace["variables"];
   selected: number;
+  reference?: number;
+  selection?: number[];
   total: number;
 };
 
 // Unitless violations are only a hint about where to sample when none pass.
 // They never affect feasibility, rankings or the saved objective values.
-function proximity(points: DesignPoint[]) {
+export function proximity(points: DesignPoint[]) {
   // Scale each requirement by its largest observed deficit. Dividing by
   // the current reading makes every shortfall against a zero bound equal.
   const scales = points[0].cases[0].checks.map(() => Number.MIN_VALUE);
@@ -128,21 +130,36 @@ export function refinement(
     if (!local && total >= 1.5 * result.points.length) break;
   }
   if (total === result.points.length) return null;
-  let cursor = selected,
-    stride = 1,
-    remapped = 0;
+  // Map old axis positions to new ones once. A brushed set can contain
+  // the whole grid, so avoid searching the sample arrays for every point.
+  const positions = space.variables.map(() => [] as number[]);
   const variables = space.variables.map((v, i) => {
-    const at = cursor % v.steps;
-    cursor = Math.floor(cursor / v.steps);
     const samples: number[] = [];
     for (let j = 0; j < v.steps; j++) {
-      if (j === at) remapped += stride * samples.length;
+      positions[i].push(samples.length);
       samples.push(coordinate(v, j));
       const mid = additions[i].get(j);
       if (mid !== undefined) samples.push(mid);
     }
-    stride *= samples.length;
     return additions[i].size ? { ...v, steps: samples.length, samples } : v;
   });
-  return { variables, selected: remapped, total };
+  function remap(index: number) {
+    let offset = 0,
+      stride = 1;
+    for (const [i, v] of space.variables.entries()) {
+      offset += stride * positions[i][index % v.steps];
+      stride *= variables[i].steps;
+      index = Math.floor(index / v.steps);
+    }
+    return offset;
+  }
+  return {
+    variables,
+    selected: remap(selected),
+    total,
+    ...(space.reference !== undefined
+      ? { reference: remap(space.reference) }
+      : {}),
+    ...(space.selection ? { selection: space.selection.map(remap) } : {}),
+  };
 }

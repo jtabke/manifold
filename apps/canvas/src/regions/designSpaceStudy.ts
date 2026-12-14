@@ -6,6 +6,11 @@ import {
   evaluateDesignSpace,
   projectDesignCase,
 } from "./designSpace.ts";
+import { diagnoseDesign } from "./designDiagnosis.ts";
+import {
+  compareDesignPoints,
+  summarizeDesignSelection,
+} from "./designPointComparison.ts";
 import { refinement } from "./designRefinement.ts";
 import { evaluateDesignUncertainty } from "./designUncertainty.ts";
 import { proposeValue } from "./exploration.ts";
@@ -137,6 +142,9 @@ export function inspectDesignSpace(
           }),
         }
       : {}),
+    comparison: compareDesignPoints(space, result, focus.index),
+    selection: summarizeDesignSelection(space, result),
+    diagnosis: diagnoseDesign(space, result, focus.index),
     uncertainty: evaluateDesignUncertainty(page, space, focus),
     refinements: {
       adaptive: refinement(space, result),

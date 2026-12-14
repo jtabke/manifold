@@ -63,14 +63,37 @@ await withCanvasBrowser(async (browser) => {
   await button("Search designs").click();
   await expect(editor).toContainText("3 / 25 meet all selected checks");
   await expect(editor).toContainText("Derated");
+  await button("Ranked").click();
   await expect(editor.locator(".ds-rank").first()).toContainText("8 W");
   await field("Map case").selectOption("0");
   await expect(editor).toContainText("6 pass in view");
   const grid = editor.locator(".ds-grid");
+  await button("Point").click();
   await grid.press("End");
   await expect(button("Keep as design")).toHaveCount(0);
   await expect(editor.getByLabel("Selected design")).toContainText("Failed");
+  await button("Why").click();
+  await expect(editor.getByLabel("Design diagnosis")).toContainText(
+    "Nearest passing alternative",
+  );
+  await button("Inspect nearest pass").click();
+  await expect(button("Keep as design")).toBeVisible();
+  await button("Ranked").click();
   await editor.locator(".ds-rank").first().click();
+  await button("Point").click();
+  await button("What if").click();
+  await expect(button("Save investigation")).toBeDisabled();
+  await field("Trial value").fill("1");
+  await expect(editor).toContainText("0 / 25 meet all selected checks");
+  await button("Why").click();
+  await expect(editor.getByLabel("Design diagnosis")).toContainText(
+    "Grid conflict",
+  );
+  await field("Trial value").fill("24");
+  await expect(editor).toContainText("6 / 25 meet all selected checks");
+  await button("Discard trial").click();
+  await expect(field("Map case").locator("option")).toHaveCount(3);
+  await button("Point").click();
   await button("Keep as design").click();
   await field("New design name").fill("Under both limits");
   await button("Save investigation").click();
@@ -85,7 +108,8 @@ await withCanvasBrowser(async (browser) => {
     .toBe("Derated");
   await page.reload();
   await open();
-  await expect(editor).toContainText("3 / 25 meet all selected checks");
+  await expect(field("Map case")).toHaveValue("0");
+  await expect(editor).toContainText("6 / 25 meet all selected checks");
   await page.setViewportSize({ width: 390, height: 780 });
   await expect(button("Save investigation")).toBeInViewport();
   expect(
@@ -101,6 +125,7 @@ await withCanvasBrowser(async (browser) => {
   await expect(live.locator(".lv-selection")).toContainText("20 V");
   await button("Reset preview", live).click();
   await expect(live.locator(".lv-selection")).toHaveCount(0);
+  await button("Ranked", live).click();
   await live.locator(".ds-rank").last().click();
   await button("Keep as design", live).click();
   await live.getByLabel("New design name").fill("Kept from panel");
@@ -129,7 +154,9 @@ await withCanvasBrowser(async (browser) => {
   await button("Search designs").click();
   const scatter = editor.locator(".ds-trade-plot");
   const uncertainty = editor.getByLabel("Uncertainty at selected point");
+  await button("Uncertainty").click();
   await expect(uncertainty).toContainText("16 of 32 passed");
+  await button("Point").click();
   await expect(scatter).toBeVisible();
   await field("Vertical objective").selectOption("2");
   await field("Map case").selectOption("0");
@@ -142,6 +169,36 @@ await withCanvasBrowser(async (browser) => {
   );
   await field("Map case").selectOption("-1");
   await scatter.press("Home");
+  await button("Set reference").click();
+  await scatter.press("End");
+  await expect(editor.getByLabel("Point comparison")).toContainText("B − A");
+  await expect(scatter.locator(".ds-reference")).toHaveCount(1);
+  await button("Swap A and B").click();
+  await scatter.press("Space");
+  await expect(editor.getByLabel("Selection summary")).toBeVisible();
+  await button("Clear selection").click();
+  const drag = async (loc, from, to) => {
+    await loc.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await loc.boundingBox();
+    await page.mouse.move(x + width * from, y + height * from);
+    await page.mouse.down();
+    await page.mouse.move(x + width * to, y + height * to, { steps: 6 });
+    await page.mouse.up();
+  };
+  await page.keyboard.down("Shift");
+  await drag(scatter, 0.01, 0.99);
+  await page.keyboard.up("Shift");
+  await expect(button("Clear selection")).toHaveText("Clear 3 selected");
+  await button("Input map").click();
+  await expect(grid.locator(".ds-brushed")).toHaveCount(1);
+  await button("Brush").click();
+  await drag(grid, 0.01, 0.99);
+  await expect(button("Clear selection")).toHaveText("Clear 25 selected");
+  await drag(grid, 0.1, 0.99);
+  await expect(field("Probe supply")).toHaveValue("4");
+  await button("Trade-offs").click();
+  await scatter.press("Home");
+  await button("Point").click();
   const selected = editor.getByLabel("Selected design").locator(".ds-tags");
   const inputs = await selected.innerText();
   await field("Map case").selectOption("0");
@@ -150,6 +207,8 @@ await withCanvasBrowser(async (browser) => {
   expect(await selected.innerText()).toBe(inputs);
   await button("Refine near point").click();
   expect(await selected.innerText()).toBe(inputs);
+  await expect(button("Clear selection")).toHaveText("Clear 25 selected");
+  await button("Uncertainty").click();
   await expect(uncertainty).toContainText("32 passed");
   await page.setViewportSize({ width: 390, height: 780 });
   expect(
@@ -164,17 +223,26 @@ await withCanvasBrowser(async (browser) => {
   const saved = (await read()).plots[0].study.space;
   expect(saved.variables.every((v) => v.samples?.length > 5)).toBeTruthy();
   expect(saved.objectives).toHaveLength(2);
+  expect(saved.focus).toEqual({ view: "tradeoffs", caseIndex: 0 });
+  expect(saved.selection).toHaveLength(25);
+  expect(saved.reference).toBeDefined();
   await page.setViewportSize({ width: 1440, height: 950 });
   await page.reload();
   await open();
   await expect(scatter).toBeVisible();
+  await expect(editor.getByLabel("Point comparison")).toBeVisible();
+  await button("Point").click();
   expect(await selected.innerText()).toBe(inputs);
+  await button("What if").click();
+  await field("Trial value").fill("12");
+  await button("Add as case").click();
+  await expect(field("Map case").locator("option")).toHaveCount(4);
   await button("Edit search").click();
   await button("Use even spacing").click();
   await button("Remove objective 3").click();
   await button("Remove uncertainty for ceiling").click();
   await button("Search designs").click();
-  await expect(uncertainty).toHaveCount(0);
+  await expect(button("Uncertainty")).toHaveCount(0);
   await expect(field("Vertical objective")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

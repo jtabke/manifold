@@ -5,8 +5,7 @@
   color: var(--canvas-text);
   overflow-wrap: anywhere;
 }
-.ds-setup,
-.ds-results {
+.ds-setup {
   display: grid;
   grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
   gap: 16px;
@@ -51,7 +50,6 @@
   font-weight: 600;
 }
 .ds section > * + *,
-.ds-top + .ds-results,
 .ds-case > * + * {
   margin-top: 12px;
 }
@@ -226,8 +224,7 @@
   margin-right: 5px;
 }
 @container (max-width:910px) {
-  .ds-setup,
-  .ds-results {
+  .ds-setup {
     grid-template-columns: minmax(0, 1fr);
   }
 }

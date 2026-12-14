@@ -81,6 +81,17 @@ const axis = (id, low, high, steps) => ({ id, low, high, steps });
     { id: x, span: 4, switches: 3, pairs: 4 },
     { id: y, span: 4, switches: 2, pairs: 3 },
   ]);
+  // Changing a trial leaves earlier observations intact but must invalidate
+  // ratings, counts and the changed case itself.
+  const trial = search({
+    cases: [space.cases[0], { name: "Test", inputs: { [offset]: 100 } }],
+  });
+  assert.equal(trial.points[1].cases[0], grid.points[1].cases[0]);
+  assert.equal(trial.points[1].cases[1], grid.points[1].cases[1]);
+  assert.notEqual(trial.points[1].cases[2], grid.points[1].cases[2]);
+  assert.equal(trial.cases[2].passed, 0);
+  assert.equal(trial.ranked.length, 0);
+  assert.deepEqual(search(), grid);
   const min = search({ objective: { id: objective, mode: "min" } });
   assert.deepEqual(min.ranked, [1, 3]);
   assert.equal(min.points[1].score, 11);

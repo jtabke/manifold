@@ -150,8 +150,12 @@ base-unit conventions, named cases, paging and scenario rules. Within a transact
 the string IDs returned by the scoped edits. For a search already saved on a plot,
 inspect the best point before keeping it in one undoable step.
 For multiple goals inspect `results.frontier` and `results.caseFrontiers`.
-Use `results.uncertainty` for nominal draws at the selected point. Copy
-`variables` and `selected` from a non-null `results.refinements.adaptive`
+Use `results.comparison` with `space.reference` and `space.selected` for
+signed A/B changes. Read `results.selection` for brushed `space.selection`
+indices and `results.diagnosis` for sampled conflicts and alternatives.
+Save chart and case focus with `space.focus`. Use `results.uncertainty`
+for nominal draws at the selected point. Copy
+`variables`, `selected` and any remapped `reference` and `selection` from a non-null `results.refinements.adaptive`
 or `results.refinements.local` into the existing space and submit it with
 `setDesignSpace`. Reinspect the new point indices before keeping a design.
 

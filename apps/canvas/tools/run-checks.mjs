@@ -37,6 +37,8 @@ const names = [
   "check-design-pareto.mjs",
   "check-design-uncertainty.mjs",
   "check-design-refinement.mjs",
+  "check-design-diagnosis.mjs",
+  "check-design-point-comparison.mjs",
   "check-design-space-agent.mjs",
   "check-design-space-browser.mjs",
   "check-agent-skill.mjs",

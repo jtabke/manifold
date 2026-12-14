@@ -55,7 +55,12 @@ or recovering errors. For TypeScript integrations use the
    Optional `constants` exclude fixed inputs from variables and case overrides.
    Add distinct extra `objectives` for Pareto trade-offs. Review `frontier`
    and per-case `caseFrontiers`. Only the all-case ranking allows Keep.
-   Copy `variables` and `selected` from a reviewed `refinements.adaptive`
+   Use grid indices in `reference`, `selected` and `selection` for point A,
+   probe B and a brushed group. Review `comparison`, `selection` and
+   `diagnosis` before saving an alternative. A grid conflict covers sampled
+   inputs only. Preview a fixed input as an extra named case.
+   Copy `variables`, `selected` and any remapped `reference` and
+   `selection` from a reviewed `refinements.adaptive`
    or `refinements.local` suggestion and inspect again after editing.
    Use `uncertainty` with explicit nominal fixed-input ranges, a seed and
    draw count. Report the assumptions alongside sample fractions.

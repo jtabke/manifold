@@ -181,7 +181,10 @@ export function Investigation({ page, id, save, ask, close, stale }: Props) {
       </div>
       <div className="iv-foot">
         {source.study && (
-          <button disabled={stale || busy} onClick={() => commit(null)}>
+          <button
+            disabled={stale || busy || !valid}
+            onClick={() => commit(null)}
+          >
             Remove investigation
           </button>
         )}

@@ -72,6 +72,9 @@ try {
           },
           cases: [{ name: "Wide", inputs: { $gap: 0.01 } }],
           selected: 4,
+          reference: 3,
+          selection: [3, 4],
+          focus: { view: "map", caseIndex: 0 },
         },
       },
       {
@@ -116,6 +119,12 @@ try {
   assert.equal(space.objectives[0].id, span);
   assert.equal(space.uncertainty.ranges[0].id, gap);
   assert.equal(results.uncertainty.passed, 8);
+  assert.equal(results.diagnosis.nearestPassing.index, 3);
+  assert.equal(results.comparison.referencePass, true);
+  assert.equal(results.comparison.selectedPass, false);
+  assert.equal(results.selection.total, 2);
+  assert.equal(results.selection.best, 3);
+  assert.deepEqual(space.focus, { view: "map", caseIndex: 0 });
   assert.equal(results.frontier[0].index, 3);
   assert.equal(results.caseFrontiers[0].pagination.total, 2);
   assert.equal(results.frontier[0].scores.length, 2);
@@ -215,9 +224,16 @@ try {
     const another = w.createPlot(span, y, w.read().id);
     w.setDesignSpace(another, space, w.read().id);
     assert.equal(w.designSpace(another).results.best.index, 3);
-    const { variables, selected } = results.refinements.adaptive;
-    w.setDesignSpace(another, { ...space, variables, selected }, w.read().id);
+    const { variables, selected, reference, selection } =
+      results.refinements.adaptive;
+    w.setDesignSpace(
+      another,
+      { ...space, variables, selected, reference, selection },
+      w.read().id,
+    );
     const finer = w.designSpace(another).results;
+    assert.deepEqual(finer.comparison.inputs, results.comparison.inputs);
+    assert.deepEqual(finer.selection.inputs, results.selection.inputs);
     assert.deepEqual({ ...finer.selected.inputs }, results.selected.inputs);
     assert.equal(finer.summary.total, results.refinements.adaptive.total);
     assert.deepEqual(

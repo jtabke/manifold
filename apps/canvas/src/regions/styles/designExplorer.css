@@ -1,0 +1,273 @@
+.iv-dialog:has(.ds-explorer) {
+  width: min(1660px, calc(100vw - 24px));
+  height: min(1200px, calc(100dvh - 24px));
+}
+.iv-dialog:has(.ds-explorer) .iv-scroll {
+  padding: 12px 16px;
+}
+.iv-dialog:has(.ds-explorer) .iv-tabs {
+  margin-bottom: 10px;
+}
+.ds-explorer {
+  --ds-chart-height: clamp(245px, 35dvh, 480px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.ds-toolbar,
+.ds-actions,
+.ds-controls,
+.ds-sliders label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ds-toolbar,
+.ds-controls {
+  justify-content: space-between;
+  gap: 10px;
+}
+.ds-actions,
+.ds-toolbar > * {
+  min-width: 0;
+}
+.ds-actions select {
+  max-width: min(250px, 100%);
+}
+.ds-switch {
+  gap: 3px;
+}
+.er-app .ds .ds-switch button {
+  background: transparent;
+  color: var(--canvas-muted);
+  font-weight: 500;
+}
+.er-app .ds .ds-switch button[aria-pressed="true"],
+.er-app .ds .ds-switch button:hover {
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+}
+.ds-toolbar .ds-switch {
+  background: var(--canvas-bg);
+  padding: 3px;
+  border-radius: 8px;
+}
+.ds-work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(344px, 29cqi, 455px);
+  gap: 12px;
+  align-items: start;
+}
+.ds-stage,
+.ds-inspector {
+  background: var(--canvas-bg);
+  min-width: 0;
+  border: 1px solid var(--canvas-border);
+  border-radius: 12px;
+}
+.ds-stage {
+  padding: 15px;
+}
+.ds-stage section,
+.ds-inspector-content section {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+.ds-stage .ds-stack section + section,
+.ds-controls,
+.ds-inspector-content {
+  border-top: 1px solid var(--canvas-border);
+  padding-top: 12px;
+}
+.ds-chart-head {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--canvas-border);
+  margin-bottom: 12px;
+}
+.ds .ds-chart-head h3 {
+  font-size: 16px;
+}
+.ds-inspector-head {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+}
+.ds-inspector-content {
+  padding: 14px;
+  overflow: auto;
+  scrollbar-width: thin;
+  max-height: clamp(320px, calc(100dvh - 365px), 835px);
+  overscroll-behavior: contain;
+}
+.ds-inspector-content details summary {
+  cursor: pointer;
+}
+.ds-inspector-content details[open] {
+  background: var(--canvas-surface);
+  border-radius: 8px;
+  padding: 10px;
+}
+.ds-controls {
+  margin-top: 13px;
+}
+.ds-sliders {
+  display: grid;
+  flex: 1 1 320px;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 8px 18px;
+  min-width: 0;
+}
+.ds-sliders label {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  min-width: 0;
+}
+.ds-sliders span {
+  color: var(--canvas-muted);
+}
+.ds-sliders label input[type="range"],
+.ds-probe input[type="range"] {
+  flex: 1 1 80px;
+  min-width: 60px;
+  cursor: ew-resize;
+  padding: 0;
+  border: 0;
+}
+.ds-sliders b {
+  font-weight: 500;
+}
+.ds-probe {
+  border-radius: 8px;
+  padding: 9px 12px;
+  background: var(--canvas-accent-tint);
+}
+.ds-probe input[type="number"] {
+  width: 105px;
+}
+.ds-probe small {
+  margin-top: 5px;
+}
+.ds-scores {
+  padding: 10px 0;
+}
+.ds-scores .ds-row {
+  padding-top: 4px;
+  margin-top: 4px;
+}
+.ds-explorer .ds-grid {
+  max-height: none;
+}
+.ds-explorer .ds-map {
+  margin: 6px 0 8px;
+}
+.ds-stage section > * + * {
+  margin-top: 8px;
+}
+.ds-stage .ds-stack {
+  gap: 16px;
+}
+.ds-stage .ds-trial {
+  cursor: pointer;
+}
+.ds-stage .ds-track {
+  height: 10px;
+}
+.ds-stage .ds-trial[disabled] {
+  opacity: 0.75;
+}
+.ds-inspector .ds-tags span {
+  padding: 5px 9px;
+}
+.ds-explorer .ds-trade-plot:focus-visible,
+.ds-explorer .ds-grid:focus-visible {
+  outline: 2px solid var(--canvas-accent);
+  outline-offset: 3px;
+}
+@container (min-width:900px) {
+  .ds-inspector {
+    position: sticky;
+    top: 0;
+  }
+}
+@container (max-width:899px) {
+  .ds-work {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ds-inspector-content {
+    max-height: none;
+  }
+  .ds-explorer {
+    --ds-chart-height: clamp(210px, 40cqi, 320px);
+  }
+}
+@container (max-width:530px) {
+  .ds-stage,
+  .ds-inspector-head,
+  .ds-inspector-content {
+    padding: 10px;
+  }
+  .ds .ds-switch button {
+    padding: 7px;
+  }
+  .ds-toolbar .ds-switch svg {
+    display: none;
+  }
+  .ds-actions {
+    gap: 4px;
+  }
+  .ds-toolbar select {
+    max-width: 100%;
+  }
+  .ds-sliders {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 680px) {
+  .iv-dialog:has(.ds-explorer) .iv-scroll {
+    padding: 8px;
+  }
+}
+@container (min-width:900px) {
+  .ds-explorer[data-view="tradeoffs"] {
+    --ds-chart-height: clamp(210px, calc(100dvh - 630px), 520px);
+  }
+  .ds-explorer[data-view="map"] {
+    --ds-chart-height: clamp(245px, calc(100dvh - 517px), 580px);
+  }
+  .ds-explorer[data-view="tradeoffs"]:has(.ds-probe) {
+    --ds-chart-height: clamp(190px, calc(100dvh - 694px), 465px);
+  }
+  .ds-explorer[data-view="map"]:has(.ds-probe) {
+    --ds-chart-height: clamp(215px, calc(100dvh - 590px), 485px);
+  }
+  .ds-explorer:has(.ds-probe) .ds-inspector-content {
+    max-height: clamp(256px, calc(100dvh - 450px), 750px);
+  }
+}
+@media (max-height: 830px) and (min-width: 970px) {
+  .iv-dialog:has(.ds-explorer) :is(.iv-heading, .iv-foot) {
+    padding-block: 6px;
+  }
+  .iv-dialog:has(.ds-explorer) .iv-tabs {
+    margin-bottom: 4px;
+  }
+  .iv-dialog:has(.ds-explorer) .iv-scroll {
+    padding-block: 6px;
+  }
+  .ds-stage .ds-chart-head {
+    margin-bottom: 7px;
+    padding-bottom: 6px;
+  }
+  .ds-stage {
+    padding: 10px;
+  }
+  .ds .ds-controls {
+    padding-top: 6px;
+    margin-top: 6px;
+  }
+  .ds-stage section > * + * {
+    margin-top: 5px;
+  }
+}
