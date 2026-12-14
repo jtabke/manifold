@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { RegionSession, project } from "../src/regions/document.ts";
+import { evaluationWork, resetEvaluationWork } from "../src/notebook/math.ts";
+import {
+  candidateComparison,
+  candidatePoint,
+} from "../src/regions/candidateDesigns.ts";
 import {
   archive,
   decodeWorkspace,
@@ -27,6 +32,122 @@ const force = add("F = 20 N");
 const speed = add("v = 3 m/s");
 const limit = add("P <= 75 W");
 const original = session.state;
+
+// The shelf is an alternate view of scenarios. Recall a point relative to
+// the working design, independently of which inputs its author overrode.
+const shelf = new RegionSession(original);
+try {
+  const fine = shelf.saveScenario("Fine", [
+    { region: force, text: "F = 20.000001 N" },
+  ]);
+  const fast = shelf.saveScenario("Fast", [
+    { region: speed, text: "v = 5000 mm/s" },
+  ]);
+  const equal = shelf.saveScenario("Same in mm", [
+    { region: speed, text: "v = 3000 mm/s" },
+  ]);
+  const page = shelf.state;
+  assert.deepEqual(candidatePoint(page, "original"), []);
+  assert.deepEqual(candidatePoint(page, equal), []);
+  assert.deepEqual(candidatePoint(page, fast), [{ input: speed, value: 5 }]);
+  const trial = previewValues(page, [{ input: force, value: 10 }]);
+  const { columns, rows } = candidateComparison(
+    page,
+    [fast, "original", fine],
+    trial,
+  );
+  assert.deepEqual(
+    columns.map((c) => c.id),
+    ["trial", fast, "original", fine],
+  );
+  assert.equal(columns[0].trial, true);
+  assert.deepEqual(
+    columns.filter((c) => c.active).map((c) => c.id),
+    ["original"],
+  );
+  const cells = (id) => rows.find((r) => r.id === id).cells;
+  assert.deepEqual(
+    cells(limit).map((c) => c.pass),
+    [true, false, true, true],
+  );
+  assert.equal(cells(limit)[1].margin, "25 W over");
+  assert.equal(cells(power)[0].value, "30 W");
+  assert.equal(cells(power)[1].value, "100 W");
+  assert.notEqual(cells(power)[2].value, cells(power)[3].value);
+  assert.equal(cells(force)[3].value, "20.000001 N");
+  assert.deepEqual(
+    candidateComparison(page, ["original"]).rows.map((r) => r.id),
+    [limit],
+  );
+  assert.throws(() => candidatePoint(page, "unknown"), /Unknown/);
+  for (const ids of [[], [fast, fast], [fast, "unknown"]])
+    assert.throws(() => candidateComparison(page, ids));
+  assert.equal(shelf.state, page);
+
+  shelf.switchContext(fast);
+  assert.deepEqual(candidatePoint(shelf.state, fine), [
+    { input: force, value: 20.000001 },
+    { input: speed, value: 3 },
+  ]);
+  assert.deepEqual(candidatePoint(shelf.state, "original"), [
+    { input: speed, value: 3 },
+  ]);
+
+  const altered = (overrides) => ({
+    ...page,
+    contexts: page.contexts.map((c) =>
+      c.id === fine ? { ...c, overrides } : c,
+    ),
+  });
+  for (const patch of [
+    { missing: "mass = 3 kg" },
+    { [force]: "newF = 22 N" },
+    { [force]: "F = 20 s" },
+    { [force]: "F = 22 N / 0" },
+    { [force]: "F = v * 3" },
+  ])
+    assert.throws(() => candidatePoint(altered(patch), fine));
+  const broken = altered({ [force]: "F = 22 N / 0" });
+  assert.throws(
+    () => candidatePoint({ ...broken, active: fine }, fine),
+    /Resolve/,
+  );
+  const brokenRows = candidateComparison(broken, ["original", fine]).rows;
+  assert.ok(brokenRows.find((r) => r.id === force).cells[1].error);
+  assert.ok(brokenRows.find((r) => r.id === limit).cells[1].error);
+  // A changed shared equation can invalidate a previously valid candidate.
+  shelf.switchContext("original");
+  const singular = shelf.create();
+  assert.ok(shelf.write(singular, "inv = 1 / (v - 5 m/s)").ok);
+  assert.throws(() => candidatePoint(shelf.state, fast), /affected/);
+  const temp = shelf.create();
+  assert.ok(shelf.write(temp, "ambient = 20 degC").ok);
+  const warm = shelf.saveScenario("Warm", [
+    { region: temp, text: "ambient = 26 degC" },
+  ]);
+  assert.deepEqual(candidatePoint(shelf.state, warm), [
+    { input: temp, value: 299.15 },
+  ]);
+  assert.ok(shelf.write(temp, "ambient = 25 K").ok);
+  assert.throws(() => candidatePoint(shelf.state, warm), /units/);
+
+  // More saved columns than the worksheet solve cache can hold must not
+  // force re-evaluation when only the live trial changes.
+  const ids = Array.from({ length: 9 }, (_, i) =>
+    shelf.saveScenario("Point " + i, [
+      { region: force, text: "F = " + (30 + i) + " N" },
+    ]),
+  );
+  candidateComparison(shelf.state, ids);
+  const nextTrial = previewValues(shelf.state, [{ input: force, value: 18 }]);
+  project(nextTrial);
+  resetEvaluationWork();
+  const after = candidateComparison(shelf.state, ids, nextTrial);
+  assert.equal(after.rows.find((r) => r.id === power).cells[0].value, "54 W");
+  assert.equal(evaluationWork().assignments, 0);
+} finally {
+  shelf.dispose();
+}
 
 // Trial edits are atomic even if an earlier edit alone would not solve.
 const trial = new RegionSession(original);

@@ -127,6 +127,18 @@ reconnect after a reload; a reload creates a **new recovery session**.
 | `validate`             | Diagnostics and computation currency without execution.                                                                                                                                   |
 
 Read `inspect_canvas.scenarios` for saved design IDs, labels, and the active design.
+The Focus candidate shelf uses those same scenarios. While it is open,
+`attention.candidateShelf` reports `open`, `scenarioIds`, `filter` and `query`.
+Filtering and **Back to trial** are personal controls.
+
+Pass `{"candidates":{"ids":["original","first-id","second-id"]}}` to
+`inspect_canvas` to compare saved candidates. Choose one or more distinct IDs.
+`candidates.columns` follows the requested order. Each entry in
+`candidates.rows` contains an ID, label, kind and matching array of `cells`
+for differing inputs, differing results and all worksheet checks. Read each
+cell’s `value`, optional `error`, `pass` and `margin`. Use top-level `offset`
+and `limit` to follow `candidates.pagination` across rows.
+
 Pass `{"compareScenarios":{"left":"original","right":"alternative-id"}}` to
 `inspect_canvas` for changed worksheet values and requirement margins. Use
 `comparison.pagination` with the usual offset and limit. The selected comparison
@@ -135,7 +147,7 @@ Review overlays and approval controls belong to the user. Tools can inspect the
 prepared diff, including `diff.margins`, without changing the accepted worksheet.
 
 Use the existing validated edit batch for design changes. A `saveScenario` edit
-takes a unique `name` (1–80 characters) and `inputs`, an array of up to 50 objects
+takes a unique `name` (1–80 characters) and `inputs`, an array of objects
 with a worksheet `region` ID and complete assignment `text`. It preserves the active
 design while snapshotting its assigned inputs with the specified changes. Mathematical
 relationships remain shared. Use `selectScenario` with a `scenario` ID to switch, or
@@ -187,10 +199,41 @@ from 12 to 20 V while holding resistance at 16 ohm.
 }
 ```
 
+To **Explore candidate**, set `exploration.fromScenario` to a discovered ID.
+This seeds the trial with the saved design’s assigned quantities. Explicit
+`value` and `others` override the corresponding saved values. Choose bounds
+containing the primary trial value. Unknown or incompatible designs and
+out-of-range values are rejected. This example varies the supply while
+retaining the candidate’s other settings.
+
+```json
+{
+  "candidates": { "ids": ["original", "first-id"] },
+  "exploration": {
+    "fromScenario": "first-id",
+    "input": "supply-id",
+    "low": 10,
+    "high": 20,
+    "unit": "V",
+    "value": 15
+  }
+}
+```
+
+Supplying an exact exploration together with `candidates` prepends the
+temporary trial as a column marked `trial: true`. To compare a user’s current
+trial, supply the fields from `attention.exploration` as described above.
+To **Save candidate** as a new branch, use `exploration.trial.keepInputs` as
+the `inputs` of a `saveScenario` edit with a new name and the inspected
+`expectedDocumentId`. The list includes changed assignments inherited from
+the source candidate. Unresolved affected results omit the list. Resolve
+the errors before saving. Reinspect to verify the new candidate. The active
+worksheet and source candidate remain unchanged.
+
 The optional `value` uses the input’s authored unit and must lie in the range.
 It evaluates the worksheet at that value even between sampled points. The
 optional `reference` uses the same unit and can be outside a narrowed range.
-Without a primary `value`, the trial starts at the bounded starting point.
+Without a primary `value` or `fromScenario`, the trial starts at the bounded starting point.
 
 Each optional `others` entry requires a distinct, editable assigned `input` ID
 and a numeric `value`. Include `unit`, `low`, `high`, `step` or `reference` as

@@ -35,7 +35,7 @@ export function canvasTools(
       name: "inspect_canvas",
       label: "Inspect canvas objects",
       description:
-        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Read scenarios and use compareScenarios with left and right scenario IDs for derived differences and margins. Pass tabIds with one or two IDs from attention.tabs to read or compare worksheet scopes or dashboard model IDs and connections. Read attention.presentation for zoom and model detail overrides. Pass inspector: {id} for direct links and fold state. Use xray: {id} to trace inputs, equations, consumers, plots and checks through folded worksheet math. Pass plotModel: {plot} to preview createModelFromPlot, or modelControls: {model} to read adjustable inputs, values, units and suggested ranges. Pass exploration with a worksheet input ID, low and high in authored units and optional output equation ID, step and matching unit to sample the response. Add an in-range value and optional reference to compare downstream results and checks in exploration.trial.rows. Hold additional inputs with exploration.others, each with an input ID, value and optional reference in its own authored unit. Read attention.workspaceStyle and attention.exploration for the active Focus trial. Built-in chat offers this range for the user to open in Vary. Read worksheetModels[].appearance and pass exteriorSources: {model,kind} for eligible equation, response or artifact IDs. Pass layout: {} to preview organizeWorkspace or specify layout.scope (worksheet model ID) or layout.width (320–5000 canvas pixels). Read liveViews and pass liveView:{id} for its configuration and paged selection. Include panel to inspect values, units and paged rows. Include a one-based result row to page contributing source records. Pass investigation with a plot or CSV ID to read its views, selection, design map, components, designOptions, suggested.space, and saved Design Space results and rankings. Read capabilities.canvas.investigations.designSpace for setDesignSpace and keepDesignPoint. Discover datasets, their csvView, and linked measurement sources. For indexedDatasets pass indexedCsv with dataset and optional zero-based columns for paged rows, or view for sampled points. Read indexedDatasets[].links for linked IDs, driver and its selection. Pass indexedCsv.analysis with a full analysis to preview, or true for the saved query. Both honor the peer filter when indexedCsv.filteredBy is present. For a saved analysis with model, use indexedCsv:{dataset,fit:true} to discover observation columns and adjustable parameters, then indexedCsv:{dataset,fit:{observed,parameters,unit?}} to preview a worksheet fit. Read capabilities.canvas.indexedFit before using applyIndexedFit. Read indexedDatasets[].bindings for live worksheet quantities. Include indexedCsv.metrics with an analysis to preview statistics or fits on filtered records including the active selection on its driver. Add membersOf for a grouped result row or buckets to sample visual marks. Pass csvChart with a dataset ID for paged chart values or histogram bins. For a histogram include csvBin with a zero-based bin index for paged one-based source rows. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or artifact execution.",
+        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Read scenarios. Use candidates with distinct scenario ids for paged side-by-side values and margins, or compareScenarios with left and right scenario IDs. Add exploration.fromScenario to try a saved design. An exact trial joins the candidates matrix when both requests are supplied. Read attention.candidateShelf for the visible selection. Pass tabIds with one or two IDs from attention.tabs to read or compare worksheet scopes or dashboard model IDs and connections. Read attention.presentation for zoom and model detail overrides. Pass inspector: {id} for direct links and fold state. Use xray: {id} to trace inputs, equations, consumers, plots and checks through folded worksheet math. Pass plotModel: {plot} to preview createModelFromPlot, or modelControls: {model} to read adjustable inputs, values, units and suggested ranges. Pass exploration with a worksheet input ID, low and high in authored units and optional output equation ID, step and matching unit to sample the response. Add an in-range value and optional reference to compare downstream results and checks in exploration.trial.rows. Hold additional inputs with exploration.others, each with an input ID, value and optional reference in its own authored unit. Read attention.workspaceStyle and attention.exploration for the active Focus trial. Built-in chat offers this range for the user to open in Vary. Read worksheetModels[].appearance and pass exteriorSources: {model,kind} for eligible equation, response or artifact IDs. Pass layout: {} to preview organizeWorkspace or specify layout.scope (worksheet model ID) or layout.width (320–5000 canvas pixels). Read liveViews and pass liveView:{id} for its configuration and paged selection. Include panel to inspect values, units and paged rows. Include a one-based result row to page contributing source records. Pass investigation with a plot or CSV ID to read its views, selection, design map, components, designOptions, suggested.space, and saved Design Space results and rankings. Read capabilities.canvas.investigations.designSpace for setDesignSpace and keepDesignPoint. Discover datasets, their csvView, and linked measurement sources. For indexedDatasets pass indexedCsv with dataset and optional zero-based columns for paged rows, or view for sampled points. Read indexedDatasets[].links for linked IDs, driver and its selection. Pass indexedCsv.analysis with a full analysis to preview, or true for the saved query. Both honor the peer filter when indexedCsv.filteredBy is present. For a saved analysis with model, use indexedCsv:{dataset,fit:true} to discover observation columns and adjustable parameters, then indexedCsv:{dataset,fit:{observed,parameters,unit?}} to preview a worksheet fit. Read capabilities.canvas.indexedFit before using applyIndexedFit. Read indexedDatasets[].bindings for live worksheet quantities. Include indexedCsv.metrics with an analysis to preview statistics or fits on filtered records including the active selection on its driver. Add membersOf for a grouped result row or buckets to sample visual marks. Pass csvChart with a dataset ID for paged chart values or histogram bins. For a histogram include csvBin with a zero-based bin index for paged one-based source rows. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or artifact execution.",
       parameters: {
         type: "object",
         properties: {
@@ -206,6 +206,21 @@ export function canvasTools(
           },
           csvChart: { type: "string", minLength: 1, maxLength: 160 },
           csvBin: { type: "integer", minimum: 0 },
+          candidates: {
+            type: "object",
+            properties: {
+              ids: {
+                type: "array",
+                description:
+                  "Saved scenario IDs for comparison, in column order. Supply an exact exploration to also include the trial.",
+                items: { type: "string", minLength: 1, maxLength: 160 },
+                uniqueItems: true,
+                minItems: 1,
+              },
+            },
+            required: ["ids"],
+            additionalProperties: false,
+          },
           compareScenarios: {
             type: "object",
             properties: {
@@ -233,6 +248,13 @@ export function canvasTools(
           exploration: {
             type: "object",
             properties: {
+              fromScenario: {
+                type: "string",
+                minLength: 1,
+                maxLength: 160,
+                description:
+                  "Seed the trial with the assignments of this scenario ID. Override individual values with value and others. The primary value must fit the range.",
+              },
               input: { type: "string", minLength: 1, maxLength: 160 },
               output: { type: "string", minLength: 1, maxLength: 160 },
               low: { type: "number" },

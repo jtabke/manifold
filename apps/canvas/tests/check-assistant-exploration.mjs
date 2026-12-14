@@ -55,6 +55,17 @@ try {
     .properties.exploration;
   assert.deepEqual(schema.required, ["input", "low", "high"]);
   assert.equal(schema.additionalProperties, false);
+  assert.equal(schema.properties.fromScenario.type, "string");
+  const shelf = mcpTools.find((t) => t.name === "inspect_canvas").inputSchema
+    .properties.candidates;
+  assert.deepEqual(shelf.required, ["ids"]);
+  assert.equal(shelf.properties.ids.uniqueItems, true);
+  assert.equal(shelf.properties.ids.minItems, 1);
+  assert.equal(shelf.additionalProperties, false);
+  assert.match(
+    assistant.tool("sweep", "capabilities", {}).canvas.designScenarios,
+    /candidateShelf.*candidates.*fromScenario.*keepInputs/,
+  );
   assert.equal(schema.properties.value.type, "number");
   assert.equal(schema.properties.reference.type, "number");
   assert.deepEqual(schema.properties.others.items.required, ["input", "value"]);
@@ -68,6 +79,11 @@ try {
     tools.find((t) => t.name === "inspect_canvas").parameters.properties
       .exploration,
     schema,
+  );
+  assert.deepEqual(
+    tools.find((t) => t.name === "inspect_canvas").parameters.properties
+      .candidates,
+    shelf,
   );
   const request = { input: supply, low: 12, high: 20, unit: "V", step: 0.5 };
   const preview = inspect(request);
@@ -236,6 +252,7 @@ try {
     ...request,
     others: [{ input: resistance, value: 0 }],
   });
+  assert.equal(unresolved.trial.keepInputs, undefined);
   assert.match(unresolved.response.error, /zero/i);
   assert.match(unresolved.trial.rows[0].trial.error, /zero/i);
   assert.ok(!("reference" in unresolved.trial.rows[0]));
@@ -355,6 +372,160 @@ try {
   } finally {
     mcp.close();
   }
+
+  // Save, compare and branch through the real edit and read interfaces.
+  assistant.begin("candidates", "reviewed-edits");
+  const call = (tool, args = {}) => assistant.tool("candidates", tool, args);
+  const save = (name, inputs) => {
+    const result = call("prepare_edit", {
+      explanation: "Save a trial without switching the working design",
+      batch: {
+        expectedDocumentId: session.document.id,
+        edits: [{ operation: "saveScenario", name, inputs }],
+      },
+    });
+    assistant.apply(result.id);
+    return call("inspect_canvas").scenarios.find((c) => c.label === name).id;
+  };
+  const seed = save("Light", [
+    { region: supply, text: "supply = 13 V" },
+    { region: resistance, text: "resistance = 10 ohm" },
+    { region: thermal, text: "thermal = 30 degC" },
+    { region: width, text: "width = 5 mm" },
+  ]);
+  const loaded = { ...request, fromScenario: seed };
+  const original = session.document;
+  const recall = call("inspect_canvas", { exploration: loaded }).exploration;
+  assert.equal(recall.fromScenario, seed);
+  assert.equal(recall.trial.value, 13);
+  assert.equal(
+    recall.trial.others.find((axis) => axis.input === thermal).value,
+    30,
+  );
+  assert.equal(
+    recall.trial.others.find((axis) => axis.input === width).value,
+    5,
+  );
+  assert.ok(Math.abs(recall.response.points[0].y - 14.4) < 1e-12);
+  assert.equal(
+    recall.trial.rows.find((r) => r.id === power).trial.value,
+    "16.9 W",
+  );
+  const trialRequest = {
+    ...loaded,
+    value: 15,
+    others: [{ input: resistance, value: 9 }],
+  };
+  const withTrial = call("inspect_canvas", {
+    candidates: { ids: ["original", seed] },
+    exploration: trialRequest,
+  });
+  const matrix = withTrial.candidates;
+  assert.deepEqual(
+    matrix.columns.map((c) => c.id),
+    ["trial", "original", seed],
+  );
+  assert.equal(matrix.columns[0].trial, true);
+  assert.equal(matrix.columns[1].active, true);
+  assert.deepEqual(
+    matrix.rows.find((r) => r.id === power).cells.map((c) => c.value),
+    ["25 W", "18 W", "16.9 W"],
+  );
+  assert.deepEqual(
+    matrix.rows.find((r) => r.id === check).cells.map((c) => c.pass),
+    [false, true, true],
+  );
+  assert.equal(withTrial.exploration.trial.others.length, 3);
+  assert.equal(withTrial.exploration.trial.keepInputs.length, 4);
+  assert.equal(withTrial.exploration.working, undefined);
+  assert.equal(withTrial.working, undefined);
+  for (const candidates of [
+    { ids: [] },
+    { ids: [seed, seed] },
+    { ids: [seed, "missing"] },
+    { ids: seed },
+    { ids: [null] },
+    { ids: [seed], apply: true },
+  ])
+    assert.throws(() => call("inspect_canvas", { candidates }));
+  for (const overrides of [
+    { fromScenario: "unknown" },
+    { fromScenario: null },
+    { low: 14 },
+    { unit: "kg" },
+    { others: [{ input: resistance, value: 8, unit: "V" }] },
+  ])
+    assert.throws(() =>
+      call("inspect_canvas", { exploration: { ...loaded, ...overrides } }),
+    );
+  assert.equal(session.document, original);
+  const branch = save("Lighter", withTrial.exploration.trial.keepInputs);
+  assert.equal(session.state.active, "original");
+  const candidates = { ids: [seed, branch, "original"] };
+  const table = call("inspect_canvas", { candidates }).candidates;
+  assert.deepEqual(
+    table.columns.map((c) => c.id),
+    candidates.ids,
+  );
+  assert.deepEqual(
+    table.rows.find((r) => r.id === power).cells.map((c) => c.value),
+    ["16.9 W", "25 W", "18 W"],
+  );
+  assert.deepEqual(
+    table.rows.find((r) => r.id === width).cells.map((c) => c.value),
+    ["5 mm", "5 mm", "3 mm"],
+  );
+  assert.deepEqual(
+    table.rows.find((r) => r.id === thermal).cells.map((c) => c.value),
+    ["30 °C", "30 °C", "25 °C"],
+  );
+  const reader = createMcpCanvas(
+    session,
+    { read: () => ({}) },
+    {
+      inspect: () => ({
+        candidateShelf: {
+          open: true,
+          scenarioIds: candidates.ids,
+          filter: "all",
+          query: "",
+        },
+      }),
+    },
+    { scope: "read" },
+  );
+  try {
+    const page = await reader.call("read", "inspect_canvas", {
+      candidates,
+      offset: 1,
+      limit: 2,
+    });
+    assert.deepEqual(page.attention.candidateShelf.scenarioIds, candidates.ids);
+    assert.deepEqual(page.candidates.rows, table.rows.slice(1, 3));
+    assert.deepEqual(page.candidates.pagination, {
+      offset: 1,
+      limit: 2,
+      total: table.rows.length,
+      hasMore: true,
+    });
+    const same = await reader.call("read", "inspect_canvas", {
+      exploration: loaded,
+    });
+    assert.deepEqual(same.exploration.trial, recall.trial);
+    await assert.rejects(
+      reader.call("read", "inspect_canvas", {
+        candidates: { ids: ["missing"] },
+      }),
+    );
+  } finally {
+    reader.close();
+  }
+  session.undo();
+  assert.deepEqual(
+    call("inspect_canvas").scenarios.map((c) => c.id),
+    ["original", seed],
+  );
+  assistant.end("candidates");
 } finally {
   assistant.close();
   session.dispose();

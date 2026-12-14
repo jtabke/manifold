@@ -59,9 +59,10 @@ import {
 } from "../agent.ts";
 import { bindLiveWorkspace } from "../headless.ts";
 import {
-  inspectExploration,
+  evaluateExploration,
   type AssistantExploration,
 } from "./assistantExploration.ts";
+import { candidateComparison } from "./candidateDesigns.ts";
 import { compareScenarios } from "./designScenarios.ts";
 import { dashboardConnections } from "./dashboardConnections.ts";
 import { sameJson } from "./immutableJson.ts";
@@ -274,7 +275,6 @@ const definitions = {
       name: worksheetModelName,
       inputs: {
         type: "array",
-        maxItems: 50,
         items: {
           type: "object",
           properties: {
@@ -710,7 +710,7 @@ export function assistantCapabilities() {
     ...base,
     canvas: {
       designScenarios:
-        "inspect_canvas lists scenarios and the active ID. Pass compareScenarios: {left,right} using distinct IDs to inspect changed values, checks and margins. saveScenario takes a unique name and inputs [{region,text}] with up to 50 compatible worksheet assignments. The active design stays unchanged. selectScenario switches the working scenario. promoteScenario copies compatible inputs to Original, activates Original and retains the named scenario. Use the reviewed edit workflow. In chat only the user can switch visual overlays, keep a proposal, apply or dismiss it.",
+        "inspect_canvas lists scenarios and the active ID. For the candidate shelf, read attention.candidateShelf when open (scenarioIds, filter, query). Pass candidates: {ids:[scenario IDs]} for side-by-side readings in that order. Follow candidates.pagination with offset and limit. Combine with exploration to prepend a temporary trial. Explore candidate with exploration.fromScenario to seed a trial. Save candidate with saveScenario and trial.keepInputs. Back to trial, filtering, and visual layout are personal controls. Pass compareScenarios: {left,right} using distinct IDs to inspect changed values, checks and margins. saveScenario takes a unique name and inputs [{region,text}] with compatible worksheet assignments. The active design stays unchanged. selectScenario switches the working scenario. promoteScenario copies compatible inputs to Original, activates Original and retains the named scenario. Use the reviewed edit workflow. In chat only the user can switch visual overlays, keep a proposal, apply or dismiss it.",
       coordinates:
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Group only objects in the same worksheet scope. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
       requestFocus:
@@ -726,7 +726,7 @@ export function assistantCapabilities() {
       plotModel:
         "Preview a live plot's proposed model with inspect_canvas and plotModel: {plot}. Review members, equations, checks, shared sources left outside and required ports. createModelFromPlot takes the plot ID or creation alias and creates a folded worksheet model with the original plot as its response exterior. Omit name, inputs, outputs and at to use the plan. Supply complete port lists when overriding them. Use as for a model alias.",
       exploration:
-        "Pass exploration: {input,low,high,step?,unit?,output?,value?,reference?,others?} to inspect_canvas for a temporary worksheet range. Include value to evaluate an exact in-range trial and optional reference to compare. Hold additional distinct inputs with others: [{input,value,unit?,low?,high?,step?,reference?}] in each input’s authored units. The sweep varies only input. trial.others reports normalized values and ranges. A reference on any input compares the entire design, defaulting omitted references to accepted values. Follow exploration.trial.pagination with offset and limit for affected equation values and check margins in trial.rows. Read attention.workspaceStyle for focus or standard. attention.exploration reports active input, bounds, value and optional Focus output, reference and others. Reuse those fields in exploration to inspect the same trial, omitting the focus flag. Use stable worksheet IDs and the input’s authored units. An optional downstream equation selects the response. Read derived response points and gaps, never infer safety or a continuous guarantee from samples. In built-in chat the last valid range in a completed turn offers the user an Explore button. Only the user can open, accept, keep or cancel this preview. For a requested persistent change, submit updateEquation edits together in one guarded batch or use saveScenario with all changed assignments through the existing edit workflow.",
+        "Pass exploration: {input,low,high,step?,unit?,output?,value?,reference?,others?,fromScenario?} to inspect_canvas for a temporary worksheet range. Optional fromScenario seeds the primary and held input values from a saved design ID. Explicit values take precedence. Choose bounds containing the requested point. Use trial.keepInputs when available as inputs for saveScenario. Include value to evaluate an exact in-range trial and optional reference to compare. Hold additional distinct inputs with others: [{input,value,unit?,low?,high?,step?,reference?}] in each input’s authored units. The sweep varies only input. trial.others reports normalized values and ranges. A reference on any input compares the entire design, defaulting omitted references to accepted values. Follow exploration.trial.pagination with offset and limit for affected equation values and check margins in trial.rows. Read attention.workspaceStyle for focus or standard. attention.exploration reports active input, bounds, value and optional Focus output, reference and others. Reuse those fields in exploration to inspect the same trial, omitting the focus flag. Use stable worksheet IDs and the input’s authored units. An optional downstream equation selects the response. Read derived response points and gaps, never infer safety or a continuous guarantee from samples. In built-in chat the last valid range in a completed turn offers the user an Explore button. Only the user can open, accept, keep or cancel this preview. For a requested persistent change, submit updateEquation edits together in one guarded batch or use saveScenario with all changed assignments through the existing edit workflow.",
       modelControls:
         "Use inspect_canvas with modelControls: {model} for adjustable inputs on response and parameter exteriors. Read items and follow modelControls.pagination with offset and limit. Values and suggested low, high and step use the displayed input units. Inspect the original input ID with inspect_workspace and edit its assignment using updateEquation, preserving its name and units. Drag previews are temporary.",
       modelAppearance:
@@ -1061,6 +1061,7 @@ export function summarizeCanvas(
     "limit",
     "deletionIds",
     "compareScenarios",
+    "candidates",
     "liveView",
     "goal",
     "investigation",
@@ -1228,11 +1229,11 @@ export function summarizeCanvas(
     fields(request, ["plot"]);
     plotModel = session.planModelFromPlot(text(request.plot));
   }
-  let exploration;
+  let evaluation;
   if (Object.hasOwn(options, "exploration")) {
     const request = object(options.exploration);
     const keys = ["input", "value", "unit", "low", "high", "step", "reference"];
-    fields(request, [...keys, "output", "others"]);
+    fields(request, [...keys, "output", "others", "fromScenario"]);
     const readAxis = (axis: Record<string, unknown>) => {
       const { low, high, step, value, reference, unit } = axis;
       if (
@@ -1269,7 +1270,7 @@ export function summarizeCanvas(
         throw Error("Provide a trial value for each other input.");
       return { ...other, value: other.value };
     });
-    exploration = inspectExploration(
+    evaluation = evaluateExploration(
       session.state,
       session.document.id,
       {
@@ -1277,12 +1278,38 @@ export function summarizeCanvas(
         low: axis.low,
         high: axis.high,
         output: request.output === undefined ? undefined : text(request.output),
+        fromScenario:
+          request.fromScenario === undefined
+            ? undefined
+            : text(request.fromScenario),
         others,
       },
       Number(offset),
       Number(limit),
     );
   }
+  let candidates;
+  if (Object.hasOwn(options, "candidates")) {
+    const request = object(options.candidates);
+    fields(request, ["ids"]);
+    if (!Array.isArray(request.ids))
+      throw Error("Choose a list of saved design IDs.");
+    candidates = candidateComparison(
+      session.state,
+      request.ids.map(text),
+      evaluation?.working,
+    );
+  }
+  const pageRows = <T extends { rows: unknown[] }>(matrix: T) => ({
+    ...matrix,
+    rows: matrix.rows.slice(Number(offset), Number(offset) + Number(limit)),
+    pagination: {
+      offset,
+      limit,
+      total: matrix.rows.length,
+      hasMore: Number(offset) + Number(limit) < matrix.rows.length,
+    },
+  });
   let modelControls;
   if (Object.hasOwn(options, "modelControls")) {
     const request = object(options.modelControls);
@@ -1526,27 +1553,12 @@ export function summarizeCanvas(
       },
     ),
     ...(measurement ? { measurement } : {}),
-    ...(comparison
-      ? {
-          comparison: {
-            ...comparison,
-            rows: comparison.rows.slice(
-              Number(offset),
-              Number(offset) + Number(limit),
-            ),
-            pagination: {
-              offset,
-              limit,
-              total: comparison.rows.length,
-              hasMore: Number(offset) + Number(limit) < comparison.rows.length,
-            },
-          },
-        }
-      : {}),
+    ...(comparison ? { comparison: pageRows(comparison) } : {}),
+    ...(candidates ? { candidates: pageRows(candidates) } : {}),
     ...(tabViews ? { tabViews } : {}),
     ...(plotModel ? { plotModel } : {}),
     ...(modelControls ? { modelControls } : {}),
-    ...(exploration ? { exploration } : {}),
+    ...(evaluation ? { exploration: evaluation.exploration } : {}),
     ...(choices ? { exteriorSources: choices } : {}),
     ...(inspector ? { inspector } : {}),
     ...(xray ? { xray } : {}),

@@ -9,6 +9,7 @@ import {
   type VariationRange,
 } from "./exploration.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
+import { candidatePoint } from "./candidateDesigns.ts";
 import { scenarioReading } from "./designScenarios.ts";
 import {
   affectedRows,
@@ -36,7 +37,8 @@ type OtherInput = Partial<RequestedRange> & {
  * solver, including the offset for temperatures, works in base units. */
 export function explorationRange(
   page: Page,
-  request: RequestedRange | OtherInput,
+  request: Partial<RequestedRange> & { input: string },
+  seed?: number,
 ) {
   const { input } = request;
   const p = project(page);
@@ -50,7 +52,7 @@ export function explorationRange(
   // An input held during a sweep still needs a usable range when selected
   // as the next axis. Extend only omitted bounds to include its trial point.
   const defaults = variationRange(s, q);
-  const point = request.value ?? unit.fromBase(q.value);
+  const point = request.value ?? unit.fromBase(seed ?? q.value);
   const low = request.low ?? Math.min(unit.fromBase(defaults.low), point);
   const high = request.high ?? Math.max(unit.fromBase(defaults.high), point);
   const span = high - low;
@@ -126,25 +128,44 @@ export function explorationEffects(
   });
 }
 
-export function inspectExploration(
+/** Keep the temporary page local to the canvas adapter. Only the derived
+ * readings go to the caller. The same point can join the candidate matrix. */
+export function evaluateExploration(
   page: Page,
   documentId: string,
   request: RequestedRange & {
     output?: string;
+    fromScenario?: string;
     others?: OtherInput[];
   },
   offset = 0,
   limit = 100,
 ) {
-  const { input, low, high, value, others = [] } = request;
+  const { input, low, high, value, others = [], fromScenario } = request;
+  const seed =
+    fromScenario === undefined
+      ? undefined
+      : new Map(
+          candidatePoint(page, fromScenario).map((point) => [
+            point.input,
+            point.value,
+          ]),
+        );
+  const explicit = new Set([input, ...others.map((o) => o.input)]);
+  if (explicit.size !== others.length + 1)
+    throw Error("Choose distinct trial inputs.");
   const compare =
     request.reference !== undefined ||
     others.some((other) => other.reference !== undefined);
-  const normalize = (axis: RequestedRange | OtherInput) => {
-    const resolved = explorationRange(page, axis);
+  const normalize = (axis: Partial<RequestedRange> & { input: string }) => {
+    const saved = seed?.get(axis.input);
+    const resolved = explorationRange(page, axis, saved);
     const { unit, low, high, step, current, start } = resolved;
     const trial =
-      axis.value ?? boundedValue(unit.fromBase(current), { low, high, step });
+      axis.value ??
+      (seed
+        ? unit.fromBase(saved ?? current)
+        : boundedValue(unit.fromBase(current), { low, high, step }));
     if (!Number.isFinite(trial) || trial < low || trial > high)
       throw Error("Choose a finite trial value within the exploration range.");
     const reference = compare
@@ -156,7 +177,12 @@ export function inspectExploration(
       ...resolved,
       point: {
         input: axis.input,
-        value: axis.value === undefined ? start : unit.toBase(trial),
+        value:
+          axis.value === undefined
+            ? seed
+              ? (saved ?? current)
+              : start
+            : unit.toBase(trial),
       },
       held: {
         input: axis.input,
@@ -177,9 +203,11 @@ export function inspectExploration(
   const primary = normalize(request);
   const { name, unit, range, start, current, step } = primary;
   const companions = others.map(normalize);
+  for (const id of seed?.keys() ?? [])
+    if (!explicit.has(id)) companions.push(normalize({ input: id }));
   const axes = [primary, ...companions];
   const working =
-    value !== undefined || compare || companions.length
+    seed || value !== undefined || compare || companions.length
       ? previewValues(
           page,
           axes.map((axis) => axis.point),
@@ -241,8 +269,15 @@ export function inspectExploration(
           )
         : undefined,
     );
+    const preview = project(working);
+    const keepInputs = axes.flatMap(({ point: { input: region } }) =>
+      preview.texts[region] === p.texts[region]
+        ? []
+        : [{ region, text: preview.texts[region] }],
+    );
     trial = {
       value: primary.display.value,
+      ...(!rows.some((row) => row.trial.error) ? { keepInputs } : {}),
       ...(compare ? { reference: primary.display.reference } : {}),
       ...(companions.length
         ? {
@@ -261,8 +296,9 @@ export function inspectExploration(
       },
     };
   }
-  return {
+  const exploration = {
     documentId,
+    ...(fromScenario === undefined ? {} : { fromScenario }),
     contextId: page.active,
     input,
     name,
@@ -276,8 +312,11 @@ export function inspectExploration(
     ...(response ? { response } : {}),
     ...(trial ? { trial } : {}),
   };
+  return { exploration, working };
 }
-export type AssistantExploration = ReturnType<typeof inspectExploration>;
+export type AssistantExploration = ReturnType<
+  typeof evaluateExploration
+>["exploration"];
 
 /** Separate live slider state from the accepted worksheet used for reads. */
 export function activeExploration(
