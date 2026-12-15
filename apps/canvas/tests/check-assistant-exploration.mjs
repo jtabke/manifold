@@ -191,6 +191,19 @@ try {
     caps.robustSearch,
     /candidates\.robustSearch.*robustnessInputs.*attention\.candidateShelf\.robustSearch.*contributions.*exploration.*keepInputs/,
   );
+  const assumptionSchema = shelf.properties.assumptionDiscovery;
+  assert.deepEqual(assumptionSchema.required, [
+    ...optimizeSchema.required,
+    "expansion",
+  ]);
+  assert.equal(assumptionSchema.additionalProperties, false);
+  assert.equal(assumptionSchema.properties.expansion.exclusiveMinimum, 0);
+  for (const [key, field] of Object.entries(optimizeSchema.properties))
+    assert.deepEqual(assumptionSchema.properties[key], field);
+  assert.match(
+    caps.assumptionDiscovery,
+    /candidates\.assumptionDiscovery.*expansion.*attention\.candidateShelf\.assumptionDiscovery.*reference.*alternatives\.items.*measurements\.items.*partial.*exploration.*keepInputs/,
+  );
   assert.deepEqual(shelf.properties.robustnessInputs.required, ["plot"]);
   assert.equal(
     shelf.properties.robustnessInputs.properties.output.type,
@@ -1530,6 +1543,123 @@ try {
   for (const args of invalidSearch)
     assert.throws(() => call("inspect_canvas", args));
   assert.equal(session.document, savedStudy);
+  // The upper nominal bound is 0.1 V short. Test a single extension
+  // against unchanged cases and offsets, and inspect a narrower deviation
+  // separately on the original reference.
+  const assumptionDiscovery = {
+    ...robustSearch,
+    inputs: [{ input: supply, low: 9, high: 10.5, unit: "V" }],
+    expansion: 0.2,
+  };
+  const diagnose = (settings, options = {}) =>
+    call("inspect_canvas", {
+      candidates: { ids: shortlist.ids, assumptionDiscovery: settings },
+      exploration: gridTrial,
+      ...options,
+    }).candidates.assumptionDiscovery;
+  const findings = diagnose(assumptionDiscovery);
+  assert.equal(findings.reference.matched, false);
+  assert.equal(findings.reference.exploration.value, 10.5);
+  assert.equal(findings.reference.exploration.high, 10.5);
+  assert.equal(findings.reference.exploration.others[0].value, 4);
+  assert.equal(
+    previewOptimized(findings.reference).candidates.robustness.rows[0].corners
+      .worst.value,
+    findings.reference.worst,
+  );
+  assert.equal(findings.alternatives.pagination.total, 1);
+  const [expanded] = findings.alternatives.items;
+  assert.equal(expanded.input, supply);
+  assert.equal(expanded.side, "high");
+  assert.equal(expanded.before, 10.5);
+  assert.ok(expanded.after >= 10.6 - 1e-9 && expanded.after <= 10.8);
+  assert.equal(expanded.matched, true);
+  assert.equal(expanded.exploration.high, expanded.after);
+  assert.equal(expanded.exploration.value, expanded.after);
+  assert.equal(expanded.exploration.low, 9);
+  const expandedPreview = previewOptimized(expanded);
+  const expandedRow = expandedPreview.candidates.robustness.rows[0];
+  assert.equal(expandedRow.corners.worst.value, expanded.worst);
+  assert.equal(expandedRow.corners.passed, 4);
+  assert.equal(expandedRow.passed, conditions.samples);
+  assert.equal(expandedPreview.exploration.trial.others[0].value, 4);
+  const [sensitive, unchanged] = findings.measurements.items;
+  assert.equal(sensitive.input, supply);
+  assert.equal(sensitive.matched, true);
+  assert.ok(sensitive.scale > 0 && sensitive.scale < 1);
+  assert.equal(sensitive.low, -sensitive.scale);
+  assert.equal(sensitive.high, sensitive.scale);
+  const narrowed = call("inspect_canvas", {
+    exploration: findings.reference.exploration,
+    candidates: {
+      ids: ["original"],
+      robustness: {
+        ...conditions,
+        ranges: conditions.ranges.map((range) =>
+          range.input === sensitive.input
+            ? { ...range, low: sensitive.low, high: sensitive.high }
+            : range,
+        ),
+      },
+    },
+  }).candidates.robustness.rows[0];
+  assert.equal(narrowed.corners.worst.value, sensitive.worst);
+  assert.equal(narrowed.corners.passed, 4);
+  assert.equal(narrowed.passed, conditions.samples);
+  assert.equal(unchanged.input, width);
+  assert.equal(unchanged.scale, null);
+  const otherPage = diagnose(assumptionDiscovery, { limit: 1, offset: 1 });
+  assert.deepEqual(otherPage.measurements.items, [unchanged]);
+  assert.equal(otherPage.measurements.pagination.total, 2);
+  assert.deepEqual(otherPage.alternatives.items, []);
+  assert.deepEqual(otherPage.reference, findings.reference);
+  // The opposite extension must replay all held settings from a saved design.
+  const lowerBound = diagnose({
+    ...assumptionDiscovery,
+    from: seed,
+    inputs: [
+      { input: width, low: 3, high: 5, unit: "mm" },
+      { input: supply, low: 11.25, high: 13.25, unit: "V" },
+    ],
+  }).alternatives.items[0];
+  assert.equal(lowerBound.side, "low");
+  assert.equal(lowerBound.exploration.input, supply);
+  assert.equal(lowerBound.exploration.others[0].input, width);
+  assert.equal(lowerBound.exploration.low, lowerBound.after);
+  assert.equal(lowerBound.exploration.high, 13.25);
+  assert.equal(lowerBound.exploration.fromScenario, seed);
+  assert.deepEqual(
+    new Set(
+      previewOptimized(lowerBound).exploration.trial.keepInputs.map(
+        (a) => a.region,
+      ),
+    ),
+    new Set([supply, resistance, width, thermal]),
+  );
+  const invalidDiscovery = [
+    ...invalidSearch.map(({ candidates, ...options }) => ({
+      ...options,
+      candidates: {
+        ids: candidates.ids,
+        assumptionDiscovery: { ...candidates.robustSearch, expansion: 0.2 },
+      },
+    })),
+    ...[
+      null,
+      robustSearch,
+      ...[0, -1, "0.2", null].map((expansion) => ({
+        ...assumptionDiscovery,
+        expansion,
+      })),
+    ].map((request) => ({
+      candidates: { ids: shortlist.ids, assumptionDiscovery: request },
+      exploration: gridTrial,
+    })),
+  ];
+  for (const args of invalidDiscovery)
+    assert.throws(() => call("inspect_canvas", args));
+  assert.throws(() => optimize(assumptionDiscovery));
+  assert.equal(session.document, savedStudy);
   const invalidRobustness = [
     null,
     {},
@@ -1963,6 +2093,7 @@ try {
           tradeSpace: { ...tradeSpace, scope, check, selected: "trial" },
           robustness,
           robustSearch,
+          assumptionDiscovery,
         },
       }),
     },
@@ -1996,6 +2127,22 @@ try {
       trialPreview.candidates.robustness,
     );
     for (const args of invalidSearch) await assert.rejects(read(args));
+    assert.deepEqual(shelfState.assumptionDiscovery, assumptionDiscovery);
+    const repeatedFindings = await read({
+      candidates: {
+        ids: shelfState.scenarioIds,
+        assumptionDiscovery: shelfState.assumptionDiscovery,
+      },
+      exploration,
+    });
+    const replayed = repeatedFindings.candidates.assumptionDiscovery;
+    assert.deepEqual(replayed, findings);
+    const verified = await read({
+      exploration: replayed.alternatives.items[0].exploration,
+      candidates: { ids: ["original"], robustness: conditions },
+    });
+    assert.deepEqual(verified.candidates.robustness.rows[0], expandedRow);
+    for (const args of invalidDiscovery) await assert.rejects(read(args));
     const sampleReplay = await read({
       candidates: {
         ids: shelfState.scenarioIds,
@@ -2070,6 +2217,17 @@ try {
   assert.equal(session.document, savedStudy);
   // An explicit reviewed save must include the seed's unadjusted assignments.
   const beforeSave = session.state;
+  const adjustedId = save(
+    "Expanded voltage",
+    expandedPreview.exploration.trial.keepInputs,
+  );
+  const kept = call("inspect_canvas", {
+    candidates: { ids: [adjustedId], robustness: conditions },
+  }).candidates.robustness.rows[0];
+  assert.equal(kept.corners.worst.value, expanded.worst);
+  assert.equal(kept.passed, conditions.samples);
+  session.undo();
+  assert.deepEqual(session.state, beforeSave);
   const robustId = save(
     "Optimized voltage",
     savedPreview.exploration.trial.keepInputs,
@@ -2092,5 +2250,5 @@ try {
   session.dispose();
 }
 console.log(
-  "Agent exploration samples, joint targets, sensitivity comparisons, feasibility boundaries, candidate robustness, robust optimization and Focus trials verified through built-in and MCP reads, including exact values, references, units, check margins, pagination and no mutations.",
+  "Agent exploration samples, joint targets, sensitivity comparisons, feasibility boundaries, candidate robustness, robust optimization, assumption discovery and Focus trials verified through built-in and MCP reads, including exact values, references, units, check margins, pagination and no mutations.",
 );

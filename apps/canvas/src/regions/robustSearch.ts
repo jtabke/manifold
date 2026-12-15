@@ -168,11 +168,7 @@ const clamp = (x: number) => Math.max(0, Math.min(1, x));
 
 // Bounded direct search on a normalized box. Every proposal is a single
 // replayable design, scored across all baseline, draw and endpoint cases.
-export function robustSearch(
-  page: Page,
-  request: RobustSearchRequest,
-  trial?: Page,
-) {
+function runSearch(page: Page, request: RobustSearchRequest, trial?: Page) {
   if (
     !request ||
     !Array.isArray(request.inputs) ||
@@ -271,13 +267,19 @@ export function robustSearch(
     x: number[],
     originalPoint = false,
     restore?: { point: Point; index: number },
+    bounds = inputs,
   ): Point | undefined {
     const proposed = x.map((t, i) => ({
       input: inputs[i].input,
       value:
         restore && restore.index !== i
           ? restore.point.values[i].value
-          : axes[i].display(t),
+          : bounds === inputs
+            ? axes[i].display(t)
+            : Math.max(
+                bounds[i].low,
+                Math.min(bounds[i].high, axes[i].display(t)),
+              ),
     }));
     const next = originalPoint
       ? design
@@ -288,7 +290,7 @@ export function robustSearch(
     const current = project(next);
     const values: Value[] = [];
     const actual: number[] = [];
-    for (const [i, { input, low, high }] of inputs.entries()) {
+    for (const [i, { input, low, high }] of bounds.entries()) {
       const q = responseQuantity(current, input);
       if (!q) return;
       const value = axes[i].unit.fromBase(q.value);
@@ -305,13 +307,13 @@ export function robustSearch(
         ).text;
         if (text !== current.texts[input]) return;
       }
-      actual.push((value - low) / (high - low));
+      actual.push((value - inputs[i].low) / (inputs[i].high - inputs[i].low));
       values.push({ input, value, text: current.texts[input] });
     }
     const key = JSON.stringify(values.map((v) => v.value));
     const cached = measured.get(key);
     if (cached) return cached;
-    if (designs >= limit) return;
+    if (designs >= (bounds === inputs ? limit : limit * 2)) return;
     const reading = plan.evaluate(next, from, false);
     ++designs;
     const outcome = score(plan, request, reading);
@@ -465,12 +467,373 @@ export function robustSearch(
     movement: point.movement,
     contributions: explanations.get(point)!,
   }));
-  return immutable({
+  const result = immutable({
     baseline: initial.score,
     options: results,
     evaluations: designs * plan.perDesign,
     designs,
     inputs: axes.map((a) => a.info),
     objective: plan.objective,
+  });
+  return {
+    result,
+    plan,
+    test,
+    limit,
+    reference: choices[0] ?? (inBounds ? initial : best),
+    axes,
+    probe: (x: number[], bounds: typeof inputs) =>
+      measure(x, false, undefined, bounds),
+    count: () => designs,
+  };
+}
+
+export function robustSearch(
+  page: Page,
+  request: RobustSearchRequest,
+  trial?: Page,
+) {
+  return runSearch(page, request, trial).result;
+}
+
+export type AssumptionRequest = RobustSearchRequest & { expansion: number };
+type Measurement = {
+  input: string;
+  low: number;
+  high: number;
+  scale: number | null;
+  worst: number | null;
+  matched: boolean;
+};
+
+function proposal(point: Point) {
+  return {
+    ...point.score,
+    values: point.values,
+  };
+}
+
+type Side = "low" | "high";
+type Alternative = ReturnType<typeof proposal> & {
+  input: string;
+  side: Side;
+  before: number;
+  after: number;
+};
+
+type Budget = { remaining: number; partial: boolean };
+type Search = ReturnType<typeof runSearch>;
+function measureRanges(
+  page: Page,
+  base: RobustSearchRequest,
+  run: Search,
+  reference: ReturnType<typeof proposal>,
+  fixed: Page,
+  budget: Budget,
+) {
+  const { test } = run;
+  let retests = 0;
+  const measurements: Measurement[] = [];
+  const { matched } = reference;
+  // Keep a nonzero width so each measured pair can be replayed as a normal
+  // deviation range. A failed numerical solve is never a pass/fail reversal.
+  const endpoint = matched ? 2 : 1 / 1024;
+  function rescale(i: number, scale: number): Measurement | undefined {
+    if (!budget.remaining) {
+      budget.partial = true;
+      return;
+    }
+    budget.remaining--;
+    const range = test.ranges[i];
+    const low = range.low * scale,
+      high = range.high * scale;
+    const ranges = test.ranges.map((r, j) =>
+      j === i ? { ...r, low, high } : r,
+    );
+    try {
+      const changed = prepareRobustness(page, { ...test, ranges }, 1);
+      const reading = changed.evaluate(fixed, base.from, false);
+      retests++;
+      const outcome = score(changed, base, reading);
+      const flip =
+        reference.worst !== null &&
+        outcome.worst !== null &&
+        outcome.matched !== matched;
+      return {
+        input: range.input,
+        low,
+        high,
+        scale: flip ? scale : null,
+        worst: outcome.worst,
+        matched: outcome.matched,
+      };
+    } catch {
+      budget.partial = true;
+      return;
+    }
+  }
+  // Cover all inputs before spending the rest of the budget on precision.
+  const tested = test.ranges.map((_, i) => rescale(i, endpoint));
+  for (const [i, initial] of tested.entries()) {
+    if (!initial) continue;
+    // A midpoint can flip the verdict even when the outer probe is
+    // unresolved or a response turns back before reaching the endpoint.
+    let row = initial;
+    let near = 1;
+    const middle = rescale(i, matched ? 1.5 : 0.5);
+    if (middle?.scale) row = middle;
+    else if (middle && middle.worst !== null) near = matched ? 1.5 : 0.5;
+    for (let j = 0; j < 10 && row.scale !== null; j++) {
+      const mid = (near + row.scale) / 2;
+      const next = rescale(i, mid);
+      if (!next || next.worst === null) break;
+      if (next.scale === null) near = mid;
+      else row = next;
+    }
+    measurements.push(row);
+  }
+  const distance = (row: Measurement) =>
+    row.scale === null ? Infinity : Math.abs(1 - row.scale);
+  measurements.sort((a, b) => distance(a) - distance(b));
+
+  return { measurements, retests };
+}
+
+function relaxBounds(
+  run: Search,
+  inputs: RobustSearchRequest["inputs"],
+  expansion: number,
+  anchor: Point,
+  budget: Budget,
+  alternatives: Alternative[],
+): Point | undefined {
+  const reserve = Math.min(
+    Math.floor(budget.remaining / 2),
+    2 * run.test.ranges.length + 10,
+  );
+  const faces = inputs.flatMap((a, i) =>
+    (["low", "high"] as const).map((side) => ({ a, i, side })),
+  );
+  for (const [k, { a, i, side }] of faces.entries()) {
+    const sign = side === "high" ? 1 : -1;
+    const before = a[side];
+    const edge = before + sign * expansion * (a.high - a.low);
+    if (
+      !Number.isFinite(edge) ||
+      !Number.isFinite(run.axes[i].unit.toBase(edge)) ||
+      edge === before
+    )
+      throw Error(
+        "Choose an expansion within the numeric range of the worksheet.",
+      );
+    const bounds = inputs.map((v, j) => (j === i ? { ...a, [side]: edge } : v));
+    const bound = side === "high" ? 1 : 0;
+    const start = anchor.x.map((x, j) =>
+      j === i ? bound + sign * expansion : x,
+    );
+    let allowance = Math.floor(
+      (budget.remaining - reserve) / (faces.length - k),
+    );
+    if (allowance < 4) budget.partial = true;
+    if (!allowance) continue;
+    function visit(x: number[]) {
+      if (!budget.remaining || !allowance) return;
+      budget.remaining--;
+      allowance--;
+      try {
+        return run.probe(x, bounds);
+      } catch {
+        budget.partial = true;
+        return;
+      }
+    }
+    const vary = (x: number[], j: number, t: number) =>
+      x.map((v, n) => (n === j ? t : v));
+    let best: Point | undefined;
+    let previous: Point | undefined;
+    function consider(x: number[], release = false) {
+      const next = visit(x);
+      if (
+        next &&
+        (!best ||
+          quality(next, best) < 0 ||
+          (release && quality(next, best) === 0))
+      ) {
+        previous = best;
+        best = next;
+      }
+    }
+    // Move one face at a time. First release other active constraints by
+    // trying the endpoints of the *original* bounds, then retune locally.
+    consider(start);
+    // A tied endpoint can reveal an improvement masked by a second
+    // constraint at the starting point. Prefer it during this pass.
+    for (const b of [1, 0]) {
+      if (best?.score.matched) break;
+      for (
+        let j = 0;
+        j < inputs.length && allowance && !best?.score.matched;
+        j++
+      )
+        if (j !== i) consider(vary(start, j, b), true);
+      if (inputs.length > 2 && !best?.score.matched)
+        consider(start.map((v, j) => (j === i ? v : b)));
+    }
+    for (const step of [0.5, 0.25, 0.125]) {
+      if (best?.score.matched) break;
+      consider(vary(start, i, bound + sign * expansion * step));
+    }
+    for (
+      let step = 1 / 16;
+      step > 1e-6 && allowance && best && !best.score.matched;
+      step /= 2
+    ) {
+      for (
+        let j = 0;
+        j < inputs.length && allowance && !best.score.matched;
+        j++
+      ) {
+        if (j === i) {
+          if (inputs.length === 1) {
+            for (const direction of [-1, 1]) {
+              const fraction = clamp(
+                ((best.x[i] - bound) * sign) / expansion + direction * step,
+              );
+              if (fraction > 0)
+                consider(vary(best.x, i, bound + sign * expansion * fraction));
+              if (best.score.matched) break;
+            }
+          }
+          continue;
+        }
+        for (const direction of [-1, 1]) {
+          const v = clamp(best.x[j] + direction * step);
+          if (v !== best.x[j]) consider(vary(best.x, j, v));
+          if (best.score.matched) break;
+        }
+      }
+    }
+    if (!best) {
+      budget.partial = true;
+      continue;
+    }
+    if (!best.score.matched) continue;
+    let passing: Point = best;
+    // Return toward the nearest failed design on this face before shrinking
+    // the extension. This can recover a tightly coupled mass/energy trade.
+    if (previous && previous.x[i] === passing.x[i]) {
+      let miss: Point = previous;
+      for (let j = 0; j < 12 && allowance > 12; j++) {
+        const mid = visit(passing.x.map((v, n) => (v + miss.x[n]) / 2));
+        if (!mid) break;
+        if (mid.score.matched) passing = mid;
+        else miss = mid;
+      }
+    }
+    if (!allowance) {
+      budget.partial = true;
+      continue;
+    }
+    const inside = visit(vary(passing.x, i, bound));
+    if (!inside) {
+      budget.partial = true;
+      continue;
+    }
+    if (inside.score.matched) return inside;
+    let near = bound;
+    for (let j = 0; j < 14 && allowance; j++) {
+      const mid = (near + passing.x[i]) / 2;
+      const next = visit(vary(passing.x, i, mid));
+      if (!next) break;
+      if (next.score.matched) passing = next;
+      else near = mid;
+    }
+    const after = passing.values[i].value;
+    if ((after - before) * sign > 0)
+      alternatives.push({
+        ...proposal(passing),
+        input: a.input,
+        side,
+        before,
+        after,
+      });
+  }
+  const fraction = (item: Alternative) => {
+    const a = inputs.find((a) => a.input === item.input)!;
+    return Math.abs(item.after - item.before) / (a.high - a.low);
+  };
+  alternatives.sort((a, b) => fraction(a) - fraction(b));
+}
+/** Test one change to a nominal bound or a deviation range at a time.
+ * Requirements and case overrides are never changed. Each probe repeats the
+ * entire draw and endpoint plan. The follow-up gets one further search budget. */
+export function discoverAssumptions(
+  page: Page,
+  request: AssumptionRequest,
+  trial?: Page,
+) {
+  if (!(request?.expansion > 0) || !Number.isFinite(request.expansion))
+    throw Error(
+      "Enter a positive finite fraction of the design range to explore.",
+    );
+  const { expansion, ...base } = request;
+  const run = runSearch(page, base, trial);
+  const { result, plan, limit } = run;
+  let anchor = run.reference;
+  if (!anchor)
+    throw Error("No design in the specified bounds could be evaluated.");
+
+  const budget = { remaining: limit, partial: false };
+  const alternatives: Alternative[] = [];
+  if (!anchor.score.matched) {
+    const inside = relaxBounds(
+      run,
+      base.inputs,
+      expansion,
+      anchor,
+      budget,
+      alternatives,
+    );
+    if (inside) {
+      // Retuning may find a pass in the original box. Report that design
+      // instead and diagnose its own margins, without any bound changes.
+      anchor = inside;
+      alternatives.length = 0;
+    }
+  }
+  const reference = proposal(anchor);
+  // The starting point may have been authored in different units. Replay
+  // exact values using the active worksheet's input text format.
+  reference.values = anchor.values.map((v) => ({
+    ...v,
+    text: proposeValue(page, v.input, toBase(page, v).value).text,
+  }));
+  const fixed = previewValues(page, robustTrial(page, base, reference, trial));
+  const projection = project(fixed);
+  for (const [i, v] of reference.values.entries()) {
+    const q = responseQuantity(projection, v.input);
+    if (!q || run.axes[i].unit.fromBase(q.value) !== v.value)
+      throw Error(
+        "The reference design cannot be replayed in the working units.",
+      );
+  }
+  const { measurements, retests } = measureRanges(
+    page,
+    base,
+    run,
+    reference,
+    fixed,
+    budget,
+  );
+  const designs = run.count() + retests;
+  return immutable({
+    objective: result.objective,
+    inputs: result.inputs,
+    designs,
+    evaluations: designs * plan.perDesign,
+    reference,
+    alternatives,
+    measurements,
+    partial: budget.partial,
   });
 }

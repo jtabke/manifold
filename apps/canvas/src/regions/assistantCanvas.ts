@@ -35,7 +35,7 @@ import {
   robustnessInputs,
   type RobustnessRequest,
 } from "./candidateRobustness.ts";
-import { robustSearch } from "./robustSearch.ts";
+import { discoverAssumptions, robustSearch } from "./robustSearch.ts";
 import { jointBoundary } from "./jointBoundary.ts";
 import { necessaryBounds } from "./necessaryBounds.ts";
 import {
@@ -740,6 +740,8 @@ export function assistantCapabilities() {
         "Read inspect_canvas with candidates.ids and candidates.robustnessInputs:{plot,output?} using a plot in candidates.studies. Page inputs.items and outputs.items, then inspect objective for the selected output and unit. Use candidates.robustness:{plot,caseIndex,output?,ranges:[{input,low,high,unit?}],samples,seed,corners?,target?:{value,mode,unit?}}. Each authored-unit range is a deviation from each candidate after case overrides and must include zero. Use nominal 0, one case index or all. Optional atLeast or atMost uses the selected output's display unit. Include an exact exploration for the trial. Replay attention.candidateShelf.robustness with scenarioIds and attention.exploration without focus. Page robustness.rows in column order with offset and limit. Match attention.candidateShelf.selected by ID. To explore a driver use exploration.input with fromScenario for a saved design. Compare baseline to passed, failed and unresolved counts under shared stratified uniform draws with independent inputs. Inspect cases, worst and drivers. Set corners:true to also test every combination of low and high deviations. Read rows[].corners and corners.worst separately from random draws. Passing every corner leaves the interior unproven. Each driver resets just that deviation to zero on paired draws. flips counts rescued and lost passes. Report ranges, cases, seed and samples. These counts depend on the assumed ranges and do not establish a probability of success.",
       robustSearch:
         "Use inspect_canvas with candidates.ids and candidates.robustSearch. Discover editable inputs via candidates.robustnessInputs. Reuse the candidates.robustness settings, including ranges of deviations, and add from (an ID in candidates.ids or trial with an exact exploration) and inputs [{input,low,high,unit?}] with absolute bounds in authored units. Replay attention.candidateShelf.robustSearch with scenarioIds and the exact exploration without focus. Each fixed design faces the baseline, identical draws and optional corners across the selected cases. Read the starting baseline, page options using offset and limit, and compare matched, worst, limiting, movement and contributions. A finite search cannot prove optimality or infeasibility. Replay an option's complete exploration in inspect_canvas alongside candidates.robustness. Review exploration.trial.keepInputs before a reviewed saveScenario.",
+      assumptionDiscovery:
+        "Pass candidates.assumptionDiscovery with candidates.robustSearch settings plus expansion, a positive fraction of the nominal input width to probe beyond each bound. Replay attention.candidateShelf.assumptionDiscovery and scenarioIds with the exact trial exploration without focus if needed. Inspect reference for the best design found inside the bounds. Follow alternatives.items and measurements.items with offset and limit. Each alternative reports one bound changed from before to after, with other inputs allowed to move inside their bounds. Measurements scale one deviation range at the fixed reference. A null scale means no observed switch. Report partial results. Neither a miss nor an observed switch proves a limit. Replay reference or any alternative's exploration with the original candidates.robustness settings and use exploration.trial.keepInputs for a reviewed saveScenario.",
       coordinates:
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Group only objects in the same worksheet scope. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
       requestFocus:
@@ -1224,8 +1226,7 @@ function robustnessRequest(raw: unknown): RobustnessRequest {
   };
 }
 
-function inspectRobustSearch(
-  page: Page,
+function prepareRobustSearch(
   ids: string[],
   raw: unknown,
   evaluation?: ReturnType<typeof evaluateExploration>,
@@ -1238,11 +1239,7 @@ function inspectRobustSearch(
       "Choose a visible saved design or include an exact exploration for the trial.",
     );
   const inputs = targetInputs(axes);
-  const result = robustSearch(
-    page,
-    { ...robustnessRequest(settings), from, inputs },
-    evaluation?.working,
-  );
+  const request = { ...robustnessRequest(settings), from, inputs };
 
   // Keep the entire starting design in the replay, including a held trial
   // input that used to be the primary axis. Only nominal assignments belong
@@ -1259,26 +1256,31 @@ function inspectRobustSearch(
       ].filter((a) => !free.has(a.input))
     : [];
   const fromScenario = from === "trial" ? trial?.fromScenario : from;
-  return {
-    ...result,
-    options: result.options.map((option) => {
-      const [first, ...others] = option.values.map(({ input, value }, i) => ({
-        input,
-        value,
-        unit: result.inputs[i].unit,
-        low: inputs[i].low,
-        high: inputs[i].high,
-      }));
-      return {
-        ...option,
-        exploration: {
-          ...first,
-          ...(fromScenario !== undefined ? { fromScenario } : {}),
-          others: [...others, ...held],
-        },
-      };
-    }),
-  };
+  function replay<T extends { values: { input: string; value: number }[] }>(
+    option: T,
+    units: { unit: string }[],
+    primary = inputs[0].input,
+  ) {
+    const values = option.values.map(({ input, value }, i) => ({
+      input,
+      value,
+      unit: units[i].unit,
+      // A discovered design can exceed one original bound. Extend the
+      // preview just enough to include its verified nominal assignment.
+      low: Math.min(inputs[i].low, value),
+      high: Math.max(inputs[i].high, value),
+    }));
+    const first = values.find((v) => v.input === primary)!;
+    return {
+      ...option,
+      exploration: {
+        ...first,
+        ...(fromScenario !== undefined ? { fromScenario } : {}),
+        others: [...values.filter((v) => v !== first), ...held],
+      },
+    };
+  }
+  return { request, replay };
 }
 
 function inspectJointInputs(page: Page, raw: unknown) {
@@ -1780,6 +1782,7 @@ export function summarizeCanvas(
       "robustnessInputs",
       "robustness",
       "robustSearch",
+      "assumptionDiscovery",
     ]);
     if (!Array.isArray(request.ids))
       throw Error("Choose a list of saved design IDs.");
@@ -1823,18 +1826,51 @@ export function summarizeCanvas(
       : undefined;
     let search;
     if (Object.hasOwn(request, "robustSearch")) {
-      const result = inspectRobustSearch(
-        session.state,
+      const prepared = prepareRobustSearch(
         ids,
         request.robustSearch,
         evaluation,
       );
+      const result = robustSearch(session.state, prepared.request, trial);
       const { items, pagination } = portion(result.options);
-      search = { ...result, options: items, pagination };
+      search = {
+        ...result,
+        options: items.map((o) => prepared.replay(o, result.inputs)),
+        pagination,
+      };
+    }
+    let discovery;
+    if (Object.hasOwn(request, "assumptionDiscovery")) {
+      const { expansion, ...settings } = object(request.assumptionDiscovery);
+      if (
+        typeof expansion !== "number" ||
+        !Number.isFinite(expansion) ||
+        expansion <= 0
+      )
+        throw Error(
+          "Choose a positive expansion fraction for the design bounds.",
+        );
+      const prepared = prepareRobustSearch(ids, settings, evaluation);
+      const result = discoverAssumptions(
+        session.state,
+        { ...prepared.request, expansion },
+        trial,
+      );
+      const { items, pagination } = portion(result.alternatives);
+      discovery = {
+        ...result,
+        reference: prepared.replay(result.reference, result.inputs),
+        alternatives: {
+          items: items.map((o) => prepared.replay(o, result.inputs, o.input)),
+          pagination,
+        },
+        measurements: portion(result.measurements),
+      };
     }
     candidates = {
       ...matrix,
       ...(search ? { robustSearch: search } : {}),
+      ...(discovery ? { assumptionDiscovery: discovery } : {}),
       ...(available ? { robustnessInputs: available } : {}),
       ...(robustness ? { robustness } : {}),
       metrics: portion(candidateMetrics(session.state)),

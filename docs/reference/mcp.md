@@ -1833,6 +1833,72 @@ inputs and keeps case overrides and deviations out of the saved design.
 Use the replay's `exploration.trial.keepInputs` in a reviewed `saveScenario`
 edit to keep it. The search and preview leave the worksheet unchanged.
 
+### Test design bounds and prioritize measurements
+
+Use `inspect_canvas` with `candidates.assumptionDiscovery` to investigate
+a tight margin or a missed target. Start with the
+[robust search settings](#optimize-a-design-under-uncertainty) and add
+`expansion`, a positive fraction of each nominal input's range width.
+Use 0.1 for an **Extra range** of 10% in the canvas.
+To repeat an open diagnosis, copy `attention.candidateShelf.scenarioIds`
+and `attention.candidateShelf.assumptionDiscovery` to `candidates.ids`
+and `candidates.assumptionDiscovery`. For a trial, also pass the exact
+`attention.exploration` without `focus`.
+
+This example allows a probe up to 0.3 V beyond one end of a 1.5 V range.
+The same ±1 V deviation, current target and saved study checks apply to
+each design.
+
+```json
+{
+  "candidates": {
+    "ids": ["original"],
+    "assumptionDiscovery": {
+      "plot": "plot-id",
+      "caseIndex": "all",
+      "output": "current-id",
+      "target": { "mode": "atLeast", "value": 0.8, "unit": "A" },
+      "from": "original",
+      "inputs": [{ "input": "supply-id", "low": 9, "high": 10.5, "unit": "V" }],
+      "expansion": 0.2,
+      "ranges": [{ "input": "supply-id", "low": -1, "high": 1, "unit": "V" }],
+      "samples": 16,
+      "seed": 17,
+      "corners": true
+    }
+  }
+}
+```
+
+Read `candidates.assumptionDiscovery.reference` for the best design
+found within the original bounds. Check `matched`, `worst` and any
+`limiting` case. Follow `alternatives.pagination` and
+`measurements.pagination` separately using top-level `offset` and `limit`.
+
+- If the reference misses, `alternatives.items` lists passing designs found
+  by changing a single bound. Each entry identifies the `input`, `side`,
+  `before` and `after` in authored units. Other adjustable inputs can move
+  within their original bounds. Inspect all `values` before comparing.
+- `measurements.items` keeps the reference design fixed and scales both
+  ends of one deviation range at a time. The test narrows deviations on a
+  miss or widens them up to double on a pass. A `scale` of 0.9 means the
+  decision changed at 90% of the original deviations. A null `scale`
+  means no switch was observed. Check `worst` for unresolved readings.
+  The closest observed changes to 1 come first. To verify a reading, use
+  the reference exploration and replace just that input's deviation
+  `low` and `high` with the reported values.
+
+Review `partial` for incomplete testing. The estimates can miss solutions
+and do not establish minimum changes. A narrower tolerance needs evidence.
+Discovery leaves the saved study and its requirements unchanged.
+
+Preview the reference or any alternative with its full `exploration` and
+the original `candidates.robustness` settings, omitting `from`, `inputs`
+and `expansion`. For an alternative, the input whose bound changed is
+the primary axis. The preview includes the extended bound and held
+assignments. Use `exploration.trial.keepInputs` with a reviewed
+`saveScenario` to retain a nominal design.
+
 ## Configure linked plots and measured points
 
 Use `inspect_canvas.plots` to discover a worksheet plot. Call `inspect_plot` with
