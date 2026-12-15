@@ -28,7 +28,8 @@ parallelized by this option. The runner reports per-file elapsed time. On failur
 queuing work, cancels active siblings and retains stdout/stderr logs in the reported temporary
 directory; successful-run logs are removed. POSIX cancellation/timeout terminates the child
 process group, including descendant CLI processes; Windows uses direct-child termination.
-Default execution budgets are 60 seconds per local check (120 seconds for `check-agent-cli`),
+Default execution budgets are 60 seconds per local check (120 seconds for the multi-process
+`check-agent-cli` and `check-design-space-cli` suites),
 five minutes per browser check, and fifteen minutes for diagnostic workloads (`--diagnostic`
 or `MANIFOLD_DIAGNOSTIC=1` for multi-scale heap/timing benchmarks). Regular `--browser` runs
 reuse one runner-owned Playwright browser server (`MANIFOLD_BROWSER_WS_ENDPOINT`) with an

@@ -263,6 +263,10 @@ export const checks = names.map((name) => {
   const diagnostic =
     name === "check-drawing-performance-browser.mjs" ||
     name === "check-canvas-scene-performance-browser.mjs";
+  // These acceptance checks launch dozens of real CLI processes. Keep each
+  // process timeout and give the whole sequence a shared two-minute budget.
+  const cliSequence =
+    name === "check-agent-cli.mjs" || name === "check-design-space-cli.mjs";
   return {
     name,
     mode,
@@ -271,7 +275,7 @@ export const checks = names.map((name) => {
       ? 900000
       : mode === "browser"
         ? 300000
-        : name === "check-agent-cli.mjs"
+        : cliSequence
           ? 120000
           : 60000,
   };

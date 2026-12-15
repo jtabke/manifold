@@ -207,6 +207,12 @@ try {
         (check) => check.diagnostic,
       ),
     );
+    for (const name of ["check-agent-cli.mjs", "check-design-space-cli.mjs"])
+      assert.equal(checks.find((c) => c.name === name).timeoutMs, 120000);
+    assert.equal(
+      checks.find((c) => c.name === "check-math.mjs").timeoutMs,
+      60000,
+    );
     for (const check of checks)
       assert(Number.isInteger(check.timeoutMs) && check.timeoutMs > 0);
 
