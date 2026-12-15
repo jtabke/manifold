@@ -1361,6 +1361,68 @@ case. A case override wins even when that driver is allowed to move.
 To try another driver, add its `input`, `low`, `high` and `unit` to
 `jointTarget.inputs` and repeat the read. Preview and review edits as above.
 
+#### Compare changes to assumptions
+
+Use `inspect_canvas.jointSensitivity` to compare the original search with
+several ways to free more inputs. Supply the same `goals`, `inputs` and
+optional `study` as in `jointTarget`. Read `jointTargetInputs.items` to
+choose the additional inputs and review their bounds. Each entry in
+`groups` is an independent search that varies the baseline inputs plus the
+inputs in that group. To replay an open comparison, send
+`attention.jointSensitivity` alongside `attention.exploration` with the
+display-only `focus` flag removed.
+
+For example, a heater study might allow the supply to vary while holding
+the resistance and width fixed. This read tests changing resistance alone,
+width alone and both together under the same three operating conditions.
+
+```json
+{
+  "jointSensitivity": {
+    "goals": [
+      { "output": "power-id", "mode": "atLeast", "target": 10, "unit": "W" },
+      { "output": "area-id", "mode": "atLeast", "target": 0.000022 }
+    ],
+    "inputs": [{ "input": "supply-id", "low": 11, "high": 16, "unit": "V" }],
+    "study": { "plot": "plot-id", "cases": [0, 1, 2] },
+    "groups": [
+      [{ "input": "resistance-id", "low": 4, "high": 18, "unit": "ohm" }],
+      [{ "input": "width-id", "low": 3, "high": 5, "unit": "mm" }],
+      [
+        { "input": "resistance-id", "low": 4, "high": 18, "unit": "ohm" },
+        { "input": "width-id", "low": 3, "high": 5, "unit": "mm" }
+      ]
+    ]
+  }
+}
+```
+
+Use distinct, nonempty groups. Exclude baseline inputs and study constants.
+Saved case overrides still take precedence. Top-level `offset` and `limit`
+select groups in request order before solving. Follow
+`jointSensitivity.pagination.hasMore` to read all pages. Each page ranks
+its own `rows`, so match them by `axes[].input`.
+
+- `baseline` is the first option from the original search. Each row’s
+  `solution` is the first option after freeing that group and retuning the
+  baseline inputs. Either may be absent if the search returned no option.
+  Compare `matched`, `cases`, `checks` and `results` before using `values`.
+- `axes` describes just the extra inputs. `movement` measures their change
+  from the trial in fractions of each range, combined by the square root of
+  the sum of squares. Matches with less movement rank first. Changing the
+  ranges can change the ranking. This measure cannot establish cost, the
+  smallest possible change or whether a new assumption is achievable.
+- For a single extra input with a baseline option, `probes` isolates that
+  input’s effect with the other settings held at the baseline option.
+  Samples move by 5% of the range width in each direction, clipped to the
+  bounds. Read the actual `value`, any `error` and each goal’s `results`.
+  With a study, each goal reports its own worst case, including `caseIndex`
+  and `name`. These readings alone cannot establish a passing design.
+
+The read leaves the trial and saved scenarios unchanged. Preview all
+selected `solution.values` together with `exploration`, preserving held
+inputs and references. Use the reviewed save or edit workflow above.
+
 ### Solve for a worksheet input
 
 Read `capabilities.canvas.goal`. Use `inspect_canvas` with

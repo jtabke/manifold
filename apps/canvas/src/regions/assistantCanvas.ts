@@ -30,7 +30,15 @@ import { customVisualHelp } from "./customVisual.ts";
 import { applyGoal, goalCurve, solveGoal } from "./goalSeek.ts";
 import { goalChecks, goalPreview } from "./goalPreview.ts";
 import { trialTarget } from "./trialTarget.ts";
-import { jointTarget, jointTargetInputs } from "./jointTarget.ts";
+import {
+  jointTarget,
+  jointTargetInputs,
+  type JointRequest,
+} from "./jointTarget.ts";
+import {
+  jointSensitivity,
+  validateSensitivityGroups,
+} from "./jointSensitivity.ts";
 import {
   designSpaceHelp,
   designSpaceSchema,
@@ -736,6 +744,8 @@ export function assistantCapabilities() {
         "Preview a live plot's proposed model with inspect_canvas and plotModel: {plot}. Review members, equations, checks, shared sources left outside and required ports. createModelFromPlot takes the plot ID or creation alias and creates a folded worksheet model with the original plot as its response exterior. Omit name, inputs, outputs and at to use the plan. Supply complete port lists when overriding them. Use as for a model alias.",
       jointTargetInputs:
         "Use inspect_canvas with jointTargetInputs:{outputs:[equationID,...],plot?} and optional exploration to discover editable inputs to goals and a saved study's checks. Read items[].input, label, unit, current, low, high and drives, paging via offset and limit. Read locked input IDs in study.constants and base-unit overrides in study.cases[].inputs. To investigate a miss, pass its output or check ID to xray and match that ID to drives. Unlock a driver by including input, low, high and unit in jointTarget.inputs. A case override wins even if that input is unlocked.",
+      jointSensitivity:
+        "Use inspect_canvas with jointSensitivity:{goals,inputs,study?,groups} to compare a jointTarget baseline with adding each group of extra inputs independently. Use jointTargetInputs to find editable axes and send groups:[[{input,low,high,unit?}],...]. Put multiple axes inside one group to test them together. Replay attention.jointSensitivity with attention.exploration omitting focus. Page groups in request order via offset and limit while pagination.hasMore. Each page ranks its own rows. Compare baseline to rows[].solution.matched, cases, results, checks and values. Read axes and movement, the combined distance moved as fractions of the added input ranges. Movement cannot establish cost or the smallest feasible change. Single-axis probes vary only that assumption by 5% of its range in either direction around the baseline design, clipped to bounds, and report the worst selected case per goal. Preview the complete solution via exploration before any reviewed edit.",
       jointTarget:
         "Use inspect_canvas with jointTarget:{goals:[{output,target,mode?,unit?,tolerance?}],inputs:[{input,low,high,unit?}],study?:{plot,cases}}. Discover equation drivers and units with trialTarget. Use mode target (default) for an exact goal with optional positive absolute tolerance, or atLeast or atMost for an inclusive bound without tolerance. Targets use output display units and input ranges use authored units. For a robust search read candidates.studies via candidates:{ids:[activeScenarioID]}. Pass its plot and a nonempty list of distinct case indices in study.cases (0 nominal, 1..N named). Use jointTargetInputs to discover requirement drivers, study constants and case overrides. Only listed inputs move and case overrides take precedence. Replay attention.jointTarget with attention.exploration omitting focus. With study, solutions[].matched requires every selected case to meet all goals and saved requirements. Inspect cases[].results, checks and pass. Outside cases, results and checks describe the worksheet. Report misses as inconclusive. Preview all proposed values with exploration preserving held inputs and references. Keep via exploration.trial.keepInputs and reviewed saveScenario or submit one reviewed assignment batch.",
       trialTarget:
@@ -1201,7 +1211,7 @@ function inspectJointInputs(page: Page, raw: unknown) {
   return { inputs, study };
 }
 
-function inspectJointTarget(page: Page, raw: unknown) {
+function jointRequest(raw: unknown): JointRequest {
   const request = object(raw);
   fields(request, ["goals", "inputs", "study"]);
   let study;
@@ -1258,11 +1268,45 @@ function inspectJointTarget(page: Page, raw: unknown) {
       tolerance,
     };
   });
-  return jointTarget(page, {
+  return {
     goals,
     inputs: targetInputs(request.inputs),
     study,
-  });
+  };
+}
+
+function inspectSensitivity(
+  page: Page,
+  raw: unknown,
+  offset: number,
+  limit: number,
+) {
+  const { groups, ...base } = object(raw);
+  const request = jointRequest(base);
+  if (!Array.isArray(groups) || !groups.length)
+    throw Error("Choose one or more additional input groups.");
+  const axes = groups.map(targetInputs);
+  // Page before solving. Validate even the groups outside this page so an
+  // incomplete or duplicate comparison cannot slip through a partial read.
+  const selected = axes.slice(offset, offset + limit);
+  if (selected.length !== axes.length)
+    validateSensitivityGroups(page, request, axes);
+  const pagination = {
+    offset,
+    limit,
+    total: axes.length,
+    hasMore: offset + limit < axes.length,
+  };
+  if (!selected.length) {
+    const { solutions, evaluations } = jointTarget(page, request);
+    return {
+      ...(solutions.length ? { baseline: solutions[0] } : {}),
+      rows: [],
+      evaluations,
+      pagination,
+    };
+  }
+  return { ...jointSensitivity(page, request, selected), pagination };
 }
 
 /** A trial is already a complete worksheet. Keep the numerical search in
@@ -1338,6 +1382,7 @@ export function summarizeCanvas(
     "trialTarget",
     "jointTargetInputs",
     "jointTarget",
+    "jointSensitivity",
     "exteriorSources",
     "tabIds",
   ]);
@@ -1557,9 +1602,17 @@ export function summarizeCanvas(
       )
     : undefined;
   const joint = Object.hasOwn(options, "jointTarget")
-    ? inspectJointTarget(
+    ? jointTarget(
         evaluation?.working ?? session.state,
-        options.jointTarget,
+        jointRequest(options.jointTarget),
+      )
+    : undefined;
+  const sensitivity = Object.hasOwn(options, "jointSensitivity")
+    ? inspectSensitivity(
+        evaluation?.working ?? session.state,
+        options.jointSensitivity,
+        Number(offset),
+        Number(limit),
       )
     : undefined;
   const targeting = Object.hasOwn(options, "trialTarget")
@@ -1848,6 +1901,7 @@ export function summarizeCanvas(
         }
       : {}),
     ...(joint ? { jointTarget: joint } : {}),
+    ...(sensitivity ? { jointSensitivity: sensitivity } : {}),
     ...(choices ? { exteriorSources: choices } : {}),
     ...(inspector ? { inspector } : {}),
     ...(xray ? { xray } : {}),

@@ -120,6 +120,68 @@ export function jointPoints(
   });
 }
 
+/** Resolve eligible drivers once so every group in a sensitivity request
+ * can be validated before running any of its numerical searches. */
+export function jointInputValidator(page: Page, request: JointRequest) {
+  const p = project(page);
+  const rows = new Map(page.regions.map((r) => [r.id, r]));
+  const upstream = new Set(
+    jointTargetInputs(
+      page,
+      request.goals.map((goal) => goal?.output),
+      request.study?.plot,
+    ).map((axis) => axis.input),
+  );
+  return (inputs: JointRequest["inputs"]) => {
+    const seen = new Set<string>();
+    return inputs.map((axis) => {
+      const input = axis?.input;
+      const q = responseQuantity(p, input);
+      if (!q || !upstream.has(input))
+        throw Error("Choose editable inputs upstream of a target.");
+      if (seen.has(input)) throw Error("Choose distinct joint inputs.");
+      seen.add(input);
+      const statement = p.statements.get(input)!;
+      const unit = worksheetInputUnit(statement, q);
+      if (axis.unit !== undefined && axis.unit !== unit.label)
+        throw Error("Use each input's authored unit.");
+      const { low, high } = axis;
+      if (
+        !validBounds(low, high) ||
+        !validBounds(unit.toBase(low), unit.toBase(high))
+      )
+        throw Error("Set finite increasing bounds for each unlocked input.");
+      const current = unit.fromBase(q.value);
+      if (!Number.isFinite(current))
+        throw Error("The current input is outside its display range.");
+      const position = (current - low) / (high - low);
+      const display = (v: number) =>
+        v === position
+          ? current
+          : v === 0
+            ? low
+            : v === 1
+              ? high
+              : low + v * (high - low);
+      return {
+        info: {
+          input,
+          low,
+          high,
+          unit: unit.label,
+          current,
+          label: rows.get(input)?.label || statement.name,
+        },
+        position,
+        display,
+        unit,
+        q,
+        name: statement.name,
+      };
+    });
+  };
+}
+
 /** Search in the displayed units of the trial. Only the requested inputs
  * vary. The original page and every held assignment stay unchanged. */
 export function jointTarget(page: Page, request: JointRequest): JointResult {
@@ -185,57 +247,7 @@ export function jointTarget(page: Page, request: JointRequest): JointResult {
     request.study === undefined
       ? undefined
       : jointStudy(page, request.study, goals);
-  const upstream = new Set(
-    jointTargetInputs(page, [...outputs], request.study?.plot).map(
-      (axis) => axis.input,
-    ),
-  );
-  const seen = new Set<string>();
-  const inputs = request.inputs.map((axis) => {
-    const input = axis?.input;
-    const q = responseQuantity(p, input);
-    if (!q || !upstream.has(input))
-      throw Error("Choose editable inputs upstream of a target.");
-    if (seen.has(input)) throw Error("Choose distinct joint inputs.");
-    seen.add(input);
-    const statement = p.statements.get(input)!;
-    const unit = worksheetInputUnit(statement, q);
-    if (axis.unit !== undefined && axis.unit !== unit.label)
-      throw Error("Use each input's authored unit.");
-    const { low, high } = axis;
-    if (
-      !validBounds(low, high) ||
-      !validBounds(unit.toBase(low), unit.toBase(high))
-    )
-      throw Error("Set finite increasing bounds for each unlocked input.");
-    const current = unit.fromBase(q.value);
-    if (!Number.isFinite(current))
-      throw Error("The current input is outside its display range.");
-    const position = (current - low) / (high - low);
-    const display = (v: number) =>
-      v === position
-        ? current
-        : v === 0
-          ? low
-          : v === 1
-            ? high
-            : low + v * (high - low);
-    return {
-      info: {
-        input,
-        low,
-        high,
-        unit: unit.label,
-        current,
-        label: rows.get(input)?.label || statement.name,
-      },
-      position,
-      display,
-      unit,
-      q,
-      name: statement.name,
-    };
-  });
+  const inputs = jointInputValidator(page, request)(request.inputs);
   const solve = study
     ? undefined
     : worksheetProjection.studySolver(page, [...outputs]);

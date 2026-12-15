@@ -106,7 +106,26 @@ try {
   assert.deepEqual(discoverySchema.required, ["outputs"]);
   assert.equal(discoverySchema.additionalProperties, false);
   assert.equal(discoverySchema.properties.outputs.uniqueItems, true);
+  const sensitivitySchema = mcpTools.find((t) => t.name === "inspect_canvas")
+    .inputSchema.properties.jointSensitivity;
+  assert.deepEqual(sensitivitySchema.required, ["goals", "inputs", "groups"]);
+  assert.equal(sensitivitySchema.additionalProperties, false);
+  assert.equal(sensitivitySchema.properties.groups.minItems, 1);
+  assert.equal(sensitivitySchema.properties.groups.uniqueItems, true);
+  assert.deepEqual(
+    sensitivitySchema.properties.groups.items,
+    jointSchema.properties.inputs,
+  );
+  for (const key of ["goals", "inputs", "study"])
+    assert.deepEqual(
+      sensitivitySchema.properties[key],
+      jointSchema.properties[key],
+    );
   const caps = assistant.tool("sweep", "capabilities", {}).canvas;
+  assert.match(
+    caps.jointSensitivity,
+    /jointTargetInputs.*groups.*attention.jointSensitivity.*baseline.*movement.*probes/,
+  );
   assert.match(caps.jointTargetInputs, /items.*drives.*xray/);
   assert.match(caps.jointTarget, /atLeast.*atMost.*study.cases.*cases.*pass/);
   assert.match(
@@ -173,6 +192,11 @@ try {
     tools.find((t) => t.name === "inspect_canvas").parameters.properties
       .jointTargetInputs,
     discoverySchema,
+  );
+  assert.deepEqual(
+    tools.find((t) => t.name === "inspect_canvas").parameters.properties
+      .jointSensitivity,
+    sensitivitySchema,
   );
   const solve = (trialTarget, exploration) =>
     assistant.tool("sweep", "inspect_canvas", {
@@ -451,6 +475,19 @@ try {
   );
   assert.ok(joint.evaluations > 0);
   const option = joint.solutions[0];
+  const compared = assistant.tool("sweep", "inspect_canvas", {
+    jointSensitivity: { ...jointRequest, inputs: [volts], groups: [[ohms]] },
+    exploration: heldPoint,
+  }).jointSensitivity;
+  assert.equal(compared.baseline.matched, false);
+  assert.deepEqual(compared.rows[0].solution, option);
+  assert.equal(compared.rows[0].axes[0].current, 16);
+  assert.ok(Math.abs(compared.rows[0].movement - 6 / 14) < 1e-6);
+  assert.deepEqual(
+    compared.rows[0].probes.map((p) => p.value),
+    [15.3, 16.7],
+  );
+  assert.equal(compared.rows[0].probes[0].results[0].caseIndex, undefined);
   assert.equal(option.matched, true);
   assert.ok(option.results.every((r) => r.met));
   const chosen = (id) => option.values.find((v) => v.input === id).value;
@@ -1182,6 +1219,84 @@ try {
   });
   assert.equal(missed.solutions[0].matched, false);
   assert.ok(missed.solutions[0].cases.some((c) => !c.pass));
+  // At the current 4 mm trial, varying resistance cannot meet an area
+  // target. Varying width can, but the supply must still pass all cases.
+  const millimeters = { input: width, low: 3, high: 5, unit: "mm" };
+  const comparisonRequest = {
+    ...robust,
+    goals: [{ output: area, mode: "atLeast", target: 0.000022 }],
+    groups: [[ohms], [millimeters], [ohms, millimeters]],
+  };
+  const compare = (edits = {}, page = {}) =>
+    call("inspect_canvas", {
+      jointSensitivity: { ...comparisonRequest, ...edits },
+      exploration: gridTrial,
+      ...page,
+    }).jointSensitivity;
+  const sensitivity = compare();
+  assert.equal(sensitivity.baseline.matched, false);
+  assert.equal(sensitivity.rows.length, 3);
+  assert.equal(sensitivity.pagination.hasMore, false);
+  assert.deepEqual(
+    sensitivity.rows.map((r) => r.solution.matched),
+    [true, true, false],
+  );
+  const widthOnly = sensitivity.rows.find(
+    (r) => r.axes.length === 1 && r.axes[0].input === width,
+  );
+  assert.equal(widthOnly.axes[0].current, 4);
+  assert.equal(widthOnly.axes[0].unit, "mm");
+  assert.deepEqual(
+    widthOnly.probes.map((p) => p.value),
+    [3.9, 4.1],
+  );
+  for (const probe of widthOnly.probes) {
+    const reading = probe.results[0];
+    assert.ok(Math.abs(reading.achieved - (probe.value / 1000) ** 2) < 1e-15);
+    assert.equal(reading.output, area);
+    assert.equal(reading.met, false);
+    assert.equal(reading.name, saved.cases[reading.caseIndex].name);
+  }
+  assert.deepEqual(
+    widthOnly.solution,
+    robustRead({
+      goals: comparisonRequest.goals,
+      study: robust.study,
+      inputs: [...robust.inputs, millimeters],
+    }).solutions[0],
+  );
+  assert.ok(widthOnly.solution.cases.every((c) => c.pass));
+  const combined = sensitivity.rows.find((r) => r.axes.length === 2);
+  assert.equal(combined.solution.values.length, 3);
+  const partialComparison = compare({}, { limit: 1 });
+  assert.equal(partialComparison.pagination.hasMore, true);
+  assert.equal(partialComparison.rows[0].solution.matched, false);
+  assert.ok(partialComparison.evaluations < sensitivity.evaluations);
+  assert.deepEqual(compare({}, { offset: 1, limit: 1 }).rows, [widthOnly]);
+  assert.deepEqual(compare({}, { offset: 3 }).rows, []);
+  for (const groups of [
+    null,
+    undefined,
+    {},
+    [],
+    [[]],
+    [ohms],
+    [[volts]],
+    [[ohms, ohms]],
+    [[ohms], [ohms]],
+    [
+      [ohms, millimeters],
+      [millimeters, ohms],
+    ],
+    [[ohms], [{ ...millimeters, input: thermal }]],
+    [[ohms], [{ ...millimeters, unit: "kg" }]],
+    [[{ ...millimeters, high: 1 }]],
+    [[{ ...millimeters, apply: true }]],
+  ])
+    assert.throws(() => compare({ groups }, { limit: 1 }));
+  assert.throws(() => compare({ apply: true }));
+  assert.throws(() => robustRead(comparisonRequest));
+  assert.equal(session.document, savedStudy);
   const badStudies = [
     null,
     {},
@@ -1294,6 +1409,7 @@ try {
     {
       inspect: () => ({
         jointTarget: robust,
+        jointSensitivity: comparisonRequest,
         exploration: { ...gridTrial, focus: true },
         candidateShelf: {
           open: true,
@@ -1314,11 +1430,24 @@ try {
     assert.equal(focus, true);
     const repeated = await read({
       jointTarget: info.attention.jointTarget,
+      jointSensitivity: info.attention.jointSensitivity,
       jointTargetInputs: studyDrivers,
       exploration,
       xray: { id: check },
     });
     assert.deepEqual(repeated.jointTarget, found);
+    assert.deepEqual(repeated.jointSensitivity, sensitivity);
+    await assert.rejects(
+      read({ jointSensitivity: { ...comparisonRequest, groups: [[volts]] } }),
+    );
+    await assert.rejects(
+      read({
+        jointSensitivity: {
+          ...comparisonRequest,
+          groups: [[{ ...ohms, apply: true }]],
+        },
+      }),
+    );
     assert.deepEqual(repeated.jointTargetInputs, identified);
     assert.ok(repeated.xray.rows.some((r) => r.id === supply));
     for (const study of badStudies)
@@ -1345,5 +1474,5 @@ try {
   session.dispose();
 }
 console.log(
-  "Agent exploration samples, joint targets and Focus trials verified through built-in and MCP reads, including exact values, references, units, check margins, pagination and no mutations.",
+  "Agent exploration samples, joint targets, sensitivity comparisons and Focus trials verified through built-in and MCP reads, including exact values, references, units, check margins, pagination and no mutations.",
 );
