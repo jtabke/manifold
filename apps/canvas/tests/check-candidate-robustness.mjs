@@ -72,6 +72,23 @@ const settings = { caseIndex: "all", samples: 16, seed: 2027 };
   assert.deepEqual(result, run());
   assert.deepEqual(original, base);
   assert.equal(result.evaluations, 3 * 2 * (1 + 16));
+  // A saved copy and its trial still fit the same budget together.
+  const samples = robustnessSampleLimit(2, 2, 1, 1);
+  const same = candidateRobustness(
+    page,
+    ids,
+    { ...base, samples },
+    {
+      ...page,
+      active: other,
+    },
+  );
+  assert.equal(same.evaluations, 2 * 2 * (1 + samples));
+  assert.equal(same.rows.length, 3);
+  assert.equal(same.rows[0].id, "trial");
+  assert.equal(same.rows[2].id, other);
+  assert.deepEqual(same.rows[0].baseline, same.rows[2].baseline);
+  assert.throws(() => run({ samples }), /whole draws/);
   assert.deepEqual(
     result.rows.map((d) => d.id),
     ["trial", ...ids],

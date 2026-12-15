@@ -14,7 +14,7 @@ import type { Page } from "./document.ts";
 import { responseQuantity, sameResponseUnits } from "./responsePlot.ts";
 import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
-import { project } from "./worksheetProjection.ts";
+import { effective, project } from "./worksheetProjection.ts";
 
 export type RobustnessRequest = {
   plot: string;
@@ -157,14 +157,28 @@ export function candidateRobustness(
   trial?: Page,
 ) {
   const columns = candidateHeaders(page, ids, trial);
+  // Saving leaves the trial open. A saved copy can share that calculation
+  // only while all worksheet expressions, including held inputs, agree.
+  const live = trial?.regions === page.regions ? effective(trial) : undefined;
+  const shared = new Set(
+    columns.filter(
+      (column) =>
+        live &&
+        !column.trial &&
+        effective(page, column.id).every((r, i) => r.text === live[i].text),
+    ),
+  );
   const { evaluate, objective, evaluations } = prepareRobustness(
     page,
     request,
-    columns.length,
+    columns.length - shared.size,
   );
+  const trialResult = trial && evaluate(trial, "Trial", true).summary;
   const rows = columns.map((column) => {
-    const design = column.trial ? trial! : scenarioPage(page, column.id);
-    const { summary } = evaluate(design, column.label, true);
+    const summary =
+      trialResult && (column.trial || shared.has(column))
+        ? trialResult
+        : evaluate(scenarioPage(page, column.id), column.label, true).summary;
     return { ...column, ...summary };
   });
   return immutable({

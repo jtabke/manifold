@@ -1716,7 +1716,8 @@ The seed is an integer from 0 to 4294967295. Each input is sampled
 independently with one uniform draw per equal-width stratum. Keep the seed,
 draw count, ranges and their order fixed when comparing runs. Use at least
 two draws. The Design Space evaluation budget covers every design, case,
-baseline and paired retest. Narrow the comparison or reduce the draw
+baseline and paired retest. A trial and its identical saved copy share
+one evaluation series and retain separate rows. Narrow the comparison or reduce the draw
 count if a request exceeds the budget.
 
 Set `corners` to `true` to test every combination of the low and high
