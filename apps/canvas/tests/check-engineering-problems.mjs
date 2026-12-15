@@ -24,6 +24,10 @@ import {
   removeInvestigation,
   savedInvestigations,
 } from "../src/regions/savedInvestigations.ts";
+import {
+  keepProblemDesign,
+  resolveDesignStress,
+} from "../src/regions/designSpaceEdits.ts";
 import { DeletionBlocked } from "../src/regions/deletionReferences.ts";
 
 const s = new RegionSession();
@@ -262,6 +266,99 @@ try {
   s.deleteRegions([x, bias, cap, cost, output, check]);
   assert.equal(s.state.regions.length, 0);
 } finally {
+  s.dispose();
+}
+{
+  const s = new RegionSession();
+  const [x, offset, area, check] = [
+    "width = 100 cm",
+    "offset = 2 m",
+    "area = width^2",
+    "area <= 1 m^2",
+  ].map((text) => {
+    const id = s.create();
+    assert.ok(s.write(id, text).ok);
+    return id;
+  });
+  const settings = {
+    name: "Area",
+    space: {
+      variables: [{ id: x, low: 0.25, high: 1.5, steps: 4 }],
+      objective: { id: area, mode: "max" },
+      requirements: [check],
+      cases: [],
+    },
+    // A preference above the allowed area should never block keeping a
+    // checked design meeting the actual worksheet requirements.
+    limits: { [area]: 2 },
+  };
+  const stress = resolveDesignStress(
+    {
+      ranges: [
+        { input: "width", low: -5, high: 5 },
+        { input: offset, low: -1, high: 1 },
+      ],
+      samples: 4,
+      seed: 22,
+      corners: true,
+    },
+    (id) => (id === "width" ? x : id),
+  );
+  const id = saveEngineeringProblem(s, { ...settings, stress });
+  const problem = s.state.problems[0];
+  assert.deepEqual(
+    problem.stress.ranges.map((r) => r.unit),
+    ["cm", "m"],
+  );
+  assert.equal(stress.ranges[0].unit, undefined);
+  s.undo();
+  assert.equal(s.state.problems, undefined);
+  s.redo();
+  const restored = (await decodeWorkspace(archive(s.native()))).page;
+  assert.deepEqual(restored.problems, [problem]);
+  // The second input has no other connection to this problem.
+  assert.throws(() => s.deleteRegions([offset]), DeletionBlocked);
+  const [range] = problem.stress.ranges;
+  for (const patch of [
+    { seed: null },
+    { samples: "4" },
+    { corners: 0 },
+    { unknown: true },
+    { ranges: stress.ranges },
+    { ranges: [range, range] },
+    { ranges: [{ ...range, input: "missing" }] },
+    { ranges: [{ ...range, high: -1 }] },
+  ])
+    assert.throws(() =>
+      validateWorkspaceData(
+        {
+          ...restored,
+          problems: [{ ...problem, stress: { ...problem.stress, ...patch } }],
+        },
+        [],
+      ),
+    );
+  const keep = (value, flag) =>
+    keepProblemDesign(s, id, { [x]: value }, "Test", flag);
+  const before = s.document;
+  assert.throws(() => keep(1, true), /passes/);
+  assert.throws(() => keep(0.85, "false"), /boolean/);
+  assert.equal(s.document, before);
+  assert.ok(keep(1));
+  s.undo();
+  assert.ok(keep(0.85, true));
+  s.undo();
+  assert.ok(s.write(offset, "offset = 200 cm").ok);
+  assert.deepEqual((await decodeWorkspace(archive(s.native()))).page.problems, [
+    problem,
+  ]);
+  assert.throws(() => keep(0.85, true), /authored unit/);
+  s.undo();
+  saveEngineeringProblem(s, { id, ...settings });
+  assert.equal(s.state.problems[0].stress, undefined);
+  assert.throws(() => keep(0.85, true), /save stress settings/);
+  s.undo();
+  assert.deepEqual(s.state.problems, [problem]);
   s.dispose();
 }
 console.log(

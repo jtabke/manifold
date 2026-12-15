@@ -20,6 +20,9 @@ import { suggestDesignSpace } from "../designSpaceStudy";
 import { designPlotHost, suggestWorksheetSpace } from "../designExplorerSetup";
 import { designGridIssue } from "../designSpaceInputs";
 import { ProblemBaseline } from "./ProblemBaseline";
+import { RobustDesignSetup } from "./RobustDesignSetup";
+import { useRobustDesign } from "./robustDesignWork";
+import type { DesignStress } from "../designStress";
 import { DesignSetup } from "./DesignSetup";
 import { ExplorerResults } from "./ExplorerResults";
 import "../styles/designWorkbench.css";
@@ -29,6 +32,7 @@ type Action =
       kind: "problem";
       settings: EngineeringProblemSettings;
       design?: string;
+      stress?: boolean;
       inputs?: Record<string, number>;
     }
   | { kind: "remove"; id: string }
@@ -47,7 +51,7 @@ type Props = {
   close: () => void;
 };
 type Options = ReturnType<typeof designSpaceOptions>;
-type Preview = "grid" | "current" | { budget: number };
+type Preview = "grid" | "current" | { budget: number; stress?: DesignStress };
 
 export function DesignExplorer(props: Props) {
   const { page, source, selection, close } = props;
@@ -176,7 +180,16 @@ function Study({
   const [space, setSpace] = useState(saved?.space ?? plot?.study?.space);
   const [limits, setLimits] = useState(saved?.limits ?? {});
   const [preview, setPreview] = useState<Preview>("grid");
-  const [editing, edit] = useState(!space);
+  const [stress, setStress] = useState(saved?.stress);
+  const [configuration, configure] = useState<DesignSpace>();
+  const [editing, edit] = useState<DesignSpace>();
+  const active = typeof preview === "object" ? preview.stress : undefined;
+  const budget = typeof preview === "object" ? preview.budget : undefined;
+  const work = useRobustDesign(page, space, stale ? undefined : active, budget);
+  const problemError = work && "error" in work ? work.error : undefined;
+  const robustResult = work && "result" in work ? work.result : undefined;
+  const pending =
+    !!active && !problemError && robustResult?.adaptive.budget !== budget;
   const [error, report] = useState("");
   const [mode, choose] = useState<"normal" | "copy" | "rename" | "remove">(
     "normal",
@@ -203,8 +216,10 @@ function Study({
       const problem = designProblem(page, space);
       const issue = designGridIssue(space);
       if (typeof preview === "object") {
-        const result = evaluateAdaptiveDesign(page, space, preview.budget);
-        return { problem, issue, result, adaptive: result.adaptive };
+        const samples = preview.stress
+          ? robustResult
+          : evaluateAdaptiveDesign(page, space, preview.budget);
+        return { problem, issue, result: samples, adaptive: samples?.adaptive };
       }
       const result =
         issue || preview === "current"
@@ -214,7 +229,7 @@ function Study({
     } catch (e) {
       return { error: (e as Error).message };
     }
-  }, [space, page, preview]);
+  }, [space, page, preview, robustResult]);
   const host = useMemo(
     () => (!id && space ? designPlotHost(page, space) : undefined),
     [page, id, space],
@@ -265,7 +280,7 @@ function Study({
     setLimits(retainedLimits(s));
     setSpace(s);
     setPreview(next);
-    edit(false);
+    edit(undefined);
   };
   const sample = (s: DesignSpace) =>
     run(s, { budget: Math.min(128, adaptiveCapacity(s)) });
@@ -288,14 +303,16 @@ function Study({
         name: title,
         space: s,
         limits: retainedLimits(s),
+        ...(stress ? { stress } : {}),
       },
       design,
       inputs,
+      ...(active && inputs ? { stress: true } : {}),
     });
   };
-  const disabled = stale || mode === "remove";
-  const setup = calculation?.problem?.space ?? start;
-  const form = editing || !calculation?.problem;
+  const disabled = stale || mode === "remove" || pending;
+  const setup = editing ?? calculation?.problem?.space ?? start;
+  const form = !!editing || !calculation?.problem;
   return (
     <>
       <div className="dw-problem">
@@ -359,13 +376,15 @@ function Study({
               </button>
             )}
             <small>
-              {calculation?.adaptive && !form
-                ? "Adaptive samples are temporary. Keep a design to save its inputs."
-                : mode === "copy"
-                  ? "Save the current setup and filters independently."
-                  : plot
-                    ? "Plot study · Save as a problem to remember filters."
-                    : "Saved problems include filters, cases and references."}
+              {asProblem && stress && !active
+                ? "Deviations configured · Run robust search to include them."
+                : calculation?.adaptive && !form
+                  ? "Adaptive samples are temporary. Keep a design to save its inputs."
+                  : mode === "copy"
+                    ? "Save the current setup and filters independently."
+                    : plot
+                      ? "Plot study · Save as a problem to remember filters."
+                      : "Saved problems include filters, cases and references."}
             </small>
           </>
         )}
@@ -373,7 +392,10 @@ function Study({
           <button
             onClick={() => {
               rename(saved?.name ?? "");
-              if (plot) setPreview("grid");
+              if (plot) {
+                setPreview("grid");
+                setStress(undefined);
+              }
               choose("normal");
               report("");
             }}
@@ -409,11 +431,14 @@ function Study({
                 initial={setup}
                 run={run}
                 sample={asProblem ? sample : undefined}
+                robust={asProblem ? configure : undefined}
                 checkCurrent={asProblem ? (s) => run(s, "current") : undefined}
                 saveProblem={
                   asProblem && !disabled ? (s) => save(s) : undefined
                 }
-                cancel={() => (calculation?.problem ? edit(false) : close())}
+                cancel={() =>
+                  calculation?.problem ? edit(undefined) : close()
+                }
               />
             </>
           ) : (
@@ -424,26 +449,57 @@ function Study({
             </p>
           )}
         </div>
+      ) : active && !calculation.result ? (
+        <div className="dw-setup ds">
+          <h2>Robust search</h2>
+          {problemError ? (
+            <p role="alert">{problemError}</p>
+          ) : (
+            !stale && (
+              <p role="status">
+                Testing up to {budget} designs across {active.samples} draws
+                {active.corners ? " and all corners" : ""} per case…
+              </p>
+            )
+          )}
+          <div className="dw-actions">
+            {problemError && (
+              <button onClick={() => configure(calculation.problem.space)}>
+                Edit deviations
+              </button>
+            )}
+            <button onClick={() => setPreview("current")}>
+              {problemError || stale
+                ? "Back to current design"
+                : "Cancel search"}
+            </button>
+          </div>
+        </div>
       ) : !calculation.result ? (
         <ProblemBaseline
           page={page}
           problem={calculation.problem}
           issue={calculation.issue}
           stale={disabled}
-          edit={() => edit(true)}
+          edit={() => edit(calculation.problem.space)}
           search={() => setPreview("grid")}
           sample={() => sample(calculation.problem.space)}
+          robust={
+            asProblem ? () => configure(calculation.problem.space) : undefined
+          }
           save={() => save(calculation.problem.space)}
         />
       ) : (
         <ExplorerResults
-          key={calculation.adaptive ? "adaptive" : "grid"}
+          key={active ? "robust" : calculation.adaptive ? "adaptive" : "grid"}
           problem={calculation.problem}
           result={calculation.result}
           adaptive={calculation.adaptive}
           canGrid={!calculation.issue}
           sample={asProblem ? sample : undefined}
-          extend={(budget) => setPreview({ budget })}
+          robust={asProblem ? configure : undefined}
+          extend={(budget) => setPreview({ budget, stress: active })}
+          cancelExtension={pending ? () => setPreview("current") : undefined}
           stale={disabled}
           asProblem={asProblem}
           limits={limits}
@@ -457,14 +513,35 @@ function Study({
               : undefined
           }
           edit={(s) => {
-            setSpace(s);
             report("");
-            edit(true);
+            edit(s);
           }}
           change={run}
           mark={mark}
           save={save}
           checkCurrent={asProblem ? (s) => run(s, "current") : undefined}
+        />
+      )}
+      {configuration && (
+        <RobustDesignSetup
+          page={page}
+          space={configuration}
+          inputs={options.inputs}
+          initial={stress}
+          stale={stale}
+          cancel={() => configure(undefined)}
+          run={(settings, budget) => {
+            setStress(settings);
+            configure(undefined);
+            run(configuration, { budget, stress: settings });
+          }}
+          clear={() => {
+            mark();
+            setStress(undefined);
+            configure(undefined);
+            report("");
+            if (active) setPreview("current");
+          }}
         />
       )}
     </>

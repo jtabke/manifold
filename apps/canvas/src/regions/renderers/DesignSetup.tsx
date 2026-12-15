@@ -54,6 +54,7 @@ export function DesignSetup({
   initial,
   run,
   sample,
+  robust,
   checkCurrent,
   saveProblem,
   cancel,
@@ -63,6 +64,7 @@ export function DesignSetup({
   initial: DesignSpace;
   run: (s: DesignSpace) => void;
   sample?: (s: DesignSpace) => void;
+  robust?: (s: DesignSpace) => void;
   checkCurrent?: (s: DesignSpace) => void;
   saveProblem?: (s: DesignSpace) => void;
   cancel: () => void;
@@ -531,6 +533,9 @@ export function DesignSetup({
               >
                 Adaptive search
               </button>
+            )}
+            {robust && (
+              <button onClick={() => submit(robust)}>Robust search</button>
             )}
             {checkCurrent && (
               <button onClick={() => submit(checkCurrent)}>

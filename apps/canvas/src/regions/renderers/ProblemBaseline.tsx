@@ -11,6 +11,7 @@ type Props = {
   edit: () => void;
   search: () => void;
   sample: () => void;
+  robust?: () => void;
   save: () => void;
   stale: boolean;
 };
@@ -25,6 +26,7 @@ export function ProblemBaseline({
   edit,
   search,
   sample,
+  robust,
   save,
   stale,
 }: Props) {
@@ -48,6 +50,7 @@ export function ProblemBaseline({
           <button className={issue ? "ds-primary" : ""} onClick={sample}>
             Adaptive search
           </button>
+          {robust && <button onClick={robust}>Robust search</button>}
           <button
             disabled={stale}
             className={issue ? "" : "ds-primary"}

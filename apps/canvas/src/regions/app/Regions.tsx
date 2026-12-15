@@ -5070,6 +5070,7 @@ export default function Regions({
                       problem,
                       action.inputs,
                       action.design,
+                      action.stress,
                     );
                   else if (action.design)
                     keepProblemPoint(

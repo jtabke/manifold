@@ -43,6 +43,24 @@ and every case on the staged worksheet before creating a scenario. Keep grid
 indices, group and reference separate. Report observed single-axis gaps and
 sample counts without claiming a coverage guarantee or optimality.
 
+### Robust adaptive evaluation
+
+Keep optional stress settings on the engineering problem. Use the candidate
+shelf's additive deviations and common draws, applied after case assignments.
+Include the unperturbed evaluation in each case. Collapse variations into
+per-goal worst scores and per-requirement verdicts with witnesses before
+ranking designs. A collapsed row may combine different limiting variations.
+Keep the plan and seed available for replay without retaining every solve.
+Changing the plan starts a fresh sequence. Extending the budget reuses the
+previous evaluations, including midpoints shared by multiple refinements.
+
+Use changes in the limiting condition along single-variable segments to
+locate narrow tradeoffs. Recompute the actual model at each proposed point.
+Only report a one-variable change in eligibility when both assignments were
+evaluated and all other design inputs are equal. Keep goal filters separate
+from feasibility during sampling and revalidation. A robust Keep operation
+requires the saved plan and repeats the stress evaluation before saving.
+
 ### Plot studies and shared evaluation
 
 Keep supporting settings on existing live plot investigations. Use stable

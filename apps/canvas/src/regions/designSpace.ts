@@ -1,6 +1,7 @@
 /** Bounded synchronous worksheet preview. Only the setup is durable. */
 import { immutable } from "../notebook/immutable.ts";
 import { calculate, type Quantity, type Solved } from "../notebook/math.ts";
+import type { DesignStressResult, Variation } from "./designStress.ts";
 import type { Page } from "./document.ts";
 import { designFrontier } from "./designPareto.ts";
 import { proposeValue } from "./exploration.ts";
@@ -27,6 +28,7 @@ export {
 } from "./designSpaceInputs.ts";
 
 export type DesignCheck = {
+  variation?: Variation;
   relation?: string;
   id: string;
   pass: boolean | null;
@@ -38,6 +40,7 @@ export type DesignCheck = {
   error?: string;
 };
 export type DesignCaseResult = {
+  goalVariations?: Variation[];
   name: string;
   value: number | null;
   values: (number | null)[];
@@ -46,6 +49,7 @@ export type DesignCaseResult = {
   error?: string;
 };
 export type DesignPoint = {
+  stress?: DesignStressResult;
   index: number;
   inputs: Record<string, number>;
   value: number | null;
@@ -268,7 +272,7 @@ function worstScore(
   return { score, worstCase };
 }
 
-function evaluateScores(
+export function evaluateScores(
   goals: DesignSpace["objective"][],
   cases: DesignCaseResult[],
 ) {

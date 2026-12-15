@@ -1,4 +1,11 @@
+import { StressNeighbors } from "./StressNeighbors";
 import { useMemo, useState } from "react";
+import {
+  stressWitnesses,
+  type DesignStress,
+  type Variation,
+  type DesignStressResult,
+} from "../designStress";
 import type { SampleOrigin } from "../adaptiveSampling";
 import { designCheckAt, type DesignSpaceResult } from "../designSpace";
 import { diagnoseDesign } from "../designDiagnosis";
@@ -15,6 +22,7 @@ type Props = {
   compare: (index?: number) => void;
   refine?: () => void;
   origin?: SampleOrigin;
+  plan?: DesignStress;
   asProblem: boolean;
   stale: boolean;
   keep: (name: string) => void;
@@ -22,6 +30,43 @@ type Props = {
 const signed = (n: number) => (n > 0 ? "+" : "") + fmt(n);
 const status = (pass: boolean | null) =>
   pass === null ? "Unresolved" : pass ? "Pass" : "Fail";
+
+const variation = (v?: Variation | null) =>
+  !v
+    ? ""
+    : v.kind === "baseline"
+      ? " · Baseline"
+      : " · " + (v.kind === "draw" ? "Draw" : "Corner") + " #" + v.index;
+
+function StressChecks({ stress }: { stress: DesignStressResult }) {
+  return (
+    <section aria-label="Checks under variation">
+      <h3>Checks under variation</h3>
+      <div className="dw-row">
+        <span>Baseline</span>
+        <b className={stress.baselinePass ? "dw-good" : "dw-warn"}>
+          {status(stress.baselinePass)}
+        </b>
+      </div>
+      {(["draws", "corners"] as const).map((key) => {
+        const { passed, failed, unresolved } = stress[key];
+        const count = passed + failed + unresolved;
+        return (
+          count > 0 && (
+            <div className="dw-row" key={key}>
+              <span>{key === "draws" ? "Draws" : "Corners"}</span>
+              <b className={count === passed ? "dw-good" : "dw-warn"}>
+                {passed}/{count} pass
+                {unresolved > 0 ? " · " + unresolved + " unresolved" : ""}
+              </b>
+            </div>
+          )
+        );
+      })}
+      <small>Across all cases, before objective filters.</small>
+    </section>
+  );
+}
 
 export function ExplorerInspector({
   problem,
@@ -33,6 +78,7 @@ export function ExplorerInspector({
   compare,
   refine,
   origin,
+  plan,
   asProblem,
   stale,
   keep,
@@ -43,6 +89,16 @@ export function ExplorerInspector({
     [problem, result, selected],
   );
   const point = result.points[selected];
+  const offsets = useMemo(
+    () => (plan ? stressWitnesses(plan, point) : []),
+    [plan, point],
+  );
+  const names = new Map(
+    [...problem.variables, ...problem.assumptions].map((axis) => [
+      axis.id,
+      axis.name,
+    ]),
+  );
   const sample = matches.points[selected];
   const base = reference === undefined ? undefined : matches.points[reference];
   const next = diagnosis.nearestPassing ?? diagnosis.nearMiss;
@@ -128,9 +184,46 @@ export function ExplorerInspector({
           </div>
         )}
       </section>
+      {point.stress && <StressChecks stress={point.stress} />}
+      {!!offsets.length && (
+        <section>
+          <details>
+            <summary>Limiting deviations</summary>
+            <small>Offsets from each case’s inputs</small>
+            {offsets.map(({ kind, index, offsets }) => (
+              <div key={kind + index} className="dw-reading">
+                <b>
+                  {kind === "draw" ? "Draw" : "Corner"} #{index}
+                </b>
+                {offsets.map(({ input, unit, delta }) => (
+                  <div key={input} className="dw-row">
+                    <span>{names.get(input) ?? input}</span>
+                    <span>
+                      {signed(delta)} {unit}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </details>
+        </section>
+      )}
+      {point.stress && (
+        <StressNeighbors
+          problem={problem}
+          result={result}
+          matches={matches}
+          selected={selected}
+          pick={pick}
+        />
+      )}
       <section>
         <h3>
-          {all ? "Worst scores" : "Case scores"}{" "}
+          {all
+            ? "Worst scores"
+            : point.stress
+              ? "Worst case scores"
+              : "Case scores"}{" "}
           {base && <small>Δ vs #{base.index}</small>}
         </h3>
         {problem.goals.map((g, i) => {
@@ -151,6 +244,7 @@ export function ExplorerInspector({
               <div className="dw-row">
                 <small>
                   {k === null ? "Unavailable" : sample.cases[k].name}
+                  {k !== null && variation(sample.cases[k].goalVariations?.[i])}
                 </small>
                 {v !== null && before != null && (
                   <small>
@@ -158,6 +252,11 @@ export function ExplorerInspector({
                   </small>
                 )}
               </div>
+              {all && point.stress && (
+                <small>
+                  Baseline · {fmt(point.stress.baselineScores[i])} {g.unit}
+                </small>
+              )}
             </div>
           );
         })}
@@ -191,7 +290,10 @@ export function ExplorerInspector({
                   <summary>
                     {r.text}
                     <div className="dw-row">
-                      <small>{worst.name}</small>
+                      <small>
+                        {worst.name}
+                        {variation(check.variation)}
+                      </small>
                       <small className={check.pass ? "dw-good" : "dw-warn"}>
                         {status(check.pass)}{" "}
                         {check.margin !== null
@@ -204,7 +306,10 @@ export function ExplorerInspector({
                     const reading = c.checks.find((v) => v.id === r.id)!;
                     return (
                       <div className="dw-row" key={i}>
-                        <span>{c.name}</span>
+                        <span>
+                          {c.name}
+                          {variation(reading.variation)}
+                        </span>
                         <span>
                           {status(reading.pass)}{" "}
                           {reading.margin !== null

@@ -13,12 +13,14 @@ import { sameJson } from "./regions/immutableJson.ts";
 import {
   adaptivePreviewSchema,
   designLimitsSchema,
+  designStressSchema,
   problemInputsSchema,
   designSpaceSchema,
   designTradeoffsHelp,
 } from "./regions/designSpaceSchema.ts";
 import {
   resolveDesignSpace,
+  resolveDesignStress,
   resolveProblemInputs,
   resolveProblemLimits,
 } from "./regions/designSpaceEdits.ts";
@@ -57,6 +59,7 @@ const operations = {
     name: { ...string, maxLength: 160 },
     space: designSpaceSchema,
     limits: designLimitsSchema,
+    stress: designStressSchema,
     as: alias,
   },
   removeEngineeringProblem: { id: string },
@@ -73,6 +76,7 @@ const operations = {
   keepProblemDesign: {
     problem: string,
     inputs: problemInputsSchema,
+    stress: { type: "boolean" },
     name: { ...string, maxLength: 80 },
   },
   keepDesignPoint: {
@@ -129,10 +133,10 @@ export function agentCapabilities() {
       compactCommands: ["inspect", "worksheet", "models", "model"],
       regionFilter: "worksheet --region ID",
       problems:
-        "Use design-space FILE to discover problems and worksheet options. saveEngineeringProblem {name,space,limits?,id?,as?} creates a named problem without a plot or replaces one by id. Omit id for creation, as only on create. Limits use objective IDs and base-unit scores, minimum for max, maximum for min or absolute target error. Inspect with design-space FILE --problem ID for explorer matches under the saved limits and case, plus all-case results. keepDesignPoint {problem,index,name} rechecks all cases, independently of filters. removeEngineeringProblem {id} removes that definition and its investigations.",
+        "Use design-space FILE to discover problems and worksheet options. saveEngineeringProblem {name,space,limits?,stress?,id?,as?} creates a named problem without a plot or replaces one by id. Omit id for creation, as only on create. Omitting stress or limits clears each omitted setting. Stress uses {ranges:[{input,low,high,unit?}],samples,seed,corners?} with additive deviations in authored input units. Limits use objective IDs and base-unit scores, minimum for max, maximum for min or absolute target error. Inspect with design-space FILE --problem ID for explorer matches under the saved limits and case, plus all-case results. keepDesignPoint {problem,index,name} rechecks all cases, independently of filters. removeEngineeringProblem {id} removes that definition and its investigations.",
       adaptivePreviewSchema,
       adaptive:
-        "Use design-space FILE --problem ID --adaptive N [--index K] [--reference K] [--selection I,J] [--case N|all] [--offset N --limit N] to sample continuous bounds independently of grid spacing, saved grid indices and uncertainty draws. N is a positive design budget subject to the evaluation and check limits. results stays null. Read explorer.goals[].bestMatch for the best matching index and score per goal or null. Use --index to inspect it. Read explorer.adaptive for costs, maximum budget and per-axis coverage. Each gap describes one axis only. Use explorer.samples.items in sample order, explorer.selected for case details, and explorer.matches or explorer.frontier under the active filters. Sample indices are temporary. Review a candidate and use keepProblemDesign {problem,inputs,name} with its full inputs in base units to recheck all cases and save a scenario. Sampled results cannot establish optimality or infeasibility.",
+        "Use design-space FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J] [--case N|all] [--offset N --limit N] to sample continuous bounds independently of grid spacing, saved grid indices and uncertainty draws. Add --stress for the saved stress plan up to problems[].stressMaximum. Scores then account for baseline, shared draws and optional corners. Read explorer.selected.witnesses for the authored offsets behind limiting draws and corners. Check explorer.selected.neighbors for the nearest observed single-input changes that switch matching in this view. Read explorer.selected.stress and include stress:true in keepProblemDesign to recheck that plan. N is a positive design budget subject to the evaluation and check limits. results stays null. Read explorer.goals[].bestMatch for the best matching index and score per goal or null. Use --index to inspect it. Read explorer.adaptive for costs, maximum budget and per-axis coverage. Each gap describes one axis only. Use explorer.samples.items in sample order, explorer.selected for case details, and explorer.matches or explorer.frontier under the active filters. Sample indices are temporary. Review a candidate and use keepProblemDesign {problem,inputs,name} with its full inputs in base units to recheck all cases and save a scenario. Sampled results cannot establish optimality or infeasibility.",
       designSpace:
         "File CLI: design-space FILE lists plots, saved studies, scenarios, options.inputs, outputs and requirements. Use createPlot then setDesignSpace with plot ID and space in base units (base = displayed * scale + offset). Leave dimensions out on creation to capture them. Use null to remove only the search. design-space FILE --plot ID [--offset N --limit 1..100] [--index N] [--case N|all] returns suggested settings and results, including items in grid order, ranked feasible points and a detailed best point. Nominal plus every named case must pass all selected checks. Keep a reviewed results.ranked entry using keepDesignPoint {plot,index,name} with its zero-based grid index, not its rank. pinDesignSpace {plot,readings?,as?,at?} adds a linked view with optional worksheet IDs. keepDesignPoint rechecks the point and saves the variable assignments as a scenario without switching the active design. A bounded worksheet search has no checked computation receipt. " +
         designTradeoffsHelp,
@@ -293,7 +297,14 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             value.some((v) => typeof v !== "string" || !v.length)
           )
             invalid("Expected worksheet output IDs");
-        } else if (field === "limits" || field === "inputs") {
+        } else if (field === "stress" && operation === "keepProblemDesign") {
+          if (typeof value !== "boolean")
+            invalid("Expected a boolean stress flag.");
+        } else if (
+          field === "stress" ||
+          field === "limits" ||
+          field === "inputs"
+        ) {
           record(value);
         } else if (field === "space") {
           if (value !== null) record(value);
@@ -357,6 +368,9 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             ...(edit.id ? { id: target(edit.id as string) } : {}),
             name: edit.name as string,
             space,
+            ...(edit.stress === undefined
+              ? {}
+              : { stress: resolveDesignStress(edit.stress, target) }),
             ...(edit.limits === undefined
               ? {}
               : { limits: resolveProblemLimits(edit.limits, target) }),
@@ -384,6 +398,7 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             target(edit.problem as string),
             resolveProblemInputs(edit.inputs, target),
             edit.name as string,
+            edit.stress as boolean | undefined,
           );
           break;
         case "keepDesignPoint":

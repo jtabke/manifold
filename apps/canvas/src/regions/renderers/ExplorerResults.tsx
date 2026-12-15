@@ -20,6 +20,8 @@ type Props = {
   adaptive?: Sampling;
   canGrid: boolean;
   sample?: (space: DesignSpace) => void;
+  robust?: (space: DesignSpace) => void;
+  cancelExtension?: () => void;
   extend: (budget: number) => void;
   asProblem: boolean;
   checkCurrent?: (space: DesignSpace) => void;
@@ -239,7 +241,7 @@ function ProblemPanel({
                 {display(problem.cases[i].inputs[a.id], a)}
               </div>
             ))}
-            {a.uncertainty && (
+            {a.uncertainty && !adaptive?.stress && (
               <div>
                 Uncertainty · {display(a.uncertainty.low, a)} –{" "}
                 {display(a.uncertainty.high, a)}
@@ -257,7 +259,7 @@ function ProblemPanel({
             .
           </details>
         ))}
-        {problem.uncertainty && (
+        {problem.uncertainty && !adaptive?.stress && (
           <small>
             Uncertainty configured for {problem.uncertainty.samples} trials.
             Only named cases and nominal values are evaluated here.
@@ -552,9 +554,11 @@ function Samples({
 function AdaptiveProgress({
   stats,
   extend,
+  cancelExtension,
   grid,
 }: {
   stats: Sampling;
+  cancelExtension?: () => void;
   extend: (budget: number) => void;
   grid?: () => void;
 }) {
@@ -564,10 +568,20 @@ function AdaptiveProgress({
     <section className="dw-row dw-adaptive" aria-label="Adaptive sampling">
       <details>
         <summary>
-          <b>Adaptive</b>{" "}
+          <b>{stats.stress ? "Robust" : "Adaptive"}</b>{" "}
           <span aria-live="polite">
             · {count.toLocaleString()} designs ·{" "}
             {stats.evaluations.toLocaleString()} evaluations
+            {stats.stress && (
+              <>
+                {" "}
+                · Worst of baseline, {stats.stress.samples} draws
+                {stats.stress.corners
+                  ? " and " + 2 ** stats.stress.ranges.length + " corners"
+                  : ""}{" "}
+                per case
+              </>
+            )}
           </span>
         </summary>
         <div>
@@ -585,7 +599,12 @@ function AdaptiveProgress({
       </details>
       <div className="dw-actions">
         {grid && <button onClick={grid}>Grid search</button>}
-        {stats.exhausted || next <= stats.budget ? (
+        {cancelExtension ? (
+          <>
+            <span role="status">Testing more designs…</span>
+            <button onClick={cancelExtension}>Cancel search</button>
+          </>
+        ) : stats.exhausted || next <= stats.budget ? (
           <span>
             {stats.exhausted
               ? "No more distinct samples found"
@@ -607,6 +626,8 @@ export function ExplorerResults({
   adaptive,
   canGrid,
   sample,
+  robust,
+  cancelExtension,
   extend,
   asProblem,
   checkCurrent,
@@ -723,8 +744,13 @@ export function ExplorerResults({
             ))}
           </select>
           <div className="dw-actions">
-            {sample && !adaptive && (
+            {sample && (!adaptive || adaptive.stress) && (
               <button onClick={() => sample(current)}>Adaptive search</button>
+            )}
+            {robust && (
+              <button onClick={() => robust(current)}>
+                {adaptive?.stress ? "Edit deviations" : "Robust search"}
+              </button>
             )}
             <button onClick={() => edit(current)}>
               <SlidersHorizontal size={14} /> Edit problem
@@ -750,6 +776,7 @@ export function ExplorerResults({
         {adaptive && (
           <AdaptiveProgress
             stats={adaptive}
+            cancelExtension={cancelExtension}
             extend={extend}
             grid={canGrid ? () => change(current) : undefined}
           />
@@ -838,6 +865,7 @@ export function ExplorerResults({
         refine={proposal ? refine : undefined}
         asProblem={asProblem}
         origin={adaptive?.origins[selected]}
+        plan={adaptive?.stress}
         keep={(name) =>
           save(
             current,

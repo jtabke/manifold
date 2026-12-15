@@ -131,7 +131,7 @@ export function canvasTools(
           problems: {
             const: true,
             description:
-              "Page named engineering problems, saved goals, limits, availability, adaptiveMaximum and investigation IDs.",
+              "Page named engineering problems, saved goals, limits, stress plans, availability, adaptiveMaximum, stressMaximum and investigation IDs.",
           },
           investigations: {
             const: true,
@@ -142,7 +142,7 @@ export function canvasTools(
           designExplorer: {
             type: "object",
             description:
-              "Use options:true to discover worksheet inputs, outputs and checks. Supply a saved problem ID, plot ID or proposed space to explore shared dependencies, possible relief and paged matching designs, frontier and near misses. Read baseline to check the current design across all cases. If gridIssue prevents a grid preview, use adaptive with a problem or space. Check passesAll before keeping a design.",
+              "Use options:true to discover worksheet inputs, outputs and checks. Supply a saved problem ID, plot ID or proposed space to explore shared dependencies, possible relief and paged matching designs, frontier and near misses. Read baseline to check the current design across all cases. If gridIssue prevents a grid preview, use adaptive with a problem or space. Add adaptive.stress:true to evaluate the saved stress plan or supply a preview plan. Check passesAll before keeping a design.",
             properties: {
               options: {
                 description:

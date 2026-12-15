@@ -3,6 +3,7 @@ import {
   designSpaceOptions,
   validateDesignSpace,
 } from "./designSpace.ts";
+import type { DesignStress } from "./designStress.ts";
 import { suggestDesignSpace, inspectDesignSpace } from "./designSpaceStudy.ts";
 import type { Page, Plot } from "./document.ts";
 import {
@@ -41,9 +42,10 @@ export type PlotStudy = {
   instruments?: Instruments;
 };
 export type Study = CsvStudy | PlotStudy;
-export function studyReferences(study?: PlotStudy) {
+export function studyReferences(study?: PlotStudy & { stress?: DesignStress }) {
   return [
     ...new Set([
+      ...(study?.stress?.ranges.map((r) => r.input) ?? []),
       ...(study?.investigations ?? []).flatMap(({ request: r }) => [
         r.output!,
         ...r.ranges.map((v) => v.input),

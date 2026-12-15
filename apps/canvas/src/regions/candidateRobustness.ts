@@ -9,22 +9,27 @@ import {
   MAX_DESIGN_CHECKS,
   MAX_DESIGN_EVALUATIONS,
 } from "./designSpace.ts";
-import { quantile, uncertaintyColumns } from "./designUncertainty.ts";
+import {
+  deviationAxes,
+  deviationCenter,
+  type DesignStress,
+} from "./designStress.ts";
+import {
+  quantile,
+  uncertaintyColumns,
+  uncertaintyCorner,
+} from "./designUncertainty.ts";
 import type { Page } from "./document.ts";
 import { responseQuantity, sameResponseUnits } from "./responsePlot.ts";
 import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import { effective, project } from "./worksheetProjection.ts";
 
-export type RobustnessRequest = {
+export type RobustnessRequest = DesignStress & {
   plot: string;
   caseIndex: number | "all";
   output?: string;
   target?: { value: number; mode: "atLeast" | "atMost"; unit?: string };
-  ranges: { input: string; low: number; high: number; unit?: string }[];
-  samples: number;
-  seed: number;
-  corners?: boolean;
 };
 
 type Worst = {
@@ -297,37 +302,7 @@ export function prepareRobustness(
     throw Error(
       `Choose 2–${limit} whole draws or reduce the number of designs, inputs or cases.`,
     );
-  const seen = new Set<string>();
-  const scales = ranges.map((r) => {
-    if (!fields(r, ["input", "low", "high", "unit"]))
-      throw Error("Use input IDs and deviation bounds.");
-    const axis = axes.find((a) => a.id === r.input);
-    if (!axis || space.constants?.includes(r.input) || seen.has(r.input))
-      throw Error(
-        "Choose distinct editable inputs outside the study constants.",
-      );
-    seen.add(r.input);
-    if (r.unit !== undefined && r.unit !== axis.unit)
-      throw Error("Use the authored unit for " + axis.name + ".");
-    if (
-      ![
-        r.low,
-        r.high,
-        r.high - r.low,
-        scaleUnitValue(r.low, axis.scale),
-        scaleUnitValue(r.high, axis.scale),
-      ].every(Number.isFinite) ||
-      r.low > 0 ||
-      r.high < 0 ||
-      r.low >= r.high
-    )
-      throw Error(
-        "Use finite increasing deviations including zero for " +
-          axis.name +
-          ".",
-      );
-    return axis.scale;
-  });
+  const scales = deviationAxes(space, ranges, axes).map((a) => a.scale);
   let draws: ReturnType<typeof uncertaintyColumns> | undefined;
   const mode = target
     ? target.mode === "atLeast"
@@ -341,7 +316,7 @@ export function prepareRobustness(
     conditions.length *
     (1 + cornerCount + samples * evaluationsPerDraw(ranges.length));
   const overrides = new Set([
-    ...seen,
+    ...ranges.map((r) => r.input),
     ...conditions.flatMap((c) => Object.keys(c.inputs)),
   ]);
   function score(design: Page, label: string, paired: boolean) {
@@ -394,19 +369,13 @@ export function prepareRobustness(
       incomplete = false;
     let maxViolation = 0;
     const models = conditions.map((c) => {
-      const centers = ranges.map(({ input, low, high }, j) => {
-        const center =
-          c.inputs[input] ?? responseQuantity(candidate, input)!.value;
-        if (
-          ![low, high].every((x) =>
-            Number.isFinite(center + scaleUnitValue(x, scales[j])),
-          )
-        )
-          throw Error(
-            "Reduce input deviations to stay within the worksheet numeric range.",
-          );
-        return center;
-      });
+      const centers = ranges.map((r, j) =>
+        deviationCenter(
+          c.inputs[r.input] ?? responseQuantity(candidate, r.input)!.value,
+          r,
+          scales[j],
+        ),
+      );
       return { ...c, centers };
     });
     // A known failure in any case rules out the draw. Its worst objective
@@ -523,9 +492,7 @@ export function prepareRobustness(
     let extreme: (Worst & { index: number }) | undefined;
     for (let i = 0; i < cornerCount; i++) {
       // First input varies fastest, starting with all deviations low.
-      const offsets = ranges.map(({ low, high }, j) =>
-        i & (1 << j) ? high : low,
-      );
+      const offsets = ranges.map((r, j) => uncertaintyCorner(r, j, i));
       const point = evaluate(offsets);
       count(corners, point.pass);
       const next = witness(point, offsets, extreme);

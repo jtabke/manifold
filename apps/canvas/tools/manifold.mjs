@@ -13,7 +13,7 @@ Usage: manifold <command> [workspace.json] [options]
   worksheet FILE [--region ID] [--compact]  Inspect worksheet source and derived values
   design-space FILE [--plot ID|--problem ID [--offset N --limit N] [--index N] [--case N|all]]
                                        Discover settings or query a saved design grid
-  design-space FILE --problem ID --adaptive N [--index K] [--reference K] [--selection I,J]
+  design-space FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J]
                                        Explore up to N designs, with optional --case, --offset and --limit
   models FILE [--compact]              Discover models and public ports/requests
   model FILE --model ID [--compact]    Inspect one discovered model
@@ -54,6 +54,7 @@ function parse(args) {
       "index",
       "case",
       "adaptive",
+      "stress",
       "reference",
       "selection",
     ],
@@ -79,7 +80,8 @@ function parse(args) {
       Object.hasOwn(options, name)
     )
       fail(`Unknown or duplicate option: ${value}`);
-    if (["json", "strict", "compact"].includes(name)) options[name] = true;
+    if (["json", "strict", "compact", "stress"].includes(name))
+      options[name] = true;
     else {
       if (!rest[i + 1] || rest[i + 1].startsWith("--"))
         fail(`Missing value for ${value}`);
@@ -102,6 +104,7 @@ function parse(args) {
   for (const name of required[command] ?? [])
     if (!options[name]) fail(`Missing --${name}`);
   if (options.plot && options.problem) fail("Choose --plot or --problem.");
+  if (options.stress && !options.adaptive) fail("--stress requires --adaptive");
   if (options.adaptive && !options.problem)
     fail("--adaptive requires --problem");
   if ((options.reference || options.selection) && !options.adaptive)
@@ -141,6 +144,7 @@ function parse(args) {
 }
 function designPreview({
   adaptive,
+  stress,
   reference,
   selection,
   index,
@@ -148,7 +152,13 @@ function designPreview({
 }) {
   if (adaptive !== undefined)
     return {
-      adaptive: { budget: adaptive, selected: index, reference, selection },
+      adaptive: {
+        budget: adaptive,
+        selected: index,
+        reference,
+        selection,
+        stress,
+      },
       caseIndex,
     };
   if (index !== undefined || caseIndex !== undefined)

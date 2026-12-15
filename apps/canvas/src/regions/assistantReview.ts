@@ -112,7 +112,7 @@ function problemSummary(
   old: EngineeringProblem | null,
   symbol: (id: string) => string | undefined,
 ) {
-  const { space, limits, investigations } = item;
+  const { space, limits, stress, investigations } = item;
   const prior = old?.space;
   const label = (id: string) => symbol(id) ?? id;
   const values = (entries: Record<string, number>) =>
@@ -133,6 +133,23 @@ function problemSummary(
   if (item.name !== old?.name) parts.push(item.name);
   if (!sameJson(limits, old?.limits))
     parts.push(limits ? "Limits " + values(limits) : "No filters");
+  if (!sameJson(stress, old?.stress))
+    parts.push(
+      stress
+        ? [
+            "Stress " + stress.samples + " draws",
+            "seed " + stress.seed,
+            stress.corners ? "with corners" : "without corners",
+            stress.ranges.length +
+              (stress.ranges.length === 1 ? " input" : " inputs"),
+            ...stress.ranges
+              .filter((r, i) => !sameJson(r, old?.stress?.ranges[i]))
+              .map(({ input, low, high, unit }) =>
+                `${label(input)} Δ ${low} to ${high} ${unit ?? ""}`.trim(),
+              ),
+          ].join(", ")
+        : "No stress plan",
+    );
   const goals = [space.objective, ...(space.objectives ?? [])];
   if (
     !sameJson(space.objective, prior?.objective) ||

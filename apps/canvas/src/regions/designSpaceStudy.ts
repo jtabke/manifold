@@ -1,3 +1,4 @@
+import { stressWitnesses, type DesignStress } from "./designStress.ts";
 import type { Page, Plot } from "./document.ts";
 import {
   type DesignSpace,
@@ -15,6 +16,7 @@ import { diagnoseDesign } from "./designDiagnosis.ts";
 import {
   designProblem,
   exploreDesigns,
+  stressNeighbors,
   validateFilters,
   type DesignExplorerFilters,
 } from "./designExplorer.ts";
@@ -165,6 +167,7 @@ export function describeExploration(
   limit: number,
   view: Pick<DesignSpace, "selected" | "reference" | "selection">,
   origins?: readonly string[],
+  plan?: DesignStress,
 ) {
   const space = {
     ...problem.space,
@@ -237,6 +240,13 @@ export function describeExploration(
       ...row(selected),
       matches: ranked.includes(selected),
       cases: result.points[selected].cases,
+      ...(result.points[selected].stress && {
+        stress: result.points[selected].stress,
+        ...(plan && {
+          witnesses: stressWitnesses(plan, result.points[selected]),
+        }),
+        neighbors: stressNeighbors(result, { points, ranked }, selected),
+      }),
     },
     reference: space.reference === undefined ? null : row(space.reference),
     comparison: compareDesignPoints(space, result, selected),

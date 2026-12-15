@@ -486,6 +486,7 @@
 .dw-current .dw-good {
   color: var(--canvas-success);
 }
+.dw-stress .dw-warn,
 .dw-current .dw-warn {
   color: var(--canvas-warning);
 }
@@ -497,4 +498,53 @@
 .dw-current .dw-table tbody tr:hover {
   background: none;
   cursor: default;
+}
+
+.iv-dialog.dw-stress {
+  width: min(560px, calc(100vw - 24px));
+  height: auto;
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+}
+.dw-stress .dw-header,
+.dw-stress footer {
+  flex-shrink: 0;
+}
+.dw-stress form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.dw-stress-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 18px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dw-stress select,
+.dw-stress input[type="number"] {
+  width: 100%;
+  margin-top: 4px;
+}
+.dw-stress-range {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 8px;
+}
+.dw-stress .ds-line {
+  align-items: flex-end;
+}
+.dw-stress .ds-line .ds-check {
+  flex-basis: 125px;
+  align-self: center;
+}
+.dw-stress footer {
+  padding: 12px 18px;
+  border-top: 1px solid var(--canvas-border);
+}
+.dw-stress footer .dw-actions {
+  margin-left: auto;
 }

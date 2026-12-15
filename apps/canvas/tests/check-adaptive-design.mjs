@@ -140,6 +140,81 @@ try {
 } finally {
   s.dispose();
 }
+const crossing = new RegionSession();
+try {
+  // Two cases exchange the limiting role at x=0.371234. At the crossing
+  // the worst of both endpoint shifts is 0.99. A narrow goal filter is
+  // applied after search and must not influence the generated points.
+  const [x, sign, output, required] = [
+    "x = 0.2",
+    "direction = 1",
+    "score = 1 + direction * (x - 0.371234)",
+    "score >= 0.7",
+  ].map((text) => {
+    const id = crossing.create();
+    assert(crossing.write(id, text).ok);
+    return id;
+  });
+  const space = {
+    variables: [{ id: x, low: 0, high: 1, steps: 2 }],
+    objective: { id: output, mode: "max" },
+    requirements: [required],
+    cases: [{ name: "Reverse", inputs: { [sign]: -1 } }],
+  };
+  const stress = {
+    ranges: [{ input: x, low: -0.01, high: 0.01 }],
+    samples: 4,
+    seed: 5,
+    corners: true,
+  };
+  const run = (n, settings = stress) =>
+    evaluateAdaptiveDesign(crossing.state, space, n, settings);
+  const prefix = run(16);
+  const extended = run(96);
+  assert.deepEqual(extended.points.slice(0, 16), prefix.points);
+  assert.equal(extended.adaptive.evaluations, 96 * 2 * 7);
+  assert.equal(extended.adaptive.stress.ranges[0].unit, "");
+  const best = extended.points[extended.ranked[0]];
+  assert(Math.abs(best.inputs[x] - 0.371234) < 0.0001);
+  assert.equal(best.stress.limiting[0].kind, "corner");
+  assert(Math.abs(best.stress.baselineScores[0] - best.score - 0.01) < 1e-12);
+  for (const point of extended.points)
+    assert(
+      Math.abs(point.score - (0.99 - Math.abs(point.inputs[x] - 0.371234))) <
+        1e-12,
+    );
+  const inspect = (selected, caseIndex = -1) =>
+    inspectAdaptiveDesign(
+      crossing.state,
+      space,
+      { budget: 96, stress, selected },
+      { limits: { [output]: 0.9899 }, caseIndex },
+    ).selected;
+  const selection = inspect(best.index);
+  assert(selection.matches);
+  assert.equal(selection.neighbors.length, 2);
+  for (const { id, from, to, index, pass, matches } of selection.neighbors) {
+    assert.equal(id, x);
+    assert.equal(from, best.inputs[x]);
+    assert.equal(to, extended.points[index].inputs[x]);
+    assert(pass && !matches);
+    assert(inspect(index).neighbors.some((n) => n.matches));
+  }
+  assert.equal(inspect(best.index, 0).neighbors.length, 1);
+  assert.throws(() => run(extended.adaptive.maximum + 1));
+  assert.throws(() => run(1, { ...stress, ranges: [] }));
+  assert.notDeepEqual(
+    run(4, { ...stress, corners: false, seed: 6 }).points,
+    prefix.points.slice(0, 4),
+  );
+  assert.deepEqual(run(96), extended);
+  assert.equal(
+    evaluateAdaptiveDesign(crossing.state, space, 16).points[0].stress,
+    undefined,
+  );
+} finally {
+  crossing.dispose();
+}
 console.log(
-  "Adaptive design: deterministic extension, case scores, boundary, narrow feasibility, units, budgets, scenario recheck and Undo passed.",
+  "Adaptive design, stress refinement, sampled neighbors, budgets and Undo passed.",
 );

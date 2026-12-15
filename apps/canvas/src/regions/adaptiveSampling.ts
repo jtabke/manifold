@@ -5,6 +5,25 @@ export type SampleOrigin = "global" | "refined" | "boundary";
 type Sample = { point: DesignPoint; origin: SampleOrigin };
 type Bracket = { pass: DesignPoint; fail: DesignPoint };
 
+// Where the limiting condition changes, maximin objectives can have a
+// sharp peak. Follow the switch along a single input, keeping other values
+// fixed. No interpolation of scores or assumption of monotonicity.
+type Switch = {
+  goal: number;
+  left: DesignPoint;
+  right: DesignPoint;
+  depth: number;
+};
+function differentLimit(a: DesignPoint, b: DesignPoint, goal: number) {
+  const x = a.stress?.limiting[goal],
+    y = b.stress?.limiting[goal];
+  return (
+    !!x &&
+    !!y &&
+    (x.caseIndex !== y.caseIndex || x.kind !== y.kind || x.index !== y.index)
+  );
+}
+
 // Each axis advances by a different irrational increment. The sequence is
 // independent of the requested budget, so growing it preserves every index.
 function increments(count: number) {
@@ -63,20 +82,31 @@ export function* adaptiveSamples(
   let closest: DesignPoint | undefined;
   let bracket: Bracket | undefined;
   let misses = 0;
+  const switches: Switch[] = [];
+  const midpoint = (a: DesignPoint, b: DesignPoint) =>
+    axes.map(({ id }) => a.inputs[id] + (b.inputs[id] - a.inputs[id]) / 2);
   while (misses < 64) {
     const index = points.length;
     let origin: SampleOrigin = "global";
     let base: DesignPoint | undefined;
     let values: number[];
-    if (!misses && index >= 4 && index % 4 === 3 && lastPass && lastFail) {
+    const split = !misses && index % 4 === 1 ? switches.shift() : undefined;
+    if (split) {
+      values = midpoint(split.left, split.right);
+      origin = "refined";
+    } else if (
+      !misses &&
+      index >= 4 &&
+      index % 4 === 3 &&
+      lastPass &&
+      lastFail
+    ) {
       // Bisect an observed change in all-case feasibility. Periodically
       // restart from a fresh pair instead of polishing one edge forever.
       if (!bracket || boundaryIndex++ % 6 === 0)
         bracket = { pass: lastPass, fail: lastFail };
       const { pass, fail } = bracket;
-      values = axes.map(
-        ({ id }) => pass.inputs[id] + (fail.inputs[id] - pass.inputs[id]) / 2,
-      );
+      values = midpoint(pass, fail);
       origin = "boundary";
     } else if (
       !misses &&
@@ -109,6 +139,32 @@ export function* adaptiveSamples(
       misses++;
       continue;
     }
+    // A different goal or feasibility bisection may already have
+    // sampled this midpoint. Reuse its evidence without spending budget.
+    const duplicate = point.index !== index;
+    if (split) {
+      const { left, right, goal, depth } = split;
+      // A third condition may become limiting. Retain the side with the
+      // better resolved feasible endpoint, then share turns with other goals.
+      const leftChanged = differentLimit(left, point, goal);
+      const rightChanged = differentLimit(right, point, goal);
+      if (depth < 15 && (leftChanged || rightChanged)) {
+        const sign = goals[goal].mode === "max" ? 1 : -1;
+        const preferLeft =
+          left.pass !== right.pass
+            ? left.pass
+            : sign * left.scores[goal]! >= sign * right.scores[goal]!;
+        const other =
+          leftChanged && (!rightChanged || preferLeft) ? left : right;
+        if (other.pass || point.pass)
+          switches.push({ goal, left: other, right: point, depth: depth + 1 });
+      }
+    }
+    if (duplicate) {
+      if (origin === "boundary") bracket = undefined;
+      if (!split) misses++;
+      continue;
+    }
     misses = 0;
     points.push(point);
     if (point.pass) {
@@ -120,6 +176,20 @@ export function* adaptiveSamples(
           leaders[i] = point;
       });
     } else if (point.pass === false) lastFail = point;
+
+    if (point.stress && base && (base.pass || point.pass)) {
+      const anchor = base;
+      goals.forEach((_, goal) => {
+        // Only polish a segment through a current leader. Keep at most
+        // one active interval per goal regardless of dimensionality.
+        if (
+          (leaders[goal] === anchor || leaders[goal] === point) &&
+          differentLimit(anchor, point, goal) &&
+          !switches.some((s) => s.goal === goal)
+        )
+          switches.push({ goal, left: anchor, right: point, depth: 0 });
+      });
+    }
 
     if (origin === "boundary" && bracket) {
       if (point.pass === null) bracket = undefined;

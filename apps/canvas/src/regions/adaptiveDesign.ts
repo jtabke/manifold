@@ -1,3 +1,9 @@
+import {
+  type DesignStress,
+  validateDesignStress,
+  stressPointEvaluator,
+  stressCapacity,
+} from "./designStress.ts";
 import { immutable } from "../notebook/immutable.ts";
 import { adaptiveSamples, type SampleOrigin } from "./adaptiveSampling.ts";
 import {
@@ -23,12 +29,14 @@ import { responseQuantity } from "./responsePlot.ts";
 
 export type AdaptivePreview = {
   budget: number;
+  stress?: DesignStress;
   selected?: number;
   reference?: number;
   selection?: number[];
 };
 
-export function adaptiveCapacity(space: DesignSpace) {
+export function adaptiveCapacity(space: DesignSpace, stress?: DesignStress) {
+  if (stress !== undefined) return stressCapacity(space, stress);
   const cases = 1 + space.cases.length;
   return Math.floor(
     Math.min(
@@ -61,8 +69,15 @@ function coverage(space: DesignSpace, points: DesignPoint[]) {
   });
 }
 
-function sampler(page: Page, space: DesignSpace, p: Projection) {
-  const evaluate = designPointEvaluator(page, space);
+function sampler(
+  page: Page,
+  space: DesignSpace,
+  p: Projection,
+  stress?: DesignStress,
+) {
+  const evaluate = stress
+    ? stressPointEvaluator(page, space, stress)
+    : designPointEvaluator(page, space);
   const axes = space.variables.map((v) => {
     const current = Math.min(
       v.high,
@@ -77,7 +92,7 @@ function sampler(page: Page, space: DesignSpace, p: Projection) {
     }
     return { current, coordinate, id: v.id };
   });
-  const seen = new Set<string>();
+  const seen = new Map<string, DesignPoint>();
   return adaptiveSamples(
     space,
     axes.map((a) => a.current),
@@ -89,9 +104,11 @@ function sampler(page: Page, space: DesignSpace, p: Projection) {
         inputs[a.id] = x;
       }
       const key = Object.values(inputs).join(",");
-      if (seen.has(key)) return;
-      seen.add(key);
-      return evaluate(inputs, index);
+      const prior = seen.get(key);
+      if (prior) return prior;
+      const point = evaluate(inputs, index);
+      seen.set(key, point);
+      return point;
     },
   );
 }
@@ -108,9 +125,11 @@ export function evaluateAdaptiveDesign(
   page: Page,
   space: DesignSpace,
   budget: number,
+  stress?: DesignStress,
 ) {
   validateProblemDefinition(page, space);
-  const maximum = adaptiveCapacity(space);
+  if (stress !== undefined) stress = validateDesignStress(page, space, stress);
+  const maximum = adaptiveCapacity(space, stress);
   if (!Number.isSafeInteger(budget) || budget < 1 || budget > maximum)
     throw Error(
       `Choose an adaptive budget of 1–${maximum} designs for this problem.`,
@@ -122,10 +141,23 @@ export function evaluateAdaptiveDesign(
     space.objectives,
     space.requirements,
     space.cases,
+    stress,
   ]);
   let run = recent.get(p);
   if (run?.key !== key) {
-    run = { key, stream: sampler(page, space, p), points: [], origins: [] };
+    // The generator outlives the caller's request. Snapshot the evaluated
+    // settings so a later edit to a mutable draft cannot change its tail.
+    run = {
+      key,
+      stream: sampler(
+        page,
+        structuredClone(space),
+        p,
+        stress && structuredClone(stress),
+      ),
+      points: [],
+      origins: [],
+    };
     recent.set(p, run);
   }
   while (run.points.length < budget) {
@@ -140,6 +172,9 @@ export function evaluateAdaptiveDesign(
       "No distinct designs can be saved precisely within these bounds.",
     );
   const origins = run.origins.slice(0, budget);
+  const variations = stress
+    ? stress.samples + (stress.corners ? 2 ** stress.ranges.length : 0)
+    : 0;
   const counts = { global: 0, refined: 0, boundary: 0 };
   for (const origin of origins) counts[origin]++;
   return immutable({
@@ -147,7 +182,8 @@ export function evaluateAdaptiveDesign(
     adaptive: {
       budget,
       maximum,
-      evaluations: points.length * (1 + space.cases.length),
+      evaluations: points.length * (1 + space.cases.length) * (1 + variations),
+      ...(stress && { stress: structuredClone(stress) }),
       ...counts,
       exhausted: points.length < budget,
       origins,
@@ -169,7 +205,8 @@ export function inspectAdaptiveDesign(
     typeof adaptive !== "object" ||
     Array.isArray(adaptive) ||
     Object.keys(adaptive).some(
-      (k) => !["budget", "selected", "reference", "selection"].includes(k),
+      (k) =>
+        !["budget", "selected", "reference", "selection", "stress"].includes(k),
     )
   )
     throw Error(
@@ -177,7 +214,12 @@ export function inspectAdaptiveDesign(
     );
   const problem = designProblem(page, space);
   validateFilters(problem, filters);
-  const result = evaluateAdaptiveDesign(page, space, adaptive.budget);
+  const result = evaluateAdaptiveDesign(
+    page,
+    space,
+    adaptive.budget,
+    adaptive.stress,
+  );
   const valid = (i: number) =>
     Number.isSafeInteger(i) && i >= 0 && i < result.points.length;
   const { selected, reference, selection } = adaptive;
@@ -204,6 +246,7 @@ export function inspectAdaptiveDesign(
       limit,
       adaptive,
       origins,
+      metadata.stress,
     ),
     adaptive: metadata,
   };

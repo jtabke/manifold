@@ -8,6 +8,7 @@ import {
 import { project } from "./worksheetProjection.ts";
 import { proposeValue } from "./exploration.ts";
 import { designCoordinate, designPointEvaluator } from "./designSpace.ts";
+import { stressPointEvaluator, type DesignStress } from "./designStress.ts";
 import { designAssignments } from "./designSpaceStudy.ts";
 
 function keyed<T>(record: Record<string, T>, target: (id: string) => string) {
@@ -144,6 +145,23 @@ function keepPoint(
   return session.saveScenario(name, assignments);
 }
 
+export function resolveDesignStress(
+  value: unknown,
+  target: (id: string) => string,
+): DesignStress {
+  const stress = value as DesignStress;
+  if (!stress || Array.isArray(stress) || !Array.isArray(stress.ranges))
+    throw Error("Provide design stress settings with input deviations.");
+  return {
+    ...stress,
+    ranges: stress.ranges.map((r) => {
+      if (!r || Array.isArray(r) || typeof r.input !== "string" || !r.input)
+        throw Error("Choose a stress input ID or earlier creation alias.");
+      return { ...r, input: target(r.input) };
+    }),
+  };
+}
+
 export function resolveProblemInputs(
   inputs: unknown,
   target: (id: string) => string,
@@ -158,9 +176,15 @@ export function keepProblemDesign(
   problem: string,
   inputs: Record<string, number>,
   name: string,
+  stress = false,
 ) {
   const page = session.state;
-  const space = page.problems?.find((p) => p.id === problem)?.space;
+  const saved = page.problems?.find((p) => p.id === problem);
+  const space = saved?.space;
+  if (typeof stress !== "boolean" || (stress && !saved?.stress))
+    throw Error(
+      "Use a boolean stress flag and save stress settings before rechecking.",
+    );
   if (!space) throw Error("Choose a saved engineering problem.");
   validateProblemDefinition(page, space);
   if (
@@ -186,7 +210,11 @@ export function keepProblemDesign(
       );
     return { region: v.id, text: proposeValue(page, v.id, value).text };
   });
-  if (!designPointEvaluator(page, space)(inputs, 0).pass)
+  const evaluate =
+    stress && saved?.stress
+      ? stressPointEvaluator(page, space, saved.stress)
+      : designPointEvaluator(page, space);
+  if (!evaluate(inputs, 0).pass)
     throw Error(
       "Choose a resolved design that passes the selected requirements in every case.",
     );

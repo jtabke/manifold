@@ -1,6 +1,6 @@
 import { studyContext } from "../studySpace";
 import { useEffect, useState } from "react";
-import { project } from "../worksheetProjection";
+import { studyWorkerPage } from "./studyWorkerPage";
 import type { Page } from "../document";
 import type {
   RobustnessJob,
@@ -27,24 +27,13 @@ function job(
   request: RobustnessJob["request"],
   trial?: Page,
 ): RobustnessJob {
-  const keep = new Set(ids);
-  keep.add(page.active);
-  const { texts } = project(page);
   return {
     ids,
     request,
     trial: trial?.contexts.find((c) => c.id === trial.active),
     page: {
-      active: page.active,
-      contexts: page.contexts.filter((c) => keep.has(c.id)),
-      links: page.links,
-      layout: {},
-      origin: page.origin,
+      ...studyWorkerPage(page, ids),
       ...studyContext(page, request.plot),
-      regions: page.regions
-        .filter((r) => !r.data && !r.indexedCsv && !r.external && !r.liveView)
-        .map((r) => (r.indexedBinding ? { ...r, text: texts[r.id] } : r)),
-      dataRelations: page.dataRelations,
     },
   };
 }

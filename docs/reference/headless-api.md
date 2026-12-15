@@ -52,9 +52,9 @@ to an open browser tab. Export returns the same native archive format used by th
 | `createNote(text, expectedDocumentId, at?)` / `updateNote(region, text, expectedDocumentId)` | Create/update plain worksheet prose without silently interpreting it as mathematics. |
 | `transaction(expectedDocumentId, edits => value)` | Compose synchronous high-level worksheet/model edits into one publication and one Undo. Return the callback's value after successful publication. |
 | `designs()` | Inspect plot sources, saved study settings and scenario assignments without evaluating grids. |
-| `saveEngineeringProblem(settings, expectedDocumentId)` | Create a named problem with `name`, `space` and optional `limits`. Include `id` to replace the settings. Returns the problem ID. |
+| `saveEngineeringProblem(settings, expectedDocumentId)` | Create a named problem with `name`, `space` and optional `limits` and `stress`. Include `id` to replace settings. Omitting either optional field clears it. Returns the problem ID. |
 | `removeEngineeringProblem(id, expectedDocumentId)` | Remove a problem and its saved investigations. |
-| `keepProblemDesign(problem, inputs, name, expectedDocumentId)` | Recheck an exact candidate across all cases and save it as a scenario. Supply one base-unit value per variable ID. Returns the scenario ID. |
+| `keepProblemDesign(problem, inputs, name, expectedDocumentId, stress?)` | Recheck an exact candidate across all cases and save it as a scenario. Pass `true` to recheck the saved stress plan too. Supply one base-unit value per variable ID. Returns the scenario ID. |
 | `keepProblemPoint(problem, index, name, expectedDocumentId)` | Recheck and keep a feasible grid point as a scenario. |
 | `designSpace(target?, offset?, limit?, preview?)` | Discover problems and worksheet options. Use `{ problem: id }` for saved filters, case, current worksheet baseline and grid status under `explorer`. A plot ID requests suggestions and its current saved grid results. Pass a `DesignQuery` to preview a grid point, case or adaptive search without editing. |
 | `createPlot(output, input, expectedDocumentId, extraOutputs?, at?)` | Create a worksheet response plot and return its ID. |
@@ -189,8 +189,20 @@ grid preview field `index` is invalid here. Adaptive previews return
 `results: null`. Inspect `explorer.adaptive`, `explorer.samples` and
 `explorer.selected` for search costs, sampled inputs and case details.
 Keep a reviewed candidate with `workspace.keepProblemDesign(id, inputs, name, documentId)`
-using its exact `inputs` and the returned document ID. The
-[file contract](cli.md#design-space) describes the budget and units.
+using its exact `inputs` and the returned document ID.
+
+For a stress preview, set `adaptive.stress` in the `AdaptiveQuery` to a
+`DesignStress` object or use `true` for the problem's saved plan. Omit it
+for ordinary case evaluations. Check `workspace.designSpace().problems` for
+`adaptiveMaximum` and, with a saved plan, `stressMaximum`. Review
+`explorer.adaptive.stress` and `explorer.selected.stress`. Use
+`explorer.selected.witnesses` for the applied input offsets. Inspect
+`explorer.selected.neighbors` for sampled single-input changes that switch
+whether the candidate meets the current checks and limits. To keep with
+the same checks, save that plan on the problem first and call
+`workspace.keepProblemDesign(id, inputs, name, documentId, true)`.
+Inside a transaction use `edits.keepProblemDesign(id, inputs, name, true)`.
+The [file contract](cli.md#design-space) describes deviations, units and budgets.
 
 ## Discovery and errors
 

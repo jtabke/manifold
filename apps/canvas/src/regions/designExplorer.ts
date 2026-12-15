@@ -263,3 +263,49 @@ export function exploreDesigns(
 }
 
 export type DesignExploration = ReturnType<typeof exploreDesigns>;
+
+// Report only observed changes in eligibility. Two distinct points with
+// identical values on every other axis isolate a single design decision.
+// Neither a failed neighbor nor a matching one proves a continuous interval.
+export function stressNeighbors(
+  result: DesignSpaceResult,
+  view: Pick<DesignExploration, "points" | "ranked">,
+  selected: number,
+) {
+  const { inputs, stress } = result.points[selected];
+  if (!stress || view.points[selected].pass === null) return [];
+  const matches = new Set(view.ranked);
+  const nearest = new Map<
+    string,
+    {
+      id: string;
+      from: number;
+      to: number;
+      index: number;
+      pass: boolean;
+      matches: boolean;
+    }
+  >();
+  const axes = Object.keys(inputs);
+  for (const { index, pass } of view.points) {
+    if (pass === null || matches.has(index) === matches.has(selected)) continue;
+    const other = result.points[index].inputs;
+    const changed = axes.filter((id) => inputs[id] !== other[id]);
+    if (changed.length !== 1) continue;
+    const [id] = changed;
+    const from = inputs[id],
+      to = other[id];
+    const key = (to > from ? "+" : "-") + id;
+    const prior = nearest.get(key);
+    if (!prior || Math.abs(to - from) < Math.abs(prior.to - from))
+      nearest.set(key, {
+        id,
+        from,
+        to,
+        index,
+        pass,
+        matches: matches.has(index),
+      });
+  }
+  return Array.from(nearest.values());
+}

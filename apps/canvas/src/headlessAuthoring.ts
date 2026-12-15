@@ -36,10 +36,12 @@ import {
   keepDesignPoint,
   pinDesignSpace,
 } from "./regions/designSpaceEdits.ts";
+import { inspectAdaptiveDesign } from "./regions/adaptiveDesign.ts";
 import {
-  inspectAdaptiveDesign,
-  type AdaptivePreview,
-} from "./regions/adaptiveDesign.ts";
+  adaptiveBudgets,
+  adaptiveQuery,
+  type AdaptiveQuery,
+} from "./regions/adaptiveQuery.ts";
 
 import {
   saveEngineeringProblem,
@@ -142,7 +144,7 @@ export function designSnapshot(session: RegionSession) {
 export type DesignQuery =
   | DesignPreview
   | Readonly<{
-      adaptive: AdaptivePreview;
+      adaptive: AdaptiveQuery;
       caseIndex?: DesignPreview["caseIndex"];
     }>;
 
@@ -203,6 +205,13 @@ export function inspectDesign(
       "INVALID_INPUT",
       "Provide a design preview object.",
     );
+  const discovery = {
+    ...designSnapshot(session),
+    problems: (page.problems ?? []).map((problem) => ({
+      ...problem,
+      ...adaptiveBudgets(problem),
+    })),
+  };
   const filters = {
     caseIndex: preview?.caseIndex === "all" ? -1 : preview?.caseIndex,
   };
@@ -219,14 +228,14 @@ export function inspectDesign(
       );
     validateDesignPreview(problem.space, { caseIndex: preview.caseIndex });
     return f.freeze({
-      ...designSnapshot(session),
+      ...discovery,
       problem: problem.id,
       explorer: {
         savedProblem: { id: problem.id, name: problem.name },
         ...inspectAdaptiveDesign(
           page,
           problem.space,
-          preview.adaptive,
+          adaptiveQuery(preview.adaptive, problem.stress),
           problemFilters(problem, filters),
           offset,
           limit,
@@ -248,7 +257,7 @@ export function inspectDesign(
       ? inspectDesignSpace(page, space, offset, limit, preview)
       : null;
   return f.freeze({
-    ...designSnapshot(session),
+    ...discovery,
     ...(problem
       ? {
           problem: problem.id,
@@ -400,9 +409,10 @@ export function createHeadlessEdits(
       problem: string,
       inputs: Record<string, number>,
       name: string,
+      stress?: boolean,
     ) {
       return run("keepProblemDesign", () =>
-        keepProblemDesign(session, problem, inputs, name),
+        keepProblemDesign(session, problem, inputs, name, stress),
       );
     },
     keepProblemPoint(problem: string, index: number, name: string) {

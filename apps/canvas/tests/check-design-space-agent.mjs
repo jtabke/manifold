@@ -777,6 +777,117 @@ console.log(
     assert.equal(explore({ problem, caseIndex: -1 }).summary.matched, 0);
     assert.equal(explore({ problem, limits: {} }).summary.matched, 3);
     assert.equal(explore({ problem }).summary.matched, 1);
+    // Stress is opt-in for inspection and Keep, even on a saved problem.
+    assert.match(caps.canvas.investigations.problems, /stressMaximum/);
+    const stress = {
+      samples: 4,
+      seed: 12,
+      corners: true,
+      ranges: [{ input: width, low: -0.1, high: 0.1, unit: "m" }],
+    };
+    const plan = {
+      operation: "saveEngineeringProblem",
+      id: problem,
+      name: item.name,
+      space,
+      limits,
+    };
+    const stressed = {
+      problem,
+      adaptive: { budget: 8, stress: true },
+      caseIndex: -1,
+      limits: {},
+    };
+    const hold = { ...offGrid, stress: true, inputs: { [width]: 1.5 } };
+    assert.throws(() => explore(stressed), /stress/);
+    assert.throws(() => prepare(hold));
+    assert.throws(() => prepare({ ...plan, stress: { ...stress, seed: -1 } }));
+    const stressProposal = prepare({ ...plan, stress });
+    const stressReview = assistantReviewChanges(stressProposal, (id) =>
+      id === width ? "width" : undefined,
+    ).find((c) => c.kind === "engineering problem");
+    assert.equal(stressReview.before, "No stress plan");
+    assert.match(stressReview.after, /Stress 4 draws, seed 12, with corners/);
+    assert.match(stressReview.after, /width Δ -0.1 to 0.1 m/);
+    assistant.apply(stressProposal.id);
+    const [configured] = list().items;
+    assert.deepEqual(configured.stress, stress);
+    assert.equal(configured.stressMaximum, Math.floor(100000 / 14));
+    const tested = explore(stressed);
+    assert.deepEqual(tested.adaptive.stress, stress);
+    assert.equal(tested.adaptive.evaluations, 112);
+    assert.equal(tested.selected.stress.limiting[0].kind, "corner");
+    const witness = tested.selected.witnesses.find(
+      (w) => w.index === tested.selected.stress.limiting[0].index,
+    );
+    assert.equal(witness.kind, "corner");
+    assert.deepEqual(witness.offsets, [
+      { input: width, unit: "m", delta: witness.index === 1 ? -0.1 : 0.1 },
+    ]);
+    const [neighbor] = tested.selected.neighbors;
+    assert.equal(neighbor.id, width);
+    assert.equal(neighbor.from, tested.selected.inputs[width]);
+    assert.notEqual(neighbor.matches, tested.selected.matches);
+    const switched = explore({
+      ...stressed,
+      adaptive: { ...stressed.adaptive, selected: neighbor.index },
+    }).selected;
+    assert.equal(switched.inputs[width], neighbor.to);
+    assert.equal(switched.matches, neighbor.matches);
+    assert.equal(
+      tested.selected.stress.baselineScores[0],
+      tested.selected.inputs[width] ** 2,
+    );
+    const explicit = explore({
+      space,
+      adaptive: { budget: 8, stress },
+      caseIndex: -1,
+      limits: {},
+    });
+    assert.deepEqual(explicit.selected, tested.selected);
+    assert.equal(
+      explore({ problem, adaptive: { budget: 8 } }).selected.stress,
+      undefined,
+    );
+    for (const invalid of [
+      false,
+      null,
+      1,
+      {},
+      { ...stress, ranges: [] },
+      { ...stress, extra: 1 },
+    ])
+      assert.throws(() =>
+        explore({ problem, adaptive: { budget: 8, stress: invalid } }),
+      );
+    assert.throws(() =>
+      explore({ space, adaptive: { budget: 8, stress: true } }),
+    );
+    assert.throws(() =>
+      explore({
+        problem,
+        adaptive: { budget: configured.stressMaximum + 1, stress: true },
+      }),
+    );
+    assert.throws(() => prepare({ ...hold, stress: "true" }));
+    // Width 2 passes the baseline but violates the reduced cap at +0.1.
+    assert.throws(() => prepare({ ...hold, inputs: { [width]: 2 } }));
+    assistant.apply(prepare(hold).id);
+    assert.equal(session.state.contexts.at(-1).label, hold.name);
+    session.undo();
+    const cleared = prepare(plan);
+    assert.match(
+      assistantReviewChanges(cleared).find(
+        (c) => c.kind === "engineering problem",
+      ).after,
+      /No stress plan/,
+    );
+    assistant.apply(cleared.id);
+    assert.equal(list().items[0].stressMaximum, undefined);
+    assert.deepEqual(session.state, prior);
+    session.undo();
+    session.undo();
+    assert.deepEqual(session.state, prior);
     const stale = prepare({
       operation: "updateEquation",
       region: area,

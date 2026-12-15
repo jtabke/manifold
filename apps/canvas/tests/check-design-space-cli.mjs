@@ -32,6 +32,8 @@ try {
   const inputsRule = caps.editSchema.properties.edits.items.oneOf.find(
     (rule) => rule.properties.operation.const === "keepProblemDesign",
   );
+  assert.equal(inputsRule.properties.stress.type, "boolean");
+  assert.match(caps.discovery.adaptive, /--stress/);
   assert.deepEqual(inputsRule.required, [
     "operation",
     "problem",
@@ -134,6 +136,12 @@ try {
         operation: "saveEngineeringProblem",
         name: "Area",
         limits: { $square: 5 },
+        stress: {
+          samples: 4,
+          seed: 23,
+          corners: true,
+          ranges: [{ input: "$length", low: -0.1, high: 0.1 }],
+        },
         as: "area",
         space: {
           variables: [{ id: "$length", low: 1, high: 3, steps: 3 }],
@@ -147,6 +155,7 @@ try {
         problem: "$area",
         inputs: { $length: 1.75 },
         name: "Between ticks",
+        stress: true,
       },
       {
         operation: "keepDesignPoint",
@@ -177,7 +186,34 @@ try {
     preview.scenarios.at(-2).overrides[named.aliases.length],
     /1\.75 m/,
   );
+  const plan = discover.problems[0].stress;
+  assert.deepEqual(plan.ranges, [
+    { input: named.aliases.length, low: -0.1, high: 0.1, unit: "m" },
+  ]);
+  assert.equal(discover.problems[0].stressMaximum, Math.floor(100000 / 7));
+  const stressed = run([
+    ...fromProblem,
+    "--adaptive",
+    "8",
+    "--stress",
+  ]).explorer;
+  assert.deepEqual(stressed.adaptive.stress, plan);
+  assert.equal(stressed.adaptive.evaluations, 56);
+  assert.equal(stressed.selected.stress.draws.passed, 4);
+  assert.equal(stressed.selected.stress.corners.passed, 2);
+  // Goal limits alone can switch a match when every requirement passes.
+  const [neighbor] = stressed.selected.neighbors;
+  assert.equal(neighbor.id, named.aliases.length);
+  assert.equal(neighbor.pass, true);
+  assert.notEqual(neighbor.matches, stressed.selected.matches);
+  for (const point of stressed.samples.items)
+    assert(
+      Math.abs(
+        point.scores[0] - (point.inputs[named.aliases.length] - 0.1) ** 2,
+      ) < 1e-12,
+    );
   const sampled = run([...fromProblem, "--adaptive", "8", "--case", "all"]);
+  assert.equal(sampled.explorer.adaptive.stress, undefined);
   assert.equal(sampled.results, null);
   assert.equal(sampled.explorer.savedProblem.id, problem);
   assert.equal(sampled.explorer.adaptive.budget, 8);
@@ -194,6 +230,8 @@ try {
   }
   assert(sampled.explorer.summary.matched < sampled.explorer.summary.total);
   for (const args of [
+    ["--stress"],
+    ["--adaptive", "8", "--stress", "--stress"],
     ["--reference", "0"],
     ["--selection", "0"],
     ["--adaptive", "0"],
@@ -208,6 +246,20 @@ try {
   run([...fromProblem, "--plot", plot], 2);
   run(["design-space", "problems.manifold", "--problem", "missing"], 2);
   for (const op of [
+    {
+      operation: "keepProblemDesign",
+      problem,
+      inputs: { [named.aliases.length]: 2 },
+      name: "Invalid",
+      stress: "yes",
+    },
+    {
+      operation: "saveEngineeringProblem",
+      id: problem,
+      name: "Invalid",
+      space: discover.problems[0].space,
+      stress: { ...plan, ranges: [{ input: "$missing", low: -1, high: 1 }] },
+    },
     { operation: "keepDesignPoint", index: 1, name: "No source" },
     {
       operation: "keepDesignPoint",
@@ -491,6 +543,23 @@ try {
     const readAdaptive = (preview) =>
       w.designSpace({ problem: standalone }, 0, 10, preview).explorer;
     const adaptive = { budget: 32 };
+    const stress = {
+      samples: 4,
+      seed: 5,
+      ranges: [{ input: x, low: -1, high: 1, unit: "mm" }],
+    };
+    const trialStress = readAdaptive({ adaptive: { budget: 4, stress } });
+    assert.equal(trialStress.adaptive.evaluations, 40);
+    assert.deepEqual(trialStress.adaptive.stress, stress);
+    assert.throws(() =>
+      w.keepProblemDesign(
+        standalone,
+        { [x]: 0.0125, [y]: 0.02 },
+        "Unsaved",
+        previewId,
+        true,
+      ),
+    );
     const held = readAdaptive({ adaptive });
     assert.equal(held.caseIndex, 0);
     assert.equal(held.reference, null);
@@ -509,6 +578,9 @@ try {
       { adaptive: { budget: 0 } },
       { adaptive: { budget: 10, selection: [0, 999] } },
       { adaptive: { budget: 10, reference: 99 } },
+      { adaptive: { budget: 8, stress: true } },
+      { adaptive: { budget: 8, stress: false } },
+      { adaptive: { budget: 8, stress: { ...stress, samples: 1 } } },
       { adaptive: null },
     ])
       assert.throws(() => readAdaptive(invalid));

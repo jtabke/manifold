@@ -1591,8 +1591,9 @@ are stored separately from the editable setup and survive setup replacement.
 Read `capabilities.canvas.investigations.problems`. Call `inspect_canvas`
 with `{"problems":true}` to list `problems.items`. Follow `problems.pagination`
 with top-level `offset` and `limit`. Each entry includes `id`, `name`, `space`,
-optional `limits`, attached `investigationIds` and `status`. Ready problems
-also report `adaptiveMaximum`, the maximum designs per adaptive preview. For an
+optional `limits` and `stress`, attached `investigationIds` and `status`. Ready problems
+report `adaptiveMaximum` for ordinary adaptive previews and `stressMaximum`
+for previews with the saved stress plan, when present. For an
 `unavailable` problem, read `issue` and review the saved settings against
 the current worksheet before repairing them.
 
@@ -1643,8 +1644,8 @@ that has already been checked across every case.
 ```
 
 Use the array as `batch.edits`. Reference earlier worksheet creations by
-`$alias` in `space` and limit keys. To update, include `id`, a unique name
-and the full space. Omitted limits clear the saved filters. To copy a
+`$alias` in `space`, limit keys and `stress.ranges[].input`. To update,
+include `id`, a unique name and the full space. Omitting `limits` or `stress` clears that setting. To copy a
 problem or plot study, use its `designExplorer.problem.space`, choose a new
 name and omit `id`. Creation allows `as`. The copy remains independent of
 its source and starts without saved investigations. Updating an existing
@@ -1740,8 +1741,59 @@ values tested and the largest remaining `gap` along that axis (`low` and
 same time. Even narrow gaps on every axis can hide untested combinations.
 Use the same
 [Explorer filters and Pareto results](#explore-a-design-space) as for a grid.
-These samples omit uncertainty draws. A search that finds no passing design
+Grid uncertainty draws are separate. A search that finds no passing design
 leaves feasibility between samples open.
+
+To rank designs by worst sampled outcomes, set `adaptive.stress` to `true`
+for the saved plan or supply a plan for this preview alone. A proposed
+`space` requires the explicit plan. For example, use the following settings
+inside `designExplorer` with a length authored in millimetres.
+
+```json
+{
+  "problem": "<problem ID>",
+  "adaptive": {
+    "budget": 64,
+    "stress": {
+      "ranges": [{ "input": "<length ID>", "low": -0.2, "high": 0.2, "unit": "mm" }],
+      "samples": 32,
+      "seed": 17,
+      "corners": true
+    }
+  }
+}
+```
+
+Use distinct editable inputs outside the study constants. Increasing low and
+high deviations must span zero in the authored input unit. Omit `unit` to
+capture it. Choose at least two draws and an unsigned 32-bit seed. Every
+design and case uses the same independent uniform deviations, added after
+case overrides. Optional `corners` checks all low/high combinations.
+The budget counts designs. Each case costs one baseline evaluation plus
+the draws and corners. See the [budget details](cli.md#design-space).
+
+Read `adaptive.stress` for the plan used. `selected.stress` reports
+`baselineScores` and `baselinePass` for that candidate without deviations,
+plus counts of passed, failed and unresolved `draws` and `corners` across
+all cases, independent of goal filters. Each `limiting` entry identifies a
+goal's worst `caseIndex`, variation `kind` and `index` (baseline 0, draws
+and corners numbered from 1), or null if unresolved. For a check, inspect
+its `variation`. The worksheet `baseline` remains unperturbed.
+Omit `adaptive.stress` to run an ordinary preview even with a saved plan.
+
+Match each case’s `goalVariations` and each check’s `variation` by `kind`
+and `index` to `selected.witnesses`. Every cited draw or corner
+lists its `offsets` as `input`, `delta` and `unit` in authored units.
+Baseline means zero deviation and has no witness row.
+
+Read `selected.neighbors` to find a sampled change in one variable that
+switches whether the design meets checks and goal limits in the current
+case view. Each row gives the variable `id`, base-unit values `from` and
+`to`, and the other sample's `index`, check result `pass` and filter result
+`matches`. Only the nearest observed switch in each direction per variable
+is returned, holding every other input fixed. Unresolved samples are skipped.
+Inspect a row with `adaptive.selected` using the same budget and plan.
+These observations do not establish a continuous tolerance.
 
 For a comparison, pass `adaptive: {budget: 128, selected: 4, reference: 0,
 selection: [0, 4]}` with indices observed in that run. Read `comparison`
@@ -1766,6 +1818,12 @@ For a proposed space, create the problem with `saveEngineeringProblem` first
 and use its creation alias in the same batch. Manifold rechecks the staged
 worksheet across all cases before saving a scenario. The active scenario
 stays unchanged. Reinspect the saved scenarios after approval.
+
+For a stressed candidate, include `stress: true` in `keepProblemDesign` to
+recheck the saved plan. If you previewed a different or unsaved plan, put
+it in `saveEngineeringProblem.stress` alongside the full `space` and any
+`limits` before Keep in the same batch. A stressed Keep requires a saved
+plan. Only the candidate's unperturbed inputs become scenario assignments.
 
 ### Explore a design space
 

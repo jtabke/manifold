@@ -5,6 +5,7 @@ import {
   type DesignSpace,
 } from "./designSpaceInputs.ts";
 import { validateDesignLimits } from "./designExplorer.ts";
+import { type DesignStress, validateDesignStress } from "./designStress.ts";
 import type { SavedInvestigation } from "./savedInvestigations.ts";
 
 /** A worksheet-bound problem has its own identity, independent of any plot.
@@ -13,6 +14,7 @@ export type EngineeringProblem = {
   id: string;
   name: string;
   space: DesignSpace;
+  stress?: DesignStress;
   limits?: Record<string, number>;
   investigations?: SavedInvestigation[];
 };
@@ -37,7 +39,7 @@ function validateSettings(
     Array.isArray(item) ||
     Object.keys(item).some(
       (k) =>
-        !["id", "name", "space", "limits"].includes(k) &&
+        !["id", "name", "space", "limits", "stress"].includes(k) &&
         !(stored && k === "investigations"),
     ) ||
     typeof item.name !== "string" ||
@@ -56,6 +58,8 @@ function validateSettings(
       [item.space.objective, ...(item.space.objectives ?? [])],
       item.limits,
     );
+  if (item.stress !== undefined)
+    return validateDesignStress(page, item.space, item.stress, stored);
 }
 
 // Reopening is structural. A broken or dimensionally changed formula can be
@@ -103,7 +107,7 @@ export function planEngineeringProblemEdit(
     };
   }
   const settings = change.save;
-  validateSettings(page, settings, false);
+  const stress = validateSettings(page, settings, false);
   const previous = all.find((p) => p.id === settings.id);
   if (settings.id !== undefined && !previous)
     throw Error("Choose an existing problem to update.");
@@ -122,6 +126,7 @@ export function planEngineeringProblemEdit(
     id,
     name,
     space,
+    ...(stress ? { stress } : {}),
     ...(settings.limits && Object.keys(settings.limits).length
       ? { limits: { ...settings.limits } }
       : {}),

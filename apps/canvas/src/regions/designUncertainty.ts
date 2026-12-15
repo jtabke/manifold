@@ -46,6 +46,15 @@ export function uncertaintyColumns(
   return ranges.map(({ low, high }) => column(low, high, samples, random));
 }
 
+/** The first input varies fastest, starting with every deviation low. */
+export function uncertaintyCorner(
+  range: { low: number; high: number },
+  axis: number,
+  index: number,
+) {
+  return index & (1 << axis) ? range.high : range.low;
+}
+
 // Linear interpolation between sorted observations, including both ends.
 export function quantile(sorted: number[], fraction: number) {
   if (!sorted.length) return null;

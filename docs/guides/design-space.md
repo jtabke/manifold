@@ -86,9 +86,42 @@ variable as continuous between its bounds, even if the grid has explicit ticks.
    filters and case focus. Adaptive sample numbers, references and groups
    last only for this preview. **Grid search** restores the grid selection.
 
-Even a strong result can be sensitive to changes in assumptions. Test saved
-candidates with the same uncertainty draws and endpoint combinations before
-choosing one. Adaptive search does not include those variations.
+## Search with uncertainty
+
+Choose **Robust search** in a new or saved problem when your design has to
+work under variation. For example, let a search choose a nominal thickness
+and give that same input a manufacturing deviation of −0.1 to +0.1 mm.
+The bounds constrain the chosen thickness. The tested thickness can extend
+beyond them. Model any physical limit explicitly as a requirement.
+
+1. Add uncertain worksheet inputs or use **Import deviations** from a saved
+   candidate investigation. Enter offsets in the displayed input units. Each
+   range must include zero. These offsets apply after setting the design
+   inputs and the case overrides. Plot uncertainty ranges use absolute values
+   and stay separate.
+2. Set **Draws** and **Seed**. Every design sees the same sampled deviations
+   across every case. **Test extremes** also tests every combination of
+   endpoints. Each design costs one worksheet evaluation per case for the
+   unchanged inputs, each draw and each endpoint combination.
+3. Choose **Run robust search**. Each goal uses its own worst score, including
+   the largest absolute error for a target. Different conditions can limit
+   different goals. The search refines places where the limiting condition
+   changes. It also explores broadly and looks for changes in feasibility.
+4. Inspect a design. The pass counts summarize worksheet requirements across
+   all cases. Expand **Limiting deviations** to see the individual input
+   offsets for each draw or corner cited in the inspector.
+   A passing design can still miss a goal filter. Where available,
+   select a nearby sample that changes the match by varying one input alone.
+   These are tested values in the current view. They do not establish a
+   continuous tolerance interval.
+5. **Keep as design** rechecks the requirements across the full saved stress
+   plan, even when viewing a single case. **Save problem** remembers the
+   deviations. Choose **Robust search** again to include them on reopening.
+   Grid and ordinary adaptive searches still evaluate fixed cases only.
+
+Use the candidate shelf to retest promising designs with fresh draws or
+additional deviations. Sampled success cannot establish a reliability
+probability or rule out an untested failure between endpoints.
 
 ## Search from a plot
 

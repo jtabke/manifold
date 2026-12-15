@@ -45,6 +45,13 @@ or recovering errors. For TypeScript integrations use the
    `--index K --reference J` with the same budget to compare two samples.
    On the live canvas inspect `problems: true` then `designExplorer: {problem: ID}`.
    Add `adaptive: {budget: 128}` inside `designExplorer` for the adaptive preview.
+   For a saved stress plan add `--stress` or `adaptive.stress: true`, staying
+   within `stressMaximum`. Check `selected.stress` for the baseline, draw and
+   corner outcomes and the limiting variation for each objective. Look up
+   the corresponding offsets in `selected.witnesses`. Review
+   `selected.neighbors` for single-input changes that switch whether a sample
+   meets checks and limits. Avoid inferring a continuous tolerance. Ordinary
+   previews omit these variations.
    On the live canvas, use MCP `inspect_canvas` with `{"xray":{"id":"OBJECT_ID"}}`
    to follow dependencies and checks through folded math. Pass a returned row ID to
    continue. These values describe the active worksheet scenario, not a plot probe.
@@ -61,7 +68,11 @@ or recovering errors. For TypeScript integrations use the
    assumptions. Save the initial worksheet before revising a discovered input; inspect its
    new document ID rather than reusing the authoring batch's old guard.
    For a standalone problem use `saveEngineeringProblem` with a unique name,
-   `space` and optional objective `limits`. Preserve limits on replacement by ID.
+   `space`, optional objective `limits` and optional `stress`. Preserve both
+   optional fields on replacement by ID unless clearing them. Stress uses
+   `{ranges: [{input, low, high, unit?}], samples, seed, corners?}`. Use
+   increasing deviations spanning zero in authored input units, at least
+   two draws and an unsigned 32-bit seed. Confirm the engineering assumptions.
    For a plot study, use `createPlot` if needed, then `setDesignSpace` with the
    reviewed variables, cases, objective and requirement IDs. Use physical base units.
    Optional `constants` exclude fixed inputs from variables and case overrides.
@@ -87,7 +98,8 @@ or recovering errors. For TypeScript integrations use the
    `keepDesignPoint` with a feasible point's zero-based grid index in a new batch.
    For an adaptive candidate use `keepProblemDesign` with `problem`, `name` and
    the complete unrounded `inputs` from `explorer.selected` in base units. Keep
-   rechecks all cases. Evaluate uncertainty separately. Report which requirements
+   rechecks all cases. Include `stress: true` to recheck the same saved plan
+   after a stressed preview. Report which requirements
    and cases the search covered. Finite searches can miss feasible points.
    Rankings apply only to the samples evaluated.
 4. **Review consequences.** Diff baseline/candidate and validate the candidate. Successful

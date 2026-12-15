@@ -48,7 +48,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `inspect` | `FILE [--compact]` | Document identity/root ID, worksheet and model snapshots. |
 | `worksheet` | `FILE [--region ID] [--compact]` | Effective worksheet context, regions and document ID. |
 | `design-space` | `FILE [--problem ID or --plot ID] [--offset N --limit N] [--index N] [--case N or all]` | Discover problems, plots, scenarios, variables and checks. Select one problem or plot to inspect its search. |
-| `design-space` | `FILE --problem ID --adaptive N [--index K] [--reference K] [--selection I,J] [--case N or all] [--offset N --limit N]` | Sample the continuous bounds of a named problem without evaluating its grid. |
+| `design-space` | `FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J] [--case N or all] [--offset N --limit N]` | Sample the continuous bounds of a named problem without evaluating its grid. |
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. |
@@ -125,11 +125,11 @@ for an example. Each edit has an `operation` and its fields:
 | `createEquation`, `createNote` | `text` | `as`, `at` |
 | `updateEquation`, `updateNote` | `region`, `text` | None |
 | `createPlot` | `output`, `input` | `extraOutputs`, `at`, `as` |
-| `saveEngineeringProblem` | `name`, `space` | `id` to replace, `limits`, `as` on creation |
+| `saveEngineeringProblem` | `name`, `space` | `id` to replace, `limits`, `stress`, `as` on creation |
 | `removeEngineeringProblem` | `id` | None |
 | `setDesignSpace` | `plot`, `space` | None |
 | `pinDesignSpace` | `plot` | `readings`, `at`, `as` |
-| `keepProblemDesign` | `problem`, `inputs`, `name` | None |
+| `keepProblemDesign` | `problem`, `inputs`, `name` | `stress: true` to recheck the saved plan |
 | `keepDesignPoint` | `problem` or `plot`, `index`, `name` | None |
 | `createModel` | `family` | `as` |
 | `setModelInput` | `model`, `input`, `value` | None |
@@ -165,7 +165,7 @@ Run `design-space FILE` to list `problems`, plots, active and saved scenarios,
 and the available `options.inputs`, `options.outputs` and `options.requirements`.
 Use `saveEngineeringProblem` with a unique name and the same `space` as a plot
 study. Optional `limits` map objective IDs to score thresholds. Updating by ID
-replaces the settings, so include limits to retain them. Investigations stay
+replaces the settings. Include `limits` and `stress` to retain each one. Investigations stay
 with the problem. Removing it deletes those investigations too.
 
 Run `design-space FILE --problem ID` to inspect the saved filters and case in
@@ -177,7 +177,7 @@ and a grid index is unavailable. To keep a passing point use
 
 For an adaptive preview, run `design-space FILE --problem ID --adaptive 128`.
 The positive integer budget counts designs. Each design runs across nominal and
-every named case. A preview must fit 10,000 evaluations and retain at most
+every named case. By default a preview must fit 10,000 evaluations and retain at most
 100,000 values each for coordinates, goal readings and requirement checks.
 Read `explorer.adaptive.maximum` for the problem’s capacity and
 `explorer.adaptive.evaluations` for work represented by the samples.
@@ -187,6 +187,51 @@ still hide large untested regions in the joint design space.
 `results` stays null because the grid was skipped. Adaptive sampling explores
 continuous bounds independently of grid steps, explicit ticks and uncertainty
 draws. A finite search can miss feasible or better designs.
+
+To include input variation in the search, add a `stress` field beside `space`
+in `saveEngineeringProblem`. For example, for a length authored in millimetres,
+this plan samples deviations of up to 0.2 mm in either direction.
+
+```json
+{
+  "ranges": [{ "input": "<length ID>", "low": -0.2, "high": 0.2, "unit": "mm" }],
+  "samples": 32,
+  "seed": 17,
+  "corners": true
+}
+```
+
+Use distinct editable input IDs or earlier creation aliases, excluding study
+constants. Bounds are finite additive deviations in **authored input units**.
+They must increase and include zero. Omit `unit` to capture the current unit.
+Use at least two draws and an integer seed from 0 through 4294967295. Each
+draw varies the inputs independently and uniformly. The same deviations apply
+to every design after the inputs and case overrides are assigned. Optional
+`corners: true` also checks every combination of low and high deviations.
+
+Run `design-space FILE --problem ID --adaptive 128 --stress` with a budget
+within the saved problem's `stressMaximum`. Without the flag, use
+`adaptiveMaximum` and the ordinary case evaluations. A stressed search counts
+the baseline, draws and any corners per case per design, up to 100,000
+evaluations and 1,000,000 values per category. Inspect `explorer.adaptive.stress`
+for the plan used. Ranking uses the worst sampled value per goal. Read
+`explorer.selected.stress` for the unperturbed design's `baselineScores` and
+`baselinePass`, all-case `draws` and `corners` counts (passed, failed,
+unresolved), and the `limiting` variation per goal. These counts describe
+requirements independently of score filters. The separate `explorer.baseline`
+still evaluates the current worksheet without deviations.
+
+Match each case’s `goalVariations` and each check’s `variation` by `kind`
+and `index` to `explorer.selected.witnesses`. Every cited draw or corner
+lists its `offsets` as `input`, `delta` and `unit` in authored units.
+Baseline means zero deviation and has no witness row.
+
+Inspect `explorer.selected.neighbors` for sampled changes in a single input
+that switch whether the design meets checks and goal limits in the current
+case view. Rows give the variable `id`, base-unit `from` and `to`, and the
+other sample's `index`, `pass` and `matches`. The search reports the nearest
+observed switch per direction and variable. Reinspect it with `--index` and
+the same budget and plan. No tolerance between samples is implied.
 
 For each objective, `explorer.goals[].bestMatch` gives the leading match’s
 index and score or null when no match exists. Inspect it with `--index`.
@@ -202,7 +247,9 @@ Use `keepProblemDesign` with the problem ID, a new scenario name and the full
 unrounded `explorer.selected.inputs` object keyed by variable ID in base units.
 The staged worksheet must reproduce every input within bounds and pass the
 requirements in all cases. Score filters affect inspection only. Saving creates
-a scenario without switching the active design.
+a scenario without switching the active design. Add `stress: true` to
+`keepProblemDesign` to recheck the saved plan too. This requires a saved
+plan and keeps the unperturbed assignments.
 
 Run `design-space FILE --plot ID` for the plot's `suggested` settings and `results`.
 Results are null until you save a search. Plot choices and suggestions are starting

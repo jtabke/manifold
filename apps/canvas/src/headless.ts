@@ -22,6 +22,8 @@ export type {
   EngineeringProblem,
 } from "./regions/engineeringProblems.ts";
 import type { DesignSpace } from "./regions/designSpaceInputs.ts";
+export type { DesignStress } from "./regions/designStress.ts";
+export type { AdaptiveQuery } from "./regions/adaptiveQuery.ts";
 export type { AdaptivePreview } from "./regions/adaptiveDesign.ts";
 export type { DesignPreview } from "./regions/designSpaceStudy.ts";
 export type { DesignSpace } from "./regions/designSpaceInputs.ts";
@@ -391,9 +393,10 @@ function host(session: RegionSession, ownsSession = true) {
       inputs: Record<string, number>,
       name: string,
       expectedDocumentId: string,
+      stress?: boolean,
     ) {
       return transaction(expectedDocumentId, (edits) =>
-        edits.keepProblemDesign(problem, inputs, name),
+        edits.keepProblemDesign(problem, inputs, name, stress),
       );
     },
     keepProblemPoint(
