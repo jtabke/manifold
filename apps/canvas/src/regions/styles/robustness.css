@@ -1,0 +1,293 @@
+.candidate-shelf {
+  & .cs-studies button.rb-toggle[aria-pressed="false"] {
+    color: var(--canvas-text);
+    background: transparent;
+    border: 1px solid var(--canvas-border);
+  }
+  & .cs-studies button.rb-toggle:hover {
+    color: var(--canvas-accent);
+  }
+}
+.candidate-shelf .rb-panel {
+  flex: 1;
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(252px, 25%) minmax(200px, 1fr) minmax(
+      248px,
+      30%
+    );
+  overflow: auto;
+  line-height: 1.4;
+  & .rb-setup,
+  & .rb-compare,
+  & .rb-detail,
+  & .rb-empty {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+    padding: 14px 15px;
+  }
+  & .rb-setup,
+  & .rb-detail {
+    background: var(--canvas-bg);
+  }
+  & .rb-setup {
+    border-right: 1px solid var(--canvas-border);
+  }
+  & .rb-detail {
+    border-left: 1px solid var(--canvas-border);
+    overflow-wrap: anywhere;
+  }
+  & .rb-flex,
+  & .rb-heading,
+  & .rb-fields,
+  & .rb-tally,
+  & .rb-setup strong {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  & .rb-setup strong,
+  & .rb-detail button {
+    white-space: nowrap;
+  }
+  & .rb-empty {
+    grid-column: 2/-1;
+    justify-content: center;
+    text-align: center;
+    align-items: center;
+    color: var(--canvas-muted);
+  }
+  & .rb-empty span {
+    max-width: 42ch;
+  }
+  & .rb-empty b {
+    font-size: 14px;
+    color: var(--canvas-text);
+  }
+  & small,
+  & .rb-labels,
+  & label,
+  & .rb-heading span {
+    font-size: 11px;
+    color: var(--canvas-muted);
+  }
+  & strong,
+  & b {
+    font-weight: 600;
+  }
+  & input,
+  & select {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    border: 1px solid var(--canvas-border);
+    border-radius: 6px;
+    background: var(--canvas-surface);
+    font: inherit;
+    color: var(--canvas-text);
+    height: 29px;
+    padding: 3px 6px;
+    text-overflow: ellipsis;
+  }
+  & input[type="number"] {
+    appearance: textfield;
+    width: 100%;
+    font-size: 12px;
+  }
+  & input::-webkit-inner-spin-button {
+    appearance: none;
+  }
+  & .rb-fields {
+    flex-wrap: wrap;
+  }
+  & .rb-fields > * {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  & .rb-fields > select:first-child {
+    flex-basis: 100%;
+  }
+  & label input {
+    margin-top: 2px;
+  }
+  & .rb-range {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 23% 23% 22px;
+    align-items: center;
+    gap: 4px;
+  }
+  & .rb-range button {
+    padding: 4px;
+  }
+  & .rb-range span,
+  & .rb-ranking button > span:first-child {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  & .rb-range.rb-labels {
+    margin-bottom: -5px;
+  }
+  & select.rb-add {
+    color: var(--canvas-accent);
+    width: 100%;
+  }
+  & .rb-setup > * {
+    flex-shrink: 0;
+  }
+  & [role="alert"] {
+    color: var(--canvas-warning);
+  }
+  & .rb-heading {
+    padding-inline: 6px;
+  }
+  & .rb-ranking {
+    overflow-y: auto;
+    flex: auto;
+    min-height: 108px;
+  }
+  & .rb-ranking button {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(35px, 30%) max-content;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+    padding: 8px 6px;
+    color: var(--canvas-text);
+  }
+  & .rb-ranking button[aria-pressed="true"] {
+    color: var(--canvas-accent);
+  }
+  & .rb-ranking b {
+    min-width: 6ch;
+    text-align: right;
+  }
+  & .rb-track {
+    display: flex;
+    align-items: stretch;
+    height: 7px;
+    border-radius: 3px;
+    background: var(--canvas-border);
+    overflow: hidden;
+  }
+  & .rb-track i {
+    background: var(--canvas-success);
+  }
+  & .rb-track i + i {
+    background: var(--canvas-warning);
+  }
+  & .rb-tally {
+    justify-content: flex-start;
+    gap: 5px 10px;
+    flex-wrap: wrap;
+    color: var(--canvas-muted);
+  }
+  & .rb-tally b {
+    color: var(--canvas-success);
+  }
+  & .rb-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-block: 1px solid var(--canvas-border);
+    padding: 7px 0;
+    gap: 6px;
+  }
+  & .rb-stats b {
+    display: block;
+    font-size: 13px;
+    margin-top: 1px;
+  }
+  & .rb-detail button,
+  & summary {
+    color: var(--canvas-accent);
+    cursor: pointer;
+    padding: 2px 0;
+  }
+  & .rb-driver {
+    border-bottom: 1px solid var(--canvas-border);
+    padding-bottom: 6px;
+  }
+  & .rb-driver button {
+    white-space: normal;
+    text-align: left;
+    min-width: 0;
+  }
+  & .rb-driver b {
+    white-space: nowrap;
+  }
+  & .rb-driver svg {
+    flex: none;
+  }
+  & .rb-worst {
+    padding-block: 6px;
+  }
+  & .rb-detail strong + small {
+    margin-top: -6px;
+  }
+}
+@container candidates (max-width:720px) {
+  .candidate-shelf .rb-panel {
+    display: block;
+    & .rb-setup,
+    & .rb-detail,
+    & .rb-compare {
+      border: 0;
+      overflow: visible;
+      padding: 11px 13px;
+    }
+    & .rb-ranking {
+      max-height: 224px;
+    }
+    & .rb-fields > select:first-child {
+      flex-basis: 26%;
+    }
+    & .rb-empty {
+      padding: 24px;
+    }
+  }
+}
+.candidate-shelf .rb-panel {
+  & .rb-extremes {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--canvas-text);
+  }
+  & .rb-extremes span {
+    color: var(--canvas-muted);
+    font-size: 11px;
+  }
+  & .rb-extremes input {
+    width: 14px;
+    height: 14px;
+    margin: 0 2px 0 0;
+    accent-color: var(--canvas-accent);
+  }
+  & .rb-count,
+  & .rb-corners summary {
+    color: var(--canvas-warning);
+  }
+  & .rb-count[data-pass="true"],
+  & .rb-corners[data-pass="true"] summary {
+    color: var(--canvas-success);
+  }
+  & .rb-corners {
+    margin-top: -4px;
+  }
+  & .rb-corners summary {
+    font-weight: 600;
+  }
+  & .rb-worst {
+    font-size: 11px;
+  }
+  & .rb-ranking button:has(.rb-count) {
+    grid-template-columns: minmax(0, 1fr) minmax(22px, 23%) max-content;
+  }
+}

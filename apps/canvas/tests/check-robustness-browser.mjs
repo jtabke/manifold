@@ -1,0 +1,133 @@
+import { expect } from "@playwright/test";
+import { openCanvasPage, withCanvasBrowser } from "./browser-harness.mjs";
+import { readWorkspace } from "./browser-workspace.mjs";
+import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
+import { setDesignSpace } from "../src/regions/designSpaceEdits.ts";
+import { RegionSession } from "../src/regions/document.ts";
+
+await withCanvasBrowser(async (browser) => {
+  const session = new RegionSession();
+  const [supply, resistance, current, power, limit] = [
+    "supply = 12 V",
+    "resistance = 6 ohm",
+    "current = supply / resistance",
+    "power = supply * current",
+    "power <= 24 W",
+  ].map((text, i) => {
+    const id = session.create({ x: 55, y: 50 + i * 78 });
+    expect(session.write(id, text).ok).toBe(true);
+    return id;
+  });
+  const plot = session.addPlot(power, supply);
+  session.move(plot, { x: 500, y: 60 });
+  setDesignSpace(session, plot, {
+    variables: [{ id: supply, low: 4, high: 14, steps: 3 }],
+    objective: { id: power, mode: "max" },
+    requirements: [limit],
+    cases: [{ name: "Low resistance", inputs: { [resistance]: 3 } }],
+  });
+  session.saveScenario("Lower voltage", [
+    { region: supply, text: "supply = 6 V" },
+  ]);
+  const storage = legacyWorkspace(session.state, []);
+  session.dispose();
+  const { page, errors } = await openCanvasPage(browser, {
+    storage,
+    viewport: { width: 1280, height: 900 },
+  });
+  const before = await readWorkspace(page);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await button("Focus workspace").click();
+  await button("Candidates").click();
+  await button("Trade space").click();
+  await button("Stress test · 2 cases").click();
+  const toggle = button("Robustness");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  const panel = page.getByRole("region", { name: "Candidate robustness" });
+  const field = (name) => panel.getByLabel(name, { exact: true });
+  const original = button("Inspect robustness of Original");
+  const lower = button("Inspect robustness of Lower voltage");
+  const detail = panel.locator(".rb-detail");
+  await field("Add uncertain input").selectOption(supply);
+  const low = field("supply lower deviation");
+  const high = field("supply upper deviation");
+  await low.fill("-2");
+  await high.fill("2");
+  await field("Draws").fill("16");
+  await field("Seed").fill("2027");
+  const scope = field("Robustness case");
+  await expect(scope).toHaveValue("all");
+  // At 3 ohm, even the smallest original voltage exceeds the power
+  // limit and the largest alternative voltage still passes.
+  await expect(original).toContainText("0/16");
+  await expect(lower).toContainText("16/16");
+  await scope.selectOption("0");
+  // The nominal limit is exactly at 12 V. A stratified draw lands on
+  // either side of the limit eight times, independently of the seed.
+  await expect(original).toContainText("8/16");
+  await original.click();
+  await expect(detail).toContainText("Measurement priority");
+  await expect(detail).toContainText("supply");
+  await expect(detail).toContainText("8 changed");
+  await expect(detail).toContainText("8 fail → pass");
+  await panel.getByRole("checkbox", { name: /Test extremes/ }).check();
+  await expect(detail.locator(".rb-corners")).toContainText("1 pass · 1 fail");
+  await expect(original).toContainText("8/16");
+  await detail.locator(".rb-corners summary").click();
+  await expect(detail.locator(".rb-corners")).toContainText("supply -2 V");
+  await panel.getByRole("checkbox", { name: /Test extremes/ }).uncheck();
+  await expect(detail.locator(".rb-corners")).toHaveCount(0);
+  await field("Robustness output").selectOption(current);
+  await field("Robustness goal").selectOption("atLeast");
+  await field("Robustness target").fill("1");
+  // Now the alternative also straddles the new minimum of 6 V.
+  await expect(lower).toContainText("8/16");
+  await expect(original).toContainText("8/16");
+  await lower.click();
+  await expect(lower).toHaveAttribute("aria-pressed", "true");
+  await scope.selectOption("1");
+  await expect(original).toContainText("0/16");
+  await expect(lower).toContainText("16/16");
+  await scope.selectOption("all");
+  await expect(lower).toContainText("8/16");
+  await detail.locator("summary").click();
+  await expect(detail).toContainText("Nominal · 8 pass · 8 fail");
+  await expect(detail).toContainText("Low resistance · 16 pass · 0 fail");
+  await expect(detail).toContainText("Worst draw");
+  // The second deviation participates in the paired replays. Removing
+  // it must restore exactly the original one-input comparison.
+  await field("Add uncertain input").selectOption(resistance);
+  await field("resistance lower deviation").fill("-0.5");
+  await field("resistance upper deviation").fill("0.5");
+  await expect(detail.locator(".rb-driver")).toHaveCount(2);
+  await button("Remove deviation for resistance").click();
+  await expect(lower).toContainText("8/16");
+  await expect(detail.locator(".rb-driver")).toHaveCount(1);
+  // Neither stale nor invalid samples can survive a range edit.
+  await low.fill("3");
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(original).toHaveCount(0);
+  await expect(lower).toHaveCount(0);
+  await low.fill("-2");
+  await expect(lower).toContainText("8/16");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await field("Draws").fill("32");
+  await expect(lower).toContainText("16/32");
+  await original.click();
+  await expect(original).toHaveAttribute("aria-pressed", "true");
+  await expect(detail).toContainText("Measurement priority");
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await toggle.click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByLabel("Selected candidate")).toHaveValue("original");
+  const after = await readWorkspace(page);
+  expect(after.document.id).toBe(before.document.id);
+  expect(after.page).toEqual(before.page);
+  expect(errors).toEqual([]);
+});
+console.log(
+  "Candidate robustness, paired case scope, optional goal, stale invalidation, mobile selection and read-only comparison passed.",
+);

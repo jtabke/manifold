@@ -953,6 +953,48 @@ variable values, even if the point failed. Case overrides stay in the
 study. **Back to trial** restores the previous trial when there was one.
 Only explicit save or accept actions change the document.
 
+### Compare robustness under input variation
+
+In **Focus → Candidates → Trade space**, choose a saved stress test, then
+**Robustness**. Pick a case or all cases. The comparison includes visible
+designs and the current trial. It leaves each design fixed and runs in
+the background. This setup is temporary and separate from the saved
+Design Space's nominal uncertainty sampling.
+
+1. Choose an output and optionally require a minimum or maximum in its
+   display unit. **Checks only** uses the saved requirements. Each draw
+   must also resolve the output across the selected cases.
+2. Add uncertain inputs. Enter deviations around each design in the
+   displayed input units. For example, −0.2 and 0.5 V test a 12 V input
+   from 11.8 through 12.5 V. If a case sets 10 V, it tests 9.8 through
+   10.5 V in that case. Use zero on one side for one-way variation.
+   Starting ranges are examples. Replace them with defensible tolerances.
+3. **Draws** defaults to the smaller of 128 and the available study budget.
+   Use the same draw count, input order, ranges and seed to repeat a test.
+   Each input uses independent stratified uniform samples. One draw applies
+   the same offsets across designs and selected cases. Results depend on
+   those assumptions and cannot establish real-world reliability.
+4. **Test extremes** separately checks every combination of the low and
+   high offsets. Four inputs add 16 combinations per design and case.
+   If the comparison exceeds the evaluation budget, select fewer candidates
+   or cases, reduce the draw count or turn off the endpoint tests.
+   Passing the endpoints alone cannot guarantee the interior.
+
+Select a design to see its baseline, pass counts and 5th, 50th and 95th
+percentiles of the worst selected case reading for each complete draw.
+The least favorable reading follows the requested threshold direction,
+or the study objective when there is no threshold. An output without a
+saved objective defaults to maximizing. Expand **Case results** and
+**Extremes** to inspect the least favorable output and the offsets used.
+A different draw can fail a separate requirement.
+
+**Measurement priority** replays each draw with one offset removed and
+counts pass-to-fail and fail-to-pass changes. A large count indicates
+sensitivity to that input at the chosen ranges and target. A zero can also
+mean another condition already fails. Unresolved pairs stay separate.
+Select an input to explore the design in a trial or **Ask** to have the
+agent review the same comparison. Saving or accepting remains explicit.
+
 ### Display units and read response plots
 
 Choose **Units** beside an equation result to set its display unit, such as `mm`.

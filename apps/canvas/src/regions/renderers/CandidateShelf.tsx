@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { StudyPicker } from "./CandidateStudy";
+import { RobustnessPanel } from "./RobustnessPanel";
 import { TradeSpace } from "./TradeSpace";
 import { candidateComparison } from "../candidateDesigns";
 import type { Page } from "../document";
@@ -211,7 +212,16 @@ export function CandidateShelf({
           {error}
         </div>
       )}
-      {trade.show ? (
+      {trade.show && trade.robust && trade.study && trade.scope ? (
+        <RobustnessPanel
+          key={trade.study.plot}
+          shelf={shelf}
+          trial={trial}
+          study={trade.study}
+          scope={trade.scope}
+          report={report}
+        />
+      ) : trade.show ? (
         <TradeSpace shelf={shelf} report={report} />
       ) : (
         <div className="cs-scroll" ref={scroll}>

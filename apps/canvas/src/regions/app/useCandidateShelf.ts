@@ -1,3 +1,5 @@
+import type { RobustnessDraft } from "../renderers/robustnessWork";
+import type { RobustnessRequest } from "../candidateRobustness";
 import type { BoundaryRequest } from "../jointBoundary";
 import type { JointRequest } from "../jointTarget";
 import { useTradeSpace } from "./useTradeSpace";
@@ -125,6 +127,8 @@ export function useCandidateShelf({
     | { request: BoundaryRequest; point?: { value: number; metric: string } }
     | undefined
   >(undefined);
+  const robustness = useRef<RobustnessRequest | undefined>(undefined);
+  const [variations, editVariations] = useState<RobustnessDraft>();
   const version = session.document;
   const [view, setView] = useState<ShelfView>(initial);
   const [history, setHistory] = useState<
@@ -307,6 +311,9 @@ export function useCandidateShelf({
     sensitivity,
     boundary,
     tryTarget,
+    robustness,
+    variations,
+    editVariations,
     page,
     working,
     trade,

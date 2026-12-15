@@ -44,6 +44,7 @@ await withCanvasBrowser(async (browser) => {
     jointBoundary,
     boundaryPoint,
     shelf,
+    robustnessRows,
     rejected = false;
   const companion = await startCompanion({
     port: 0,
@@ -66,6 +67,21 @@ await withCanvasBrowser(async (browser) => {
           jointBoundary = attention.jointBoundary;
           boundaryPoint = attention.boundaryPoint;
           shelf = attention.candidateShelf;
+          if (text.startsWith("Inspect live robustness")) {
+            const { focus, ...exploration } = active;
+            const replay = await call(
+              "inspect_canvas",
+              {
+                exploration,
+                candidates: {
+                  ids: shelf.scenarioIds,
+                  robustness: shelf.robustness,
+                },
+              },
+              undefined,
+            );
+            robustnessRows = replay.candidates.robustness.rows;
+          }
           return;
         }
         if (text.startsWith("Invalid range")) {
@@ -257,6 +273,54 @@ await withCanvasBrowser(async (browser) => {
       /Investigate power <= 24 W for Trial.*Low resistance/,
     );
     await input.fill("");
+    // Replay the live trial and the saved design with the same deviations.
+    // Nominal power reaches 18 W at 12 V, the center of Original's range.
+    await button("Robustness").click();
+    const robustness = page.getByRole("region", {
+      name: "Candidate robustness",
+    });
+    const setting = (name) => robustness.getByLabel(name, { exact: true });
+    await setting("Robustness case").selectOption("0");
+    await setting("Robustness output").selectOption(power);
+    await setting("Robustness goal").selectOption("atMost");
+    await setting("Robustness target").fill("18");
+    await setting("Add uncertain input").selectOption(supply);
+    await setting("supply lower deviation").fill("-1");
+    await setting("supply upper deviation").fill("1");
+    await setting("Draws").fill("16");
+    await setting("Seed").fill("42");
+    await robustness.getByRole("checkbox", { name: /Test extremes/ }).check();
+    await expect(button("Inspect robustness of Original")).toContainText(
+      "8/16",
+    );
+    await expect(button("Inspect robustness of Trial")).toContainText("0/16");
+    await button("Ask about robustness").click();
+    await expect(input).toHaveValue(/Trial.*robustness.*measure first/);
+    await send("Inspect live robustness");
+    await expect
+      .poll(() => shelf?.robustness)
+      .toEqual({
+        plot,
+        output: power,
+        caseIndex: 0,
+        seed: 42,
+        corners: true,
+        samples: 16,
+        ranges: [{ input: supply, unit: "V", low: -1, high: 1 }],
+        target: { mode: "atMost", value: 18, unit: "W" },
+      });
+    await expect
+      .poll(() => robustnessRows)
+      .toMatchObject([
+        { id: "trial", passed: 0, failed: 16 },
+        {
+          id: "original",
+          passed: 8,
+          failed: 8,
+          corners: { passed: 1, failed: 1 },
+        },
+      ]);
+    await button("Robustness").click();
     await button("Candidates").click();
     await button("Hide chat").click();
     await button("Expand trial").click();

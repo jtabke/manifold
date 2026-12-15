@@ -53,6 +53,15 @@ export function StudyPicker({ trade }: { trade: Trade }) {
           </option>
         ))}
       </select>
+      {study && (
+        <button
+          className="rb-toggle"
+          aria-pressed={trade.robust}
+          onClick={() => trade.setRobust(!trade.robust)}
+        >
+          Robustness
+        </button>
+      )}
       {!scope && studies.length === 1 && (
         <button
           onClick={() => setScope({ plot: studies[0].plot, caseIndex: "all" })}

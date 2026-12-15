@@ -54,6 +54,7 @@ export function useTradeSpace(
   output?: string,
 ) {
   const [show, setShow] = useState(false);
+  const [robust, setRobust] = useState(false);
   const [chosen, setGoals] = useState<TradeGoals>();
   const [selection, select] = useState<string>();
   const metrics = useMemo(
@@ -76,6 +77,7 @@ export function useTradeSpace(
   // their indices while the shelf stays open, so do not follow a stale index.
   const [test, chooseTest] = useState<{ scope: TradeScope; name?: string }>();
   function setScope(next?: TradeScope) {
+    if (!next) setRobust(false);
     const space = page.plots.find((p) => p.id === next?.plot)?.study?.space;
     const name =
       next && next.caseIndex !== "all" && next.caseIndex > 0
@@ -129,11 +131,14 @@ export function useTradeSpace(
     } else if (!chosen) setGoals(goals);
     setScope(next);
     inspect(checkId);
+    setRobust(false);
     setShow(true);
   }
   return {
     show,
     studies,
+    robust: robust && !!study,
+    setRobust,
     scope,
     setScope,
     study,
@@ -144,6 +149,7 @@ export function useTradeSpace(
     issue,
     toggle: () => {
       if (!show) setGoals(goals);
+      setRobust(false);
       setShow(!show);
     },
     metrics,
