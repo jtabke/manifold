@@ -194,6 +194,36 @@ await withCanvasBrowser(async (browser) => {
   await field("Goal for current").selectOption("atLeast");
   await field("Goal for power").selectOption("atMost");
   await expect(option).toHaveAttribute("data-matched", "false");
+  // The same locked-load comparison supports a direct preview, and
+  // local sensitivity uses the original search before retuning voltage.
+  await action("Compare assumptions");
+  const rowResult = trial.locator(".sr-row");
+  await expect(trial.locator(".sr-original")).toContainText("0/2 cases pass");
+  await expect(rowResult).toHaveAttribute("data-matched", "true");
+  await trial.locator(".sp-setup summary").click();
+  await action("Clear selection");
+  await expect(rowResult).toHaveCount(0);
+  await expect(button("Ask about output target", trial)).toBeDisabled();
+  await field("Compare resistance").check();
+  const high = field("resistance comparison maximum");
+  await high.fill("0");
+  await expect(trial).toContainText("increasing range for resistance");
+  await expect(rowResult).toHaveCount(0);
+  await high.fill("13");
+  await trial.locator(".sp-setup summary").click();
+  await action("Options");
+  await action("Compare assumptions");
+  await rowResult.locator("summary").first().click();
+  await rowResult.locator(".sp-probes summary").click();
+  await expect(rowResult.locator(".sp-reading")).toHaveCount(6);
+  await expect(rowResult).toContainText("Fixed by case · Low resistance");
+  await action("Try comparison resistance");
+  await expect(trial.locator(".ft-study")).toContainText("2/2 cases pass");
+  expect(await state()).toEqual(beforeTrade);
+  await action("Back to trial");
+  await expect(rowResult).toHaveAttribute("data-matched", "true");
+  await expect(field("resistance comparison maximum")).toHaveValue("13");
+  await action("Options");
   await trial.locator(".jt-shortfall summary").click();
   await field("Inspect shortfall").selectOption("0:" + current);
   await action("Unlock resistance for search");

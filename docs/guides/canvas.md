@@ -791,6 +791,25 @@ and model controls keep their usual behavior.
   open **Inputs behind missed goals and checks** and choose a shortfall.
   **Unlock** lets the solver vary an additional assumption. Check that the
   range is realistic before relying on the result.
+- Choose **Compare assumptions** when at least one editable input is still
+  locked. The original search is the baseline. Each row shows what changes
+  when the solver can adjust one additional input and retune the free ones.
+  Expand **Assumptions and ranges** to select inputs and edit their bounds.
+  Use **Also try selected inputs together** to see if a combination works
+  where individual changes fall short. Study constants stay fixed.
+- Each row summarizes the first goal. Expand it to review every goal, the
+  proposed input values, and any missed checks. **Change … alone** shows a
+  different experiment. It holds the baseline option fixed and moves just
+  that input by 5% of its range width in each direction, clipped to bounds.
+  The limiting case may change. A flat response can still hide an opportunity
+  to improve the design by adjusting other inputs at the same time.
+- Matches rank by how far the additional inputs moved relative to their
+  ranges. This ranking depends on the bounds you set. It cannot tell you
+  which change is cheapest or whether a component is available. **Try**
+  previews the full option. **Unlock input** or **Unlock group** adds the
+  displayed ranges to the main search so you can refine them.
+- Study cases are evaluated separately. To test stresses acting at the same
+  time, add a case containing all those overrides in the Design Space.
 - The search tries several starting points and verifies each option against
   the model. Matches appear in order of fewest failed or unresolved worksheet
   checks, then smallest input movement relative to the ranges. A near miss

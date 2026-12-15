@@ -3514,6 +3514,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           ? { jointTarget: shelf.target.current }
           : { trialTarget: shelf.target.current }
         : {}),
+      ...(shelf.sensitivity.current
+        ? { jointSensitivity: shelf.sensitivity.current }
+        : {}),
       ...(shelf.attention ? { candidateShelf: shelf.attention } : {}),
       workspaceStyle: focusWorkspace ? "focus" : "standard",
       ...(variation && exploration

@@ -34,6 +34,7 @@ import "../styles/focusTrial.css";
 
 export type TrialDisplay = {
   target?: TrialTargetRequest | JointRequest;
+  comparisons?: JointRequest["inputs"][];
   candidate?: string;
   referenceId?: string;
   input: string;
@@ -594,15 +595,21 @@ export function FocusTrial({
                           .join(", ") +
                         "). If any fail, trace the shortfall to editable inputs and distinguish fixed case overrides."
                       : "";
+                  const sensitivity = context.shelf.sensitivity.current;
                   context.shelf.ask(
                     draft.goals.map((g) => g.output),
                     "Compare ways to reach " +
                       objectives.join(" and ") +
                       " together in the live trial." +
                       conditions +
-                      " Vary only " +
-                      free +
-                      " within the displayed ranges. Identify missed targets, worksheet margins and study failures. Leave the worksheet unchanged.",
+                      (sensitivity
+                        ? " Start with " +
+                          free +
+                          ". Compare the selected assumptions using the live sensitivity groups. Separate changes with the design held fixed from changes after retuning it. Report the proposed values, limiting cases and assumptions to validate."
+                        : " Vary only " +
+                          free +
+                          " within the displayed ranges. Identify missed targets, worksheet margins and study failures.") +
+                      " Leave the worksheet unchanged.",
                   );
                   return;
                 }

@@ -1,3 +1,4 @@
+import type { JointRequest } from "../jointTarget";
 import { useTradeSpace } from "./useTradeSpace";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Page, RegionSession } from "../document";
@@ -116,6 +117,9 @@ export function useCandidateShelf({
   // The continuously dragged target belongs to the local graph. Inspection
   // reads the latest committed frame without re-rendering the whole canvas.
   const target = useRef<TrialDisplay["target"]>(undefined);
+  const sensitivity = useRef<
+    (JointRequest & { groups: JointRequest["inputs"][] }) | undefined
+  >(undefined);
   const version = session.document;
   const [view, setView] = useState<ShelfView>(initial);
   const [history, setHistory] = useState<
@@ -250,7 +254,14 @@ export function useCandidateShelf({
     trialFromProbe([first, ...points.filter((p) => p.input !== first.input)]);
     setHistory((h) => [
       ...h,
-      { trial: snapshot, display: { ...display, target: draft } },
+      {
+        trial: snapshot,
+        display: {
+          ...display,
+          target: draft,
+          comparisons: sensitivity.current?.groups,
+        },
+      },
     ]);
     update({
       ...display,
@@ -283,6 +294,7 @@ export function useCandidateShelf({
   return {
     open,
     target,
+    sensitivity,
     tryTarget,
     page,
     working,

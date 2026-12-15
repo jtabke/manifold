@@ -40,6 +40,7 @@ await withCanvasBrowser(async (browser) => {
   let active,
     target,
     jointTarget,
+    jointSensitivity,
     shelf,
     rejected = false;
   const companion = await startCompanion({
@@ -59,6 +60,7 @@ await withCanvasBrowser(async (browser) => {
           active = attention.exploration;
           target = attention.trialTarget;
           jointTarget = attention.jointTarget;
+          jointSensitivity = attention.jointSensitivity;
           shelf = attention.candidateShelf;
           return;
         }
@@ -313,6 +315,23 @@ await withCanvasBrowser(async (browser) => {
           { output: power, mode: "atMost", target: 18 },
           { output: current, target: 1.5 },
         ],
+      });
+    await button("Hide chat").click();
+    await button("Expand trial").click();
+    await button("Lock resistance").click();
+    await button("Compare assumptions").click();
+    await vary.locator(".sp-setup summary").click();
+    await vary.getByLabel("resistance comparison minimum").fill("4");
+    await expect(vary.locator(".sr-row")).toContainText("Fixed in every case");
+    await button("Ask about output target").click();
+    await expect(input).toHaveValue(/Compare the selected assumptions/);
+    await send("Inspect live");
+    await expect
+      .poll(() => jointSensitivity)
+      .toMatchObject({
+        inputs: [{ input: supply }],
+        study: { plot, cases: [1] },
+        groups: [[{ input: resistance, low: 4 }]],
       });
     await button("Hide chat").click();
     await button("Expand trial").click();

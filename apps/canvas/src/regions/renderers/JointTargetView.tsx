@@ -8,11 +8,13 @@ import {
   X,
 } from "lucide-react";
 import type { TrialTargetRequest } from "../assistantExploration";
-import type { JointWork } from "../jointTarget.worker";
+import { jointWork, jointWorker } from "./jointWork";
+import { Sensitivity, useSensitivityControls } from "./Sensitivity";
 import {
   jointPoints,
   jointTargetInputs,
   type JointRequest,
+  type JointSolution,
   type JointResult,
 } from "../jointTarget";
 import { JointStudy, JointShortfall } from "./JointStudy";
@@ -52,52 +54,8 @@ function useSearch(page: Page, request?: JointRequest) {
     };
     const timer = window.setTimeout(() => {
       try {
-        const p = project(page);
-        const work: JointWork = {
-          request,
-          links: page.links,
-          plots: request.study
-            ? page.plots
-                .filter((plot) => plot.id === request.study!.plot)
-                .map((plot) => ({
-                  ...plot,
-                  study: { space: plot.study?.space },
-                }))
-            : [],
-          regions: page.regions.flatMap(
-            ({
-              id,
-              mathVersion,
-              label,
-              provisional,
-              displayUnit,
-              data,
-              indexedCsv,
-              external,
-              liveView,
-              source,
-              indexedBinding,
-            }) =>
-              data || indexedCsv || external || liveView
-                ? []
-                : [
-                    {
-                      id,
-                      text: p.texts[id],
-                      mathVersion,
-                      label,
-                      provisional,
-                      displayUnit,
-                      source,
-                      indexedBinding,
-                    },
-                  ],
-          ),
-        };
-        worker = new Worker(
-          new URL("../jointTarget.worker.ts", import.meta.url),
-          { type: "module" },
-        );
+        const work = jointWork(page, request);
+        worker = jointWorker();
         worker.onmessage = ({ data }) => finish(data);
         worker.onmessageerror = worker.onerror = () =>
           finish({
@@ -292,13 +250,14 @@ export function JointTargetView({
   }, [goals, outputs, drivers, study, space]);
   const answer = useSearch(working, request);
   const draft = answer?.error ? undefined : request;
+  const [comparisonValid, validComparison] = useState(true);
   useLayoutEffect(() => {
-    setValid(!!draft);
+    setValid(!!draft && comparisonValid);
     shelf.target.current = draft;
     return () => {
       shelf.target.current = undefined;
     };
-  }, [shelf.target, draft, setValid]);
+  }, [shelf.target, draft, setValid, comparisonValid]);
   function updateGoal(g: Goal, fields: Partial<Goal>) {
     editGoals(goals.map((v) => (v === g ? { ...v, ...fields } : v)));
     report("");
@@ -310,10 +269,9 @@ export function JointTargetView({
     ]);
     report("");
   }
-  function attempt(index: number) {
-    if (!draft || !answer?.result) return;
+  function attempt(solution?: JointSolution) {
+    if (!draft || !answer?.result || !solution) return;
     try {
-      const solution = answer.result.solutions[index];
       const points = jointPoints(working, solution);
       const replay = project(previewValues(working, points));
       if (solution.values.some((v) => replay.texts[v.input] !== v.text))
@@ -325,6 +283,25 @@ export function JointTargetView({
   }
   const extra = outputs.filter(
     (o) => !goals.some((g) => g.output === o.output),
+  );
+  const [comparing, compare] = useState(
+    !!(saved && saved === display.target && display.comparisons),
+  );
+  const assumptions = useMemo(
+    () =>
+      drivers
+        .filter((d) => !d.axis.free)
+        .map(({ label, axis, unit, value }) => ({
+          ...axis,
+          label,
+          unit: unit.label,
+          value,
+        })),
+    [drivers],
+  );
+  const controls = useSensitivityControls(
+    assumptions,
+    saved && saved === display.target ? display.comparisons : undefined,
   );
   const locked = drivers.filter((d) => !d.visible);
   const visible = drivers.filter((d) => d.visible);
@@ -558,22 +535,57 @@ export function JointTargetView({
         <p role="alert">{error || answer?.error || issue}</p>
       )}
       {request && !answer && <p role="status">Finding options…</p>}
-      {answer?.result && (
-        <>
-          <JointResults
-            result={answer.result}
-            context={context}
-            onTry={attempt}
-          />
-          <JointShortfall
-            page={working}
-            result={answer.result}
-            unlock={(id) => {
-              const d = drivers.find((d) => d.input === id);
-              if (d) updateAxis(d.axis, { free: true });
-            }}
-          />
-        </>
+      {request && assumptions.length > 0 && (
+        <div className="jt-mode" role="group" aria-label="Search results">
+          <button aria-pressed={!comparing} onClick={() => compare(false)}>
+            Options
+          </button>
+          <button aria-pressed={comparing} onClick={() => compare(true)}>
+            Compare assumptions
+          </button>
+        </div>
+      )}
+      {draft && comparing && assumptions.length > 0 ? (
+        <Sensitivity
+          context={context}
+          request={draft}
+          result={answer?.result}
+          assumptions={assumptions}
+          controls={controls}
+          setValid={validComparison}
+          onTry={(row) => attempt(row.solution)}
+          onUnlock={({ axes: added }) => {
+            editAxes([
+              ...axes.filter((a) => !added.some((b) => b.input === a.input)),
+              ...added.map(({ input, low, high }) => ({
+                input,
+                low: String(low),
+                high: String(high),
+                free: true,
+              })),
+            ]);
+            report("");
+            compare(false);
+          }}
+        />
+      ) : (
+        answer?.result && (
+          <>
+            <JointResults
+              result={answer.result}
+              context={context}
+              onTry={(i) => attempt(answer.result?.solutions[i])}
+            />
+            <JointShortfall
+              page={working}
+              result={answer.result}
+              unlock={(id) => {
+                const d = drivers.find((d) => d.input === id);
+                if (d) updateAxis(d.axis, { free: true });
+              }}
+            />
+          </>
+        )
       )}
     </section>
   );

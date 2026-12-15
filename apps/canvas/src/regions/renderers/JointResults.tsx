@@ -1,3 +1,4 @@
+import { limitingCase } from "../sensitivityProbes";
 import { Check, ChevronRight, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { jointPoints, type JointResult } from "../jointTarget";
@@ -17,7 +18,7 @@ type Props = {
 
 // Do not round a missed target to the same number as the requested value.
 // The full-precision reading and assignment stay available on hover.
-function pair(a: number, b: number, unit: string, distinguish = true) {
+export function pair(a: number, b: number, unit: string, distinguish = true) {
   const show = (n: number, digits: number) =>
     (Number(n.toPrecision(digits)) + " " + unit).trim();
   let digits = 7;
@@ -36,7 +37,7 @@ type Option = JointResult["solutions"][number];
 type Cases = NonNullable<Option["cases"]>;
 type Reading = Cases[number]["results"][number];
 
-function comparison(goal: Goal, reading: Reading) {
+export function comparison(goal: Goal, reading: Reading) {
   const { unit, target, mode } = goal;
   const prefix = mode === "atLeast" ? "≥ " : mode === "atMost" ? "≤ " : "";
   const [wanted, actual] = pair(
@@ -53,22 +54,9 @@ function comparison(goal: Goal, reading: Reading) {
 
 // Each goal has its own limiting case. An unavailable reading must take
 // precedence over a passing number in an otherwise successful design.
-function limiting(goal: Goal, solution: Option, index: number) {
+export function limiting(goal: Goal, solution: Option, index: number) {
   if (!solution.cases) return { reading: solution.results[index] };
-  const deficit = (v: number | null) =>
-    v === null
-      ? Infinity
-      : goal.mode === "atLeast"
-        ? goal.target - v
-        : goal.mode === "atMost"
-          ? v - goal.target
-          : Math.abs(v - goal.target);
-  // Case results and the worksheet replay follow the request's goal order.
-  const worst = solution.cases.reduce((a, b) =>
-    deficit(b.results[index].achieved) > deficit(a.results[index].achieved)
-      ? b
-      : a,
-  );
+  const worst = limitingCase(goal, solution.cases, index);
   return { reading: worst.results[index], name: worst.name };
 }
 
