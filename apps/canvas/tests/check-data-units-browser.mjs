@@ -250,6 +250,8 @@ try {
     .getByRole("toolbar", { name: "Quantity measured actions", exact: true })
     .locator('[data-command-id="quantity.vary"]')
     .click();
+  const preview = varying.getByLabel("Explore measured", { exact: true });
+  await expect(preview).toBeVisible();
   const control = inputRegion.locator(".er-scrubbable").first();
   await control.focus();
   await control.press("ArrowRight");
@@ -260,8 +262,7 @@ try {
     project((await readWorkspace(varying)).page).solved.values.get("measured")
       .value,
   ).toBe(2);
-  await varying
-    .getByLabel("Explore measured", { exact: true })
+  await preview
     .getByRole("button", { name: "Accept value", exact: true })
     .click();
   const changed = await readWorkspace(varying);
@@ -289,6 +290,20 @@ try {
   );
   expect(redone.value).toBeCloseTo(2.02, 12);
   expect(redone.dimension).toEqual(dimension);
+  // Focus scrubs of a source-linked assumption also need a reversible preview.
+  await varying
+    .getByRole("button", { name: "Focus workspace", exact: true })
+    .click();
+  await control.press("ArrowRight");
+  await expect(preview).toBeVisible();
+  await expect(varying.locator('[data-result-for="result"]')).toContainText(
+    "2.04",
+  );
+  await preview.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(varying.locator('[data-result-for="result"]')).toContainText(
+    "2.02",
+  );
+  expect((await readWorkspace(varying)).page).toEqual(changed.page);
   await varying.close();
 
   const entries = await browser.newPage();

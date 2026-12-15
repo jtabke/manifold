@@ -737,6 +737,10 @@ for (const unit of ["A*ohm", "1/(V*A)", "rad/s", "A*s", "min", "V*A", "°C"]) {
     const baseline = imported.state,
       original = project(baseline).solved.values.get("measured"),
       value = original.value + 1;
+    assert.equal(
+      canVaryInput(baseline, project(baseline), input, "standalone"),
+      true,
+    );
     assert.equal(canVaryInput(baseline, project(baseline), input), false);
     assert.throws(
       () => previewValues(baseline, [{ input, value }]),

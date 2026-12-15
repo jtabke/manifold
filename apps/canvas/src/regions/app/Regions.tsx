@@ -560,6 +560,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   const {
     exploration,
     variation,
+    measurementTrial,
     slicePage,
     snapshot,
     resumeTrial,
@@ -598,7 +599,8 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   });
   // Keep every pending input visible even when switching workspace chrome
   // or opening a multi-input offer from the standard workspace.
-  const designPanel = focusWorkspace || !!variation?.others?.length;
+  const designPanel =
+    (focusWorkspace && !measurementTrial) || !!variation?.others?.length;
   const trialState = variation && {
     ...trialDisplay,
     input: variation.input,

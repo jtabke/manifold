@@ -20,6 +20,11 @@ await withCanvasBrowser(async (browser) => {
   const editor = page.getByRole("dialog", { name: "Investigation" });
   const read = async () =>
     (await readWorkspace(page)).page.regions.find((r) => r.data);
+  // The file chooser returns before the asynchronous import has published.
+  // Anchor the no-write check to the imported dataset, not the empty canvas.
+  await expect
+    .poll(async () => (await read())?.data)
+    .toEqual({ name: "temperatures.csv", csv });
   const before = await read();
   await open();
   const views = editor.locator("[data-csv-study-view]");

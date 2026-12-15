@@ -67,6 +67,12 @@ export function useCanvasExploration({
   const version = session.document;
   const others = variation?.others;
   const joint = !!others?.length;
+  const measurementTrial =
+    !!variation && !!page.regions.find((r) => r.id === variation.input)?.source;
+  // Keep explicit measurement previews on the single-input path, including
+  // in Focus. Never promote a measurement into a held or searchable axis.
+  const canJoin = (id: string) =>
+    !measurementTrial && canVaryInput(page, accepted, id);
   const valid = isCurrentExploration(page, exploration);
   // The 1D response curve and map grid can reuse this slice while only the
   // active input moves. Always evaluate the combined design against the original.
@@ -157,8 +163,7 @@ export function useCanvasExploration({
       if (session.foundation.preview()) session.cancelPreview();
       if (variation) {
         if (variation.input !== id) {
-          if ((reviewScrubs || joint) && !canVaryInput(page, accepted, id))
-            return;
+          if ((reviewScrubs || joint) && !canJoin(id)) return;
           const axis = others?.find((o) => o.input === id) ?? initialAxis(id);
           value = boundedValue(value, axis.range);
           if (reviewScrubs || joint) {
@@ -183,7 +188,9 @@ export function useCanvasExploration({
     design?: { reference?: number; others?: HeldAxis[] },
   ) => {
     if (bound(id) || (variation?.input === id && exploration)) return;
-    if (!canVaryInput(page, accepted, id)) return;
+    if ((variation && (reviewScrubs || joint)) || design?.others?.length) {
+      if (!canJoin(id)) return;
+    } else if (!canVaryInput(page, accepted, id, "standalone")) return;
     const axis =
       others?.find((o) => o.input === id) ?? initialAxis(id, initial);
     if (variation && (reviewScrubs || joint)) {
@@ -260,6 +267,10 @@ export function useCanvasExploration({
       q = s && p.solved.values.get(s.name);
     if (
       !scrubEnabled ||
+      (variation &&
+        variation.input !== id &&
+        (reviewScrubs || joint) &&
+        !canJoin(id)) ||
       bound(id) ||
       !s ||
       !q ||
@@ -406,6 +417,7 @@ export function useCanvasExploration({
   return {
     exploration,
     variation,
+    measurementTrial,
     slicePage,
     snapshot:
       valid && variation ? { proposal: exploration, variation } : undefined,

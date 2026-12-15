@@ -166,13 +166,20 @@ function withOverrides(page: Page, proposals: readonly Exploration[]): Page {
   };
 }
 
-export function canVaryInput(page: Page, p: Projection, id: string): boolean {
+// An extracted CSV quantity is a worksheet assumption with source provenance.
+// It can be explicitly previewed alone but isn't a free design variable.
+export function canVaryInput(
+  page: Page,
+  p: Projection,
+  id: string,
+  mode: "design" | "standalone" = "design",
+): boolean {
   const s = p.statements.get(id);
   const region = page.regions.find((r) => r.id === id);
   return !!(
     s &&
     region &&
-    !region.source &&
+    (mode === "standalone" || !region.source) &&
     !region.indexedBinding &&
     !region.external &&
     !page.dataRelations?.some((r) => r.output === id) &&

@@ -101,6 +101,11 @@ The preview shows up to three directly affected equations. **Define quantity** a
 one source-linked input for every unbound use of that name. It preserves the CSV
 and other worksheet inputs. Undo removes the definition.
 
+Choose **Vary input** on a source-linked quantity to preview an assumption
+on its own, including in Focus. **Cancel** discards the preview. **Accept
+value** updates the worksheet assumption and preserves the original CSV cell
+and its units. Joint target searches keep source-linked quantities fixed.
+
 For example, with `P = force*speed` and `speed = 3 m/s`, using 24 N as `force`
 gives 72 W. Varying `speed` to 4 m/s previews 96 W. A speed column in the CSV
 doesn't change the worksheet speed.
