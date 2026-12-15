@@ -35,8 +35,19 @@ function column(
   return values;
 }
 
+/** Generate one shared stratified draw sequence per input. The order of
+ * ranges, sample count and seed fully determine the sampling plan. */
+export function uncertaintyColumns(
+  ranges: readonly { low: number; high: number }[],
+  samples: number,
+  seed: number,
+) {
+  const random = randomSource(seed);
+  return ranges.map(({ low, high }) => column(low, high, samples, random));
+}
+
 // Linear interpolation between sorted observations, including both ends.
-function quantile(sorted: number[], fraction: number) {
+export function quantile(sorted: number[], fraction: number) {
   if (!sorted.length) return null;
   const pos = (sorted.length - 1) * fraction;
   const i = Math.floor(pos);
@@ -57,11 +68,7 @@ export function evaluateDesignUncertainty(
   if (space.uncertainty === undefined) return null;
   validateDesignSpace(page, space);
   const { ranges, samples, seed } = space.uncertainty;
-  const random = randomSource(seed);
-  const columns = ranges.map(({ id, low, high }) => ({
-    id,
-    values: column(low, high, samples, random),
-  }));
+  const columns = uncertaintyColumns(ranges, samples, seed);
   const solve = createDesignSolver(page, space);
   const objectives = [space.objective, ...(space.objectives ?? [])];
   const readings = objectives.map((): number[] => []);
@@ -74,7 +81,7 @@ export function evaluateDesignUncertainty(
   let passed = 0,
     failed = 0;
   for (let i = 0; i < samples; i++) {
-    for (const c of columns) inputs[c.id] = c.values[i];
+    ranges.forEach(({ id }, j) => (inputs[id] = columns[j][i]));
     const result = solve(inputs, "Uncertainty");
     if (result.pass) passed++;
     else if (result.pass === false) failed++;

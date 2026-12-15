@@ -171,6 +171,48 @@ try {
     { const: "all" },
   ]);
   assert.equal(goals.properties.check.type, "string");
+  const robustnessSchema = shelf.properties.robustness;
+  assert.deepEqual(shelf.properties.robustnessInputs.required, ["plot"]);
+  assert.equal(
+    shelf.properties.robustnessInputs.properties.output.type,
+    "string",
+  );
+  assert.equal(robustnessSchema.properties.corners.type, "boolean");
+  assert.match(caps.candidateRobustness, /corners:true.*corners.worst/);
+  assert.deepEqual(robustnessSchema.required, [
+    "plot",
+    "caseIndex",
+    "ranges",
+    "samples",
+    "seed",
+  ]);
+  assert.deepEqual(
+    robustnessSchema.properties.caseIndex,
+    caseScope.properties.caseIndex,
+  );
+  assert.deepEqual(robustnessSchema.properties.target.properties.mode.enum, [
+    "atLeast",
+    "atMost",
+  ]);
+  assert.equal(
+    robustnessSchema.properties.ranges.items.properties.low.maximum,
+    0,
+  );
+  assert.equal(
+    robustnessSchema.properties.ranges.items.properties.high.minimum,
+    0,
+  );
+  for (const schema of [
+    shelf.properties.robustnessInputs,
+    robustnessSchema,
+    robustnessSchema.properties.target,
+    robustnessSchema.properties.ranges.items,
+  ])
+    assert.equal(schema.additionalProperties, false);
+  assert.match(
+    caps.candidateRobustness,
+    /candidates\.robustnessInputs.*ranges.*attention\.candidateShelf\.robustness.*drivers.*flips/,
+  );
   assert.match(
     assistant.tool("sweep", "capabilities", {}).canvas.designScenarios,
     /candidates\.studies.*tradeSpace\.scope.*tradeSpace\.check.*tradeSpace\.drivers/,
@@ -1182,6 +1224,170 @@ try {
   const scope = { plot, caseIndex: "all" };
   const scoped = query({ scope, check });
   const stressed = call("inspect_canvas", scoped);
+  // The case at 6 ohm puts the original 12 V design at exactly 24 W.
+  // Half the stratified draws exceed this ceiling. Neither the saved
+  // 13 V design nor the 14 V trial can pass with just a ±1 V deviation.
+  const robustnessInputs = { plot, output: current };
+  const robustness = {
+    ...scope,
+    output: current,
+    ranges: [
+      { input: width, low: -0.25, high: 0.5, unit: "mm" },
+      { input: supply, low: -1, high: 1, unit: "V" },
+    ],
+    samples: 16,
+    seed: 17,
+    target: { value: 0.89, mode: "atLeast", unit: "A" },
+    corners: true,
+  };
+  const pairedRequest = {
+    ...scoped,
+    candidates: { ...scoped.candidates, robustnessInputs, robustness },
+  };
+  const paired = call("inspect_canvas", pairedRequest).candidates;
+  assert.deepEqual(paired.tradeSpace, stressed.candidates.tradeSpace);
+  const eligible = paired.robustnessInputs;
+  assert.equal(eligible.objective.output, current);
+  assert.equal(eligible.objective.unit, "A");
+  assert.ok(eligible.outputs.items.some((a) => a.output === power));
+  assert.equal(eligible.inputs.items.find((a) => a.input === supply).unit, "V");
+  assert.ok(!eligible.inputs.items.some((a) => a.input === thermal));
+  const report = paired.robustness;
+  assert.deepEqual(
+    report.rows.map((r) => [
+      r.id,
+      r.baseline.pass,
+      r.passed,
+      r.failed,
+      r.unresolved,
+    ]),
+    [
+      ["trial", false, 0, 16, 0],
+      ["original", true, 8, 8, 0],
+      [seed, false, 0, 16, 0],
+    ],
+  );
+  const comparedOriginal = report.rows[1];
+  assert.equal(comparedOriginal.baseline.value, 1);
+  assert.equal(comparedOriginal.corners.passed, 2);
+  assert.equal(comparedOriginal.corners.failed, 2);
+  assert.equal(comparedOriginal.corners.unresolved, 0);
+  assert.equal(comparedOriginal.corners.worst.caseIndex, 1);
+  assert.equal(comparedOriginal.corners.worst.index, 1);
+  assert.deepEqual(comparedOriginal.corners.worst.deviations, [
+    { input: width, value: -0.25 },
+    { input: supply, value: -1 },
+  ]);
+  assert.equal(report.evaluations, 3 * 3 * (1 + 16 * 3 + 4));
+  assert.equal(comparedOriginal.drivers[0].input, supply);
+  assert.equal(comparedOriginal.drivers[1].input, width);
+  assert.equal(comparedOriginal.drivers[1].flips, 0);
+  assert.equal(comparedOriginal.drivers[0].rescued, 8);
+  assert.equal(comparedOriginal.drivers[0].lost, 0);
+  assert.equal(comparedOriginal.drivers[0].flips, 8);
+  assert.equal(comparedOriginal.worst.caseIndex, 1);
+  assert.equal(comparedOriginal.cases[2].failed, 8);
+  const paged = call("inspect_canvas", {
+    ...pairedRequest,
+    offset: 1,
+    limit: 1,
+  }).candidates;
+  assert.deepEqual(paged.robustness.rows, [comparedOriginal]);
+  assert.equal(paged.robustness.pagination.hasMore, true);
+  assert.deepEqual(
+    paged.robustnessInputs.inputs.items,
+    eligible.inputs.items.slice(1, 2),
+  );
+  assert.deepEqual(
+    paged.robustnessInputs.outputs.items,
+    eligible.outputs.items.slice(1, 2),
+  );
+  const defaults = call("inspect_canvas", {
+    candidates: {
+      ids: ["original"],
+      robustnessInputs: { plot },
+      robustness: {
+        ...scope,
+        ranges: robustness.ranges,
+        seed: 17,
+        samples: 16,
+      },
+    },
+  }).candidates;
+  assert.equal(defaults.robustnessInputs.objective.output, power);
+  assert.equal(defaults.robustness.rows[0].passed, 8);
+  assert.equal(defaults.robustness.rows[0].corners, undefined);
+  // Every random draw can pass despite failures exactly at the high end.
+  const extreme = (corners) =>
+    call("inspect_canvas", {
+      candidates: {
+        ids: ["original"],
+        robustness: {
+          ...robustness,
+          caseIndex: 1,
+          corners,
+          target: { mode: "atMost", value: (13 - 1e-9) / 12, unit: "A" },
+        },
+      },
+    }).candidates.robustness.rows[0];
+  const { corners, ...sampled } = extreme(true);
+  assert.deepEqual(sampled, extreme(false));
+  assert.equal(sampled.passed, 16);
+  assert.equal(corners.failed, 2);
+  assert.equal(corners.worst.index, 3);
+  assert.equal(corners.worst.pass, false);
+  assert.equal(corners.worst.deviations[1].value, 1);
+  const limited = call("inspect_canvas", {
+    candidates: {
+      ids: ["original"],
+      robustness: {
+        ...robustness,
+        caseIndex: 1,
+        target: { mode: "atMost", value: 1, unit: "A" },
+      },
+    },
+  }).candidates.robustness.rows[0];
+  assert.equal(limited.passed, 8);
+  assert.equal(limited.cases.length, 1);
+  assert.ok(limited.worst.value > 1);
+  const invalidRobustness = [
+    null,
+    {},
+    { ...robustness, apply: true },
+    { ...robustness, plot: supply },
+    { ...robustness, caseIndex: 3 },
+    { ...robustness, caseIndex: "0" },
+    { ...robustness, output: check },
+    { ...robustness, seed: -1 },
+    { ...robustness, samples: 1 },
+    { ...robustness, samples: 10000 },
+    ...[null, 0, "true", {}].map((corners) => ({ ...robustness, corners })),
+    ...[
+      null,
+      {},
+      { ...robustness.target, apply: true },
+      { ...robustness.target, mode: "target" },
+      { ...robustness.target, unit: "V" },
+    ].map((target) => ({ ...robustness, target })),
+    ...[
+      [],
+      [...robustness.ranges, ...robustness.ranges],
+      [{ input: thermal, low: -1, high: 1 }],
+      [{ input: supply, low: 1, high: 2 }],
+      [{ ...robustness.ranges[0], apply: true }],
+      [{ ...robustness.ranges[0], unit: "A" }],
+    ].map((ranges) => ({ ...robustness, ranges })),
+  ].map((robustness) => ({ ids: shortlist.ids, robustness }));
+  for (const robustnessInputs of [
+    null,
+    { plot: check },
+    { plot, output: "missing" },
+    { plot, apply: true },
+  ])
+    invalidRobustness.push({ ids: shortlist.ids, robustnessInputs });
+  for (const candidates of invalidRobustness)
+    assert.throws(() => call("inspect_canvas", { candidates }));
+  assert.equal(session.document, savedStudy);
   const testedJoint = call("inspect_canvas", {
     ...scoped,
     exploration: jointPreview,
@@ -1575,6 +1781,7 @@ try {
           scenarioIds: shortlist.ids,
           selected: "trial",
           tradeSpace: { ...tradeSpace, scope, check, selected: "trial" },
+          robustness,
         },
       }),
     },
@@ -1587,6 +1794,20 @@ try {
     assert.deepEqual(info.candidates.studies, choices.studies);
     const { focus, ...exploration } = info.attention.exploration;
     assert.equal(focus, true);
+    const shelfState = info.attention.candidateShelf;
+    assert.deepEqual(shelfState.robustness, robustness);
+    const sampleReplay = await read({
+      candidates: {
+        ids: shelfState.scenarioIds,
+        robustness: shelfState.robustness,
+        robustnessInputs,
+      },
+      exploration,
+    });
+    assert.deepEqual(sampleReplay.candidates.robustness, report);
+    assert.deepEqual(sampleReplay.candidates.robustnessInputs, eligible);
+    for (const candidates of invalidRobustness)
+      await assert.rejects(read({ candidates }));
     const repeated = await read({
       jointTarget: info.attention.jointTarget,
       jointSensitivity: info.attention.jointSensitivity,
@@ -1653,5 +1874,5 @@ try {
   session.dispose();
 }
 console.log(
-  "Agent exploration samples, joint targets, sensitivity comparisons, feasibility boundaries and Focus trials verified through built-in and MCP reads, including exact values, references, units, check margins, pagination and no mutations.",
+  "Agent exploration samples, joint targets, sensitivity comparisons, feasibility boundaries, candidate robustness and Focus trials verified through built-in and MCP reads, including exact values, references, units, check margins, pagination and no mutations.",
 );

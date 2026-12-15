@@ -211,6 +211,9 @@ the original worksheet values.
   with the candidate ID and set that input's trial value in its authored
   unit. A named case still overrides the driver if listed in its inputs.
 
+To compare candidates under uncertain inputs, see
+[Compare candidate robustness](#compare-candidate-robustness).
+
 To reproduce an open chart, use `attention.candidateShelf.scenarioIds` and
 copy the four axis fields and any `scope` and `check` from
 `attention.candidateShelf.tradeSpace`.
@@ -1664,6 +1667,102 @@ unchanged. Use `pinDesignSpace` with `plot` and optional `readings`
 a live view panel of kind `space` with the plot ID as source
 to pin a saved search. See the [search guide](../guides/design-space.md)
 for numerical interpretation and preview limits.
+
+### Compare candidate robustness
+
+Use `inspect_canvas` with `candidates.ids` and
+`"robustnessInputs": {"plot": "plot-id"}` inside `candidates`. Choose a saved
+plot from `candidates.studies`. Read `candidates.robustnessInputs.inputs.items`
+for editable IDs and their authored units. Study constants are excluded.
+Read `outputs.items` for available output IDs. Pass an optional `output`
+in `robustnessInputs` to inspect its `objective` and display unit. By
+default the study's primary objective is selected. Discovery values refer
+to the working worksheet.
+
+To assess the designs together, ask for `candidates.robustness`. This example
+varies supply voltage and resistance around each design under the same draws.
+The study checks and an additional minimum current must hold in every case.
+
+```json
+{
+  "candidates": {
+    "ids": ["original", "alternative-id"],
+    "robustness": {
+      "plot": "plot-id",
+      "caseIndex": "all",
+      "output": "current-id",
+      "target": { "mode": "atLeast", "value": 0.89, "unit": "A" },
+      "ranges": [
+        { "input": "supply-id", "low": -1, "high": 1, "unit": "V" },
+        { "input": "resistance-id", "low": -0.2, "high": 0.2, "unit": "ohm" }
+      ],
+      "samples": 64,
+      "corners": true,
+      "seed": 17
+    }
+  }
+}
+```
+
+Each range specifies **additive deviations** in the working input's
+authored unit. Use distinct inputs and finite increasing ranges that include
+zero. The same deviation applies to each design after any case override.
+For instance, a case fixed at 6 ohm in this example varies from 5.8 to
+6.2 ohm. Use case index `0` for nominal, `1..N` for one named case or
+`"all"` for nominal plus every named case. The optional `target` tests
+an inclusive `atLeast` or `atMost` threshold in the output's displayed unit.
+
+The seed is an integer from 0 to 4294967295. Each input is sampled
+independently with one uniform draw per equal-width stratum. Keep the seed,
+draw count, ranges and their order fixed when comparing runs. Use at least
+two draws. The Design Space evaluation budget covers every design, case,
+baseline and paired retest. Narrow the comparison or reduce the draw
+count if a request exceeds the budget.
+
+Set `corners` to `true` to test every combination of the low and high
+deviations in each selected case. This optional check defaults to off and
+adds 2^N evaluations per design per case for N ranges. Read each row's
+`corners.passed`, `corners.failed` and `corners.unresolved` separately from
+the sampled draws. When available, `corners.worst` gives the least favorable
+resolved output, limiting case, pass status, exact deviations and one-based
+`index`. Index 1 uses every low endpoint. The first listed input changes
+fastest. The worst output can occur at a passing corner while a different
+corner fails a requirement. Check the failure count even if the reported
+corner passes. A failing corner can expose a combination missed by all draws.
+Passing every corner cannot rule out a failure inside the ranges.
+
+Read `candidates.robustness.rows` in column order. Top-level `offset` and
+`limit` page these rows and the discovery lists independently. Follow each
+result's own `pagination`. To match the shelf ranking across pages, order
+all designs by descending `passed`, then ascending `unresolved`, retaining
+column order for ties. Match the inspected row by `attention.candidateShelf.selected`.
+
+- `baseline` holds the zero-deviation result. `passed`, `failed` and
+  `unresolved` count draws. A known failure in any selected case fails the
+  draw. Inspect `cases` for counts by case.
+- `p05`, `p50` and `p95` summarize the least favorable output across selected
+  cases per draw. `resolved` counts draws with all those readings available,
+  including failures. The threshold determines the unfavorable direction
+  when present. Otherwise use the saved objective direction, the farthest
+  reading from a saved target, or the minimum reading for an unsaved output.
+  `worst` identifies the least favorable resolved draw, its one-based index,
+  limiting case and exact deviations.
+- Each entry in `drivers` retests the same draws with only that input's
+  deviation set to zero. `rescued` counts failures that became passes and
+  `lost` counts passes that became failures. Their sum, `flips`, ranks inputs
+  by how often they changed the decision. Pairs with either status unknown
+  count separately under `unresolved`. Inputs can interact, so counts can
+  overlap. Report the assumed ranges, seed, draw count and cases alongside
+  sample fractions. These results cannot establish real-world probabilities.
+
+To replay an open analysis, copy `attention.candidateShelf.scenarioIds` to
+`candidates.ids` and `attention.candidateShelf.robustness` to
+`candidates.robustness`. Include the exact `attention.exploration` as
+`exploration` without the display-only `focus` flag to include the trial.
+To explore a driver, use its input ID in `exploration` and set
+`fromScenario` to the saved design ID. For the live trial, keep its other
+assignments in `exploration.others`. A robustness read leaves the
+worksheet, study, saved candidates and Pareto ranking unchanged.
 
 ## Configure linked plots and measured points
 
