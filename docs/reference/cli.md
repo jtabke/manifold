@@ -48,6 +48,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `inspect` | `FILE [--compact]` | Document identity/root ID, worksheet and model snapshots. |
 | `worksheet` | `FILE [--region ID] [--compact]` | Effective worksheet context, regions and document ID. |
 | `design-space` | `FILE [--problem ID or --plot ID] [--offset N --limit N] [--index N] [--case N or all]` | Discover problems, plots, scenarios, variables and checks. Select one problem or plot to inspect its search. |
+| `design-space` | `FILE --problem ID --adaptive N [--index K] [--reference K] [--selection I,J] [--case N or all] [--offset N --limit N]` | Sample the continuous bounds of a named problem without evaluating its grid. |
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. |
@@ -128,6 +129,7 @@ for an example. Each edit has an `operation` and its fields:
 | `removeEngineeringProblem` | `id` | None |
 | `setDesignSpace` | `plot`, `space` | None |
 | `pinDesignSpace` | `plot` | `readings`, `at`, `as` |
+| `keepProblemDesign` | `problem`, `inputs`, `name` | None |
 | `keepDesignPoint` | `problem` or `plot`, `index`, `name` | None |
 | `createModel` | `family` | `as` |
 | `setModelInput` | `model`, `input`, `value` | None |
@@ -147,8 +149,8 @@ transient drag previews are not agent operations.
 
 Creation's optional `as` names match `[A-Za-z][A-Za-z0-9_-]*`, are unique within the batch,
 and are returned as an `aliases` object mapping names to accepted IDs. `$name` in a subsequent
-`region`, `model` or `plot` field refers to that creation. The same syntax works for plot input
-and output IDs, variable IDs, objective and requirement IDs and case input keys.
+`region`, `model`, `problem` or `plot` field refers to that creation. The same syntax works for plot input
+and output IDs, variable IDs, objective and requirement IDs and case or problem input keys.
 Forward, unknown and cross-batch aliases
 reject. Use returned IDs in later invocations. A batch has at most 1,000 operations.
 
@@ -170,8 +172,37 @@ Run `design-space FILE --problem ID` to inspect the saved filters and case in
 `explorer`, including the exact current worksheet evaluation in `explorer.baseline`.
 Use `--case all` to override a single case. The unfiltered grid is in `results`.
 When `explorer.gridIssue` explains why the grid was skipped, `results` is null
-and a preview index is unavailable. To keep a passing point use
+and a grid index is unavailable. To keep a passing point use
 `keepDesignPoint` with `problem`, `index` and `name`.
+
+For an adaptive preview, run `design-space FILE --problem ID --adaptive 128`.
+The positive integer budget counts designs. Each design runs across nominal and
+every named case. A preview must fit 10,000 evaluations and retain at most
+100,000 values each for coordinates, goal readings and requirement checks.
+Read `explorer.adaptive.maximum` for the problem’s capacity and
+`explorer.adaptive.evaluations` for work represented by the samples.
+`explorer.adaptive.coverage` lists each variable’s distinct sample count and
+largest unsampled interval in base units. Small gaps on individual axes can
+still hide large untested regions in the joint design space.
+`results` stays null because the grid was skipped. Adaptive sampling explores
+continuous bounds independently of grid steps, explicit ticks and uncertainty
+draws. A finite search can miss feasible or better designs.
+
+For each objective, `explorer.goals[].bestMatch` gives the leading match’s
+index and score or null when no match exists. Inspect it with `--index`.
+
+Page through `explorer.samples.items` in sample order. Read `origin` for how
+a sample was proposed, `explorer.matches` for passing designs within the filters
+and `explorer.frontier` for nondominated matches. Change the view using
+`--index 4 --reference 1 --selection 1,4 --case all` with the same budget.
+These zero-based sample indices belong only to this preview. Saved grid indices
+stay untouched. Reinspect after changing the worksheet or problem.
+
+Use `keepProblemDesign` with the problem ID, a new scenario name and the full
+unrounded `explorer.selected.inputs` object keyed by variable ID in base units.
+The staged worksheet must reproduce every input within bounds and pass the
+requirements in all cases. Score filters affect inspection only. Saving creates
+a scenario without switching the active design.
 
 Run `design-space FILE --plot ID` for the plot's `suggested` settings and `results`.
 Results are null until you save a search. Plot choices and suggestions are starting

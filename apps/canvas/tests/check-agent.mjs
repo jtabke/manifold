@@ -57,6 +57,7 @@ try {
       "setDesignSpace",
       "pinDesignSpace",
       "keepDesignPoint",
+      "keepProblemDesign",
       "createModel",
       "setModelInput",
     ].sort(),

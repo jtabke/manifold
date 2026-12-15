@@ -15,6 +15,7 @@ import {
   type DesignSpace,
 } from "../designSpace";
 import { designProblem } from "../designExplorer";
+import { adaptiveCapacity, evaluateAdaptiveDesign } from "../adaptiveDesign";
 import { suggestDesignSpace } from "../designSpaceStudy";
 import { designPlotHost, suggestWorksheetSpace } from "../designExplorerSetup";
 import { designGridIssue } from "../designSpaceInputs";
@@ -24,7 +25,12 @@ import { ExplorerResults } from "./ExplorerResults";
 import "../styles/designWorkbench.css";
 
 type Action =
-  | { kind: "problem"; settings: EngineeringProblemSettings; design?: string }
+  | {
+      kind: "problem";
+      settings: EngineeringProblemSettings;
+      design?: string;
+      inputs?: Record<string, number>;
+    }
   | { kind: "remove"; id: string }
   | {
       kind: "plot";
@@ -41,6 +47,7 @@ type Props = {
   close: () => void;
 };
 type Options = ReturnType<typeof designSpaceOptions>;
+type Preview = "grid" | "current" | { budget: number };
 
 export function DesignExplorer(props: Props) {
   const { page, source, selection, close } = props;
@@ -168,7 +175,7 @@ function Study({
   const saved = page.problems?.find((p) => p.id === id);
   const [space, setSpace] = useState(saved?.space ?? plot?.study?.space);
   const [limits, setLimits] = useState(saved?.limits ?? {});
-  const [baseline, showBaseline] = useState(false);
+  const [preview, setPreview] = useState<Preview>("grid");
   const [editing, edit] = useState(!space);
   const [error, report] = useState("");
   const [mode, choose] = useState<"normal" | "copy" | "rename" | "remove">(
@@ -195,13 +202,19 @@ function Study({
     try {
       const problem = designProblem(page, space);
       const issue = designGridIssue(space);
+      if (typeof preview === "object") {
+        const result = evaluateAdaptiveDesign(page, space, preview.budget);
+        return { problem, issue, result, adaptive: result.adaptive };
+      }
       const result =
-        issue || baseline ? undefined : evaluateDesignSpace(page, space);
+        issue || preview === "current"
+          ? undefined
+          : evaluateDesignSpace(page, space);
       return { problem, issue, result };
     } catch (e) {
       return { error: (e as Error).message };
     }
-  }, [space, page, baseline]);
+  }, [space, page, preview]);
   const host = useMemo(
     () => (!id && space ? designPlotHost(page, space) : undefined),
     [page, id, space],
@@ -246,15 +259,21 @@ function Study({
       }),
     );
   };
-  const run = (s: DesignSpace, current = false) => {
+  const run = (s: DesignSpace, next: Preview = "grid") => {
     mark();
     report("");
     setLimits(retainedLimits(s));
     setSpace(s);
-    showBaseline(current);
+    setPreview(next);
     edit(false);
   };
-  const save = (s: DesignSpace, design?: string) => {
+  const sample = (s: DesignSpace) =>
+    run(s, { budget: Math.min(128, adaptiveCapacity(s)) });
+  const save = (
+    s: DesignSpace,
+    design?: string,
+    inputs?: Record<string, number>,
+  ) => {
     if (!asProblem)
       return submit({ kind: "plot", target: id, space: s, design });
     const title = name.trim() || (!id ? suggestedName(s) : "");
@@ -271,6 +290,7 @@ function Study({
         limits: retainedLimits(s),
       },
       design,
+      inputs,
     });
   };
   const disabled = stale || mode === "remove";
@@ -339,11 +359,13 @@ function Study({
               </button>
             )}
             <small>
-              {mode === "copy"
-                ? "Save the current setup and filters independently."
-                : plot
-                  ? "Plot study · Save as a problem to remember filters."
-                  : "Saved problems include filters, cases and references."}
+              {calculation?.adaptive && !form
+                ? "Adaptive samples are temporary. Keep a design to save its inputs."
+                : mode === "copy"
+                  ? "Save the current setup and filters independently."
+                  : plot
+                    ? "Plot study · Save as a problem to remember filters."
+                    : "Saved problems include filters, cases and references."}
             </small>
           </>
         )}
@@ -351,6 +373,7 @@ function Study({
           <button
             onClick={() => {
               rename(saved?.name ?? "");
+              if (plot) setPreview("grid");
               choose("normal");
               report("");
             }}
@@ -385,7 +408,8 @@ function Study({
                 options={options}
                 initial={setup}
                 run={run}
-                checkCurrent={asProblem ? (s) => run(s, true) : undefined}
+                sample={asProblem ? sample : undefined}
+                checkCurrent={asProblem ? (s) => run(s, "current") : undefined}
                 saveProblem={
                   asProblem && !disabled ? (s) => save(s) : undefined
                 }
@@ -407,13 +431,19 @@ function Study({
           issue={calculation.issue}
           stale={disabled}
           edit={() => edit(true)}
-          search={() => showBaseline(false)}
+          search={() => setPreview("grid")}
+          sample={() => sample(calculation.problem.space)}
           save={() => save(calculation.problem.space)}
         />
       ) : (
         <ExplorerResults
+          key={calculation.adaptive ? "adaptive" : "grid"}
           problem={calculation.problem}
           result={calculation.result}
+          adaptive={calculation.adaptive}
+          canGrid={!calculation.issue}
+          sample={asProblem ? sample : undefined}
+          extend={(budget) => setPreview({ budget })}
           stale={disabled}
           asProblem={asProblem}
           limits={limits}
@@ -422,7 +452,7 @@ function Study({
             setLimits(next);
           }}
           saveWithPlot={
-            host
+            host && !calculation.adaptive
               ? (s) => submit({ kind: "plot", target: host, space: s })
               : undefined
           }
@@ -434,7 +464,7 @@ function Study({
           change={run}
           mark={mark}
           save={save}
-          checkCurrent={asProblem ? (s) => run(s, true) : undefined}
+          checkCurrent={asProblem ? (s) => run(s, "current") : undefined}
         />
       )}
     </>

@@ -77,6 +77,12 @@ await withCanvasBrowser(async (browser) => {
     ).toContainText("1 of 1 pass");
     await action("Search designs");
     await expect(field("area minimum")).toHaveValue("1");
+    await action("Adaptive search");
+    await expect(
+      dialog.getByRole("region", { name: "Adaptive sampling" }),
+    ).toContainText("128 designs");
+    await action("Grid search");
+    await expect(dialog).toContainText("Δ vs #4");
     await action("Rename");
     await field("Problem name").fill("Small envelope");
     await action("Save problem");
@@ -106,6 +112,39 @@ await withCanvasBrowser(async (browser) => {
     await open(page);
     await field("Design study").selectOption(copy.id);
     await expect(dialog).toContainText("1 of 1 pass");
+    await action("Adaptive search");
+    const sampling = dialog.getByRole("region", { name: "Adaptive sampling" });
+    await expect(sampling).toContainText("128 designs");
+    await expect(button(dialog, "Grid search")).toHaveCount(0);
+    await expect(button(dialog, "Refine around")).toHaveCount(0);
+    await action("Set reference");
+    await action("Group frontier");
+    await action("More samples");
+    await expect(sampling).toContainText("256 designs");
+    await expect(button(dialog, "Clear reference")).toBeVisible();
+    await expect(button(dialog, "Clear group")).toBeVisible();
+    await dialog.getByRole("slider", { name: "Inspect design" }).press("Home");
+    await expect(dialog).toContainText("Design #0");
+    await action("Inspect best area match");
+    await expect(button(dialog, "Clear reference")).toBeVisible();
+    await dialog.getByRole("slider", { name: "Inspect design" }).press("Home");
+    await action("Keep as design");
+    await field("Design name").fill("Between samples");
+    await action("Save problem & design #0");
+    await expect(dialog).toBeHidden();
+    await expect
+      .poll(async () => (await read()).contexts.at(-1).label)
+      .toBe("Between samples");
+    const kept = (await read()).problems[1];
+    expect(kept.space.selected).toBe(copy.space.selected);
+    expect(kept.space.reference).toBe(copy.space.reference);
+    expect(kept.space.selection).toEqual(copy.space.selection);
+    await button(page, "Undo").click();
+    await expect
+      .poll(async () => (await read()).contexts.at(-1).label)
+      .toBe("Short");
+    await open(page);
+    await field("Design study").selectOption(copy.id);
     await action("Remove");
     await action("Confirm removal");
     await expect.poll(async () => (await read()).problems.length).toBe(1);

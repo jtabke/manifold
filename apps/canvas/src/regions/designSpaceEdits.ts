@@ -3,7 +3,11 @@ import {
   type DesignSpace,
   designSpaceDimensions,
   validateDesignSpace,
+  validateProblemDefinition,
 } from "./designSpaceInputs.ts";
+import { project } from "./worksheetProjection.ts";
+import { proposeValue } from "./exploration.ts";
+import { designCoordinate, designPointEvaluator } from "./designSpace.ts";
 import { designAssignments } from "./designSpaceStudy.ts";
 
 function keyed<T>(record: Record<string, T>, target: (id: string) => string) {
@@ -137,6 +141,55 @@ function keepPoint(
   if (!Number.isSafeInteger(index) || index < 0 || typeof name !== "string")
     throw Error("Choose a grid index and a new design name.");
   const assignments = designAssignments(session.state, space, index);
+  return session.saveScenario(name, assignments);
+}
+
+export function resolveProblemInputs(
+  inputs: unknown,
+  target: (id: string) => string,
+) {
+  return keyed(inputs as Record<string, number>, target);
+}
+
+// Adaptive indices are transient. Validate the actual assignments and all
+// cases on the staged problem, even when the preview showed only one case.
+export function keepProblemDesign(
+  session: RegionSession,
+  problem: string,
+  inputs: Record<string, number>,
+  name: string,
+) {
+  const page = session.state;
+  const space = page.problems?.find((p) => p.id === problem)?.space;
+  if (!space) throw Error("Choose a saved engineering problem.");
+  validateProblemDefinition(page, space);
+  if (
+    !inputs ||
+    typeof inputs !== "object" ||
+    Array.isArray(inputs) ||
+    Object.keys(inputs).length !== space.variables.length ||
+    typeof name !== "string"
+  )
+    throw Error("Supply one physical input per variable and a design name.");
+  const p = project(page);
+  const assignments = space.variables.map((v) => {
+    const value = inputs[v.id];
+    if (
+      !Object.hasOwn(inputs, v.id) ||
+      !Number.isFinite(value) ||
+      value < v.low ||
+      value > v.high ||
+      designCoordinate(page, p, v, value)?.value !== value
+    )
+      throw Error(
+        "Use the exact, in-bounds input values for every problem variable.",
+      );
+    return { region: v.id, text: proposeValue(page, v.id, value).text };
+  });
+  if (!designPointEvaluator(page, space)(inputs, 0).pass)
+    throw Error(
+      "Choose a resolved design that passes the selected requirements in every case.",
+    );
   return session.saveScenario(name, assignments);
 }
 

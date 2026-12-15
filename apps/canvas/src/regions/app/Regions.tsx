@@ -10,6 +10,7 @@ import {
 } from "../engineeringProblems";
 import {
   keepDesignPoint,
+  keepProblemDesign,
   keepProblemPoint,
   setDesignSpace,
 } from "../designSpaceEdits";
@@ -5063,7 +5064,14 @@ export default function Regions({
                     staged,
                     action.settings,
                   );
-                  if (action.design)
+                  if (action.design && action.inputs)
+                    keepProblemDesign(
+                      staged,
+                      problem,
+                      action.inputs,
+                      action.design,
+                    );
+                  else if (action.design)
                     keepProblemPoint(
                       staged,
                       problem,

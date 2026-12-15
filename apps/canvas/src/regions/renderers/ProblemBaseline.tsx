@@ -10,6 +10,7 @@ type Props = {
   issue?: string;
   edit: () => void;
   search: () => void;
+  sample: () => void;
   save: () => void;
   stale: boolean;
 };
@@ -23,6 +24,7 @@ export function ProblemBaseline({
   issue,
   edit,
   search,
+  sample,
   save,
   stale,
 }: Props) {
@@ -43,7 +45,14 @@ export function ProblemBaseline({
         <div className="dw-actions">
           <button onClick={edit}>Edit problem</button>
           {!issue && <button onClick={search}>Search designs</button>}
-          <button disabled={stale} className="ds-primary" onClick={save}>
+          <button className={issue ? "ds-primary" : ""} onClick={sample}>
+            Adaptive search
+          </button>
+          <button
+            disabled={stale}
+            className={issue ? "" : "ds-primary"}
+            onClick={save}
+          >
             Save problem
           </button>
         </div>
@@ -54,8 +63,8 @@ export function ProblemBaseline({
       </p>
       {issue && (
         <div className="dw-hint" role="status">
-          <b>Grid preview unavailable.</b> {issue} You can save these ranges and
-          use the problem in a joint solve or stress test.
+          <b>Grid preview unavailable.</b> {issue} Use adaptive search to
+          explore the full ranges in batches while keeping all cases.
         </div>
       )}
       <section>

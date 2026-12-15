@@ -250,7 +250,7 @@ export function ExplorerChart({
         </span>
       </div>
       <div className="dx-scroll">
-        <div style={{ minWidth: axes.length * 108 }}>
+        <div style={{ minWidth: axes.length * 92 }}>
           <div className="dx-head" style={cols}>
             {axes.map((a) => (
               <div

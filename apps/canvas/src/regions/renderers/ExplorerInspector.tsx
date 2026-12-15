@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import type { SampleOrigin } from "../adaptiveSampling";
 import { designCheckAt, type DesignSpaceResult } from "../designSpace";
 import { diagnoseDesign } from "../designDiagnosis";
 import type { DesignProblem, DesignExploration } from "../designExplorer";
@@ -13,6 +14,7 @@ type Props = {
   pick: (index: number) => void;
   compare: (index?: number) => void;
   refine?: () => void;
+  origin?: SampleOrigin;
   asProblem: boolean;
   stale: boolean;
   keep: (name: string) => void;
@@ -30,6 +32,7 @@ export function ExplorerInspector({
   pick,
   compare,
   refine,
+  origin,
   asProblem,
   stale,
   keep,
@@ -63,6 +66,16 @@ export function ExplorerInspector({
           </b>
         </div>
         <small>
+          {origin && (
+            <>
+              {origin === "global"
+                ? "Global sample"
+                : origin === "refined"
+                  ? "Refined sample"
+                  : "Boundary sample"}{" "}
+              ·{" "}
+            </>
+          )}
           {all ? "All cases" : sample.cases[0].name} ·{" "}
           {matched
             ? "Matches filters"
@@ -219,11 +232,12 @@ export function ExplorerInspector({
       )}
       <section>
         <h3>Next move</h3>
-        {!matched && !!matches.ranked.length && (
-          <button onClick={() => pick(matches.ranked[0])}>
-            Inspect top match #{matches.ranked[0]}
-          </button>
-        )}
+        {(!matched || (origin && selected !== matches.ranked[0])) &&
+          !!matches.ranked.length && (
+            <button onClick={() => pick(matches.ranked[0])}>
+              Inspect top match #{matches.ranked[0]}
+            </button>
+          )}
         {next && next.index !== selected && (
           <>
             <small>
@@ -242,7 +256,11 @@ export function ExplorerInspector({
             </button>
           </>
         )}
-        {refine ? (
+        {origin ? (
+          <small>
+            Keep a passing design to save its exact inputs as a scenario.
+          </small>
+        ) : refine ? (
           <button onClick={refine}>Refine around #{selected}</button>
         ) : (
           <small>

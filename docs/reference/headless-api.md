@@ -54,8 +54,9 @@ to an open browser tab. Export returns the same native archive format used by th
 | `designs()` | Inspect plot sources, saved study settings and scenario assignments without evaluating grids. |
 | `saveEngineeringProblem(settings, expectedDocumentId)` | Create a named problem with `name`, `space` and optional `limits`. Include `id` to replace the settings. Returns the problem ID. |
 | `removeEngineeringProblem(id, expectedDocumentId)` | Remove a problem and its saved investigations. |
+| `keepProblemDesign(problem, inputs, name, expectedDocumentId)` | Recheck an exact candidate across all cases and save it as a scenario. Supply one base-unit value per variable ID. Returns the scenario ID. |
 | `keepProblemPoint(problem, index, name, expectedDocumentId)` | Recheck and keep a feasible grid point as a scenario. |
-| `designSpace(target?, offset?, limit?, preview?)` | Discover problems and worksheet options. Use `{ problem: id }` for saved filters, case, current worksheet baseline and grid status under `explorer`. A plot ID requests suggestions and its current saved grid results. Supply a `DesignPreview` to inspect a point or case without editing. |
+| `designSpace(target?, offset?, limit?, preview?)` | Discover problems and worksheet options. Use `{ problem: id }` for saved filters, case, current worksheet baseline and grid status under `explorer`. A plot ID requests suggestions and its current saved grid results. Pass a `DesignQuery` to preview a grid point, case or adaptive search without editing. |
 | `createPlot(output, input, expectedDocumentId, extraOutputs?, at?)` | Create a worksheet response plot and return its ID. |
 | `setDesignSpace(plot, space, expectedDocumentId)` | Save a validated `DesignSpace`, or pass null to remove just the search. |
 | `pinDesignSpace(plot, expectedDocumentId, readings?, at?)` | Create a live search panel and optional linked worksheet readings. Returns its region ID. |
@@ -77,7 +78,7 @@ to an open browser tab. Export returns the same native archive format used by th
 
 `Command`, `Document`, `Json`, `Reference`, `Scope`, `ModelFamily`, `ModelDescription`,
 `HeadlessErrorCode`, `HeadlessOptions`, `HeadlessWorkspace`, `HeadlessEdits`, `WorksheetPosition`,
-`DesignSpace`, `EngineeringProblem`, `EngineeringProblemSettings` and `WorksheetSnapshot` types are exported by the entry point. Advanced callers can use
+`DesignSpace`, `DesignQuery`, `DesignPreview`, `AdaptivePreview`, `EngineeringProblem`, `EngineeringProblemSettings` and `WorksheetSnapshot` types are exported by the entry point. Advanced callers can use
 `@manifold/foundation` for selectors, reference contracts, and immutable collection helpers.
 For example, `workspace.reference(instanceId, modelPort("force"))` projects a public model
 port, where `modelPort` is imported from `@manifold/foundation`.
@@ -136,7 +137,7 @@ the same distinct `enableScientificMath` and `enableScientificMathV3` operations
 
 The transaction callback receives `createEquation`, `updateEquation`, `createNote`,
 `updateNote`, `enableScientificMath`, `enableScientificMathV3`, `createModel`, `setModelInput`,
-`createPlot`, `saveEngineeringProblem`, `removeEngineeringProblem`, `keepProblemPoint`,
+`createPlot`, `saveEngineeringProblem`, `removeEngineeringProblem`, `keepProblemDesign`, `keepProblemPoint`,
 `setDesignSpace`, `pinDesignSpace` and `keepDesignPoint`. They use the staged document and need no
 individual document IDs. Do not call the live workspace, perform I/O, or start execution
 inside the callback. Calls to the live workspace (including nested transactions/disposal)
@@ -179,6 +180,17 @@ if (point) {
   workspace.keepDesignPoint(plotId, point.index, "Reviewed candidate", search.documentId);
 }
 ```
+
+For an adaptive search, pass `{ adaptive: { budget: 128 }, caseIndex: "all" }`
+as the fourth argument to `workspace.designSpace({ problem: id }, 0, 25, preview)`.
+The optional `caseIndex` defaults to the saved scope. Put optional `selected`,
+`reference` and `selection` sample indices inside `adaptive`. The separate
+grid preview field `index` is invalid here. Adaptive previews return
+`results: null`. Inspect `explorer.adaptive`, `explorer.samples` and
+`explorer.selected` for search costs, sampled inputs and case details.
+Keep a reviewed candidate with `workspace.keepProblemDesign(id, inputs, name, documentId)`
+using its exact `inputs` and the returned document ID. The
+[file contract](cli.md#design-space) describes the budget and units.
 
 ## Discovery and errors
 

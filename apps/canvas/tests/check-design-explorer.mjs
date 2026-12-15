@@ -91,6 +91,10 @@ function worksheet(rows) {
   assert.equal(all.unresolved, 0);
   assert.deepEqual(all.ranked, [1, 0, 3]);
   assert.deepEqual(all.frontier, [1, 0]);
+  assert.deepEqual(
+    all.goals.map((g) => g.bestMatch?.index),
+    [1, 0, 1],
+  );
   assert.deepEqual(all.nearMisses, []);
   assert.deepEqual(all.variables, [
     { id: x, low: 1, high: 2 },
@@ -101,17 +105,29 @@ function worksheet(rows) {
   assert.deepEqual(exact.frontier, [1]);
   assert.equal(exact.excluded, 2);
   assert.equal(exact.matchesAll, 1);
-  assert.deepEqual(exact.goals, [
-    { id: performance, low: 4, high: 6, excluded: 2, relief: null },
-    { id: cost, low: 5, high: 7, excluded: 0, relief: null },
-    { id: x, low: 0, high: 1, excluded: 2, relief: null },
-  ]);
+  assert.deepEqual(
+    exact.goals.map((g) => g.bestMatch),
+    [
+      { index: 1, score: 6 },
+      { index: 1, score: 7 },
+      { index: 1, score: 0 },
+    ],
+  );
+  assert.deepEqual(
+    exact.goals.map(({ bestMatch, ...g }) => g),
+    [
+      { id: performance, low: 4, high: 6, excluded: 2, relief: null },
+      { id: cost, low: 5, high: 7, excluded: 0, relief: null },
+      { id: x, low: 0, high: 1, excluded: 2, relief: null },
+    ],
+  );
   assert.deepEqual(exact.variables[0], { id: x, low: 2, high: 2 });
 
   // Each proposed change alone admits at least one design from this sample.
   const limits = { [performance]: 6, [cost]: 6 };
   const empty = explore({ limits });
   assert.deepEqual(empty.ranked, []);
+  assert(empty.goals.every((g) => g.bestMatch === null));
   assert.deepEqual(empty.frontier, []);
   assert.deepEqual(empty.variables[0], { id: x, low: null, high: null });
   assert.deepEqual(

@@ -1,0 +1,210 @@
+import { immutable } from "../notebook/immutable.ts";
+import { adaptiveSamples, type SampleOrigin } from "./adaptiveSampling.ts";
+import {
+  designProblem,
+  validateFilters,
+  type DesignExplorerFilters,
+} from "./designExplorer.ts";
+import {
+  designCoordinate,
+  designPointEvaluator,
+  summarizeDesignPoints,
+  evaluateProblemBaseline,
+  type DesignPoint,
+  type DesignSpace,
+  MAX_DESIGN_EVALUATIONS,
+  MAX_DESIGN_CHECKS,
+} from "./designSpace.ts";
+import { validateProblemDefinition } from "./designSpaceInputs.ts";
+import { describeExploration } from "./designSpaceStudy.ts";
+import type { Page } from "./document.ts";
+import { project, type Projection } from "./worksheetProjection.ts";
+import { responseQuantity } from "./responsePlot.ts";
+
+export type AdaptivePreview = {
+  budget: number;
+  selected?: number;
+  reference?: number;
+  selection?: number[];
+};
+
+export function adaptiveCapacity(space: DesignSpace) {
+  const cases = 1 + space.cases.length;
+  return Math.floor(
+    Math.min(
+      MAX_DESIGN_EVALUATIONS / cases,
+      MAX_DESIGN_CHECKS /
+        (cases *
+          Math.max(
+            1 + (space.objectives?.length ?? 0),
+            space.requirements.length,
+          )),
+      MAX_DESIGN_CHECKS / space.variables.length,
+    ),
+  );
+}
+
+// Marginal gaps describe a single axis only. Even very small gaps can
+// coexist with large untested regions of the joint domain.
+function coverage(space: DesignSpace, points: DesignPoint[]) {
+  return space.variables.map(({ id, low, high }) => {
+    const values = new Set(points.map((p) => p.inputs[id]));
+    const sorted = [...values, high].sort((a, b) => a - b);
+    let start = low;
+    let gap: { low: number; high: number } | null = null;
+    for (const end of sorted) {
+      if (end > start && (!gap || end - start > gap.high - gap.low))
+        gap = { low: start, high: end };
+      start = end;
+    }
+    return { id, distinct: values.size, gap };
+  });
+}
+
+function sampler(page: Page, space: DesignSpace, p: Projection) {
+  const evaluate = designPointEvaluator(page, space);
+  const axes = space.variables.map((v) => {
+    const current = Math.min(
+      v.high,
+      Math.max(v.low, responseQuantity(p, v.id)!.value),
+    );
+    const cache = new Map<number, number | undefined>();
+    function coordinate(x: number) {
+      const target = Math.min(v.high, Math.max(v.low, x));
+      if (!cache.has(target))
+        cache.set(target, designCoordinate(page, p, v, target)?.value);
+      return cache.get(target);
+    }
+    return { current, coordinate, id: v.id };
+  });
+  const seen = new Set<string>();
+  return adaptiveSamples(
+    space,
+    axes.map((a) => a.current),
+    (values, index) => {
+      const inputs: Record<string, number> = Object.create(null);
+      for (const [i, a] of axes.entries()) {
+        const x = a.coordinate(values[i]);
+        if (x === undefined) return;
+        inputs[a.id] = x;
+      }
+      const key = Object.values(inputs).join(",");
+      if (seen.has(key)) return;
+      seen.add(key);
+      return evaluate(inputs, index);
+    },
+  );
+}
+
+type Run = {
+  key: string;
+  stream: ReturnType<typeof sampler>;
+  points: DesignPoint[];
+  origins: SampleOrigin[];
+};
+const recent = new WeakMap<Projection, Run>();
+
+export function evaluateAdaptiveDesign(
+  page: Page,
+  space: DesignSpace,
+  budget: number,
+) {
+  validateProblemDefinition(page, space);
+  const maximum = adaptiveCapacity(space);
+  if (!Number.isSafeInteger(budget) || budget < 1 || budget > maximum)
+    throw Error(
+      `Choose an adaptive budget of 1–${maximum} designs for this problem.`,
+    );
+  const p = project(page);
+  const key = JSON.stringify([
+    space.variables.map((v) => [v.id, v.low, v.high]),
+    space.objective,
+    space.objectives,
+    space.requirements,
+    space.cases,
+  ]);
+  let run = recent.get(p);
+  if (run?.key !== key) {
+    run = { key, stream: sampler(page, space, p), points: [], origins: [] };
+    recent.set(p, run);
+  }
+  while (run.points.length < budget) {
+    const next = run.stream.next();
+    if (next.done) break;
+    run.points.push(next.value.point);
+    run.origins.push(next.value.origin);
+  }
+  const points = run.points.slice(0, budget);
+  if (!points.length)
+    throw Error(
+      "No distinct designs can be saved precisely within these bounds.",
+    );
+  const origins = run.origins.slice(0, budget);
+  const counts = { global: 0, refined: 0, boundary: 0 };
+  for (const origin of origins) counts[origin]++;
+  return immutable({
+    ...summarizeDesignPoints(space, points, []),
+    adaptive: {
+      budget,
+      maximum,
+      evaluations: points.length * (1 + space.cases.length),
+      ...counts,
+      exhausted: points.length < budget,
+      origins,
+      coverage: coverage(space, points),
+    },
+  });
+}
+
+export function inspectAdaptiveDesign(
+  page: Page,
+  space: DesignSpace,
+  adaptive: AdaptivePreview,
+  filters: DesignExplorerFilters = {},
+  offset = 0,
+  limit = 25,
+) {
+  if (
+    !adaptive ||
+    typeof adaptive !== "object" ||
+    Array.isArray(adaptive) ||
+    Object.keys(adaptive).some(
+      (k) => !["budget", "selected", "reference", "selection"].includes(k),
+    )
+  )
+    throw Error(
+      "Provide an adaptive budget with optional selected, reference and selection indices.",
+    );
+  const problem = designProblem(page, space);
+  validateFilters(problem, filters);
+  const result = evaluateAdaptiveDesign(page, space, adaptive.budget);
+  const valid = (i: number) =>
+    Number.isSafeInteger(i) && i >= 0 && i < result.points.length;
+  const { selected, reference, selection } = adaptive;
+  if (
+    (selected !== undefined && !valid(selected)) ||
+    (reference !== undefined && !valid(reference)) ||
+    (selection !== undefined &&
+      (!Array.isArray(selection) ||
+        selection.length > result.points.length ||
+        !selection.every(valid) ||
+        new Set(selection).size !== selection.length))
+  )
+    throw Error(
+      "Choose valid adaptive sample indices and distinct group members.",
+    );
+  const { origins, ...metadata } = result.adaptive;
+  return {
+    ...describeExploration(
+      problem,
+      evaluateProblemBaseline(page, space),
+      result,
+      filters,
+      offset,
+      limit,
+      adaptive,
+      origins,
+    ),
+    adaptive: metadata,
+  };
+}

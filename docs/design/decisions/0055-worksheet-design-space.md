@@ -25,6 +25,24 @@ Separate structural validation from grid execution. A large domain remains
 usable for current design checks, joint solves and stress tests. Report the
 reason when a grid cannot run. Never infer infeasibility from a skipped grid.
 
+### Progressive sampling
+
+A named problem can drive a deterministic sequence of continuous proposals.
+The sampler mixes broad coverage, local changes around goal leaders or near
+misses, and bisection of segments with opposing feasibility verdicts. It uses
+the same unit conversion, case solver, checks and Pareto ranking as the grid.
+Filters apply after evaluation. This allows the user to change priorities
+while retaining comparison points. The preview budget counts designs across
+all cases and limits coordinates, checks and objective readings separately.
+
+Extend a sequence only for the same worksheet projection and search inputs.
+Adaptive indices are transient because even a small equation change can move
+later proposals. A guarded Keep request supplies the complete physical
+coordinate map. Recheck the current bounds, reproducible input assignments
+and every case on the staged worksheet before creating a scenario. Keep grid
+indices, group and reference separate. Report observed single-axis gaps and
+sample counts without claiming a coverage guarantee or optimality.
+
 ### Plot studies and shared evaluation
 
 Keep supporting settings on existing live plot investigations. Use stable

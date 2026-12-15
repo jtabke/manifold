@@ -358,6 +358,7 @@ try {
   a.apply(refined.id);
   const saved = inspect();
   const explored = explore({ plot: id, limits });
+  assert.throws(() => explore({ plot: id, adaptive: { budget: 8 } }));
   assert.deepEqual(explored.problem.space, saved.study.space);
   const matches = explored.matches.items.map((p) => p.index);
   assert(matches.length > 1);
@@ -503,10 +504,13 @@ console.log(
       });
     const caps = call("capabilities");
     assert.match(caps.canvas.investigations.problems, /saveEngineeringProblem/);
+    assert.match(caps.canvas.investigations.designExplorer, /adaptive/);
+    assert.match(caps.canvas.investigations.problems, /keepProblemDesign/);
     for (const name of [
       "saveEngineeringProblem",
       "removeEngineeringProblem",
       "keepDesignPoint",
+      "keepProblemDesign",
     ]) {
       assert.equal(
         caps.editSchema.properties.edits.items.oneOf.filter(
@@ -537,6 +541,12 @@ console.log(
       problem: "$study",
       index: 1,
     };
+    const exact = {
+      operation: "keepProblemDesign",
+      problem: "$study",
+      inputs: { $width: 1.5 },
+      name: "Between grid samples",
+    };
     const before = session.state;
     const batch = prepare(
       create("width", "width = 1 m"),
@@ -544,6 +554,7 @@ console.log(
       create("area", "area = width^2"),
       create("check", "area <= cap"),
       make,
+      exact,
       keep,
     );
     const change = assistantReviewChanges(batch).find(
@@ -557,6 +568,7 @@ console.log(
     assert.equal(item.status, "ready");
     assert.equal(item.id, change.id);
     assert.equal(session.state.plots.length, 0);
+    assert.equal(session.state.contexts.at(-2).label, exact.name);
     assert.equal(session.state.contexts.at(-1).label, "Two metres");
     const { id: problem, space, limits } = item;
     const area = space.objective.id;
@@ -602,6 +614,100 @@ console.log(
     assert.equal(large.caseIndex, 0);
     assert.equal(large.gridIssue, preview.gridIssue);
     assert.equal(large.matches, undefined);
+    // A saved grid index is never a sample index. The adaptive preview has
+    // its own selection and uses the same case scope and score defaults.
+    const adaptive = {
+      budget: 16,
+      selected: 3,
+      reference: 0,
+      selection: [3, 5],
+    };
+    const query = { problem: big.id, adaptive };
+    const sparse = explore(query);
+    assert.equal(big.adaptiveMaximum, 5000);
+    assert.equal(sparse.adaptive.maximum, big.adaptiveMaximum);
+    const leader = explore({
+      problem: big.id,
+      adaptive: { budget: 16 },
+      limits: {},
+      caseIndex: -1,
+    }).goals[0].bestMatch;
+    assert(leader);
+    const picked = explore({
+      problem: big.id,
+      adaptive: { budget: 16, selected: leader.index },
+      limits: {},
+      caseIndex: -1,
+    }).selected;
+    assert.equal(picked.scores[0], leader.score);
+    assert(picked.passesAll);
+    assert.equal(sparse.adaptive.evaluations, 32);
+    assert.equal(sparse.summary.total, 16);
+    const [axis] = sparse.adaptive.coverage;
+    assert.equal(axis.id, width);
+    assert.equal(axis.distinct, sparse.summary.total);
+    assert(axis.gap.low >= 2 && axis.gap.high <= 3);
+    assert(sparse.adaptive.boundary > 0);
+    assert.equal(sparse.boundary.pagination.total, sparse.adaptive.boundary);
+    assert.deepEqual(
+      sparse.boundary.items,
+      sparse.samples.items.filter((p) => p.origin === "boundary"),
+    );
+    assert.equal(sparse.caseIndex, 0);
+    assert.deepEqual(sparse.limits, limits);
+    assert.deepEqual(sparse.savedProblem, large.savedProblem);
+    assert.deepEqual(sparse.problem.space, large.problem.space);
+    assert.equal(sparse.selected.index, 3);
+    assert.equal(sparse.selected.cases.length, 2);
+    assert.equal(sparse.reference.index, 0);
+    assert.deepEqual(
+      sparse.group.items.map((row) => row.index),
+      [3, 5],
+    );
+    assert.equal(sparse.samples.items[3].origin, sparse.selected.origin);
+    assert(sparse.selected.origin);
+    const paged = inspect({ designExplorer: query, offset: 3, limit: 1 })
+      .designExplorer.samples;
+    assert.deepEqual(paged.items, [sparse.samples.items[3]]);
+    assert.equal(paged.pagination.total, 16);
+    assert.equal(paged.pagination.hasMore, true);
+    const oneCase = sparse.matches.items.find((row) => !row.passesAll);
+    assert(oneCase);
+    assert.throws(() =>
+      prepare({
+        ...exact,
+        inputs: oneCase.inputs,
+        problem: big.id,
+        name: "Nominal only",
+      }),
+    );
+    const more = explore({
+      space: oversized,
+      adaptive: { budget: 32 },
+      caseIndex: -1,
+      limits: {},
+    });
+    assert.deepEqual(
+      more.samples.items.slice(0, 16).map((p) => p.inputs),
+      sparse.samples.items.map((p) => p.inputs),
+    );
+    assert.equal(more.caseIndex, -1);
+    assert.deepEqual(more.limits, {});
+    assert.deepEqual(explore({ problem: big.id }), large);
+    for (const bad of [
+      null,
+      {},
+      { budget: 0 },
+      { budget: 1.5 },
+      { budget: big.adaptiveMaximum + 1 },
+      { budget: 8, index: 1 },
+      { budget: 8, selected: 8 },
+      { budget: 8, reference: -1 },
+      { budget: 8, selection: [2, 2] },
+    ]) {
+      assert.throws(() => explore({ ...query, adaptive: bad }));
+    }
+    assert.throws(() => explore({ options: true, adaptive }));
     assert.throws(() => explore({ problem: big.id, limits: { [width]: 3 } }));
     assert.throws(() => explore({ problem: big.id, caseIndex: 2 }));
     assert.throws(
@@ -613,6 +719,61 @@ console.log(
       /11000 evaluations/,
     );
     session.undo();
+    const sample = explore({
+      problem,
+      adaptive: { budget: 16 },
+      caseIndex: -1,
+      limits: {},
+    }).samples.items.find(
+      ({ inputs, passesAll }) =>
+        passesAll && inputs[width] > 1 && inputs[width] < 2,
+    );
+    assert(sample);
+    const offGrid = {
+      ...exact,
+      problem,
+      inputs: sample.inputs,
+      name: "Adaptive candidate",
+    };
+    const prior = session.state;
+    // A passing sample can stop being feasible in the staged worksheet.
+    assert.throws(() =>
+      prepare(
+        {
+          operation: "updateEquation",
+          region: area,
+          text: "area = 10 * width^2",
+        },
+        offGrid,
+      ),
+    );
+    const proposed = prepare(offGrid);
+    const scenario = assistantReviewChanges(proposed).find(
+      (c) => c.kind === "scenario",
+    );
+    assert.equal(scenario.label, offGrid.name);
+    assert.match(scenario.after, /width/);
+    assert.equal(session.state, prior);
+    assistant.apply(proposed.id);
+    assert.equal(session.state.contexts.at(-1).label, offGrid.name);
+    assert.equal(session.state.active, prior.active);
+    assert.deepEqual(explore({ problem }), saved);
+    session.undo();
+    assert.deepEqual(session.state, prior);
+    for (const bad of [
+      { inputs: {} },
+      { inputs: [] },
+      { inputs: { [width]: 0 } },
+      { inputs: { [width]: "1.5" } },
+      { inputs: { [width]: 1, [area]: 1 } },
+      { inputs: { [width]: 3 } },
+      { index: 0 },
+      { problem: "missing" },
+      { problem: "$unknown" },
+    ]) {
+      assert.throws(() => prepare({ ...offGrid, ...bad }));
+    }
+    assert.deepEqual(session.state, prior);
     assert.equal(explore({ problem, caseIndex: -1 }).summary.matched, 0);
     assert.equal(explore({ problem, limits: {} }).summary.matched, 3);
     assert.equal(explore({ problem }).summary.matched, 1);
@@ -720,5 +881,5 @@ console.log(
   }
 }
 console.log(
-  "Named problem discovery, selection seeds, aliases, review, scoped limits, Keep, copy, remove and Undo passed.",
+  "Named problem discovery, adaptive previews, staged Keep, aliases, review, scoped limits, copy, remove and Undo passed.",
 );

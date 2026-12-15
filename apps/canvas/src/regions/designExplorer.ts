@@ -184,6 +184,7 @@ export function exploreDesigns(
   const goals = problem.goals.map((g) => ({
     ...range(g),
     excluded: 0,
+    bestMatch: null as { index: number; score: number } | null,
     relief: null as number | null,
   }));
   const variables = problem.variables.map(range);
@@ -205,6 +206,18 @@ export function exploreDesigns(
     }
     if (!misses) {
       ranked.push(i);
+      // The primary ranking breaks ties for every secondary objective.
+      goals.forEach((g, j) => {
+        const score = scores[j]!;
+        const prior = g.bestMatch;
+        if (
+          !prior ||
+          (problem.goals[j].mode === "max"
+            ? score > prior.score
+            : score < prior.score)
+        )
+          g.bestMatch = { index: i, score };
+      });
       for (const v of variables) include(v, inputs[v.id]);
     } else if (misses === 1) {
       // The tightest replacement threshold that admits an actual sample

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { SlidersHorizontal, Save, X } from "lucide-react";
 import { type DesignSpace, type DesignSpaceResult } from "../designSpace";
+import type { evaluateAdaptiveDesign } from "../adaptiveDesign";
 import {
   exploreDesigns,
   type DesignProblem,
@@ -12,9 +13,14 @@ import { display, fmt, shown } from "./designFormatting";
 import { ExplorerChart } from "./ExplorerChart";
 import { ExplorerInspector } from "./ExplorerInspector";
 
+type Sampling = ReturnType<typeof evaluateAdaptiveDesign>["adaptive"];
 type Props = {
   problem: DesignProblem;
   result: DesignSpaceResult;
+  adaptive?: Sampling;
+  canGrid: boolean;
+  sample?: (space: DesignSpace) => void;
+  extend: (budget: number) => void;
   asProblem: boolean;
   checkCurrent?: (space: DesignSpace) => void;
   limits: Record<string, number>;
@@ -24,12 +30,17 @@ type Props = {
   edit: (space: DesignSpace) => void;
   change: (space: DesignSpace) => void;
   mark: () => void;
-  save: (space: DesignSpace, name?: string) => void;
+  save: (
+    space: DesignSpace,
+    name?: string,
+    inputs?: Record<string, number>,
+  ) => void;
 };
 type Context = {
   problem: DesignProblem;
   matches: DesignExploration;
   result: DesignSpaceResult;
+  adaptive?: Sampling;
 };
 type Limit = (id: string, value: number | undefined) => void;
 type Variable = DesignProblem["variables"][number];
@@ -42,10 +53,13 @@ function ProblemPanel({
   problem,
   matches,
   result,
+  adaptive,
+  pick,
   limits,
   limit,
   reset,
 }: Context & {
+  pick: (index: number) => void;
   limits: Record<string, number>;
   limit: Limit;
   reset: () => void;
@@ -67,6 +81,7 @@ function ProblemPanel({
         {problem.goals.map((g, i) => {
           const range = matches.goals[i];
           const value = limits[g.id];
+          const best = range.bestMatch;
           const target = g.mode === "target";
           const label = target
             ? "Max error"
@@ -113,17 +128,36 @@ function ProblemPanel({
                   <X size={14} />
                 </button>
               </div>
-              <details>
-                <summary>
-                  {range.low === null
-                    ? "No passes"
-                    : value !== undefined
-                      ? range.excluded + " excluded"
-                      : fmt(range.low) + " – " + fmt(range.high)}{" "}
-                  · {g.inputs.length} drivers
-                </summary>
-                {drivers(g.inputs)}
-              </details>
+              <div className="dw-row dw-best">
+                <details>
+                  <summary>
+                    {range.low === null
+                      ? "No passes"
+                      : value !== undefined
+                        ? range.excluded + " excluded"
+                        : fmt(range.low) + " – " + fmt(range.high)}{" "}
+                    · {g.inputs.length} drivers
+                  </summary>
+                  {drivers(g.inputs)}
+                </details>
+                {best && (
+                  <button
+                    aria-label={"Inspect best " + g.name + " match"}
+                    title={
+                      "Best matching " +
+                      (target ? "absolute error for " : "") +
+                      g.name +
+                      " · " +
+                      fmt(best.score) +
+                      " " +
+                      g.unit
+                    }
+                    onClick={() => pick(best.index)}
+                  >
+                    Best #{best.index}
+                  </button>
+                )}
+              </div>
             </div>
           );
         })}
@@ -133,6 +167,7 @@ function ProblemPanel({
         {problem.variables.map((v, i) => {
           const range = matches.variables[i];
           const effect = result.sensitivity[i];
+          const coverage = adaptive?.coverage[i];
           return (
             <details key={v.id}>
               <summary>
@@ -143,10 +178,30 @@ function ProblemPanel({
                   </small>
                 )}
               </summary>
-              {v.steps} samples · baseline {display(v.value, v)}. Largest{" "}
-              {problem.goals[0].name} span with other inputs fixed:{" "}
-              {fmt(effect.span)} {problem.goals[0].unit}. All-case feasibility
-              changes across {effect.switches} of {effect.pairs} adjacent pairs.
+              Baseline {display(v.value, v)}.{" "}
+              {coverage ? (
+                <>
+                  {coverage.distinct} distinct values sampled across the
+                  continuous range.
+                  {coverage.gap && (
+                    <div>
+                      Widest unsampled interval ·{" "}
+                      {interval(v, coverage.gap.low, coverage.gap.high)}
+                    </div>
+                  )}
+                  <div>
+                    Coverage is for this input alone. Combinations with other
+                    inputs can still be unexplored.
+                  </div>
+                </>
+              ) : (
+                <>
+                  {v.steps} samples. Largest {problem.goals[0].name} span with
+                  other inputs fixed: {fmt(effect.span)} {problem.goals[0].unit}
+                  . All-case feasibility changes across {effect.switches} of{" "}
+                  {effect.pairs} adjacent pairs.
+                </>
+              )}
             </details>
           );
         })}
@@ -271,7 +326,7 @@ function Guidance({
           {split && axis
             ? "The passing ranges for " +
               axis.name +
-              " do not overlap on this grid."
+              " do not overlap among the samples."
             : "Together these checks exclude every sample."}
           {conflict.rows.map((r, i) => (
             <div className="dw-row" key={i}>
@@ -308,6 +363,7 @@ function Samples({
   problem,
   matches,
   result,
+  adaptive,
   pick,
   selected,
   selection,
@@ -320,30 +376,41 @@ function Samples({
 }) {
   const [view, setView] = useState("frontier");
   const [offset, move] = useState(0);
+  const boundary = useMemo(
+    () =>
+      adaptive?.origins.flatMap((origin, i) =>
+        origin === "boundary" ? [i] : [],
+      ) ?? [],
+    [adaptive],
+  );
   const near = matches.nearMisses.length > 0;
   const tab =
     view === "group" && selection?.length
       ? "group"
-      : near
-        ? "near"
-        : view === "all"
-          ? "all"
-          : "frontier";
+      : view === "boundary" && boundary.length
+        ? "boundary"
+        : near
+          ? "near"
+          : view === "all"
+            ? "all"
+            : "frontier";
   const rows =
     tab === "group"
       ? selection!
-      : tab === "near"
-        ? matches.nearMisses
-        : tab === "all"
-          ? matches.ranked
-          : matches.frontier;
+      : tab === "boundary"
+        ? boundary
+        : tab === "near"
+          ? matches.nearMisses
+          : tab === "all"
+            ? matches.ranked
+            : matches.frontier;
   const pageSize = 12;
   const start = offset >= rows.length ? 0 : offset;
   const choose = (v: string) => {
     setView(v);
     move(0);
   };
-  if (!rows.length && !selection?.length) return null;
+  if (!rows.length && !selection?.length && !boundary.length) return null;
   return (
     <section className="dw-samples" aria-label="Sample list">
       <div className="dw-row">
@@ -371,6 +438,14 @@ function Samples({
               </button>
             </>
           )}
+          {!!boundary.length && (
+            <button
+              aria-pressed={tab === "boundary"}
+              onClick={() => choose("boundary")}
+            >
+              Boundary · {boundary.length}
+            </button>
+          )}
           {!!selection?.length && (
             <button
               aria-pressed={tab === "group"}
@@ -391,6 +466,7 @@ function Samples({
           </button>
         ) : (
           !near &&
+          tab !== "boundary" &&
           !!rows.length && (
             <button
               onClick={() => {
@@ -407,12 +483,16 @@ function Samples({
       </div>
       <small>
         {tab === "group"
-          ? "Fixed selection, independent of filters. Save the study to retain it."
-          : near
-            ? "Ordered by normalized shortfalls. These designs fail the checks."
-            : tab === "frontier"
-              ? "No other match improves a goal without giving up another."
-              : "Sorted by objectives in priority order."}
+          ? adaptive
+            ? "This group stays fixed as you add samples. It lasts only for this preview."
+            : "Fixed selection, independent of filters. Save the study to retain it."
+          : tab === "boundary"
+            ? "Samples between passing and failing designs across all cases, including points outside your filters."
+            : near
+              ? "Ordered by normalized shortfalls. These designs fail the checks."
+              : tab === "frontier"
+                ? "No other match improves a goal without giving up another."
+                : "Sorted by objectives in priority order."}
       </small>
       {!!rows.length && (
         <div className="dw-table">
@@ -469,9 +549,65 @@ function Samples({
   );
 }
 
+function AdaptiveProgress({
+  stats,
+  extend,
+  grid,
+}: {
+  stats: Sampling;
+  extend: (budget: number) => void;
+  grid?: () => void;
+}) {
+  const next = Math.min(stats.maximum, stats.budget * 2);
+  const count = stats.origins.length;
+  return (
+    <section className="dw-row dw-adaptive" aria-label="Adaptive sampling">
+      <details>
+        <summary>
+          <b>Adaptive</b>{" "}
+          <span aria-live="polite">
+            · {count.toLocaleString()} designs ·{" "}
+            {stats.evaluations.toLocaleString()} evaluations
+          </span>
+        </summary>
+        <div>
+          {stats.global} across the bounds · {stats.refined} near promising
+          designs · {stats.boundary} near pass/fail boundaries.
+        </div>
+        <div>
+          Sampling follows all cases and objectives. Filters change which
+          samples you see. Untested regions may contain better designs.
+        </div>
+        <div>
+          Up to {stats.maximum.toLocaleString()} designs fit this preview.
+          Samples and references stay here until you leave adaptive search.
+        </div>
+      </details>
+      <div className="dw-actions">
+        {grid && <button onClick={grid}>Grid search</button>}
+        {stats.exhausted || next <= stats.budget ? (
+          <span>
+            {stats.exhausted
+              ? "No more distinct samples found"
+              : "Preview budget reached"}
+          </span>
+        ) : (
+          <button aria-label="More samples" onClick={() => extend(next)}>
+            More samples <b>+{(next - stats.budget).toLocaleString()}</b>
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function ExplorerResults({
   problem,
   result,
+  adaptive,
+  canGrid,
+  sample,
+  extend,
   asProblem,
   checkCurrent,
   limits,
@@ -493,11 +629,14 @@ export function ExplorerResults({
     [problem, result, filters],
   );
   const [selected, pick] = useState(
-    space.selected ?? result.ranked[0] ?? matches.nearMisses[0] ?? 0,
+    (adaptive ? matches.ranked[0] : space.selected) ??
+      result.ranked[0] ??
+      matches.nearMisses[0] ??
+      0,
   );
-  const [reference, compare] = useState(space.reference);
-  const [selection, group] = useState(space.selection);
-  const context = { problem, matches, result };
+  const [reference, compare] = useState(adaptive ? undefined : space.reference);
+  const [selection, group] = useState(adaptive ? undefined : space.selection);
+  const context = { problem, matches, result, adaptive };
   const reset = () => setLimits({});
   const limit: Limit = (id, value) => {
     const next = { ...limits };
@@ -507,18 +646,22 @@ export function ExplorerResults({
   };
   const current: DesignSpace = {
     ...space,
-    selected,
     focus: {
       view: space.focus?.view ?? (problem.goals.length > 1 ? "linked" : "map"),
       ...(space.focus?.check ? { check: space.focus.check } : {}),
       ...(caseIndex >= 0 ? { caseIndex } : {}),
     },
   };
-  if (reference === undefined) delete current.reference;
-  else current.reference = reference;
-  if (!selection?.length) delete current.selection;
-  else current.selection = selection;
-  const proposal = refinement(current, result, true);
+  // Only grid indices belong to the saved study. More adaptive samples append
+  // to the same sequence and keep their own transient selection and group.
+  if (!adaptive) {
+    current.selected = selected;
+    if (reference === undefined) delete current.reference;
+    else current.reference = reference;
+    if (!selection?.length) delete current.selection;
+    else current.selection = selection;
+  }
+  const proposal = adaptive ? undefined : refinement(current, result, true);
   const refine = () => {
     if (!proposal) return;
     const { total, ...patch } = proposal;
@@ -555,7 +698,16 @@ export function ExplorerResults({
           Design #{selected}
         </button>
       </div>
-      <ProblemPanel {...context} limits={limits} limit={limit} reset={reset} />
+      <ProblemPanel
+        {...context}
+        limits={limits}
+        limit={limit}
+        reset={reset}
+        pick={(i) => {
+          select(i);
+          show("details");
+        }}
+      />
       <main className="dw-stage">
         <div className="dw-row dw-controls">
           <select
@@ -571,6 +723,9 @@ export function ExplorerResults({
             ))}
           </select>
           <div className="dw-actions">
+            {sample && !adaptive && (
+              <button onClick={() => sample(current)}>Adaptive search</button>
+            )}
             <button onClick={() => edit(current)}>
               <SlidersHorizontal size={14} /> Edit problem
             </button>
@@ -592,6 +747,13 @@ export function ExplorerResults({
             </button>
           </div>
         </div>
+        {adaptive && (
+          <AdaptiveProgress
+            stats={adaptive}
+            extend={extend}
+            grid={canGrid ? () => change(current) : undefined}
+          />
+        )}
         <div className="dw-counts" aria-live="polite">
           <span>
             <b>{matches.total.toLocaleString()}</b>Samples
@@ -675,7 +837,14 @@ export function ExplorerResults({
         stale={stale}
         refine={proposal ? refine : undefined}
         asProblem={asProblem}
-        keep={(name) => save(current, name)}
+        origin={adaptive?.origins[selected]}
+        keep={(name) =>
+          save(
+            current,
+            name,
+            adaptive ? result.points[selected].inputs : undefined,
+          )
+        }
       />
     </div>
   );

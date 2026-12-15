@@ -11,9 +11,8 @@ and checks. Give the problem a name and choose **Save problem** at any time.
 **Check current design** evaluates the exact active worksheet values, including
 values between samples or outside a variable range. Read each case's objectives
 and failed checks before spending time on a search. **Search designs** evaluates
-the grid. If the grid is too large, the problem and current design remain
-available. Reduce samples for a preview or use the saved problem for a joint
-solve or stress test. An unavailable preview says nothing about feasibility.
+the grid. **Adaptive search** explores between grid lines while retaining
+all variables and cases, even when the full grid is too large.
 
 The Explorer evaluates the active worksheet scenario. **Edit problem** changes
 the grid, objectives, requirements, fixed inputs and stress cases in a preview.
@@ -33,6 +32,11 @@ On small screens use **Chart**, **Problem** and **Design** to switch panels.
   list contains matches where no other match improves one goal without
   worsening another. If filters exclude every passing sample, try a suggested
   replacement limit or clear the filters.
+- **Jump to a goal.** In the Problem panel choose **Best #** beside an
+  objective to inspect the strongest match for that goal under the current
+  filters and case. A target uses the smallest absolute error. Set it as
+  the reference, then choose the best match for a different objective to
+  inspect what changes.
 - **Diagnose a failure.** Choose **All cases** to require every check and
   score each objective in its own worst case. Selecting one case changes
   the Explorer matches and frontier to that case alone. **All-case margins**
@@ -56,6 +60,35 @@ On small screens use **Chart**, **Problem** and **Design** to switch panels.
   linked response plot from a new study with a suitable equation.
 
 For a reproducible agent query, see [Explore a design space](../reference/mcp.md#explore-a-design-space).
+
+## Explore large problems adaptively
+
+In a new or saved problem choose **Adaptive search** in setup, the current
+design view or grid results. For a plot study choose **Save as problem** first.
+Use this search when intermediate values are meaningful. It treats each
+variable as continuous between its bounds, even if the grid has explicit ticks.
+
+1. Start with up to 128 designs. Manifold explores across the bounds and
+   concentrates samples around promising results for each objective. Before
+   finding a pass, it tries to reduce the observed shortfalls.
+2. Select **Boundary** to inspect samples taken between all-case passes and
+   failures. This list includes both outcomes, even outside the filters.
+   Inspect the requirement margins to see which checks changed.
+3. Choose **More samples** to extend the same search. The held design,
+   comparison and group remain fixed. Case selection and objective filters
+   change the displayed results. The sampler always tests nominal and every
+   named case. Expand **Adaptive** for counts and the remaining capacity.
+4. Expand a variable to see the widest gap in its sampled values. Narrow
+   gaps along each input can still leave many combinations untested. The
+   number of passing samples is not a probability of success.
+5. **Keep as design** saves the exact variable assignments after checking
+   them again across all cases. **Save problem** saves the definition,
+   filters and case focus. Adaptive sample numbers, references and groups
+   last only for this preview. **Grid search** restores the grid selection.
+
+Even a strong result can be sensitive to changes in assumptions. Test saved
+candidates with the same uncertainty draws and endpoint combinations before
+choosing one. Adaptive search does not include those variations.
 
 ## Search from a plot
 

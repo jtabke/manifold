@@ -79,52 +79,60 @@ type Variable = DesignSpace["variables"][number];
 
 // Evaluate the quantity that can actually be kept as a design. The worksheet's
 // typed assignment can round during unit conversion or legacy formatting.
-function axis(page: Page, p: Projection, v: Variable) {
+export function designCoordinate(
+  page: Page,
+  p: Projection,
+  v: Variable,
+  target: number,
+) {
   const { id } = v;
   const s = p.statements.get(id)!;
   const q = responseQuantity(p, id)!;
-  const ticks: Quantity[] = [];
   const parse = (text: string) =>
     calculate([
       { id, x: 0, y: 0, text, mathVersion: s.mathVersion },
     ]).values.get(s.name);
+  let text = proposeValue(page, id, target).text;
+  let parsed = parse(text);
+  // Converting an inclusive endpoint to e.g. inches and back may land
+  // one ULP outside the domain. Retry just inside, never relax the bounds.
+  if (parsed && (parsed.value < v.low || parsed.value > v.high)) {
+    const step = Math.max(Number.MIN_VALUE, Math.abs(target) * Number.EPSILON);
+    text = proposeValue(
+      page,
+      id,
+      target + (parsed.value < v.low ? step : -step),
+    ).text;
+    parsed = parse(text);
+  }
+  // Decimal input scales can need another conversion before the typed
+  // assignment is stable. Keep only a verified, reproducible coordinate.
+  for (let j = 0; parsed && j < 4; j++) {
+    const saved = proposeValue(page, id, parsed.value).text;
+    if (saved === text) break;
+    text = saved;
+    parsed = parse(text);
+  }
+  if (
+    !parsed ||
+    !sameResponseUnits(parsed, q) ||
+    !Number.isFinite(parsed.value) ||
+    parsed.value < v.low ||
+    parsed.value > v.high ||
+    proposeValue(page, id, parsed.value).text !== text
+  )
+    return undefined;
+  return parsed;
+}
+
+function axis(page: Page, p: Projection, v: Variable) {
+  const { id } = v;
+  const ticks: Quantity[] = [];
   for (let i = 0; i < v.steps; i++) {
-    const target = coordinate(v, i);
-    let text = proposeValue(page, id, target).text;
-    let parsed = parse(text);
-    // Converting an inclusive endpoint to e.g. inches and back may land
-    // one ULP outside the domain. Retry just inside, never relax the bounds.
-    if (parsed && (parsed.value < v.low || parsed.value > v.high)) {
-      const step = Math.max(
-        Number.MIN_VALUE,
-        Math.abs(target) * Number.EPSILON,
-      );
-      text = proposeValue(
-        page,
-        id,
-        target + (parsed.value < v.low ? step : -step),
-      ).text;
-      parsed = parse(text);
-    }
-    // Decimal input scales can need another conversion before the typed
-    // assignment is stable. Keep only a verified, reproducible coordinate.
-    for (let j = 0; parsed && j < 4; j++) {
-      const saved = proposeValue(page, id, parsed.value).text;
-      if (saved === text) break;
-      text = saved;
-      parsed = parse(text);
-    }
-    if (
-      !parsed ||
-      !sameResponseUnits(parsed, q) ||
-      !Number.isFinite(parsed.value) ||
-      parsed.value < v.low ||
-      parsed.value > v.high ||
-      (i > 0 && parsed.value <= ticks[i - 1].value) ||
-      proposeValue(page, id, parsed.value).text !== text
-    )
+    const parsed = designCoordinate(page, p, v, coordinate(v, i));
+    if (!parsed || (i > 0 && parsed.value <= ticks[i - 1].value))
       throw Error(
-        `The steps for ${s.name} cannot be saved precisely in its unit. Review the bounds or sample count.`,
+        `The steps for ${p.statements.get(id)!.name} cannot be saved precisely in its unit. Review the bounds or sample count.`,
       );
     ticks.push(parsed);
   }
@@ -394,9 +402,29 @@ function search(
   space: DesignSpace,
   previous?: { keys: string[]; points: DesignPoint[] },
 ) {
-  const { objective, requirements } = space;
   const axes = space.variables.map((v) => axis(page, p, v));
   const count = axes.reduce((n, a) => n * a.ticks.length, 1);
+  const evaluate = designPointEvaluator(page, space, previous);
+  const points: DesignPoint[] = [];
+  for (let index = 0; index < count; index++) {
+    const inputs: Record<string, number> = Object.create(null);
+    let cursor = index;
+    for (const { id, ticks } of axes) {
+      const q = ticks[cursor % ticks.length];
+      inputs[id] = q.value;
+      cursor = Math.floor(cursor / ticks.length);
+    }
+    points.push(evaluate(inputs, index));
+  }
+  return summarizeDesignPoints(space, points, sensitivity(points, space));
+}
+
+export function designPointEvaluator(
+  page: Page,
+  space: DesignSpace,
+  previous?: { keys: string[]; points: DesignPoint[] },
+) {
+  const { objective } = space;
   const goals = [objective, ...(space.objectives ?? [])];
   const solve = createDesignSolver(page, space);
   const trials = [{ name: "Nominal", inputs: {} }, ...space.cases];
@@ -406,38 +434,14 @@ function search(
     true,
     ...space.cases.map((c, i) => JSON.stringify(c) === previous?.keys[i]),
   ];
-  const failures = requirements.map((id) => ({ id, failed: 0, unresolved: 0 }));
-  const cases = trials.map(({ name }) => ({
-    name,
-    passed: 0,
-    failed: 0,
-    unresolved: 0,
-  }));
-  const points: DesignPoint[] = [];
-  const ranked: number[] = [];
-  for (let index = 0; index < count; index++) {
-    const inputs: Record<string, number> = Object.create(null);
-    let cursor = index;
-    for (const { id, ticks } of axes) {
-      const q = ticks[cursor % ticks.length];
-      inputs[id] = q.value;
-      cursor = Math.floor(cursor / ticks.length);
-    }
+  return (inputs: Record<string, number>, index: number): DesignPoint => {
     const results = trials.map(({ name, inputs: overrides }, i) => {
-      const result =
-        previous && retain[i]
-          ? previous.points[index].cases[i]
-          : solve(i === 0 ? inputs : { ...inputs, ...overrides }, name);
-      const { pass } = result;
-      cases[i][pass === null ? "unresolved" : pass ? "passed" : "failed"]++;
-      return result;
-    });
-    failures.forEach((row, i) => {
-      if (results.some((c) => c.checks[i].pass === false)) row.failed++;
-      if (results.some((c) => c.checks[i].pass === null)) row.unresolved++;
+      return previous && retain[i]
+        ? previous.points[index].cases[i]
+        : solve(i === 0 ? inputs : { ...inputs, ...overrides }, name);
     });
     const { scores, worstCases, pass } = evaluateScores(goals, results);
-    const point = {
+    return {
       index,
       inputs,
       value: results[0].value,
@@ -448,12 +452,38 @@ function search(
       worstCases,
       cases: results,
     };
-    points.push(point);
+  };
+}
+
+export function summarizeDesignPoints(
+  space: DesignSpace,
+  points: DesignPoint[],
+  effects: ReturnType<typeof sensitivity>,
+) {
+  const goals = [space.objective, ...(space.objectives ?? [])];
+  const trials = [{ name: "Nominal" }, ...space.cases];
+  const { requirements } = space;
+  const failures = requirements.map((id) => ({ id, failed: 0, unresolved: 0 }));
+  const cases = trials.map(({ name }) => ({
+    name,
+    passed: 0,
+    failed: 0,
+    unresolved: 0,
+  }));
+  const ranked: number[] = [];
+  for (const { cases: results, pass, index } of points) {
     if (pass) ranked.push(index);
+    results.forEach(({ pass }, i) => {
+      cases[i][pass === null ? "unresolved" : pass ? "passed" : "failed"]++;
+    });
+    failures.forEach((row, i) => {
+      if (results.some((c) => c.checks[i].pass === false)) row.failed++;
+      if (results.some((c) => c.checks[i].pass === null)) row.unresolved++;
+    });
   }
   return immutable({
     ...rankDesigns(points, ranked, goals),
-    sensitivity: sensitivity(points, space),
+    sensitivity: effects,
     cases,
     failures,
   });

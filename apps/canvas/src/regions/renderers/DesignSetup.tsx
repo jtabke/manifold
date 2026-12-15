@@ -53,6 +53,7 @@ export function DesignSetup({
   options,
   initial,
   run,
+  sample,
   checkCurrent,
   saveProblem,
   cancel,
@@ -61,6 +62,7 @@ export function DesignSetup({
   options: Options;
   initial: DesignSpace;
   run: (s: DesignSpace) => void;
+  sample?: (s: DesignSpace) => void;
   checkCurrent?: (s: DesignSpace) => void;
   saveProblem?: (s: DesignSpace) => void;
   cancel: () => void;
@@ -493,8 +495,8 @@ export function DesignSetup({
         <UncertaintySetup space={draft} options={options} change={change} />
         <section>
           <h3>
-            {Number.isFinite(count) ? count.toLocaleString() : "—"} points ·{" "}
-            {cases.length + 1} {cases.length ? "cases" : "case"}
+            {Number.isFinite(count) ? count.toLocaleString() : "—"} grid points
+            · {cases.length + 1} {cases.length ? "cases" : "case"}
           </h3>
           <small>
             Review physical ranges before running. Each axis includes both ends.
@@ -507,11 +509,13 @@ export function DesignSetup({
               Changing this grid clears the reference and selected group.
             </small>
           ) : null}
-          {issue && (
-            <p role="status">
-              Grid preview unavailable. {issue} You can still check or save this
-              problem.
-            </p>
+          {issue && <p role="status">Grid preview unavailable. {issue}</p>}
+          {sample && (
+            <small>
+              Adaptive search samples between the bounds, independent of grid
+              spacing. Add more samples to refine promising designs and
+              pass/fail boundaries.
+            </small>
           )}
           {error && <p role="alert">{error}</p>}
           <div className="ds-line">
@@ -520,11 +524,16 @@ export function DesignSetup({
                 Search designs
               </button>
             )}
-            {checkCurrent && (
+            {sample && (
               <button
                 className={issue ? "ds-primary" : ""}
-                onClick={() => submit(checkCurrent)}
+                onClick={() => submit(sample)}
               >
+                Adaptive search
+              </button>
+            )}
+            {checkCurrent && (
+              <button onClick={() => submit(checkCurrent)}>
                 Check current design
               </button>
             )}

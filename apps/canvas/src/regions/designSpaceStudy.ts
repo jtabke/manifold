@@ -1,6 +1,7 @@
 import type { Page, Plot } from "./document.ts";
 import {
   type DesignSpace,
+  type DesignSpaceResult,
   designCheckAt,
   designSpaceDimensions,
   designSpaceOptions,
@@ -98,16 +99,29 @@ export function inspectEngineeringProblem(
   limit = 25,
 ) {
   const { id, name, space } = item;
-  const scoped = {
+  return {
+    savedProblem: { id, name },
+    ...inspectDesignExplorer(
+      page,
+      space,
+      problemFilters(item, filters),
+      offset,
+      limit,
+    ),
+  };
+}
+
+export function problemFilters(
+  item: EngineeringProblem,
+  filters: DesignExplorerFilters,
+) {
+  const { space } = item;
+  return {
     caseIndex:
       filters.caseIndex === undefined
         ? space.focus?.caseIndex
         : filters.caseIndex,
     limits: filters.limits === undefined ? item.limits : filters.limits,
-  };
-  return {
-    savedProblem: { id, name },
-    ...inspectDesignExplorer(page, space, scoped, offset, limit),
   };
 }
 
@@ -131,6 +145,33 @@ export function inspectDesignExplorer(
       gridIssue,
     };
   const result = evaluateDesignSpace(page, space);
+  return describeExploration(
+    problem,
+    baseline,
+    result,
+    filters,
+    offset,
+    limit,
+    space,
+  );
+}
+
+export function describeExploration(
+  problem: ReturnType<typeof designProblem>,
+  baseline: ReturnType<typeof evaluateProblemBaseline>,
+  result: DesignSpaceResult,
+  filters: DesignExplorerFilters,
+  offset: number,
+  limit: number,
+  view: Pick<DesignSpace, "selected" | "reference" | "selection">,
+  origins?: readonly string[],
+) {
+  const space = {
+    ...problem.space,
+    selected: view.selected,
+    reference: view.reference,
+    selection: view.selection,
+  };
   const {
     caseIndex,
     ranked,
@@ -141,11 +182,17 @@ export function inspectDesignExplorer(
     variables,
     ...counts
   } = exploreDesigns(problem, result, filters);
-  const selected = space.selected ?? result.ranked[0] ?? nearMisses[0] ?? 0;
+  const selected =
+    space.selected ??
+    (origins ? ranked[0] : undefined) ??
+    result.ranked[0] ??
+    nearMisses[0] ??
+    0;
   const row = (index: number) => {
     const { inputs, pass, scores, worstCases } = result.points[index];
     return {
       index,
+      ...(origins && { origin: origins[index] }),
       inputs,
       scores: points[index].scores,
       pass: points[index].pass,
@@ -174,6 +221,14 @@ export function inspectDesignExplorer(
     sensitivity: result.sensitivity,
     goals,
     variables,
+    ...(origins && {
+      samples: portion(points.map((p) => p.index)),
+      boundary: portion(
+        points
+          .filter((p) => origins[p.index] === "boundary")
+          .map((p) => p.index),
+      ),
+    }),
     matches: portion(ranked),
     frontier: portion(frontier),
     nearMisses: portion(nearMisses),

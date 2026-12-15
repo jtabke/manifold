@@ -27,6 +27,21 @@ try {
   assert(caps.commands.includes("design-space"));
   assert.match(caps.discovery.designSpace, /--index N/);
   assert.match(caps.discovery.designSpace, /--case N\|all/);
+  assert.match(caps.discovery.adaptive, /--adaptive N/);
+  assert.deepEqual(caps.discovery.adaptivePreviewSchema.required, ["budget"]);
+  const inputsRule = caps.editSchema.properties.edits.items.oneOf.find(
+    (rule) => rule.properties.operation.const === "keepProblemDesign",
+  );
+  assert.deepEqual(inputsRule.required, [
+    "operation",
+    "problem",
+    "inputs",
+    "name",
+  ]);
+  assert.equal(
+    inputsRule.properties.inputs.additionalProperties.type,
+    "number",
+  );
   for (const operation of ["createPlot", "setDesignSpace", "keepDesignPoint"])
     assert(
       caps.editSchema.properties.edits.items.oneOf.some(
@@ -128,6 +143,12 @@ try {
         },
       },
       {
+        operation: "keepProblemDesign",
+        problem: "$area",
+        inputs: { $length: 1.75 },
+        name: "Between ticks",
+      },
+      {
         operation: "keepDesignPoint",
         problem: "$area",
         index: 2,
@@ -152,6 +173,38 @@ try {
   assert.equal(preview.explorer.summary.matched, 1);
   assert.deepEqual(preview.explorer.baseline.scores, [4]);
   assert.equal(preview.scenarios.at(-1).label, "Maximum");
+  assert.match(
+    preview.scenarios.at(-2).overrides[named.aliases.length],
+    /1\.75 m/,
+  );
+  const sampled = run([...fromProblem, "--adaptive", "8", "--case", "all"]);
+  assert.equal(sampled.results, null);
+  assert.equal(sampled.explorer.savedProblem.id, problem);
+  assert.equal(sampled.explorer.adaptive.budget, 8);
+  assert.equal(sampled.explorer.summary.total, 8);
+  assert.equal(sampled.explorer.adaptive.coverage[0].distinct, 8);
+  assert.equal(sampled.explorer.adaptive.coverage[0].id, named.aliases.length);
+  assert(sampled.explorer.matches.items.length);
+  for (const point of sampled.explorer.matches.items) {
+    assert(point.scores[0] >= 5);
+    assert(
+      Math.abs(point.scores[0] - point.inputs[named.aliases.length] ** 2) <
+        1e-12,
+    );
+  }
+  assert(sampled.explorer.summary.matched < sampled.explorer.summary.total);
+  for (const args of [
+    ["--reference", "0"],
+    ["--selection", "0"],
+    ["--adaptive", "0"],
+    ["--adaptive", "1.5"],
+    ["--adaptive", "10001"],
+    ["--adaptive", "8", "--index", "8"],
+    ["--adaptive", "8", "--case", "1"],
+    ["--adaptive", "8", "--selection", "0,,1"],
+  ])
+    run([...fromProblem, ...args], 2);
+  run(["design-space", "study.manifold", "--plot", plot, "--adaptive", "5"], 2);
   run([...fromProblem, "--plot", plot], 2);
   run(["design-space", "problems.manifold", "--problem", "missing"], 2);
   for (const op of [
@@ -212,6 +265,69 @@ try {
     ["design-space", "large.manifold", "--problem", problem, "--index", "1"],
     2,
   );
+  const fine = run([
+    "design-space",
+    "large.manifold",
+    "--problem",
+    problem,
+    "--adaptive",
+    "12",
+    "--index",
+    "1",
+    "--reference",
+    "0",
+    "--selection",
+    "0,1",
+    "--limit",
+    "2",
+  ]);
+  assert.equal(fine.documentId, oversized.documentId);
+  assert.equal(fine.results, null);
+  assert.equal(fine.explorer.samples.items.length, 2);
+  assert.equal(fine.explorer.samples.pagination.total, 12);
+  assert.equal(fine.explorer.selected.index, 1);
+  assert.equal(fine.explorer.reference.index, 0);
+  assert.deepEqual(
+    fine.explorer.group.items.map((p) => p.index),
+    [0, 1],
+  );
+  assert.deepEqual(fine.problems, big.problems);
+  const keepSample = {
+    operation: "keepProblemDesign",
+    problem,
+    inputs: fine.explorer.selected.inputs,
+    name: "Adaptive trial",
+  };
+  await edit("large.manifold", "adaptive.manifold", fine.documentId, [
+    keepSample,
+  ]);
+  const trialDiff = run(["diff", "large.manifold", "adaptive.manifold"]);
+  assert.deepEqual(trialDiff.problems, []);
+  assert.equal(trialDiff.scenarios.length, 1);
+  assert.equal(trialDiff.scenarios[0].after.label, keepSample.name);
+  assert.equal(trialDiff.scenarios[0].after.active, false);
+  await edit(
+    "large.manifold",
+    "stale.manifold",
+    named.documentId,
+    [keepSample],
+    6,
+  );
+  await edit(
+    "large.manifold",
+    "invalid.manifold",
+    fine.documentId,
+    [
+      keepSample,
+      {
+        ...keepSample,
+        name: "Outside",
+        inputs: { [named.aliases.length]: 4.1 },
+      },
+    ],
+    2,
+  );
+  await assert.rejects(access(file("invalid.manifold")), { code: "ENOENT" });
   await edit("large.manifold", "cleared.manifold", oversized.documentId, [
     { operation: "removeEngineeringProblem", id: problem },
   ]);
@@ -367,7 +483,61 @@ try {
     );
     assert.equal(w.read().id, id);
     assert.equal(w.designSpace(plot).results.selected.index, 4);
-    const savedId = w.keepDesignPoint(plot, 3, "Trial", id);
+    const standalone = w.saveEngineeringProblem(
+      { name: "Span and area", space },
+      id,
+    );
+    const previewId = w.read().id;
+    const readAdaptive = (preview) =>
+      w.designSpace({ problem: standalone }, 0, 10, preview).explorer;
+    const adaptive = { budget: 32 };
+    const held = readAdaptive({ adaptive });
+    assert.equal(held.caseIndex, 0);
+    assert.equal(held.reference, null);
+    assert.equal(held.group.pagination.total, 0);
+    assert.equal(held.adaptive.evaluations, 64);
+    const allCases = readAdaptive({
+      adaptive: { ...adaptive, selection: [0, 1] },
+      caseIndex: "all",
+    });
+    assert.equal(allCases.caseIndex, -1);
+    assert.equal(allCases.group.items.length, 2);
+    for (const invalid of [
+      { adaptive, index: 0 },
+      { adaptive, caseIndex: -1 },
+      { adaptive, caseIndex: null },
+      { adaptive: { budget: 0 } },
+      { adaptive: { budget: 10, selection: [0, 999] } },
+      { adaptive: { budget: 10, reference: 99 } },
+      { adaptive: null },
+    ])
+      assert.throws(() => readAdaptive(invalid));
+    for (const inputs of [
+      { [x]: 0.02, [y]: 0.02 }, // Passes nominal, fails Wide.
+      { [x]: 0.01 },
+      { [x]: 0.01, [y]: 0.02, [gap]: 0.005 },
+      { [x]: 0.01, [y]: NaN },
+    ])
+      assert.throws(() =>
+        w.keepProblemDesign(standalone, inputs, "Invalid", previewId),
+      );
+    assert.equal(w.read().id, previewId);
+    const trial = w.keepProblemDesign(
+      standalone,
+      { [x]: 0.0125, [y]: 0.02 },
+      "Exact",
+      previewId,
+    );
+    assert.match(
+      w.designs().scenarios.find((s) => s.id === trial).overrides[x],
+      /12\.5 mm/,
+    );
+    w.undo(w.read().id);
+    assert(!w.designs().scenarios.some((s) => s.id === trial));
+    assert(w.designs().problems.some((p) => p.id === standalone));
+    w.undo(w.read().id);
+    assert(!w.designs().problems.some((p) => p.id === standalone));
+    const savedId = w.keepDesignPoint(plot, 3, "Trial", w.read().id);
     assert(w.designs().scenarios.some((s) => s.id === savedId));
     w.undo(w.read().id);
     assert(!w.designs().scenarios.some((s) => s.id === savedId));
@@ -400,5 +570,5 @@ try {
   await rm(dir, { force: true, recursive: true });
 }
 console.log(
-  "Design Space CLI: guarded plots, nested aliases, units, robust ranking, scenarios, diff and rollback pass.",
+  "Design Space CLI: adaptive previews, exact candidates, guarded plots, aliases, units, ranking, Undo, diff and rollback pass.",
 );

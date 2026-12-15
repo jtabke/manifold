@@ -11,12 +11,15 @@ import { HeadlessError } from "./headlessErrors.ts";
 import { modelFamilies } from "./regions/modelFamilies.ts";
 import { sameJson } from "./regions/immutableJson.ts";
 import {
+  adaptivePreviewSchema,
   designLimitsSchema,
+  problemInputsSchema,
   designSpaceSchema,
   designTradeoffsHelp,
 } from "./regions/designSpaceSchema.ts";
 import {
   resolveDesignSpace,
+  resolveProblemInputs,
   resolveProblemLimits,
 } from "./regions/designSpaceEdits.ts";
 import {
@@ -67,6 +70,11 @@ const operations = {
     at: position,
     as: alias,
   },
+  keepProblemDesign: {
+    problem: string,
+    inputs: problemInputsSchema,
+    name: { ...string, maxLength: 80 },
+  },
   keepDesignPoint: {
     problem: string,
     plot: string,
@@ -92,6 +100,7 @@ const required = {
   removeEngineeringProblem: ["id"],
   setDesignSpace: ["plot", "space"],
   pinDesignSpace: ["plot"],
+  keepProblemDesign: ["problem", "inputs", "name"],
   keepDesignPoint: ["index", "name"],
   createModel: ["family"],
   setModelInput: ["model", "input", "value"],
@@ -121,6 +130,9 @@ export function agentCapabilities() {
       regionFilter: "worksheet --region ID",
       problems:
         "Use design-space FILE to discover problems and worksheet options. saveEngineeringProblem {name,space,limits?,id?,as?} creates a named problem without a plot or replaces one by id. Omit id for creation, as only on create. Limits use objective IDs and base-unit scores, minimum for max, maximum for min or absolute target error. Inspect with design-space FILE --problem ID for explorer matches under the saved limits and case, plus all-case results. keepDesignPoint {problem,index,name} rechecks all cases, independently of filters. removeEngineeringProblem {id} removes that definition and its investigations.",
+      adaptivePreviewSchema,
+      adaptive:
+        "Use design-space FILE --problem ID --adaptive N [--index K] [--reference K] [--selection I,J] [--case N|all] [--offset N --limit N] to sample continuous bounds independently of grid spacing, saved grid indices and uncertainty draws. N is a positive design budget subject to the evaluation and check limits. results stays null. Read explorer.goals[].bestMatch for the best matching index and score per goal or null. Use --index to inspect it. Read explorer.adaptive for costs, maximum budget and per-axis coverage. Each gap describes one axis only. Use explorer.samples.items in sample order, explorer.selected for case details, and explorer.matches or explorer.frontier under the active filters. Sample indices are temporary. Review a candidate and use keepProblemDesign {problem,inputs,name} with its full inputs in base units to recheck all cases and save a scenario. Sampled results cannot establish optimality or infeasibility.",
       designSpace:
         "File CLI: design-space FILE lists plots, saved studies, scenarios, options.inputs, outputs and requirements. Use createPlot then setDesignSpace with plot ID and space in base units (base = displayed * scale + offset). Leave dimensions out on creation to capture them. Use null to remove only the search. design-space FILE --plot ID [--offset N --limit 1..100] [--index N] [--case N|all] returns suggested settings and results, including items in grid order, ranked feasible points and a detailed best point. Nominal plus every named case must pass all selected checks. Keep a reviewed results.ranked entry using keepDesignPoint {plot,index,name} with its zero-based grid index, not its rank. pinDesignSpace {plot,readings?,as?,at?} adds a linked view with optional worksheet IDs. keepDesignPoint rechecks the point and saves the variable assignments as a scenario without switching the active design. A bounded worksheet search has no checked computation receipt. " +
         designTradeoffsHelp,
@@ -204,7 +216,7 @@ export function agentCapabilities() {
       additionalProperties: false,
     },
     aliases:
-      "Optional 'as' names on creation; refer to earlier creations with '$name' in region/model/plot/problem references, plot input and output IDs, design variable, objective and requirement IDs, and case input keys. Names match [A-Za-z][A-Za-z0-9_-]* and must be unique per batch.",
+      "Optional 'as' names on creation; refer to earlier creations with '$name' in region/model/plot/problem references, plot input and output IDs, design variable, objective and requirement IDs, and case or problem input keys. Names match [A-Za-z][A-Za-z0-9_-]* and must be unique per batch.",
   });
 }
 
@@ -281,7 +293,7 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             value.some((v) => typeof v !== "string" || !v.length)
           )
             invalid("Expected worksheet output IDs");
-        } else if (field === "limits") {
+        } else if (field === "limits" || field === "inputs") {
           record(value);
         } else if (field === "space") {
           if (value !== null) record(value);
@@ -365,6 +377,13 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             target(edit.plot as string),
             (edit.readings as string[] | undefined)?.map(target),
             at,
+          );
+          break;
+        case "keepProblemDesign":
+          editor.keepProblemDesign(
+            target(edit.problem as string),
+            resolveProblemInputs(edit.inputs, target),
+            edit.name as string,
           );
           break;
         case "keepDesignPoint":

@@ -39,7 +39,12 @@ or recovering errors. For TypeScript integrations use the
    quantities, objectives and checks. Use `design-space FILE --plot ID` to get
    suggested settings. Use `design-space FILE --problem ID` for the saved Explorer
    scope and exact `explorer.baseline`. A `gridIssue` means the grid was skipped.
+   Use `design-space FILE --problem ID --adaptive 128` to sample continuous bounds.
+   Inspect `explorer.adaptive`, `explorer.samples.items`, `matches` and `frontier`.
+   `results` stays null in this mode. Adaptive indices are temporary. Pass
+   `--index K --reference J` with the same budget to compare two samples.
    On the live canvas inspect `problems: true` then `designExplorer: {problem: ID}`.
+   Add `adaptive: {budget: 128}` inside `designExplorer` for the adaptive preview.
    On the live canvas, use MCP `inspect_canvas` with `{"xray":{"id":"OBJECT_ID"}}`
    to follow dependencies and checks through folded math. Pass a returned row ID to
    continue. These values describe the active worksheet scenario, not a plot probe.
@@ -80,8 +85,11 @@ or recovering errors. For TypeScript integrations use the
    Use `pinDesignSpace` with a plot ID or alias and optional `readings` IDs to add a live view.
    Inspect `design-space FILE --problem ID` or `--plot ID` before using
    `keepDesignPoint` with a feasible point's zero-based grid index in a new batch.
-   Report which requirements and cases the search covered. A finite grid can miss
-   feasible points and its ranking applies only to the samples evaluated.
+   For an adaptive candidate use `keepProblemDesign` with `problem`, `name` and
+   the complete unrounded `inputs` from `explorer.selected` in base units. Keep
+   rechecks all cases. Evaluate uncertainty separately. Report which requirements
+   and cases the search covered. Finite searches can miss feasible points.
+   Rankings apply only to the samples evaluated.
 4. **Review consequences.** Diff baseline/candidate and validate the candidate. Successful
    editing can retain drafts or unresolved equations. `admitted` is not `clean` and neither
    certifies engineering safety. `validate --strict` exit 3 is an issues report, not a reason

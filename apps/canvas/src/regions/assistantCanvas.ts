@@ -61,23 +61,34 @@ import {
   designSpaceHelp,
   designSpaceSchema,
   inspectEngineeringProblem,
+  problemFilters,
   inspectDesignExplorer,
   inspectDesignSpace,
 } from "./designSpaceStudy.ts";
 import {
   resolveDesignSpace,
+  resolveProblemInputs,
   resolveProblemLimits,
+  keepProblemDesign,
   keepProblemPoint,
   pinDesignSpace,
   setDesignSpace,
   keepDesignPoint,
 } from "./designSpaceEdits.ts";
+import {
+  adaptiveCapacity,
+  inspectAdaptiveDesign,
+  type AdaptivePreview,
+} from "./adaptiveDesign.ts";
 import { designSpaceOptions } from "./designSpace.ts";
 import {
   validateProblemDefinition,
   designGridIssue,
 } from "./designSpaceInputs.ts";
-import { designLimitsSchema } from "./designSpaceSchema.ts";
+import {
+  designLimitsSchema,
+  problemInputsSchema,
+} from "./designSpaceSchema.ts";
 import {
   saveEngineeringProblem,
   removeEngineeringProblem,
@@ -516,6 +527,10 @@ const definitions = {
     properties: { id: string },
     required: ["id"],
   },
+  keepProblemDesign: {
+    properties: { problem: string, inputs: problemInputsSchema, name: string },
+    required: ["problem", "inputs", "name"],
+  },
   keepDesignPoint: {
     properties: {
       plot: string,
@@ -875,7 +890,7 @@ export function assistantCapabilities() {
         designSpace: designSpaceHelp,
         designExplorer: designExplorerHelp,
         problems:
-          "Use inspect_canvas with problems:true to page problems.items by offset and limit for id, name, space, limits, investigationIds and status. Inspect designExplorer:{problem:id} to evaluate without a plot, using the saved case focus and limits unless overridden (caseIndex:-1 for all, limits:{} to clear). baseline evaluates the active worksheet across all cases. When gridIssue is present the grid was not run, so there are no sampled results. Review baseline.outsideBounds separately. Save an independent problem via saveEngineeringProblem with name, full space and optional limits keyed by objective ID in base units. Copy space from designExplorer.problem.space for a plot or another problem, omitting id on creation. Optional as on creation allows later $alias references. Supply an existing id to replace the settings, omitting limits clears them. Keep a passing design using keepDesignPoint with problem, index and name. removeEngineeringProblem takes id. Use the problem ID in place of plot in candidates.studies scopes, robustness and joint target requests, and saveInvestigation. Manage investigations separately with saveInvestigation and removeInvestigation. Removing a problem removes its attached investigations.",
+          "Use inspect_canvas with problems:true to page problems.items by offset and limit for id, name, space, limits, adaptiveMaximum, investigationIds and status. Inspect designExplorer:{problem:id} to evaluate without a plot, using the saved case focus and limits unless overridden (caseIndex:-1 for all, limits:{} to clear). baseline evaluates the active worksheet across all cases. When gridIssue is present the grid was not run, so there are no sampled results. Review baseline.outsideBounds separately. Save an independent problem via saveEngineeringProblem with name, full space and optional limits keyed by objective ID in base units. Copy space from designExplorer.problem.space for a plot or another problem, omitting id on creation. Optional as on creation allows later $alias references. Supply an existing id to replace the settings, omitting limits clears them. For a grid use keepDesignPoint with problem, index and name. For adaptive previews use keepProblemDesign with problem, inputs (complete base-unit values) and name. Both recheck all cases. removeEngineeringProblem takes id. Use the problem ID in place of plot in candidates.studies scopes, robustness and joint target requests, and saveInvestigation. Manage investigations separately with saveInvestigation and removeInvestigation. Removing a problem removes its attached investigations.",
         workflow:
           "Pass investigation:sourceID to inspect_canvas for the current study, suggested settings, column or input options and computed values. Follow offset and limit for pages of rows, cells and marks. setInvestigation replaces the study on a live plot or dataset using the original source ID. Use study:null to remove it. Managed saveInvestigation entries are separate and survive setup replacement. A plot study can combine surface, instruments and space. Design Space searches from active worksheet inputs independently of surface and instrument previews. When combined, surface.point owns both axes. Keep only other IDs in instruments.inputs. Preview and saved probes do not change worksheet inputs. Use keepInputs with saveScenario to keep a selected point. The user controls presentation, downloading files and sharing.",
         csv: csvStudyHelp,
@@ -1397,7 +1412,14 @@ function inspectExplorerQuery(
       },
     };
   }
-  fields(request, ["plot", "problem", "space", "caseIndex", "limits"]);
+  fields(request, [
+    "plot",
+    "problem",
+    "space",
+    "caseIndex",
+    "limits",
+    "adaptive",
+  ]);
   if (
     ["plot", "problem", "space"].filter((key) => Object.hasOwn(request, key))
       .length !== 1
@@ -1409,20 +1431,39 @@ function inspectExplorerQuery(
     caseIndex: request.caseIndex as number | undefined,
     limits: request.limits as Record<string, number> | undefined,
   };
+  const adaptive = Object.hasOwn(request, "adaptive")
+    ? (object(request.adaptive) as AdaptivePreview)
+    : undefined;
   if (Object.hasOwn(request, "problem")) {
     const id = text(request.problem);
     const saved = page.problems?.find((item) => item.id === id);
     if (!saved) throw Error("Choose a saved engineering problem.");
+    if (adaptive)
+      return {
+        savedProblem: { id, name: saved.name },
+        ...inspectAdaptiveDesign(
+          page,
+          saved.space,
+          adaptive,
+          problemFilters(saved, filters),
+          offset,
+          limit,
+        ),
+      };
     return inspectEngineeringProblem(page, saved, filters, offset, limit);
   }
   const plot = Object.hasOwn(request, "plot") ? text(request.plot) : undefined;
+  if (adaptive && plot)
+    throw Error("Use a named problem or a proposed space for adaptive search.");
   const space = plot
     ? page.plots.find((p) => p.id === plot)?.study?.space
     : resolveDesignSpace(request.space, text);
   if (!space)
     throw Error("Choose a saved plot study or provide Design Space settings.");
   return {
-    ...inspectDesignExplorer(page, space, filters, offset, limit),
+    ...(adaptive
+      ? inspectAdaptiveDesign(page, space, adaptive, filters, offset, limit)
+      : inspectDesignExplorer(page, space, filters, offset, limit)),
     ...(plot
       ? { plot }
       : { suggested: { plot: designPlotHost(page, space) ?? null } }),
@@ -1816,6 +1857,7 @@ export function summarizeCanvas(
             ...item,
             investigationIds,
             status: "ready",
+            adaptiveMaximum: adaptiveCapacity(item.space),
             ...(gridIssue ? { gridIssue } : {}),
           };
         } catch (error) {
@@ -3246,6 +3288,13 @@ export function editCanvas(
       });
     } else if (operation === "removeEngineeringProblem") {
       removeEngineeringProblem(session, target(edit.id));
+    } else if (operation === "keepProblemDesign") {
+      keepProblemDesign(
+        session,
+        target(edit.problem),
+        resolveProblemInputs(edit.inputs, target),
+        text(edit.name),
+      );
     } else if (operation === "keepDesignPoint") {
       const named = Object.hasOwn(edit, "problem");
       if (named === Object.hasOwn(edit, "plot"))

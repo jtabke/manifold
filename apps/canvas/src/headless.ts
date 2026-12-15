@@ -12,6 +12,7 @@ import {
   inspectDesign,
   modelInfo,
   worksheetSnapshot,
+  type DesignQuery,
   type HeadlessEdits,
   type WorksheetPosition,
 } from "./headlessAuthoring.ts";
@@ -21,10 +22,11 @@ export type {
   EngineeringProblem,
 } from "./regions/engineeringProblems.ts";
 import type { DesignSpace } from "./regions/designSpaceInputs.ts";
-import type { DesignPreview } from "./regions/designSpaceStudy.ts";
+export type { AdaptivePreview } from "./regions/adaptiveDesign.ts";
 export type { DesignPreview } from "./regions/designSpaceStudy.ts";
 export type { DesignSpace } from "./regions/designSpaceInputs.ts";
 export type {
+  DesignQuery,
   HeadlessEdits,
   WorksheetPosition,
   WorksheetSnapshot,
@@ -314,7 +316,7 @@ function host(session: RegionSession, ownsSession = true) {
       target?: string | { problem: string },
       offset?: number,
       limit?: number,
-      preview?: DesignPreview,
+      preview?: DesignQuery,
     ) {
       check();
       return headlessOperation("designSpace", () =>
@@ -382,6 +384,16 @@ function host(session: RegionSession, ownsSession = true) {
     removeEngineeringProblem(id: string, expectedDocumentId: string) {
       return transaction(expectedDocumentId, (edits) =>
         edits.removeEngineeringProblem(id),
+      );
+    },
+    keepProblemDesign(
+      problem: string,
+      inputs: Record<string, number>,
+      name: string,
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.keepProblemDesign(problem, inputs, name),
       );
     },
     keepProblemPoint(

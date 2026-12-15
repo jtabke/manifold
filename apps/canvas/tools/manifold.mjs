@@ -13,6 +13,8 @@ Usage: manifold <command> [workspace.json] [options]
   worksheet FILE [--region ID] [--compact]  Inspect worksheet source and derived values
   design-space FILE [--plot ID|--problem ID [--offset N --limit N] [--index N] [--case N|all]]
                                        Discover settings or query a saved design grid
+  design-space FILE --problem ID --adaptive N [--index K] [--reference K] [--selection I,J]
+                                       Explore up to N designs, with optional --case, --offset and --limit
   models FILE [--compact]              Discover models and public ports/requests
   model FILE --model ID [--compact]    Inspect one discovered model
   edit FILE --changes FILE --output FILE  Apply an atomic JSON edit batch
@@ -22,7 +24,7 @@ Usage: manifold <command> [workspace.json] [options]
                                        Execute one discovered model request
 All responses are JSON on stdout (--json is accepted). Errors go to stderr.
 Discovery defaults to full JSON; --compact omits provenance trees and receipt keys.
-Output files must not exist. No in-place writes, implicit computation, or sampling.
+Output files must not exist. No in-place writes or implicit artifact execution.
 Exit codes: 0 success, 2 input/domain error, 3 validation issues, 4 compute failure,
 5 filesystem error, 6 stale input, 124 timeout, 130 interrupted.
 See docs/guides/agents.md for the workflow and docs/reference/cli.md for contracts.
@@ -44,7 +46,17 @@ function parse(args) {
     create: ["output"],
     inspect: ["compact"],
     worksheet: ["region", "compact"],
-    "design-space": ["plot", "problem", "offset", "limit", "index", "case"],
+    "design-space": [
+      "plot",
+      "problem",
+      "offset",
+      "limit",
+      "index",
+      "case",
+      "adaptive",
+      "reference",
+      "selection",
+    ],
     models: ["compact"],
     model: ["model", "compact"],
     edit: ["changes", "output"],
@@ -90,7 +102,23 @@ function parse(args) {
   for (const name of required[command] ?? [])
     if (!options[name]) fail(`Missing --${name}`);
   if (options.plot && options.problem) fail("Choose --plot or --problem.");
-  for (const name of ["offset", "limit", "index", "case"]) {
+  if (options.adaptive && !options.problem)
+    fail("--adaptive requires --problem");
+  if ((options.reference || options.selection) && !options.adaptive)
+    fail("--reference and --selection require --adaptive");
+  if (options.selection) {
+    if (!/^\d+(,\d+)*$/.test(options.selection))
+      fail("--selection expects comma-separated adaptive sample indices");
+    options.selection = options.selection.split(",").map(Number);
+  }
+  for (const name of [
+    "offset",
+    "limit",
+    "index",
+    "case",
+    "adaptive",
+    "reference",
+  ]) {
     if (options[name] === undefined) continue;
     if (!options.plot && !options.problem)
       fail(`--${name} requires --plot or --problem`);
@@ -110,6 +138,21 @@ function parse(args) {
   )
     fail("--timeout-ms must be an integer between 1 and 2147483647");
   return { command, options, paths };
+}
+function designPreview({
+  adaptive,
+  reference,
+  selection,
+  index,
+  case: caseIndex,
+}) {
+  if (adaptive !== undefined)
+    return {
+      adaptive: { budget: adaptive, selected: index, reference, selection },
+      caseIndex,
+    };
+  if (index !== undefined || caseIndex !== undefined)
+    return { index, caseIndex };
 }
 async function absent(path) {
   try {
@@ -248,9 +291,7 @@ async function main() {
           options.problem ? { problem: options.problem } : options.plot,
           options.offset,
           options.limit,
-          options.index === undefined && options.case === undefined
-            ? undefined
-            : { index: options.index, caseIndex: options.case },
+          designPreview(options),
         );
         break;
       case "models":

@@ -1591,7 +1591,8 @@ are stored separately from the editable setup and survive setup replacement.
 Read `capabilities.canvas.investigations.problems`. Call `inspect_canvas`
 with `{"problems":true}` to list `problems.items`. Follow `problems.pagination`
 with top-level `offset` and `limit`. Each entry includes `id`, `name`, `space`,
-optional `limits`, attached `investigationIds` and `status`. For an
+optional `limits`, attached `investigationIds` and `status`. Ready problems
+also report `adaptiveMaximum`, the maximum designs per adaptive preview. For an
 `unavailable` problem, read `issue` and review the saved settings against
 the current worksheet before repairing them.
 
@@ -1611,8 +1612,8 @@ filters. It includes current `inputs`, per-case results in `cases`, `pass`,
 A ready problem can exceed the synchronous grid budget. In this case,
 `problems.items[]` and `designExplorer` report `gridIssue`. The explorer
 returns the definition, filters and baseline without sampled results.
-You can still save the definition. Reduce sampling to run the grid before
-previewing or keeping a grid index.
+You can still save the definition or [run an adaptive search](#adaptive-search).
+Reduce sampling to run the grid before previewing or keeping a grid index.
 
 Use a reviewed `prepare_edit` batch with the current `expectedDocumentId`.
 For example, save a problem directly from worksheet IDs and keep a point
@@ -1694,6 +1695,77 @@ Other modes are `min` and `max`. A case overrides fixed assigned inputs.
 The nominal case is implicit. An empty requirements array explicitly
 removes all checks from the ranking. Omit `dimensions` when defining new
 axes to capture their dimensions. Use `space: null` to remove the search.
+
+### Adaptive search
+
+Use `inspect_canvas` with a saved problem ID or proposed `space`. To try a plot
+study, first read its `designExplorer.problem.space` and supply that as `space`.
+Use `problems: true` to check `adaptiveMaximum` before choosing the budget.
+
+```json
+{
+  "designExplorer": {
+    "problem": "<problem ID>",
+    "adaptive": { "budget": 128 },
+    "caseIndex": -1
+  },
+  "offset": 0,
+  "limit": 25
+}
+```
+
+`budget` is a positive whole number of designs. Each design is evaluated
+at nominal and every named case. Adaptive search samples continuous bounds
+independently of grid steps and explicit grid samples. Use it only when
+intermediate values make sense. It leaves the saved grid and its selection
+unchanged. Named problems default to the saved case and filters. Case focus
+and limits change the view only. Increase the budget on the same worksheet
+and problem to extend the deterministic sequence.
+
+Read `designExplorer.adaptive` for the requested `budget`, supported `maximum`,
+`evaluations` and counts by origin (`global`, `refined`, `boundary`). An
+`exhausted` run stopped short of the requested budget. Page through
+`samples.items` to see every tested design, including failures.
+`boundary.items` lists just the samples taken between passing and failing
+designs. Check `selected.origin`, `selected.cases` and `selected.passesAll`.
+
+Read `goals[].bestMatch` to find the leading match for each objective across
+the full filtered set. It gives the index and score (absolute error for a
+target), or null with no matches. Pass the index as `adaptive.selected`
+to inspect it. Ties follow the study ranking.
+
+For each input ID, `adaptive.coverage` reports the number of `distinct`
+values tested and the largest remaining `gap` along that axis (`low` and
+`high` in base units, or null if none). Other inputs may change at the
+same time. Even narrow gaps on every axis can hide untested combinations.
+Use the same
+[Explorer filters and Pareto results](#explore-a-design-space) as for a grid.
+These samples omit uncertainty draws. A search that finds no passing design
+leaves feasibility between samples open.
+
+For a comparison, pass `adaptive: {budget: 128, selected: 4, reference: 0,
+selection: [0, 4]}` with indices observed in that run. Read `comparison`
+and `group.items`. Adaptive indices belong only to this preview. Keep them
+out of `space` and `keepDesignPoint`.
+
+To retain a candidate with `passesAll: true`, copy the complete `inputs` map
+from the row in physical base units. Submit a reviewed `prepare_edit` batch
+with the current `expectedDocumentId` and an edit like this one.
+
+```json
+{
+  "operation": "keepProblemDesign",
+  "problem": "<problem ID>",
+  "inputs": { "<width ID>": 0.0125, "<height ID>": 0.008 },
+  "name": "Adaptive candidate"
+}
+```
+
+Every problem variable needs one value within bounds. Omit case overrides.
+For a proposed space, create the problem with `saveEngineeringProblem` first
+and use its creation alias in the same batch. Manifold rechecks the staged
+worksheet across all cases before saving a scenario. The active scenario
+stays unchanged. Reinspect the saved scenarios after approval.
 
 ### Explore a design space
 

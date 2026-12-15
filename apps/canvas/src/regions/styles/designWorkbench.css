@@ -60,6 +60,27 @@
   max-width: min(100%, 260px);
   background: var(--canvas-surface);
 }
+.dw-stage .dw-adaptive {
+  color: var(--canvas-muted);
+  font-size: 12px;
+  margin-top: 10px;
+}
+.dw-adaptive details {
+  flex: 1 1 245px;
+}
+.dw-adaptive summary {
+  cursor: pointer;
+}
+.dw-adaptive b,
+.dw-adaptive summary::marker {
+  color: var(--canvas-accent);
+}
+.dw-adaptive details[open] > div {
+  margin-top: 6px;
+}
+.dw-stage .dw-adaptive + .dw-counts {
+  margin-top: 10px;
+}
 .er-app .dw :is(.dw-header, .dw-problem, .dw-body, .dw-notice) button {
   display: inline-flex;
   align-items: center;
@@ -212,6 +233,15 @@
   flex: 1;
   width: 70px;
   text-align: right;
+}
+.dw-best details {
+  flex: 1 1 128px;
+}
+.er-app .dw .dw-body .dw-best button {
+  background: transparent;
+  color: var(--canvas-accent);
+  padding: 2px 4px;
+  min-height: 24px;
 }
 .dw-goal summary {
   color: var(--canvas-muted);

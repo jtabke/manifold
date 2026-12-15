@@ -24,16 +24,22 @@ import {
 import {
   inspectEngineeringProblem,
   inspectDesignSpace,
+  problemFilters,
   validateDesignPreview,
   suggestDesignSpace,
   type DesignPreview,
 } from "./regions/designSpaceStudy.ts";
 import {
   setDesignSpace,
+  keepProblemDesign,
   keepProblemPoint,
   keepDesignPoint,
   pinDesignSpace,
 } from "./regions/designSpaceEdits.ts";
+import {
+  inspectAdaptiveDesign,
+  type AdaptivePreview,
+} from "./regions/adaptiveDesign.ts";
 
 import {
   saveEngineeringProblem,
@@ -132,12 +138,20 @@ export function designSnapshot(session: RegionSession) {
   });
 }
 
+/** Keep grid indices and adaptive sample indices in distinct namespaces. */
+export type DesignQuery =
+  | DesignPreview
+  | Readonly<{
+      adaptive: AdaptivePreview;
+      caseIndex?: DesignPreview["caseIndex"];
+    }>;
+
 export function inspectDesign(
   session: RegionSession,
   target?: string | { problem: string },
   offset = 0,
   limit = 25,
-  preview?: DesignPreview,
+  preview?: DesignQuery,
 ) {
   if (
     !Number.isSafeInteger(offset) ||
@@ -153,6 +167,16 @@ export function inspectDesign(
   const page = session.state;
   const plot = typeof target === "string" ? target : undefined;
   const named = target !== undefined && typeof target !== "string";
+  if (
+    named &&
+    (!target ||
+      typeof target.problem !== "string" ||
+      Object.keys(target).some((k) => k !== "problem"))
+  )
+    throw new HeadlessError(
+      "INVALID_INPUT",
+      "Choose a plot ID or a problem ID.",
+    );
   const problem = named
     ? page.problems?.find((item) => item.id === target.problem)
     : undefined;
@@ -171,6 +195,49 @@ export function inspectDesign(
       "INVALID_INPUT",
       "Preview requires a saved problem or plot study.",
     );
+  if (
+    preview !== undefined &&
+    (!preview || typeof preview !== "object" || Array.isArray(preview))
+  )
+    throw new HeadlessError(
+      "INVALID_INPUT",
+      "Provide a design preview object.",
+    );
+  const filters = {
+    caseIndex: preview?.caseIndex === "all" ? -1 : preview?.caseIndex,
+  };
+  if (preview && "adaptive" in preview) {
+    if (
+      !problem ||
+      Object.keys(preview).some(
+        (key) => key !== "adaptive" && key !== "caseIndex",
+      )
+    )
+      throw new HeadlessError(
+        "INVALID_INPUT",
+        "Use a saved problem and put adaptive sample indices inside adaptive.",
+      );
+    validateDesignPreview(problem.space, { caseIndex: preview.caseIndex });
+    return f.freeze({
+      ...designSnapshot(session),
+      problem: problem.id,
+      explorer: {
+        savedProblem: { id: problem.id, name: problem.name },
+        ...inspectAdaptiveDesign(
+          page,
+          problem.space,
+          preview.adaptive,
+          problemFilters(problem, filters),
+          offset,
+          limit,
+        ),
+      },
+      options: designSpaceOptions(page),
+      plot: null,
+      suggested: null,
+      results: null,
+    });
+  }
   const issue = problem && designGridIssue(problem.space);
   if (issue && problem && preview !== undefined)
     validateDesignPreview(problem.space, preview);
@@ -180,7 +247,6 @@ export function inspectDesign(
     space && !issue
       ? inspectDesignSpace(page, space, offset, limit, preview)
       : null;
-  const scope = preview?.caseIndex ?? problem?.space.focus?.caseIndex ?? "all";
   return f.freeze({
     ...designSnapshot(session),
     ...(problem
@@ -194,7 +260,7 @@ export function inspectDesign(
                   ...problem,
                   space: { ...problem.space, selected: preview.index },
                 },
-            { limits: problem.limits, caseIndex: scope === "all" ? -1 : scope },
+            filters,
             offset,
             limit,
           ),
@@ -328,6 +394,15 @@ export function createHeadlessEdits(
     removeEngineeringProblem(id: string) {
       return run("removeEngineeringProblem", () =>
         removeEngineeringProblem(session, id),
+      );
+    },
+    keepProblemDesign(
+      problem: string,
+      inputs: Record<string, number>,
+      name: string,
+    ) {
+      return run("keepProblemDesign", () =>
+        keepProblemDesign(session, problem, inputs, name),
       );
     },
     keepProblemPoint(problem: string, index: number, name: string) {
