@@ -1,10 +1,16 @@
 import { scenarioReading } from "./designScenarios.ts";
 import type { Page } from "./document.ts";
-import { canVaryInput, previewValues, proposeValue } from "./exploration.ts";
+import {
+  canVaryInput,
+  previewValues,
+  proposeValue,
+  variationRange,
+} from "./exploration.ts";
+import { jointStudy, goalResidual, goalMet } from "./jointStudy.ts";
 import { jointSearch } from "./jointSearch.ts";
 import { validBounds } from "./plotView.ts";
 import { responseQuantity, sameResponseUnits } from "./responsePlot.ts";
-import type { TargetSolution } from "./trialTarget.ts";
+import type { TargetSolution, TargetRange } from "./trialTarget.ts";
 import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import {
@@ -14,21 +20,32 @@ import {
 } from "./worksheetProjection.ts";
 
 export type JointRequest = {
+  study?: { plot: string; cases: number[] };
   goals: {
     output: string;
     target: number;
     unit?: string;
     tolerance?: number;
+    mode?: "target" | "atLeast" | "atMost";
   }[];
   inputs: { input: string; low: number; high: number; unit?: string }[];
 };
 export type JointSolution = {
+  cases?: {
+    caseIndex: number;
+    name: string;
+    pass: boolean;
+    results: { output: string; achieved: number | null; met: boolean }[];
+    checks: TargetSolution["checks"];
+    error?: string;
+  }[];
   matched: boolean;
   values: { input: string; value: number; text: string }[];
   results: { output: string; achieved: number; met: boolean }[];
   checks: TargetSolution["checks"];
 };
 export type JointResult = {
+  study?: JointRequest["study"];
   goals: (Required<JointRequest["goals"][number]> & {
     label: string;
     current: number;
@@ -40,6 +57,44 @@ export type JointResult = {
   solutions: JointSolution[];
   evaluations: number;
 };
+
+/** Include inputs of both sides of each saved inequality. The worksheet
+ * projection resolves their source IDs, even across tabs and folded models. */
+export function jointTargetInputs(
+  page: Page,
+  outputs: readonly string[],
+  studyPlot?: string,
+): TargetRange[] {
+  const p = project(page);
+  const space =
+    studyPlot === undefined
+      ? undefined
+      : page.plots.find((plot) => plot.id === studyPlot)?.study?.space;
+  if (studyPlot !== undefined && !space)
+    throw Error("Choose a saved Design Space plot.");
+  const upstream = new Set(
+    [
+      ...outputs.filter(
+        (id) => p.kinds[id] === "equation" && responseQuantity(p, id),
+      ),
+      ...(space?.requirements ?? []),
+    ].flatMap((id) => ancestors(p, id)),
+  );
+  const constants = new Set(space?.constants);
+  return page.regions.flatMap(({ id: input }) => {
+    if (
+      !upstream.has(input) ||
+      constants.has(input) ||
+      !canVaryInput(page, p, input)
+    )
+      return [];
+    const { low, high } = variationRange(
+      p.statements.get(input)!,
+      responseQuantity(p, input)!,
+    );
+    return [{ input, low, high }];
+  });
+}
 
 // Keep an unchanged offset or scaled value exactly as authored. A conversion
 // to display units and back may otherwise perturb its last bit.
@@ -74,8 +129,7 @@ export function jointTarget(page: Page, request: JointRequest): JointResult {
     throw Error("Choose at least one unlocked input.");
   const p = project(page);
   const rows = new Map(page.regions.map((r) => [r.id, r]));
-  const outputs = new Set<string>(),
-    upstream = new Set<string>();
+  const outputs = new Set<string>();
   const goals = request.goals.map((goal) => {
     const output = goal?.output;
     const row = rows.get(output),
@@ -86,7 +140,6 @@ export function jointTarget(page: Page, request: JointRequest): JointResult {
     if (outputs.has(output))
       throw Error("Choose distinct joint target outputs.");
     outputs.add(output);
-    for (const id of ancestors(p, output)) upstream.add(id);
     const unit =
       preferredWorksheetUnit(q, row.displayUnit) ??
       worksheetInputUnit(undefined, q);
@@ -96,18 +149,26 @@ export function jointTarget(page: Page, request: JointRequest): JointResult {
     const { target } = goal;
     if (!Number.isFinite(target) || !Number.isFinite(unit.toBase(target)))
       throw Error("Choose a finite target within the output's numeric range.");
+    const mode = goal.mode === undefined ? "target" : goal.mode;
+    if (mode !== "target" && mode !== "atLeast" && mode !== "atMost")
+      throw Error("Use target, atLeast or atMost for each goal.");
+    if (mode !== "target" && goal.tolerance !== undefined)
+      throw Error("Set a tolerance only on an exact target.");
     const tolerance =
-      goal.tolerance === undefined
-        ? Math.max(
-            Number.MIN_VALUE,
-            (Math.max(Math.abs(current), Math.abs(target)) || 1) * 1e-6,
-          )
-        : goal.tolerance;
-    if (!Number.isFinite(tolerance) || tolerance <= 0)
+      mode !== "target"
+        ? 0
+        : goal.tolerance === undefined
+          ? Math.max(
+              Number.MIN_VALUE,
+              (Math.max(Math.abs(current), Math.abs(target)) || 1) * 1e-6,
+            )
+          : goal.tolerance;
+    if (mode === "target" && (!Number.isFinite(tolerance) || tolerance <= 0))
       throw Error("Use a positive finite target tolerance.");
     return {
       info: {
         output,
+        mode,
         target,
         tolerance,
         current,
@@ -120,11 +181,20 @@ export function jointTarget(page: Page, request: JointRequest): JointResult {
       name: statement.name,
     };
   });
+  const study =
+    request.study === undefined
+      ? undefined
+      : jointStudy(page, request.study, goals);
+  const upstream = new Set(
+    jointTargetInputs(page, [...outputs], request.study?.plot).map(
+      (axis) => axis.input,
+    ),
+  );
   const seen = new Set<string>();
   const inputs = request.inputs.map((axis) => {
     const input = axis?.input;
     const q = responseQuantity(p, input);
-    if (!q || !upstream.has(input) || !canVaryInput(page, p, input))
+    if (!q || !upstream.has(input))
       throw Error("Choose editable inputs upstream of a target.");
     if (seen.has(input)) throw Error("Choose distinct joint inputs.");
     seen.add(input);
@@ -166,17 +236,28 @@ export function jointTarget(page: Page, request: JointRequest): JointResult {
       name: statement.name,
     };
   });
-  const solve = worksheetProjection.studySolver(page, [...outputs]);
+  const solve = study
+    ? undefined
+    : worksheetProjection.studySolver(page, [...outputs]);
   const { candidates, evaluations } = jointSearch(
     inputs.map((a) => a.position),
     (x) => {
+      if (study)
+        return study.evaluate(
+          Object.fromEntries(
+            inputs.map(({ info, q, unit, display }, i) => [
+              info.input,
+              baseValue(unit, q.value, display(x[i])),
+            ]),
+          ),
+        );
       const overrides = Object.fromEntries(
         inputs.map(({ name, q, unit, display }, i) => [
           name,
           { ...q, value: baseValue(unit, q.value, display(x[i])) },
         ]),
       );
-      const solved = solve(overrides);
+      const solved = solve!(overrides);
       const residual: number[] = [];
       for (const { q, unit, info, name } of goals) {
         const actual = solved.values.get(name);
@@ -186,11 +267,14 @@ export function jointTarget(page: Page, request: JointRequest): JointResult {
           !sameResponseUnits(actual, q)
         )
           return;
-        const r = (unit.fromBase(actual.value) - info.target) / info.tolerance;
+        const r = goalResidual(info, unit.fromBase(actual.value));
         if (!Number.isFinite(r)) return;
         residual.push(r);
       }
       return residual;
+    },
+    study ?? {
+      bands: goals.map(({ info }) => (info.mode === "target" ? 1 : 0)),
     },
   );
   const checks = page.regions.filter((r) => p.kinds[r.id] === "constraint");
@@ -231,11 +315,8 @@ export function jointTarget(page: Page, request: JointRequest): JointResult {
       values.push({ input, value, text });
     }
     const results: JointSolution["results"] = [];
-    for (const {
-      info: { output, target, tolerance },
-      unit,
-      q,
-    } of goals) {
+    for (const { info, unit, q } of goals) {
+      const { output } = info;
       const actual = responseQuantity(result, output);
       if (!actual || !sameResponseUnits(actual, q)) return;
       const achieved = unit.fromBase(actual.value);
@@ -243,14 +324,17 @@ export function jointTarget(page: Page, request: JointRequest): JointResult {
       results.push({
         output,
         achieved,
-        met: Math.abs(achieved - target) <= tolerance,
+        met: goalMet(info, achieved),
       });
     }
+    const cases = study?.verify(trial);
+    if (study && !cases) return;
     const read = scenarioReading(trial);
     return {
       values,
       results,
-      matched: results.every((r) => r.met),
+      ...(cases ? { cases } : {}),
+      matched: cases ? cases.every((c) => c.pass) : results.every((r) => r.met),
       checks: checks.map(({ id }) => {
         const { pass, margin, error } = read(id);
         return { id, label: result.texts[id], pass, margin, error };
@@ -282,12 +366,12 @@ export function jointTarget(page: Page, request: JointRequest): JointResult {
     if (candidate) solutions.push(candidate);
   }
   const misses = (s: JointSolution) =>
-    s.results.reduce(
-      (sum, r, i) =>
-        sum +
-        ((r.achieved - goals[i].info.target) / goals[i].info.tolerance) ** 2,
-      0,
-    );
+    s.cases
+      ? (study!.scores.get(s.cases) ?? Infinity)
+      : s.results.reduce(
+          (sum, r, i) => sum + goalResidual(goals[i].info, r.achieved) ** 2,
+          0,
+        );
   const failures = (s: JointSolution) =>
     s.checks.filter((c) => c.pass !== true).length;
   const movement = (s: JointSolution) =>
@@ -301,6 +385,10 @@ export function jointTarget(page: Page, request: JointRequest): JointResult {
       (a.matched ? failures(a) - failures(b) : misses(a) - misses(b)) ||
       movement(a) - movement(b),
   );
+  // One-sided targets commonly converge near the same edge from different
+  // starts. Keep the preferred verified option for that neighborhood while
+  // preserving the finer distinction between adjacent exact roots.
+  const proximity = goals.some((g) => g.info.mode !== "target") ? 1e-4 : 1e-7;
   const distinct: JointSolution[] = [];
   for (const s of solutions) {
     if (!s.matched && distinct.length) break;
@@ -309,7 +397,7 @@ export function jointTarget(page: Page, request: JointRequest): JointResult {
         d.values.every(
           (v, i) =>
             Math.abs(v.value - s.values[i].value) <=
-            (inputs[i].info.high - inputs[i].info.low) * 1e-7,
+            (inputs[i].info.high - inputs[i].info.low) * proximity,
         ),
       )
     )
@@ -319,6 +407,9 @@ export function jointTarget(page: Page, request: JointRequest): JointResult {
     goals: goals.map((g) => g.info),
     inputs: inputs.map((a) => a.info),
     solutions: distinct,
-    evaluations,
+    ...(request.study
+      ? { study: { plot: request.study.plot, cases: [...request.study.cases] } }
+      : {}),
+    evaluations: study?.evaluations ?? evaluations,
   };
 }

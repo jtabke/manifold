@@ -87,6 +87,28 @@ try {
   assert.deepEqual(goalList.items.required, ["output", "target"]);
   assert.equal(goalList.items.additionalProperties, false);
   assert.equal(goalList.items.properties.tolerance.exclusiveMinimum, 0);
+  assert.deepEqual(goalList.items.properties.mode.enum, [
+    "target",
+    "atLeast",
+    "atMost",
+  ]);
+  const searches = jointSchema.properties.study;
+  assert.deepEqual(searches.required, ["plot", "cases"]);
+  assert.equal(searches.additionalProperties, false);
+  assert.deepEqual(searches.properties.cases.items, {
+    type: "integer",
+    minimum: 0,
+  });
+  assert.equal(searches.properties.cases.uniqueItems, true);
+  assert.equal(searches.properties.cases.minItems, 1);
+  const discoverySchema = mcpTools.find((t) => t.name === "inspect_canvas")
+    .inputSchema.properties.jointTargetInputs;
+  assert.deepEqual(discoverySchema.required, ["outputs"]);
+  assert.equal(discoverySchema.additionalProperties, false);
+  assert.equal(discoverySchema.properties.outputs.uniqueItems, true);
+  const caps = assistant.tool("sweep", "capabilities", {}).canvas;
+  assert.match(caps.jointTargetInputs, /items.*drives.*xray/);
+  assert.match(caps.jointTarget, /atLeast.*atMost.*study.cases.*cases.*pass/);
   assert.match(
     assistant.tool("sweep", "capabilities", {}).canvas.jointTarget,
     /jointTarget.*trialTarget.*attention.jointTarget.*matched.*keepInputs/,
@@ -146,6 +168,11 @@ try {
     tools.find((t) => t.name === "inspect_canvas").parameters.properties
       .jointTarget,
     jointSchema,
+  );
+  assert.deepEqual(
+    tools.find((t) => t.name === "inspect_canvas").parameters.properties
+      .jointTargetInputs,
+    discoverySchema,
   );
   const solve = (trialTarget, exploration) =>
     assistant.tool("sweep", "inspect_canvas", {
@@ -467,6 +494,10 @@ try {
       [{ ...firstGoal, unit: null }],
       [{ ...firstGoal, output: supply }],
       [{ ...firstGoal, run: true }],
+      [{ ...firstGoal, mode: "atMost" }],
+      [{ ...firstGoal, mode: "atLeast" }],
+      [{ ...firstGoal, mode: "minimum" }],
+      [{ ...firstGoal, mode: null }],
       ...[0, -1, Infinity, "1", null].map((tolerance) => [
         { ...firstGoal, tolerance },
       ]),
@@ -995,6 +1026,7 @@ try {
       { id: width, low: 0.003, high: 0.005, steps: 3 },
     ],
     requirements: [check],
+    constants: [thermal],
     objective: { id: power, mode: "max" },
     cases: [
       { name: "Warm", inputs: { [resistance]: 12 } },
@@ -1060,6 +1092,126 @@ try {
     testedJoint.cases.map((c) => c.pass),
     [true, true, false],
   );
+  // The heater has a supply limit that only binds at low resistance.
+  // Include the study when searching so the returned trial can pass every case.
+  const studyDrivers = { outputs: [area, delta], plot };
+  const discover = (options) =>
+    call("inspect_canvas", {
+      jointTargetInputs: studyDrivers,
+      exploration: gridTrial,
+      ...options,
+    }).jointTargetInputs;
+  const identified = discover();
+  assert.deepEqual(identified.study.constants, [thermal]);
+  assert.deepEqual(identified.study.cases, saved.cases);
+  assert.deepEqual(identified.study.requirements, [check]);
+  const widthDriver = identified.items.find((d) => d.input === width);
+  assert.deepEqual(
+    [widthDriver.low, widthDriver.high, widthDriver.unit, widthDriver.current],
+    [3, 5, "mm", 4],
+  );
+  assert.deepEqual(widthDriver.drives, [area]);
+  assert.deepEqual(identified.items.find((d) => d.input === supply).drives, [
+    check,
+  ]);
+  assert.ok(!identified.items.some((d) => d.input === thermal));
+  const firstPage = discover({ limit: 1 });
+  assert.equal(firstPage.pagination.hasMore, true);
+  assert.deepEqual(discover({ offset: 1 }).items, identified.items.slice(1));
+  const robust = {
+    goals: [
+      { output: power, mode: "atLeast", target: 10, unit: "W" },
+      { output: current, mode: "atMost", target: 1.95, unit: "A" },
+    ],
+    inputs: [{ ...volts, low: 11, high: 16 }],
+    study: { plot, cases: [0, 1, 2] },
+  };
+  const robustRead = (jointTarget) =>
+    call("inspect_canvas", { jointTarget, exploration: gridTrial }).jointTarget;
+  const found = robustRead(robust);
+  assert.equal(found.inputs[0].current, 14);
+  const fit = found.solutions[0];
+  assert.equal(fit.matched, true);
+  assert.deepEqual(
+    fit.cases.map((c) => c.caseIndex),
+    [0, 1, 2],
+  );
+  assert.ok(
+    fit.cases.every(
+      (c) => c.pass && c.checks[0].pass && c.results.every((r) => r.met),
+    ),
+  );
+  const voltage = fit.values[0].value;
+  assert.ok(voltage >= 11 && voltage <= 12);
+  assert.ok(
+    Math.abs(fit.cases[1].results[0].achieved - voltage ** 2 / 12) < 1e-9,
+  );
+  assert.ok(
+    Math.abs(fit.cases[2].results[0].achieved - voltage ** 2 / 6) < 1e-9,
+  );
+  const robustPreview = call("inspect_canvas", {
+    ...scoped,
+    exploration: { ...gridTrial, low: 11, value: voltage },
+  });
+  assert.equal(robustPreview.exploration.trial.others[0].value, 4);
+  assert.deepEqual(
+    robustPreview.exploration.trial.keepInputs.map((v) => v.region),
+    [supply, width],
+  );
+  assert.ok(
+    robustPreview.candidates.tradeSpace.points[0].cases.every((c) => c.pass),
+  );
+  const requirementOnly = robustRead({
+    ...robust,
+    goals: [{ output: area, target: 0.000016 }],
+  });
+  assert.equal(requirementOnly.solutions[0].matched, true);
+  const subset = robustRead({
+    ...robust,
+    study: { plot, cases: [1] },
+    goals: [{ output: power, mode: "atLeast", target: 13 }],
+  });
+  assert.deepEqual(
+    subset.solutions[0].cases.map((c) => c.caseIndex),
+    [1],
+  );
+  assert.equal(subset.solutions[0].matched, true);
+  const missed = robustRead({
+    ...robust,
+    goals: [{ output: power, mode: "atLeast", target: 13 }],
+  });
+  assert.equal(missed.solutions[0].matched, false);
+  assert.ok(missed.solutions[0].cases.some((c) => !c.pass));
+  const badStudies = [
+    null,
+    {},
+    { plot },
+    { cases: [0] },
+    { plot, cases: [0], apply: true },
+    { plot: power, cases: [0] },
+    ...[null, [], [1, 1], [3], ["0"], [0.5], [-1], "all"].map((cases) => ({
+      plot,
+      cases,
+    })),
+  ];
+  for (const study of badStudies)
+    assert.throws(() => robustRead({ ...robust, study }));
+  assert.throws(() =>
+    robustRead({
+      ...robust,
+      goals: [{ output: delta, target: 15 }],
+      inputs: [{ input: thermal, low: 10, high: 30 }],
+    }),
+  );
+  for (const jointTargetInputs of [
+    null,
+    {},
+    { outputs: [power], unlock: true },
+    { outputs: [power], plot: supply },
+    ...[[], [power, power], [supply], [check]].map((outputs) => ({ outputs })),
+  ])
+    assert.throws(() => discover({ jointTargetInputs }));
+  assert.equal(session.document, savedStudy);
   const result = stressed.candidates.tradeSpace;
   assert.deepEqual(result.scope, scope);
   assert.equal(result.check, check);
@@ -1141,6 +1293,8 @@ try {
     { read: () => ({}) },
     {
       inspect: () => ({
+        jointTarget: robust,
+        exploration: { ...gridTrial, focus: true },
         candidateShelf: {
           open: true,
           scenarioIds: shortlist.ids,
@@ -1156,6 +1310,22 @@ try {
       stressReader.call("read", "inspect_canvas", options);
     const info = await read({ candidates: { ids: shortlist.ids } });
     assert.deepEqual(info.candidates.studies, choices.studies);
+    const { focus, ...exploration } = info.attention.exploration;
+    assert.equal(focus, true);
+    const repeated = await read({
+      jointTarget: info.attention.jointTarget,
+      jointTargetInputs: studyDrivers,
+      exploration,
+      xray: { id: check },
+    });
+    assert.deepEqual(repeated.jointTarget, found);
+    assert.deepEqual(repeated.jointTargetInputs, identified);
+    assert.ok(repeated.xray.rows.some((r) => r.id === supply));
+    for (const study of badStudies)
+      await assert.rejects(read({ jointTarget: { ...robust, study } }));
+    await assert.rejects(
+      read({ jointTargetInputs: { ...studyDrivers, outputs: [width] } }),
+    );
     const { selected: selection, ...settings } =
       info.attention.candidateShelf.tradeSpace;
     assert.equal(selection, "trial");

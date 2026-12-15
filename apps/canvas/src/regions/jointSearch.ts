@@ -89,7 +89,11 @@ function refine(start: Point, read: Read) {
 /** Multiple starts let the same target expose distinct branches. Keep work
  * predictable for interactive previews, with no Cartesian product of inputs.
  * A local solve cannot establish infeasibility or enumerate all roots. */
-export function jointSearch(current: number[], evaluate: Read) {
+export function jointSearch(
+  current: number[],
+  evaluate: Read,
+  options?: { budget?: number; bands: number[] },
+) {
   const seeds = [
     current.map(clamp),
     current.map(() => 0.5),
@@ -103,7 +107,10 @@ export function jointSearch(current: number[], evaluate: Read) {
   ];
   // Normal problems get many restarts. Reserve enough evaluations for
   // at least four full gradients even on a very wide worksheet.
-  const budget = 1024 + 8 * current.length;
+  const budget = Math.min(
+    options?.budget ?? Infinity,
+    1024 + 8 * current.length,
+  );
   let evaluations = 0;
   const read: Read = (x) => {
     if (evaluations >= budget) return;
@@ -121,20 +128,44 @@ export function jointSearch(current: number[], evaluate: Read) {
   // Overlapping tolerance bands may be feasible even when the minimum
   // squared distance to their centers lies outside one of them. Refine
   // the best compromise once more, penalizing only out-of-band errors.
-  if (
-    points.length &&
-    !points.some((p) => p.residual.every((r) => Math.abs(r) <= 1))
-  ) {
+  const band = (i: number) => options?.bands[i] ?? 1;
+  const feasible = (r: number[]) => r.every((v, i) => Math.abs(v) <= band(i));
+  if (points.length && !points.some((p) => feasible(p.residual))) {
     const best = points.reduce((a, b) =>
       dot(a.residual, a.residual) <= dot(b.residual, b.residual) ? a : b,
     );
-    const excess = (r: number) =>
-      Math.sign(r) * Math.max(0, Math.abs(r) - (1 - 1e-8));
+    const excess = (r: number, i: number) =>
+      Math.sign(r) * Math.max(0, Math.abs(r) - band(i) * (1 - 1e-8));
     points.push(
       refine({ x: best.x, residual: best.residual.map(excess) }, (x) =>
         read(x)?.map(excess),
       ),
     );
+  }
+  // A one-sided bound has a flat feasible region. Pull a passing point
+  // toward the current trial, keeping the feasible side of the bracket.
+  // Re-read the original residuals: the excess pass used different units.
+  if (options?.bands.includes(0)) {
+    const start = seeds[0];
+    const distance = (p: Point) =>
+      p.x.reduce((sum, v, i) => sum + (v - start[i]) ** 2, 0);
+    for (const point of points
+      .slice()
+      .sort((a, b) => distance(a) - distance(b))) {
+      const r = read(point.x);
+      if (!r || !feasible(r)) continue;
+      if (distance(point) === 0) break;
+      let near = start,
+        far = point.x;
+      for (let i = 0; i < 44 && evaluations < budget; i++) {
+        const mid = near.map((v, j) => (v + far[j]) / 2);
+        const trial = read(mid);
+        if (trial && feasible(trial)) far = mid;
+        else near = mid;
+      }
+      points.unshift({ x: far, residual: r });
+      break;
+    }
   }
   return { evaluations, candidates: points.map((p) => p.x) };
 }

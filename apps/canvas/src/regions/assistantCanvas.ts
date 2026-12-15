@@ -30,7 +30,7 @@ import { customVisualHelp } from "./customVisual.ts";
 import { applyGoal, goalCurve, solveGoal } from "./goalSeek.ts";
 import { goalChecks, goalPreview } from "./goalPreview.ts";
 import { trialTarget } from "./trialTarget.ts";
-import { jointTarget } from "./jointTarget.ts";
+import { jointTarget, jointTargetInputs } from "./jointTarget.ts";
 import {
   designSpaceHelp,
   designSpaceSchema,
@@ -133,7 +133,7 @@ import {
   selectionDeletionBlockers,
   selectionDeleteReason,
 } from "./selectionOperations.ts";
-import { project, sweep } from "./worksheetProjection.ts";
+import { ancestors, project, sweep } from "./worksheetProjection.ts";
 import {
   INLINE_RESPONSE_LINES,
   RESPONSE_COLOR_PATTERN,
@@ -734,8 +734,10 @@ export function assistantCapabilities() {
         "Pass layout: {} to inspect_canvas for a read-only preview of organizeWorkspace. Pass the same optional scope (worksheet model ID, omitted for root) and width (320–5000 world pixels) to either. layout.items follows object pagination and includes role, fixed, current geometry and proposed coordinates for each move. Inspect every page. Items with folded: true stay hidden and are arranged after visible details. Manually placed objects and groups stay fixed. Omit at when creating movable equations, notes, plots and worksheet models. Finish a new composition with organizeWorkspace in the same batch. Use placeObjects for explicit coordinates.",
       plotModel:
         "Preview a live plot's proposed model with inspect_canvas and plotModel: {plot}. Review members, equations, checks, shared sources left outside and required ports. createModelFromPlot takes the plot ID or creation alias and creates a folded worksheet model with the original plot as its response exterior. Omit name, inputs, outputs and at to use the plan. Supply complete port lists when overriding them. Use as for a model alias.",
+      jointTargetInputs:
+        "Use inspect_canvas with jointTargetInputs:{outputs:[equationID,...],plot?} and optional exploration to discover editable inputs to goals and a saved study's checks. Read items[].input, label, unit, current, low, high and drives, paging via offset and limit. Read locked input IDs in study.constants and base-unit overrides in study.cases[].inputs. To investigate a miss, pass its output or check ID to xray and match that ID to drives. Unlock a driver by including input, low, high and unit in jointTarget.inputs. A case override wins even if that input is unlocked.",
       jointTarget:
-        "Use inspect_canvas with jointTarget:{goals:[{output,target,unit?,tolerance?}],inputs:[{input,low,high,unit?}]} to search several inputs together. Discover drivers and units for each output with trialTarget. Use absolute positive tolerances and targets in each output's display unit, ranges in each input's authored unit. Only listed inputs can move. For a live solve combine attention.jointTarget with attention.exploration omitting focus. Inspect solutions[].matched, results, values and checks separately. Report unmatched options as near misses. A numerical search can miss solutions. To preview a solution use exploration with all returned values, held inputs and references, plus candidates.tradeSpace.scope for case checks. Keep via exploration.trial.keepInputs and reviewed saveScenario or submit all requested assignment edits as one reviewed batch.",
+        "Use inspect_canvas with jointTarget:{goals:[{output,target,mode?,unit?,tolerance?}],inputs:[{input,low,high,unit?}],study?:{plot,cases}}. Discover equation drivers and units with trialTarget. Use mode target (default) for an exact goal with optional positive absolute tolerance, or atLeast or atMost for an inclusive bound without tolerance. Targets use output display units and input ranges use authored units. For a robust search read candidates.studies via candidates:{ids:[activeScenarioID]}. Pass its plot and a nonempty list of distinct case indices in study.cases (0 nominal, 1..N named). Use jointTargetInputs to discover requirement drivers, study constants and case overrides. Only listed inputs move and case overrides take precedence. Replay attention.jointTarget with attention.exploration omitting focus. With study, solutions[].matched requires every selected case to meet all goals and saved requirements. Inspect cases[].results, checks and pass. Outside cases, results and checks describe the worksheet. Report misses as inconclusive. Preview all proposed values with exploration preserving held inputs and references. Keep via exploration.trial.keepInputs and reviewed saveScenario or submit one reviewed assignment batch.",
       trialTarget:
         "Use inspect_canvas with trialTarget:{output} to discover editable upstream inputs for a resolved worksheet equation, including equations without plots. Read unit, current and drivers. Supply target in the output display unit, optional matching unit and optional inputs:[{input,low,high,unit?}] in authored input units. Each driver varies alone and returns solutions with value, achieved output and worksheet checks. Empty solutions mean no verified match in range. Combine with an exact exploration to solve at a trial, including all held inputs. To mirror the open target use attention.trialTarget and attention.exploration without the focus flag. Preview a solution by passing its input, bounds, unit and value to exploration with the other trial values in others. Use exploration.trial.keepInputs for a reviewed saveScenario or apply the normal reviewed assignment edits. Add candidates.tradeSpace.scope separately to stress-test the exact preview.",
       exploration:
@@ -1150,15 +1152,93 @@ function targetInputs(raw: unknown) {
   });
 }
 
+function inspectJointInputs(page: Page, raw: unknown) {
+  const request = object(raw);
+  fields(request, ["outputs", "plot"]);
+  if (!Array.isArray(request.outputs) || !request.outputs.length)
+    throw Error("Choose one or more result IDs.");
+  const outputs = request.outputs.map(text);
+  const p = project(page);
+  if (
+    new Set(outputs).size !== outputs.length ||
+    outputs.some((id) => p.kinds[id] !== "equation" || !responseQuantity(p, id))
+  )
+    throw Error("Choose distinct resolved worksheet equations.");
+  const plot = request.plot === undefined ? undefined : text(request.plot);
+  const space =
+    plot === undefined
+      ? undefined
+      : page.plots.find((s) => s.id === plot)?.study?.space;
+  if (plot !== undefined && !space)
+    throw Error("Choose a saved Design Space plot.");
+  const variables = new Map(space?.variables.map((v) => [v.id, v]));
+  const drivers = [...outputs, ...(space?.requirements ?? [])].map((id) => ({
+    id,
+    inputs: new Set(ancestors(p, id)),
+  }));
+  const inputs = jointTargetInputs(page, outputs, plot).map((axis) => {
+    const { input } = axis;
+    const q = responseQuantity(p, input)!;
+    const statement = p.statements.get(input)!;
+    const unit = worksheetInputUnit(statement, q);
+    const { low, high } = variables.get(input) ?? axis;
+    return {
+      input,
+      label: page.regions.find((r) => r.id === input)?.label || statement.name,
+      unit: unit.label,
+      current: unit.fromBase(q.value),
+      low: unit.fromBase(low),
+      high: unit.fromBase(high),
+      drives: drivers.filter((d) => d.inputs.has(input)).map((d) => d.id),
+    };
+  });
+  const study = space
+    ? {
+        ...tradeStudies(page).find((s) => s.plot === plot)!,
+        constants: space.constants ?? [],
+      }
+    : undefined;
+  return { inputs, study };
+}
+
 function inspectJointTarget(page: Page, raw: unknown) {
   const request = object(raw);
-  fields(request, ["goals", "inputs"]);
+  fields(request, ["goals", "inputs", "study"]);
+  let study;
+  if (Object.hasOwn(request, "study")) {
+    const selection = object(request.study);
+    fields(selection, ["plot", "cases"]);
+    const { cases } = selection;
+    if (
+      !Array.isArray(cases) ||
+      !cases.length ||
+      new Set(cases).size !== cases.length ||
+      cases.some(
+        (index: unknown) =>
+          typeof index !== "number" ||
+          !Number.isSafeInteger(index) ||
+          index < 0,
+      )
+    )
+      throw Error("Choose distinct case indices starting at 0 for nominal.");
+    study = { plot: text(selection.plot), cases };
+  }
   if (!Array.isArray(request.goals) || !request.goals.length)
     throw Error("Choose one or more result targets.");
   const goals = request.goals.map((item: unknown) => {
     const goal = object(item);
-    fields(goal, ["output", "target", "unit", "tolerance"]);
+    fields(goal, ["output", "target", "unit", "tolerance", "mode"]);
+    const mode =
+      goal.mode === undefined
+        ? "target"
+        : choice(
+            ["target", "atLeast", "atMost"] as const,
+            goal.mode,
+            "target mode",
+          );
     const { target, tolerance } = goal;
+    if (mode !== "target" && tolerance !== undefined)
+      throw Error("Tolerance applies only to exact targets.");
     if (typeof target !== "number" || !Number.isFinite(target))
       throw Error("Use a finite target in the result's display unit.");
     if (
@@ -1173,11 +1253,16 @@ function inspectJointTarget(page: Page, raw: unknown) {
     return {
       output: text(goal.output),
       target,
+      mode,
       unit: targetUnit(goal.unit),
       tolerance,
     };
   });
-  return jointTarget(page, { goals, inputs: targetInputs(request.inputs) });
+  return jointTarget(page, {
+    goals,
+    inputs: targetInputs(request.inputs),
+    study,
+  });
 }
 
 /** A trial is already a complete worksheet. Keep the numerical search in
@@ -1251,6 +1336,7 @@ export function summarizeCanvas(
     "modelControls",
     "exploration",
     "trialTarget",
+    "jointTargetInputs",
     "jointTarget",
     "exteriorSources",
     "tabIds",
@@ -1464,6 +1550,12 @@ export function summarizeCanvas(
       Number(limit),
     );
   }
+  const discovery = Object.hasOwn(options, "jointTargetInputs")
+    ? inspectJointInputs(
+        evaluation?.working ?? session.state,
+        options.jointTargetInputs,
+      )
+    : undefined;
   const joint = Object.hasOwn(options, "jointTarget")
     ? inspectJointTarget(
         evaluation?.working ?? session.state,
@@ -1747,6 +1839,14 @@ export function summarizeCanvas(
     ...(modelControls ? { modelControls } : {}),
     ...(evaluation ? { exploration: evaluation.exploration } : {}),
     ...(targeting ? { trialTarget: targeting } : {}),
+    ...(discovery
+      ? {
+          jointTargetInputs: {
+            ...portion(discovery.inputs),
+            ...(discovery.study ? { study: discovery.study } : {}),
+          },
+        }
+      : {}),
     ...(joint ? { jointTarget: joint } : {}),
     ...(choices ? { exteriorSources: choices } : {}),
     ...(inspector ? { inspector } : {}),

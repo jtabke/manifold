@@ -1256,8 +1256,9 @@ assignment changes in one reviewed edit batch.
 Read `capabilities.canvas.jointTarget`. Discover each equation’s unit and
 editable drivers with `trialTarget: {output}`. Then pass `jointTarget` to
 `inspect_canvas` with one or more distinct result IDs and the input IDs
-allowed to move. Every listed input must drive at least one goal. Omit an
-input to lock it at its worksheet or trial value. To mirror the open search,
+allowed to move. Each must drive a goal or a requirement of the selected
+study. An omitted input keeps its worksheet or trial value unless a saved
+case overrides it. To mirror the open search,
 pass `attention.jointTarget` and the exact `attention.exploration` with its
 display-only `focus` flag removed.
 
@@ -1279,8 +1280,10 @@ and 1.5 A together. Replace the example IDs with the worksheet IDs.
 }
 ```
 
-Use each output’s display unit for its target and optional positive absolute
-tolerance. Use each input’s authored unit for its increasing bounds. Unit
+Use each output’s display unit for its target. The default `mode` is
+`target`, which accepts an optional positive absolute tolerance. Use
+`atLeast` or `atMost` for an inclusive bound and omit `tolerance`.
+Use each input’s authored unit for its increasing bounds. Unit
 labels are optional and must match when supplied. Read the effective
 `goals[].tolerance` and `inputs` from the response. The default tolerance is
 one millionth of the larger absolute value of the current result and the
@@ -1288,9 +1291,10 @@ target, or one millionth of a display unit if both are zero.
 
 Review each `solutions[]` entry as one design. Its `values` give the input
 IDs, values and assignment text to use together. Inspect `results[].achieved`
-and `met` for each goal. Only `matched: true` meets every goal within its
-tolerance. Check `checks` separately for worksheet requirements and unresolved
-values. The numerical search reports `evaluations` and can miss solutions.
+and `met` for each goal. Without a study, `matched: true` means that every
+goal is met on the worksheet. Inspect `checks` separately for worksheet
+requirements and unresolved values. The numerical search reports
+`evaluations` and can miss solutions.
 A near miss or an empty list does not establish infeasibility.
 
 Preview a chosen design with a second `inspect_canvas` call. Use one returned
@@ -1301,6 +1305,61 @@ that preview to evaluate saved study cases. The initial search and preview
 leave the worksheet unchanged. Use `exploration.trial.keepInputs` with a
 reviewed `saveScenario` or submit the requested assignment changes together
 in one document-guarded edit batch for review and a single Undo.
+
+#### Meet requirements across operating conditions
+
+Read `candidates.studies` with `{"candidates":{"ids":["<active scenario ID>"]}}`.
+Choose a saved Design Space plot. Discover the inputs that can affect the
+goals or the study’s requirements with a second read.
+
+```json
+{
+  "jointTargetInputs": {
+    "outputs": ["power-id", "current-id"],
+    "plot": "plot-id"
+  }
+}
+```
+
+Read `jointTargetInputs.items` using top-level `offset` and `limit` while
+`pagination.hasMore` is true. Each item lists the IDs it `drives` and its
+`current` value and suggested `low` and `high` bounds in the authored input
+unit. Saved variable bounds take precedence over automatic ranges. Supply
+the same `exploration` during discovery and search to use trial values.
+Omit `plot` to discover drivers for the goals alone.
+
+In `jointTargetInputs.study`, `constants` lists locked input IDs and
+`cases[].inputs` maps input IDs to overrides in **base units**. Choose one
+or more distinct case indices. Include `0` explicitly to require nominal
+operation. For example, search for one supply setting that delivers at
+least 10 W while drawing at most 1.95 A at nominal resistance and in two
+saved cases, subject to every saved requirement.
+
+```json
+{
+  "jointTarget": {
+    "goals": [
+      { "output": "power-id", "mode": "atLeast", "target": 10, "unit": "W" },
+      { "output": "current-id", "mode": "atMost", "target": 1.95, "unit": "A" }
+    ],
+    "inputs": [{ "input": "supply-id", "low": 11, "high": 16, "unit": "V" }],
+    "study": { "plot": "plot-id", "cases": [0, 1, 2] }
+  }
+}
+```
+
+With a study, `matched: true` requires **every selected case** to meet all
+goals and study requirements. Read each solution’s `cases[].pass`, `results`,
+`checks` and any `error`. An unresolved goal has `achieved: null` and fails.
+The solution’s own `results` and `checks` still describe the worksheet,
+even if nominal operation was omitted.
+
+To investigate a miss, pass `{"xray":{"id":"<failed output or check ID>"}}`
+to `inspect_canvas` for the worksheet dependencies. Match the failed ID
+against `items[].drives` and exclude inputs overridden in the failing
+case. A case override wins even when that driver is allowed to move.
+To try another driver, add its `input`, `low`, `high` and `unit` to
+`jointTarget.inputs` and repeat the read. Preview and review edits as above.
 
 ### Solve for a worksheet input
 

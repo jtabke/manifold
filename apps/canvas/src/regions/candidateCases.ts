@@ -48,7 +48,7 @@ export function tradeStudies(page: Page) {
   });
 }
 
-function reading(
+export function designCheckReading(
   p: Projection,
   check: DesignCheck,
   provisional: boolean | undefined,
@@ -176,7 +176,7 @@ export function candidateCases(
         name: c.name,
         pass: c.pass ?? undefined,
         checks: c.checks.map((check) =>
-          reading(p, check, provisional.get(check.id), i),
+          designCheckReading(p, check, provisional.get(check.id), i),
         ),
       };
       for (const [j, axis] of (["x", "y"] as const).entries()) {

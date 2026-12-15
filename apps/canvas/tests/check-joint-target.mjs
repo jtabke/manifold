@@ -5,7 +5,12 @@ import {
   previewValues,
   proposeValue,
 } from "../src/regions/exploration.ts";
-import { jointPoints, jointTarget } from "../src/regions/jointTarget.ts";
+import { setDesignSpace } from "../src/regions/designSpaceEdits.ts";
+import {
+  jointPoints,
+  jointTarget,
+  jointTargetInputs,
+} from "../src/regions/jointTarget.ts";
 
 function fixture(...expressions) {
   const session = new RegionSession();
@@ -277,6 +282,171 @@ function replay(page, solution) {
   );
   s.dispose();
 }
+{
+  const [
+    s,
+    drive,
+    load,
+    factor,
+    width,
+    limit,
+    amps,
+    power,
+    powerCheck,
+    widthCheck,
+  ] = fixture(
+    "drive=9 V",
+    "resistance=10 ohm",
+    "factor=1",
+    "width=0.5 mm",
+    "limit=20 W",
+    "amps=drive/resistance*factor",
+    "power=amps*drive",
+    "power<=limit",
+    "width>2 mm",
+  );
+  s.setResultDisplayUnit(power, "kW");
+  const plot = s.addPlot(amps, drive);
+  setDesignSpace(s, plot, {
+    variables: [{ id: drive, low: 8, high: 16, steps: 2 }],
+    objective: { id: amps, mode: "max" },
+    constants: [factor],
+    requirements: [powerCheck, widthCheck],
+    cases: [
+      { name: "Cold", inputs: { [load]: 12 } },
+      { name: "Hot", inputs: { [load]: 8 } },
+      { name: "Zero", inputs: { [load]: 0 } },
+      { name: "Reduced power", inputs: { [limit]: 8 } },
+    ],
+  });
+  const original = s.state;
+  const study = { plot, cases: [0, 1, 2] };
+  const inputs = [
+    { input: drive, low: 8, high: 16, unit: "V" },
+    { input: width, low: 0.5, high: 4, unit: "mm" },
+  ];
+  const goals = [
+    { output: amps, mode: "atLeast", target: 1, unit: "A" },
+    { output: power, mode: "atMost", target: 0.019, unit: "kW" },
+  ];
+  const solve = (fields = {}) =>
+    jointTarget(original, { study, inputs, goals, ...fields });
+  const plain = solve({ study: undefined, inputs: inputs.slice(0, 1) });
+  assert.ok(plain.solutions[0].matched);
+  assert.ok(Math.abs(plain.solutions[0].values[0].value - 10) < 1e-6);
+  assert.equal(plain.solutions[0].cases, undefined);
+  assert.deepEqual(
+    jointTargetInputs(original, [amps], plot).map((x) => x.input),
+    [drive, load, width, limit],
+  );
+  assert.deepEqual(
+    jointTargetInputs(original, [amps]).map((x) => x.input),
+    [drive, load, factor],
+  );
+  const result = solve();
+  assert.deepEqual(result, solve());
+  assert.deepEqual(result.study, study);
+  for (const [index, s] of result.solutions.entries()) {
+    for (const prior of result.solutions.slice(0, index))
+      assert.ok(
+        s.values.some(
+          (v, i) =>
+            Math.abs(v.value - prior.values[i].value) >
+            (inputs[i].high - inputs[i].low) * 1e-4,
+        ),
+      );
+  }
+  assert.ok(result.evaluations > 0 && result.evaluations <= 10000);
+  assert.deepEqual(
+    result.goals.map((g) => g.mode),
+    ["atLeast", "atMost"],
+  );
+  const [best] = result.solutions;
+  assert.ok(best.matched);
+  assert.ok(
+    best.values[0].value >= 12 && best.values[0].value <= Math.sqrt(152),
+  );
+  assert.ok(best.values[1].value > 2);
+  assert.deepEqual(
+    best.cases.map((c) => c.caseIndex),
+    study.cases,
+  );
+  assert.deepEqual(
+    best.cases.map((c) => c.name),
+    ["Nominal", "Cold", "Hot"],
+  );
+  const page = replay(original, best);
+  const actual = project(page).solved.values.get("drive").value;
+  for (const [i, c] of best.cases.entries()) {
+    const divisor = [10, 12, 8][i];
+    assert.ok(
+      c.pass && c.results.every((g) => g.met) && c.checks.every((v) => v.pass),
+    );
+    assert.equal(c.results[0].achieved, actual / divisor);
+    assert.ok(
+      Math.abs(c.results[1].achieved - ((actual / divisor) * actual) / 1000) <
+        1e-12,
+    );
+    assert.ok(c.checks[0].margin.includes("margin"));
+  }
+  // The trial can pass every requested target while a saved check fails.
+  const frozen = solve({ inputs: inputs.slice(0, 1) }).solutions[0];
+  assert.ok(
+    !frozen.matched &&
+      frozen.cases.every((c) => !c.pass && c.checks[1].pass === false),
+  );
+  const boundary = solve({ inputs: [inputs[0], { ...inputs[1], high: 2 }] })
+    .solutions[0];
+  assert.equal(boundary.matched, false);
+  assert.ok(boundary.cases.every((c) => !c.pass));
+  const impossible = solve({ study: { plot, cases: [1, 4] } }).solutions[0];
+  assert.equal(impossible.matched, false);
+  assert.ok(impossible.cases.some((c) => !c.pass));
+  const missing = solve({ study: { plot, cases: [3] } }).solutions[0];
+  assert.equal(missing.matched, false);
+  assert.equal(missing.cases[0].results[0].achieved, null);
+  assert.equal(missing.cases[0].checks[0].pass, undefined);
+  assert.ok(missing.cases[0].error);
+  // Case overrides always take precedence over the free input and cannot
+  // leak into the proposed worksheet assignment or another selected case.
+  const overridden = solve({
+    study: { plot, cases: [1] },
+    goals: [{ output: amps, target: 1.25 }],
+    inputs: [...inputs, { input: load, low: 4, high: 6 }],
+  }).solutions[0];
+  assert.equal(overridden.matched, true);
+  assert.ok(overridden.values[2].value <= 6);
+  assert.equal(overridden.results[0].met, false);
+  assert.ok(Math.abs(overridden.cases[0].results[0].achieved - 1.25) < 2e-6);
+  assert.equal(s.state, original);
+  for (const bad of [
+    ...[
+      null,
+      {},
+      { plot: "missing", cases: [0] },
+      ...[[], [-1], [5], [1, 1], [1.5], ["1"], [null], null].map((cases) => ({
+        plot,
+        cases,
+      })),
+    ].map((study) => ({ study })),
+    { inputs: [{ input: factor, low: 1, high: 2 }] },
+    { goals: [{ ...goals[0], mode: "min" }] },
+    { goals: [{ ...goals[0], mode: null }] },
+    { goals: [{ ...goals[0], tolerance: 0.01 }] },
+  ])
+    assert.throws(() => solve(bad));
+  const points = jointPoints(original, best);
+  applyTrial(
+    s,
+    points.map(({ input, value }) => proposeValue(original, input, value)),
+    false,
+  );
+  assert.equal(project(s.state).solved.values.get("drive").value, actual);
+  assert.equal(project(s.state).solved.values.get("resistance").value, 10);
+  s.undo();
+  assert.deepEqual(s.state, original);
+  s.dispose();
+}
 console.log(
-  "Joint targets, held inputs, scaled and offset units, feasible bands, branches, invalid requests, precision, exact checks and atomic Undo passed.",
+  "Joint targets, robust cases, directional bounds, held inputs, scaled and offset units, feasible bands, branches, invalid requests, precision, exact checks and atomic Undo passed.",
 );
