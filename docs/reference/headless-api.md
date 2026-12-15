@@ -62,6 +62,8 @@ to an open browser tab. Export returns the same native archive format used by th
 | `pinDesignSpace(plot, expectedDocumentId, readings?, at?)` | Create a live search panel and optional linked worksheet readings. Returns its region ID. |
 | `keepDesignPoint(plot, index, name, expectedDocumentId)` | Check a grid index, save its variable assignments in a named scenario and return the scenario ID. |
 | `models()` | Discover all current scalar model instances with public input/output metadata and computation requests. |
+| `worksheetComponents()` | Discover `documentId`, reusable `items` with revisions and compatible binding choices, `unavailable` reasons, and `placed` worksheet models with origin records. |
+| `insertWorksheetComponent(request, expectedDocumentId)` | Place an editable folded worksheet snapshot. Returns `id`, `instance`, `inputs`, `outputs` and an `upstream` array of included placements. Both port maps contain worksheet region IDs keyed by port ID. |
 | `describeModel(item)` | Describe one model, including units, defaults, bindings, projections, edit bounds, output references, and result status. |
 | `inspectModel(item)` | Read the lower-level scalar model instance, its definition, bindings, and selected revisions. |
 | `reference(item, selector?)` | Build a follow reference in this document; defaults to the whole item. |
@@ -77,7 +79,7 @@ to an open browser tab. Export returns the same native archive format used by th
 | `dispose()` | Cancel owned work and release the host. Idempotent; other operations reject afterward. |
 
 `Command`, `Document`, `Json`, `Reference`, `Scope`, `ModelFamily`, `ModelDescription`,
-`HeadlessErrorCode`, `HeadlessOptions`, `HeadlessWorkspace`, `HeadlessEdits`, `WorksheetPosition`,
+`HeadlessErrorCode`, `HeadlessOptions`, `HeadlessWorkspace`, `HeadlessEdits`, `WorksheetPosition`, `WorksheetComponentRequest`,
 `DesignSpace`, `DesignQuery`, `DesignPreview`, `AdaptivePreview`, `EngineeringProblem`, `EngineeringProblemSettings` and `WorksheetSnapshot` types are exported by the entry point. Advanced callers can use
 `@manifold/foundation` for selectors, reference contracts, and immutable collection helpers.
 For example, `workspace.reference(instanceId, modelPort("force"))` projects a public model
@@ -136,7 +138,7 @@ New equations use mathematics v3. Updates and imports preserve each region's ver
 the same distinct `enableScientificMath` and `enableScientificMathV3` operations.
 
 The transaction callback receives `createEquation`, `updateEquation`, `createNote`,
-`updateNote`, `enableScientificMath`, `enableScientificMathV3`, `createModel`, `setModelInput`,
+`updateNote`, `enableScientificMath`, `enableScientificMathV3`, `createModel`, `setModelInput`, `insertWorksheetComponent`,
 `createPlot`, `saveEngineeringProblem`, `removeEngineeringProblem`, `keepProblemDesign`, `keepProblemPoint`,
 `setDesignSpace`, `pinDesignSpace` and `keepDesignPoint`. They use the staged document and need no
 individual document IDs. Do not call the live workspace, perform I/O, or start execution
@@ -144,6 +146,12 @@ inside the callback. Calls to the live workspace (including nested transactions/
 are rejected. Returned promises/thenables are rejected as `INVALID_INPUT`; scoped editor
 methods reject after the callback exits, so an async continuation cannot publish through it.
 This cannot undo arbitrary external effects performed by user callback code.
+
+For `edits.insertWorksheetComponent(request)` use a `WorksheetComponentRequest`
+with `instance`, `revision`, `prefix` and optional `bindings` and `at`.
+See [component placement](cli.md#reuse-a-model-in-a-worksheet) for the binding
+and snapshot semantics. In TypeScript pass the actual IDs returned by earlier
+edits, such as `support.outputs.force`, directly to later operations.
 
 A thrown callback or any rejected scoped edit aborts the whole transaction, **even if the
 callback catches the edit error**. There is no partial commit, savepoint, or intermediate

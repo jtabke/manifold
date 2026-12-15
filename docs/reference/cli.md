@@ -51,6 +51,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `design-space` | `FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J] [--case N or all] [--offset N --limit N]` | Sample the continuous bounds of a named problem without evaluating its grid. |
 | `design-space` | `FILE --problem ID --adaptive N [--stress] --improvements [--expansion FRACTION] [--improvement-inputs ID,ID]` | Screen one change at a time when no sampled design meets every check and goal limit across all cases. |
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
+| `worksheet-components` | `FILE` | Reusable scalar instances with port choices, unavailable instances, and previously placed worksheet copies. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. |
 | `validate` | `FILE [--strict]` | Admission/content report; strict mode exits 3 when issues exist. |
@@ -133,6 +134,7 @@ for an example. Each edit has an `operation` and its fields:
 | `keepProblemDesign` | `problem`, `inputs`, `name` | `stress: true` to recheck the saved plan |
 | `keepDesignPoint` | `problem` or `plot`, `index`, `name` | None |
 | `createModel` | `family` | `as` |
+| `insertWorksheetComponent` | `instance`, `revision`, `prefix` | `bindings`, `at`, `as` |
 | `setModelInput` | `model`, `input`, `value` | None |
 
 `at` has finite canvas coordinates `{ x, y }`. Text must be nonempty and within 5,000
@@ -159,6 +161,47 @@ All edits publish through one existing headless transaction: one accepted root a
 in-process Undo step. Any rejected operation aborts the entire batch. Stale document IDs
 reject before edits. A successful edit may retain incomplete/unresolved source as a draft,
 just as the canvas does; editing success does not mean the mathematics is valid.
+
+## Reuse a model in a worksheet
+
+Run `worksheet-components FILE`. Inspect `items` for available instances, input
+ports and compatible `choices`, and `unavailable` for exclusions. Copy the
+instance ID and its current revision into the edit. The suggested prefix avoids
+existing names. A custom prefix must match `[A-Za-z][A-Za-z0-9_]*` and leave
+the generated symbols unique. The returned output symbols use the suggested prefix.
+
+To reuse a spring model and drive it from a live worksheet quantity, replace the
+instance and revision placeholders below with the values from discovery.
+
+```json
+[
+  { "operation": "createEquation", "text": "stroke = 3 mm", "as": "stroke" },
+  {
+    "operation": "insertWorksheetComponent",
+    "instance": "spring-instance-id",
+    "revision": "instance-revision-id",
+    "prefix": "front",
+    "bindings": { "displacement": "$stroke" },
+    "as": "support"
+  },
+  { "operation": "createPlot", "input": "$stroke", "output": "$support.outputs.force" }
+]
+```
+
+`bindings` maps input port IDs to worksheet region IDs or earlier aliases.
+Omit an input to keep its current value, capture a CSV observation as a value,
+or include its linked upstream model. A shared upstream instance appears once
+per insertion. Subsequent changes to the scalar models leave these editable
+worksheet copies alone. Worksheet links remain live.
+
+`$support` names the folded model. Use `$support.inputs.PORT` or
+`$support.outputs.PORT` as region IDs in later edits in the same batch,
+including bindings on another component and objectives in a design problem.
+The accepted `aliases` map omits the leading dollar sign. Reinspect
+`worksheet-components FILE` for `placed` models, their current ports and
+`componentOrigin`. Its instance, revision, definition, definition revision
+and source-row-to-region mapping record the original placement. Inspect
+`worksheet FILE` for current equations and values after local edits.
 
 ## Design Space
 

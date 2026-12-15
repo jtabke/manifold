@@ -1,0 +1,111 @@
+.im-component {
+  box-sizing: border-box;
+  width: min(510px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid var(--canvas-border);
+  border-radius: 14px;
+  box-shadow: 0 20px 90px var(--canvas-shadow);
+  background: var(--canvas-surface);
+  color: var(--canvas-text);
+  font: 14px/1.45 var(--font-body, sans-serif);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.im-component::backdrop {
+  background: var(--canvas-backdrop);
+}
+.im-component :is(header, footer, .im-symbols) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.im-component header {
+  padding: 18px 22px 0;
+}
+.im-component h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.im-component svg {
+  color: var(--canvas-accent);
+  flex-shrink: 0;
+}
+.im-component section {
+  padding: 12px 22px 18px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.im-component p {
+  margin: 0;
+  color: var(--canvas-muted);
+}
+.im-component label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 12px;
+  align-items: center;
+}
+.im-component fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.im-component fieldset label {
+  margin-top: 8px;
+}
+.im-component legend {
+  padding: 0;
+  font-weight: 600;
+}
+.im-component :is(select, input) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  padding: 8px;
+  background: var(--canvas-bg);
+  border: 1px solid var(--canvas-border);
+  border-radius: 6px;
+}
+.im-component .im-symbols {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.im-symbols code {
+  background: var(--canvas-success-tint);
+  color: var(--canvas-success);
+  padding: 3px 8px;
+  border-radius: 5px;
+}
+.im-component [role="alert"] {
+  color: var(--canvas-danger);
+  padding: 0 22px 16px;
+}
+.im-component footer {
+  padding: 14px 22px;
+  justify-content: flex-end;
+  border-top: 1px solid var(--canvas-border);
+}
+.im-component footer button {
+  padding: 8px 12px;
+  border-radius: 7px;
+}
+.im-component footer button[type="submit"],
+.im-card button.im-use-worksheet {
+  background: var(--canvas-accent-strong);
+  border-color: var(--canvas-accent-strong);
+  color: var(--canvas-on-accent);
+}
+.im-component footer button[type="submit"]:hover,
+.im-card button.im-use-worksheet:hover {
+  filter: brightness(1.15);
+}
+@media (max-width: 450px) {
+  .im-component label {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}

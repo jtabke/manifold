@@ -33,7 +33,9 @@ export function IndependentModels({
   move,
   editBuffers,
   askAgent,
+  useInWorksheet,
 }: {
+  useInWorksheet: (instance: string) => void;
   views: readonly f.View[];
   session: RegionSession;
   askAgent?: (id: string, at: Point) => void;
@@ -53,6 +55,7 @@ export function IndependentModels({
       move={move}
       editBuffers={editBuffers}
       askAgent={askAgent}
+      useInWorksheet={useInWorksheet}
     />
   ));
 }
@@ -65,7 +68,9 @@ function ModelCard({
   move,
   editBuffers,
   askAgent,
+  useInWorksheet,
 }: {
+  useInWorksheet: (instance: string) => void;
   session: RegionSession;
   askAgent?: (id: string, at: Point) => void;
   view: f.View;
@@ -457,6 +462,14 @@ function ModelCard({
         >
           Compute model
         </button>
+        {!alternative && !activePreview && (
+          <button
+            className="im-use-worksheet"
+            onClick={() => run(() => useInWorksheet(instance))}
+          >
+            Use in worksheet
+          </button>
+        )}
         {activePreview && (
           <>
             <button

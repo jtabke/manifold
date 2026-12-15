@@ -952,6 +952,20 @@ Checks include internal requirements and those that reference exposed outputs.
 Use the original region IDs to inspect or update equations in either presentation.
 Independent scalar model instances have a separate `inspect_model` interface.
 
+To use a scalar model inside the worksheet, call `inspect_canvas` with
+`worksheetComponents:true`. Page `worksheetComponents.items` and
+`worksheetComponents.unavailable.items` with `offset` and `limit`. Review
+the suggested prefix, output symbols and each input's choices. Submit
+`insertWorksheetComponent` with the inspected `instance`, `revision`, a
+unique `prefix` and optional `bindings`, `at` and `as`. The
+[placement example](cli.md#reuse-a-model-in-a-worksheet) also works in
+`batch.edits`. Worksheet links remain live. Omitted ports retain values,
+capture observations or include upstream models in the editable snapshot.
+Later scalar model edits leave the worksheet copy unchanged. Read each
+`worksheetModels[].componentOrigin` for the source instance and definition
+revisions and original row ID mapping. Inspect the current worksheet equations
+before editing or interpreting the resulting design study.
+
 To create a folded worksheet model, choose members from a single scope, keep
 visual groups together and expose all crossing dependencies. Create visual groups
 within one scope, keeping parent cards separate from their members. Use the artifact

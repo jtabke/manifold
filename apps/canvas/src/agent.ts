@@ -86,6 +86,14 @@ const operations = {
     name: { ...string, maxLength: 80 },
   },
   createModel: { family: { enum: Object.keys(modelFamilies) }, as: alias },
+  insertWorksheetComponent: {
+    instance: string,
+    revision: string,
+    prefix: { ...string, pattern: "^[A-Za-z][A-Za-z0-9_]*$" },
+    bindings: { type: "object", additionalProperties: string },
+    at: position,
+    as: alias,
+  },
   setModelInput: {
     model: string,
     input: string,
@@ -107,6 +115,7 @@ const required = {
   keepProblemDesign: ["problem", "inputs", "name"],
   keepDesignPoint: ["index", "name"],
   createModel: ["family"],
+  insertWorksheetComponent: ["instance", "revision", "prefix"],
   setModelInput: ["model", "input", "value"],
 } as const;
 
@@ -119,6 +128,7 @@ export function agentCapabilities() {
       "create",
       "inspect",
       "worksheet",
+      "worksheet-components",
       "design-space",
       "models",
       "model",
@@ -132,6 +142,8 @@ export function agentCapabilities() {
       default: "full",
       compactCommands: ["inspect", "worksheet", "models", "model"],
       regionFilter: "worksheet --region ID",
+      worksheetComponents:
+        "Use worksheet-components FILE for items with instance, revision, suggested prefix, outputs and per-input compatible worksheet choices. Inspect unavailable for exclusions and placed[].componentOrigin for historical revision and row IDs. insertWorksheetComponent {instance,revision,prefix,bindings?,at?,as?} creates a folded editable snapshot. Bindings map input port IDs to live worksheet IDs. Omitted ports keep current values, capture observations as values or bring linked models along. Later scalar model edits do not change the worksheet. With as:drive, use $drive.inputs.PORT and $drive.outputs.PORT in subsequent ID fields. Use design-space to explore the resulting worksheet.",
       problems:
         "Use design-space FILE to discover problems and worksheet options. saveEngineeringProblem {name,space,limits?,stress?,id?,as?} creates a named problem without a plot or replaces one by id. Omit id for creation, as only on create. Omitting stress or limits clears each omitted setting. Stress uses {ranges:[{input,low,high,unit?}],samples,seed,corners?} with additive deviations in authored input units. Limits use objective IDs and base-unit scores, minimum for max, maximum for min or absolute target error. Inspect with design-space FILE --problem ID for explorer matches under the saved limits and case, plus all-case results. keepDesignPoint {problem,index,name} rechecks all cases, independently of filters. removeEngineeringProblem {id} removes that definition and its investigations.",
       adaptivePreviewSchema,
@@ -220,7 +232,7 @@ export function agentCapabilities() {
       additionalProperties: false,
     },
     aliases:
-      "Optional 'as' names on creation; refer to earlier creations with '$name' in region/model/plot/problem references, plot input and output IDs, design variable, objective and requirement IDs, and case or problem input keys. Names match [A-Za-z][A-Za-z0-9_-]* and must be unique per batch.",
+      "Optional 'as' names on creation; refer to earlier creations with '$name' in region/model/plot/problem references, plot input and output IDs, design variable, objective and requirement IDs, and case or problem input keys. Component bindings accept aliases as values. Use $name.inputs.PORT and $name.outputs.PORT for a placed component. Names match [A-Za-z][A-Za-z0-9_-]* and must be unique per batch.",
   });
 }
 
@@ -297,6 +309,13 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             value.some((v) => typeof v !== "string" || !v.length)
           )
             invalid("Expected worksheet output IDs");
+        } else if (field === "bindings") {
+          if (
+            Object.values(record(value)).some(
+              (v) => typeof v !== "string" || !v,
+            )
+          )
+            invalid("Bind each component input to a worksheet ID");
         } else if (field === "stress" && operation === "keepProblemDesign") {
           if (typeof value !== "boolean")
             invalid("Expected a boolean stress flag.");
@@ -417,6 +436,29 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
               edit.name as string,
             );
           break;
+        case "insertWorksheetComponent": {
+          const placed = editor.insertWorksheetComponent({
+            instance: target(edit.instance as string),
+            revision: edit.revision as string,
+            prefix: edit.prefix as string,
+            ...(at && { at }),
+            ...(edit.bindings !== undefined && {
+              bindings: Object.fromEntries(
+                Object.entries(edit.bindings as Record<string, string>).map(
+                  ([port, source]) => [port, target(source)],
+                ),
+              ),
+            }),
+          });
+          created = placed.id;
+          // Creation aliases cannot contain dots, so port paths never shadow
+          // another creation, even if an input is also an output.
+          if (edit.as)
+            for (const kind of ["inputs", "outputs"] as const)
+              for (const [port, id] of Object.entries(placed[kind]))
+                aliases[`${edit.as}.${kind}.${port}`] = id;
+          break;
+        }
         case "createModel":
           created = editor.createModel(
             edit.family as keyof typeof modelFamilies,

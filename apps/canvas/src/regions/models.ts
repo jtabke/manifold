@@ -46,6 +46,14 @@ export type NestedModel = {
   members: string[];
   inputs: string[];
   outputs: string[];
+  /** Historical IDs at placement. Later worksheet edits never follow or mutate the source. */
+  componentOrigin?: {
+    instance: string;
+    revision: string;
+    definition: string;
+    definitionRevision: string;
+    rows: Record<string, string>;
+  };
   /** Optional visual annotations. They never classify physics or establish bindings. */
   presentation?: {
     /** A persistent compact exterior. Entering the model still opens its worksheet. */
@@ -280,6 +288,28 @@ export function validateModels(page: Page, representationIds: string[] = []) {
     const inside = modelContents(page, m.members);
     if (m.outputs.some((id) => !inside.has(id)))
       throw Error("Model outputs must belong to its contents.");
+    const origin = m.componentOrigin;
+    if (
+      origin !== undefined &&
+      (!origin ||
+        typeof origin !== "object" ||
+        ![
+          origin.instance,
+          origin.revision,
+          origin.definition,
+          origin.definitionRevision,
+        ].every(
+          (id) => typeof id === "string" && id.length > 0 && id.length <= 256,
+        ) ||
+        !origin.rows ||
+        typeof origin.rows !== "object" ||
+        Array.isArray(origin.rows) ||
+        Object.keys(origin.rows).length > 32 ||
+        !Object.entries(origin.rows).every(
+          ([row, id]) => /^[A-Za-z][A-Za-z0-9_-]{0,60}$/.test(row) && safe(id),
+        ))
+    )
+      throw Error("Invalid worksheet component origin.");
     validateModelPresentation(m);
     for (const id of [...m.inputs, ...m.outputs])
       if (

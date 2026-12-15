@@ -89,6 +89,14 @@ with `results.selected.pass` across all cases before recommending a point.
 `results.probe.vsHeld` shows what changed from the held design. The file interface covers
 worksheet text, response plots, design searches and scalar models.
 
+To include an existing scalar model in a design search, run
+`node apps/canvas/tools/manifold.mjs worksheet-components design.json` or
+pass `worksheetComponents:true` to `inspect_canvas`. Use
+[`insertWorksheetComponent`](../reference/cli.md#reuse-a-model-in-a-worksheet)
+to connect the selected ports to worksheet quantities. Explain which inputs
+are live and which values were captured. Recheck the resulting worksheet
+before using its inputs and objectives in a study.
+
 Compact discovery reduces provenance noise without changing the default full JSON contract.
 For full dimensions, selectors or evidence provenance, omit `--compact` and focus on
 `model design.json --model '<id>'` or `worksheet design.json --region '<id>'`. Read the

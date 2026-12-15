@@ -128,6 +128,11 @@ export function canvasTools(
             required: ["id"],
             additionalProperties: false,
           },
+          worksheetComponents: {
+            const: true,
+            description:
+              "Page reusable scalar model instances, revisions, prefix suggestions, input bindings and output symbols for insertWorksheetComponent.",
+          },
           problems: {
             const: true,
             description:

@@ -5,6 +5,11 @@ import { archive, decodeWorkspace } from "./regions/artifacts.ts";
 import { canvasSchemas } from "./regions/app/canvasDocument.ts";
 import { exportJsonCanvas } from "./regions/app/jsonCanvasExport.ts";
 import { modelReference } from "./regions/modelCommands.ts";
+import {
+  discoverWorksheetComponents,
+  type WorksheetComponentRequest,
+} from "./regions/worksheetComponents.ts";
+export type { WorksheetComponentRequest } from "./regions/worksheetComponents.ts";
 import type { ModelFamily } from "./regions/modelFamilies.ts";
 import {
   createHeadlessEdits,
@@ -315,6 +320,29 @@ function host(session: RegionSession, ownsSession = true) {
     worksheet() {
       check();
       return headlessOperation("worksheet", () => worksheetSnapshot(session));
+    },
+    worksheetComponents() {
+      check();
+      return headlessOperation("worksheetComponents", () =>
+        f.freeze({
+          documentId: session.document.id,
+          ...discoverWorksheetComponents(session),
+          placed: (session.state.models ?? []).flatMap(
+            ({ id, name, inputs, outputs, componentOrigin }) =>
+              componentOrigin
+                ? [{ id, name, inputs, outputs, componentOrigin }]
+                : [],
+          ),
+        }),
+      );
+    },
+    insertWorksheetComponent(
+      request: WorksheetComponentRequest,
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.insertWorksheetComponent(request),
+      );
     },
     designs() {
       check();

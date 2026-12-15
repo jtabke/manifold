@@ -1,0 +1,235 @@
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { editWorkspace } from "manifold-canvas/agent";
+import { bindLiveWorkspace } from "../src/headless.ts";
+import { createCanvasAssistant } from "../src/regions/assistant.ts";
+import { RegionSession } from "../src/regions/document.ts";
+import { runJson } from "./agent-test-cli.mjs";
+
+const session = new RegionSession();
+const workspace = bindLiveWorkspace(session);
+const assistant = createCanvasAssistant(session);
+const dir = await mkdtemp(join(tmpdir(), "manifold-component-"));
+const cli = fileURLToPath(new URL("../tools/manifold.mjs", import.meta.url));
+const call = (name, args = {}) => assistant.tool("components", name, args);
+const operation = "insertWorksheetComponent";
+assistant.begin("components");
+try {
+  const { spring, scale, force, distance } = workspace.transaction(
+    workspace.read().id,
+    (editor) => ({
+      spring: editor.createModel("spring"),
+      scale: editor.createModel("scale"),
+      force: editor.createEquation("load = 7 N"),
+      distance: editor.createEquation("travel = 5 mm"),
+    }),
+  );
+  const before = workspace.read();
+  const caps = call("capabilities");
+  assert.match(caps.canvas.worksheetComponents, /worksheetComponents:true/);
+  assert.ok(caps.commands.includes("worksheet-components"));
+  const schema = caps.editSchema.properties.edits.items.oneOf.find(
+    (s) => s.properties.operation.const === operation,
+  );
+  assert.deepEqual(schema.required, [
+    "operation",
+    "instance",
+    "revision",
+    "prefix",
+  ]);
+  assert.equal(schema.properties.bindings.additionalProperties.type, "string");
+
+  const inspect = (offset) =>
+    call("inspect_canvas", { worksheetComponents: true, offset, limit: 1 })
+      .worksheetComponents;
+  assert.throws(() => call("inspect_canvas", { worksheetComponents: false }));
+  assert.equal(inspect(0).pagination.hasMore, true);
+  const items = [...inspect(0).items, ...inspect(1).items];
+  const available = workspace.worksheetComponents();
+  assert.deepEqual(items, available.items);
+  assert.deepEqual(available.unavailable, []);
+  const source = items.find((item) => item.instance === spring);
+  const displacement = source.inputs.find(
+    (input) => input.id === "displacement",
+  );
+  assert.ok(displacement.choices.some((c) => c.id === distance));
+  assert.ok(!displacement.choices.some((c) => c.id === force));
+  assert.ok(
+    source.outputs
+      .find((port) => port.id === "force")
+      .symbol.startsWith(source.prefix + "_"),
+  );
+  const root = {
+    operation,
+    instance: spring,
+    revision: source.revision,
+    prefix: "front",
+    as: "support",
+    bindings: { displacement: distance },
+  };
+  const batch = (...edits) => ({ expectedDocumentId: before.id, edits });
+  const propose = (...edits) =>
+    call("prepare_edit", {
+      explanation: "Compare spring loads across the available travel.",
+      batch: batch(...edits),
+    });
+  for (const invalid of [
+    { revision: "stale" },
+    { prefix: "a+b" },
+    { bindings: { unknown: force } },
+    { bindings: { displacement: force } },
+    { bindings: { displacement: 9 } },
+    { bindings: [] },
+    { bindings: { displacement: "$forward" } },
+    { extra: true },
+  ]) {
+    const edits = [
+      { operation: "createNote", text: "Do not retain this note" },
+      { ...root, ...invalid },
+    ];
+    assert.throws(() => propose(...edits));
+    assert.throws(() => editWorkspace(workspace, batch(...edits)));
+    assert.equal(workspace.read(), before);
+  }
+
+  // Build, wire, and study two reusable models in one publication. The design
+  // variable is a new local input. The second component consumes the first.
+  const edits = [
+    { operation: "createEquation", text: "stroke = 3 mm", as: "stroke" },
+    { ...root, bindings: { displacement: "$stroke" } },
+    {
+      operation,
+      instance: scale,
+      revision: items.find((item) => item.instance === scale).revision,
+      prefix: "rear",
+      as: "lever",
+      bindings: { load: "$support.outputs.force" },
+    },
+    {
+      operation: "saveEngineeringProblem",
+      name: "Leverage",
+      as: "study",
+      space: {
+        variables: [{ id: "$lever.inputs.factor", low: 1, high: 3, steps: 3 }],
+        objective: { id: "$lever.outputs.force", mode: "max" },
+        requirements: [],
+        cases: [],
+      },
+    },
+  ];
+  const original = join(dir, "original.manifold"),
+    changes = join(dir, "changes.json"),
+    placed = join(dir, "placed.manifold");
+  await writeFile(original, workspace.export());
+  await writeFile(changes, JSON.stringify(batch(...edits)));
+  const discovery = runJson(cli, ["worksheet-components", original]);
+  assert.equal(discovery.documentId, before.id);
+  assert.deepEqual(discovery.items, items);
+  const { aliases } = runJson(cli, [
+    "edit",
+    original,
+    "--changes",
+    changes,
+    "--output",
+    placed,
+  ]);
+  const worksheet = runJson(cli, ["worksheet", placed]);
+  const output = worksheet.regions.find(
+    (r) => r.id === aliases["lever.outputs.force"],
+  );
+  assert.equal(output.quantity.value, 60);
+  assert.equal(output.quantity.unit, "N");
+  const copy = runJson(cli, ["worksheet-components", placed]).placed.find(
+    (m) => m.id === aliases.lever,
+  );
+  assert.equal(copy.componentOrigin.instance, scale);
+  assert.equal(copy.componentOrigin.rows.force, output.id);
+  const design = runJson(cli, [
+    "design-space",
+    placed,
+    "--problem",
+    aliases.study,
+  ]);
+  assert.equal(design.results.best.value, 90);
+
+  const proposal = propose(...edits);
+  assert.equal(proposal.status, "pending");
+  assert.equal(workspace.read(), before);
+  assert.equal(proposal.diff.canvas.worksheetModels.length, 2);
+  assistant.apply(proposal.id);
+  const { worksheetModels, problems } = call("inspect_canvas", {
+    problems: true,
+  });
+  assert.equal(worksheetModels.length, 2);
+  assert.ok(
+    worksheetModels.every((m) => m.folded && m.unresolvedIds.length === 0),
+  );
+  const support = worksheetModels.find(
+    (m) => m.componentOrigin.instance === spring,
+  );
+  assert.equal(support.componentOrigin.revision, source.revision);
+  assert.equal(support.componentOrigin.rows.force, support.outputs[0]);
+  const problem = problems.items[0];
+  assert.ok(
+    worksheetModels.some((m) => m.outputs.includes(problem.space.objective.id)),
+  );
+  const search = () => workspace.designSpace({ problem: problem.id }).results;
+  assert.equal(search().best.value, 90);
+  const stroke = workspace
+    .worksheet()
+    .regions.find((r) => r.name === "stroke").id;
+  workspace.updateEquation(stroke, "stroke = 4 mm", workspace.read().id);
+  assert.equal(search().best.value, 120);
+  workspace.undo(workspace.read().id);
+  workspace.undo(workspace.read().id);
+  assert.deepEqual(
+    workspace.worksheet().regions.map((r) => r.id),
+    [force, distance],
+  );
+  assert.equal(session.state.models?.length ?? 0, 0);
+  assert.equal(session.state.problems?.length ?? 0, 0);
+  const request = {
+    instance: spring,
+    revision: source.revision,
+    prefix: source.prefix,
+    bindings: { displacement: distance },
+  };
+  const reviewed = workspace.worksheetComponents();
+  const direct = workspace.insertWorksheetComponent(
+    request,
+    reviewed.documentId,
+  );
+  assert.deepEqual(direct.upstream, []);
+  assert.equal(workspace.worksheetComponents().placed[0].id, direct.id);
+  assert.throws(
+    () => workspace.insertWorksheetComponent(request, reviewed.documentId),
+    { code: "STALE_DOCUMENT" },
+  );
+  workspace.setModelInput(spring, "stiffness", 15, workspace.read().id);
+  assert.equal(
+    workspace.worksheet().regions.find((r) => r.id === direct.outputs.force)
+      .quantity.value,
+    50,
+    "The worksheet snapshot stays independent of later scalar model edits",
+  );
+  assert.throws(
+    () =>
+      workspace.insertWorksheetComponent(
+        { ...request, prefix: "other" },
+        workspace.read().id,
+      ),
+    /revision/,
+  );
+  console.log(
+    "Component discovery, revision checks, atomic CLI and reviewed assembly, live search and Undo pass.",
+  );
+} finally {
+  assistant.end("components");
+  assistant.close();
+  workspace.dispose();
+  session.dispose();
+  await rm(dir, { recursive: true, force: true });
+}

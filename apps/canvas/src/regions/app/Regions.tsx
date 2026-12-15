@@ -4320,7 +4320,7 @@ export default function Regions({
     }
     return at;
   };
-  const focusLiveView = (id: string) => {
+  const focusCreatedObject = (id: string) => {
     setCanvasSelection([]);
     setSelected(id);
     setAreaSelection(id);
@@ -4344,7 +4344,7 @@ export default function Regions({
         placeLiveView(view),
         hierarchy.scope,
       );
-      focusLiveView(id);
+      focusCreatedObject(id);
     } catch (e) {
       setMessage((e as Error).message);
     }
@@ -7812,6 +7812,8 @@ export default function Regions({
                           session={session}
                           buffers={editBuffers}
                           models={independentViews}
+                          finishInputs={workspaceEdits.finish}
+                          componentCreated={focusCreatedObject}
                           analyses={analysisFrames}
                           optimizations={optimizationFrames}
                           responses={optimizationResponses}
@@ -8168,7 +8170,7 @@ export default function Regions({
                         );
                       }
                     });
-                    if (created) focusLiveView(created);
+                    if (created) focusCreatedObject(created);
                   }}
                 />
               )}

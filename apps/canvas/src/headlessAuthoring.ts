@@ -15,6 +15,10 @@ import {
   setModelInput,
 } from "./regions/modelCommands.ts";
 import { modelFamilies, type ModelFamily } from "./regions/modelFamilies.ts";
+import {
+  insertWorksheetComponent,
+  type WorksheetComponentRequest,
+} from "./regions/worksheetComponents.ts";
 import { HeadlessError, headlessOperation } from "./headlessErrors.ts";
 import {
   designGridIssue,
@@ -435,6 +439,11 @@ export function createHeadlessEdits(
     keepDesignPoint(plot: string, index: number, name: string) {
       return run("keepDesignPoint", () =>
         keepDesignPoint(session, plot, index, name),
+      );
+    },
+    insertWorksheetComponent(request: WorksheetComponentRequest) {
+      return run("insertWorksheetComponent", () =>
+        insertWorksheetComponent(session, request),
       );
     },
     createModel(family: ModelFamily) {

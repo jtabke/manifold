@@ -52,6 +52,7 @@ import {
 export { canvasMethods } from "../foundationModels.ts";
 import {
   canvasSchemas,
+  canvasResources as resources,
   ownedSchemas,
   ownedRenderer,
   ownedItem,
@@ -113,12 +114,7 @@ function worksheetItems(doc: f.Document): WorksheetMembers {
   return index;
 }
 const uid = (prefix: string) => prefix + ":" + crypto.randomUUID();
-const resources: f.Resources = Object.freeze({
-  read: () => ({
-    status: "unavailable" as const,
-    reason: "Canvas sources are retained inline by this compatibility adapter",
-  }),
-});
+
 /** Legacy optional undefined fields are omitted; all other non-JSON values reject. */
 function plain(value: unknown, ancestors = new Set<object>()): f.Json {
   if (value === null || typeof value !== "object") {

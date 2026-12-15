@@ -135,3 +135,35 @@
 .im-editor [role="alert"] {
   color: #a43122;
 }
+
+/* Match the source card to the folded worksheet component beside it. */
+.im-card[data-independent-model] {
+  background: var(--canvas-surface);
+  color: var(--canvas-text);
+  border-color: var(--canvas-border);
+  box-shadow: 0 3px 12px var(--canvas-shadow);
+
+  & > header :is(span, strong) {
+    overflow-wrap: anywhere;
+  }
+  & :is(header span, .im-meaning, .im-status, .im-input small, output small) {
+    color: var(--canvas-muted);
+  }
+  & .im-input {
+    border-color: var(--canvas-border);
+  }
+  & .im-input :is(input, select, fieldset) {
+    background: var(--canvas-bg);
+    border-color: var(--canvas-border);
+  }
+  & button:not(.im-use-worksheet, .im-editor *) {
+    background: var(--canvas-surface-soft);
+    border-color: var(--canvas-border);
+  }
+  & button:not(.im-use-worksheet, .im-editor *):hover {
+    border-color: var(--canvas-accent);
+  }
+  & > [role="alert"] {
+    color: var(--canvas-danger);
+  }
+}

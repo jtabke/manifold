@@ -1,5 +1,7 @@
 import type { Revision, View } from "@manifold/foundation";
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
+import { worksheetComponent } from "../worksheetComponents";
+import { WorksheetComponentDialog } from "./WorksheetComponentDialog";
 import { IndependentModels } from "./IndependentModels";
 import { ModelAnalyses } from "./ModelAnalyses";
 import { ModelOptimizations } from "./ModelOptimizations";
@@ -11,14 +13,20 @@ export default function ModelPanels({
   optimizations,
   responses,
   askAgent,
+  finishInputs,
+  componentCreated,
   ...ports
 }: Omit<ComponentProps<typeof ModelAnalyses>, "views"> & {
+  finishInputs: () => boolean;
+  componentCreated: (id: string) => void;
   models: readonly View[];
   analyses: readonly View[];
   optimizations: readonly View[];
   responses: readonly Revision[];
   askAgent: ComponentProps<typeof IndependentModels>["askAgent"];
 }) {
+  const [component, setComponent] =
+    useState<ReturnType<typeof worksheetComponent>>();
   return (
     <>
       <ModelOptimizations
@@ -35,7 +43,21 @@ export default function ModelPanels({
         editBuffers={ports.buffers}
         views={models}
         askAgent={askAgent}
+        useInWorksheet={(instance) => {
+          if (!finishInputs())
+            throw Error("Finish editing inputs before placing a component.");
+          setComponent(worksheetComponent(ports.session, instance));
+        }}
       />
+      {component && (
+        <WorksheetComponentDialog
+          source={component}
+          session={ports.session}
+          buffers={ports.buffers}
+          close={() => setComponent(undefined)}
+          created={componentCreated}
+        />
+      )}
     </>
   );
 }

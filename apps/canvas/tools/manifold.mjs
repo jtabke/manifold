@@ -11,6 +11,7 @@ Usage: manifold <command> [workspace.json] [options]
   create --output FILE                 Create an empty native workspace
   inspect FILE [--compact]             Inspect worksheet, models and result currency
   worksheet FILE [--region ID] [--compact]  Inspect worksheet source and derived values
+  worksheet-components FILE            List reusable models, ports and compatible worksheet sources
   design-space FILE [--plot ID|--problem ID [--offset N --limit N] [--index N] [--case N|all]]
                                        Discover settings or query a saved design grid
   design-space FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J]
@@ -48,6 +49,7 @@ function parse(args) {
     create: ["output"],
     inspect: ["compact"],
     worksheet: ["region", "compact"],
+    "worksheet-components": [],
     "design-space": [
       "plot",
       "problem",
@@ -325,6 +327,9 @@ async function main() {
         }
         break;
       }
+      case "worksheet-components":
+        data = workspace.worksheetComponents();
+        break;
       case "design-space":
         data = workspace.designSpace(
           options.problem ? { problem: options.problem } : options.plot,

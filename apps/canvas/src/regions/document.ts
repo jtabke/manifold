@@ -1,4 +1,8 @@
 import {
+  planWorksheetComponent,
+  type WorksheetComponentRequest,
+} from "./worksheetComponents.ts";
+import {
   planEngineeringProblemEdit,
   type EngineeringProblemEdit,
   type EngineeringProblem,
@@ -2606,6 +2610,19 @@ export class RegionSession {
       !at,
     );
     return id;
+  }
+  insertWorksheetComponent(request: WorksheetComponentRequest) {
+    const { page, result } = planWorksheetComponent(this, request);
+    markAutomatic(
+      page,
+      [result, ...result.upstream].flatMap((model) => [
+        ...(model === result && request.at ? [] : [model.id]),
+        ...page.models!.find((m) => m.id === model.id)!.members,
+      ]),
+      true,
+    );
+    this.apply(page, true);
+    return result;
   }
   createWorksheetModel(model: NestedModel, at?: Point, automatic = !at) {
     const artifacts = this.artifacts;

@@ -3,6 +3,7 @@ import {
   indexedAnalysisHelp,
   type IndexedAnalysis,
 } from "./indexedAnalysisSchema.ts";
+import { discoverWorksheetComponents } from "./worksheetComponents.ts";
 import { indexedBindingViews } from "./indexedBindings.ts";
 import {
   indexedMetricSchema,
@@ -872,6 +873,8 @@ export function assistantCapabilities() {
         label: exteriorLabels[kind],
         requiresSource: exteriorNeedsSource(kind),
       })),
+      worksheetComponents:
+        "Pass worksheetComponents:true to inspect_canvas. Page worksheetComponents.items and worksheetComponents.unavailable.items using offset and limit. Use the discovered instance, revision and a unique prefix with insertWorksheetComponent. Map input port IDs to live worksheet IDs in bindings. Omit an input to use its current value, capture its observation as a value or copy its upstream model. This creates a folded worksheet model independent of later scalar model changes. With as:drive, use $drive.inputs.PORT and $drive.outputs.PORT as IDs in subsequent edits. Read worksheetModels[].componentOrigin for historical revision and row IDs. Inspect current worksheet source and use updateEquation by region ID.",
       worksheetModels:
         "Discover nested worksheet models in inspect_canvas.worksheetModels. Use createWorksheetModel to give members in one scope a named interface. Keep visual groups together. For artifact members use the artifact ID. List the main result first in outputs. Supply member IDs and explicit input and output IDs including all crossing dependencies. An optional at fixes the model position. Each check has pass true, false or null for unresolved. Use folded: true for a compact exterior. setWorksheetModelFolded accepts an existing worksheet model ID and a boolean. Inspect and edit the original worksheet regions by ID in either presentation. These operations do not create or change independent scalar model instances.",
       plots:
@@ -979,6 +982,7 @@ export function inspectCanvas(session: RegionSession) {
       id,
       name,
       parent: modelParent(page, id) ?? null,
+      ...(model.componentOrigin && { componentOrigin: model.componentOrigin }),
       members,
       inputs,
       outputs,
@@ -1726,6 +1730,7 @@ export function summarizeCanvas(
     "inspector",
     "xray",
     "plotModel",
+    "worksheetComponents",
     "modelControls",
     "exploration",
     "trialTarget",
@@ -1855,6 +1860,16 @@ export function summarizeCanvas(
       hasMore: Number(offset) + Number(limit) < values.length,
     },
   });
+  let components;
+  if (Object.hasOwn(options, "worksheetComponents")) {
+    if (options.worksheetComponents !== true)
+      throw Error("Use worksheetComponents:true to list reusable models.");
+    const { items, unavailable } = discoverWorksheetComponents(session);
+    components = {
+      ...portion(items),
+      unavailable: portion(unavailable),
+    };
+  }
   let problems;
   if (Object.hasOwn(options, "problems")) {
     if (options.problems !== true)
@@ -2348,6 +2363,7 @@ export function summarizeCanvas(
     ...(designSpace ? { designSpace } : {}),
     ...(designExplorer ? { designExplorer } : {}),
     ...(problems ? { problems } : {}),
+    ...(components ? { worksheetComponents: components } : {}),
     ...(chart ? { csvChart: chart } : {}),
     indexedDatasets: session.state.regions.flatMap(
       ({
@@ -3025,9 +3041,19 @@ export function editCanvas(
       const editor = bindLiveWorkspace(session);
       try {
         const resolved = { ...edit };
-        for (const field of ["region", "model"])
+        for (const field of ["region", "model", "instance"])
           if (resolved[field] !== undefined)
             resolved[field] = target(resolved[field]);
+        if (
+          operation === "insertWorksheetComponent" &&
+          resolved.bindings !== undefined
+        )
+          resolved.bindings = Object.fromEntries(
+            Object.entries(object(resolved.bindings)).map(([port, id]) => [
+              port,
+              target(id),
+            ]),
+          );
         const result = editWorkspace(editor, {
           expectedDocumentId: session.document.id,
           edits: [resolved],

@@ -15,6 +15,13 @@ import {
 } from "./worksheetHistory.ts";
 import { sameJson } from "./immutableJson.ts";
 
+export const canvasResources: f.Resources = Object.freeze({
+  read: () => ({
+    status: "unavailable" as const,
+    reason: "Canvas sources are retained inline by this compatibility adapter",
+  }),
+});
+
 export const ownedSchemas = new Set([
   "canvas-page@1",
   "canvas-workspace@1",

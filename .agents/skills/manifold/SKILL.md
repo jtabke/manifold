@@ -35,6 +35,11 @@ or recovering errors. For TypeScript integrations use the
    omits revision trees, receipt keys and request references. Discover
    opaque region, input, output and request IDs. Labels are not unique. Record the reviewed
    `documentId`, source, input units, diagnostics, constraints and evidence currency.
+   To reuse scalar models in the worksheet, inspect `worksheet-components FILE`
+   or pass `worksheetComponents:true` to `inspect_canvas`. Use `insertWorksheetComponent`
+   with the discovered instance, revision, prefix and optional input bindings.
+   Review the resulting worksheet links. Later scalar model edits leave these
+   copies unchanged. CSV observations are captured as values.
    For a design study, use `design-space FILE` to discover problems, plots, scenarios, editable
    quantities, objectives and checks. Use `design-space FILE --plot ID` to get
    suggested settings. Use `design-space FILE --problem ID` for the saved Explorer
