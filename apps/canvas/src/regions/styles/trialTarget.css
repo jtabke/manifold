@@ -1,0 +1,165 @@
+.er-app .focus-trial .trial-target {
+  font-size: 12px;
+  color: var(--canvas-muted);
+  & :is(.tt-goal, .tt-axis, .tt-line, .tt-caption, .tt-range) {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  & :is(button, select, input) {
+    font: inherit;
+    min-width: 0;
+  }
+  & button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border-radius: 6px;
+    padding: 6px;
+    flex: none;
+  }
+  & :is(input[type="number"], select) {
+    background: var(--canvas-bg);
+    color: var(--canvas-text);
+    border: 1px solid var(--canvas-border);
+    border-radius: 6px;
+    padding: 5px 7px;
+    flex: 1;
+    width: 0;
+  }
+  & .tt-goal {
+    margin-top: 10px;
+    color: var(--canvas-warning);
+    font-weight: 600;
+    & input {
+      font-size: 15px;
+      color: inherit;
+    }
+  }
+  & .tt-axis {
+    margin: 7px 0 2px;
+    & button[aria-expanded="true"] {
+      background: var(--canvas-accent-tint);
+      color: var(--canvas-accent);
+    }
+  }
+  & .tt-range {
+    flex-wrap: wrap;
+    align-items: baseline;
+    margin: 8px 0;
+    & label {
+      flex: 1;
+      min-width: 0;
+    }
+    & input {
+      display: block;
+      width: 100%;
+      margin-top: 4px;
+    }
+    & button,
+    & span {
+      align-self: end;
+      line-height: 17px;
+    }
+    & span {
+      padding-bottom: 6px;
+    }
+    & small {
+      flex-basis: 100%;
+    }
+  }
+  & .tt-caption {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    margin: 7px 0;
+    & span {
+      font-size: 11px;
+    }
+  }
+  & strong {
+    color: var(--canvas-text);
+    font-weight: 600;
+  }
+  & .tt-more {
+    color: var(--canvas-accent);
+    padding-block: 3px;
+  }
+  & .tt-option {
+    margin-top: 5px;
+    padding: 6px 8px;
+    border: 1px solid var(--canvas-border);
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+    &[data-selected="true"] {
+      background: var(--canvas-accent-tint);
+    }
+  }
+  & .tt-line {
+    & .tt-name {
+      display: block;
+      flex: 1;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--canvas-accent);
+      padding: 5px 0;
+      font-weight: 600;
+    }
+    & .tt-try {
+      color: var(--canvas-bg);
+      background: var(--canvas-accent);
+      padding: 5px 6px 5px 9px;
+      font-weight: 600;
+      &:hover {
+        filter: brightness(1.1);
+      }
+    }
+    & :is(strong, span) {
+      max-width: 28%;
+    }
+  }
+  & .tt-checks {
+    font-size: 11px;
+    & summary {
+      padding: 3px 0;
+    }
+    & div {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding-block: 3px;
+    }
+    & div span:first-child {
+      color: var(--canvas-muted);
+    }
+    & div span:last-child {
+      text-align: right;
+    }
+  }
+  & .tt-study {
+    display: block;
+    margin-block: 2px;
+  }
+  & p {
+    margin: 6px 0;
+  }
+  & [data-status="passed"] {
+    color: var(--canvas-success);
+  }
+  & :is([role="alert"], [data-status="failed"]) {
+    color: var(--canvas-danger);
+  }
+  & :is([role="status"], .tt-errors, [data-status="unknown"]) {
+    color: var(--canvas-warning);
+  }
+}
+.er-app .focus-trial .tt-return {
+  margin-left: auto;
+}
+@media (max-width: 440px) {
+  .er-app .focus-trial .tv-tools button {
+    padding-inline: 5px;
+  }
+}

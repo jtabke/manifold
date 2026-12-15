@@ -38,6 +38,7 @@ await withCanvasBrowser(async (browser) => {
   const storage = legacyWorkspace(session.state, []);
   session.dispose();
   let active,
+    target,
     shelf,
     rejected = false;
   const companion = await startCompanion({
@@ -55,6 +56,7 @@ await withCanvasBrowser(async (browser) => {
           const attention = (await call("inspect_canvas", {}, undefined))
             .attention;
           active = attention.exploration;
+          target = attention.trialTarget;
           shelf = attention.candidateShelf;
           return;
         }
@@ -251,6 +253,24 @@ await withCanvasBrowser(async (browser) => {
     await button("Hide chat").click();
     await button("Expand trial").click();
     await expect(vary.getByLabel("Trial output")).toHaveValue(power);
+    await button("Target").click();
+    await vary.getByLabel("Output target", { exact: true }).fill("18");
+    await button("Ask about output target").click();
+    await expect(input).toHaveValue(/18 W/);
+    await send("Inspect live");
+    await expect
+      .poll(() => target)
+      .toMatchObject({
+        output: power,
+        target: 18,
+        unit: "W",
+        inputs: expect.arrayContaining([
+          expect.objectContaining({ input: supply, unit: "V" }),
+        ]),
+      });
+    await button("Hide chat").click();
+    await button("Expand trial").click();
+    await button("Return to trial").click();
     await vary.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(card).toContainText("18 W");
     await button("Ask agent about Heater power").click();

@@ -748,6 +748,23 @@ and model controls keep their usual behavior.
   Drag the plot marker, use its arrow keys or choose a table row to try another
   value. Math shows the equations used for that result. Expand the checks to
   see affected values and margins. The trial follows you across canvas tabs.
+- To work backward, choose **Target** and drag the horizontal line or type a
+  value in the result’s displayed unit. Arrow keys move the line, Shift makes
+  finer adjustments and Escape during a drag restores the prior target.
+  No saved plot is required.
+- Each option changes one input and holds the others at their trial values.
+  **Vary** shows another input’s curve. **Compare all** also searches upstream
+  inputs outside the trial, which may include assumptions you intend to keep
+  fixed. **Range** changes the search bounds for the selected input. A sampled
+  search can miss solutions. Try a narrower range around a feature of interest.
+- Expand an option’s worksheet checks to see margins. When a study is active,
+  expand its case count to see where that same design fails. The target applies
+  to the worksheet, and the study tests the proposed inputs under each case.
+  Multiple options may reach the same result with different trade-offs.
+- Choose **Try** to preview one option on the canvas. **Back to trial** restores
+  the previous inputs, target and search ranges. **Ask** drafts a question
+  about the current target. Only accepting or keeping a design changes the
+  saved workspace.
 - **Set reference** remembers every trial input together. New inputs join
   the reference at their saved values. **Recall design** returns to the whole
   reference. Expand any range that excludes the reference value first.

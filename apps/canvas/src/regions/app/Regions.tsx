@@ -1249,6 +1249,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
   });
   const shelf = useCandidateShelf({
     activate: startVariation,
+    trialFromProbe,
     ask: (ids, question) =>
       openAssistant(
         actionPointer.current ?? {
@@ -2527,7 +2528,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         return;
       }
       if (exploration) {
-        if (shelf.back) shelf.back();
+        if (trialState?.view === "Target")
+          setTrialDisplay({ ...trialState, view: "Plot", target: undefined });
+        else if (shelf.back) shelf.back();
         else revertExploration();
         return;
       }
@@ -3504,6 +3507,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       );
     },
     inspect: () => ({
+      ...(shelf.target.current ? { trialTarget: shelf.target.current } : {}),
       ...(shelf.attention ? { candidateShelf: shelf.attention } : {}),
       workspaceStyle: focusWorkspace ? "focus" : "standard",
       ...(variation && exploration

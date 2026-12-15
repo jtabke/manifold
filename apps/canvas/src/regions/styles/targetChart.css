@@ -1,0 +1,56 @@
+.target-chart {
+  display: block;
+  cursor: ns-resize;
+  user-select: none;
+  touch-action: none;
+  font-variant-numeric: tabular-nums;
+  border-radius: 6px;
+  & text {
+    font-size: 11px;
+    fill: var(--canvas-muted);
+  }
+  & .tc-curve {
+    fill: none;
+    stroke: var(--canvas-accent);
+    stroke-width: 2;
+    opacity: 0.82;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  & .tc-target {
+    stroke: var(--canvas-warning);
+    stroke-width: 1.5;
+    stroke-dasharray: 6 4;
+  }
+  & .tc-now {
+    fill: var(--canvas-surface);
+    stroke: var(--canvas-text);
+    stroke-width: 1.8;
+  }
+  & .tc-hit {
+    stroke: var(--canvas-surface);
+    stroke-width: 1.5;
+    fill: var(--canvas-muted);
+    &[data-status="fail"] {
+      fill: var(--canvas-danger);
+    }
+    &[data-status="pass"] {
+      fill: var(--canvas-success);
+    }
+  }
+  & .tc-handle circle {
+    fill: var(--canvas-warning);
+  }
+  &:is(:hover, :focus-visible, :active) .tc-handle circle {
+    stroke: var(--canvas-warning);
+    stroke-opacity: 0.2;
+    stroke-width: 7;
+  }
+  & .tc-handle path {
+    stroke: var(--canvas-bg);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.5;
+    fill: none;
+  }
+}

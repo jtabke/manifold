@@ -256,7 +256,9 @@ export function ExplorationControls({
         if (e.key === "Escape") {
           e.stopPropagation();
           e.preventDefault();
-          cancel();
+          if (focus?.display.view === "Target")
+            focus.update({ ...focus.display, view: "Plot", target: undefined });
+          else cancel();
         }
       }}
     >

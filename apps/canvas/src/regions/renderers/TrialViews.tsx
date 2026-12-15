@@ -26,6 +26,7 @@ import { autoScale, linkedScale } from "./linkedScale";
 import "../styles/trialViews.css";
 
 type Props = {
+  renderTarget: (output: string) => React.ReactNode;
   page: Page;
   slicePage?: Page;
   referencePage?: Page;
@@ -428,6 +429,7 @@ function TrialMath({
 }
 
 export function TrialViews({
+  renderTarget,
   page,
   slicePage = page,
   referencePage,
@@ -582,7 +584,7 @@ export function TrialViews({
           ))}
         </select>
         <div role="group" aria-label="Trial view">
-          {["Plot", "Table", "Math"].map((mode) => (
+          {["Plot", "Target", "Table", "Math"].map((mode) => (
             <button
               key={mode}
               type="button"
@@ -605,12 +607,14 @@ export function TrialViews({
           Trial <b>{show(trial.y)}</b>
         </span>
       </div>
-      {held && view !== "Math" && (
+      {held && view !== "Math" && view !== "Target" && (
         <div className="tv-held" title={held}>
           Held · {held}
         </div>
       )}
-      {view !== "Math" && !samples.length ? (
+      {view === "Target" ? (
+        renderTarget(selected)
+      ) : view !== "Math" && !samples.length ? (
         <p className="tv-empty">
           {current.errors.get(selected) ?? "No resolved samples in this range."}
         </p>

@@ -47,6 +47,57 @@ await withCanvasBrowser(async (browser) => {
   await page.reload();
   await expect(focus).toHaveAttribute("aria-pressed", "true");
   await start();
+  await action("Target");
+  const goal = trial.getByLabel("Output target", { exact: true });
+  const chart = trial.getByRole("slider", {
+    name: "Output target on supply curve",
+  });
+  await expect(goal).toHaveValue("18");
+  await chart.press("ArrowUp");
+  expect(Number(await goal.inputValue())).toBeGreaterThan(18);
+  await goal.fill("32.123456789");
+  const targetBox = await chart.boundingBox();
+  await page.mouse.move(targetBox.x + 50, targetBox.y + 70);
+  await page.mouse.down();
+  await page.mouse.move(targetBox.x + 50, targetBox.y + 95);
+  await expect(goal).not.toHaveValue("32.123456789");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(goal).toHaveValue("32.123456789");
+  await goal.fill("32");
+  await expect(trial.locator(".tt-try")).toHaveCount(1);
+  await action("Compare all 2 inputs");
+  await expect(trial.locator(".tt-try")).toHaveCount(2);
+  await action("Focus on trial inputs");
+  await expect(button("Try supply at 16 V", trial)).toBeVisible();
+  await expect(trial.locator(".tt-checks").first()).toContainText("8 W over");
+  await goal.fill("");
+  await expect(button("Ask about output target", trial)).toBeDisabled();
+  await expect(trial.locator(".tt-try")).toHaveCount(0);
+  await goal.fill("100");
+  await expect(trial).toContainText("No match found for supply");
+  await action("Edit target input range");
+  const maximum = trial.getByLabel("Target input maximum");
+  await maximum.fill("-1");
+  await expect(button("Search", trial)).toBeDisabled();
+  await maximum.fill("40");
+  await action("Search");
+  await expect(trial.locator(".tt-try").first()).toBeVisible();
+  await goal.fill("32");
+  await trial
+    .getByLabel("Target input", { exact: true })
+    .selectOption(resistance);
+  await trial.getByRole("button", { name: /Try resistance at 4.5/ }).click();
+  await expect(trial.locator(".tv-readings")).toContainText("32 W");
+  await expect(trial.locator(".tv-held")).toContainText("supply = 12");
+  expect(await state()).toEqual(original);
+  await action("Back to trial");
+  await expect(goal).toHaveValue("32");
+  await expect(trial.getByLabel("Target input", { exact: true })).toHaveValue(
+    resistance,
+  );
+  await action("Return to trial");
+  await expect(value).toHaveValue("12");
   await set(16);
   await expect(page.getByLabel("Display options for supply")).toHaveCSS(
     "opacity",
@@ -85,6 +136,15 @@ await withCanvasBrowser(async (browser) => {
   await expect(value).not.toHaveValue("16");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(button("Accept value", trial)).toBeInViewport({ ratio: 1 });
+  await action("Target");
+  await expect(button("Return to trial", trial)).toBeInViewport({ ratio: 1 });
+  await expect(chart).toBeInViewport();
+  expect(
+    await trial
+      .locator(".ft-content")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  await chart.press("Escape");
   await action("Recall 16 V");
   await action("Clear");
   await action("Cancel");
@@ -105,14 +165,18 @@ await withCanvasBrowser(async (browser) => {
   await expect(trial).toBeVisible();
   await expect(value).not.toHaveValue("12");
   expect(await state()).toEqual(original);
-  await set(16);
+  await action("Target");
+  await goal.fill("32");
+  await action("Try supply at 16 V");
   await action("Accept value");
   const result = page.locator('[data-result-for="power"]').first();
   await expect(result).toContainText("32 W");
   await page.getByLabel("Undo", { exact: true }).click();
   await expect(result).toContainText("18 W");
   await start();
-  await set(16);
+  await action("Target");
+  await goal.fill("32");
+  await action("Try supply at 16 V");
   await action("Keep as alternative");
   await expect.poll(async () => (await state()).contexts.length).toBe(2);
   expect((await state()).regions).toEqual(original.regions);
@@ -203,5 +267,5 @@ await withCanvasBrowser(async (browser) => {
   expect(errors).toEqual([]);
 });
 console.log(
-  "Focus workspace, trial views, reference, tabs, scrub, Accept, Keep and Undo passed.",
+  "Focus workspace, targeting, trial views, reference, tabs, scrub, Accept, Keep and Undo passed.",
 );

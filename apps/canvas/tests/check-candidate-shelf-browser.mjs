@@ -139,6 +139,25 @@ await withCanvasBrowser(async (browser) => {
   const stress = () => button("Stress test · 2 cases", shelf).click();
   const cases = shelf.locator(".ts-cases");
   await stress();
+  await action("Target");
+  const target = trial.getByLabel("Output target", { exact: true });
+  await target.fill("22.5");
+  await expect(trial.locator(".tt-study").first()).toContainText(
+    "1/2 cases pass · Low resistance failed",
+  );
+  await trial.locator(".tt-study summary").first().click();
+  await expect(trial.locator(".tt-study").first()).toContainText("21 W over");
+  await action("Try supply at 15 V");
+  await expect(value).toHaveValue("15");
+  await expect(trial.locator(".tv-held")).toContainText("resistance = 10");
+  await expect(trial.locator(".tv-readings")).toContainText("Reference");
+  await expect(trial.locator(".ft-study")).toContainText("1/2 cases pass");
+  await action("Back to trial");
+  await expect(target).toHaveValue("22.5");
+  await action("Return to trial");
+  await action("Table");
+  await expect(value).toHaveValue("14");
+  expect(await state()).toEqual(beforeTrade);
   await expect(cases).toContainText("Nominal 4/5");
   await expect(cases).toContainText("Low resistance 0/5");
   await expect(trial.locator(".ft-study")).toContainText("1/2 cases pass");

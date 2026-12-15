@@ -26,10 +26,13 @@ import { worksheetInputUnit } from "../worksheetInputUnit";
 import type { Page, Projection } from "../document";
 import { CanvasCommandMenu } from "./CanvasCommandMenu";
 import { SaveCandidate } from "./CandidateShelf";
+import type { TrialTargetRequest } from "../assistantExploration";
+import { TrialTargetView } from "./TrialTargetView";
 import { TrialViews } from "./TrialViews";
 import "../styles/focusTrial.css";
 
 export type TrialDisplay = {
+  target?: TrialTargetRequest;
   candidate?: string;
   referenceId?: string;
   input: string;
@@ -229,6 +232,8 @@ export function FocusTrial({
     referenceAction,
   } = context;
   const { input, output, minimized } = display;
+  const [canAskTarget, setCanAskTarget] = useState(false);
+  const targeting = display.view === "Target";
   const source = page.contexts.find((c) => c.id === display.candidate)?.label;
   const referenceLabel = page.contexts.find(
     (c) => c.id === display.referenceId,
@@ -348,114 +353,129 @@ export function FocusTrial({
         </button>
       </header>
       <div className="ft-content" hidden={minimized}>
-        {(source || context.back) && (
-          <div className="cs-origin">
-            {context.back && (
-              <button onClick={context.back}>
-                <ArrowLeft size={13} /> Back to trial
-              </button>
+        {!targeting && (
+          <>
+            {(source || context.back) && (
+              <div className="cs-origin">
+                {context.back && (
+                  <button onClick={context.back}>
+                    <ArrowLeft size={13} /> Back to trial
+                  </button>
+                )}
+                {source && <span title={source}>From {source}</span>}
+              </div>
             )}
-            {source && <span title={source}>From {source}</span>}
-          </div>
-        )}
-        <div className="ft-inputs">
-          {multi && (
-            <div className="ft-axes" role="group" aria-label="Trial inputs">
-              {[...axes]
-                .sort((a, b) => a.name.localeCompare(b.name))
-                .map((a) => (
-                  <div
-                    className="ft-axis"
-                    key={a.input}
-                    data-active={a.input === input}
-                  >
-                    <button
-                      aria-label={"Vary " + a.name + " in trial"}
-                      aria-pressed={a.input === input}
-                      title={
-                        "Vary " +
-                        a.name +
-                        " · " +
-                        (reference === undefined ? "Baseline " : "Reference ") +
-                        a.prior
-                      }
-                      onClick={() => activate(a.input)}
-                    >
-                      <strong>{a.name}</strong>
-                      <span>
-                        {a.prior !== a.shown && <>{a.prior} → </>}
-                        {a.shown}
-                      </span>
-                    </button>
-                    <button
-                      aria-label={"Remove " + a.name + " from trial"}
-                      title={"Restore saved " + a.name}
-                      onClick={() => removeAxis(a.input)}
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                ))}
+            <div className="ft-inputs">
+              {multi && (
+                <div className="ft-axes" role="group" aria-label="Trial inputs">
+                  {[...axes]
+                    .sort((a, b) => a.name.localeCompare(b.name))
+                    .map((a) => (
+                      <div
+                        className="ft-axis"
+                        key={a.input}
+                        data-active={a.input === input}
+                      >
+                        <button
+                          aria-label={"Vary " + a.name + " in trial"}
+                          aria-pressed={a.input === input}
+                          title={
+                            "Vary " +
+                            a.name +
+                            " · " +
+                            (reference === undefined
+                              ? "Baseline "
+                              : "Reference ") +
+                            a.prior
+                          }
+                          onClick={() => activate(a.input)}
+                        >
+                          <strong>{a.name}</strong>
+                          <span>
+                            {a.prior !== a.shown && <>{a.prior} → </>}
+                            {a.shown}
+                          </span>
+                        </button>
+                        <button
+                          aria-label={"Remove " + a.name + " from trial"}
+                          title={"Restore saved " + a.name}
+                          onClick={() => removeAxis(a.input)}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
+              <div className="cs-actions">
+                <FocusLauncher
+                  page={page}
+                  p={accepted}
+                  id={output}
+                  exclude={inputIds}
+                  start={activate}
+                />
+                <SaveCandidate
+                  page={page}
+                  save={context.saveCandidate}
+                  disabled={disabled}
+                />
+              </div>
             </div>
-          )}
-          <div className="cs-actions">
-            <FocusLauncher
-              page={page}
-              p={accepted}
-              id={output}
-              exclude={inputIds}
-              start={activate}
-            />
-            <SaveCandidate
-              page={page}
-              save={context.saveCandidate}
-              disabled={disabled}
-            />
-          </div>
-        </div>
-        <div className="ft-controls">
-          {controls}
-          <details className="ft-range">
-            <summary>
-              <SlidersHorizontal size={13} /> Range
-            </summary>
-            {limits}
-          </details>
-        </div>
-        {referenceLabel && (
-          <div className="cs-reference">Reference · {referenceLabel}</div>
+            <div className="ft-controls">
+              {controls}
+              <details className="ft-range">
+                <summary>
+                  <SlidersHorizontal size={13} /> Range
+                </summary>
+                {limits}
+              </details>
+            </div>
+            {referenceLabel && (
+              <div className="cs-reference">Reference · {referenceLabel}</div>
+            )}
+            <div className="ft-reference">
+              <button
+                title="Compare the next value with this point"
+                onClick={() => referenceAction("set")}
+              >
+                <Bookmark size={13} />
+                Set reference
+              </button>
+              <button
+                disabled={!!outside}
+                title={
+                  outside
+                    ? "Expand the range for " + outside.name + " to recall."
+                    : "Return to this point"
+                }
+                onClick={() => referenceAction("recall")}
+              >
+                <RotateCcw size={13} />{" "}
+                {reference === undefined ? "Baseline" : "Recall"}{" "}
+                {multi ? "design" : axes[0].prior}
+              </button>
+              {reference !== undefined && (
+                <button onClick={() => referenceAction("clear")}>Clear</button>
+              )}
+            </div>
+          </>
         )}
-        <div className="ft-reference">
-          <button
-            title="Compare the next value with this point"
-            onClick={() => referenceAction("set")}
-          >
-            <Bookmark size={13} />
-            Set reference
-          </button>
-          <button
-            disabled={!!outside}
-            title={
-              outside
-                ? "Expand the range for " + outside.name + " to recall."
-                : "Return to this point"
-            }
-            onClick={() => referenceAction("recall")}
-          >
-            <RotateCcw size={13} />{" "}
-            {reference === undefined ? "Baseline" : "Recall"}{" "}
-            {multi ? "design" : axes[0].prior}
-          </button>
-          {reference !== undefined && (
-            <button onClick={() => referenceAction("clear")}>Clear</button>
-          )}
-        </div>
         <TrialViews
+          renderTarget={(id) => (
+            <TrialTargetView
+              setValid={setCanAskTarget}
+              key={id}
+              output={id}
+              context={context}
+              range={range}
+            />
+          )}
           inputIds={inputIds}
           referencePage={referencePage}
           slicePage={slicePage}
           view={display.view}
-          onView={(view) => update({ ...display, view })}
+          onView={(view) => update({ ...display, view, target: undefined })}
           page={page}
           accepted={accepted}
           current={current}
@@ -463,71 +483,121 @@ export function FocusTrial({
           range={range}
           output={output}
           reference={reference}
-          onOutput={(id) => update({ ...display, output: id })}
+          onOutput={(id) =>
+            update({ ...display, output: id, target: undefined })
+          }
           change={change}
         />
-        <TrialStudy shelf={context.shelf} />
-        {effects.length > 0 && (
-          <details className="ft-effects">
-            <summary>
-              <span data-fail={!!failures.length}>
-                {context.shelf.trade.analysis?.cases && "Worksheet · "}
-                {status || "Downstream values"}
-              </span>
-              <small>{effects.length} affected</small>
-            </summary>
-            {[...checks, ...effects.filter((r) => r.kind !== "constraint")].map(
-              (row) => {
-                const prior = row.reference ?? row.current;
-                return (
-                  <div
-                    key={row.id}
-                    data-effect-id={row.id}
-                    data-fail={row.trial.pass === false || !!row.trial.error}
-                  >
-                    {row.kind === "constraint" ? (
-                      <button
-                        className="cs-inspect"
-                        aria-label={"Investigate trial check " + row.label}
-                        onClick={() =>
-                          context.shelf.investigate(undefined, row.id, "trial")
-                        }
-                      >
-                        {row.label}
-                      </button>
-                    ) : (
-                      <span>{row.label}</span>
-                    )}
-                    <span>
-                      {prior.error || prior.margin || prior.value} →{" "}
-                      {row.trial.error || row.trial.margin || row.trial.value}
-                    </span>
-                  </div>
-                );
-              },
+        {!targeting && (
+          <>
+            <TrialStudy shelf={context.shelf} />
+            {effects.length > 0 && (
+              <details className="ft-effects">
+                <summary>
+                  <span data-fail={!!failures.length}>
+                    {context.shelf.trade.analysis?.cases && "Worksheet · "}
+                    {status || "Downstream values"}
+                  </span>
+                  <small>{effects.length} affected</small>
+                </summary>
+                {[
+                  ...checks,
+                  ...effects.filter((r) => r.kind !== "constraint"),
+                ].map((row) => {
+                  const prior = row.reference ?? row.current;
+                  return (
+                    <div
+                      key={row.id}
+                      data-effect-id={row.id}
+                      data-fail={row.trial.pass === false || !!row.trial.error}
+                    >
+                      {row.kind === "constraint" ? (
+                        <button
+                          className="cs-inspect"
+                          aria-label={"Investigate trial check " + row.label}
+                          onClick={() =>
+                            context.shelf.investigate(
+                              undefined,
+                              row.id,
+                              "trial",
+                            )
+                          }
+                        >
+                          {row.label}
+                        </button>
+                      ) : (
+                        <span>{row.label}</span>
+                      )}
+                      <span>
+                        {prior.error || prior.margin || prior.value} →{" "}
+                        {row.trial.error || row.trial.margin || row.trial.value}
+                      </span>
+                    </div>
+                  );
+                })}
+              </details>
             )}
-          </details>
-        )}
-        {failures.length > 0 && (
-          <div className="ft-fail" role="status">
-            {failures.slice(0, 2).map((row) => (
-              <div key={row.id}>
-                {row.label} · {row.trial.margin || "Not met"}
+            {failures.length > 0 && (
+              <div className="ft-fail" role="status">
+                {failures.slice(0, 2).map((row) => (
+                  <div key={row.id}>
+                    {row.label} · {row.trial.margin || "Not met"}
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            )}
+            {error}
+          </>
         )}
-        {error}
       </div>
       <div hidden={minimized} className="ft-actions">
-        <button
-          onClick={askTrial}
-          title="Draft a question about this trial"
-          aria-label="Ask about trial"
-        >
-          <Sparkles size={14} /> Ask
-        </button>
-        {actions}
+        {targeting ? (
+          <>
+            <button
+              onClick={() => {
+                const draft = context.shelf.target.current;
+                if (!draft) return;
+                const result =
+                  accepted.statements.get(draft.output)?.name ??
+                  accepted.texts[draft.output];
+                context.shelf.ask(
+                  [draft.output],
+                  "Compare ways to reach " +
+                    result +
+                    " = " +
+                    [draft.target, draft.unit]
+                      .filter((v) => v !== "")
+                      .join(" ") +
+                    " from the live trial. Change one input at a time within the displayed ranges. Explain the check margins and any study failures. Leave the worksheet unchanged.",
+                );
+              }}
+              disabled={!canAskTarget}
+              aria-label="Ask about output target"
+            >
+              <Sparkles size={14} />
+              Ask
+            </button>
+            <button
+              className="tt-return"
+              onClick={() =>
+                update({ ...display, view: "Plot", target: undefined })
+              }
+            >
+              Return to trial
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              onClick={askTrial}
+              title="Draft a question about this trial"
+              aria-label="Ask about trial"
+            >
+              <Sparkles size={14} /> Ask
+            </button>
+            {actions}
+          </>
+        )}
       </div>
     </>
   );

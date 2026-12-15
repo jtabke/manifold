@@ -229,6 +229,7 @@ export function candidateCases(
     if (chosen.every((c) => c.pass)) point.pair = pair;
     return point;
   });
-  if (deeplyFrozen(page)) recent.set(page, { key, results });
+  // A target preview contains only a trial. Preserve the visible shelf cache.
+  if (results.size && deeplyFrozen(page)) recent.set(page, { key, results });
   return { evaluations: rows, cases };
 }

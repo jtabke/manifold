@@ -1,3 +1,4 @@
+import type { TrialTargetRequest } from "../assistantExploration";
 import { useTradeSpace } from "./useTradeSpace";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Page, RegionSession } from "../document";
@@ -87,6 +88,7 @@ function candidateTrial(
 export function useCandidateShelf({
   working,
   activate,
+  trialFromProbe,
   ask,
   session,
   page,
@@ -100,6 +102,7 @@ export function useCandidateShelf({
 }: {
   working: Page;
   activate: (id: string) => void;
+  trialFromProbe: (points: { input: string; value: number }[]) => void;
   ask: (ids: string[], question: string) => boolean;
   session: RegionSession;
   page: Page;
@@ -111,6 +114,9 @@ export function useCandidateShelf({
   busy: () => boolean;
   narrow: () => boolean;
 }) {
+  // The continuously dragged target belongs to the local graph. Inspection
+  // reads the latest committed frame without re-rendering the whole canvas.
+  const target = useRef<TrialTargetRequest | undefined>(undefined);
   const version = session.document;
   const [view, setView] = useState<ShelfView>(initial);
   const [history, setHistory] = useState<
@@ -225,6 +231,35 @@ export function useCandidateShelf({
     trade.investigate(scope, checkId, inputs ? "trial" : id);
     setView((v) => ({ ...v, open: true }));
   };
+  const tryTarget = (
+    input: string,
+    value: number,
+    draft: TrialTargetRequest,
+  ) => {
+    check();
+    if (
+      !snapshot ||
+      !display ||
+      display.view !== "Target" ||
+      target.current !== draft
+    )
+      throw Error("Review the current target before trying this change.");
+    trialFromProbe([{ input, value }]);
+    setHistory((h) => [
+      ...h,
+      { trial: snapshot, display: { ...display, target: draft } },
+    ]);
+    update({
+      ...display,
+      input,
+      output: draft.output,
+      view: "Plot",
+      target: undefined,
+      minimized: false,
+    });
+    trade.select("trial");
+    refresh((n) => n + 1);
+  };
   const reference = (id: string) => {
     check();
     if (!snapshot || !display) return;
@@ -244,6 +279,8 @@ export function useCandidateShelf({
       : undefined;
   return {
     open,
+    target,
+    tryTarget,
     page,
     working,
     trade,
