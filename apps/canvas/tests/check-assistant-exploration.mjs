@@ -172,6 +172,25 @@ try {
   ]);
   assert.equal(goals.properties.check.type, "string");
   const robustnessSchema = shelf.properties.robustness;
+  const optimizeSchema = shelf.properties.robustSearch;
+  assert.deepEqual(optimizeSchema.required, [
+    ...robustnessSchema.required,
+    "from",
+    "inputs",
+  ]);
+  assert.equal(optimizeSchema.properties.from.type, "string");
+  assert.deepEqual(
+    optimizeSchema.properties.inputs.items,
+    jointSchema.properties.inputs.items,
+  );
+  assert.equal(optimizeSchema.properties.inputs.minItems, 1);
+  assert.equal(optimizeSchema.additionalProperties, false);
+  for (const [key, field] of Object.entries(robustnessSchema.properties))
+    assert.deepEqual(optimizeSchema.properties[key], field);
+  assert.match(
+    caps.robustSearch,
+    /candidates\.robustSearch.*robustnessInputs.*attention\.candidateShelf\.robustSearch.*contributions.*exploration.*keepInputs/,
+  );
   assert.deepEqual(shelf.properties.robustnessInputs.required, ["plot"]);
   assert.equal(
     shelf.properties.robustnessInputs.properties.output.type,
@@ -1350,6 +1369,167 @@ try {
   assert.equal(limited.passed, 8);
   assert.equal(limited.cases.length, 1);
   assert.ok(limited.worst.value > 1);
+  // Keep the same deviations and case overrides at every proposed voltage.
+  // The warm case needs (V - 1) / 12 >= 0.8 A and the low resistance
+  // case needs (V + 1)^2 / 6 <= 24 W. A passing option lies in [10.6,11].
+  const conditions = {
+    ...robustness,
+    target: { ...robustness.target, value: 0.8 },
+  };
+  const robustSearch = {
+    ...conditions,
+    from: "trial",
+    inputs: [{ input: supply, low: 10, high: 14, unit: "V" }],
+  };
+  const optimize = (request, exploration = gridTrial, extra = {}) =>
+    call("inspect_canvas", {
+      candidates: { ids: shortlist.ids, robustSearch: request },
+      exploration,
+      ...extra,
+    }).candidates.robustSearch;
+  const optimized = optimize(robustSearch);
+  assert.equal(optimized.inputs[0].current, 14);
+  assert.equal(optimized.baseline.matched, false);
+  assert.equal(optimized.baseline.corners.failed, 4);
+  assert.ok(optimized.designs > 1);
+  assert.ok(optimized.evaluations > optimized.designs);
+  const strongest = optimized.options[0];
+  assert.equal(strongest.matched, true);
+  assert.equal(strongest.values[0].input, supply);
+  assert.ok(
+    strongest.values[0].value >= 10.6 - 1e-9 && strongest.values[0].value <= 11,
+  );
+  assert.equal(strongest.passed, conditions.samples);
+  assert.equal(strongest.corners.passed, 4);
+  assert.equal(strongest.limiting.caseIndex, 1);
+  assert.equal(strongest.limiting.kind, "corner");
+  assert.equal(
+    strongest.contributions.find((d) => d.input === supply).matched,
+    false,
+  );
+  assert.equal(strongest.exploration.input, supply);
+  assert.equal(
+    strongest.exploration.others.find((d) => d.input === width).value,
+    4,
+  );
+  assert.equal(strongest.exploration.fromScenario, undefined);
+  const previewOptimized = (option) =>
+    call("inspect_canvas", {
+      exploration: option.exploration,
+      candidates: { ids: ["original"], robustness: conditions },
+    });
+  const trialPreview = previewOptimized(strongest);
+  assert.equal(
+    trialPreview.candidates.robustness.rows[0].corners.worst.value,
+    strongest.worst,
+  );
+  assert.deepEqual(
+    trialPreview.exploration.trial.keepInputs.map((i) => i.region),
+    [supply, width],
+  );
+  const pageOne = optimize(robustSearch, gridTrial, { limit: 1 });
+  assert.deepEqual(pageOne.options, [strongest]);
+  assert.equal(pageOne.pagination.total, optimized.options.length);
+  assert.equal(pageOne.pagination.hasMore, optimized.options.length > 1);
+  const savedSearch = optimize({ ...robustSearch, from: seed });
+  assert.equal(savedSearch.inputs[0].current, 13);
+  const bestSaved = savedSearch.options[0];
+  assert.equal(bestSaved.matched, true);
+  assert.equal(bestSaved.exploration.fromScenario, seed);
+  const savedPreview = previewOptimized(bestSaved);
+  assert.deepEqual(
+    new Set(savedPreview.exploration.trial.keepInputs.map((v) => v.region)),
+    new Set([supply, resistance, width, thermal]),
+  );
+  assert.equal(
+    savedPreview.exploration.trial.others.find((d) => d.input === resistance)
+      .value,
+    10,
+  );
+  assert.equal(
+    savedPreview.exploration.trial.others.find((d) => d.input === width).value,
+    5,
+  );
+  // The primary trial input can be held as the optimizer changes another input.
+  const primaryHeld = optimize(robustSearch, {
+    input: width,
+    value: 4.5,
+    low: 2,
+    high: 6,
+    unit: "mm",
+    others: [{ input: supply, value: 14 }],
+  }).options[0];
+  assert.equal(
+    primaryHeld.exploration.others.find((d) => d.input === width).value,
+    4.5,
+  );
+  // A trial can override its seed on a second adjustable axis.
+  const seeded = optimize(
+    {
+      ...robustSearch,
+      inputs: [
+        ...robustSearch.inputs,
+        { input: width, low: 3, high: 5, unit: "mm" },
+      ],
+    },
+    { ...gridTrial, fromScenario: seed },
+  );
+  assert.equal(seeded.inputs[1].current, 4);
+  const seededOption = seeded.options[0];
+  assert.equal(seededOption.exploration.fromScenario, seed);
+  const seededOptionTrial = previewOptimized(seededOption).exploration.trial;
+  assert.equal(
+    seededOptionTrial.others.find((a) => a.input === width).value,
+    seededOption.values[1].value,
+  );
+  assert.equal(
+    seededOptionTrial.others.find((a) => a.input === thermal).value,
+    30,
+  );
+  assert.equal(
+    seededOptionTrial.others.find((a) => a.input === resistance).value,
+    10,
+  );
+  const invalidSearch = [
+    null,
+    {},
+    { ...robustSearch, from: "missing" },
+    { ...robustSearch, from: null },
+    { ...robustSearch, apply: true },
+    { ...robustSearch, corners: "true" },
+    { ...robustSearch, caseIndex: 3 },
+    { ...robustSearch, seed: -1 },
+    { ...robustSearch, target: { ...conditions.target, save: true } },
+    { ...robustSearch, ranges: [{ input: supply, low: 1, high: 2 }] },
+    ...[
+      null,
+      [],
+      [...robustSearch.inputs, ...robustSearch.inputs],
+      [{ ...robustSearch.inputs[0], apply: true }],
+      [{ ...robustSearch.inputs[0], unit: "A" }],
+      [{ ...robustSearch.inputs[0], low: 14 }],
+      [{ input: thermal, low: 10, high: 40 }],
+    ].map((inputs) => ({ ...robustSearch, inputs })),
+  ].map((robustSearch) => ({
+    candidates: { ids: shortlist.ids, robustSearch },
+    exploration: gridTrial,
+  }));
+  invalidSearch.push(
+    { candidates: { ids: shortlist.ids, robustSearch } },
+    {
+      candidates: { ids: shortlist.ids, robustSearch },
+      exploration: { input: supply, low: 10, high: 16 },
+    },
+    {
+      candidates: {
+        ids: ["original"],
+        robustSearch: { ...robustSearch, from: seed },
+      },
+    },
+  );
+  for (const args of invalidSearch)
+    assert.throws(() => call("inspect_canvas", args));
+  assert.equal(session.document, savedStudy);
   const invalidRobustness = [
     null,
     {},
@@ -1782,6 +1962,7 @@ try {
           selected: "trial",
           tradeSpace: { ...tradeSpace, scope, check, selected: "trial" },
           robustness,
+          robustSearch,
         },
       }),
     },
@@ -1796,6 +1977,25 @@ try {
     assert.equal(focus, true);
     const shelfState = info.attention.candidateShelf;
     assert.deepEqual(shelfState.robustness, robustness);
+    assert.deepEqual(shelfState.robustSearch, robustSearch);
+    const optimizedReplay = await read({
+      candidates: {
+        ids: shelfState.scenarioIds,
+        robustSearch: shelfState.robustSearch,
+      },
+      exploration,
+    });
+    assert.deepEqual(optimizedReplay.candidates.robustSearch, optimized);
+    const replayVerified = await read({
+      exploration:
+        optimizedReplay.candidates.robustSearch.options[0].exploration,
+      candidates: { ids: ["original"], robustness: conditions },
+    });
+    assert.deepEqual(
+      replayVerified.candidates.robustness,
+      trialPreview.candidates.robustness,
+    );
+    for (const args of invalidSearch) await assert.rejects(read(args));
     const sampleReplay = await read({
       candidates: {
         ids: shelfState.scenarioIds,
@@ -1868,11 +2068,29 @@ try {
     stressReader.close();
   }
   assert.equal(session.document, savedStudy);
+  // An explicit reviewed save must include the seed's unadjusted assignments.
+  const beforeSave = session.state;
+  const robustId = save(
+    "Optimized voltage",
+    savedPreview.exploration.trial.keepInputs,
+  );
+  const retained = call("inspect_canvas", {
+    candidates: { ids: [robustId], robustness: conditions },
+  }).candidates.robustness.rows[0];
+  assert.equal(retained.corners.worst.value, bestSaved.worst);
+  assert.equal(retained.passed, bestSaved.passed);
+  const reopened = call("inspect_canvas", {
+    exploration: { ...request, low: 10, fromScenario: robustId },
+  }).exploration.trial;
+  assert.equal(reopened.others.find((a) => a.input === width).value, 5);
+  assert.equal(reopened.others.find((a) => a.input === thermal).value, 30);
+  session.undo();
+  assert.deepEqual(session.state, beforeSave);
   assistant.end("candidates");
 } finally {
   assistant.close();
   session.dispose();
 }
 console.log(
-  "Agent exploration samples, joint targets, sensitivity comparisons, feasibility boundaries, candidate robustness and Focus trials verified through built-in and MCP reads, including exact values, references, units, check margins, pagination and no mutations.",
+  "Agent exploration samples, joint targets, sensitivity comparisons, feasibility boundaries, candidate robustness, robust optimization and Focus trials verified through built-in and MCP reads, including exact values, references, units, check margins, pagination and no mutations.",
 );

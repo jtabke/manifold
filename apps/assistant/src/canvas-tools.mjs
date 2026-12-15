@@ -49,6 +49,53 @@ const candidateScope = {
   required: ["plot", "caseIndex"],
   additionalProperties: false,
 };
+const candidateRobustness = {
+  type: "object",
+  description:
+    "Compare the same independent, stratified uniform deviations across designs and cases. Include an exact exploration to assess the trial too. Read baseline, counts, percentiles, worst draw and paired driver flips in paged rows.",
+  properties: {
+    ...candidateScope.properties,
+    output: {
+      ...worksheetObject.properties.id,
+      description:
+        "Choose an output from robustnessInputs.outputs.items. Defaults to the saved study objective.",
+    },
+    ranges: {
+      ...targetInputs,
+      description:
+        "Add deviations in authored units after applying case overrides. Choose distinct inputs from robustnessInputs.inputs.items. Every range must increase and include zero.",
+      items: {
+        ...targetInputs.items,
+        properties: {
+          ...targetInputs.items.properties,
+          low: { type: "number", maximum: 0 },
+          high: { type: "number", minimum: 0 },
+        },
+      },
+    },
+    corners: {
+      type: "boolean",
+      description:
+        "Set true to test all combinations of low and high deviations. Off by default. Inspect rows[].corners separately from draws. Even passing every corner cannot certify the interior.",
+    },
+    samples: { type: "integer", minimum: 2, maximum: 10000 },
+    seed: { type: "integer", minimum: 0, maximum: 4294967295 },
+    target: {
+      type: "object",
+      description:
+        "Optional inclusive threshold on the selected output in its displayed unit. Study requirements still apply.",
+      properties: {
+        value: { type: "number" },
+        mode: { type: "string", enum: ["atLeast", "atMost"] },
+        unit: { type: "string", maxLength: 160 },
+      },
+      required: ["value", "mode"],
+      additionalProperties: false,
+    },
+  },
+  required: ["plot", "caseIndex", "ranges", "samples", "seed"],
+  additionalProperties: false,
+};
 const jointTarget = {
   type: "object",
   description:
@@ -127,7 +174,7 @@ export function canvasTools(
       name: "inspect_canvas",
       label: "Inspect canvas objects",
       description:
-        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Read scenarios. Use candidates with distinct scenario ids for paged side-by-side values and margins, or compareScenarios with left and right scenario IDs. Read candidates.studies for stress cases. Use candidates.robustnessInputs for eligible inputs and outputs, then candidates.robustness for paired uncertainty comparisons on the same cases. Add candidates.tradeSpace.scope and check for case results and check drivers. Add exploration.fromScenario to try a saved design. Discover numeric IDs in candidates.metrics.items. Add candidates.tradeSpace for coordinates, checks and the eligible Pareto frontier. An exact exploration joins the matrix and trade space as a trial. Read attention.candidateShelf for the visible selection. Pass tabIds with one or two IDs from attention.tabs to read or compare worksheet scopes or dashboard model IDs and connections. Read attention.presentation for zoom and model detail overrides. Pass inspector: {id} for direct links and fold state. Use xray: {id} to trace inputs, equations, consumers, plots and checks through folded worksheet math. Pass plotModel: {plot} to preview createModelFromPlot, or modelControls: {model} to read adjustable inputs, values, units and suggested ranges. Pass exploration with a worksheet input ID, low and high in authored units and optional output equation ID, step and matching unit to sample the response. Add an in-range value and optional reference to compare downstream results and checks in exploration.trial.rows. Hold additional inputs with exploration.others, each with an input ID, value and optional reference in its own authored unit. Read attention.workspaceStyle and attention.exploration for the active Focus trial. Use trialTarget with an output equation ID and optional target in result display units to compare single-input solutions and checks at the worksheet or exact exploration. Read attention.trialTarget for an open target. Discover editable drivers and study constants using jointTargetInputs with equation outputs and optional study plot. Use jointTarget with goals and input ranges for a simultaneous search. Add jointTarget.study with a saved plot and selected case indices to meet targets and requirements across those cases. Only listed inputs may move. Read attention.jointTarget to reproduce an open search. Use jointSensitivity to compare additional input groups against that search. Read attention.jointSensitivity for the open comparison. Use jointBoundary to sweep an input while retuning the others. Inspect any necessary bounds separately from sampled solutions. Read attention.jointBoundary and attention.boundaryPoint for the open profile and selection. Built-in chat offers this range for the user to open in Vary. Read worksheetModels[].appearance and pass exteriorSources: {model,kind} for eligible equation, response or artifact IDs. Pass layout: {} to preview organizeWorkspace or specify layout.scope (worksheet model ID) or layout.width (320–5000 canvas pixels). Read liveViews and pass liveView:{id} for its configuration and paged selection. Include panel to inspect values, units and paged rows. Include a one-based result row to page contributing source records. Pass investigation with a plot or CSV ID to read its views, selection, design map, components, designOptions, suggested.space, and saved Design Space results and rankings. Read capabilities.canvas.investigations.designSpace for setDesignSpace and keepDesignPoint. Discover datasets, their csvView, and linked measurement sources. For indexedDatasets pass indexedCsv with dataset and optional zero-based columns for paged rows, or view for sampled points. Read indexedDatasets[].links for linked IDs, driver and its selection. Pass indexedCsv.analysis with a full analysis to preview, or true for the saved query. Both honor the peer filter when indexedCsv.filteredBy is present. For a saved analysis with model, use indexedCsv:{dataset,fit:true} to discover observation columns and adjustable parameters, then indexedCsv:{dataset,fit:{observed,parameters,unit?}} to preview a worksheet fit. Read capabilities.canvas.indexedFit before using applyIndexedFit. Read indexedDatasets[].bindings for live worksheet quantities. Include indexedCsv.metrics with an analysis to preview statistics or fits on filtered records including the active selection on its driver. Add membersOf for a grouped result row or buckets to sample visual marks. Pass csvChart with a dataset ID for paged chart values or histogram bins. For a histogram include csvBin with a zero-based bin index for paged one-based source rows. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or artifact execution.",
+        "Read paged drawing marks, representation IDs/world geometry, groups, plots, cursor invocation point and current viewport. Read scenarios. Use candidates with distinct scenario ids for paged side-by-side values and margins, or compareScenarios with left and right scenario IDs. Read candidates.studies for stress cases. Use candidates.robustnessInputs for eligible inputs and outputs, then candidates.robustness for paired uncertainty comparisons on the same cases. Use candidates.robustSearch to optimize one design for the worst case across shared draws and optional endpoint tests. Pass options[].exploration back to preview the full design. Add candidates.tradeSpace.scope and check for case results and check drivers. Add exploration.fromScenario to try a saved design. Discover numeric IDs in candidates.metrics.items. Add candidates.tradeSpace for coordinates, checks and the eligible Pareto frontier. An exact exploration joins the matrix and trade space as a trial. Read attention.candidateShelf for the visible selection. Pass tabIds with one or two IDs from attention.tabs to read or compare worksheet scopes or dashboard model IDs and connections. Read attention.presentation for zoom and model detail overrides. Pass inspector: {id} for direct links and fold state. Use xray: {id} to trace inputs, equations, consumers, plots and checks through folded worksheet math. Pass plotModel: {plot} to preview createModelFromPlot, or modelControls: {model} to read adjustable inputs, values, units and suggested ranges. Pass exploration with a worksheet input ID, low and high in authored units and optional output equation ID, step and matching unit to sample the response. Add an in-range value and optional reference to compare downstream results and checks in exploration.trial.rows. Hold additional inputs with exploration.others, each with an input ID, value and optional reference in its own authored unit. Read attention.workspaceStyle and attention.exploration for the active Focus trial. Use trialTarget with an output equation ID and optional target in result display units to compare single-input solutions and checks at the worksheet or exact exploration. Read attention.trialTarget for an open target. Discover editable drivers and study constants using jointTargetInputs with equation outputs and optional study plot. Use jointTarget with goals and input ranges for a simultaneous search. Add jointTarget.study with a saved plot and selected case indices to meet targets and requirements across those cases. Only listed inputs may move. Read attention.jointTarget to reproduce an open search. Use jointSensitivity to compare additional input groups against that search. Read attention.jointSensitivity for the open comparison. Use jointBoundary to sweep an input while retuning the others. Inspect any necessary bounds separately from sampled solutions. Read attention.jointBoundary and attention.boundaryPoint for the open profile and selection. Built-in chat offers this range for the user to open in Vary. Read worksheetModels[].appearance and pass exteriorSources: {model,kind} for eligible equation, response or artifact IDs. Pass layout: {} to preview organizeWorkspace or specify layout.scope (worksheet model ID) or layout.width (320–5000 canvas pixels). Read liveViews and pass liveView:{id} for its configuration and paged selection. Include panel to inspect values, units and paged rows. Include a one-based result row to page contributing source records. Pass investigation with a plot or CSV ID to read its views, selection, design map, components, designOptions, suggested.space, and saved Design Space results and rankings. Read capabilities.canvas.investigations.designSpace for setDesignSpace and keepDesignPoint. Discover datasets, their csvView, and linked measurement sources. For indexedDatasets pass indexedCsv with dataset and optional zero-based columns for paged rows, or view for sampled points. Read indexedDatasets[].links for linked IDs, driver and its selection. Pass indexedCsv.analysis with a full analysis to preview, or true for the saved query. Both honor the peer filter when indexedCsv.filteredBy is present. For a saved analysis with model, use indexedCsv:{dataset,fit:true} to discover observation columns and adjustable parameters, then indexedCsv:{dataset,fit:{observed,parameters,unit?}} to preview a worksheet fit. Read capabilities.canvas.indexedFit before using applyIndexedFit. Read indexedDatasets[].bindings for live worksheet quantities. Include indexedCsv.metrics with an analysis to preview statistics or fits on filtered records including the active selection on its driver. Add membersOf for a grouped result row or buckets to sample visual marks. Pass csvChart with a dataset ID for paged chart values or histogram bins. For a histogram include csvBin with a zero-based bin index for paged one-based source rows. Pass measurement with a dataset ID and 1-based data row for numeric cells. Pass deletionIds to list objects that would block deleting those worksheet regions, drawings or live plots. At most 100 objects per page; use pagination.hasMore and offset to continue. Long strokes show 64 points and their full pointCount; use images for complete appearance. No edits or artifact execution.",
       parameters: {
         type: "object",
         properties: {
@@ -320,52 +367,25 @@ export function canvasTools(
                 required: ["plot"],
                 additionalProperties: false,
               },
-              robustness: {
-                type: "object",
+              robustness: candidateRobustness,
+              robustSearch: {
+                ...candidateRobustness,
                 description:
-                  "Compare the same independent, stratified uniform deviations across designs and cases. Include an exact exploration to assess the trial too. Read baseline, counts, percentiles, worst draw and paired driver flips in paged rows.",
+                  "Optimize a single fixed design against the baseline, shared draws and optional endpoints. Absolute nominal inputs may overlap the deviation ranges. Inspect paged options, verified worst readings, contributions and each option's exploration for replay.",
                 properties: {
-                  ...candidateScope.properties,
-                  output: {
+                  ...candidateRobustness.properties,
+                  from: {
                     ...worksheetObject.properties.id,
                     description:
-                      "Choose an output from robustnessInputs.outputs.items. Defaults to the saved study objective.",
+                      "A saved ID in candidates.ids or trial with an exact exploration.",
                   },
-                  ranges: {
+                  inputs: {
                     ...targetInputs,
                     description:
-                      "Add deviations in authored units after applying case overrides. Choose distinct inputs from robustnessInputs.inputs.items. Every range must increase and include zero.",
-                    items: {
-                      ...targetInputs.items,
-                      properties: {
-                        ...targetInputs.items.properties,
-                        low: { type: "number", maximum: 0 },
-                        high: { type: "number", minimum: 0 },
-                      },
-                    },
-                  },
-                  corners: {
-                    type: "boolean",
-                    description:
-                      "Set true to test all combinations of low and high deviations. Off by default. Inspect rows[].corners separately from draws. Even passing every corner cannot certify the interior.",
-                  },
-                  samples: { type: "integer", minimum: 2, maximum: 10000 },
-                  seed: { type: "integer", minimum: 0, maximum: 4294967295 },
-                  target: {
-                    type: "object",
-                    description:
-                      "Optional inclusive threshold on the selected output in its displayed unit. Study requirements still apply.",
-                    properties: {
-                      value: { type: "number" },
-                      mode: { type: "string", enum: ["atLeast", "atMost"] },
-                      unit: { type: "string", maxLength: 160 },
-                    },
-                    required: ["value", "mode"],
-                    additionalProperties: false,
+                      "Absolute nominal bounds for adjustable inputs in authored units. Use distinct IDs from robustnessInputs.inputs.items. Other inputs keep the selected design's assignments.",
                   },
                 },
-                required: ["plot", "caseIndex", "ranges", "samples", "seed"],
-                additionalProperties: false,
+                required: [...candidateRobustness.required, "from", "inputs"],
               },
               tradeSpace: {
                 type: "object",

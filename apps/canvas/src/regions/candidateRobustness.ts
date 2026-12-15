@@ -156,6 +156,34 @@ export function candidateRobustness(
   request: RobustnessRequest,
   trial?: Page,
 ) {
+  const columns = candidateHeaders(page, ids, trial);
+  const { evaluate, objective, evaluations } = prepareRobustness(
+    page,
+    request,
+    columns.length,
+  );
+  const rows = columns.map((column) => {
+    const design = column.trial ? trial! : scenarioPage(page, column.id);
+    const { summary } = evaluate(design, column.label, true);
+    return { ...column, ...summary };
+  });
+  return immutable({
+    rows,
+    objective,
+    samples: request.samples,
+    seed: request.seed,
+    evaluations,
+  });
+}
+
+// Prepare the exact same thresholds, case order and draw matrix for an
+// optimizer. Searching scores fixed designs without the extra paired reruns
+// used for measurement attribution in the shelf comparison.
+export function prepareRobustness(
+  page: Page,
+  request: RobustnessRequest,
+  designCount: number,
+) {
   if (
     !fields(request, [
       "plot",
@@ -202,7 +230,6 @@ export function candidateRobustness(
   if (request.corners !== undefined && typeof request.corners !== "boolean")
     throw Error("Choose whether to check all endpoint combinations.");
   const cornerCount = request.corners ? 2 ** ranges.length : 0;
-  const columns = candidateHeaders(page, ids, trial);
   const conditions = [
     { name: "Nominal", inputs: {} as Record<string, number> },
     ...space.cases,
@@ -210,7 +237,7 @@ export function candidateRobustness(
     .map((c, i) => ({ ...c, caseIndex: i }))
     .filter((c) => caseIndex === "all" || c.caseIndex === caseIndex);
   const limit = robustnessSampleLimit(
-    columns.length,
+    designCount,
     conditions.length,
     ranges.length,
     space.requirements.length,
@@ -268,15 +295,14 @@ export function candidateRobustness(
   const severity = (v: number) =>
     mode === "max" ? -v : mode === "min" ? v : Math.abs(v - objective.target!);
   const evaluations =
-    columns.length *
+    designCount *
     conditions.length *
     (1 + cornerCount + samples * evaluationsPerDraw(ranges.length));
   const overrides = new Set([
     ...seen,
     ...conditions.flatMap((c) => Object.keys(c.inputs)),
   ]);
-  const rows = columns.map((column) => {
-    const design = column.trial ? trial! : scenarioPage(page, column.id);
+  function score(design: Page, label: string, paired: boolean) {
     const candidate = project(design);
     for (const id of overrides) {
       if (
@@ -289,7 +315,7 @@ export function candidateRobustness(
       )
         throw Error(
           "Resolve the case and deviation inputs in compatible units for " +
-            column.label +
+            label +
             ".",
         );
     }
@@ -322,6 +348,9 @@ export function candidateRobustness(
       unresolved: 0,
     }));
     const tally = counts();
+    let missedChecks = 0,
+      incomplete = false;
+    let maxViolation = 0;
     const models = conditions.map((c) => {
       const centers = ranges.map(({ input, low, high }, j) => {
         const center =
@@ -355,9 +384,28 @@ export function candidateRobustness(
           });
         const result = solve(inputs, c.name);
         const v = result.value === null ? NaN : unit.fromBase(result.value);
+        if (!paired) {
+          for (const check of result.checks) {
+            if (check.pass === null) incomplete = true;
+            else if (!check.pass) {
+              missedChecks++;
+              if (check.margin !== null)
+                maxViolation = Math.max(
+                  maxViolation,
+                  -check.margin /
+                    Math.max(
+                      Number.MIN_VALUE,
+                      Math.abs(check.actual!),
+                      Math.abs(check.bound!),
+                    ),
+                );
+            }
+          }
+        }
         let status = result.pass;
         if (!Number.isFinite(v) || !Number.isFinite(severity(v))) {
           complete = false;
+          incomplete = true;
           if (status !== false) status = null;
         } else {
           if (value === null || severity(v) > severity(value)) {
@@ -413,16 +461,18 @@ export function candidateRobustness(
       if (value !== null) readings.push(value);
       const next = witness(point, offsets, worst);
       if (next) worst = { draw: i + 1, ...next };
-      drivers.forEach((d, j) => {
-        const paired = (drivers.length === 1 ? baseline : evaluate(offsets, j))
-          .pass;
-        if (paired === null || pass === null) d.unresolved++;
-        else if (paired !== pass) {
-          d.flips++;
-          if (paired) d.rescued++;
-          else d.lost++;
-        }
-      });
+      if (paired)
+        drivers.forEach((d, j) => {
+          const paired = (
+            drivers.length === 1 ? baseline : evaluate(offsets, j)
+          ).pass;
+          if (paired === null || pass === null) d.unresolved++;
+          else if (paired !== pass) {
+            d.flips++;
+            if (paired) d.rescued++;
+            else d.lost++;
+          }
+        });
     }
     // Endpoints are deterministic stress tests. Do not mix them into draw
     // counts, percentiles, case statistics or paired measurement rankings.
@@ -440,20 +490,33 @@ export function candidateRobustness(
     }
     readings.sort((a, b) => a - b);
     return {
-      ...column,
-      baseline,
-      ...tally,
-      resolved: readings.length,
-      p05: quantile(readings, 0.05),
-      p50: quantile(readings, 0.5),
-      p95: quantile(readings, 0.95),
-      cases,
-      drivers: drivers.sort((a, b) => b.flips - a.flips),
-      ...(worst ? { worst } : {}),
-      ...(cornerCount
-        ? { corners: { ...corners, ...(extreme ? { worst: extreme } : {}) } }
-        : {}),
+      missedChecks,
+      maxViolation,
+      incomplete,
+      summary: {
+        baseline,
+        ...tally,
+        resolved: readings.length,
+        p05: quantile(readings, 0.05),
+        p50: quantile(readings, 0.5),
+        p95: quantile(readings, 0.95),
+        cases,
+        drivers: drivers.sort((a, b) => b.flips - a.flips),
+        ...(worst ? { worst } : {}),
+        ...(cornerCount
+          ? { corners: { ...corners, ...(extreme ? { worst: extreme } : {}) } }
+          : {}),
+      },
     };
-  });
-  return immutable({ rows, objective, samples, seed, evaluations });
+  }
+  return {
+    evaluate: score,
+    objective,
+    mode,
+    severity,
+    evaluations,
+    perDesign: conditions.length * (1 + cornerCount + samples),
+    checks: space.requirements.length,
+    axes: axes.filter((a) => !space.constants?.includes(a.id)),
+  };
 }

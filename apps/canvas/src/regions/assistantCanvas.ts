@@ -35,6 +35,7 @@ import {
   robustnessInputs,
   type RobustnessRequest,
 } from "./candidateRobustness.ts";
+import { robustSearch } from "./robustSearch.ts";
 import { jointBoundary } from "./jointBoundary.ts";
 import { necessaryBounds } from "./necessaryBounds.ts";
 import {
@@ -737,6 +738,8 @@ export function assistantCapabilities() {
         "inspect_canvas lists scenarios and the active ID. For the candidate shelf, read attention.candidateShelf when open (scenarioIds, filter, query, optional selected ID, referenceId and tradeSpace with goals, scope and check). To compare against a saved candidate, include its ID in candidates.ids alongside an exploration. Read the exact held reference values from attention.exploration. Pass candidates: {ids:[scenario IDs]} for side-by-side readings in that order. Follow candidates.pagination and candidates.metrics.pagination with offset and limit. Pick distinct numeric IDs from candidates.metrics.items and add candidates.tradeSpace: {x,y,xMode,yMode} with min or max for each direction. Read tradeSpace.points in column order for coordinates, checks, status and dominatedBy. tradeSpace.frontier lists nondominated IDs among eligible points across the full comparison. Discover saved study requirements and case inputs in candidates.studies. Optional tradeSpace.scope:{plot,caseIndex} uses those requirements and exact designs with case overrides in base units. Choose 0 for nominal, 1..N for a named case or all for worst values per axis and eligibility across every case. Without scope, check all worksheet constraints at each design. See candidateRobustness for candidates.robustness and paired uncertainty tests. Read tradeSpace.cases for counts, points[].cases for individual results and xCase/yCase for limiting axes. Pass tradeSpace.check from points[].checks to read tradeSpace.drivers and points[].driverValues for editable inputs and case overrides. Combine with an exact exploration to include a temporary trial in both the table and trade space. Explore candidate with exploration.fromScenario to seed a trial. For Try point, preview designSpace:{space,index} with the saved study and read designSpace.selected.inputs even on failure. Convert variable values using (value - offset) / scale from investigation.designOptions.inputs. Pass exploration.input, value and range plus exploration.others with scoped candidates. Leave case overrides out of trial inputs. Save candidate with saveScenario and trial.keepInputs. Back to trial, filtering, and visual layout are personal controls. Pass compareScenarios: {left,right} using distinct IDs to inspect changed values, checks and margins. saveScenario takes a unique name and inputs [{region,text}] with compatible worksheet assignments. The active design stays unchanged. selectScenario switches the working scenario. promoteScenario copies compatible inputs to Original, activates Original and retains the named scenario. Use the reviewed edit workflow. In chat only the user can switch visual overlays, keep a proposal, apply or dismiss it.",
       candidateRobustness:
         "Read inspect_canvas with candidates.ids and candidates.robustnessInputs:{plot,output?} using a plot in candidates.studies. Page inputs.items and outputs.items, then inspect objective for the selected output and unit. Use candidates.robustness:{plot,caseIndex,output?,ranges:[{input,low,high,unit?}],samples,seed,corners?,target?:{value,mode,unit?}}. Each authored-unit range is a deviation from each candidate after case overrides and must include zero. Use nominal 0, one case index or all. Optional atLeast or atMost uses the selected output's display unit. Include an exact exploration for the trial. Replay attention.candidateShelf.robustness with scenarioIds and attention.exploration without focus. Page robustness.rows in column order with offset and limit. Match attention.candidateShelf.selected by ID. To explore a driver use exploration.input with fromScenario for a saved design. Compare baseline to passed, failed and unresolved counts under shared stratified uniform draws with independent inputs. Inspect cases, worst and drivers. Set corners:true to also test every combination of low and high deviations. Read rows[].corners and corners.worst separately from random draws. Passing every corner leaves the interior unproven. Each driver resets just that deviation to zero on paired draws. flips counts rescued and lost passes. Report ranges, cases, seed and samples. These counts depend on the assumed ranges and do not establish a probability of success.",
+      robustSearch:
+        "Use inspect_canvas with candidates.ids and candidates.robustSearch. Discover editable inputs via candidates.robustnessInputs. Reuse the candidates.robustness settings, including ranges of deviations, and add from (an ID in candidates.ids or trial with an exact exploration) and inputs [{input,low,high,unit?}] with absolute bounds in authored units. Replay attention.candidateShelf.robustSearch with scenarioIds and the exact exploration without focus. Each fixed design faces the baseline, identical draws and optional corners across the selected cases. Read the starting baseline, page options using offset and limit, and compare matched, worst, limiting, movement and contributions. A finite search cannot prove optimality or infeasibility. Replay an option's complete exploration in inspect_canvas alongside candidates.robustness. Review exploration.trial.keepInputs before a reviewed saveScenario.",
       coordinates:
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Group only objects in the same worksheet scope. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
       requestFocus:
@@ -1218,6 +1221,63 @@ function robustnessRequest(raw: unknown): RobustnessRequest {
     samples,
     seed,
     ...(target ? { target } : {}),
+  };
+}
+
+function inspectRobustSearch(
+  page: Page,
+  ids: string[],
+  raw: unknown,
+  evaluation?: ReturnType<typeof evaluateExploration>,
+) {
+  const { from: source, inputs: axes, ...settings } = object(raw);
+  const from = text(source);
+  const trial = from === "trial" ? evaluation?.exploration : undefined;
+  if (from === "trial" ? !trial?.trial : !ids.includes(from))
+    throw Error(
+      "Choose a visible saved design or include an exact exploration for the trial.",
+    );
+  const inputs = targetInputs(axes);
+  const result = robustSearch(
+    page,
+    { ...robustnessRequest(settings), from, inputs },
+    evaluation?.working,
+  );
+
+  // Keep the entire starting design in the replay, including a held trial
+  // input that used to be the primary axis. Only nominal assignments belong
+  // in an exploration. The next robustness read applies cases and offsets.
+  const free = new Set(inputs.map((a) => a.input));
+  const held = trial?.trial
+    ? [
+        { input: trial.input, value: trial.trial.value, unit: trial.unit },
+        ...(trial.trial.others ?? []).map(({ input, value, unit }) => ({
+          input,
+          value,
+          unit,
+        })),
+      ].filter((a) => !free.has(a.input))
+    : [];
+  const fromScenario = from === "trial" ? trial?.fromScenario : from;
+  return {
+    ...result,
+    options: result.options.map((option) => {
+      const [first, ...others] = option.values.map(({ input, value }, i) => ({
+        input,
+        value,
+        unit: result.inputs[i].unit,
+        low: inputs[i].low,
+        high: inputs[i].high,
+      }));
+      return {
+        ...option,
+        exploration: {
+          ...first,
+          ...(fromScenario !== undefined ? { fromScenario } : {}),
+          others: [...others, ...held],
+        },
+      };
+    }),
   };
 }
 
@@ -1714,7 +1774,13 @@ export function summarizeCanvas(
   let candidates;
   if (Object.hasOwn(options, "candidates")) {
     const request = object(options.candidates);
-    fields(request, ["ids", "tradeSpace", "robustnessInputs", "robustness"]);
+    fields(request, [
+      "ids",
+      "tradeSpace",
+      "robustnessInputs",
+      "robustness",
+      "robustSearch",
+    ]);
     if (!Array.isArray(request.ids))
       throw Error("Choose a list of saved design IDs.");
     const ids = request.ids.map(text);
@@ -1755,8 +1821,20 @@ export function summarizeCanvas(
           ),
         )
       : undefined;
+    let search;
+    if (Object.hasOwn(request, "robustSearch")) {
+      const result = inspectRobustSearch(
+        session.state,
+        ids,
+        request.robustSearch,
+        evaluation,
+      );
+      const { items, pagination } = portion(result.options);
+      search = { ...result, options: items, pagination };
+    }
     candidates = {
       ...matrix,
+      ...(search ? { robustSearch: search } : {}),
       ...(available ? { robustnessInputs: available } : {}),
       ...(robustness ? { robustness } : {}),
       metrics: portion(candidateMetrics(session.state)),

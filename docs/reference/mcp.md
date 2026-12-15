@@ -211,8 +211,8 @@ the original worksheet values.
   with the candidate ID and set that input's trial value in its authored
   unit. A named case still overrides the driver if listed in its inputs.
 
-To compare candidates under uncertain inputs, see
-[Compare candidate robustness](#compare-candidate-robustness).
+For uncertain inputs, [compare candidate robustness](#compare-candidate-robustness)
+or [optimize a design under uncertainty](#optimize-a-design-under-uncertainty).
 
 To reproduce an open chart, use `attention.candidateShelf.scenarioIds` and
 copy the four axis fields and any `scope` and `check` from
@@ -1734,8 +1734,9 @@ Passing every corner cannot rule out a failure inside the ranges.
 Read `candidates.robustness.rows` in column order. Top-level `offset` and
 `limit` page these rows and the discovery lists independently. Follow each
 result's own `pagination`. To match the shelf ranking across pages, order
-all designs by descending `passed`, then ascending `unresolved`, retaining
-column order for ties. Match the inspected row by `attention.candidateShelf.selected`.
+all designs by descending `passed`, then ascending `unresolved`, then descending
+`corners.passed` when enabled. Keep column order for ties. Match the inspected
+row by `attention.candidateShelf.selected`.
 
 - `baseline` holds the zero-deviation result. `passed`, `failed` and
   `unresolved` count draws. A known failure in any selected case fails the
@@ -1763,6 +1764,73 @@ To explore a driver, use its input ID in `exploration` and set
 `fromScenario` to the saved design ID. For the live trial, keep its other
 assignments in `exploration.others`. A robustness read leaves the
 worksheet, study, saved candidates and Pareto ranking unchanged.
+
+### Optimize a design under uncertainty
+
+Use `inspect_canvas` with `candidates.robustSearch` to find one nominal
+design that holds up across the selected cases and deviations. Start with
+the [robustness settings](#compare-candidate-robustness) and add `from` and
+`inputs`. Here the search can choose a supply setting from 10 to 14 V.
+Each setting faces the same draws and both endpoints of a ±1 V tolerance.
+
+```json
+{
+  "candidates": {
+    "ids": ["original", "alternative-id"],
+    "robustSearch": {
+      "plot": "plot-id",
+      "caseIndex": "all",
+      "output": "current-id",
+      "target": { "mode": "atLeast", "value": 0.8, "unit": "A" },
+      "from": "alternative-id",
+      "inputs": [{ "input": "supply-id", "low": 10, "high": 14, "unit": "V" }],
+      "ranges": [{ "input": "supply-id", "low": -1, "high": 1, "unit": "V" }],
+      "samples": 16,
+      "seed": 17,
+      "corners": true
+    }
+  }
+}
+```
+
+Choose `from` from `candidates.ids` or use `"trial"` with an exact
+`exploration`. To repeat the open search, copy
+`attention.candidateShelf.robustSearch` and `scenarioIds` into
+`candidates.robustSearch` and `candidates.ids`. Include the trial's
+`attention.exploration` without `focus` when applicable.
+
+Discover inputs and units with `candidates.robustnessInputs`. Use distinct
+editable IDs and finite increasing **absolute** bounds in `inputs`. The
+same ID can also have **additive** deviations in `ranges`. Each proposed
+design keeps its nominal settings fixed across the tests. Case overrides
+take precedence, then deviations apply. All other settings come from the
+starting design.
+
+Read `candidates.robustSearch.baseline` for the starting score. Follow
+`pagination` with top-level `offset` and `limit` for up to three `options`.
+The search favors designs passing all checks, then improves the least
+favorable output. When the starting point lies inside the bounds, only
+improvements are returned. An empty result or a miss is inconclusive.
+Report `designs` and `evaluations` as search effort. A finite search
+cannot establish global optimality.
+
+- Each score includes the zero-deviation `baseline`, draw counts and
+  optional `corners` counts. `matched` requires every test to pass.
+  `worst` covers the baseline, draws and enabled corners. When available,
+  `limiting` identifies the case, test kind and deviations responsible.
+  `shortfall` measures the gap to an explicit threshold in output units.
+  A zero gap can still accompany a failed study requirement.
+- Each option's `values` gives the nominal assignments in authored units.
+  `movement` is the Euclidean distance from the start after dividing each
+  change by its bound width. Each available entry in `contributions`
+  shows what happens when that input alone returns to its starting value.
+
+To preview an option, pass its complete `exploration` to `inspect_canvas`.
+Include `candidates.ids` and the same settings under `candidates.robustness`
+with `from` and `inputs` removed to verify the trial. This preserves held
+inputs and keeps case overrides and deviations out of the saved design.
+Use the replay's `exploration.trial.keepInputs` in a reviewed `saveScenario`
+edit to keep it. The search and preview leave the worksheet unchanged.
 
 ## Configure linked plots and measured points
 
