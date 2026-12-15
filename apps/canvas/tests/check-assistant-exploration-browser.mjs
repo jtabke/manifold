@@ -293,6 +293,29 @@ await withCanvasBrowser(async (browser) => {
     expect(target).toBeUndefined();
     await button("Hide chat").click();
     await button("Expand trial").click();
+    // The assistant gets the same case subset even with the shelf closed.
+    await vary
+      .getByLabel("Goal for power", { exact: true })
+      .selectOption("atMost");
+    await vary.getByLabel("Solve for", { exact: true }).selectOption(plot);
+    await vary.locator(".jt-study summary").click();
+    await vary.getByLabel("Solve for Nominal", { exact: true }).uncheck();
+    await button("Ask about output target").click();
+    await expect(input).toHaveValue(
+      /power ≤ 18 W.*every selected case .*Low resistance/,
+    );
+    await send("Inspect live");
+    await expect
+      .poll(() => jointTarget)
+      .toMatchObject({
+        study: { plot, cases: [1] },
+        goals: [
+          { output: power, mode: "atMost", target: 18 },
+          { output: current, target: 1.5 },
+        ],
+      });
+    await button("Hide chat").click();
+    await button("Expand trial").click();
     await button("Return to trial").click();
     await vary.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(card).toContainText("18 W");

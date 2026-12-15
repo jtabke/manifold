@@ -767,7 +767,9 @@ and model controls keep their usual behavior.
   **Add outcome** starts a second equation at its current value. Leave it
   there to hold the result steady, or type a new goal. For example, targeting
   22.5 W and 1.5 A together on a resistive heater gives 15 V and 10 ohm.
-  Use **± Tolerance** to set a positive absolute tolerance per outcome in
+  Click **=** to choose **At least** or **At most** for a lower or upper
+  bound. Both include the boundary. Only an equality goal uses a tolerance.
+  Use **± Tolerance** to set a positive absolute tolerance per equality in
   its displayed unit. The automatic tolerance is one millionth of the larger
   absolute value of the target and current result, or one millionth of a
   display unit when both are zero.
@@ -775,20 +777,29 @@ and model controls keep their usual behavior.
   hold an input at its trial value or choose **Unlock** to include another
   worksheet input. Click a range to change its bounds. The search refreshes
   as you edit. Other inputs remain fixed.
-- The joint search tries several starting points and verifies each option
-  against the worksheet. Matches meet every target within tolerance. They
-  appear in order of fewest failed or unresolved checks, then smallest input
-  movement relative to the ranges. Expand another option to compare values.
-  If no match is found, a near miss shows which targets it missed. The
-  numerical search can miss solutions and cannot prove infeasibility.
-- Expand an option’s worksheet checks to see margins. When a study is active,
-  expand its case count to see where that same design fails. The target applies
-  to the worksheet, and the study tests the proposed inputs under each case.
-  Multiple options may reach the same result with different trade-offs.
+- With **Solve for** set to **Worksheet only**, a match meets every goal
+  on the worksheet. Expand the worksheet checks to see margins. An active
+  candidate shelf study can also test the option after the search.
+- To search across conditions, choose a saved Design Space under **Solve for**.
+  The search starts with Nominal and all saved cases. Expand the case count
+  to select a subset. A match uses one design that meets every goal and every
+  study requirement in each selected case. A case's fixed values override
+  the common design in that case. Study constants stay locked. Saved variable
+  ranges provide editable starting bounds for a continuous search.
+- Expand an option’s case count to compare readings, fixed inputs and margins.
+  The summary shows the worst case for each goal. If a search falls short,
+  open **Inputs behind missed goals and checks** and choose a shortfall.
+  **Unlock** lets the solver vary an additional assumption. Check that the
+  range is realistic before relying on the result.
+- The search tries several starting points and verifies each option against
+  the model. Matches appear in order of fewest failed or unresolved worksheet
+  checks, then smallest input movement relative to the ranges. A near miss
+  does not prove that a solution is impossible.
 - Choose **Try** to preview one option on the canvas. **Back to trial** restores
-  the previous inputs, target and search ranges. **Ask** drafts a question
-  about the current target. Only accepting or keeping a design changes the
-  saved workspace.
+  the previous inputs, goals, search ranges and case selection. The trial's
+  candidate shelf study remains independent of the search selection.
+  **Ask** drafts a question about the goals and selected cases. Only
+  accepting or keeping a design changes the saved workspace.
 - **Set reference** remembers every trial input together. New inputs join
   the reference at their saved values. **Recall design** returns to the whole
   reference. Expand any range that excludes the reference value first.

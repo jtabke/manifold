@@ -168,6 +168,46 @@ await withCanvasBrowser(async (browser) => {
   await expect(trial.getByLabel("Target current", { exact: true })).toHaveValue(
     "1.5",
   );
+  // Solve the selected study itself. A 22.5 W, 1.5 A nominal match
+  // requires 10 ohm, conflicting with the case's fixed 5 ohm load.
+  const field = (name) => trial.getByLabel(name, { exact: true });
+  await field("Solve for").selectOption(plot);
+  await expect(option).toHaveAttribute("data-matched", "false");
+  await expect(option.locator(".tt-study")).toHaveCount(0);
+  await option.locator(".jr-cases summary").click();
+  await expect(option.locator('[data-case-index="1"]')).toContainText(
+    "Fixed by case · resistance = 5",
+  );
+  await trial.locator(".jt-study summary").click();
+  const lowCase = field("Solve for Low resistance");
+  await lowCase.uncheck();
+  await expect(option).toHaveAttribute("data-matched", "true");
+  await expect(option).toContainText("1/1");
+  await field("Solve for Nominal").uncheck();
+  await expect(trial).toContainText("Select at least one case");
+  await expect(option).toHaveCount(0);
+  await expect(button("Ask about output target", trial)).toBeDisabled();
+  await action("Select all");
+  await expect(lowCase).toBeChecked();
+  await trial.locator(".jt-study summary").click();
+  await action("Lock resistance");
+  await field("Goal for current").selectOption("atLeast");
+  await field("Goal for power").selectOption("atMost");
+  await expect(option).toHaveAttribute("data-matched", "false");
+  await trial.locator(".jt-shortfall summary").click();
+  await field("Inspect shortfall").selectOption("0:" + current);
+  await action("Unlock resistance for search");
+  await expect(option).toHaveAttribute("data-matched", "true");
+  await expect(option).toContainText("2/2 cases pass");
+  await expect(option.locator(".jr-goal").first()).toContainText("≤");
+  await expect(option.locator(".jr-goal").nth(1)).toContainText("≥");
+  await action("Try joint option 1");
+  await expect(trial.locator(".ft-study")).toContainText("2/2 cases pass");
+  expect(await state()).toEqual(beforeTrade);
+  await action("Back to trial");
+  await expect(field("Goal for power")).toHaveValue("atMost");
+  await expect(field("Solve for")).toHaveValue(plot);
+  await expect(option).toContainText("2/2 cases pass");
   await action("Return to trial");
   await action("Table");
   await expect(value).toHaveValue("14");

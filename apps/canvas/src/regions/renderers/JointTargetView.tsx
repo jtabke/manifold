@@ -1,13 +1,21 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { Lock, LockOpen, Plus, SlidersHorizontal, X } from "lucide-react";
+import {
+  ChevronDown,
+  Lock,
+  LockOpen,
+  Plus,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import type { TrialTargetRequest } from "../assistantExploration";
 import type { JointWork } from "../jointTarget.worker";
 import {
   jointPoints,
+  jointTargetInputs,
   type JointRequest,
   type JointResult,
 } from "../jointTarget";
-import { trialTargetInputs } from "../trialTarget";
+import { JointStudy, JointShortfall } from "./JointStudy";
 import { project } from "../worksheetProjection";
 import { responseQuantity } from "../responsePlot";
 import { worksheetInputUnit } from "../worksheetInputUnit";
@@ -18,7 +26,8 @@ import type { Page } from "../document";
 import type { TargetProps } from "./TargetPanel";
 import { JointResults } from "./JointResults";
 
-type Goal = { output: string; target: string; tolerance: string };
+type Mode = NonNullable<JointRequest["goals"][number]["mode"]>;
+type Goal = { mode: Mode; output: string; target: string; tolerance: string };
 type Axis = { input: string; low: string; high: string; free: boolean };
 type Outcome = {
   page: Page;
@@ -47,6 +56,14 @@ function useSearch(page: Page, request?: JointRequest) {
         const work: JointWork = {
           request,
           links: page.links,
+          plots: request.study
+            ? page.plots
+                .filter((plot) => plot.id === request.study!.plot)
+                .map((plot) => ({
+                  ...plot,
+                  study: { space: plot.study?.space },
+                }))
+            : [],
           regions: page.regions.flatMap(
             ({
               id,
@@ -139,15 +156,19 @@ export function JointTargetView({
 }: Props) {
   const { working, display, shelf, others } = context;
   const outputs = useMemo(() => metrics(working), [working]);
+  const [study, selectStudy] = useState<JointRequest["study"]>(saved?.study);
+  const space = working.plots.find((p) => p.id === study?.plot)?.study?.space;
   const [goals, editGoals] = useState<Goal[]>(
     () =>
       saved?.goals.map((g) => ({
         output: g.output,
+        mode: g.mode ?? "target",
         target: String(g.target),
         tolerance: String(g.tolerance ?? ""),
       })) ?? [
         {
           output,
+          mode: "target",
           target: String(
             single?.target ??
               outputs.find((o) => o.output === output)?.current ??
@@ -174,22 +195,24 @@ export function JointTargetView({
   const drivers = useMemo(() => {
     const p = project(working);
     const trial = [{ input: display.input, range }, ...(others ?? [])];
-    const ranges = new Map(
-      goals
-        .flatMap((g) => trialTargetInputs(working, g.output))
-        .map((d) => [d.input, d]),
-    );
-    return [...ranges.values()]
+    return jointTargetInputs(
+      working,
+      goals.map((g) => g.output),
+      space ? study?.plot : undefined,
+    )
       .map((d) => {
         const input = d.input;
         const statement = p.statements.get(input)!;
         const q = responseQuantity(p, input)!;
         const unit = worksheetInputUnit(statement, q);
         const prior = trial.find((t) => t.input === input);
-        const bounds = prior?.range ?? d;
-        const seeded = single?.inputs.find(
-          (t) => t.input === input && t.unit === unit.label,
-        );
+        const variable = space?.variables.find((v) => v.id === input);
+        const bounds = variable ?? prior?.range ?? d;
+        const seeded = variable
+          ? undefined
+          : single?.inputs.find(
+              (t) => t.input === input && t.unit === unit.label,
+            );
         const defaults: Axis = {
           input,
           low: String(seeded?.low ?? unit.fromBase(bounds.low)),
@@ -212,8 +235,22 @@ export function JointTargetView({
         (a, b) =>
           Number(b.input === display.input) - Number(a.input === display.input),
       );
-  }, [working, goals, display.input, range, others, single, saved, axes]);
+  }, [
+    working,
+    goals,
+    display.input,
+    range,
+    others,
+    single,
+    saved,
+    axes,
+    study,
+    space,
+  ]);
   const { request, error } = useMemo(() => {
+    if (study && !space) return { error: "Choose an available design study." };
+    if (study && !study.cases.length)
+      return { error: "Select at least one case to search." };
     const targets: JointRequest["goals"] = [];
     for (const g of goals) {
       const metric = outputs.find((o) => o.output === g.output);
@@ -221,7 +258,10 @@ export function JointTargetView({
       const target = number(g.target);
       if (!Number.isFinite(target))
         return { error: "Enter a finite target for " + metric.label + "." };
-      const tolerance = g.tolerance === "" ? undefined : number(g.tolerance);
+      const tolerance =
+        g.mode !== "target" || g.tolerance === ""
+          ? undefined
+          : number(g.tolerance);
       if (
         tolerance !== undefined &&
         (!Number.isFinite(tolerance) || tolerance <= 0)
@@ -231,6 +271,7 @@ export function JointTargetView({
         output: g.output,
         target,
         unit: metric.unit,
+        ...(g.mode === "target" ? {} : { mode: g.mode }),
         ...(tolerance !== undefined ? { tolerance } : {}),
       });
     }
@@ -247,8 +288,8 @@ export function JointTargetView({
       inputs.push({ input: axis.input, low, high, unit: unit.label });
     }
     if (!inputs.length) return { error: "Unlock an input to search." };
-    return { request: { goals: targets, inputs } };
-  }, [goals, outputs, drivers]);
+    return { request: { goals: targets, inputs, ...(study ? { study } : {}) } };
+  }, [goals, outputs, drivers, study, space]);
   const answer = useSearch(working, request);
   const draft = answer?.error ? undefined : request;
   useLayoutEffect(() => {
@@ -289,14 +330,24 @@ export function JointTargetView({
   const visible = drivers.filter((d) => d.visible);
   return (
     <section className="joint-target" aria-label="Joint target search">
+      <JointStudy
+        page={working}
+        study={study}
+        change={(next) => {
+          selectStudy(next);
+          report("");
+        }}
+      />
       <div className="jt-title">
         <strong>Outcomes</strong>
-        <button
-          aria-pressed={tolerances}
-          onClick={() => showTolerances(!tolerances)}
-        >
-          ± Tolerance
-        </button>
+        {goals.some((g) => g.mode === "target") && (
+          <button
+            aria-pressed={tolerances}
+            onClick={() => showTolerances(!tolerances)}
+          >
+            ± Tolerance
+          </button>
+        )}
         {extra.length > 0 && (
           <label className="jt-add">
             <Plus size={13} />
@@ -311,6 +362,7 @@ export function JointTargetView({
                     ...goals,
                     {
                       output: m.output,
+                      mode: "target",
                       target: String(m.current),
                       tolerance: "",
                     },
@@ -341,6 +393,30 @@ export function JointTargetView({
                 {metric && short(metric.current)} {metric?.unit}
               </small>
             </label>
+            <div
+              className="jt-relation"
+              title={
+                g.mode === "target"
+                  ? "Target within tolerance"
+                  : g.mode === "atLeast"
+                    ? "At least"
+                    : "At most"
+              }
+            >
+              {g.mode === "target" ? "=" : g.mode === "atLeast" ? "≥" : "≤"}
+              <ChevronDown size={11} />
+              <select
+                aria-label={"Goal for " + label}
+                value={g.mode}
+                onChange={(e) =>
+                  updateGoal(g, { mode: e.target.value as Mode })
+                }
+              >
+                <option value="target">= Target</option>
+                <option value="atLeast">≥ At least</option>
+                <option value="atMost">≤ At most</option>
+              </select>
+            </div>
             <input
               id={"joint-goal-" + i}
               aria-label={"Target " + label}
@@ -349,7 +425,7 @@ export function JointTargetView({
               value={g.target}
               onChange={(e) => updateGoal(g, { target: e.target.value })}
             />
-            {tolerances && (
+            {tolerances && g.mode === "target" && (
               <>
                 <span>±</span>
                 <input
@@ -368,7 +444,7 @@ export function JointTargetView({
               </>
             )}
             <span className="jt-unit">
-              {!tolerances && g.tolerance !== ""
+              {!tolerances && g.mode === "target" && g.tolerance !== ""
                 ? "± " + g.tolerance + " "
                 : ""}
               {metric?.unit}
@@ -483,11 +559,21 @@ export function JointTargetView({
       )}
       {request && !answer && <p role="status">Finding options…</p>}
       {answer?.result && (
-        <JointResults
-          result={answer.result}
-          context={context}
-          onTry={attempt}
-        />
+        <>
+          <JointResults
+            result={answer.result}
+            context={context}
+            onTry={attempt}
+          />
+          <JointShortfall
+            page={working}
+            result={answer.result}
+            unlock={(id) => {
+              const d = drivers.find((d) => d.input === id);
+              if (d) updateAxis(d.axis, { free: true });
+            }}
+          />
+        </>
       )}
     </section>
   );

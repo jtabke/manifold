@@ -560,14 +560,18 @@ export function FocusTrial({
                 if (!draft) return;
                 if ("goals" in draft) {
                   const objectives = draft.goals.map(
-                    ({ output, target, unit, tolerance }) => {
+                    ({ output, target, unit, tolerance, mode }) => {
                       const label =
                         page.regions.find((r) => r.id === output)?.label ||
                         accepted.statements.get(output)?.name ||
                         accepted.texts[output];
                       return (
                         label +
-                        " = " +
+                        (mode === "atLeast"
+                          ? " ≥ "
+                          : mode === "atMost"
+                            ? " ≤ "
+                            : " = ") +
                         target +
                         (tolerance === undefined ? "" : " ± " + tolerance) +
                         (unit ? " " + unit : "")
@@ -577,11 +581,26 @@ export function FocusTrial({
                   const free = draft.inputs
                     .map(({ input }) => accepted.statements.get(input)?.name)
                     .join(", ");
+                  const space = page.plots.find(
+                    (p) => p.id === draft.study?.plot,
+                  )?.study?.space;
+                  const conditions =
+                    space && draft.study
+                      ? " Require the goals and saved study checks in every selected case (" +
+                        draft.study.cases
+                          .map((i) =>
+                            i === 0 ? "Nominal" : space.cases[i - 1].name,
+                          )
+                          .join(", ") +
+                        "). If any fail, trace the shortfall to editable inputs and distinguish fixed case overrides."
+                      : "";
                   context.shelf.ask(
                     draft.goals.map((g) => g.output),
                     "Compare ways to reach " +
                       objectives.join(" and ") +
-                      " together in the live trial. Vary only " +
+                      " together in the live trial." +
+                      conditions +
+                      " Vary only " +
                       free +
                       " within the displayed ranges. Identify missed targets, worksheet margins and study failures. Leave the worksheet unchanged.",
                   );

@@ -72,3 +72,37 @@
     color: var(--canvas-accent);
   }
 }
+.er-app .focus-trial .joint-results {
+  & .jr-limiting {
+    display: block;
+    color: var(--canvas-muted);
+    font-weight: 400;
+    margin-top: 2px;
+  }
+  & .jr-cases {
+    font-size: 11px;
+    margin-block: 4px;
+    & summary {
+      color: var(--canvas-accent);
+      padding-block: 4px;
+    }
+  }
+  & .jr-case {
+    border-top: 1px solid var(--canvas-border);
+    padding-block: 4px;
+    & div {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding-block: 2px;
+    }
+    & div > :last-child {
+      text-align: right;
+    }
+    & small {
+      display: block;
+      color: var(--canvas-text);
+      margin-block: 2px 4px;
+    }
+  }
+}

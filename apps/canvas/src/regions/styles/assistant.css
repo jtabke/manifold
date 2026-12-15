@@ -1115,6 +1115,24 @@
   color: var(--canvas-muted, #606775);
   font-size: 11px;
 }
+/* Leave the trial footer and its return action reachable after Ask. */
+.er-app:has(.focus-trial:not([data-minimized="true"])) .assistant-restore {
+  left: 20px;
+  right: auto;
+}
+@media (max-width: 970px) {
+  .canvas-panes:has(> .focus-trial) {
+    anchor-name: --trial-panes;
+  }
+  .er-app:has(.focus-trial:not([data-minimized="true"])) .assistant-restore {
+    position-anchor: --trial-panes;
+    bottom: auto;
+    top: 104px;
+    top: calc(anchor(top) + 6px);
+    left: 10px;
+    padding: 7px;
+  }
+}
 @media (max-width: 600px) {
   .canvas-assistant.is-floating {
     left: 8px !important;
