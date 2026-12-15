@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { project } from "../worksheetProjection";
 import type { Page } from "../document";
-import type { RobustnessRequest } from "../candidateRobustness";
 import type {
   RobustnessJob,
   RobustnessReply,
@@ -24,7 +23,7 @@ export type RobustnessDraft = {
 function job(
   page: Page,
   ids: string[],
-  request: RobustnessRequest,
+  request: RobustnessJob["request"],
   trial?: Page,
 ): RobustnessJob {
   const keep = new Set(ids);
@@ -53,14 +52,14 @@ function job(
 export function useRobustnessWork(
   page: Page,
   ids: string[],
-  request?: RobustnessRequest,
+  request?: RobustnessJob["request"],
   trial?: Page,
 ) {
   const [state, set] = useState<{
     page: Page;
     ids: string[];
     trial?: Page;
-    request: RobustnessRequest;
+    request: RobustnessJob["request"];
     reply: RobustnessReply;
   }>();
   useEffect(() => {

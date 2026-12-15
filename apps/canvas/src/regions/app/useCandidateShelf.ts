@@ -1,3 +1,8 @@
+import {
+  robustTrial,
+  type RobustSearchRequest,
+  type robustSearch,
+} from "../robustSearch";
 import type { RobustnessDraft } from "../renderers/robustnessWork";
 import type { RobustnessRequest } from "../candidateRobustness";
 import type { BoundaryRequest } from "../jointBoundary";
@@ -35,8 +40,10 @@ function candidateTrial(
   previous?: TrialSnapshot,
   referenceOnly = false,
   driver?: string,
+  source?: Page,
 ): TrialSnapshot {
   const p = project(page);
+  const from = source && project(source);
   const values = new Map(
     typeof id === "string"
       ? candidatePoint(page, id).map(
@@ -65,9 +72,10 @@ function candidateTrial(
   const [primary, ...others] = [...ids].map((input) => {
     const s = p.statements.get(input)!;
     const q = p.solved.values.get(s.name)!;
-    const reference = values.get(input) ?? q.value;
+    const assignment = values.get(input) ?? q.value;
+    const reference = from?.solved.values.get(s.name)?.value ?? assignment;
     const prior = axes.find((axis) => axis.input === input);
-    const value = referenceOnly ? (prior?.value ?? q.value) : reference;
+    const value = referenceOnly ? (prior?.value ?? q.value) : assignment;
     const range = prior?.range ?? variationRange(s, q);
     return {
       input,
@@ -127,6 +135,7 @@ export function useCandidateShelf({
     | { request: BoundaryRequest; point?: { value: number; metric: string } }
     | undefined
   >(undefined);
+  const robustRequest = useRef<RobustSearchRequest | undefined>(undefined);
   const robustness = useRef<RobustnessRequest | undefined>(undefined);
   const [variations, editVariations] = useState<RobustnessDraft>();
   const version = session.document;
@@ -196,7 +205,11 @@ export function useCandidateShelf({
     });
     return id;
   };
-  const explore = (id: string | Record<string, number>, primary?: string) => {
+  const explore = (
+    id: string | Record<string, number>,
+    primary?: string,
+    optimization?: RobustSearchRequest,
+  ) => {
     check();
     if (primary && !canVaryInput(page, project(page), primary))
       throw Error("Choose an editable input.");
@@ -219,19 +232,46 @@ export function useCandidateShelf({
       snapshot,
       false,
       primary ?? (typeof id === "string" ? undefined : Object.keys(id)[0]),
+      optimization
+        ? optimization.from === "trial"
+          ? working
+          : { ...page, active: optimization.from }
+        : undefined,
     );
     if (snapshot && display)
       setHistory((h) => [...h, { trial: snapshot, display }]);
     resume(trial);
     update({
       input: trial.proposal.input,
-      output: display?.output,
-      view: display?.view,
+      output: optimization?.output ?? display?.output,
+      view: optimization ? "Plot" : display?.view,
+      ...(optimization && optimization.from !== "trial"
+        ? { referenceId: optimization.from }
+        : {}),
       candidate: typeof id === "string" ? id : undefined,
     });
     trade.select("trial");
     refresh((n) => n + 1);
     if (narrow()) setView((v) => ({ ...v, open: false }));
+  };
+  const tryRobust = (
+    request: RobustSearchRequest,
+    option: ReturnType<typeof robustSearch>["options"][number],
+  ) => {
+    check();
+    if (robustRequest.current !== request || trade.selectedId !== request.from)
+      throw Error("Review the current design before trying this option.");
+    const points = robustTrial(
+      page,
+      request,
+      option,
+      snapshot ? working : undefined,
+    );
+    explore(
+      Object.fromEntries(points.map((p) => [p.input, p.value])),
+      request.inputs[0].input,
+      request,
+    );
   };
   const investigate = (
     scope?: TradeScope,
@@ -311,6 +351,8 @@ export function useCandidateShelf({
     sensitivity,
     boundary,
     tryTarget,
+    tryRobust,
+    robustRequest,
     robustness,
     variations,
     editVariations,

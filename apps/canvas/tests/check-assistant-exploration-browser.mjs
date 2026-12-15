@@ -45,6 +45,7 @@ await withCanvasBrowser(async (browser) => {
     boundaryPoint,
     shelf,
     robustnessRows,
+    robustSearch,
     rejected = false;
   const companion = await startCompanion({
     port: 0,
@@ -81,6 +82,21 @@ await withCanvasBrowser(async (browser) => {
               undefined,
             );
             robustnessRows = replay.candidates.robustness.rows;
+          }
+          if (text.startsWith("Inspect live optimization")) {
+            const { focus, ...exploration } = active;
+            const replay = await call(
+              "inspect_canvas",
+              {
+                exploration,
+                candidates: {
+                  ids: shelf.scenarioIds,
+                  robustSearch: shelf.robustSearch,
+                },
+              },
+              undefined,
+            );
+            robustSearch = replay.candidates.robustSearch;
           }
           return;
         }
@@ -320,6 +336,53 @@ await withCanvasBrowser(async (browser) => {
           corners: { passed: 1, failed: 1 },
         },
       ]);
+    const request = shelf.robustness;
+    await robustness
+      .getByRole("button", { name: "Optimize design", exact: true })
+      .click();
+    const optimizer = robustness.getByRole("region", {
+      name: "Robust optimization",
+    });
+    const design = (name) => optimizer.getByLabel(name, { exact: true });
+    await design("Add design input").selectOption(supply);
+    await design("supply design minimum").fill("10");
+    await design("supply design maximum").fill("16");
+    await optimizer
+      .getByRole("button", { name: "Search designs", exact: true })
+      .click();
+    await expect(
+      optimizer.getByRole("button", {
+        name: "Try optimized design 1",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await send("Inspect live optimization");
+    await expect
+      .poll(() => shelf?.robustSearch)
+      .toEqual({
+        ...request,
+        from: "trial",
+        inputs: [{ input: supply, low: 10, high: 16, unit: "V" }],
+      });
+    // The trial's supply reaches 17 V at its upper endpoint. A replay
+    // starting at Original (12 V) would report a different baseline.
+    await expect
+      .poll(() => robustSearch?.baseline.worst)
+      .toBeCloseTo(17 ** 2 / 8, 8);
+    expect(robustSearch.options[0]).toMatchObject({
+      matched: true,
+      passed: 16,
+      corners: { passed: 2, failed: 0 },
+      values: [{ input: supply }],
+    });
+    const proposed = robustSearch.options[0].values[0].value;
+    expect(proposed).toBeGreaterThanOrEqual(10);
+    expect(proposed).toBeLessThanOrEqual(11);
+    expect(robustSearch.options[0].worst).toBeCloseTo(
+      (proposed + 1) ** 2 / 8,
+      8,
+    );
+    expect(active.value).toBe(16);
     await button("Robustness").click();
     await button("Candidates").click();
     await button("Hide chat").click();

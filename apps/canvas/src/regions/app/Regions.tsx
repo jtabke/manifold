@@ -3529,6 +3529,9 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         ? {
             candidateShelf: {
               ...shelf.attention,
+              ...(shelf.robustRequest.current
+                ? { robustSearch: shelf.robustRequest.current }
+                : {}),
               ...(shelf.robustness.current
                 ? { robustness: shelf.robustness.current }
                 : {}),

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Sparkles, X, ArrowUpRight, SlidersHorizontal } from "lucide-react";
 import type { useCandidateShelf } from "../app/useCandidateShelf";
 import type { TradeScope } from "../candidateCases";
@@ -11,6 +11,7 @@ import {
 } from "../candidateRobustness";
 import { useRobustnessWork, type RobustnessDraft } from "./robustnessWork";
 import "../styles/robustness.css";
+import { RobustOptimizer, type DesignAxis } from "./RobustOptimizer";
 
 type Shelf = ReturnType<typeof useCandidateShelf>;
 type Options = ReturnType<typeof robustnessInputs>;
@@ -131,7 +132,12 @@ export function RobustnessPanel(props: Props) {
   return (
     <section className="rb-panel" aria-label="Candidate robustness">
       {discovery.options ? (
-        <Comparison {...props} options={discovery.options} draft={draft} />
+        <Comparison
+          key={scope.plot}
+          {...props}
+          options={discovery.options}
+          draft={draft}
+        />
       ) : (
         <div className="cs-error" role="alert">
           {discovery.error}
@@ -154,17 +160,25 @@ function Comparison({
   draft,
 }: Props & { options: Options; draft: RobustnessDraft }) {
   const { ids, page, editVariations, trade, robustness } = shelf;
+  const [optimizing, optimize] = useState(false);
+  const [axes, editAxes] = useState<DesignAxis[]>([]);
   const { ranges } = draft;
   const { inputs, outputs, objective } = options;
   const count = ids.length + Number(!!trial);
-  const maximum = robustnessSampleLimit(
-    count,
-    scope.caseIndex === "all" ? study.cases.length : 1,
-    ranges.length || 1,
-    study.requirements.length,
-    draft.corners,
+  const limit = (count: number) =>
+    robustnessSampleLimit(
+      count,
+      scope.caseIndex === "all" ? study.cases.length : 1,
+      ranges.length || 1,
+      study.requirements.length,
+      draft.corners,
+    );
+  // Keep the same draws when a search result joins the comparison as a trial.
+  const withTrial = limit(ids.length + 1);
+  const auto = Math.min(
+    withTrial >= 2 || trial ? withTrial : limit(count),
+    128,
   );
-  const auto = Math.min(maximum, 128);
   const { request, error } = useMemo(
     () => prepare(draft, scope, options, auto),
     [draft, scope, options, auto],
@@ -383,15 +397,30 @@ function Comparison({
         </small>
         {issue && <div role="alert">{issue}</div>}
       </div>
-      {ranked && selected && result && request ? (
+      {optimizing ? (
+        <RobustOptimizer
+          axes={axes}
+          edit={editAxes}
+          shelf={shelf}
+          trial={trial}
+          base={result ? request : undefined}
+          issue={issue}
+          options={options}
+          close={() => optimize(false)}
+        />
+      ) : ranked && selected && result && request ? (
         <>
           <div className="rb-compare">
             <div className="rb-heading">
-              <strong>Passing draws</strong>
+              <button
+                className="ro-optimize"
+                aria-pressed="false"
+                onClick={() => optimize(true)}
+              >
+                Optimize design
+              </button>
               <span>
-                {request.corners
-                  ? "Draws · Extremes"
-                  : ranked.length + " designs"}
+                {request.corners ? "Draws · Extremes" : "Passing draws"}
               </span>
             </div>
             <div className="rb-ranking">

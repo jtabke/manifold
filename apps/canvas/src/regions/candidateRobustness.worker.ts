@@ -1,3 +1,4 @@
+import { robustSearch, type RobustSearchRequest } from "./robustSearch.ts";
 import {
   candidateRobustness,
   type RobustnessRequest,
@@ -7,11 +8,12 @@ import type { Page, Context } from "./document.ts";
 export type RobustnessJob = {
   page: Page;
   ids: string[];
-  request: RobustnessRequest;
+  request: RobustnessRequest | RobustSearchRequest;
   trial?: Context;
 };
 export type RobustnessReply =
   | { result: ReturnType<typeof candidateRobustness> }
+  | { optimization: ReturnType<typeof robustSearch> }
   | { error: string };
 
 self.onmessage = ({
@@ -21,6 +23,12 @@ self.onmessage = ({
     const working = trial
       ? { ...page, active: trial.id, contexts: [trial] }
       : undefined;
+    if ("from" in request) {
+      self.postMessage({
+        optimization: robustSearch(page, request, working),
+      } satisfies RobustnessReply);
+      return;
+    }
     self.postMessage({
       result: candidateRobustness(page, ids, request, working),
     } satisfies RobustnessReply);

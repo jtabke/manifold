@@ -969,7 +969,8 @@ Design Space's nominal uncertainty sampling.
    from 11.8 through 12.5 V. If a case sets 10 V, it tests 9.8 through
    10.5 V in that case. Use zero on one side for one-way variation.
    Starting ranges are examples. Replace them with defensible tolerances.
-3. **Draws** defaults to the smaller of 128 and the available study budget.
+3. **Draws** defaults to the smaller of 128 and the available study budget,
+   reserving room for a trial when possible.
    Use the same draw count, input order, ranges and seed to repeat a test.
    Each input uses independent stratified uniform samples. One draw applies
    the same offsets across designs and selected cases. Results depend on
@@ -994,6 +995,39 @@ sensitivity to that input at the chosen ranges and target. A zero can also
 mean another condition already fails. Unresolved pairs stay separate.
 Select an input to explore the design in a trial or **Ask** to have the
 agent review the same comparison. Saving or accepting remains explicit.
+
+### Optimize a design under variation
+
+In **Robustness**, set up the comparison above and choose **Optimize design**.
+Select a visible candidate or the current **Trial** under **Start from**.
+Use **Add design input** for each value you can change. Enter nominal bounds
+in the displayed worksheet units. Suggested bounds come from the study or
+extend 10% on either side of the starting value (one unit for a zero start).
+Check them against the design constraints.
+
+Design bounds and deviations answer different questions. For example, you
+can choose a nominal supply between 10 and 12 V and still test ±0.5 V around
+it. A design at 12 V can see 12.5 V in a test. A saved case override replaces
+the nominal input before deviations apply.
+
+**Search designs** keeps each proposed design fixed across the baseline,
+the same seeded draws and any enabled extremes for all selected cases.
+It favors designs that pass every requirement and optional output threshold,
+then improves the least favorable output. If none pass, check the reported
+misses before using a proposal. The bounded search can miss improvements.
+
+Compare **Best found** with smaller changes when available. Change is the
+straight-line distance from the starting design after dividing each input
+change by its search range. It does not estimate cost. Expand **Limiting
+deviations** to see the offsets behind the worst reading. Each reversal
+restores just one starting value and repeats the tests. These effects can
+overlap, and the search budget may leave some reversals untested.
+
+**Try design** previews the proposal alongside the candidates, keeping
+the starting design's other assignments. **Save candidate** keeps that
+alternative without replacing the working design. The search settings are
+temporary. **Ask** lets the agent inspect the same search and explain the
+trade-offs without editing the worksheet.
 
 ### Display units and read response plots
 

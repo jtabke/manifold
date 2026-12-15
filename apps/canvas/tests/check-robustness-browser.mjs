@@ -29,6 +29,10 @@ await withCanvasBrowser(async (browser) => {
   session.saveScenario("Lower voltage", [
     { region: supply, text: "supply = 6 V" },
   ]);
+  session.saveScenario("Higher resistance", [
+    { region: supply, text: "supply = 6 V" },
+    { region: resistance, text: "resistance = 8 ohm" },
+  ]);
   const storage = legacyWorkspace(session.state, []);
   session.dispose();
   const { page, errors } = await openCanvasPage(browser, {
@@ -123,11 +127,79 @@ await withCanvasBrowser(async (browser) => {
   await toggle.click();
   await expect(panel).toHaveCount(0);
   await expect(page.getByLabel("Selected candidate")).toHaveValue("original");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await toggle.click();
+  await scope.selectOption("0");
+  await panel.getByRole("checkbox", { name: /Test extremes/ }).check();
+  const inspect = (name) =>
+    panel.getByRole("button", {
+      name: "Inspect robustness of " + name,
+      exact: true,
+    });
+  await expect(inspect("Higher resistance")).toContainText("0/32");
+  await inspect("Higher resistance").click();
+  const optimize = panel.getByRole("button", {
+    name: "Optimize design",
+    exact: true,
+  });
+  await optimize.click();
+  await expect(optimize).toHaveAttribute("aria-pressed", "true");
+  const search = panel.getByRole("region", { name: "Robust optimization" });
+  const design = (name) => search.getByLabel(name, { exact: true });
+  const run = search.getByRole("button", {
+    name: "Search designs",
+    exact: true,
+  });
+  const preview = search.getByRole("button", {
+    name: "Try optimized design 1",
+    exact: true,
+  });
+  await design("Add design input").selectOption(supply);
+  const min = design("supply design minimum");
+  const max = design("supply design maximum");
+  await min.fill("6");
+  await max.fill("10");
+  await search.getByRole("button", { name: "Compare", exact: true }).click();
+  await optimize.click();
+  await expect(min).toHaveValue("6");
+  await expect(max).toHaveValue("10");
+  await run.click();
+  await expect(preview).toBeVisible();
+  await expect(run).toBeDisabled();
+  // A changed bound invalidates the old proposal, even if the new range
+  // is valid. An inverted range must never leave a stale Try action.
+  await min.fill("7");
+  await expect(preview).toHaveCount(0);
+  await min.fill("11");
+  await expect(search.getByRole("alert")).toBeVisible();
+  await expect(preview).toHaveCount(0);
+  await min.fill("6");
+  await run.click();
+  await expect(preview).toBeVisible();
+  expect((await readWorkspace(page)).page).toEqual(before.page);
+  await preview.click();
+  // Only 10 V can supply 1 A at the low endpoint of the ±2 V range
+  // with the saved 8 ohm resistance. The original worksheet uses 6 ohm.
+  await expect(inspect("Trial")).toHaveAttribute("aria-pressed", "true");
+  await expect(inspect("Trial")).toContainText("32/32");
+  await expect(detail.locator(".rb-corners")).toContainText("2 pass · 0 fail");
+  const trial = page.locator(".focus-trial");
+  for (const [name, value] of [
+    ["supply", "10"],
+    ["resistance", "8"],
+  ]) {
+    await trial
+      .getByRole("button", { name: "Vary " + name + " in trial", exact: true })
+      .click();
+    await expect(
+      trial.getByLabel("Exploration value " + name, { exact: true }),
+    ).toHaveValue(value);
+  }
   const after = await readWorkspace(page);
   expect(after.document.id).toBe(before.document.id);
   expect(after.page).toEqual(before.page);
   expect(errors).toEqual([]);
 });
 console.log(
-  "Candidate robustness, paired case scope, optional goal, stale invalidation, mobile selection and read-only comparison passed.",
+  "Candidate robustness, paired case scope, optional goal, stale invalidation, mobile selection and full saved-design optimization previews passed.",
 );

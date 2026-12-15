@@ -156,6 +156,7 @@ const names = [
   "check-joint-sensitivity.mjs",
   "check-joint-boundary.mjs",
   "check-candidate-robustness.mjs",
+  "check-robust-search.mjs",
   "check-necessary-bounds.mjs",
   "check-sensitivity-probes.mjs",
   "check-custom-visual.mjs",
