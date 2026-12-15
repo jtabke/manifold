@@ -30,6 +30,8 @@ import { customVisualHelp } from "./customVisual.ts";
 import { applyGoal, goalCurve, solveGoal } from "./goalSeek.ts";
 import { goalChecks, goalPreview } from "./goalPreview.ts";
 import { trialTarget } from "./trialTarget.ts";
+import { jointBoundary } from "./jointBoundary.ts";
+import { necessaryBounds } from "./necessaryBounds.ts";
 import {
   jointTarget,
   jointTargetInputs,
@@ -744,10 +746,12 @@ export function assistantCapabilities() {
         "Preview a live plot's proposed model with inspect_canvas and plotModel: {plot}. Review members, equations, checks, shared sources left outside and required ports. createModelFromPlot takes the plot ID or creation alias and creates a folded worksheet model with the original plot as its response exterior. Omit name, inputs, outputs and at to use the plan. Supply complete port lists when overriding them. Use as for a model alias.",
       jointTargetInputs:
         "Use inspect_canvas with jointTargetInputs:{outputs:[equationID,...],plot?} and optional exploration to discover editable inputs to goals and a saved study's checks. Read items[].input, label, unit, current, low, high and drives, paging via offset and limit. Read locked input IDs in study.constants and base-unit overrides in study.cases[].inputs. To investigate a miss, pass its output or check ID to xray and match that ID to drives. Unlock a driver by including input, low, high and unit in jointTarget.inputs. A case override wins even if that input is unlocked.",
+      jointBoundary:
+        "Use inspect_canvas with jointBoundary:{goals,inputs,study?,axis,samples?}. Discover drivers with jointTargetInputs. Supply at least two free inputs and set axis to one of their IDs. Hold each sampled value in its authored unit while retuning the rest. Request 2–100 uniform samples (default 9). Additional points can include known solutions, bounds and transitions. Replay attention.jointBoundary with attention.exploration omitting focus. Read attention.boundaryPoint.value and metric for the selected point and plotted input or goal ID. Inspect optional necessary.bounds and trace steps by case and source. These partial equation-derived limits can exclude inputs but cannot certify a design. Page through points with offset and limit while pagination.hasMore. Inspect solution.matched, cases, checks and results. Missing solutions are unresolved gaps and numerical misses cannot rule a design out. Preview all solution.values together with exploration before a reviewed edit.",
       jointSensitivity:
         "Use inspect_canvas with jointSensitivity:{goals,inputs,study?,groups} to compare a jointTarget baseline with adding each group of extra inputs independently. Use jointTargetInputs to find editable axes and send groups:[[{input,low,high,unit?}],...]. Put multiple axes inside one group to test them together. Replay attention.jointSensitivity with attention.exploration omitting focus. Page groups in request order via offset and limit while pagination.hasMore. Each page ranks its own rows. Compare baseline to rows[].solution.matched, cases, results, checks and values. Read axes and movement, the combined distance moved as fractions of the added input ranges. Movement cannot establish cost or the smallest feasible change. Single-axis probes vary only that assumption by 5% of its range in either direction around the baseline design, clipped to bounds, and report the worst selected case per goal. Preview the complete solution via exploration before any reviewed edit.",
       jointTarget:
-        "Use inspect_canvas with jointTarget:{goals:[{output,target,mode?,unit?,tolerance?}],inputs:[{input,low,high,unit?}],study?:{plot,cases}}. Discover equation drivers and units with trialTarget. Use mode target (default) for an exact goal with optional positive absolute tolerance, or atLeast or atMost for an inclusive bound without tolerance. Targets use output display units and input ranges use authored units. For a robust search read candidates.studies via candidates:{ids:[activeScenarioID]}. Pass its plot and a nonempty list of distinct case indices in study.cases (0 nominal, 1..N named). Use jointTargetInputs to discover requirement drivers, study constants and case overrides. Only listed inputs move and case overrides take precedence. Replay attention.jointTarget with attention.exploration omitting focus. With study, solutions[].matched requires every selected case to meet all goals and saved requirements. Inspect cases[].results, checks and pass. Outside cases, results and checks describe the worksheet. Report misses as inconclusive. Preview all proposed values with exploration preserving held inputs and references. Keep via exploration.trial.keepInputs and reviewed saveScenario or submit one reviewed assignment batch.",
+        "Use inspect_canvas with jointTarget:{goals:[{output,target,mode?,unit?,tolerance?}],inputs:[{input,low,high,unit?}],study?:{plot,cases}}. Discover equation drivers and units with trialTarget. Use mode target (default) for an exact goal with optional positive absolute tolerance, or atLeast or atMost for an inclusive bound without tolerance. Targets use output display units and input ranges use authored units. For a robust search read candidates.studies via candidates:{ids:[activeScenarioID]}. Pass its plot and a nonempty list of distinct case indices in study.cases (0 nominal, 1..N named). Use jointTargetInputs to discover requirement drivers, study constants and case overrides. Only listed inputs move and case overrides take precedence. Replay attention.jointTarget with attention.exploration omitting focus. With study, solutions[].matched requires every selected case to meet all goals and saved requirements. Inspect cases[].results, checks and pass. Outside cases, results and checks describe the worksheet. Report numerical misses as inconclusive. Inspect optional necessary.bounds and steps for limits implied by the equations. A necessary.conflict describes a contradiction within this request. Use jointBoundary to retune across one input. Preview all proposed values with exploration preserving held inputs and references. Keep via exploration.trial.keepInputs and reviewed saveScenario or submit one reviewed assignment batch.",
       trialTarget:
         "Use inspect_canvas with trialTarget:{output} to discover editable upstream inputs for a resolved worksheet equation, including equations without plots. Read unit, current and drivers. Supply target in the output display unit, optional matching unit and optional inputs:[{input,low,high,unit?}] in authored input units. Each driver varies alone and returns solutions with value, achieved output and worksheet checks. Empty solutions mean no verified match in range. Combine with an exact exploration to solve at a trial, including all held inputs. To mirror the open target use attention.trialTarget and attention.exploration without the focus flag. Preview a solution by passing its input, bounds, unit and value to exploration with the other trial values in others. Use exploration.trial.keepInputs for a reviewed saveScenario or apply the normal reviewed assignment edits. Add candidates.tradeSpace.scope separately to stress-test the exact preview.",
       exploration:
@@ -1275,6 +1279,23 @@ function jointRequest(raw: unknown): JointRequest {
   };
 }
 
+function inspectJointTarget(page: Page, raw: unknown) {
+  const result = jointTarget(page, jointRequest(raw));
+  const necessary = necessaryBounds(page, result);
+  return necessary ? { ...result, necessary } : result;
+}
+
+function inspectBoundary(page: Page, raw: unknown) {
+  const { axis, samples, ...base } = object(raw);
+  if (samples !== undefined && typeof samples !== "number")
+    throw Error("Choose a whole number of boundary samples.");
+  return jointBoundary(page, {
+    ...jointRequest(base),
+    axis: text(axis),
+    samples,
+  });
+}
+
 function inspectSensitivity(
   page: Page,
   raw: unknown,
@@ -1382,6 +1403,7 @@ export function summarizeCanvas(
     "trialTarget",
     "jointTargetInputs",
     "jointTarget",
+    "jointBoundary",
     "jointSensitivity",
     "exteriorSources",
     "tabIds",
@@ -1602,11 +1624,20 @@ export function summarizeCanvas(
       )
     : undefined;
   const joint = Object.hasOwn(options, "jointTarget")
-    ? jointTarget(
+    ? inspectJointTarget(
         evaluation?.working ?? session.state,
-        jointRequest(options.jointTarget),
+        options.jointTarget,
       )
     : undefined;
+  let boundary;
+  if (Object.hasOwn(options, "jointBoundary")) {
+    const result = inspectBoundary(
+      evaluation?.working ?? session.state,
+      options.jointBoundary,
+    );
+    const { items, pagination } = portion(result.points);
+    boundary = { ...result, points: items, pagination };
+  }
   const sensitivity = Object.hasOwn(options, "jointSensitivity")
     ? inspectSensitivity(
         evaluation?.working ?? session.state,
@@ -1901,6 +1932,7 @@ export function summarizeCanvas(
         }
       : {}),
     ...(joint ? { jointTarget: joint } : {}),
+    ...(boundary ? { jointBoundary: boundary } : {}),
     ...(sensitivity ? { jointSensitivity: sensitivity } : {}),
     ...(choices ? { exteriorSources: choices } : {}),
     ...(inspector ? { inspector } : {}),

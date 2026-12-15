@@ -121,7 +121,27 @@ try {
       sensitivitySchema.properties[key],
       jointSchema.properties[key],
     );
+  const boundarySchema = mcpTools.find((t) => t.name === "inspect_canvas")
+    .inputSchema.properties.jointBoundary;
+  assert.deepEqual(boundarySchema.required, ["goals", "inputs", "axis"]);
+  assert.equal(boundarySchema.additionalProperties, false);
+  assert.equal(boundarySchema.properties.inputs.minItems, 2);
+  assert.deepEqual(
+    boundarySchema.properties.inputs.items,
+    jointSchema.properties.inputs.items,
+  );
+  assert.deepEqual(boundarySchema.properties.goals, goalList);
+  assert.deepEqual(boundarySchema.properties.study, searches);
+  assert.equal(boundarySchema.properties.axis.type, "string");
+  assert.equal(boundarySchema.properties.samples.type, "integer");
+  assert.equal(boundarySchema.properties.samples.minimum, 2);
+  assert.equal(boundarySchema.properties.samples.maximum, 100);
   const caps = assistant.tool("sweep", "capabilities", {}).canvas;
+  assert.match(
+    caps.jointBoundary,
+    /jointTargetInputs.*axis.*attention\.jointBoundary.*attention\.boundaryPoint.*necessary.*points.*matched/,
+  );
+  assert.match(caps.jointTarget, /necessary/);
   assert.match(
     caps.jointSensitivity,
     /jointTargetInputs.*groups.*attention.jointSensitivity.*baseline.*movement.*probes/,
@@ -197,6 +217,11 @@ try {
     tools.find((t) => t.name === "inspect_canvas").parameters.properties
       .jointSensitivity,
     sensitivitySchema,
+  );
+  assert.deepEqual(
+    tools.find((t) => t.name === "inspect_canvas").parameters.properties
+      .jointBoundary,
+    boundarySchema,
   );
   const solve = (trialTarget, exploration) =>
     assistant.tool("sweep", "inspect_canvas", {
@@ -488,6 +513,25 @@ try {
     [15.3, 16.7],
   );
   assert.equal(compared.rows[0].probes[0].results[0].caseIndex, undefined);
+  // The response has a pole at 16 V. Preserve the gap in a worksheet
+  // profile without inferring that the whole search is infeasible.
+  const gapProfile = assistant.tool("sweep", "inspect_canvas", {
+    jointBoundary: {
+      goals: [
+        { output: gap, target: 0, mode: "atLeast" },
+        { output: power, target: 10, mode: "atLeast" },
+      ],
+      inputs: [{ ...volts, low: 12 }, ohms],
+      axis: supply,
+      samples: 3,
+    },
+  }).jointBoundary;
+  assert.equal(
+    gapProfile.points.find((p) => p.value === 16).solution,
+    undefined,
+  );
+  assert.ok(gapProfile.points.some((p) => p.solution?.matched));
+  assert.ok(!gapProfile.necessary?.conflict);
   assert.equal(option.matched, true);
   assert.ok(option.results.every((r) => r.met));
   const chosen = (id) => option.values.find((v) => v.input === id).value;
@@ -1198,6 +1242,102 @@ try {
   assert.ok(
     robustPreview.candidates.tradeSpace.points[0].cases.every((c) => c.pass),
   );
+  // The fixed 6 ohm case caps supply at 1.95 A * 6 ohm, even if the
+  // nominal resistance can vary. Check the algebra and numerical replay
+  // separately, retaining the held width assignment throughout.
+  const boundaryRequest = {
+    ...robust,
+    inputs: [...robust.inputs, ohms],
+    axis: supply,
+    samples: 5,
+  };
+  const profile = (settings = {}, paging = {}) =>
+    call("inspect_canvas", {
+      exploration: gridTrial,
+      jointBoundary: { ...boundaryRequest, ...settings },
+      ...paging,
+    }).jointBoundary;
+  const supplyLimit = (result) =>
+    result.necessary.bounds.find((b) => b.input === supply).high;
+  assert.ok(Math.abs(supplyLimit(found) - 11.7) < 1e-7);
+  const boundary = profile();
+  assert.equal(boundary.necessary.conflict, false);
+  assert.ok(Math.abs(supplyLimit(boundary) - 11.7) < 1e-7);
+  assert.ok(
+    boundary.necessary.steps.some(
+      (step) =>
+        step.input === supply &&
+        step.caseIndex === 2 &&
+        step.unit === "V" &&
+        step.edge === "high" &&
+        step.source === current &&
+        step.path.includes(current),
+    ),
+  );
+  const conflict = robustRead({ ...robust, inputs: [{ ...volts, low: 13 }] });
+  assert.equal(conflict.necessary.conflict, true);
+  assert.equal(conflict.necessary.contradiction.caseIndex, 2);
+  assert.ok(!conflict.solutions.some((s) => s.matched));
+  assert.equal(boundary.axis.current, 14);
+  assert.equal(boundary.axis.input, supply);
+  assert.equal(boundary.points[0].value, 11);
+  assert.equal(boundary.points.at(-1).value, 16);
+  assert.ok(boundary.points.length >= 5);
+  assert.ok(boundary.evaluations > 0);
+  assert.ok(
+    boundary.points.every(
+      (p) => !p.solution?.matched || p.value <= 11.7 + 1e-9,
+    ),
+  );
+  const chosenPoint = boundary.points.find((p) => p.solution?.matched);
+  assert.ok(chosenPoint.solution.cases.every((c) => c.pass));
+  const settings = chosenPoint.solution.values;
+  assert.equal(
+    settings.find((v) => v.input === supply).value,
+    chosenPoint.value,
+  );
+  const pointPreview = call("inspect_canvas", {
+    ...scoped,
+    exploration: {
+      ...gridTrial,
+      low: 11,
+      high: 16,
+      value: chosenPoint.value,
+      others: [
+        ...others,
+        {
+          input: resistance,
+          value: settings.find((v) => v.input === resistance).value,
+          unit: "ohm",
+        },
+      ],
+    },
+  });
+  assert.ok(
+    pointPreview.candidates.tradeSpace.points[0].cases.every((c) => c.pass),
+  );
+  assert.equal(pointPreview.exploration.trial.others[0].value, 4);
+  const profilePage = profile({}, { limit: 2, offset: 1 });
+  assert.equal(profilePage.pagination.total, boundary.points.length);
+  assert.equal(profilePage.pagination.hasMore, true);
+  assert.deepEqual(profilePage.points, boundary.points.slice(1, 3));
+  assert.deepEqual(profilePage.necessary, boundary.necessary);
+  for (const invalid of [
+    { axis: width },
+    { axis: power },
+    { axis: null },
+    { axis: 0 },
+    { axis: "" },
+    { inputs: robust.inputs },
+    { inputs: [volts, volts] },
+    { apply: true },
+    { inputs: [volts, { ...ohms, unit: "kg" }] },
+    { study: { ...robust.study, cases: [1, 1] } },
+    ...[0, 1, 3.5, 101, NaN, "3", null].map((samples) => ({ samples })),
+  ])
+    assert.throws(() => profile(invalid));
+  assert.throws(() => robustRead(boundaryRequest));
+  assert.equal(session.document, savedStudy);
   const requirementOnly = robustRead({
     ...robust,
     goals: [{ output: area, target: 0.000016 }],
@@ -1410,6 +1550,8 @@ try {
       inspect: () => ({
         jointTarget: robust,
         jointSensitivity: comparisonRequest,
+        jointBoundary: boundaryRequest,
+        boundaryPoint: { value: chosenPoint.value, metric: current },
         exploration: { ...gridTrial, focus: true },
         candidateShelf: {
           open: true,
@@ -1431,12 +1573,32 @@ try {
     const repeated = await read({
       jointTarget: info.attention.jointTarget,
       jointSensitivity: info.attention.jointSensitivity,
+      jointBoundary: info.attention.jointBoundary,
       jointTargetInputs: studyDrivers,
       exploration,
       xray: { id: check },
     });
     assert.deepEqual(repeated.jointTarget, found);
     assert.deepEqual(repeated.jointSensitivity, sensitivity);
+    assert.deepEqual(info.attention.jointBoundary, boundaryRequest);
+    assert.deepEqual(repeated.jointBoundary, boundary);
+    const selectionPoint = info.attention.boundaryPoint;
+    assert.equal(selectionPoint.metric, current);
+    assert.equal(
+      repeated.jointBoundary.points.find(
+        (p) => p.value === selectionPoint.value,
+      ).solution.matched,
+      true,
+    );
+    await assert.rejects(
+      read({ jointBoundary: { ...boundaryRequest, axis: check } }),
+    );
+    await assert.rejects(
+      read({ jointBoundary: { ...boundaryRequest, samples: 1 } }),
+    );
+    await assert.rejects(
+      read({ jointBoundary: { ...boundaryRequest, apply: true } }),
+    );
     await assert.rejects(
       read({ jointSensitivity: { ...comparisonRequest, groups: [[volts]] } }),
     );
@@ -1474,5 +1636,5 @@ try {
   session.dispose();
 }
 console.log(
-  "Agent exploration samples, joint targets, sensitivity comparisons and Focus trials verified through built-in and MCP reads, including exact values, references, units, check margins, pagination and no mutations.",
+  "Agent exploration samples, joint targets, sensitivity comparisons, feasibility boundaries and Focus trials verified through built-in and MCP reads, including exact values, references, units, check margins, pagination and no mutations.",
 );

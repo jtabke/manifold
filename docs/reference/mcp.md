@@ -1361,6 +1361,79 @@ case. A case override wins even when that driver is allowed to move.
 To try another driver, add its `input`, `low`, `high` and `unit` to
 `jointTarget.inputs` and repeat the read. Preview and review edits as above.
 
+#### Trace a feasibility limit
+
+Use `inspect_canvas.jointTarget` to check whether the worksheet equations
+imply tighter limits on any input, even when only one input is free. Read
+the optional `necessary` report separately from the numerical solutions.
+
+- `bounds` gives conservative lower and upper limits in the corresponding
+  input’s authored unit. Each limit depends on the requested goals, input
+  ranges, held values and selected cases. A value outside the limits is ruled
+  out under those assumptions. A value inside still needs a verified design.
+- `steps` identifies the case, source equation or check, affected input and
+  resulting interval. Its `edge` is `low` or `high` for the endpoint that
+  tightened. To explain a limit, use the stable `source` and
+  `path` IDs with `xray` and check the case overrides in
+  `jointTargetInputs.study.cases`. The worksheet shown by `xray` can have
+  different values from a trial or case.
+- `conflict: true` means the derived conditions contradict one another within
+  the requested ranges. Inspect `contradiction` when present. An absent report
+  or a false conflict flag gives no assurance of feasibility. Unsupported
+  formulas or limited analysis can leave restrictions undiscovered.
+
+Use `inspect_canvas.jointBoundary` to hold one input at successive values
+and search the remaining inputs at each point. Provide at least two distinct
+inputs from `jointTargetInputs`. Set `axis` to one of their IDs. The goals,
+input units and optional study follow the same rules as `jointTarget`.
+For example, this read varies nominal resistance while testing supply
+voltages. A case that specifies resistance still uses its override.
+
+```json
+{
+  "jointBoundary": {
+    "goals": [
+      { "output": "power-id", "mode": "atLeast", "target": 10, "unit": "W" },
+      { "output": "current-id", "mode": "atMost", "target": 1.95, "unit": "A" }
+    ],
+    "inputs": [
+      { "input": "supply-id", "low": 11, "high": 16, "unit": "V" },
+      { "input": "resistance-id", "low": 4, "high": 18, "unit": "ohm" }
+    ],
+    "study": { "plot": "plot-id", "cases": [0, 1, 2] },
+    "axis": "supply-id",
+    "samples": 9
+  }
+}
+```
+
+For a heater with `current = supply / resistance`, a case fixed at 6 ohm
+and a maximum of 1.95 A places an upper limit of 11.7 V on the common
+supply. Check `necessary` for the derivation. Other goals or cases may
+further restrict the supply.
+
+`samples` requests 2–100 evenly spaced points, including the endpoints,
+and defaults to 9. The search may add the current value, known solutions,
+derived limits and refinements near transitions. Read `points` in ascending
+order with top-level `offset` and `limit` while
+`jointBoundary.pagination.hasMore` is true. Each point gives the axis
+`value` in its authored unit. Inspect `solution.matched`, `cases`, `results`
+and `checks`. A missing solution is an unresolved gap. A numerical miss
+cannot prove exclusion. Even adjacent passing points cannot certify every
+value in between.
+
+To replay an open profile, pass `attention.jointBoundary` with the exact
+`attention.exploration`, omitting `focus`. Use `attention.boundaryPoint`
+when present to locate the selected `value` and plotted `metric` ID. For
+a free input, read the corresponding assignment in `solution.values`. For
+a goal, inspect `results` or each selected case’s `results`. The profile
+shows the lowest reading for `atLeast`, highest for `atMost` and largest
+absolute deviation from the target for equality goals. An unresolved
+case takes precedence over numerical readings. To try a point,
+preview all its `solution.values` together in `exploration`, keeping other
+held inputs and references. Only a reviewed edit or save changes the
+worksheet.
+
 #### Compare changes to assumptions
 
 Use `inspect_canvas.jointSensitivity` to compare the original search with
