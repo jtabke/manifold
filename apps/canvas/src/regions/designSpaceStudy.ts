@@ -9,6 +9,11 @@ import {
 } from "./designSpace.ts";
 import { diagnoseDesign } from "./designDiagnosis.ts";
 import {
+  designProblem,
+  exploreDesigns,
+  type DesignExplorerFilters,
+} from "./designExplorer.ts";
+import {
   compareDesignPoints,
   summarizeDesignSelection,
 } from "./designPointComparison.ts";
@@ -18,7 +23,11 @@ import { proposeValue } from "./exploration.ts";
 import { surfaceStudyOptions, defaultSurfaceStudy } from "./surfaceStudy.ts";
 import { scaledResponsePlot } from "./responsePlot.ts";
 
-export { designSpaceHelp, designSpaceSchema } from "./designSpaceSchema.ts";
+export {
+  designExplorerHelp,
+  designSpaceHelp,
+  designSpaceSchema,
+} from "./designSpaceSchema.ts";
 export function suggestDesignSpace(
   page: Page,
   plot: Plot,
@@ -76,6 +85,72 @@ export type DesignPreview = Readonly<{
   index?: number;
   caseIndex?: number | "all";
 }>;
+
+export function inspectDesignExplorer(
+  page: Page,
+  space: DesignSpace,
+  filters: DesignExplorerFilters,
+  offset: number,
+  limit: number,
+) {
+  const result = evaluateDesignSpace(page, space);
+  const problem = designProblem(page, space);
+  const {
+    caseIndex,
+    ranked,
+    frontier,
+    nearMisses,
+    points,
+    goals,
+    variables,
+    ...counts
+  } = exploreDesigns(problem, result, filters);
+  const selected = space.selected ?? result.ranked[0] ?? nearMisses[0] ?? 0;
+  const row = (index: number) => {
+    const { inputs, pass, scores, worstCases } = result.points[index];
+    return {
+      index,
+      inputs,
+      scores: points[index].scores,
+      pass: points[index].pass,
+      passesAll: pass,
+      ...(caseIndex < 0 ? {} : { allScores: scores }),
+      worstCases,
+    };
+  };
+  const portion = (indices: readonly number[]) => ({
+    items: indices.slice(offset, offset + limit).map(row),
+    pagination: {
+      offset,
+      limit,
+      total: indices.length,
+      hasMore: offset + limit < indices.length,
+    },
+  });
+  return {
+    problem,
+    caseIndex,
+    limits: filters.limits ?? {},
+    summary: { ...counts, matched: ranked.length, frontier: frontier.length },
+    cases: result.cases,
+    failures: result.failures,
+    sensitivity: result.sensitivity,
+    goals,
+    variables,
+    matches: portion(ranked),
+    frontier: portion(frontier),
+    nearMisses: portion(nearMisses),
+    group: portion(space.selection ?? []),
+    selected: {
+      ...row(selected),
+      matches: ranked.includes(selected),
+      cases: result.points[selected].cases,
+    },
+    reference: space.reference === undefined ? null : row(space.reference),
+    comparison: compareDesignPoints(space, result, selected),
+    diagnosis: diagnoseDesign(space, result, selected),
+  };
+}
 
 export function inspectDesignSpace(
   page: Page,

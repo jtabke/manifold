@@ -40,6 +40,8 @@ const names = [
   "check-design-space-cli.mjs",
   "check-design-space.mjs",
   "check-design-pareto.mjs",
+  "check-design-explorer.mjs",
+  "check-design-explorer-browser.mjs",
   "check-design-uncertainty.mjs",
   "check-design-refinement.mjs",
   "check-design-diagnosis.mjs",

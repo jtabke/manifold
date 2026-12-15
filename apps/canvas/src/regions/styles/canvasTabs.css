@@ -135,3 +135,13 @@
 .er-app.is-dashboard .wc-toolbar-slot {
   display: none;
 }
+@media (max-width: 900px) {
+  .canvas-tabs .canvas-explore span {
+    display: none;
+  }
+}
+@media (max-width: 520px) {
+  .canvas-tabs .canvas-explore {
+    display: none;
+  }
+}

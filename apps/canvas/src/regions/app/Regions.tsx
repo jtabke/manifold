@@ -3,7 +3,8 @@ import { useCandidateShelf } from "./useCandidateShelf";
 import { CandidateShelf } from "../renderers/CandidateShelf";
 import { FocusLauncher, type TrialDisplay } from "../renderers/FocusTrial";
 import "../styles/focusWorkspace.css";
-import { keepDesignPoint } from "../designSpaceEdits";
+import { DesignExplorer } from "../renderers/DesignExplorer";
+import { keepDesignPoint, setDesignSpace } from "../designSpaceEdits";
 import { evaluateDesignSpace } from "../designSpace";
 import { queryIndexedCsv } from "../indexedCsvStore";
 import { ShareLiveView } from "../renderers/ShareLiveView";
@@ -128,6 +129,7 @@ import {
   ChevronDown,
   Sparkles,
   Layers,
+  ChartNoAxesCombined,
   LayoutGrid,
   Link2,
   MoreHorizontal,
@@ -464,6 +466,26 @@ export default function Regions({
     page: Page;
     version: typeof acceptedDocument;
   }>();
+  const [explorer, openExplorer] = useState<{
+    page: Page;
+    version: typeof acceptedDocument;
+    source?: string;
+  }>();
+  const exploreDesigns = () => {
+    if (
+      exploration ||
+      !beforeModelAction() ||
+      session.document !== acceptedDocument
+    ) {
+      setMessage("Finish the current edit or trial before exploring designs.");
+      return;
+    }
+    openExplorer({
+      page,
+      version: acceptedDocument,
+      source: selectedPlot?.id ?? selectedId ?? undefined,
+    });
+  };
   const investigate = (id: string) => {
     if (
       !beforeModelAction() ||
@@ -1524,7 +1546,8 @@ export default function Regions({
     !dashboard &&
     !valueTrace &&
     !exploration &&
-    !investigation;
+    !investigation &&
+    !explorer;
   const [xray, setXray] = useState<{ temporary: boolean; initial?: string }>();
   useEffect(() => {
     setXray(undefined);
@@ -5006,6 +5029,37 @@ export default function Regions({
             }}
           />
         )}
+        {explorer && (
+          <DesignExplorer
+            page={explorer.page}
+            source={explorer.source}
+            stale={acceptedDocument !== explorer.version}
+            close={() => openExplorer(undefined)}
+            save={(target, space, name) => {
+              if (
+                session.document !== explorer.version ||
+                !beforeModelAction() ||
+                session.document !== explorer.version
+              )
+                throw Error("The worksheet changed. Reopen Design Explorer.");
+              const id = session.atomic((staged) => {
+                const id =
+                  typeof target === "string"
+                    ? target
+                    : staged.addPlot(target.output, target.input);
+                setDesignSpace(staged, id, space);
+                if (name) keepDesignPoint(staged, id, space.selected!, name);
+                return id;
+              });
+              if (typeof target !== "string") {
+                setCanvasSelection([id]);
+                setSelected(id);
+                revealAreaCanvas.current?.();
+                requestAnimationFrame(() => revealCommandObject(id));
+              }
+            }}
+          />
+        )}
         {csvControls}
         <input
           ref={csvFile}
@@ -5111,6 +5165,10 @@ export default function Regions({
             </button>
           </CanvasCommandMenu>
           <CanvasCommandMenu label="View">
+            <button onClick={exploreDesigns}>
+              <ChartNoAxesCombined size={16} />
+              <span>Design Explorer</span>
+            </button>
             <button aria-pressed={focusWorkspace} onClick={toggleWorkspace}>
               <PanelRightOpen size={16} />
               <span>
@@ -5455,6 +5513,7 @@ export default function Regions({
               investigate={designPanel ? shelf.investigate : undefined}
             >
               <CanvasPanes
+                explore={exploreDesigns}
                 panesRef={reviewHost}
                 candidates={
                   designPanel

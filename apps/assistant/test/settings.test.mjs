@@ -10,6 +10,7 @@ import { WebSocket } from "ws";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/compat";
 import { createCanvasPiSession, canvasTools } from "../src/pi.mjs";
+import { mcpTools } from "../src/mcp-tools.mjs";
 import {
   canvasSettings,
   CanvasSettingsError,
@@ -146,6 +147,16 @@ test("read-only inspection discovers point and case previews for linked design v
   ]);
   assert(space.properties.focus.properties.view.enum.includes("linked"));
   assert(space.properties.focus.properties.check);
+  const explorer = inspect.parameters.properties.designExplorer;
+  assert.deepEqual(
+    explorer.oneOf.map((branch) => branch.required),
+    [["options"], ["plot"], ["space"]],
+  );
+  assert.deepEqual(explorer.properties.space, space);
+  assert.equal(explorer.properties.caseIndex.minimum, -1);
+  assert.equal(explorer.properties.limits.additionalProperties.type, "number");
+  const mcp = mcpTools.find((tool) => tool.name === "inspect_canvas");
+  assert.deepEqual(mcp.inputSchema.properties.designExplorer, explorer);
 });
 
 test("real SDK model/thinking/access changes preserve history without settings or credential writes", async () => {

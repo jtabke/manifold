@@ -1620,7 +1620,78 @@ The nominal case is implicit. An empty requirements array explicitly
 removes all checks from the ranking. Omit `dimensions` when defining new
 axes to capture their dimensions. Use `space: null` to remove the search.
 
-Preview the explorer with `inspect_canvas({designSpace:{space,index,caseIndex:0}})`.
+### Explore a design space
+
+Read `capabilities.canvas.investigations.designExplorer`. Before creating a
+plot, pass `designExplorer: {options: true}` to `inspect_canvas` for
+`designOptions.inputs`, `outputs`, `requirements` and `suggested.space`.
+Use an input or output ID in place of `true` to seed the suggestion.
+
+To see which inputs drive multiple goals and checks, call `inspect_canvas` with
+`designExplorer: {plot}` for a saved study or `designExplorer: {space}`
+for a proposed setup. Match the IDs in `problem.goals[].inputs` and
+`problem.requirements[].inputs` against `problem.variables` and
+`problem.assumptions`. The latter show fixed inputs, case overrides and
+uncertainty ranges. Use `problem.space` to reproduce the study.
+
+For example, suppose the primary goal is to maximize power and the second
+goal is to minimize current. This query finds samples that deliver at least
+6 W at no more than 1 A.
+
+```json
+{
+  "designExplorer": {
+    "plot": "<plot ID>",
+    "caseIndex": -1,
+    "limits": { "<power ID>": 6, "<current ID>": 1 }
+  },
+  "offset": 0,
+  "limit": 10
+}
+```
+
+Limits are inclusive, keyed by objective ID and expressed in base units.
+For a target use the maximum absolute error. The default `caseIndex` of
+`-1` uses each objective's worst score across all cases. Choose `0` for
+nominal or `1..N` for a named case to rank designs passing that case alone.
+Read `summary.passed` before limits and `summary.matched` after them.
+`summary.passesAll` and `summary.matchesAll` count the designs in each
+group that pass every case. Each row reports scoped `scores` in goal order
+and `passesAll`. Only `passesAll: true` is eligible to keep.
+
+Page `matches.items` and `frontier.items` independently using each
+`pagination.hasMore` and the top-level offset and limit. Check `variables`
+for ranges among matching designs. Each entry in `goals` summarizes the
+passing range and exclusions from that limit alone. When no designs match,
+a non-null `relief` is a replacement threshold that admits a sampled design
+while holding the other limits fixed. If no sample passes before limits,
+inspect `cases`, `failures` and paged `nearMisses.items`. Read `diagnosis`
+for the selected design's blockers, nearest passing design or sampled
+conflict. Review its per-case margins in `selected.cases`.
+
+The filters are local to each query. To save a group, collect the distinct
+grid indices from all desired pages into `problem.space.selection`. Inspect
+this fixed selection through `group.items`, independent of filters. Set
+`reference` and `selected` on that space to compare two designs. Pass the
+updated space to `designExplorer` to preview the all-case `comparison`,
+then propose `setDesignSpace` on the plot. Recheck indices after changing
+the grid. The same operation updates goals, inputs, requirements and cases.
+For a saved case view set `space.focus.caseIndex` to a nonnegative case
+index and include `focus.view`. Omit `focus.caseIndex` for all cases. To
+refine around a point, request `designSpace: {space, index}` and apply the
+remapped fields from `refinements.local` as described below.
+
+For a new study, use one `prepare_edit` batch guarded by
+`expectedDocumentId`. First use `createPlot` with a calculated output, a
+worksheet input it depends on and `as: "study"`. A standalone preview
+returns this pair in `suggested.plot` when one is available. Follow with
+`setDesignSpace` using `plot: "$study"` and the reviewed space. Optionally
+append `keepDesignPoint` with that same alias, a passing index and a new
+scenario name. Applying and undoing this batch each take one step.
+
+### Probe and keep designs
+
+Preview a point with `inspect_canvas({designSpace:{space,index,caseIndex:0}})`.
 The optional index selects probe B without editing. Choose 0 for nominal,
 1 through N for named cases, or `"all"`. Omitting `caseIndex` uses the
 study's case focus. Inspect `probe.summary`, `probe.selection` and `probe.pass`

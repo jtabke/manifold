@@ -26,6 +26,8 @@ try {
   const caps = call("capabilities");
   assert.match(caps.canvas.investigations.designSpace, /keepDesignPoint/);
   assert.match(caps.canvas.investigations.designSpace, /probe\.vsHeld/);
+  assert.match(caps.canvas.investigations.designExplorer, /limits/);
+  assert.match(caps.canvas.investigations.designExplorer, /passesAll/);
   for (const name of ["setDesignSpace", "keepDesignPoint", "createPlot"])
     assert.equal(
       caps.editSchema.properties.edits.items.oneOf.filter(
@@ -126,6 +128,111 @@ try {
     selection: [0, 4, preview.best.index],
     focus: { view: "linked", caseIndex: 1, check: powerCheck },
   };
+  const explore = (designExplorer, page = {}) =>
+    call("inspect_canvas", { designExplorer, ...page }).designExplorer;
+  const options = explore({ options: true });
+  assert.deepEqual(options.designOptions, d.designOptions);
+  assert.equal(explore({ options: power }).suggested.space.objective.id, power);
+  assert(explore({ space: options.suggested.space }).summary.total > 0);
+  const limits = { [power]: 6, [current]: 1 };
+  const previewRequest = { space: multi, limits };
+  const choices = explore(previewRequest, { limit: 1 });
+  assert.deepEqual(choices.problem.space, multi);
+  assert.deepEqual(
+    choices.problem.goals[0].inputs,
+    choices.problem.goals[1].inputs,
+  );
+  assert(choices.problem.goals[0].inputs.includes(space.variables[0].id));
+  assert(
+    choices.problem.requirements
+      .find((r) => r.id === powerCheck)
+      .inputs.includes(ceiling),
+  );
+  assert.deepEqual(
+    choices.problem.assumptions.find((i) => i.id === ceiling).cases,
+    [1],
+  );
+  assert.equal(choices.caseIndex, -1);
+  assert.equal(choices.summary.passed, 3);
+  assert.equal(choices.summary.excluded, 1);
+  assert.equal(choices.summary.matched, 2);
+  assert.equal(choices.summary.matchesAll, 2);
+  assert.equal(choices.matches.items.length, 1);
+  assert.equal(choices.frontier.pagination.hasMore, true);
+  assert.equal(choices.selected.index, multi.selected);
+  assert.equal(choices.selected.matches, true);
+  assert.equal(choices.selected.cases[1].checks.length, 2);
+  assert.equal(choices.group.items[0].index, multi.selection[0]);
+  assert.equal(choices.reference.passesAll, false);
+  assert.equal(choices.comparison.reference, multi.reference);
+  const next = explore(previewRequest, { offset: 1, limit: 1 });
+  assert.equal(next.matches.pagination.hasMore, false);
+  assert.deepEqual(next.frontier.items[0].scores, [6.4, 0.8]);
+  const blocked = explore({ space: multi, limits: { [power]: 9 } });
+  assert.equal(blocked.summary.matched, 0);
+  assert.equal(blocked.selected.matches, false);
+  assert.equal(blocked.goals[0].relief, 8);
+  assert.equal(blocked.nearMisses.pagination.total, 0);
+  const infeasible = {
+    ...multi,
+    cases: [{ name: "Shutdown", inputs: { [ceiling]: 1 } }],
+  };
+  const misses = explore({ space: infeasible });
+  assert.equal(misses.summary.passed, 0);
+  assert.equal(misses.nearMisses.items[0].passesAll, false);
+  assert(misses.diagnosis.conflict.rows.length > 0);
+  const diagnostic = explore({ space: infeasible, caseIndex: 0 });
+  assert.equal(diagnostic.summary.passed, 6);
+  assert.equal(diagnostic.summary.passesAll, 0);
+  assert.equal(diagnostic.summary.matchesAll, 0);
+  assert.equal(diagnostic.matches.items[0].pass, true);
+  assert.equal(diagnostic.matches.items[0].passesAll, false);
+  assert.equal(explore({ space: infeasible, caseIndex: 1 }).summary.passed, 0);
+  for (const invalid of [
+    {},
+    { options: false },
+    { options: "unknown" },
+    { options: true, limits },
+    { options: true, space: multi },
+    { plot: id },
+    { space: multi, plot: id },
+    { space: null },
+    { space: { ...multi, selected: -1 } },
+    { space: multi, limits: [] },
+    { space: multi, limits: { [power]: "6" } },
+    { space: multi, limits: { [ceiling]: 2 } },
+    { space: multi, caseIndex: -2 },
+    { space: multi, caseIndex: 2 },
+    { space: multi, caseIndex: null },
+    { space: multi, script: "invalid" },
+  ])
+    assert.throws(() => explore(invalid));
+  assert.equal(s.state, before);
+  const saveNew = prepare(
+    {
+      operation: "createPlot",
+      ...choices.suggested.plot,
+      as: "study",
+    },
+    {
+      operation: "setDesignSpace",
+      plot: "$study",
+      space: choices.problem.space,
+    },
+    {
+      operation: "keepDesignPoint",
+      plot: "$study",
+      index: choices.selected.index,
+      name: "New study design",
+    },
+  );
+  a.apply(saveNew.id);
+  assert.equal(s.state.contexts.at(-1).label, "New study design");
+  const created = explore({ plot: s.state.plots.at(-1).id });
+  assert.equal(created.selected.index, choices.selected.index);
+  assert.deepEqual(created.problem.space.focus, multi.focus);
+  s.undo();
+  assert.deepEqual(s.state, before);
   for (const patch of [
     { reference: 25 },
     { reference: -1 },
@@ -232,6 +339,39 @@ try {
   );
   a.apply(refined.id);
   const saved = inspect();
+  const explored = explore({ plot: id, limits });
+  assert.deepEqual(explored.problem.space, saved.study.space);
+  const matches = explored.matches.items.map((p) => p.index);
+  assert(matches.length > 1);
+  const selectionEdit = prepare({
+    ...edit,
+    space: {
+      ...explored.problem.space,
+      selected: matches[0],
+      reference: matches[1],
+      selection: matches,
+    },
+  });
+  a.apply(selectionEdit.id);
+  const pinned = explore({ plot: id });
+  assert.deepEqual(pinned.problem.space.selection, matches);
+  assert.equal(pinned.comparison.selected, matches[0]);
+  assert.equal(pinned.comparison.reference, matches[1]);
+  assert.deepEqual(pinned.limits, {});
+  const nominalOnly = explore({ plot: id, caseIndex: 0 }).matches.items.find(
+    (p) => !p.passesAll,
+  );
+  assert(nominalOnly);
+  assert.throws(() =>
+    prepare({
+      operation: "keepDesignPoint",
+      name: "Unsafe",
+      plot: id,
+      index: nominalOnly.index,
+    }),
+  );
+  s.undo();
+  assert.deepEqual(explore({ plot: id }).problem.space, saved.study.space);
   assert.equal(saved.space.summary.total, total);
   assert.equal(saved.space.uncertainty.index, selected);
   assert.deepEqual(saved.space.comparison.inputs, comparison.comparison.inputs);

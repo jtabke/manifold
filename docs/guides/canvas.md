@@ -1198,7 +1198,9 @@ beside **Expand plot**. Start from the question you want to answer.
   table. If a response uses that dataset as an overlay, select a measured
   point under **Linked responses** to find the original row. Large overlays
   retain a subset of observations. The CSV views use the full table.
-- [Search a design space](design-space.md). Rank combinations of worksheet inputs across requirements and stress cases.
+- [Design Explorer](design-space.md#design-explorer). Choose **View → Design
+  Explorer** to start from worksheet equations, filter trade-offs, compare
+  designs and investigate conflicting requirements across stress cases.
 - [Explore a design map](surface-study.md). Change two inputs together and
   check the cross sections, failed samples and precise operating point.
 - [Build interactive components](instruments.md). Connect input sliders to

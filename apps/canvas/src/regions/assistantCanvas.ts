@@ -57,8 +57,10 @@ import {
   validateSensitivityGroups,
 } from "./jointSensitivity.ts";
 import {
+  designExplorerHelp,
   designSpaceHelp,
   designSpaceSchema,
+  inspectDesignExplorer,
   inspectDesignSpace,
 } from "./designSpaceStudy.ts";
 import {
@@ -67,6 +69,11 @@ import {
   setDesignSpace,
   keepDesignPoint,
 } from "./designSpaceEdits.ts";
+import { designSpaceOptions } from "./designSpace.ts";
+import {
+  designPlotHost,
+  suggestWorksheetSpace,
+} from "./designExplorerSetup.ts";
 import { type Study, inspectInvestigation } from "./investigations.ts";
 import { instrumentsHelp, instrumentsSchema } from "./instruments.ts";
 import { surfaceStudyHelp, surfaceStudySchema } from "./surfaceStudy.ts";
@@ -833,6 +840,7 @@ export function assistantCapabilities() {
         saved:
           "Pass investigations:true to inspect_canvas. Page investigations.items with offset and limit. Match attention.candidateShelf.investigationId by id. A ready item's request resolves the saved case on the current study. To rerun, use candidates.ids = item.ids and candidates[item.mode] = item.request where mode is robustness, robustSearch or assumptionDiscovery. To reproduce the summary, remove from, inputs and expansion from the request and read candidates.robustness.rows[].overall for pass, worst and caseName on the saved IDs. An unavailable item includes its saved request and issue for repair. Never substitute a different case or treat a saved note as a result. Use saveInvestigation with name, ids, request and optional note. Pass the complete settings and id to update, or omit id and supply a new name to branch. Save a trial as a scenario first. Use removeInvestigation with id to remove only the saved settings. Review the plot change and re-read the list after applying.",
         designSpace: designSpaceHelp,
+        designExplorer: designExplorerHelp,
         workflow:
           "Pass investigation:sourceID to inspect_canvas for the current study, suggested settings, column or input options and computed values. Follow offset and limit for pages of rows, cells and marks. setInvestigation replaces the study on a live plot or dataset using the original source ID. Use study:null to remove it. Managed saveInvestigation entries are separate and survive setup replacement. A plot study can combine surface, instruments and space. Design Space searches from active worksheet inputs independently of surface and instrument previews. When combined, surface.point owns both axes. Keep only other IDs in instruments.inputs. Preview and saved probes do not change worksheet inputs. Use keepInputs with saveScenario to keep a selected point. The user controls presentation, downloading files and sharing.",
         csv: csvStudyHelp,
@@ -1316,6 +1324,53 @@ function prepareRobustSearch(
   return { request, replay };
 }
 
+function inspectExplorerQuery(
+  page: Page,
+  request: Record<string, unknown>,
+  offset: number,
+  limit: number,
+) {
+  if (Object.hasOwn(request, "options")) {
+    fields(request, ["options"]);
+    const designOptions = designSpaceOptions(page);
+    const source = request.options === true ? undefined : text(request.options);
+    if (source && !designOptions.outputs.some((o) => o.id === source))
+      throw Error(
+        "Choose an available worksheet input or output to start a study.",
+      );
+    return {
+      designOptions,
+      suggested: {
+        space: suggestWorksheetSpace(page, designOptions, source) ?? null,
+      },
+    };
+  }
+  fields(request, ["plot", "space", "caseIndex", "limits"]);
+  if (Object.hasOwn(request, "plot") === Object.hasOwn(request, "space"))
+    throw Error("Provide exactly one saved plot ID or proposed Design Space.");
+  const plot = Object.hasOwn(request, "plot") ? text(request.plot) : undefined;
+  const space = plot
+    ? page.plots.find((p) => p.id === plot)?.study?.space
+    : resolveDesignSpace(request.space, text);
+  if (!space)
+    throw Error("Choose a saved plot study or provide Design Space settings.");
+  return {
+    ...inspectDesignExplorer(
+      page,
+      space,
+      {
+        caseIndex: request.caseIndex as number | undefined,
+        limits: request.limits as Record<string, number> | undefined,
+      },
+      offset,
+      limit,
+    ),
+    ...(plot
+      ? { plot }
+      : { suggested: { plot: designPlotHost(page, space) ?? null } }),
+  };
+}
+
 function inspectJointInputs(page: Page, raw: unknown) {
   const request = object(raw);
   fields(request, ["outputs", "plot"]);
@@ -1549,6 +1604,7 @@ export function summarizeCanvas(
     "investigation",
     "investigations",
     "designSpace",
+    "designExplorer",
     "indexedCsv",
     "csvChart",
     "csvBin",
@@ -1661,6 +1717,14 @@ export function summarizeCanvas(
       },
     );
   }
+  const designExplorer = Object.hasOwn(options, "designExplorer")
+    ? inspectExplorerQuery(
+        session.state,
+        object(options.designExplorer),
+        Number(offset),
+        Number(limit),
+      )
+    : undefined;
   const investigation = Object.hasOwn(options, "investigation")
     ? inspectInvestigation(
         session.state,
@@ -2137,6 +2201,7 @@ export function summarizeCanvas(
       : {}),
     ...(investigations ? { investigations } : {}),
     ...(designSpace ? { designSpace } : {}),
+    ...(designExplorer ? { designExplorer } : {}),
     ...(chart ? { csvChart: chart } : {}),
     indexedDatasets: session.state.regions.flatMap(
       ({

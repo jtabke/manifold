@@ -1,5 +1,53 @@
 # Search a worksheet design space
 
+## Design Explorer
+
+Open **Design Explorer** on the canvas tab bar or choose **View → Design
+Explorer**. Select a saved study or **New worksheet study**. If the worksheet
+has no plots, setup opens directly. An editable input and a calculated output
+are enough to get started. Review the suggested objective, physical bounds,
+sample counts and checks before choosing **Search designs**.
+
+The Explorer evaluates the active worksheet scenario. **Edit problem** changes
+the grid, objectives, requirements, fixed inputs and stress cases in a preview.
+On small screens use **Chart**, **Problem** and **Design** to switch panels.
+
+- **Read a profile.** Each line joins one sample’s variables and scores.
+  Higher is better on every objective axis. For a target, the score is the
+  absolute error. Hover to preview a line, click to hold it, or focus the
+  chart and use the arrow keys. Expand an objective or requirement to see
+  which worksheet inputs it depends on. Expand a variable to inspect its
+  sampled effect on the primary objective and feasibility.
+- **Narrow the choices.** Drag goal handles up or type exact limits. Maximize
+  uses a minimum score, minimize uses a maximum, and a target uses a maximum
+  error. Scores use the displayed base units. The green bar shows matches
+  as a share of the grid. Variable ranges summarize the retained samples,
+  without implying that every combination in those ranges works. The Pareto
+  list contains matches where no other match improves one goal without
+  worsening another. If filters exclude every passing sample, try a suggested
+  replacement limit or clear the filters.
+- **Diagnose a failure.** Choose **All cases** to require every check and
+  score each objective in its own worst case. Selecting one case changes
+  the Explorer matches and frontier to that case alone. **All-case margins**
+  and **Keep as design** always consider every case. Expand a margin for
+  individual results. If no sample passes, inspect near misses and any
+  conflicting checks. Disjoint sampled ranges describe this grid only.
+- **Compare and refine.** Choose **Set reference** and pick another sample
+  to compare inputs and scores. **Refine around** adds samples near the held
+  design, retaining the physical selection and reference. Use **Group
+  frontier** or **Group matches** to capture a fixed set of grid points.
+  Further filtering leaves the group intact.
+- **Save deliberately.** Filters are temporary. **Save study** retains the
+  problem, selected case, held point, reference and group on the source plot.
+  **Save with plot** creates a linked response plot when the study has no
+  host. This requires an equation that depends on an input. **Keep as design**
+  also saves the selected variable assignments as a named scenario. Undo
+  reverts the save together. Close without saving to discard the preview.
+
+For a reproducible agent query, see [Explore a design space](../reference/mcp.md#explore-a-design-space).
+
+## Search from a plot
+
 On a live response plot choose **Investigate → Design space**. Choose an
 objective, assign ranges to the inputs you want to vary and select the
 worksheet requirements that matter. Choose **Search designs**. The first two

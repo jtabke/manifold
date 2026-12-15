@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type Ref, type ReactNode } from "react";
 import {
+  ChartNoAxesCombined,
   Columns2,
   Columns3,
   LayoutDashboard,
@@ -14,6 +15,7 @@ import "../styles/canvasTabs.css";
 
 export function CanvasPanes({
   panesRef,
+  explore,
   trial,
   candidates,
   controls: c,
@@ -21,6 +23,7 @@ export function CanvasPanes({
   comparison,
   dashboard,
 }: {
+  explore: () => void;
   panesRef: Ref<HTMLDivElement>;
   trial?: ReactNode;
   candidates?: {
@@ -234,6 +237,15 @@ export function CanvasPanes({
           <LayoutDashboard size={15} />
         </button>
         <div className="canvas-tabs-spacer" />
+        <button
+          className="canvas-explore"
+          title="Open Design Explorer"
+          aria-label="Open Design Explorer"
+          onClick={explore}
+        >
+          <ChartNoAxesCombined size={15} />
+          <span>Design Explorer</span>
+        </button>
         {!!candidates?.investigationCount && (
           <button
             aria-label="Open investigations"

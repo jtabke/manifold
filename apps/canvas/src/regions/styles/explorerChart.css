@@ -1,0 +1,217 @@
+.dx-chart {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: var(--canvas-muted);
+}
+.dx-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+.dx-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.dx-legend span::before {
+  content: "";
+  width: 16px;
+  border-top: 2px solid;
+}
+.dx-legend span:last-child {
+  margin-left: auto;
+  font-weight: 600;
+}
+.dx-context {
+  color: var(--canvas-muted);
+}
+.dx-matches {
+  color: var(--graphite-green, var(--canvas-success));
+}
+.dx-frontier {
+  color: var(--canvas-success);
+}
+.dx-near {
+  color: var(--canvas-warning);
+}
+.dx-reference {
+  color: var(--canvas-text);
+  stroke-dasharray: 5 4;
+}
+.dx-legend .dx-reference::before {
+  border-top-style: dashed;
+}
+.dx-selected {
+  color: var(--canvas-accent);
+}
+.dx-hover {
+  color: var(--canvas-text);
+}
+.dx-scroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 12px 0 8px;
+}
+.dx-head,
+.dx-axes,
+.dx-labels {
+  display: grid;
+  text-align: center;
+}
+.dx-head > div {
+  min-width: 0;
+  padding: 0 4px;
+}
+.dx-head > div > * {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dx-head b {
+  display: block;
+  font-size: 13px;
+  color: var(--canvas-text);
+  font-weight: 500;
+}
+.dx-head :is(.dx-selected, .dx-hover) {
+  margin-top: 3px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.dx-labels {
+  font-size: 11px;
+  margin-block: 8px 10px;
+}
+.dx-frame + .dx-labels {
+  margin-block: 10px 0;
+  min-height: 31px;
+}
+.dx-frame {
+  position: relative;
+  height: clamp(164px, 24dvh, 340px);
+}
+.dx-plot {
+  height: 100%;
+  cursor: crosshair;
+  background: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--canvas-border) 52%, transparent) 1px,
+      transparent 1px
+    )
+    0 0/100% 25%;
+  box-shadow: 0 1px color-mix(in srgb, var(--canvas-border) 52%, transparent);
+}
+.dx-plot:focus-visible {
+  outline: 1px solid var(--canvas-accent);
+  outline-offset: 4px;
+}
+.dx-plot svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+}
+.dx-plot path {
+  vector-effect: non-scaling-stroke;
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+.dx-plot .dx-context {
+  stroke-width: 0.85;
+  opacity: 0.24;
+}
+.dx-plot .dx-matches {
+  stroke-width: 1;
+  opacity: 0.3;
+}
+.dx-plot .dx-frontier {
+  stroke-width: 1.4;
+  opacity: 0.92;
+}
+.dx-plot .dx-outline {
+  stroke: var(--canvas-bg);
+  stroke-width: 5;
+  opacity: 0.8;
+}
+.dx-plot .dx-selected,
+.dx-plot .dx-hover {
+  stroke-width: 2.7;
+}
+.dx-axes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.dx-axes > div {
+  position: relative;
+  justify-self: center;
+  width: 1px;
+  background: color-mix(in srgb, var(--canvas-muted) 64%, transparent);
+}
+.dx-dot,
+.dx-handle,
+.dx-accepted {
+  position: absolute;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.dx-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  border: 2px solid var(--canvas-bg);
+  z-index: 1;
+}
+.dx-handle {
+  color: var(--canvas-muted);
+  background: var(--canvas-surface);
+  border: 1px solid var(--canvas-muted);
+  border-radius: 4px;
+  width: 20px;
+  line-height: 10px;
+  font-size: 14px;
+  z-index: 2;
+}
+.dx-accepted {
+  width: 4px;
+  top: 0;
+  transform: translateX(-50%);
+  background: var(--canvas-accent);
+  border-radius: 2px;
+  opacity: 0.75;
+}
+.dx-limit[data-active="true"] .dx-handle,
+.dx-limit:hover .dx-handle,
+.dx-limit:focus-within .dx-handle {
+  color: var(--canvas-bg);
+  background: var(--canvas-accent);
+  border-color: var(--canvas-accent);
+}
+.dx-limit:focus-within .dx-handle {
+  outline: 2px solid var(--canvas-accent);
+  outline-offset: 2px;
+}
+.dx-chart .dx-limit input[type="range"] {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 0;
+  border: none;
+  height: calc(100% + 16px);
+  width: 28px;
+  max-width: none;
+  pointer-events: auto;
+  cursor: ns-resize;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  opacity: 0;
+  touch-action: none;
+}
