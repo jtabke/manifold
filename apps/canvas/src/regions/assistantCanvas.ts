@@ -36,6 +36,14 @@ import {
   type RobustnessRequest,
 } from "./candidateRobustness.ts";
 import { discoverAssumptions, robustSearch } from "./robustSearch.ts";
+import { savedInvestigationRequest } from "./candidateStudySchema.ts";
+import {
+  saveInvestigation,
+  removeInvestigation,
+  resolveInvestigation,
+  savedInvestigations,
+  type SavedInvestigation,
+} from "./savedInvestigations.ts";
 import { jointBoundary } from "./jointBoundary.ts";
 import { necessaryBounds } from "./necessaryBounds.ts";
 import {
@@ -480,6 +488,20 @@ const definitions = {
     },
     required: ["plot", "index", "name"],
   },
+  saveInvestigation: {
+    properties: {
+      id: string,
+      name: { type: "string", minLength: 1 },
+      note: { type: "string" },
+      ids: { type: "array", minItems: 1, uniqueItems: true, items: string },
+      request: savedInvestigationRequest,
+    },
+    required: ["name", "ids", "request"],
+  },
+  removeInvestigation: {
+    properties: { id: string },
+    required: ["id"],
+  },
   setInvestigation: {
     properties: {
       source: string,
@@ -799,9 +821,11 @@ export function assistantCapabilities() {
       },
       goal: "Use inspect_canvas with goal:{plot} for a live plot's primary input, output, bounds, units, currentChecks and paged samples. All coordinates are base values. Convert a displayed value using base = displayed * scale + offset for that axis. Add target (output) and optionally near (input) for paged numerical solutions nearest to near or currentX first. Each solution includes x, y and assignment text. Check previewChecks for the nearest solution or change near to inspect another branch. No match or a gap is not proof of infeasibility. applyGoal takes plot, target and the selected solution x as near. It solves again against the staged worksheet and changes the active design input through the ordinary edit workflow. Use saveScenario with the solution text to retain an alternative instead.",
       investigations: {
+        saved:
+          "Pass investigations:true to inspect_canvas. Page investigations.items with offset and limit. Match attention.candidateShelf.investigationId by id. A ready item's request resolves the saved case on the current study. To rerun, use candidates.ids = item.ids and candidates[item.mode] = item.request where mode is robustness, robustSearch or assumptionDiscovery. To reproduce the summary, remove from, inputs and expansion from the request and read candidates.robustness.rows[].overall for pass, worst and caseName on the saved IDs. An unavailable item includes its saved request and issue for repair. Never substitute a different case or treat a saved note as a result. Use saveInvestigation with name, ids, request and optional note. Pass the complete settings and id to update, or omit id and supply a new name to branch. Save a trial as a scenario first. Use removeInvestigation with id to remove only the saved settings. Review the plot change and re-read the list after applying.",
         designSpace: designSpaceHelp,
         workflow:
-          "Pass investigation:sourceID to inspect_canvas for the current study, suggested settings, column or input options and computed values. Follow offset and limit for pages of rows, cells and marks. setInvestigation replaces the study on a live plot or dataset using the original source ID. Use study:null to remove it. A plot study can combine surface, instruments and space. Design Space searches from active worksheet inputs independently of surface and instrument previews. When combined, surface.point owns both axes. Keep only other IDs in instruments.inputs. Preview and saved probes do not change worksheet inputs. Use keepInputs with saveScenario to keep a selected point. The user controls presentation, downloading files and sharing.",
+          "Pass investigation:sourceID to inspect_canvas for the current study, suggested settings, column or input options and computed values. Follow offset and limit for pages of rows, cells and marks. setInvestigation replaces the study on a live plot or dataset using the original source ID. Use study:null to remove it. Managed saveInvestigation entries are separate and survive setup replacement. A plot study can combine surface, instruments and space. Design Space searches from active worksheet inputs independently of surface and instrument previews. When combined, surface.point owns both axes. Keep only other IDs in instruments.inputs. Preview and saved probes do not change worksheet inputs. Use keepInputs with saveScenario to keep a selected point. The user controls presentation, downloading files and sharing.",
         csv: csvStudyHelp,
         surface: surfaceStudyHelp,
         instruments: instrumentsHelp,
@@ -1491,6 +1515,14 @@ function inspectTrialTarget(page: Page, raw: unknown) {
   return { ...result, drivers };
 }
 
+// Keep named investigations on their own paged channel. The remaining
+// plot configuration is round-trippable through setInvestigation.
+function studyConfiguration(study: Study | null) {
+  if (!study || !("investigations" in study)) return study;
+  const { investigations, ...configuration } = study;
+  return Object.keys(configuration).length ? configuration : null;
+}
+
 export function summarizeCanvas(
   session: RegionSession,
   args: unknown,
@@ -1506,6 +1538,7 @@ export function summarizeCanvas(
     "liveView",
     "goal",
     "investigation",
+    "investigations",
     "designSpace",
     "indexedCsv",
     "csvChart",
@@ -1636,6 +1669,37 @@ export function summarizeCanvas(
       hasMore: Number(offset) + Number(limit) < values.length,
     },
   });
+  let investigations;
+  if (Object.hasOwn(options, "investigations")) {
+    if (options.investigations !== true)
+      throw Error("Use investigations:true to list saved investigations.");
+    const { items, pagination } = portion(savedInvestigations(session.state));
+    investigations = {
+      pagination,
+      items: items.map((item) => {
+        const mode =
+          "expansion" in item.request
+            ? "assumptionDiscovery"
+            : "from" in item.request
+              ? "robustSearch"
+              : "robustness";
+        try {
+          return {
+            ...resolveInvestigation(session.state, item),
+            mode,
+            status: "ready",
+          };
+        } catch (error) {
+          return {
+            ...item,
+            mode,
+            status: "unavailable",
+            issue: (error as Error).message,
+          };
+        }
+      }),
+    };
+  }
   let chart;
   if (Object.hasOwn(options, "csvChart")) {
     const dataset = text(options.csvChart);
@@ -2054,7 +2118,15 @@ export function summarizeCanvas(
       .map(({ id, view }) => summarizeLiveView(id, view)),
     ...(liveView ? { liveView } : {}),
     ...(goal ? { goal } : {}),
-    ...(investigation ? { investigation } : {}),
+    ...(investigation
+      ? {
+          investigation: {
+            ...investigation,
+            study: studyConfiguration(investigation.study),
+          },
+        }
+      : {}),
+    ...(investigations ? { investigations } : {}),
     ...(designSpace ? { designSpace } : {}),
     ...(chart ? { csvChart: chart } : {}),
     indexedDatasets: session.state.regions.flatMap(
@@ -2153,6 +2225,10 @@ export function summarizeCanvas(
       .filter((entry) => ids.has(entry.id))
       .map((plot) => ({
         ...plot,
+        ...(plot.study?.investigations && {
+          study: studyConfiguration(plot.study),
+          investigationCount: plot.study.investigations.length,
+        }),
         ...plotConfiguration(session.state, plot),
       })),
     worksheetModels: snapshot.worksheetModels.filter((entry) =>
@@ -2998,7 +3074,29 @@ export function editCanvas(
         edit.index as number,
         text(edit.name),
       );
+    } else if (operation === "saveInvestigation") {
+      if (
+        typeof edit.name !== "string" ||
+        (edit.note !== undefined && typeof edit.note !== "string") ||
+        !Array.isArray(edit.ids)
+      )
+        throw Error(
+          "Choose an investigation name, optional note and saved designs.",
+        );
+      saveInvestigation(session, {
+        ...(edit.id !== undefined ? { id: text(edit.id) } : {}),
+        name: edit.name,
+        ...(edit.note !== undefined ? { note: edit.note } : {}),
+        ids: edit.ids.map(text),
+        request: object(edit.request) as SavedInvestigation["request"],
+      });
+    } else if (operation === "removeInvestigation") {
+      removeInvestigation(session, text(edit.id));
     } else if (operation === "setInvestigation") {
+      if (edit.study && Object.hasOwn(edit.study, "investigations"))
+        throw Error(
+          "Use saveInvestigation or removeInvestigation for named investigations.",
+        );
       session.setInvestigation(target(edit.source), edit.study as Study | null);
     } else if (operation === "setIndexedAnalysis") {
       session.setIndexedAnalysis(

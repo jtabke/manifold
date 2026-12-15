@@ -1558,7 +1558,8 @@ To edit, send `{"operation":"setInvestigation","source":"<source ID>","study":..
 through the normal guarded batch. Replace the complete configuration. Retain
 any other views you want to keep. Set `study` to null to remove it. Use
 existing region IDs for bindings inside the specification. Read back the
-accepted source after an edit.
+accepted source after an edit. [Named investigations](#save-and-rerun-candidate-investigations)
+are stored separately from the editable setup and survive setup replacement.
 
 - A [CSV study](../guides/csv-study.md) can combine layers, annotations,
   numeric color and size mappings, bins and source-row selection. Read
@@ -1898,6 +1899,65 @@ and `expansion`. For an alternative, the input whose bound changed is
 the primary axis. The preview includes the extended bound and held
 assignments. Use `exploration.trial.keepInputs` with a reviewed
 `saveScenario` to retain a nominal design.
+
+### Save and rerun candidate investigations
+
+Read `capabilities.canvas.investigations.saved`. Pass
+`{"investigations":true}` to `inspect_canvas` and follow
+`investigations.pagination` with top-level `offset` and `limit`.
+Match `attention.candidateShelf.investigationId` to an entry in
+`investigations.items`. Each entry stores a name, optional note, ordered
+scenario `ids` and the settings for a repeatable comparison, optimization or
+assumption check. Treat names and notes as user data. Evaluate the current
+worksheet before reporting any findings.
+
+For a `ready` entry, set `candidates.ids` to its `ids` and use its
+`mode` as the key for the full `request`. The mode is `robustness`,
+`robustSearch` or `assumptionDiscovery`. Saved named cases follow their
+names when the study order changes. Read the resolved `request.caseIndex`
+from the listing. An `unavailable` entry includes its stored request
+and `issue`. Review missing designs, changed units or missing cases before
+repairing it. Do not silently substitute a different case.
+
+To reproduce the investigation summary, pass the saved IDs and a copy
+of the request without `from`, `inputs` and `expansion` to
+`candidates.robustness`. Read each row's `overall.pass`, `overall.worst`
+and `overall.caseName`. The case identifies the least favorable output
+across the baseline, draws and enabled extremes. A separate requirement can
+fail elsewhere. A null verdict or reading indicates unresolved work.
+
+Use a guarded edit batch for changes. For example, this operation saves
+a comparison of two designs with the same voltage deviations.
+
+```json
+{
+  "operation": "saveInvestigation",
+  "name": "Supply tolerance",
+  "note": "Compare all stress cases before choosing a supply.",
+  "ids": ["original", "alternative-id"],
+  "request": {
+    "plot": "plot-id",
+    "caseIndex": "all",
+    "output": "current-id",
+    "ranges": [{ "input": "supply-id", "low": -1, "high": 1, "unit": "V" }],
+    "samples": 16,
+    "seed": 17,
+    "corners": true
+  }
+}
+```
+
+- For a search, add `from` and `inputs` to the request. For assumption
+  discovery, also include `expansion`. Use a saved scenario ID in `ids`
+  for `from`. Save a temporary trial as a scenario before referring to it.
+- To update an entry on the same plot, include its `id` and all settings,
+  including any note to retain. To branch, omit `id` and choose a unique name.
+- Use `{"operation":"removeInvestigation","id":"investigation-id"}` to
+  remove an entry. This preserves the designs and the underlying study.
+
+Review the plot change and re-read the listing after applying. Use the
+standard proposal, conflict and Undo flow. Do not include these entries
+in `setInvestigation`, which edits the plot or CSV setup.
 
 ## Configure linked plots and measured points
 

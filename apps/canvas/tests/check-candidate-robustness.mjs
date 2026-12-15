@@ -172,8 +172,15 @@ const settings = { caseIndex: "all", samples: 16, seed: 2027 };
   const endpoints = run({ ...near, corners: true });
   assert.deepEqual(run({ ...near, corners: false }), sample);
   assert.equal(endpoints.evaluations, sample.evaluations + 3 * 2 * 4);
-  for (const [i, { corners, ...draws }] of endpoints.rows.entries()) {
-    assert.deepEqual(draws, sample.rows[i]);
+  for (const [i, { corners, overall, ...draws }] of endpoints.rows.entries()) {
+    const { overall: sampled, ...comparison } = sample.rows[i];
+    assert.deepEqual(draws, comparison);
+    if (i === 2) {
+      assert.equal(sampled.pass, true);
+      assert.equal(overall.pass, false);
+      assert.equal(overall.caseName, "Long");
+      close(overall.worst, 210);
+    }
     assert.equal(corners.passed + corners.failed + corners.unresolved, 4);
   }
   const edge = endpoints.rows[2];

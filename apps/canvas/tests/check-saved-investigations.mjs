@@ -1,0 +1,244 @@
+import assert from "node:assert/strict";
+import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
+import { candidateRobustness } from "../src/regions/candidateRobustness.ts";
+import { RegionSession } from "../src/regions/document.ts";
+import { setDesignSpace } from "../src/regions/designSpaceEdits.ts";
+import { validateWorkspaceData } from "../src/regions/workspaceValidation.ts";
+import { sourceOf } from "../src/regions/investigations.ts";
+import { liveReport } from "../src/regions/shareStudy.ts";
+import {
+  discoverAssumptions,
+  robustSearch,
+} from "../src/regions/robustSearch.ts";
+import {
+  savedInvestigations,
+  saveInvestigation,
+  resolveInvestigation,
+  removeInvestigation,
+} from "../src/regions/savedInvestigations.ts";
+
+const s = new RegionSession();
+const add = (text) => {
+  const id = s.create();
+  assert.ok(s.write(id, text).ok);
+  return id;
+};
+try {
+  const x = add("width=10 cm");
+  const y = add("length=20 mm");
+  const output = add("total=width+length");
+  s.setResultDisplayUnit(output, "mm");
+  const check = add("width<=12 cm");
+  const plot = s.addPlot(output, x);
+  const small = s.saveScenario("Smaller", [{ region: x, text: "width=9 cm" }]);
+  const space = {
+    variables: [{ id: x, low: 0.05, high: 0.14, steps: 4 }],
+    requirements: [check],
+    objective: { id: output, mode: "max" },
+    cases: [
+      { name: "Short", inputs: { [y]: 0.005 } },
+      { name: "Long", inputs: { [y]: 0.03 } },
+    ],
+  };
+  setDesignSpace(s, plot, space);
+  const request = {
+    plot,
+    caseIndex: 1,
+    ranges: [{ input: x, low: -1, high: 1 }],
+    target: { mode: "atLeast", value: 95 },
+    samples: 8,
+    seed: 2027,
+    corners: true,
+  };
+  const data = {
+    name: " Both ends ",
+    note: "Check before ordering",
+    ids: [small, s.state.active],
+    request,
+  };
+  const before = s.state;
+  const id = saveInvestigation(s, data);
+  const entry = savedInvestigations(s.state)[0];
+  assert.equal(entry.id, id);
+  assert.equal(entry.name, "Both ends");
+  assert.equal(entry.caseName, "Short");
+  assert.equal(entry.request.ranges[0].unit, "cm");
+  assert.equal(entry.request.output, output);
+  assert.equal(entry.request.target.unit, "mm");
+  assert.equal(data.request.output, undefined);
+  assert.deepEqual(s.state.plots[0].study.space, before.plots[0].study.space);
+  assert.deepEqual(s.state.contexts, before.contexts);
+  s.undo();
+  assert.deepEqual(s.state, before);
+  s.redo();
+  const search = {
+    ...request,
+    caseIndex: "all",
+    from: small,
+    inputs: [{ input: x, low: 8, high: 10 }],
+  };
+  const searchId = saveInvestigation(s, {
+    ...data,
+    name: "All cases",
+    request: search,
+  });
+  const discoveryId = saveInvestigation(s, {
+    ...data,
+    name: "Find limits",
+    request: { ...search, expansion: 0.15 },
+  });
+  const all = savedInvestigations(s.state);
+  assert.equal(all[1].request.inputs[0].unit, "cm");
+  assert.deepEqual(
+    all.map((v) => v.id),
+    [id, searchId, discoveryId],
+  );
+  const decoded = await decodeWorkspace(archive(s.native()));
+  const page = decoded.page;
+  assert.deepEqual(savedInvestigations(page), all);
+  const [a, b, c] = savedInvestigations(page).map((v) =>
+    resolveInvestigation(page, v),
+  );
+  const compare = (page, a) => candidateRobustness(page, a.ids, a.request);
+  assert.deepEqual(compare(page, a), compare(before, entry));
+  assert.deepEqual(robustSearch(page, b.request), robustSearch(before, search));
+  assert.deepEqual(
+    discoverAssumptions(page, c.request),
+    discoverAssumptions(before, { ...search, expansion: 0.15 }),
+  );
+  // Shared report panels are independent of the personal investigation notes.
+  const report = liveReport(page, {
+    title: "Live",
+    columns: 1,
+    width: 800,
+    height: 600,
+    panels: [{ id: "space", source: plot, kind: "space", span: 1 }],
+  });
+  assert.equal(savedInvestigations(report.page).length, 0);
+  assert.deepEqual(report.page.plots[0].study.space, page.plots[0].study.space);
+  assert.ok(!JSON.stringify(report).includes(data.note));
+
+  const original = s.document;
+  for (const patch of [
+    { name: "  " },
+    { name: "bOTH ENDS" },
+    { note: 5 },
+    { extra: true },
+    { id: "bad" },
+    { ids: [] },
+    { ids: [small, small] },
+    { ids: ["unknown"] },
+    { ids: ["trial"] },
+    ...[
+      { from: "trial" },
+      { from: "missing" },
+      { plot: "missing" },
+      { caseIndex: -1 },
+      { caseIndex: 3 },
+      { output: "unknown" },
+      { seed: -1 },
+      { samples: 100000 },
+      { expansion: 0 },
+      { expansion: "0.2" },
+      { inputs: [{ input: x, low: 3, high: 2 }] },
+      { inputs: [{ input: x, low: 2, high: 3, unit: "mm" }] },
+      { target: { mode: "atMost", value: 1, unit: "m" } },
+      { corners: "yes" },
+      { ranges: [{ input: y, low: -1, high: 1, unit: "m" }] },
+      { ranges: [{ input: x, low: -1, high: 1, more: true }] },
+      { unverified: true },
+    ].map((patch) => ({ request: { ...search, ...patch } })),
+    { request: { ...request, expansion: 0.2 } },
+    { request: { ...request, inputs: search.inputs } },
+  ])
+    assert.throws(() =>
+      saveInvestigation(s, { ...data, name: "Invalid", ...patch }),
+    );
+  assert.throws(() => removeInvestigation(s, "missing"));
+  assert.throws(() =>
+    s.setInvestigation(plot, { space, investigations: [entry] }),
+  );
+  assert.equal(s.document, original);
+  for (const change of [
+    (x) => x.push(structuredClone(x[0])),
+    (x) => (x[0].extra = true),
+    (x) => (x[0].request.plot = "wrong"),
+    (x) => x[0].ids.push("trial"),
+    (x) => delete x[0].caseName,
+    (x) => delete x[0].request.ranges[0].unit,
+    (x) => (x[0].request.ranges[0].low = 1),
+    (x) => (x[1].request.inputs = []),
+    (x) => (x[2].request.expansion = 0),
+  ]) {
+    const bad = structuredClone(page);
+    change(bad.plots[0].study.investigations);
+    assert.throws(() => validateWorkspaceData(bad, []));
+  }
+  const title = saveInvestigation(s, {
+    ...data,
+    id,
+    name: "Revised",
+    note: "",
+  });
+  assert.equal(title, id);
+  assert.equal(savedInvestigations(s.state)[0].name, "Revised");
+  assert.equal(savedInvestigations(s.state).length, 3);
+  s.undo();
+  assert.deepEqual(savedInvestigations(s.state), all);
+  removeInvestigation(s, searchId);
+  assert.deepEqual(
+    savedInvestigations(s.state).map((x) => x.id),
+    [id, discoveryId],
+  );
+  s.undo();
+
+  // Named scope follows the original case through reordering, even when
+  // the entire plot setup is replaced. Never fall back to a different case.
+  s.setInvestigation(plot, {
+    space: { ...space, cases: [...space.cases].reverse() },
+  });
+  assert.deepEqual(savedInvestigations(s.state), all);
+  const reordered = resolveInvestigation(s.state, entry);
+  assert.equal(reordered.request.caseIndex, 2);
+  assert.equal(
+    compare(s.state, reordered).rows[0].baseline.value,
+    compare(page, a).rows[0].baseline.value,
+  );
+  setDesignSpace(s, plot, { ...space, cases: [space.cases[1]] });
+  assert.throws(() => resolveInvestigation(s.state, entry), /Short/);
+  assert.equal(resolveInvestigation(s.state, b).request.caseIndex, "all");
+  const stale = (await decodeWorkspace(archive(s.native()))).page;
+  assert.deepEqual(savedInvestigations(stale), all);
+  const missing = structuredClone(stale);
+  missing.contexts = missing.contexts.filter((c) => c.id !== small);
+  validateWorkspaceData(missing, []);
+  assert.throws(() => resolveInvestigation(missing, b), /missing/);
+  s.undo();
+  s.setResultDisplayUnit(output, "cm");
+  assert.throws(() => resolveInvestigation(s.state, b), /threshold/);
+  s.undo();
+  assert.ok(s.write(x, "width=100 mm").ok);
+  assert.throws(() => resolveInvestigation(s.state, b), /authored unit/);
+  s.undo();
+
+  setDesignSpace(s, plot, null);
+  assert.equal(sourceOf(s.state, plot).study, undefined);
+  s.setInvestigation(plot, { space });
+  assert.deepEqual(savedInvestigations(s.state), all);
+  s.setInvestigation(plot, null);
+  const noSpace = (await decodeWorkspace(archive(s.native()))).page;
+  assert.deepEqual(savedInvestigations(noSpace), all);
+  assert.throws(
+    () => resolveInvestigation(noSpace, entry),
+    /Restore Design Space/,
+  );
+  for (const item of all) removeInvestigation(s, item.id);
+  assert.equal(s.state.plots[0].study, undefined);
+  s.undo();
+  assert.equal(savedInvestigations(s.state)[0].id, discoveryId);
+} finally {
+  s.dispose();
+}
+console.log(
+  "Named investigations roundtrip, rerun, retain scopes, reject stale settings, and undo edits.",
+);

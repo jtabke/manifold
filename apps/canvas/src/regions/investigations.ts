@@ -29,8 +29,13 @@ import {
 import { proposeValue } from "./exploration.ts";
 import { project } from "./worksheetProjection.ts";
 import { responseQuantity } from "./responsePlot.ts";
+import {
+  validateSavedInvestigations,
+  type SavedInvestigation,
+} from "./savedInvestigations.ts";
 
 export type PlotStudy = {
+  investigations?: SavedInvestigation[];
   space?: DesignSpace;
   surface?: SurfaceStudy;
   instruments?: Instruments;
@@ -39,6 +44,11 @@ export type Study = CsvStudy | PlotStudy;
 export function studyReferences(study?: PlotStudy) {
   return [
     ...new Set([
+      ...(study?.investigations ?? []).flatMap(({ request: r }) => [
+        r.output!,
+        ...r.ranges.map((v) => v.input),
+        ...("from" in r ? r.inputs.map((v) => v.input) : []),
+      ]),
       ...(study?.space
         ? [
             study.space.objective.id,
@@ -69,11 +79,20 @@ export function validatePlotStudy(
     typeof study !== "object" ||
     Array.isArray(study) ||
     Object.keys(study).some(
-      (k) => k !== "space" && k !== "surface" && k !== "instruments",
+      (k) =>
+        k !== "space" &&
+        k !== "surface" &&
+        k !== "instruments" &&
+        k !== "investigations",
     ) ||
-    (!study.space && !study.surface && !study.instruments)
+    (!study.space &&
+      !study.surface &&
+      !study.instruments &&
+      !study.investigations)
   )
     throw Error("Choose a design map or a component for this plot.");
+  if (study.investigations !== undefined)
+    validateSavedInvestigations(plot.id, study.investigations);
   if (study.space !== undefined)
     validateDesignSpace(page, study.space, structuralOnly);
   if (study.surface !== undefined)
@@ -93,7 +112,20 @@ export function validatePlotStudy(
 }
 export function sourceOf(page: Page, id: string) {
   const plot = page.plots.find((p) => p.id === id);
-  if (plot) return { kind: "plot" as const, plot, id, study: plot.study };
+  if (plot) {
+    // A removed setup can still own a saved investigation. The plot editor
+    // should offer its normal first-use defaults so the study can be restored.
+    const study = plot.study;
+    return {
+      kind: "plot" as const,
+      plot,
+      id,
+      study:
+        study?.space || study?.surface || study?.instruments
+          ? study
+          : undefined,
+    };
+  }
   const r = page.regions.find((r) => r.id === id);
   if (!r?.data)
     throw Error(

@@ -168,18 +168,48 @@ export function candidateRobustness(
         effective(page, column.id).every((r, i) => r.text === live[i].text),
     ),
   );
-  const { evaluate, objective, evaluations } = prepareRobustness(
+  const { evaluate, objective, evaluations, severity } = prepareRobustness(
     page,
     request,
     columns.length - shared.size,
   );
-  const trialResult = trial && evaluate(trial, "Trial", true).summary;
+  const trialResult = trial && evaluate(trial, "Trial", true);
   const rows = columns.map((column) => {
-    const summary =
+    const { summary, incomplete } =
       trialResult && (column.trial || shared.has(column))
         ? trialResult
-        : evaluate(scenarioPage(page, column.id), column.label, true).summary;
-    return { ...column, ...summary };
+        : evaluate(scenarioPage(page, column.id), column.label, true);
+    const { baseline, worst, corners, failed, unresolved, cases } = summary;
+    const missing = baseline.pass === null || unresolved || corners?.unresolved;
+    const pass =
+      baseline.pass === false || failed || corners?.failed
+        ? false
+        : missing
+          ? null
+          : true;
+    const readings = [
+      {
+        value: baseline.value,
+        name: cases.find((c) => c.caseIndex === baseline.caseIndex)?.name,
+      },
+      worst,
+      corners?.worst,
+    ].flatMap((p) =>
+      p && p.value !== null ? [{ value: p.value, name: p.name }] : [],
+    );
+    const limiting =
+      !incomplete &&
+      !missing &&
+      baseline.value !== null &&
+      readings.length === 2 + Number(!!corners)
+        ? readings.sort((a, b) => severity(b.value) - severity(a.value))[0]
+        : undefined;
+    const overall = {
+      pass,
+      worst: limiting?.value ?? null,
+      ...(limiting && { caseName: limiting.name }),
+    };
+    return { ...column, ...summary, overall };
   });
   return immutable({
     rows,
@@ -300,7 +330,7 @@ export function prepareRobustness(
       );
     return axis.scale;
   });
-  const draws = uncertaintyColumns(ranges, samples, seed);
+  let draws: ReturnType<typeof uncertaintyColumns> | undefined;
   const mode = target
     ? target.mode === "atLeast"
       ? "max"
@@ -419,7 +449,7 @@ export function prepareRobustness(
         let status = result.pass;
         if (!Number.isFinite(v) || !Number.isFinite(severity(v))) {
           complete = false;
-          incomplete = true;
+          if (held === undefined) incomplete = true;
           if (status !== false) status = null;
         } else {
           if (value === null || severity(v) > severity(value)) {
@@ -467,6 +497,7 @@ export function prepareRobustness(
     const baseline = evaluate();
     const readings: number[] = [];
     let worst: (Worst & { draw: number }) | undefined;
+    draws ??= uncertaintyColumns(ranges, samples, seed);
     for (let i = 0; i < samples; i++) {
       const offsets = draws.map((values) => values[i]);
       const point = evaluate(offsets, undefined, true);

@@ -21,6 +21,12 @@ export async function downloadInvestigation(
   const source = sourceOf(page, id);
   validateStudy(page, source, study);
   const title = studyTitle(page, source);
+  // Named candidate investigations can contain private notes and reference
+  // scenarios outside the active view. Only share the visible plot setup.
+  if (!("views" in study)) {
+    study = { ...study };
+    delete study.investigations;
+  }
 
   const plots = page.plots
     .filter((p) => p.id === id || p.view?.measurements?.dataset === id)
@@ -112,6 +118,7 @@ export function liveReport(page: Page, view: LiveView) {
         (kinds.has("map") || kinds.has("instruments") || kinds.has("space"))
       ) {
         const included = { ...study };
+        delete included.investigations;
         if (!kinds.has("space")) delete included.space;
         if (!kinds.has("map") && !kinds.has("instruments")) {
           delete included.surface;

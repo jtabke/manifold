@@ -1,5 +1,6 @@
 /** Read-only engineering status over the existing worksheet evaluation. */
-import { project, semanticKey, type Page } from "./document.ts";
+import type { Page } from "./document.ts";
+import { project, semanticKey } from "./worksheetProjection.ts";
 import { display, same, type Quantity } from "../notebook/math.ts";
 import { findBalance } from "./systemExploration.ts";
 

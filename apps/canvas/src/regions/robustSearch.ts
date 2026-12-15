@@ -166,9 +166,13 @@ const compare = (a: Point, b: Point) =>
   quality(a, b) || a.movement - b.movement;
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 
-// Bounded direct search on a normalized box. Every proposal is a single
-// replayable design, scored across all baseline, draw and endpoint cases.
-function runSearch(page: Page, request: RobustSearchRequest, trial?: Page) {
+// Validate saved search settings without spending the search budget.
+export function prepareRobustSearch(
+  page: Page,
+  request: RobustSearchRequest,
+  trial?: Page,
+  designCount = 1,
+) {
   if (
     !request ||
     !Array.isArray(request.inputs) ||
@@ -177,7 +181,7 @@ function runSearch(page: Page, request: RobustSearchRequest, trial?: Page) {
   )
     throw Error("Choose a design and at least one adjustable input.");
   const { from, inputs, ...test } = request;
-  const plan = prepareRobustness(page, test, 1);
+  const plan = prepareRobustness(page, test, designCount);
   const design = source(page, from, trial);
   const p = project(page),
     original = project(design);
@@ -256,6 +260,18 @@ function runSearch(page: Page, request: RobustSearchRequest, trial?: Page) {
   );
   if (limit < 4)
     throw Error("Reduce cases, inputs or draws to fit the search budget.");
+  return { plan, design, axes, fixed, test, limit };
+}
+
+// Bounded direct search on a normalized box. Every proposal is a single
+// replayable design, scored across all baseline, draw and endpoint cases.
+function runSearch(page: Page, request: RobustSearchRequest, trial?: Page) {
+  const { plan, design, axes, fixed, test, limit } = prepareRobustSearch(
+    page,
+    request,
+    trial,
+  );
+  const { from, inputs } = request;
   const reserve = Math.min(axes.length * 3, Math.floor(limit / 4));
   const start = axes.map((a) => a.position);
   const center = start.map(clamp);

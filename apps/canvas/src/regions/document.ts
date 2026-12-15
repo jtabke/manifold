@@ -1,3 +1,7 @@
+import {
+  planInvestigationEdit,
+  type InvestigationEdit,
+} from "./savedInvestigations.ts";
 import { designSpaceDimensions } from "./designSpaceInputs.ts";
 import { authoredUnitSuffixes } from "../notebook/scientificParser.ts";
 import { checkFitPreview, type IndexedFitPreview } from "./indexedFit.ts";
@@ -1120,10 +1124,36 @@ export class RegionSession {
     r.text = "View · " + view.title;
     this.apply(edit.page);
   }
+  editSavedInvestigation(change: InvestigationEdit) {
+    const { id, plot, entries } = planInvestigationEdit(this.state, change);
+    const edit = new PageEdit(this.state);
+    const target = edit.plot(plot)!;
+    if (sameJson(target.study?.investigations, entries)) return id;
+    const study = { ...target.study };
+    if (entries.length) study.investigations = entries;
+    else delete study.investigations;
+    if (Object.keys(study).length) target.study = study;
+    else delete target.study;
+    this.apply(edit.page);
+    return id;
+  }
   setInvestigation(id: string, study: Study | null) {
     const source = sourceOf(this.state, id);
     if (study !== null) validateStudy(this.state, source, study);
-    if (sameJson(source.study ?? null, study)) return;
+    // Plot setup and named candidate investigations have independent owners.
+    // A setup replacement can make a saved request stale, never overwrite it.
+    if (source.kind === "plot") {
+      const existing = source.plot.study?.investigations;
+      const supplied = (study as PlotStudy | null)?.investigations;
+      if (supplied !== undefined && !sameJson(existing, supplied))
+        throw Error(
+          "Use the saved investigation commands to change these settings.",
+        );
+      if (existing)
+        study = { ...(study as PlotStudy | null), investigations: existing };
+    }
+    const previous = source.kind === "plot" ? source.plot.study : source.study;
+    if (sameJson(previous ?? null, study)) return;
     const edit = new PageEdit(this.state);
     if (source.kind === "csv") {
       const region = edit.region(id)!;

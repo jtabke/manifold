@@ -1,12 +1,7 @@
 /** Presentation queries over authored definitions. No inferred physics or new solver. */
 import { display, same, unitLabel, type Expression } from "../notebook/math.ts";
-import {
-  ancestors,
-  curve,
-  project,
-  type Page,
-  type Point,
-} from "./document.ts";
+import type { Page, Point } from "./document.ts";
+import { ancestors, curve, project } from "./worksheetProjection.ts";
 import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import { modelContents, modelParent, type NestedModel } from "./models.ts";
 import type { DatasetStates } from "./datasetModel.ts";

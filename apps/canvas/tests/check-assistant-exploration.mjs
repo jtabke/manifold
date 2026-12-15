@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mcpTools } from "../../assistant/src/mcp-tools.mjs";
 import { canvasTools } from "../../assistant/src/canvas-tools.mjs";
+import { assistantReviewChanges } from "../src/regions/assistantReview.ts";
 import { createCanvasAssistant } from "../src/regions/assistant.ts";
 import { createMcpCanvas } from "../src/regions/mcp.ts";
 import { RegionSession } from "../src/regions/document.ts";
@@ -204,6 +205,40 @@ try {
     caps.assumptionDiscovery,
     /candidates\.assumptionDiscovery.*expansion.*attention\.candidateShelf\.assumptionDiscovery.*reference.*alternatives\.items.*measurements\.items.*partial.*exploration.*keepInputs/,
   );
+  assert.match(
+    caps.investigations.saved,
+    /investigations:true.*investigationId.*saveInvestigation.*removeInvestigation/,
+  );
+  const inspection = mcpTools.find(
+    (t) => t.name === "inspect_canvas",
+  ).inputSchema;
+  assert.equal(inspection.properties.investigations.const, true);
+  assert.equal(inspection.properties.investigation.type, "string");
+  const operations = assistant.tool("sweep", "capabilities", {}).editSchema
+    .properties.edits.items.oneOf;
+  const operation = (name) =>
+    operations.find((d) => d.properties.operation.const === name);
+  const saveSchema = operation("saveInvestigation");
+  assert.deepEqual(saveSchema.required, [
+    "operation",
+    "name",
+    "ids",
+    "request",
+  ]);
+  assert.deepEqual(saveSchema.properties.request.anyOf, [
+    robustnessSchema,
+    optimizeSchema,
+    assumptionSchema,
+  ]);
+  assert.equal(
+    saveSchema.properties.request.not.properties.from.const,
+    "trial",
+  );
+  assert.equal(saveSchema.additionalProperties, false);
+  assert.deepEqual(operation("removeInvestigation").required, [
+    "operation",
+    "id",
+  ]);
   assert.deepEqual(shelf.properties.robustnessInputs.required, ["plot"]);
   assert.equal(
     shelf.properties.robustnessInputs.properties.output.type,
@@ -1362,8 +1397,19 @@ try {
         },
       },
     }).candidates.robustness.rows[0];
-  const { corners, ...sampled } = extreme(true);
-  assert.deepEqual(sampled, extreme(false));
+  const { corners, overall, ...sampled } = extreme(true);
+  const { overall: drawVerdict, ...drawsOnly } = extreme(false);
+  assert.deepEqual(sampled, drawsOnly);
+  assert.deepEqual(overall, {
+    pass: false,
+    worst: corners.worst.value,
+    caseName: "Warm",
+  });
+  assert.deepEqual(drawVerdict, {
+    pass: true,
+    worst: sampled.worst.value,
+    caseName: "Warm",
+  });
   assert.equal(sampled.passed, 16);
   assert.equal(corners.failed, 2);
   assert.equal(corners.worst.index, 3);
@@ -2244,6 +2290,195 @@ try {
   assert.equal(reopened.others.find((a) => a.input === thermal).value, 30);
   session.undo();
   assert.deepEqual(session.state, beforeSave);
+  {
+    // A saved investigation stores settings only. Inspect, branch and replay
+    // through the same guarded surface exposed to built-in chat and MCP.
+    const list = (options = {}) =>
+      call("inspect_canvas", { investigations: true, ...options })
+        .investigations;
+    const editStudy = (...edits) =>
+      call("prepare_edit", {
+        explanation: "Save a reproducible design investigation",
+        batch: { expectedDocumentId: session.document.id, edits },
+      });
+    const investigationEdit = {
+      operation: "saveInvestigation",
+      name: "Voltage limits",
+      note: "Test the voltage cap",
+      ids: shortlist.ids,
+      request: { ...assumptionDiscovery, from: seed },
+    };
+    assert.equal(list().pagination.total, 0);
+    for (const investigations of [false, null, {}, 1])
+      assert.throws(() => list({ investigations }));
+    for (const invalid of [
+      { ids: ["original", "missing"] },
+      { ids: ["original"] },
+      { ids: [seed, seed] },
+      { request: assumptionDiscovery },
+      { request: { ...investigationEdit.request, expansion: 0 } },
+      { request: { ...investigationEdit.request, caseIndex: 3 } },
+      {
+        request: {
+          ...investigationEdit.request,
+          inputs: [{ input: supply, low: 9, high: 11, unit: "A" }],
+        },
+      },
+      { request: { ...investigationEdit.request, matched: true } },
+      { id: "not-an-investigation" },
+      { name: "  " },
+      { note: 1 },
+      { result: {} },
+    ])
+      assert.throws(() => editStudy({ ...investigationEdit, ...invalid }));
+    assert.throws(() =>
+      editStudy({ operation: "removeInvestigation", id: "unknown" }),
+    );
+    assert.throws(() =>
+      editStudy(investigationEdit, {
+        operation: "removeInvestigation",
+        id: "unknown",
+      }),
+    );
+    assert.deepEqual(session.state, beforeSave);
+    const proposal = editStudy(investigationEdit);
+    assert.equal(list().pagination.total, 0);
+    assert.ok(
+      assistantReviewChanges(proposal).some(
+        (c) => c.id === plot && c.after.includes("Voltage limits"),
+      ),
+    );
+    assistant.apply(proposal.id);
+    const first = list().items[0];
+    assert.ok(first.id);
+    assert.equal(first.status, "ready");
+    assert.equal(first.mode, "assumptionDiscovery");
+    assert.equal(first.name, investigationEdit.name);
+    assert.equal(first.note, investigationEdit.note);
+    assert.deepEqual(first.ids, shortlist.ids);
+    assert.deepEqual(first.request, investigationEdit.request);
+    const setupRead = call("inspect_canvas", { investigation: plot });
+    assert.equal(setupRead.investigation.study.investigations, undefined);
+    assert.equal(
+      setupRead.plots.find((p) => p.id === plot).investigationCount,
+      1,
+    );
+    assert.throws(() =>
+      editStudy({
+        operation: "setInvestigation",
+        source: plot,
+        study: { space: study, investigations: [first] },
+      }),
+    );
+    const readerStudy = createMcpCanvas(
+      session,
+      { read: () => ({}) },
+      {
+        inspect: () => ({
+          candidateShelf: { open: true, investigationId: first.id },
+        }),
+      },
+      { scope: "read" },
+    );
+    try {
+      const read = (opts) => readerStudy.call("read", "inspect_canvas", opts);
+      const info = await read({ investigations: true });
+      const selected = info.investigations.items.find(
+        (entry) => entry.id === info.attention.candidateShelf.investigationId,
+      );
+      assert.deepEqual(selected, first);
+      const replay = await read({
+        candidates: { ids: selected.ids, [selected.mode]: selected.request },
+      });
+      assert.deepEqual(
+        replay.candidates.assumptionDiscovery,
+        call("inspect_canvas", {
+          candidates: {
+            ids: shortlist.ids,
+            assumptionDiscovery: investigationEdit.request,
+          },
+        }).candidates.assumptionDiscovery,
+      );
+      await assert.rejects(read({ investigations: "true" }));
+    } finally {
+      readerStudy.close();
+    }
+    const retune = editStudy({
+      ...investigationEdit,
+      id: first.id,
+      request: {
+        ...investigationEdit.request,
+        inputs: [{ input: supply, low: 9, high: 11, unit: "V" }],
+      },
+    });
+    const updated = assistantReviewChanges(retune).find((c) => c.id === plot);
+    assert.match(updated.before, /9–10.5 V/);
+    assert.match(updated.after, /9–11 V/);
+    assistant.apply(retune.id);
+    assert.equal(list().items[0].request.inputs[0].high, 11);
+    session.undo();
+    assert.deepEqual(list().items, [first]);
+    const revise = {
+      ...investigationEdit,
+      id: first.id,
+      name: "Warm comparison",
+      request: { ...robustness, caseIndex: 1 },
+    };
+    const branch = {
+      ...investigationEdit,
+      name: "Voltage search",
+      request: { ...robustSearch, from: seed },
+    };
+    assistant.apply(editStudy(revise, branch).id);
+    const revised = list({ limit: 1 });
+    assert.equal(revised.pagination.hasMore, true);
+    assert.equal(revised.items[0].id, first.id);
+    assert.equal(revised.items[0].mode, "robustness");
+    assert.equal(revised.items[0].caseName, "Warm");
+    assert.equal(revised.items[0].request.caseIndex, 1);
+    const second = list({ limit: 1, offset: 1 }).items[0];
+    assert.notEqual(second.id, first.id);
+    assert.equal(second.mode, "robustSearch");
+    assert.deepEqual(
+      call("inspect_canvas", {
+        candidates: { ids: second.ids, [second.mode]: second.request },
+      }).candidates.robustSearch,
+      savedSearch,
+    );
+    assistant.apply(
+      editStudy({
+        operation: "setDesignSpace",
+        plot,
+        space: { ...study, cases: study.cases.slice().reverse() },
+      }).id,
+    );
+    assert.equal(list().items[0].request.caseIndex, 2);
+    assistant.apply(
+      editStudy({
+        operation: "setDesignSpace",
+        plot,
+        space: { ...study, cases: study.cases.slice(1) },
+      }).id,
+    );
+    const unavailable = list().items[0];
+    assert.equal(unavailable.status, "unavailable");
+    assert.match(unavailable.issue, /Warm/);
+    assert.equal(list().items[1].status, "ready");
+    assistant.apply(
+      editStudy({ operation: "removeInvestigation", id: unavailable.id }).id,
+    );
+    assert.deepEqual(list().items, [second]);
+    session.undo();
+    assert.deepEqual(list().items, [unavailable, second]);
+    session.undo();
+    assert.equal(list().items[0].status, "ready");
+    session.undo();
+    assert.deepEqual(list().items, [revised.items[0], second]);
+    session.undo();
+    assert.deepEqual(list().items, [first]);
+    session.undo();
+    assert.deepEqual(session.state, beforeSave);
+  }
   assistant.end("candidates");
 } finally {
   assistant.close();

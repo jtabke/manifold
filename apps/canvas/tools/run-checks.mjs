@@ -158,6 +158,7 @@ const names = [
   "check-candidate-robustness.mjs",
   "check-robust-search.mjs",
   "check-assumption-discovery.mjs",
+  "check-saved-investigations.mjs",
   "check-necessary-bounds.mjs",
   "check-sensitivity-probes.mjs",
   "check-custom-visual.mjs",

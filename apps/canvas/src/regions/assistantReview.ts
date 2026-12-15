@@ -1,6 +1,7 @@
 import { ownedRenderer } from "./canvasSchemas.ts";
 import type { AssistantProposal } from "./assistant.ts";
 import type { Point } from "./document.ts";
+import type { SavedInvestigation } from "./savedInvestigations.ts";
 import { sameJson } from "./immutableJson.ts";
 import { VISUALIZATIONS, responseMark } from "./visualization.ts";
 import { plotOutputs } from "./responsePlot.ts";
@@ -51,6 +52,58 @@ function worksheetValue(row: Region, other: Region | null) {
   }
   if (row.quantity) return displayWorksheetValue(row.quantity, row.displayUnit);
   return row.text;
+}
+
+// Put changed settings first so a bound edit is visible in the short review.
+function investigationSummary(
+  item: SavedInvestigation,
+  old: SavedInvestigation | undefined,
+  symbol: (id: string) => string | undefined,
+) {
+  const { name, note, ids, request: r } = item;
+  const prior = old?.request;
+  const parts = [name];
+  if (item.caseName !== old?.caseName || r.caseIndex !== prior?.caseIndex)
+    parts.push(item.caseName ?? (r.caseIndex === 0 ? "Nominal" : "All cases"));
+  if (!sameJson(ids, old?.ids))
+    parts.push(ids.length + (ids.length === 1 ? " design" : " designs"));
+  if (r.samples !== prior?.samples) parts.push(r.samples + " draws");
+  if (r.seed !== prior?.seed) parts.push("seed " + r.seed);
+  if (r.corners !== prior?.corners)
+    parts.push(r.corners ? "with extremes" : "no extremes");
+  if (r.target && !sameJson(r.target, prior?.target))
+    parts.push(
+      (r.target.mode === "atLeast" ? "≥" : "≤") +
+        r.target.value +
+        (r.target.unit ?? ""),
+    );
+  if (
+    "expansion" in r &&
+    (!prior || !("expansion" in prior) || r.expansion !== prior.expansion)
+  )
+    parts.push(r.expansion * 100 + "% extra range");
+  function ranges(
+    label: string,
+    list: typeof r.ranges,
+    previous?: typeof r.ranges,
+  ) {
+    for (const [i, axis] of list.entries()) {
+      if (sameJson(axis, previous?.[i])) continue;
+      const input = symbol(axis.input) || "input";
+      parts.push(
+        `${label} ${input} ${axis.low}–${axis.high} ${axis.unit ?? ""}`.trim(),
+      );
+    }
+  }
+  ranges("Deviation", r.ranges, prior?.ranges);
+  if ("inputs" in r)
+    ranges(
+      "Bound",
+      r.inputs,
+      prior && "inputs" in prior ? prior.inputs : undefined,
+    );
+  if (note) parts.push(note);
+  return parts.join(" · ");
 }
 
 /** Project the frozen proposal only. Captions can use known names, but never
@@ -421,6 +474,27 @@ export function assistantReviewChanges(
         );
         const configuration = p === after ? nextSettings : previousSettings;
         const summary: string[] = [];
+        const other = p === after ? before : after;
+        const saved = p.study?.investigations ?? [];
+        const previousInvestigations = other?.study?.investigations ?? [];
+        if (!sameJson(saved, previousInvestigations)) {
+          const prior = new Map(
+            previousInvestigations.map((entry) => [entry.id, entry]),
+          );
+          const changed = saved.flatMap((item) => {
+            const old = prior.get(item.id);
+            return sameJson(item, old)
+              ? []
+              : [investigationSummary(item, old, symbol)];
+          });
+          summary.push(
+            [
+              saved.length +
+                (saved.length === 1 ? " investigation" : " investigations"),
+              ...changed,
+            ].join(" · "),
+          );
+        }
         if (p.study?.space) {
           const s = p.study.space;
           const previous = before?.study?.space;
