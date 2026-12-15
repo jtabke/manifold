@@ -46,6 +46,7 @@ await withCanvasBrowser(async (browser) => {
     shelf,
     robustnessRows,
     robustSearch,
+    discovery,
     rejected = false;
   const companion = await startCompanion({
     port: 0,
@@ -68,7 +69,15 @@ await withCanvasBrowser(async (browser) => {
           jointBoundary = attention.jointBoundary;
           boundaryPoint = attention.boundaryPoint;
           shelf = attention.candidateShelf;
-          if (text.startsWith("Inspect live robustness")) {
+          const studies = {
+            "Inspect live robustness": "robustness",
+            "Inspect live optimization": "robustSearch",
+            "Inspect live assumptions": "assumptionDiscovery",
+          };
+          const study = Object.entries(studies).find(([prefix]) =>
+            text.startsWith(prefix),
+          )?.[1];
+          if (study) {
             const { focus, ...exploration } = active;
             const replay = await call(
               "inspect_canvas",
@@ -76,27 +85,15 @@ await withCanvasBrowser(async (browser) => {
                 exploration,
                 candidates: {
                   ids: shelf.scenarioIds,
-                  robustness: shelf.robustness,
+                  [study]: shelf[study],
                 },
               },
               undefined,
             );
-            robustnessRows = replay.candidates.robustness.rows;
-          }
-          if (text.startsWith("Inspect live optimization")) {
-            const { focus, ...exploration } = active;
-            const replay = await call(
-              "inspect_canvas",
-              {
-                exploration,
-                candidates: {
-                  ids: shelf.scenarioIds,
-                  robustSearch: shelf.robustSearch,
-                },
-              },
-              undefined,
-            );
-            robustSearch = replay.candidates.robustSearch;
+            const result = replay.candidates[study];
+            if (study === "robustness") robustnessRows = result.rows;
+            if (study === "robustSearch") robustSearch = result;
+            if (study === "assumptionDiscovery") discovery = result;
           }
           return;
         }
@@ -345,7 +342,7 @@ await withCanvasBrowser(async (browser) => {
     });
     const design = (name) => optimizer.getByLabel(name, { exact: true });
     await design("Add design input").selectOption(supply);
-    await design("supply design minimum").fill("10");
+    await design("supply design minimum").fill("10.5");
     await design("supply design maximum").fill("16");
     await optimizer
       .getByRole("button", { name: "Search designs", exact: true })
@@ -362,7 +359,7 @@ await withCanvasBrowser(async (browser) => {
       .toEqual({
         ...request,
         from: "trial",
-        inputs: [{ input: supply, low: 10, high: 16, unit: "V" }],
+        inputs: [{ input: supply, low: 10.5, high: 16, unit: "V" }],
       });
     // The trial's supply reaches 17 V at its upper endpoint. A replay
     // starting at Original (12 V) would report a different baseline.
@@ -376,13 +373,51 @@ await withCanvasBrowser(async (browser) => {
       values: [{ input: supply }],
     });
     const proposed = robustSearch.options[0].values[0].value;
-    expect(proposed).toBeGreaterThanOrEqual(10);
+    expect(proposed).toBeGreaterThanOrEqual(10.5);
     expect(proposed).toBeLessThanOrEqual(11);
     expect(robustSearch.options[0].worst).toBeCloseTo(
       (proposed + 1) ** 2 / 8,
       8,
     );
     expect(active.value).toBe(16);
+    // The in-range design already passes. Its upper endpoint first
+    // exceeds 18 W when the ±1 V deviations grow beyond ±1.5 V.
+    const searchRequest = shelf.robustSearch;
+    const beforeDiscovery = await readWorkspace(page);
+    await button("Explore assumptions").click();
+    await button("Check assumptions").click();
+    await button("Ask about assumptions").click();
+    await expect(input).toHaveValue(/assumption/i);
+    await send("Inspect live assumptions");
+    await expect
+      .poll(() => shelf?.assumptionDiscovery)
+      .toEqual({
+        ...searchRequest,
+        expansion: 0.1,
+      });
+    expect(shelf.robustSearch).toBeUndefined();
+    await expect.poll(() => discovery?.reference.matched).toBe(true);
+    expect(discovery.reference.values).toEqual(robustSearch.options[0].values);
+    expect(discovery.reference.exploration).toMatchObject({
+      input: supply,
+      value: proposed,
+      unit: "V",
+    });
+    expect(discovery.alternatives.items).toEqual([]);
+    expect(discovery.measurements.items).toHaveLength(1);
+    const [measurement] = discovery.measurements.items;
+    expect(measurement).toMatchObject({ input: supply, matched: false });
+    expect(measurement.scale).toBeGreaterThan(1.5);
+    expect(measurement.scale).toBeLessThan(1.55);
+    expect(measurement.high).toBe(measurement.scale);
+    expect(measurement.low).toBe(-measurement.scale);
+    expect(active.value).toBe(16);
+    expect((await readWorkspace(page)).page).toEqual(beforeDiscovery.page);
+    await button("Back to optimization").click();
+    shelf = undefined;
+    await send("Inspect live");
+    await expect.poll(() => shelf?.robustSearch).toEqual(searchRequest);
+    expect(shelf.assumptionDiscovery).toBeUndefined();
     await button("Robustness").click();
     await button("Candidates").click();
     await button("Hide chat").click();

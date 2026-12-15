@@ -1,7 +1,7 @@
 import {
   robustTrial,
   type RobustSearchRequest,
-  type robustSearch,
+  type AssumptionRequest,
 } from "../robustSearch";
 import type { RobustnessDraft } from "../renderers/robustnessWork";
 import type { RobustnessRequest } from "../candidateRobustness";
@@ -135,6 +135,7 @@ export function useCandidateShelf({
     | { request: BoundaryRequest; point?: { value: number; metric: string } }
     | undefined
   >(undefined);
+  const assumptions = useRef<AssumptionRequest | undefined>(undefined);
   const robustRequest = useRef<RobustSearchRequest | undefined>(undefined);
   const robustness = useRef<RobustnessRequest | undefined>(undefined);
   const [variations, editVariations] = useState<RobustnessDraft>();
@@ -256,10 +257,14 @@ export function useCandidateShelf({
   };
   const tryRobust = (
     request: RobustSearchRequest,
-    option: ReturnType<typeof robustSearch>["options"][number],
+    option: Parameters<typeof robustTrial>[2],
+    driver = request.inputs[0].input,
   ) => {
     check();
-    if (robustRequest.current !== request || trade.selectedId !== request.from)
+    if (
+      (robustRequest.current !== request && assumptions.current !== request) ||
+      trade.selectedId !== request.from
+    )
       throw Error("Review the current design before trying this option.");
     const points = robustTrial(
       page,
@@ -269,7 +274,7 @@ export function useCandidateShelf({
     );
     explore(
       Object.fromEntries(points.map((p) => [p.input, p.value])),
-      request.inputs[0].input,
+      driver,
       request,
     );
   };
@@ -353,6 +358,7 @@ export function useCandidateShelf({
     tryTarget,
     tryRobust,
     robustRequest,
+    assumptions,
     robustness,
     variations,
     editVariations,

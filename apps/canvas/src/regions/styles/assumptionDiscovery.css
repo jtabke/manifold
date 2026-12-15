@@ -1,0 +1,77 @@
+.candidate-shelf .rb-panel .ro-layout {
+  & .ro-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    align-items: center;
+  }
+  & .ro-discover {
+    color: var(--canvas-accent);
+  }
+  & .ad-controls {
+    display: flex;
+    align-items: flex-end;
+    gap: 9px;
+    & label {
+      min-width: 68px;
+      max-width: 114px;
+    }
+    & button {
+      flex: none;
+      align-self: flex-end;
+    }
+  }
+  & .ad-measurements {
+    display: grid;
+    gap: 8px;
+    overflow-wrap: anywhere;
+    & details {
+      border-bottom: 1px solid var(--canvas-border);
+      padding: 0 0 5px;
+    }
+    & summary {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      color: var(--canvas-text);
+    }
+    & summary::before {
+      content: "▸";
+      color: var(--canvas-muted);
+    }
+    & details[open] summary::before {
+      content: "▾";
+    }
+    & b {
+      margin-left: auto;
+      color: var(--canvas-accent);
+      white-space: nowrap;
+    }
+    & details div {
+      font-size: 11px;
+      margin-left: 14px;
+    }
+  }
+  & .ad-shift {
+    padding: 7px 10px;
+    color: var(--canvas-accent);
+    background: var(--canvas-accent-tint);
+    border-radius: 6px;
+    & small {
+      color: inherit;
+    }
+    & div {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 16px;
+      flex-wrap: wrap;
+    }
+  }
+  & .ad-partial {
+    color: var(--canvas-warning);
+  }
+  & .ro-result > * {
+    flex-shrink: 0;
+  }
+}

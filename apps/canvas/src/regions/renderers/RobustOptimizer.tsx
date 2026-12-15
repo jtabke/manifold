@@ -11,6 +11,7 @@ import { project } from "../worksheetProjection";
 import { responseQuantity } from "../responsePlot";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { scenarioPage } from "../designScenarios";
+import { AssumptionDiscovery } from "./AssumptionDiscovery";
 import { useRobustnessWork } from "./robustnessWork";
 import "../styles/robustOptimizer.css";
 
@@ -273,6 +274,7 @@ export function RobustOptimizer({
 }: Props) {
   const { trade, page, ids, robustRequest } = shelf;
   const from = trade.selectedId;
+  const [diagnosing, diagnose] = useState(false);
   const [sent, run] = useState<RobustSearchRequest>();
   const [notice, report] = useState("");
   const pane = useRef<HTMLDivElement>(null);
@@ -289,7 +291,7 @@ export function RobustOptimizer({
   const running = !!active && !reply;
   useLayoutEffect(() => {
     report("");
-    robustRequest.current = result ? active : undefined;
+    robustRequest.current = result && !diagnosing ? active : undefined;
     if (pane.current) {
       pane.current.scrollTop = 0;
       if (
@@ -302,7 +304,19 @@ export function RobustOptimizer({
     return () => {
       robustRequest.current = undefined;
     };
-  }, [result, active, robustRequest]);
+  }, [result, active, robustRequest, diagnosing]);
+  if (diagnosing)
+    return (
+      <AssumptionDiscovery
+        shelf={shelf}
+        trial={trial}
+        options={options}
+        base={request}
+        issue={error ?? issue}
+        back={() => diagnose(false)}
+        close={close}
+      />
+    );
   const source = from === "trial" ? trial! : scenarioPage(page, from);
   const available = options.inputs.filter(
     (a) => !axes.some((v) => v.input === a.input),
@@ -436,19 +450,30 @@ export function RobustOptimizer({
             </option>
           ))}
         </select>
-        {running ? (
-          <button onClick={() => run(undefined)}>Cancel search</button>
-        ) : (
-          <button
-            className="ro-search"
-            disabled={!request || !!issue || !!result}
-            onClick={() => {
-              run(request);
-            }}
-          >
-            Search designs <ArrowRight size={14} />
-          </button>
-        )}
+        <div className="ro-actions">
+          {running ? (
+            <button onClick={() => run(undefined)}>Cancel search</button>
+          ) : (
+            <button
+              className="ro-search"
+              disabled={!request || !!issue || !!result}
+              onClick={() => {
+                run(request);
+              }}
+            >
+              Search designs <ArrowRight size={14} />
+            </button>
+          )}
+          {!running && (
+            <button
+              className="ro-discover"
+              disabled={!request || !!issue}
+              onClick={() => diagnose(true)}
+            >
+              Explore assumptions <ChevronRight size={14} />
+            </button>
+          )}
+        </div>
         {failure && <div role="alert">{failure}</div>}
         {base && (
           <small>

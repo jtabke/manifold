@@ -195,11 +195,96 @@ await withCanvasBrowser(async (browser) => {
       trial.getByLabel("Exploration value " + name, { exact: true }),
     ).toHaveValue(value);
   }
+  // Cap the saved design below the 10 V minimum. A 10% extension of the
+  // 3.8 V search span can reach it without changing the ±2 V test.
+  await inspect("Higher resistance").click();
+  await optimize.click();
+  await expect(min).toHaveValue("6");
+  await max.fill("9.8");
+  await run.click();
+  await expect(preview).toBeVisible();
+  await expect(search).toContainText("Still misses");
+  await button("Explore assumptions").click();
+  const discovery = panel.getByRole("region", { name: "Assumption discovery" });
+  const extra = discovery.getByLabel("Extra range (%)", { exact: true });
+  const check = button("Check assumptions");
+  const alternative = button("Try alternative 1");
+  await expect(extra).toHaveValue("10");
+  await extra.fill("0");
+  await expect(check).toBeDisabled();
+  await expect(discovery.getByRole("alert")).toBeVisible();
+  await expect(alternative).toHaveCount(0);
+  await extra.fill("10");
+  await check.click();
+  await expect(alternative).toBeVisible();
+  await expect(discovery).toContainText("Raise the supply maximum");
+  await expect(discovery).toContainText("2/2 extremes");
+  // At the 9.8 V reference, tightening the ±2 V offsets to ±1.8 V
+  // would also clear 1 A. This diagnostic must not edit the test.
+  const measurements = discovery.getByRole("region", {
+    name: "Measurement priorities",
+  });
+  await expect(measurements).toContainText("supply");
+  await expect(measurements).toContainText("% narrower");
+  await measurements.locator("summary").click();
+  await expect(measurements.getByText(/Tested offsets.* V/)).toBeVisible();
+  // A smaller extension cannot reach 10 V. Never allow trying a stale
+  // alternative, either while editing or after a fresh diagnosis.
+  await field("Robustness target").fill("");
+  await expect(alternative).toHaveCount(0);
+  await expect(check).toBeDisabled();
+  await field("Robustness target").fill("1");
+  await expect(check).toBeEnabled();
+  await expect(alternative).toHaveCount(0);
+  await extra.fill("1");
+  await expect(alternative).toHaveCount(0);
+  await check.click();
+  await expect(button("Try reference design")).toBeVisible();
+  await expect(alternative).toHaveCount(0);
+  await button("Try reference design").click();
+  await expect(detail.locator(".rb-corners")).toContainText("1 pass · 1 fail");
+  await expect(
+    trial.getByLabel("Exploration value supply", { exact: true }),
+  ).toHaveValue("9.8");
+  await inspect("Higher resistance").click();
+  await optimize.click();
+  await button("Explore assumptions").click();
+  await button("Back to optimization").click();
+  await expect(max).toHaveValue("9.8");
+  await button("Explore assumptions").click();
+  await extra.fill("10");
+  await check.click();
+  await expect(alternative).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await alternative.scrollIntoViewIfNeeded();
+  await expect(alternative).toBeInViewport();
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await alternative.click();
+  await expect(inspect("Trial")).toHaveAttribute("aria-pressed", "true");
+  await expect(inspect("Trial")).toContainText("32/32");
+  await expect(detail.locator(".rb-corners")).toContainText("2 pass · 0 fail");
+  await expect(low).toHaveValue("-2");
+  await expect(high).toHaveValue("2");
+  await expect(field("Robustness target")).toHaveValue("1");
+  const volts = Number(
+    await trial
+      .getByLabel("Exploration value supply", { exact: true })
+      .inputValue(),
+  );
+  expect(volts).toBeGreaterThanOrEqual(10);
+  expect(volts).toBeLessThanOrEqual(10.18);
+  await button("Vary resistance in trial").click();
+  await expect(
+    trial.getByLabel("Exploration value resistance", { exact: true }),
+  ).toHaveValue("8");
   const after = await readWorkspace(page);
   expect(after.document.id).toBe(before.document.id);
   expect(after.page).toEqual(before.page);
   expect(errors).toEqual([]);
 });
 console.log(
-  "Candidate robustness, paired case scope, optional goal, stale invalidation, mobile selection and full saved-design optimization previews passed.",
+  "Candidate robustness, paired case scope, optional goal, stale invalidation, mobile selection, optimization and assumption previews passed.",
 );

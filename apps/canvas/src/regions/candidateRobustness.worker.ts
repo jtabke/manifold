@@ -1,4 +1,9 @@
-import { robustSearch, type RobustSearchRequest } from "./robustSearch.ts";
+import {
+  discoverAssumptions,
+  type AssumptionRequest,
+  robustSearch,
+  type RobustSearchRequest,
+} from "./robustSearch.ts";
 import {
   candidateRobustness,
   type RobustnessRequest,
@@ -8,12 +13,13 @@ import type { Page, Context } from "./document.ts";
 export type RobustnessJob = {
   page: Page;
   ids: string[];
-  request: RobustnessRequest | RobustSearchRequest;
+  request: RobustnessRequest | RobustSearchRequest | AssumptionRequest;
   trial?: Context;
 };
 export type RobustnessReply =
   | { result: ReturnType<typeof candidateRobustness> }
   | { optimization: ReturnType<typeof robustSearch> }
+  | { discovery: ReturnType<typeof discoverAssumptions> }
   | { error: string };
 
 self.onmessage = ({
@@ -23,6 +29,12 @@ self.onmessage = ({
     const working = trial
       ? { ...page, active: trial.id, contexts: [trial] }
       : undefined;
+    if ("expansion" in request) {
+      self.postMessage({
+        discovery: discoverAssumptions(page, request, working),
+      } satisfies RobustnessReply);
+      return;
+    }
     if ("from" in request) {
       self.postMessage({
         optimization: robustSearch(page, request, working),

@@ -1029,6 +1029,39 @@ alternative without replacing the working design. The search settings are
 temporary. **Ask** lets the agent inspect the same search and explain the
 trade-offs without editing the worksheet.
 
+### Find which assumptions affect a design
+
+After setting up **Optimize design**, choose **Explore assumptions**.
+You can go straight there or open it after **Search designs**. Enter
+**Extra range (%)** and choose **Check assumptions**. The analysis keeps
+the original target, requirements, case overrides and sampling settings.
+
+**Design limits.** The reference is the best design found within the
+original bounds. If it misses, Manifold tests one design limit at a time
+while allowing other design inputs to move within their existing bounds.
+An extra 10% on a 6–10 V range allows up to 0.4 V beyond either end.
+The search works back toward the original limit after finding a pass.
+Compare the full input table and the distance to the target. A result just
+over the threshold can have very little margin. A finite search can miss
+solutions and cannot establish the smallest possible change.
+
+**What to measure first.** These tests hold the reference design fixed.
+Each test scales both ends of one deviation range, narrowing it on a miss
+or widening it up to double on a pass. Expand a row to see the tested
+offsets and worst reading. A switch at 10% narrower means a ±2 V tolerance
+would need to be about ±1.8 V in that test. Verify that assumption with
+measurements before changing the model. The smallest observed relative
+switch comes first. **No switch** means the tested variations alone did
+not reverse the verdict. Several inputs can interact, and an unresolved
+reading cannot establish a switch.
+
+**Try alternative** previews the passing proposal with the changed limit's
+input selected. **Try within bounds** previews the reference. Neither
+action changes saved study bounds or tolerances. Use **Save candidate**
+to keep a design. **Ask** lets an agent inspect the same results, replay
+the inputs and explain the trade-offs. Return to **Optimize** to revise
+the nominal bounds. Changing a test setting clears the diagnosis.
+
 ### Display units and read response plots
 
 Choose **Units** beside an equation result to set its display unit, such as `mm`.
