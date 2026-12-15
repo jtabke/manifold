@@ -1,0 +1,494 @@
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { Lock, LockOpen, Plus, SlidersHorizontal, X } from "lucide-react";
+import type { TrialTargetRequest } from "../assistantExploration";
+import type { JointWork } from "../jointTarget.worker";
+import {
+  jointPoints,
+  type JointRequest,
+  type JointResult,
+} from "../jointTarget";
+import { trialTargetInputs } from "../trialTarget";
+import { project } from "../worksheetProjection";
+import { responseQuantity } from "../responsePlot";
+import { worksheetInputUnit } from "../worksheetInputUnit";
+import { preferredWorksheetUnit } from "../worksheetDisplayUnit";
+import { validBounds } from "../plotView";
+import { previewValues } from "../exploration";
+import type { Page } from "../document";
+import type { TargetProps } from "./TargetPanel";
+import { JointResults } from "./JointResults";
+
+type Goal = { output: string; target: string; tolerance: string };
+type Axis = { input: string; low: string; high: string; free: boolean };
+type Outcome = {
+  page: Page;
+  request: JointRequest;
+  result?: JointResult;
+  error?: string;
+};
+const number = (s: string) => (s.trim() ? Number(s) : NaN);
+const short = (v: number) => Number(v.toPrecision(7));
+
+// Superseded searches can never publish into the next trial. A new request
+// immediately hides the old options even before the worker is terminated.
+function useSearch(page: Page, request?: JointRequest) {
+  const [response, setResponse] = useState<Outcome>();
+  useEffect(() => {
+    if (!request) return;
+    let worker: Worker | undefined;
+    let cancelled = false;
+    const finish = (answer: Pick<Outcome, "result" | "error">) => {
+      worker?.terminate();
+      if (!cancelled) setResponse({ page, request, ...answer });
+    };
+    const timer = window.setTimeout(() => {
+      try {
+        const p = project(page);
+        const work: JointWork = {
+          request,
+          links: page.links,
+          regions: page.regions.flatMap(
+            ({
+              id,
+              mathVersion,
+              label,
+              provisional,
+              displayUnit,
+              data,
+              indexedCsv,
+              external,
+              liveView,
+              source,
+              indexedBinding,
+            }) =>
+              data || indexedCsv || external || liveView
+                ? []
+                : [
+                    {
+                      id,
+                      text: p.texts[id],
+                      mathVersion,
+                      label,
+                      provisional,
+                      displayUnit,
+                      source,
+                      indexedBinding,
+                    },
+                  ],
+          ),
+        };
+        worker = new Worker(
+          new URL("../jointTarget.worker.ts", import.meta.url),
+          { type: "module" },
+        );
+        worker.onmessage = ({ data }) => finish(data);
+        worker.onmessageerror = worker.onerror = () =>
+          finish({
+            error: "The joint search could not finish. Edit a goal to retry.",
+          });
+        worker.postMessage(work);
+      } catch (e) {
+        finish({ error: (e as Error).message });
+      }
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      worker?.terminate();
+    };
+  }, [page, request]);
+  return response?.page === page && response.request === request
+    ? response
+    : undefined;
+}
+
+function metrics(page: Page) {
+  const p = project(page);
+  return page.regions.flatMap(({ id, label, displayUnit }) => {
+    const q = p.kinds[id] === "equation" && responseQuantity(p, id);
+    if (!q) return [];
+    const unit =
+      preferredWorksheetUnit(q, displayUnit) ??
+      worksheetInputUnit(undefined, q);
+    const statement = p.statements.get(id);
+    return [
+      {
+        output: id,
+        label:
+          label ||
+          (statement?.anonymous ? p.texts[id] : statement?.name) ||
+          p.texts[id],
+        unit: unit.label,
+        current: unit.fromBase(q.value),
+      },
+    ];
+  });
+}
+
+type Props = TargetProps & {
+  saved?: JointRequest;
+  single?: TrialTargetRequest;
+};
+export function JointTargetView({
+  output,
+  context,
+  range,
+  setValid,
+  saved,
+  single,
+}: Props) {
+  const { working, display, shelf, others } = context;
+  const outputs = useMemo(() => metrics(working), [working]);
+  const [goals, editGoals] = useState<Goal[]>(
+    () =>
+      saved?.goals.map((g) => ({
+        output: g.output,
+        target: String(g.target),
+        tolerance: String(g.tolerance ?? ""),
+      })) ?? [
+        {
+          output,
+          target: String(
+            single?.target ??
+              outputs.find((o) => o.output === output)?.current ??
+              "",
+          ),
+          tolerance: "",
+        },
+      ],
+  );
+  const [tolerances, showTolerances] = useState(
+    goals.some((g) => !!g.tolerance),
+  );
+  const [axes, editAxes] = useState<Axis[]>(
+    () =>
+      saved?.inputs.map((a) => ({
+        input: a.input,
+        low: String(a.low),
+        high: String(a.high),
+        free: true,
+      })) ?? [],
+  );
+  const [expanded, expand] = useState("");
+  const [issue, report] = useState("");
+  const drivers = useMemo(() => {
+    const p = project(working);
+    const trial = [{ input: display.input, range }, ...(others ?? [])];
+    const ranges = new Map(
+      goals
+        .flatMap((g) => trialTargetInputs(working, g.output))
+        .map((d) => [d.input, d]),
+    );
+    return [...ranges.values()]
+      .map((d) => {
+        const input = d.input;
+        const statement = p.statements.get(input)!;
+        const q = responseQuantity(p, input)!;
+        const unit = worksheetInputUnit(statement, q);
+        const prior = trial.find((t) => t.input === input);
+        const bounds = prior?.range ?? d;
+        const seeded = single?.inputs.find(
+          (t) => t.input === input && t.unit === unit.label,
+        );
+        const defaults: Axis = {
+          input,
+          low: String(seeded?.low ?? unit.fromBase(bounds.low)),
+          high: String(seeded?.high ?? unit.fromBase(bounds.high)),
+          free: !saved && !!prior,
+        };
+        const custom = axes.find((a) => a.input === input);
+        return {
+          input,
+          unit,
+          label:
+            working.regions.find((r) => r.id === input)?.label ||
+            statement.name,
+          value: unit.format(q.value),
+          axis: custom ?? defaults,
+          visible: !!prior || !!custom,
+        };
+      })
+      .sort(
+        (a, b) =>
+          Number(b.input === display.input) - Number(a.input === display.input),
+      );
+  }, [working, goals, display.input, range, others, single, saved, axes]);
+  const { request, error } = useMemo(() => {
+    const targets: JointRequest["goals"] = [];
+    for (const g of goals) {
+      const metric = outputs.find((o) => o.output === g.output);
+      if (!metric) return { error: "Choose a resolved result." };
+      const target = number(g.target);
+      if (!Number.isFinite(target))
+        return { error: "Enter a finite target for " + metric.label + "." };
+      const tolerance = g.tolerance === "" ? undefined : number(g.tolerance);
+      if (
+        tolerance !== undefined &&
+        (!Number.isFinite(tolerance) || tolerance <= 0)
+      )
+        return { error: "Use a positive tolerance or leave it on Auto." };
+      targets.push({
+        output: g.output,
+        target,
+        unit: metric.unit,
+        ...(tolerance !== undefined ? { tolerance } : {}),
+      });
+    }
+    const inputs: JointRequest["inputs"] = [];
+    for (const { axis, unit, label } of drivers) {
+      if (!axis.free) continue;
+      const low = number(axis.low),
+        high = number(axis.high);
+      if (
+        !validBounds(low, high) ||
+        !validBounds(unit.toBase(low), unit.toBase(high))
+      )
+        return { error: "Enter an increasing range for " + label + "." };
+      inputs.push({ input: axis.input, low, high, unit: unit.label });
+    }
+    if (!inputs.length) return { error: "Unlock an input to search." };
+    return { request: { goals: targets, inputs } };
+  }, [goals, outputs, drivers]);
+  const answer = useSearch(working, request);
+  const draft = answer?.error ? undefined : request;
+  useLayoutEffect(() => {
+    setValid(!!draft);
+    shelf.target.current = draft;
+    return () => {
+      shelf.target.current = undefined;
+    };
+  }, [shelf.target, draft, setValid]);
+  function updateGoal(g: Goal, fields: Partial<Goal>) {
+    editGoals(goals.map((v) => (v === g ? { ...v, ...fields } : v)));
+    report("");
+  }
+  function updateAxis(axis: Axis, fields: Partial<Axis>) {
+    editAxes([
+      ...axes.filter((a) => a.input !== axis.input),
+      { ...axis, ...fields },
+    ]);
+    report("");
+  }
+  function attempt(index: number) {
+    if (!draft || !answer?.result) return;
+    try {
+      const solution = answer.result.solutions[index];
+      const points = jointPoints(working, solution);
+      const replay = project(previewValues(working, points));
+      if (solution.values.some((v) => replay.texts[v.input] !== v.text))
+        throw Error("The trial changed. Review the input assignments again.");
+      shelf.tryTarget(points, draft);
+    } catch (e) {
+      report((e as Error).message);
+    }
+  }
+  const extra = outputs.filter(
+    (o) => !goals.some((g) => g.output === o.output),
+  );
+  const locked = drivers.filter((d) => !d.visible);
+  const visible = drivers.filter((d) => d.visible);
+  return (
+    <section className="joint-target" aria-label="Joint target search">
+      <div className="jt-title">
+        <strong>Outcomes</strong>
+        <button
+          aria-pressed={tolerances}
+          onClick={() => showTolerances(!tolerances)}
+        >
+          ± Tolerance
+        </button>
+        {extra.length > 0 && (
+          <label className="jt-add">
+            <Plus size={13} />
+            Add outcome
+            <select
+              aria-label="Add outcome"
+              value=""
+              onChange={(e) => {
+                const m = extra.find((o) => o.output === e.target.value);
+                if (m)
+                  editGoals([
+                    ...goals,
+                    {
+                      output: m.output,
+                      target: String(m.current),
+                      tolerance: "",
+                    },
+                  ]);
+              }}
+            >
+              <option disabled value="">
+                Choose a result
+              </option>
+              {extra.map((o) => (
+                <option key={o.output} value={o.output}>
+                  {o.label}
+                  {o.unit ? " · " + o.unit : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      {goals.map((g, i) => {
+        const metric = outputs.find((o) => o.output === g.output);
+        const label = metric?.label ?? "Unavailable";
+        return (
+          <div key={g.output} className="jt-goal">
+            <label title={label} htmlFor={"joint-goal-" + i}>
+              <span>{label}</span>
+              <small>
+                {metric && short(metric.current)} {metric?.unit}
+              </small>
+            </label>
+            <input
+              id={"joint-goal-" + i}
+              aria-label={"Target " + label}
+              type="number"
+              step="any"
+              value={g.target}
+              onChange={(e) => updateGoal(g, { target: e.target.value })}
+            />
+            {tolerances && (
+              <>
+                <span>±</span>
+                <input
+                  aria-label={"Tolerance for " + label}
+                  type="number"
+                  step="any"
+                  title="Absolute tolerance in the displayed unit. Leave blank for automatic."
+                  placeholder={
+                    answer?.result
+                      ? String(short(answer.result.goals[i].tolerance))
+                      : "Auto"
+                  }
+                  value={g.tolerance}
+                  onChange={(e) => updateGoal(g, { tolerance: e.target.value })}
+                />
+              </>
+            )}
+            <span className="jt-unit">
+              {!tolerances && g.tolerance !== ""
+                ? "± " + g.tolerance + " "
+                : ""}
+              {metric?.unit}
+            </span>
+            {i > 0 ? (
+              <button
+                aria-label={"Remove outcome " + label}
+                onClick={() => editGoals(goals.filter((v) => v !== g))}
+              >
+                <X size={14} />
+              </button>
+            ) : (
+              <span className="jt-space" />
+            )}
+          </div>
+        );
+      })}
+      <div className="jt-title">
+        <strong>Inputs</strong>
+        <small>
+          {drivers.filter((d) => d.axis.free).length} free ·{" "}
+          {drivers.filter((d) => !d.axis.free).length} locked
+        </small>
+        {locked.length > 0 && (
+          <label className="jt-add">
+            <Plus size={13} />
+            Unlock
+            <select
+              aria-label="Unlock another input"
+              value=""
+              onChange={(e) => {
+                const d = locked.find((v) => v.input === e.target.value);
+                if (d) updateAxis(d.axis, { free: true });
+              }}
+            >
+              <option disabled value="">
+                Choose an input
+              </option>
+              {locked.map((d) => (
+                <option key={d.input} value={d.input}>
+                  {d.label} · {d.value}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      {visible.map(({ input, label, value, axis, unit }) => (
+        <div className="jt-axis" key={input} data-free={axis.free}>
+          <div className="jt-driver">
+            <button
+              aria-label={(axis.free ? "Lock " : "Unlock ") + label}
+              title={
+                axis.free
+                  ? "Lock at the current value"
+                  : "Allow this input to vary"
+              }
+              onClick={() => {
+                if (expanded === input) expand("");
+                updateAxis(axis, { free: !axis.free });
+              }}
+            >
+              {axis.free ? <LockOpen size={13} /> : <Lock size={13} />}
+              <span>{label}</span>
+            </button>
+            <span>{value}</span>
+            {axis.free ? (
+              <button
+                className="jt-bounds"
+                aria-label={"Edit range for " + label}
+                aria-expanded={expanded === input}
+                onClick={() => expand(expanded === input ? "" : input)}
+              >
+                <SlidersHorizontal size={12} />
+                {axis.low && axis.high
+                  ? short(Number(axis.low)) + " – " + short(Number(axis.high))
+                  : "Range"}
+              </button>
+            ) : (
+              <small>Locked</small>
+            )}
+          </div>
+          {axis.free && expanded === input && (
+            <div className="jt-range">
+              <label>
+                Min
+                <input
+                  aria-label={label + " minimum"}
+                  type="number"
+                  step="any"
+                  value={axis.low}
+                  onChange={(e) => updateAxis(axis, { low: e.target.value })}
+                />
+              </label>
+              <label>
+                Max
+                <input
+                  aria-label={label + " maximum"}
+                  type="number"
+                  step="any"
+                  value={axis.high}
+                  onChange={(e) => updateAxis(axis, { high: e.target.value })}
+                />
+              </label>
+              <span>{unit.label}</span>
+            </div>
+          )}
+        </div>
+      ))}
+      {(error || answer?.error || issue) && (
+        <p role="alert">{error || answer?.error || issue}</p>
+      )}
+      {request && !answer && <p role="status">Finding options…</p>}
+      {answer?.result && (
+        <JointResults
+          result={answer.result}
+          context={context}
+          onTry={attempt}
+        />
+      )}
+    </section>
+  );
+}

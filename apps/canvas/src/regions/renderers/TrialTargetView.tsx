@@ -17,14 +17,15 @@ import { responseQuantity } from "../responsePlot";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { validBounds } from "../plotView";
 import type { TrialTargetRequest } from "../assistantExploration";
-import { previewValues, type VariationRange } from "../exploration";
-import { candidateCases } from "../candidateCases";
+import type { VariationRange } from "../exploration";
+import { Margins, StudyResult } from "./TargetChecks";
 import type { FocusTrialContext } from "./FocusTrial";
 import { TargetChart } from "./TargetChart";
 import "../styles/trialTarget.css";
 
 type Bounds = TrialTargetRequest["inputs"][number];
 type Props = {
+  saved?: TrialTargetRequest;
   output: string;
   context: FocusTrialContext;
   range: VariationRange;
@@ -78,108 +79,14 @@ function SearchRange({
   );
 }
 
-function Margins({ solution }: { solution: TargetSolution }) {
-  const { checks } = solution;
-  if (!checks.length) return <small>No worksheet checks</small>;
-  const failed = checks.filter((c) => c.pass === false);
-  const unknown = checks.filter((c) => c.pass === undefined);
-  return (
-    <details className="tt-checks">
-      <summary
-        data-status={
-          failed.length ? "failed" : unknown.length ? "unknown" : "passed"
-        }
-      >
-        Worksheet ·{" "}
-        {failed.length
-          ? failed.length + " failed"
-          : unknown.length
-            ? unknown.length + " unresolved"
-            : checks.length + " passed"}
-        {failed.length > 0 && " · " + (failed[0].margin ?? failed[0].label)}
-      </summary>
-      {[...failed, ...unknown, ...checks.filter((c) => c.pass)].map((c) => (
-        <div
-          key={c.id}
-          data-status={
-            c.pass === false ? "failed" : c.pass ? "passed" : "unknown"
-          }
-        >
-          <span>{c.label}</span>
-          <span>{c.error ?? c.margin ?? "Unknown"}</span>
-        </div>
-      ))}
-    </details>
-  );
-}
-
-// A goal always targets the worksheet. The shelf's independent test scope
-// evaluates the exact proposed design without adding it to the comparison.
-function StudyResult({
+export function TrialTargetView({
+  saved,
+  output,
   context,
-  input,
-  value,
-}: {
-  context: FocusTrialContext;
-  input: string;
-  value: number;
-}) {
-  const { page, working, shelf } = context;
-  const { analysis, scope } = shelf.trade;
-  const result = useMemo(() => {
-    if (!analysis || !scope) return;
-    try {
-      const trial = previewValues(working, [{ input, value }]);
-      const [point] = candidateCases(
-        page,
-        [{ id: "trial", trial: true }],
-        analysis.goals,
-        scope,
-        [(n) => n, (n) => n],
-        trial,
-      ).evaluations;
-      return point.cases;
-    } catch {
-      return undefined;
-    }
-  }, [page, working, analysis, scope, input, value]);
-  if (!scope || !analysis) return null;
-  if (!result) return <small>Study unavailable</small>;
-  const fail =
-    result.find((c) => c.pass === false) ??
-    result.find((c) => c.pass === undefined);
-  return (
-    <details className="tt-checks tt-study">
-      <summary data-status={fail ? "unknown" : "passed"}>
-        {result.filter((c) => c.pass).length}/{result.length} cases pass
-        {fail &&
-          " · " + fail.name + (fail.pass === false ? " failed" : " unresolved")}
-      </summary>
-      {result.map((c) => (
-        <div
-          key={c.caseIndex}
-          data-status={
-            c.pass === undefined ? "unknown" : c.pass ? "passed" : "failed"
-          }
-        >
-          <span>{c.name}</span>
-          <span>
-            {c.pass
-              ? "Passed"
-              : c.checks
-                  .filter((k) => k.pass === false)
-                  .map((k) => k.label + " · " + (k.margin ?? "Failed"))
-                  .join(", ") || (c.pass === false ? "Failed" : "Unresolved")}
-          </span>
-        </div>
-      ))}
-    </details>
-  );
-}
-
-export function TrialTargetView({ output, context, range, setValid }: Props) {
+  range,
+  setValid,
+}: Props) {
   const { working, display, shelf, others } = context;
-  const saved = display.target?.output === output ? display.target : undefined;
   const [field, edit] = useState<string | undefined>(
     saved ? String(saved.target) : undefined,
   );
@@ -309,7 +216,7 @@ export function TrialTargetView({ output, context, range, setValid }: Props) {
   function attempt(d: TargetDriver, s: TargetSolution) {
     if (!draft) return;
     try {
-      shelf.tryTarget(d.input, s.value, draft);
+      shelf.tryTarget([{ input: d.input, value: s.value }], draft);
     } catch (e) {
       report((e as Error).message);
     }
@@ -409,9 +316,7 @@ export function TrialTargetView({ output, context, range, setValid }: Props) {
                       ? "Focus on trial inputs"
                       : "Compare all " + available.length + " inputs"}
                   </button>
-                ) : (
-                  <span>One input at a time</span>
-                )}
+                ) : null}
               </div>
               {driver.error && <p role="status">{driver.error}</p>}
               {!driver.solutions.length && !driver.error && (
@@ -448,12 +353,11 @@ export function TrialTargetView({ output, context, range, setValid }: Props) {
                       Try <ChevronRight size={13} />
                     </button>
                   </div>
-                  <Margins solution={s} />
+                  <Margins checks={s.checks} />
                   {shelf.trade.scope && (
                     <StudyResult
                       context={context}
-                      input={d.input}
-                      value={s.value}
+                      points={[{ input: d.input, value: s.value }]}
                     />
                   )}
                 </div>

@@ -1,4 +1,3 @@
-import type { TrialTargetRequest } from "../assistantExploration";
 import { useTradeSpace } from "./useTradeSpace";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Page, RegionSession } from "../document";
@@ -11,7 +10,7 @@ import {
   previewValues,
   variationRange,
 } from "../exploration";
-import { project } from "../worksheetProjection";
+import { ancestors, project } from "../worksheetProjection";
 import type { TrialDisplay } from "../renderers/FocusTrial";
 import type { TrialSnapshot } from "./useCanvasExploration";
 
@@ -116,7 +115,7 @@ export function useCandidateShelf({
 }) {
   // The continuously dragged target belongs to the local graph. Inspection
   // reads the latest committed frame without re-rendering the whole canvas.
-  const target = useRef<TrialTargetRequest | undefined>(undefined);
+  const target = useRef<TrialDisplay["target"]>(undefined);
   const version = session.document;
   const [view, setView] = useState<ShelfView>(initial);
   const [history, setHistory] = useState<
@@ -232,9 +231,8 @@ export function useCandidateShelf({
     setView((v) => ({ ...v, open: true }));
   };
   const tryTarget = (
-    input: string,
-    value: number,
-    draft: TrialTargetRequest,
+    points: { input: string; value: number }[],
+    draft: NonNullable<TrialDisplay["target"]>,
   ) => {
     check();
     if (
@@ -244,15 +242,20 @@ export function useCandidateShelf({
       target.current !== draft
     )
       throw Error("Review the current target before trying this change.");
-    trialFromProbe([{ input, value }]);
+    const output = "goals" in draft ? draft.goals[0].output : draft.output;
+    // If the primary outcome is held fixed, keep its trial axis visible.
+    // Otherwise open the curve for the first free input that drives it.
+    const drivers = new Set(ancestors(project(working), output));
+    const first = points.find((p) => drivers.has(p.input)) ?? snapshot.proposal;
+    trialFromProbe([first, ...points.filter((p) => p.input !== first.input)]);
     setHistory((h) => [
       ...h,
       { trial: snapshot, display: { ...display, target: draft } },
     ]);
     update({
       ...display,
-      input,
-      output: draft.output,
+      input: first.input,
+      output,
       view: "Plot",
       target: undefined,
       minimized: false,

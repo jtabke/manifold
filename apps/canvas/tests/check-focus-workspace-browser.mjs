@@ -246,6 +246,89 @@ await withCanvasBrowser(async (browser) => {
   await expect(result).toContainText("18 W");
   expect(await state()).toEqual(original);
 
+  // Solve P and I simultaneously, then replay the exact assignments as a
+  // single reversible trial. A stale result must disappear on every edit.
+  await start();
+  await action("Set reference");
+  await action("Target");
+  await goal.fill("22.5");
+  await action("Together");
+  const joint = trial.getByRole("region", { name: "Joint options" });
+  const field = (name) => trial.getByLabel(name, { exact: true });
+  const jointPower = field("Target power");
+  await expect(jointPower).toHaveValue("22.5");
+  await field("Add outcome").selectOption(current);
+  const jointCurrent = field("Target current");
+  await expect(jointCurrent).toHaveValue("1.5");
+  await expect(joint).toContainText("No option met every target");
+  await field("Unlock another input").selectOption(resistance);
+  const match = joint.locator(".jr-option").first();
+  await expect(match).toContainText("2/2 targets met");
+  await expect(match.locator(".jr-input td:last-child")).toHaveText([
+    "15 V",
+    /10 (ohm|Ω)/,
+  ]);
+  await action("Remove outcome current");
+  await expect(button("Compare joint option 2", trial)).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await action("Compare joint option 2");
+  await expect(
+    joint
+      .locator(".jr-option")
+      .nth(1)
+      .getByRole("table", { name: "Input changes" }),
+  ).toBeVisible();
+  await field("Add outcome").selectOption(current);
+  await expect(match).toContainText("2/2 targets met");
+  await action("Lock resistance");
+  await expect(joint).toContainText("No option met every target");
+  await action("Lock supply");
+  await expect(trial).toContainText("Unlock an input");
+  await expect(joint).toHaveCount(0);
+  await expect(button("Ask about output target", trial)).toBeDisabled();
+  await action("Unlock supply");
+  await action("Unlock resistance");
+  await action("Edit range for supply");
+  const high = field("supply maximum");
+  await high.fill("0");
+  await expect(trial).toContainText("increasing range");
+  await high.fill("14");
+  await expect(joint).toContainText("No option met every target");
+  await high.fill("17");
+  await action("Edit range for supply");
+  await action("± Tolerance");
+  const tol = field("Tolerance for power");
+  await tol.fill("0");
+  await expect(trial).toContainText("positive tolerance");
+  await tol.fill("0.001");
+  await jointPower.fill("26");
+  await jointPower.fill("22.5");
+  await expect(match).toContainText("2/2 targets met");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await trial
+      .locator(".ft-content")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  await action("Try joint option 1");
+  await expect(value).toHaveValue("15");
+  await expect(trial.locator(".tv-held")).toContainText("resistance = 10");
+  await expect(trial.locator(".tv-readings")).toContainText("Reference");
+  await expect(result).toContainText("22.5 W");
+  expect(await state()).toEqual(original);
+  await action("Back to trial");
+  await expect(jointCurrent).toHaveValue("1.5");
+  await expect(tol).toHaveValue("0.001");
+  await action("Edit range for supply");
+  await expect(high).toHaveValue("17");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await action("Try joint option 1");
+  await action("Accept design");
+  await expect(result).toContainText("22.5 W");
+  await page.getByLabel("Undo", { exact: true }).click();
+  await expect.poll(state).toEqual(original);
   for (const keep of [false, true]) {
     await start();
     await set(15);

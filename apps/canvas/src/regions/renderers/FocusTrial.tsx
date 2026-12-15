@@ -27,12 +27,13 @@ import type { Page, Projection } from "../document";
 import { CanvasCommandMenu } from "./CanvasCommandMenu";
 import { SaveCandidate } from "./CandidateShelf";
 import type { TrialTargetRequest } from "../assistantExploration";
-import { TrialTargetView } from "./TrialTargetView";
+import type { JointRequest } from "../jointTarget";
+import { TargetPanel } from "./TargetPanel";
 import { TrialViews } from "./TrialViews";
 import "../styles/focusTrial.css";
 
 export type TrialDisplay = {
-  target?: TrialTargetRequest;
+  target?: TrialTargetRequest | JointRequest;
   candidate?: string;
   referenceId?: string;
   input: string;
@@ -463,7 +464,7 @@ export function FocusTrial({
         )}
         <TrialViews
           renderTarget={(id) => (
-            <TrialTargetView
+            <TargetPanel
               setValid={setCanAskTarget}
               key={id}
               output={id}
@@ -557,6 +558,35 @@ export function FocusTrial({
               onClick={() => {
                 const draft = context.shelf.target.current;
                 if (!draft) return;
+                if ("goals" in draft) {
+                  const objectives = draft.goals.map(
+                    ({ output, target, unit, tolerance }) => {
+                      const label =
+                        page.regions.find((r) => r.id === output)?.label ||
+                        accepted.statements.get(output)?.name ||
+                        accepted.texts[output];
+                      return (
+                        label +
+                        " = " +
+                        target +
+                        (tolerance === undefined ? "" : " ± " + tolerance) +
+                        (unit ? " " + unit : "")
+                      );
+                    },
+                  );
+                  const free = draft.inputs
+                    .map(({ input }) => accepted.statements.get(input)?.name)
+                    .join(", ");
+                  context.shelf.ask(
+                    draft.goals.map((g) => g.output),
+                    "Compare ways to reach " +
+                      objectives.join(" and ") +
+                      " together in the live trial. Vary only " +
+                      free +
+                      " within the displayed ranges. Identify missed targets, worksheet margins and study failures. Leave the worksheet unchanged.",
+                  );
+                  return;
+                }
                 const result =
                   accepted.statements.get(draft.output)?.name ??
                   accepted.texts[draft.output];

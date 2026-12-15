@@ -1,0 +1,74 @@
+.er-app .focus-trial .joint-results {
+  font-variant-numeric: tabular-nums;
+  & .jr-header {
+    min-height: 26px;
+    flex-wrap: wrap;
+    & b {
+      font-weight: 600;
+      color: var(--canvas-text);
+    }
+    & .tt-try {
+      margin-left: auto;
+    }
+  }
+  & .jr-count {
+    margin: 10px 0 5px;
+    font-size: 11px;
+  }
+  & .jr-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    margin-block: 4px;
+  }
+  & .jr-summary b {
+    font-weight: 600;
+    color: var(--canvas-accent);
+  }
+  & .jr-toggle {
+    padding: 5px 0;
+    color: var(--canvas-accent);
+  }
+  & .jr-toggle[aria-expanded="true"] svg {
+    transform: rotate(90deg);
+  }
+  & table {
+    font: inherit;
+    color: inherit;
+    border-collapse: collapse;
+    width: 100%;
+    table-layout: fixed;
+    margin-block: 5px;
+  }
+  & th,
+  & td {
+    font-weight: 400;
+    overflow-wrap: anywhere;
+    padding: 2px 0 2px 4px;
+    vertical-align: baseline;
+    text-align: right;
+  }
+  & th:first-child {
+    width: 32%;
+    text-align: left;
+    padding-left: 0;
+  }
+  & thead th {
+    border-bottom: 1px solid var(--canvas-border);
+    font-size: 11px;
+    padding-bottom: 3px;
+  }
+  & tbody th {
+    color: var(--canvas-text);
+  }
+  & tbody td:last-child {
+    font-weight: 600;
+  }
+  & .jr-goal svg {
+    vertical-align: -1px;
+    margin-right: 4px;
+  }
+  & .jr-input td:last-child {
+    color: var(--canvas-accent);
+  }
+}

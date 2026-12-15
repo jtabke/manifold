@@ -12,7 +12,7 @@ import { RegionSession } from "../src/regions/document.ts";
 
 await withCanvasBrowser(async (browser) => {
   const session = new RegionSession();
-  const [supply, resistance, , power, limit] = [
+  const [supply, resistance, current, power, limit] = [
     "supply = 12 V",
     "resistance = 8 ohm",
     "current = supply / resistance",
@@ -39,6 +39,7 @@ await withCanvasBrowser(async (browser) => {
   session.dispose();
   let active,
     target,
+    jointTarget,
     shelf,
     rejected = false;
   const companion = await startCompanion({
@@ -57,6 +58,7 @@ await withCanvasBrowser(async (browser) => {
             .attention;
           active = attention.exploration;
           target = attention.trialTarget;
+          jointTarget = attention.jointTarget;
           shelf = attention.candidateShelf;
           return;
         }
@@ -268,6 +270,27 @@ await withCanvasBrowser(async (browser) => {
           expect.objectContaining({ input: supply, unit: "V" }),
         ]),
       });
+    await button("Hide chat").click();
+    await button("Expand trial").click();
+    await button("Together").click();
+    await vary.getByLabel("Add outcome").selectOption(current);
+    await vary.getByLabel("Target current", { exact: true }).fill("1.5");
+    await vary.getByLabel("Unlock another input").selectOption(resistance);
+    await button("Ask about output target").click();
+    await expect(input).toHaveValue(
+      /power = 18 W and current = 1.5 A together/,
+    );
+    await send("Inspect live");
+    await expect
+      .poll(() => jointTarget)
+      .toMatchObject({
+        goals: [
+          { output: power, target: 18, unit: "W" },
+          { output: current, target: 1.5, unit: "A" },
+        ],
+        inputs: [{ input: supply }, { input: resistance }],
+      });
+    expect(target).toBeUndefined();
     await button("Hide chat").click();
     await button("Expand trial").click();
     await button("Return to trial").click();

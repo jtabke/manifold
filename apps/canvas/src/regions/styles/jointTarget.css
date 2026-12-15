@@ -1,0 +1,172 @@
+.er-app .focus-trial .jt-mode {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  margin: 10px 0;
+  background: var(--canvas-bg);
+  border-radius: 8px;
+  & button {
+    flex: 1;
+    padding: 5px;
+    font-size: 12px;
+    color: var(--canvas-muted);
+    &[aria-pressed="true"] {
+      background: var(--canvas-accent-tint);
+      color: var(--canvas-accent);
+      font-weight: 600;
+    }
+  }
+}
+
+.er-app .focus-trial .joint-target {
+  color: var(--canvas-muted);
+  & :is(.jt-title, .jt-goal, .jt-driver, .jt-range, .jt-add) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  & :is(.jt-title, .jt-goal, .jt-driver) button,
+  & .jt-add {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    color: var(--canvas-muted);
+    padding: 5px;
+    font-size: 12px;
+    min-width: 0;
+  }
+  & button[aria-pressed="true"],
+  & button[aria-expanded="true"],
+  & .jt-add {
+    color: var(--canvas-accent);
+  }
+  & .jt-add {
+    position: relative;
+    cursor: pointer;
+    border-radius: 6px;
+    &:hover {
+      background: var(--canvas-accent-tint);
+    }
+    &:focus-within {
+      outline: 2px solid var(--canvas-accent);
+    }
+    & select {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      width: 100%;
+      opacity: 0;
+    }
+  }
+  & .jt-title {
+    margin: 7px 0 4px;
+    flex-wrap: wrap;
+    & strong {
+      color: var(--canvas-text);
+      font-weight: 600;
+      margin-right: auto;
+    }
+  }
+  & .jt-goal {
+    margin: 5px 0;
+    & label {
+      display: grid;
+      min-width: 0;
+      flex: 1.2;
+      gap: 1px;
+    }
+    & label span {
+      color: var(--canvas-text);
+      font-weight: 600;
+    }
+    & input[type="number"] {
+      flex: 1;
+      font-weight: 600;
+      color: var(--canvas-warning);
+    }
+    & input[type="number"] + span + input {
+      color: var(--canvas-text);
+      flex: 0.8;
+    }
+    & .jt-unit {
+      max-width: 23%;
+      overflow-wrap: anywhere;
+    }
+    & .jt-space {
+      width: 24px;
+      flex: none;
+    }
+    & button {
+      flex: none;
+    }
+  }
+  & :is(.jt-goal, .jt-range) input[type="number"] {
+    box-sizing: border-box;
+    width: 0;
+    min-width: 0;
+    background: var(--canvas-bg);
+    border: 1px solid var(--canvas-border);
+    padding: 6px 7px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  & .jt-goal :is(label span, small),
+  & .jt-driver button span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  & .jt-axis {
+    padding: 2px 0;
+    border-top: 1px solid var(--canvas-border);
+    &[data-free="true"] .jt-driver button:first-child {
+      color: var(--canvas-text);
+    }
+    &[data-free="true"] .jt-driver button:first-child svg {
+      color: var(--canvas-accent);
+    }
+  }
+  & .jt-driver {
+    & button:first-child {
+      flex: 1;
+      justify-content: flex-start;
+      padding-left: 1px;
+      font-weight: 600;
+    }
+    & svg {
+      flex: none;
+    }
+    & .jt-bounds,
+    & small {
+      width: 42%;
+      justify-content: flex-end;
+      text-align: right;
+      overflow-wrap: anywhere;
+    }
+    & > span {
+      max-width: 30%;
+      overflow-wrap: anywhere;
+    }
+  }
+  & .jt-range {
+    margin: 3px 0 7px;
+    & label {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex: 1;
+      min-width: 0;
+    }
+    & input {
+      flex: 1;
+      color: var(--canvas-text);
+    }
+  }
+  & > p {
+    margin: 10px 0 0;
+  }
+  & > p[role="alert"] {
+    color: var(--canvas-warning);
+  }
+}

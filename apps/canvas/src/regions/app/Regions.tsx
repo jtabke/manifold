@@ -3507,7 +3507,11 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
       );
     },
     inspect: () => ({
-      ...(shelf.target.current ? { trialTarget: shelf.target.current } : {}),
+      ...(shelf.target.current
+        ? "goals" in shelf.target.current
+          ? { jointTarget: shelf.target.current }
+          : { trialTarget: shelf.target.current }
+        : {}),
       ...(shelf.attention ? { candidateShelf: shelf.attention } : {}),
       workspaceStyle: focusWorkspace ? "focus" : "standard",
       ...(variation && exploration

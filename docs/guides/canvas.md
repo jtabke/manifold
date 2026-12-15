@@ -752,11 +752,30 @@ and model controls keep their usual behavior.
   value in the result’s displayed unit. Arrow keys move the line, Shift makes
   finer adjustments and Escape during a drag restores the prior target.
   No saved plot is required.
-- Each option changes one input and holds the others at their trial values.
+- In **One at a time**, each option changes one input and holds the others
+  at their trial values.
   **Vary** shows another input’s curve. **Compare all** also searches upstream
   inputs outside the trial, which may include assumptions you intend to keep
   fixed. **Range** changes the search bounds for the selected input. A sampled
   search can miss solutions. Try a narrower range around a feature of interest.
+- Choose **Together** to vary several inputs for one or more outcomes.
+  **Add outcome** starts a second equation at its current value. Leave it
+  there to hold the result steady, or type a new goal. For example, targeting
+  22.5 W and 1.5 A together on a resistive heater gives 15 V and 10 ohm.
+  Use **± Tolerance** to set a positive absolute tolerance per outcome in
+  its displayed unit. The automatic tolerance is one millionth of the larger
+  absolute value of the target and current result, or one millionth of a
+  display unit when both are zero.
+- Trial inputs that drive the outcomes start unlocked. Click a padlock to
+  hold an input at its trial value or choose **Unlock** to include another
+  worksheet input. Click a range to change its bounds. The search refreshes
+  as you edit. Other inputs remain fixed.
+- The joint search tries several starting points and verifies each option
+  against the worksheet. Matches meet every target within tolerance. They
+  appear in order of fewest failed or unresolved checks, then smallest input
+  movement relative to the ranges. Expand another option to compare values.
+  If no match is found, a near miss shows which targets it missed. The
+  numerical search can miss solutions and cannot prove infeasibility.
 - Expand an option’s worksheet checks to see margins. When a study is active,
   expand its case count to see where that same design fails. The target applies
   to the worksheet, and the study tests the proposed inputs under each case.

@@ -7,7 +7,7 @@ import { RegionSession } from "../src/regions/document.ts";
 
 await withCanvasBrowser(async (browser) => {
   const session = new RegionSession();
-  const [supply, load, , power, limit] = [
+  const [supply, load, current, power, limit] = [
     "supply = 12 V",
     "resistance = 8 ohm",
     "current = supply / resistance",
@@ -154,6 +154,20 @@ await withCanvasBrowser(async (browser) => {
   await expect(trial.locator(".ft-study")).toContainText("1/2 cases pass");
   await action("Back to trial");
   await expect(target).toHaveValue("22.5");
+  await action("Together");
+  await trial.getByLabel("Add outcome").selectOption(current);
+  await trial.getByLabel("Target current", { exact: true }).fill("1.5");
+  const option = trial.locator(".jr-option").first();
+  await expect(option).toContainText("2/2 targets met");
+  await expect(option.locator(".tt-study")).toContainText("1/2 cases pass");
+  await option.locator(".tt-study summary").click();
+  await expect(option).toContainText("21 W over");
+  await action("One at a time");
+  await expect(target).toHaveValue("22.5");
+  await action("Together");
+  await expect(trial.getByLabel("Target current", { exact: true })).toHaveValue(
+    "1.5",
+  );
   await action("Return to trial");
   await action("Table");
   await expect(value).toHaveValue("14");
