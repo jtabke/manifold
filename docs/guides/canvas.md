@@ -140,7 +140,13 @@ worksheet expressions, group compound unit suffixes explicitly, for example
 ## Configure the workspace
 
 **View** in the document header is always available, even when the toolbar is hidden.
-Use its **Panels** controls to show or hide Inspector, Relationships, Results, Table and Agent.
+Use **View → Theme** to switch between **Graphite**, the default with the Aurora
+logo, and **Classic**, the purple palette with the original logo. Manifold remembers
+the choice across workspaces and updates other open tabs in this browser. If browser
+storage is unavailable, the choice applies to the current tab until you reload.
+Changing themes leaves the worksheet, its saved plot settings and Undo history intact.
+
+Use **View → Panels** to show or hide Inspector, Relationships, Results, Table and Agent.
 Panels share a tab group when docked on the same edge. Drag a panel tab to a labelled
 left, right or bottom destination, or use its position selector without dragging.
 Arrow Left/Right and Home/End switch focused tabs. Collapse a dock to a narrow strip;
@@ -1421,7 +1427,7 @@ See [the MCP guide](../reference/mcp.md) for agent payloads.
 
 The document header groups **File**, the editable document name, local-save status,
 Search, **Ask assistant** and **Save file…**. The row beneath groups Undo/Redo and canvas actions,
-selection/ink/shape tools, and View/Pan/Zoom/Help. **View** contains Zoom speed,
+selection/ink/shape tools, and View/Pan/Zoom/Help. **View** contains Theme, Zoom speed,
 Reveal, named viewpoints and System overview. Scenario controls appear in a separate labelled
 strip when alternatives exist. The compact authoring toolbar keeps **Select**, **Pen**,
 **Shapes** and **Diagram label** prominent. Shape variants live in the Shapes picker; highlighter,

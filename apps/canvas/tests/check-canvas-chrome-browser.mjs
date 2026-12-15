@@ -4,7 +4,7 @@ import { chromium, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { RegionSession } from "../src/regions/document.ts";
 import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
-import { readWorkspace } from "./browser-workspace.mjs";
+import { readWorkspace, readWorkspaceBytes } from "./browser-workspace.mjs";
 
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
 const browser = await launchBrowser(chromium);
@@ -33,6 +33,41 @@ try {
       `manifold.artifact-experiment.v1${id ? `.canvas-${id}` : ""}`,
     );
   };
+  const expectTheme = async (name) => {
+    const graphite = name === "graphite";
+    const logo = graphite
+      ? "/manifold-aurora-small.svg"
+      : "/manifold-logo-icon.png";
+    const app = page.locator(".er-app");
+    await expect(app).toHaveAttribute("data-theme", name);
+    await expect(app).toHaveCSS(
+      "background-color",
+      graphite ? "rgb(45, 51, 63)" : "rgb(24, 23, 28)",
+    );
+    const mark = page.locator(".er-brand img");
+    await expect(mark).toHaveAttribute("src", logo);
+    await mark.evaluate((img) => img.decode());
+    await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
+      "href",
+      logo,
+    );
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
+      "content",
+      graphite ? "#353c48" : "#222027",
+    );
+  };
+  const switchTheme = async (from, to) => {
+    await button("View").click();
+    const options = page.getByRole("group", { name: "Theme", exact: true });
+    const choice = (name) => options.getByRole("button", { name, exact: true });
+    await expect(choice(from)).toHaveAttribute("aria-pressed", "true");
+    await expect(choice(to)).toHaveAttribute("aria-pressed", "false");
+    await choice(to).click();
+    await expect(button("View")).toBeFocused();
+    await expect(options).toHaveCount(0);
+    await expectTheme(to.toLowerCase());
+  };
+  await expectTheme("graphite");
   await expect(button("Write equation or note")).toHaveCount(0);
   await expect(button("Select / Edit")).toHaveAttribute("aria-pressed", "true");
   await page.locator(".er-canvas").click({ position: { x: 24, y: 24 } });
@@ -75,6 +110,10 @@ try {
   await title.fill("Discard this name");
   await title.press("Escape");
   await expect(title).toHaveValue("Thermal balance");
+  // A personal theme change preserves the saved workspace and the next Undo.
+  const beforeTheme = await readWorkspaceBytes(page);
+  await switchTheme("Graphite", "Classic");
+  expect(await readWorkspaceBytes(page)).toEqual(beforeTheme);
   await button("Undo").click();
   await expect(title).toHaveValue("Untitled document");
   await button("Redo").click();
@@ -98,6 +137,26 @@ try {
   await page.waitForURL(/\?canvas=/);
   await expect(title).toHaveValue("Pump sizing");
   await page.reload();
+  await expect(title).toHaveValue("Pump sizing");
+  await expectTheme("classic");
+  const other = await context.newPage();
+  await other.goto(base);
+  await expect(other.locator(".er-canvas")).toBeVisible();
+  await expect(other.locator(".er-app")).toHaveAttribute(
+    "data-theme",
+    "classic",
+  );
+  await switchTheme("Classic", "Graphite");
+  await expect(other.locator(".er-app")).toHaveAttribute(
+    "data-theme",
+    "graphite",
+  );
+  await other.close();
+  await page.evaluate(() =>
+    localStorage.setItem("manifold.canvasTheme", "unknown"),
+  );
+  await page.reload();
+  await expectTheme("graphite");
   await expect(title).toHaveValue("Pump sizing");
 
   // Older documents use the actual incoming filename, without changing their mathematics.
@@ -222,7 +281,7 @@ try {
     .toBe("Legacy study");
   expect(errors).toEqual([]);
   console.log(
-    "Canvas chrome: portable naming, filename fallback, draft/Undo semantics, grouped actions, keyboard disclosures and five responsive widths pass.",
+    "Canvas chrome: personal themes, portable naming, filename fallback, draft/Undo semantics, grouped actions, keyboard disclosures and five responsive widths pass.",
   );
 } finally {
   await browser.close();

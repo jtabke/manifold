@@ -64,7 +64,7 @@ try {
       background: "rgba(0, 0, 0, 0)",
       border: "0px",
       outline: "none",
-      caret: "rgb(197, 162, 240)",
+      caret: "rgb(149, 224, 233)",
       placeholder: null,
     });
     await editor().fill(

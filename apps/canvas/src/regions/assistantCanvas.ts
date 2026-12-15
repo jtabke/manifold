@@ -29,6 +29,7 @@ import { liveQueryHelp } from "./liveTable.ts";
 import { customVisualHelp } from "./customVisual.ts";
 import { applyGoal, goalCurve, solveGoal } from "./goalSeek.ts";
 import { goalChecks, goalPreview } from "./goalPreview.ts";
+import { CANVAS_THEMES, DEFAULT_CANVAS_THEME } from "./canvasTheme.ts";
 import { trialTarget } from "./trialTarget.ts";
 import {
   candidateRobustness,
@@ -768,6 +769,14 @@ export function assistantCapabilities() {
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Group only objects in the same worksheet scope. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
       requestFocus:
         "In built-in chat, attached canvas selection IDs identify the objects the user chose for this request. They may differ from attention.selection. Resolve them with inspect_canvas or inspect_workspace before proposing changes. Drafts and attachments are personal and cannot be set by tools. Focus grants no permissions.",
+      theme: {
+        type: "string",
+        enum: CANVAS_THEMES,
+        default: DEFAULT_CANVAS_THEME,
+        readOnly: true,
+        description:
+          "Read attention.theme in inspect_canvas. The theme is a personal browser preference. Only the user can change it in View → Theme.",
+      },
       editReview:
         "In built-in Review edits mode, prepare_edit returns a pending proposal. Use review.changedIds for edits and review.effectIds for downstream effects. Read diff.regions, diff.models, diff.canvas, diff.margins and validation.issues by ID. Read impact for additional affected plots and worksheet models with before and after summaries. These are worksheet projections, not sampled curves or new computation results. Canvas navigation and highlighted objects are personal. Only the user can apply or dismiss this review. Reinspect the accepted document with inspect_workspace or inspect_canvas before a follow-up. Edit without review returns applied on success. External MCP proposals have separate permissions and proposal_status.",
       tabs: "inspect_canvas reports the user's personal canvas tabs in attention.tabs. Pass tabIds with one or two open IDs to read or compare their model scopes, selections, cameras and member IDs using standard object pagination. Use inspector or inspect_plot on the returned IDs and edit the shared worksheet by ID. Dashboard tabs report ordered model IDs and paged connections. Inspect attention.presentation for zoomBand and detailOverrides. Use setWorksheetModelAppearance for saved exteriors. Personal navigation, dashboard layout and zoom stay with the user.",

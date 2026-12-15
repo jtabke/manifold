@@ -1,4 +1,11 @@
-import { createElement, useLayoutEffect, useRef, type ReactNode } from "react";
+import { CanvasThemeContext } from "../app/useCanvasTheme";
+import {
+  useContext,
+  createElement,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 
 /** Measure in either canvas or screen coordinates. The relative geometry is
  * invariant under canvas zoom, including inside scripts and nested roots. */
@@ -60,6 +67,7 @@ export function WorksheetRadical({
   children: ReactNode;
   source: Record<string, unknown>;
 }) {
+  const theme = useContext(CanvasThemeContext);
   const root = useRef<MathMLElement>(null);
   const argument = useRef<MathMLElement>(null);
   useLayoutEffect(() => {
@@ -93,7 +101,7 @@ export function WorksheetRadical({
       resize.unobserve(node);
       resize.unobserve(arg);
     };
-  }, []);
+  }, [theme]);
   return createElement(
     "msqrt",
     { ...source, ref: root },

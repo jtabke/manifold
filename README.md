@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="apps/canvas/public/manifold-logo.png" alt="Manifold" width="420">
+  <img src="apps/canvas/public/manifold-aurora.svg" alt="Manifold" width="420">
 </p>
 
 <h1 align="center">Manifold</h1>

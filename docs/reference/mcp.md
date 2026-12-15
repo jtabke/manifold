@@ -799,6 +799,11 @@ request IDs with `inspect_canvas` or `inspect_workspace` and use the existing va
 Attaching an object grants no additional access. External clients can use the live selection
 or IDs supplied by the user. Drafts and their attachment controls stay private to the composer.
 
+Read `inspect_canvas` → `attention.theme` for the current canvas theme.
+`capabilities.canvas.theme` lists `graphite` (default) and `classic` as read-only
+values. The theme belongs to the user's browser and stays outside worksheet
+edits and Undo. To change it, direct the user to **View → Theme**.
+
 For canvas tabs, read `inspect_canvas` → `attention.tabs`. The active ID,
 optional comparison ID and tab list describe the user's local views of one
 live worksheet. Each item includes its camera, selection and model scope

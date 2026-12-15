@@ -117,6 +117,7 @@ import { planWorkspace, type WorkspacePlan } from "../workspaceLayout";
 import CanvasCleanupDialog from "../renderers/CanvasCleanupDialog";
 import {
   PanelRightOpen,
+  Check,
   ArrowUpRight,
   Bookmark,
   ArrowLeft,
@@ -158,6 +159,12 @@ import {
   SpatialComparison,
 } from "../renderers/Interactions";
 import "../styles/regions.css";
+import "../styles/canvasTheme.css";
+import {
+  CANVAS_THEMES,
+  themeAppearance,
+  type CanvasTheme,
+} from "../canvasTheme";
 import {
   CanvasActionMenu,
   type ActionMenuLocation,
@@ -304,7 +311,15 @@ const KeyboardShortcuts = lazy(() =>
   })),
 );
 
-export default function Regions({ initial }: { initial: InitialWorkspace }) {
+export default function Regions({
+  initial,
+  theme,
+  chooseTheme,
+}: {
+  initial: InitialWorkspace;
+  theme: CanvasTheme;
+  chooseTheme: (theme: CanvasTheme) => void;
+}) {
   const renders = useRef(0);
   renders.current++;
   // Product authoring includes persistence; explicit research trials stay isolated.
@@ -3541,6 +3556,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
             },
           }
         : {}),
+      theme,
       workspaceStyle: focusWorkspace ? "focus" : "standard",
       ...(variation && exploration
         ? {
@@ -4875,6 +4891,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
     <ArtifactComputationProvider session={session}>
       <main
         className={`er-app ${dashboard ? "is-dashboard" : ""} ${actionMenu ? "is-command-open" : ""} ${exploration ? "is-exploring" : ""} ${linkDrag ? "is-linking" : ""}`}
+        data-theme={theme}
         data-workspace={focusWorkspace ? "focus" : "standard"}
         aria-busy={hierarchy.transitioning}
         data-trial={trial || "combined"}
@@ -5012,7 +5029,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           >
             <img
               className="manifold-logo"
-              src="/manifold-logo-icon.png"
+              src={themeAppearance[theme].icon}
               alt=""
             />
           </a>
@@ -5102,6 +5119,26 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   : "Use Focus workspace"}
               </span>
             </button>
+            <span className="er-command-heading">Theme</span>
+            <div className="er-theme-choices" role="group" aria-label="Theme">
+              {CANVAS_THEMES.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={id === theme}
+                  onClick={() => chooseTheme(id)}
+                >
+                  <img
+                    width="24"
+                    height="16"
+                    alt=""
+                    src={themeAppearance[id].icon}
+                  />
+                  {themeAppearance[id].label}
+                  {id === theme && <Check size={13} aria-hidden="true" />}
+                </button>
+              ))}
+            </div>
             <WorkspaceControls workspace={chrome} />
             <span className="er-command-heading">Canvas</span>
             <button

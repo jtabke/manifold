@@ -149,6 +149,14 @@ try {
   ).toHaveValue("read-only");
   await connect("read-only");
   const initial = await call("inspect_workspace");
+  assert.equal((await call("inspect_canvas")).attention.theme, "graphite");
+  for (const theme of ["Classic", "Graphite"]) {
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    await page.getByRole("button", { name: theme, exact: true }).click();
+    const canvas = await call("inspect_canvas");
+    assert.equal(canvas.attention.theme, theme.toLowerCase());
+    assert.equal(canvas.documentId, initial.documentId);
+  }
   const exportTool = (await client.listTools()).tools.find(
     ({ name }) => name === "export_workspace",
   );

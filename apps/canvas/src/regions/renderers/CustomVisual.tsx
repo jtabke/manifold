@@ -1,4 +1,12 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CanvasThemeContext } from "../app/useCanvasTheme";
+import {
+  useContext,
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ArrowUp, ArrowDown, Plus, Trash2 } from "lucide-react";
 import {
   type CustomVisualSpec,
@@ -283,6 +291,7 @@ const DenseMarks = memo(function DenseMarks({
   scene: Scene;
   chosen: Set<number>;
 }) {
+  const theme = useContext(CanvasThemeContext);
   const ref = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const c = ref.current?.getContext("2d");
@@ -334,7 +343,7 @@ const DenseMarks = memo(function DenseMarks({
         }
       }
     }
-  }, [scene, chosen]);
+  }, [scene, chosen, theme]);
   return <canvas aria-hidden ref={ref} width={width * 3} height={height * 3} />;
 });
 

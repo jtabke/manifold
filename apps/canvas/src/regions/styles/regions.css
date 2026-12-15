@@ -1,24 +1,5 @@
 .er-app {
-  /* Shared dark palette; legacy reference views retain the fallback colors. */
   color-scheme: dark;
-  --canvas-bg: #18171c;
-  --canvas-surface: #222027;
-  --canvas-surface-soft: #2c2833;
-  --canvas-text: #eeebf3;
-  --canvas-muted: #b7b0c3;
-  --canvas-border: #51495f;
-  --canvas-accent: #c5a2f0;
-  --canvas-accent-strong: #76509a;
-  --canvas-accent-tint: #352b43;
-  --canvas-on-accent: #ffffff;
-  --canvas-warning: #e8b47e;
-  --canvas-warning-tint: #3c2e23;
-  --canvas-danger: #f0a09b;
-  --canvas-danger-tint: #40282c;
-  --canvas-success: #97cba8;
-  --canvas-success-tint: #26382d;
-  --canvas-shadow: #00000055;
-  --canvas-backdrop: #09080db8;
   position: fixed;
   inset: 0;
   display: grid;

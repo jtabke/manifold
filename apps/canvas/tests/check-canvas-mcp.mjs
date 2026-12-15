@@ -16,10 +16,11 @@ const edits = {
   finish: () => true,
   settle: async () => {},
 };
+let theme = "graphite";
 const canvas = {
   inspect: () => ({
     selection: [session.state.regions[0]?.id].filter(Boolean),
-    test: true,
+    theme,
   }),
   capture: async () => ({
     mimeType: "image/jpeg",
@@ -237,11 +238,45 @@ try {
     "recovery reads work during human drafts",
   );
   editing = false;
-  assert.equal((await call("inspect_canvas")).attention.test, true);
+  assert.equal((await call("inspect_canvas")).attention.theme, "graphite");
   assert.equal((await call("look_at_canvas")).mimeType, "image/jpeg");
   // Enforce scopes in the owner, not only the Node adapter or tool annotations.
   const readonly = owner("read-only");
   const beforeRead = session.document;
+  const inspect = mcpTools.find((t) => t.name === "inspect_canvas");
+  assert.match(inspect.description, /attention\.theme/);
+  assert.equal(inspect.inputSchema.properties.theme, undefined);
+  const { canvas: capabilities } = await readonly.call(
+    "theme",
+    "capabilities",
+    {},
+  );
+  assert.deepEqual(capabilities.theme.enum, ["graphite", "classic"]);
+  assert.equal(capabilities.theme.default, "graphite");
+  assert.equal(capabilities.theme.readOnly, true);
+  assert.match(
+    capabilities.theme.description,
+    /attention\.theme.*View → Theme/,
+  );
+  theme = "classic";
+  await assert.rejects(
+    readonly.call("invalid-theme", "inspect_canvas", { theme: "graphite" }),
+    code("OPERATION_REJECTED"),
+  );
+  await assert.rejects(
+    call("edit_canvas", {
+      batch: {
+        expectedDocumentId: beforeRead.id,
+        edits: [{ operation: "setTheme", theme: "graphite" }],
+      },
+    }),
+    code("INVALID_EDIT"),
+  );
+  assert.equal(
+    (await readonly.call("read-theme", "inspect_canvas", {})).attention.theme,
+    "classic",
+  );
+  assert.equal(session.document, beforeRead);
   const { xray } = await readonly.call("trace", "inspect_canvas", {
     xray: { id: accepted.result.aliases.force },
   });

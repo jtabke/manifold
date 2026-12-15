@@ -95,7 +95,7 @@ try {
   );
   await expect(page.locator(".drawing-selection")).toHaveCSS(
     "stroke",
-    "rgb(197, 162, 240)",
+    "rgb(149, 224, 233)",
   );
   await firstDrawing.press("ArrowRight");
   await firstDrawing.press("Shift+ArrowDown");

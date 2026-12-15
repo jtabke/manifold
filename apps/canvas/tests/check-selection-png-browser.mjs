@@ -104,7 +104,10 @@ try {
         if (data[i] === 239 && data[i + 1] === 229 && data[i + 2] === 250)
           selectionTint++;
         if (data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 0) black++;
-        if (data[i] === 238 && data[i + 1] === 235 && data[i + 2] === 243)
+        if (
+          (data[i] === 239 && data[i + 1] === 243 && data[i + 2] === 250) ||
+          (data[i] === 238 && data[i + 1] === 235 && data[i + 2] === 243)
+        )
           darkCanvasInk++;
         // Count colored pixels below the legend, so swatches cannot pass this check.
         if (i / 4 / image.width > 160)
@@ -287,6 +290,20 @@ try {
   const radical = page.locator(".er-region").filter({
     has: page.locator("msqrt[data-radical-painted]"),
   });
+  // Changing the palette must also repaint the embedded radical image.
+  const painted = radical.locator("msqrt[data-radical-painted]").first();
+  for (const [theme, ink] of [
+    ["Classic", "rgb(238, 235, 243)"],
+    ["Graphite", "rgb(239, 243, 250)"],
+  ]) {
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    await page.getByRole("button", { name: theme, exact: true }).click();
+    await expect
+      .poll(() =>
+        painted.evaluate((el) => el.style.getPropertyValue("--er-radical-ink")),
+      )
+      .toBe(ink);
+  }
   await open(radical);
   expect((await copy("dark")).darkCanvasInk).toBeGreaterThan(100);
   await open(radical);

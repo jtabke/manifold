@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { CanvasThemeContext, useCanvasTheme } from "./useCanvasTheme";
 import Regions from "./Regions";
 import { bootstrapCanvas, type InitialWorkspace } from "./canvasBootstrap";
 /** Recovery finishes before editors/automatic computations are mounted. */
 export default function CanvasApp() {
+  const appearance = useCanvasTheme();
   const [initial, setInitial] = useState<InitialWorkspace>();
   useEffect(() => {
     let active = true,
@@ -27,9 +29,13 @@ export default function CanvasApp() {
   }, []);
   if (!initial)
     return (
-      <main className="er-app" aria-busy="true">
+      <main className="er-app" data-theme={appearance.theme} aria-busy="true">
         <p role="status">Opening workspace…</p>
       </main>
     );
-  return <Regions initial={initial} />;
+  return (
+    <CanvasThemeContext.Provider value={appearance.theme}>
+      <Regions initial={initial} {...appearance} />
+    </CanvasThemeContext.Provider>
+  );
 }

@@ -1,0 +1,201 @@
+/* Personal appearance is scoped to the canvas, including its portaled dialogs. */
+.er-app {
+  --canvas-bg: #18171c;
+  --canvas-surface: #222027;
+  --canvas-surface-soft: #2c2833;
+  --canvas-text: #eeebf3;
+  --canvas-muted: #b7b0c3;
+  --canvas-border: #51495f;
+  --canvas-accent: #c5a2f0;
+  --canvas-accent-strong: #76509a;
+  --canvas-accent-tint: #352b43;
+  --canvas-on-accent: #ffffff;
+  --canvas-warning: #e8b47e;
+  --canvas-warning-tint: #3c2e23;
+  --canvas-danger: #f0a09b;
+  --canvas-danger-tint: #40282c;
+  --canvas-success: #97cba8;
+  --canvas-success-tint: #26382d;
+  --canvas-shadow: #00000055;
+  --canvas-backdrop: #09080db8;
+}
+
+.er-command-panel:has(> .er-theme-choices) {
+  width: 276px;
+  max-height: min(760px, calc(100dvh - 76px));
+}
+.er-theme-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 1px 3px 5px;
+}
+.er-command-panel .er-theme-choices button {
+  padding: 6px 4px;
+  gap: 4px;
+  border-color: var(--canvas-border);
+  font-size: 12px;
+}
+.er-theme-choices button img {
+  object-fit: contain;
+}
+.er-command-panel .er-theme-choices button[aria-pressed="true"] {
+  border-color: var(--canvas-accent);
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+}
+
+/* White PNGs have their own print palette, independent of CSS load order. */
+.er-app[data-theme="graphite"]:where(:not([data-png-stage="white"])) {
+  --canvas-bg: #2d333f;
+  --canvas-surface: #353c48;
+  --canvas-surface-soft: #424a59;
+  --canvas-text: #eff3fa;
+  --canvas-muted: #b8c2d1;
+  --canvas-border: #505968;
+  --canvas-accent: #95e0e9;
+  --canvas-accent-strong: #266b77;
+  --canvas-accent-tint: #384f5b;
+  --canvas-on-accent: #ffffff;
+  --canvas-warning: #ffc28c;
+  --canvas-warning-tint: #503f36;
+  --canvas-danger: #ffaba6;
+  --canvas-danger-tint: #533b43;
+  --canvas-success: #66eca2;
+  --canvas-success-tint: #28483e;
+  --canvas-shadow: #0c111c50;
+  --canvas-backdrop: #0c121cb8;
+  --graphite-raised: #3b424f;
+  --graphite-green: #2cd474;
+  --graphite-halo:
+    0 0 0 1px var(--canvas-accent), 0 0 0 4px #8ddfe91a, 0 0 16px #8ddfe913;
+  --purple: var(--canvas-accent);
+  accent-color: var(--canvas-accent);
+
+  &[data-workspace="focus"] {
+    & :is(.er-header, .canvas-tabs) {
+      background: var(--canvas-surface);
+    }
+    & .er-scenario-bar select {
+      color: var(--canvas-text);
+    }
+    & :is(.drawing-toolbar-host:not([hidden]), .canvas-tab[data-current]) {
+      background: var(--graphite-raised);
+    }
+  }
+  & :is(.lv-head, .assistant-header, .candidate-shelf > header) {
+    background: var(--graphite-raised);
+  }
+  & :is(.lv-card, .canvas-assistant) {
+    border-color: #56606f;
+    box-shadow:
+      inset 0 1px #ffffff06,
+      0 9px 26px #10182726;
+  }
+  & .candidate-shelf {
+    box-shadow: 0 -6px 22px #10182721;
+
+    & :is(.il-library, .rb-panel) {
+      scrollbar-color: var(--canvas-border) transparent;
+      scrollbar-width: thin;
+    }
+    & .rb-setup {
+      background: var(--canvas-surface);
+    }
+    & :is(.il-next, .il-footer, .rb-detail) {
+      background: var(--graphite-raised);
+    }
+    & .rb-compare {
+      background: var(--canvas-bg);
+    }
+    & .il-item[data-current="true"],
+    & .rb-ranking button[aria-pressed="true"] {
+      background: var(--graphite-raised);
+      box-shadow: var(--graphite-halo);
+    }
+    & .il-item button:first-child[aria-pressed="true"],
+    & .rb-ranking button[aria-pressed="true"],
+    & .il-tally,
+    & .il-ranked button strong {
+      color: var(--canvas-text);
+    }
+    & .il-heading strong {
+      font-size: 14px;
+    }
+    & .il-tally {
+      font-weight: 600;
+    }
+    & .il-ranked button[data-highlight="true"] {
+      background: #3b4b58;
+      box-shadow: inset 0 0 0 1px #86d9e57a;
+      color: var(--canvas-text);
+    }
+    & .il-track,
+    & .il-track em {
+      height: 5px;
+      border-radius: 1px;
+    }
+    & [data-outcome="true"] .il-track :is(em, b),
+    & .rb-ranking .rb-track i:first-child {
+      background: var(--graphite-green);
+    }
+    & .il-track i {
+      background: var(--canvas-text);
+    }
+    & .il-track b:not([data-off]) {
+      box-shadow: 0 0 0 1px var(--canvas-bg);
+    }
+    & .il-primary:hover {
+      color: var(--canvas-bg);
+      background: #b4f0f5;
+    }
+    & .il-inputs span {
+      padding-inline: 8px;
+    }
+    & .rb-ranking {
+      display: grid;
+      align-content: start;
+      grid-template-columns: minmax(0, 1fr) minmax(32px, 34%) max-content;
+      gap: 4px 12px;
+      padding: 4px;
+    }
+    & .rb-ranking button {
+      grid-column: 1 / -1;
+      grid-template-columns: subgrid;
+      column-gap: inherit;
+      border-radius: 8px;
+      padding: 10px;
+    }
+    & .rb-ranking b {
+      font-weight: 500;
+    }
+    @container candidates (min-width: 1100px) {
+      & :is(.il-library, .rb-ranking) {
+        font-size: 13px;
+      }
+      &
+        .il-library
+        :is(small, .il-conditions, .il-ranked button span:last-child) {
+        font-size: 12px;
+      }
+    }
+    @container candidates (width > 1050px) {
+      & .rb-track {
+        height: 12px;
+        border-radius: 1px;
+        /* Keep fractional end segments visible between the 5% ticks. */
+        mask-image: linear-gradient(90deg, black 0 79%, #0003 79%);
+        mask-size: 5% 100%;
+      }
+    }
+    @container candidates (max-width: 1050px) {
+      & .rb-ranking {
+        column-gap: 6px;
+        grid-template-columns: minmax(0, 1fr) minmax(30px, 23%) max-content;
+      }
+      & .rb-ranking button {
+        padding-inline: 4px;
+      }
+    }
+  }
+}
