@@ -30,6 +30,7 @@ import { customVisualHelp } from "./customVisual.ts";
 import { applyGoal, goalCurve, solveGoal } from "./goalSeek.ts";
 import { goalChecks, goalPreview } from "./goalPreview.ts";
 import { trialTarget } from "./trialTarget.ts";
+import { jointTarget } from "./jointTarget.ts";
 import {
   designSpaceHelp,
   designSpaceSchema,
@@ -733,6 +734,8 @@ export function assistantCapabilities() {
         "Pass layout: {} to inspect_canvas for a read-only preview of organizeWorkspace. Pass the same optional scope (worksheet model ID, omitted for root) and width (320–5000 world pixels) to either. layout.items follows object pagination and includes role, fixed, current geometry and proposed coordinates for each move. Inspect every page. Items with folded: true stay hidden and are arranged after visible details. Manually placed objects and groups stay fixed. Omit at when creating movable equations, notes, plots and worksheet models. Finish a new composition with organizeWorkspace in the same batch. Use placeObjects for explicit coordinates.",
       plotModel:
         "Preview a live plot's proposed model with inspect_canvas and plotModel: {plot}. Review members, equations, checks, shared sources left outside and required ports. createModelFromPlot takes the plot ID or creation alias and creates a folded worksheet model with the original plot as its response exterior. Omit name, inputs, outputs and at to use the plan. Supply complete port lists when overriding them. Use as for a model alias.",
+      jointTarget:
+        "Use inspect_canvas with jointTarget:{goals:[{output,target,unit?,tolerance?}],inputs:[{input,low,high,unit?}]} to search several inputs together. Discover drivers and units for each output with trialTarget. Use absolute positive tolerances and targets in each output's display unit, ranges in each input's authored unit. Only listed inputs can move. For a live solve combine attention.jointTarget with attention.exploration omitting focus. Inspect solutions[].matched, results, values and checks separately. Report unmatched options as near misses. A numerical search can miss solutions. To preview a solution use exploration with all returned values, held inputs and references, plus candidates.tradeSpace.scope for case checks. Keep via exploration.trial.keepInputs and reviewed saveScenario or submit all requested assignment edits as one reviewed batch.",
       trialTarget:
         "Use inspect_canvas with trialTarget:{output} to discover editable upstream inputs for a resolved worksheet equation, including equations without plots. Read unit, current and drivers. Supply target in the output display unit, optional matching unit and optional inputs:[{input,low,high,unit?}] in authored input units. Each driver varies alone and returns solutions with value, achieved output and worksheet checks. Empty solutions mean no verified match in range. Combine with an exact exploration to solve at a trial, including all held inputs. To mirror the open target use attention.trialTarget and attention.exploration without the focus flag. Preview a solution by passing its input, bounds, unit and value to exploration with the other trial values in others. Use exploration.trial.keepInputs for a reviewed saveScenario or apply the normal reviewed assignment edits. Add candidates.tradeSpace.scope separately to stress-test the exact preview.",
       exploration:
@@ -1122,6 +1125,61 @@ function inspectCandidateTradeSpace(
   return { ...comparison, check, drivers, points };
 }
 
+function targetUnit(unit: unknown) {
+  if (unit !== undefined && (typeof unit !== "string" || unit.length > 160))
+    throw Error("Use a displayed unit label of at most 160 characters.");
+  return unit;
+}
+
+function targetInputs(raw: unknown) {
+  if (!Array.isArray(raw) || !raw.length)
+    throw Error("Choose one or more distinct inputs.");
+  return raw.map((item: unknown) => {
+    const axis = object(item);
+    fields(axis, ["input", "low", "high", "unit"]);
+    const { low, high } = axis;
+    if (
+      typeof low !== "number" ||
+      typeof high !== "number" ||
+      !Number.isFinite(low) ||
+      !Number.isFinite(high) ||
+      low >= high
+    )
+      throw Error("Set finite increasing bounds for each input.");
+    return { input: text(axis.input), low, high, unit: targetUnit(axis.unit) };
+  });
+}
+
+function inspectJointTarget(page: Page, raw: unknown) {
+  const request = object(raw);
+  fields(request, ["goals", "inputs"]);
+  if (!Array.isArray(request.goals) || !request.goals.length)
+    throw Error("Choose one or more result targets.");
+  const goals = request.goals.map((item: unknown) => {
+    const goal = object(item);
+    fields(goal, ["output", "target", "unit", "tolerance"]);
+    const { target, tolerance } = goal;
+    if (typeof target !== "number" || !Number.isFinite(target))
+      throw Error("Use a finite target in the result's display unit.");
+    if (
+      tolerance !== undefined &&
+      (typeof tolerance !== "number" ||
+        !Number.isFinite(tolerance) ||
+        tolerance <= 0)
+    )
+      throw Error(
+        "Use a finite positive tolerance in the result's display unit.",
+      );
+    return {
+      output: text(goal.output),
+      target,
+      unit: targetUnit(goal.unit),
+      tolerance,
+    };
+  });
+  return jointTarget(page, { goals, inputs: targetInputs(request.inputs) });
+}
+
 /** A trial is already a complete worksheet. Keep the numerical search in
  * base input units and convert just the public request and response. */
 function inspectTrialTarget(page: Page, raw: unknown) {
@@ -1133,8 +1191,7 @@ function inspectTrialTarget(page: Page, raw: unknown) {
     (typeof target !== "number" || !Number.isFinite(target))
   )
     throw Error("Use a finite target in the result's display unit.");
-  if (inputs !== undefined && (!Array.isArray(inputs) || !inputs.length))
-    throw Error("Choose one or more distinct inputs or omit inputs.");
+  const axes = inputs === undefined ? undefined : targetInputs(inputs);
   const p = project(page);
   const inputUnit = (input: string) => {
     const q = responseQuantity(p, input);
@@ -1142,22 +1199,10 @@ function inspectTrialTarget(page: Page, raw: unknown) {
       throw Error("Choose a resolved worksheet input.");
     return worksheetInputUnit(p.statements.get(input), q);
   };
-  const ranges = inputs?.map((item: unknown) => {
-    const axis = object(item);
-    fields(axis, ["input", "low", "high", "unit"]);
-    const input = text(axis.input);
+  const ranges = axes?.map(({ input, low, high, unit }) => {
     const u = inputUnit(input);
-    if (axis.unit !== undefined && axis.unit !== u.label)
+    if (unit !== undefined && unit !== u.label)
       throw Error("Use the input's authored unit for its search range.");
-    const { low, high } = axis;
-    if (
-      typeof low !== "number" ||
-      typeof high !== "number" ||
-      !Number.isFinite(low) ||
-      !Number.isFinite(high) ||
-      low >= high
-    )
-      throw Error("Set finite increasing bounds for each input.");
     return { input, low: u.toBase(low), high: u.toBase(high) };
   });
   const result = trialTarget(page, text(request.output), target, ranges);
@@ -1206,6 +1251,7 @@ export function summarizeCanvas(
     "modelControls",
     "exploration",
     "trialTarget",
+    "jointTarget",
     "exteriorSources",
     "tabIds",
   ]);
@@ -1418,6 +1464,12 @@ export function summarizeCanvas(
       Number(limit),
     );
   }
+  const joint = Object.hasOwn(options, "jointTarget")
+    ? inspectJointTarget(
+        evaluation?.working ?? session.state,
+        options.jointTarget,
+      )
+    : undefined;
   const targeting = Object.hasOwn(options, "trialTarget")
     ? inspectTrialTarget(
         evaluation?.working ?? session.state,
@@ -1695,6 +1747,7 @@ export function summarizeCanvas(
     ...(modelControls ? { modelControls } : {}),
     ...(evaluation ? { exploration: evaluation.exploration } : {}),
     ...(targeting ? { trialTarget: targeting } : {}),
+    ...(joint ? { jointTarget: joint } : {}),
     ...(choices ? { exteriorSources: choices } : {}),
     ...(inspector ? { inspector } : {}),
     ...(xray ? { xray } : {}),

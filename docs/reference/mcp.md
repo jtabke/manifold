@@ -1251,6 +1251,57 @@ Target inspection leaves the document unchanged. Use `exploration.trial.keepInpu
 with a reviewed `saveScenario` to keep a branch or submit all requested
 assignment changes in one reviewed edit batch.
 
+### Search inputs together in Focus
+
+Read `capabilities.canvas.jointTarget`. Discover each equation’s unit and
+editable drivers with `trialTarget: {output}`. Then pass `jointTarget` to
+`inspect_canvas` with one or more distinct result IDs and the input IDs
+allowed to move. Every listed input must drive at least one goal. Omit an
+input to lock it at its worksheet or trial value. To mirror the open search,
+pass `attention.jointTarget` and the exact `attention.exploration` with its
+display-only `focus` flag removed.
+
+For a resistive heater, this read searches for settings that deliver 22.5 W
+and 1.5 A together. Replace the example IDs with the worksheet IDs.
+
+```json
+{
+  "jointTarget": {
+    "goals": [
+      { "output": "power-id", "target": 22.5, "tolerance": 0.01, "unit": "W" },
+      { "output": "current-id", "target": 1.5, "tolerance": 0.001, "unit": "A" }
+    ],
+    "inputs": [
+      { "input": "supply-id", "low": 10, "high": 20, "unit": "V" },
+      { "input": "resistance-id", "low": 4, "high": 18, "unit": "ohm" }
+    ]
+  }
+}
+```
+
+Use each output’s display unit for its target and optional positive absolute
+tolerance. Use each input’s authored unit for its increasing bounds. Unit
+labels are optional and must match when supplied. Read the effective
+`goals[].tolerance` and `inputs` from the response. The default tolerance is
+one millionth of the larger absolute value of the current result and the
+target, or one millionth of a display unit if both are zero.
+
+Review each `solutions[]` entry as one design. Its `values` give the input
+IDs, values and assignment text to use together. Inspect `results[].achieved`
+and `met` for each goal. Only `matched: true` meets every goal within its
+tolerance. Check `checks` separately for worksheet requirements and unresolved
+values. The numerical search reports `evaluations` and can miss solutions.
+A near miss or an empty list does not establish infeasibility.
+
+Preview a chosen design with a second `inspect_canvas` call. Use one returned
+input as the primary `exploration` axis, supply the other values in `others`,
+and retain any held trial inputs and references. For the example, 15 V with
+10 ohm satisfies both equations. Include `candidates.tradeSpace.scope` in
+that preview to evaluate saved study cases. The initial search and preview
+leave the worksheet unchanged. Use `exploration.trial.keepInputs` with a
+reviewed `saveScenario` or submit the requested assignment changes together
+in one document-guarded edit batch for review and a single Undo.
+
 ### Solve for a worksheet input
 
 Read `capabilities.canvas.goal`. Use `inspect_canvas` with

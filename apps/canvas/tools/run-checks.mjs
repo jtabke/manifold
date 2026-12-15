@@ -149,6 +149,7 @@ const names = [
   "check-visualization-continuity.mjs",
   "check-live-table.mjs",
   "check-goal-seek.mjs",
+  "check-joint-target.mjs",
   "check-custom-visual.mjs",
   "check-live-view.mjs",
   "check-live-view-agent.mjs",

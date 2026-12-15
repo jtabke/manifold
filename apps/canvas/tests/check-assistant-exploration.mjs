@@ -74,6 +74,23 @@ try {
     assistant.tool("sweep", "capabilities", {}).canvas.trialTarget,
     /trialTarget.*drivers.*attention.trialTarget.*exploration/,
   );
+  const jointSchema = mcpTools.find((t) => t.name === "inspect_canvas")
+    .inputSchema.properties.jointTarget;
+  assert.deepEqual(jointSchema.required, ["goals", "inputs"]);
+  assert.equal(jointSchema.additionalProperties, false);
+  assert.deepEqual(
+    jointSchema.properties.inputs,
+    targetSchema.properties.inputs,
+  );
+  const goalList = jointSchema.properties.goals;
+  assert.equal(goalList.minItems, 1);
+  assert.deepEqual(goalList.items.required, ["output", "target"]);
+  assert.equal(goalList.items.additionalProperties, false);
+  assert.equal(goalList.items.properties.tolerance.exclusiveMinimum, 0);
+  assert.match(
+    assistant.tool("sweep", "capabilities", {}).canvas.jointTarget,
+    /jointTarget.*trialTarget.*attention.jointTarget.*matched.*keepInputs/,
+  );
   const shelf = mcpTools.find((t) => t.name === "inspect_canvas").inputSchema
     .properties.candidates;
   assert.deepEqual(shelf.required, ["ids"]);
@@ -124,6 +141,11 @@ try {
     tools.find((t) => t.name === "inspect_canvas").parameters.properties
       .trialTarget,
     targetSchema,
+  );
+  assert.deepEqual(
+    tools.find((t) => t.name === "inspect_canvas").parameters.properties
+      .jointTarget,
+    jointSchema,
   );
   const solve = (trialTarget, exploration) =>
     assistant.tool("sweep", "inspect_canvas", {
@@ -362,6 +384,105 @@ try {
     "3.75 W margin",
   );
   assert.deepEqual(reproduced.trial.others, multi.trial.others);
+  // Both targets must be met on one design. At 22.5 W and 1.5 A, the
+  // heater needs 15 V and 10 ohm, with trial width and temperature held.
+  const jointRequest = {
+    goals: [
+      { output: power, target: 22.5, unit: "W", tolerance: 1e-7 },
+      { output: current, target: 1.5, unit: "A", tolerance: 1e-8 },
+    ],
+    inputs: [volts, ohms],
+  };
+  const jointSolve = (jointTarget, exploration) =>
+    assistant.tool("sweep", "inspect_canvas", {
+      jointTarget,
+      ...(exploration ? { exploration } : {}),
+    }).jointTarget;
+  // A worksheet limit can fail even when the requested goals are achieved.
+  const overLimit = jointSolve({
+    goals: [
+      { output: power, target: 25 },
+      { output: current, target: 25 / 15 },
+    ],
+    inputs: [volts, ohms],
+  });
+  assert.equal(overLimit.goals[0].current, 18);
+  assert.ok(overLimit.goals[0].tolerance > 0);
+  assert.equal(overLimit.solutions[0].matched, true);
+  assert.equal(
+    overLimit.solutions[0].checks.find((c) => c.id === check).pass,
+    false,
+  );
+  const joint = jointSolve(jointRequest, heldPoint);
+  assert.deepEqual(
+    joint.goals.map((g) => g.current),
+    [16, 1],
+  );
+  assert.deepEqual(
+    joint.inputs.map((i) => i.current),
+    [16, 16],
+  );
+  assert.ok(joint.evaluations > 0);
+  const option = joint.solutions[0];
+  assert.equal(option.matched, true);
+  assert.ok(option.results.every((r) => r.met));
+  const chosen = (id) => option.values.find((v) => v.input === id).value;
+  assert.ok(Math.abs(chosen(supply) - 15) < 1e-6);
+  assert.ok(Math.abs(chosen(resistance) - 10) < 1e-6);
+  assert.equal(option.checks.find((c) => c.id === check).pass, true);
+  const jointPreview = {
+    ...heldPoint,
+    value: chosen(supply),
+    others: [{ ...held[0], value: chosen(resistance) }, ...held.slice(1)],
+  };
+  const jointTrial = inspect(jointPreview).trial;
+  assert.equal(
+    jointTrial.rows.find((r) => r.id === power).trial.value,
+    "22.5 W",
+  );
+  assert.equal(
+    jointTrial.rows.find((r) => r.id === current).trial.value,
+    "1.5 A",
+  );
+  assert.deepEqual(jointTrial.others.slice(1), multi.trial.others.slice(1));
+  assert.equal(jointTrial.keepInputs.length, 4);
+  // Holding trial resistance at 16 ohm makes these two targets incompatible.
+  const locked = jointSolve({ ...jointRequest, inputs: [volts] }, heldPoint);
+  assert.ok(locked.solutions.length > 0);
+  assert.ok(
+    locked.solutions.every((s) => !s.matched && s.results.some((r) => !r.met)),
+  );
+  const firstGoal = jointRequest.goals[0];
+  for (const invalid of [
+    null,
+    {},
+    { ...jointRequest, apply: true },
+    ...[
+      [],
+      null,
+      [firstGoal, firstGoal],
+      [{ output: power }],
+      [{ ...firstGoal, target: "22.5" }],
+      [{ ...firstGoal, unit: "kg" }],
+      [{ ...firstGoal, unit: null }],
+      [{ ...firstGoal, output: supply }],
+      [{ ...firstGoal, run: true }],
+      ...[0, -1, Infinity, "1", null].map((tolerance) => [
+        { ...firstGoal, tolerance },
+      ]),
+    ].map((goals) => ({ ...jointRequest, goals })),
+    ...[
+      [],
+      null,
+      [volts, volts],
+      [{ ...volts, unit: "mV" }],
+      [{ ...volts, high: 10 }],
+      [{ ...volts, input: width }],
+      [{ ...volts, locked: true }],
+    ].map((inputs) => ({ ...jointRequest, inputs })),
+  ])
+    assert.throws(() => jointSolve(invalid));
+  assert.equal(session.document, doc);
   const rows = multi.trial.rows;
   assert.deepEqual(
     rows.map((r) => r.id),
@@ -475,6 +596,7 @@ try {
   }
   assert.equal(session.document, doc);
   const focusedMatches = solve(desired, focused);
+  const focusedJoint = jointSolve(jointRequest, focused);
   assistant.end("sweep");
   const mcp = createMcpCanvas(
     session,
@@ -483,6 +605,7 @@ try {
       inspect: () => ({
         workspaceStyle: "focus",
         trialTarget: desired,
+        jointTarget: jointRequest,
         exploration: activeExploration(
           session.state,
           supply,
@@ -506,6 +629,36 @@ try {
     const advertised = await mcp.call("read", "capabilities", {});
     assert.match(advertised.canvas.trialTarget, /drivers/);
     assert.deepEqual(attention.trialTarget, desired);
+    assert.match(advertised.canvas.jointTarget, /attention.jointTarget/);
+    assert.deepEqual(attention.jointTarget, jointRequest);
+    assert.deepEqual(
+      (
+        await mcp.call("read", "inspect_canvas", {
+          jointTarget: attention.jointTarget,
+          exploration: view,
+        })
+      ).jointTarget,
+      focusedJoint,
+    );
+    assert.deepEqual(
+      (
+        await mcp.call("read", "inspect_canvas", {
+          jointTarget: jointRequest,
+          exploration: live,
+        })
+      ).jointTarget,
+      joint,
+    );
+    await assert.rejects(
+      mcp.call("read", "inspect_canvas", {
+        jointTarget: { ...jointRequest, inputs: [{ ...volts, run: true }] },
+      }),
+    );
+    await assert.rejects(
+      mcp.call("read", "inspect_canvas", {
+        jointTarget: { ...jointRequest, goals: [{ ...firstGoal, unit: "kg" }] },
+      }),
+    );
     assert.deepEqual(
       (
         await mcp.call("read", "inspect_canvas", {
@@ -560,6 +713,23 @@ try {
     assistant.apply(result.id);
     return call("inspect_canvas").scenarios.find((c) => c.label === name).id;
   };
+  const jointDesign = save("Targeted design", jointTrial.keepInputs);
+  const savedJoint = call("inspect_canvas", {
+    exploration: { ...request, fromScenario: jointDesign },
+  }).exploration.trial;
+  assert.equal(
+    savedJoint.rows.find((r) => r.id === power).trial.value,
+    "22.5 W",
+  );
+  assert.equal(
+    savedJoint.rows.find((r) => r.id === current).trial.value,
+    "1.5 A",
+  );
+  session.undo();
+  assert.deepEqual(
+    call("inspect_canvas").scenarios.map((c) => c.id),
+    ["original"],
+  );
   const seed = save("Light", [
     { region: supply, text: "supply = 13 V" },
     { region: resistance, text: "resistance = 10 ohm" },
@@ -882,6 +1052,14 @@ try {
   const scope = { plot, caseIndex: "all" };
   const scoped = query({ scope, check });
   const stressed = call("inspect_canvas", scoped);
+  const testedJoint = call("inspect_canvas", {
+    ...scoped,
+    exploration: jointPreview,
+  }).candidates.tradeSpace.points[0];
+  assert.deepEqual(
+    testedJoint.cases.map((c) => c.pass),
+    [true, true, false],
+  );
   const result = stressed.candidates.tradeSpace;
   assert.deepEqual(result.scope, scope);
   assert.equal(result.check, check);
@@ -997,5 +1175,5 @@ try {
   session.dispose();
 }
 console.log(
-  "Agent exploration samples and Focus trials verified through built-in and MCP reads, including exact values, references, units, check margins, pagination and no mutations.",
+  "Agent exploration samples, joint targets and Focus trials verified through built-in and MCP reads, including exact values, references, units, check margins, pagination and no mutations.",
 );
