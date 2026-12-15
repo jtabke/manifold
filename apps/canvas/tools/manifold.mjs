@@ -15,6 +15,8 @@ Usage: manifold <command> [workspace.json] [options]
                                        Discover settings or query a saved design grid
   design-space FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J]
                                        Explore up to N designs, with optional --case, --offset and --limit
+  design-space FILE --problem ID --adaptive N [--stress] --improvements [--expansion FRACTION] [--improvement-inputs ID,ID]
+                                       Test changes to bounds or active deviations across all cases
   models FILE [--compact]              Discover models and public ports/requests
   model FILE --model ID [--compact]    Inspect one discovered model
   edit FILE --changes FILE --output FILE  Apply an atomic JSON edit batch
@@ -55,6 +57,9 @@ function parse(args) {
       "case",
       "adaptive",
       "stress",
+      "improvements",
+      "expansion",
+      "improvement-inputs",
       "reference",
       "selection",
     ],
@@ -80,7 +85,7 @@ function parse(args) {
       Object.hasOwn(options, name)
     )
       fail(`Unknown or duplicate option: ${value}`);
-    if (["json", "strict", "compact", "stress"].includes(name))
+    if (["json", "strict", "compact", "stress", "improvements"].includes(name))
       options[name] = true;
     else {
       if (!rest[i + 1] || rest[i + 1].startsWith("--"))
@@ -105,6 +110,21 @@ function parse(args) {
     if (!options[name]) fail(`Missing --${name}`);
   if (options.plot && options.problem) fail("Choose --plot or --problem.");
   if (options.stress && !options.adaptive) fail("--stress requires --adaptive");
+  if (options.improvements && !options.adaptive)
+    fail("--improvements requires --adaptive");
+  for (const name of ["expansion", "improvement-inputs"])
+    if (options[name] !== undefined && !options.improvements)
+      fail(`--${name} requires --improvements`);
+  if (options.expansion !== undefined) {
+    if (
+      !/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(options.expansion) ||
+      !Number.isFinite(Number(options.expansion))
+    )
+      fail("--expansion expects a finite nonnegative fraction");
+    options.expansion = Number(options.expansion);
+  }
+  if (options["improvement-inputs"] !== undefined)
+    options["improvement-inputs"] = options["improvement-inputs"].split(",");
   if (options.adaptive && !options.problem)
     fail("--adaptive requires --problem");
   if ((options.reference || options.selection) && !options.adaptive)
@@ -145,6 +165,9 @@ function parse(args) {
 function designPreview({
   adaptive,
   stress,
+  improvements,
+  expansion,
+  "improvement-inputs": inputs,
   reference,
   selection,
   index,
@@ -158,6 +181,12 @@ function designPreview({
         reference,
         selection,
         stress,
+        ...(improvements && {
+          improvements:
+            expansion === undefined && inputs === undefined
+              ? true
+              : { expansion, inputs },
+        }),
       },
       caseIndex,
     };

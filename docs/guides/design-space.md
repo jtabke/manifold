@@ -123,6 +123,40 @@ Use the candidate shelf to retest promising designs with fresh draws or
 additional deviations. Sampled success cannot establish a reliability
 probability or rule out an untested failure between endpoints.
 
+## Find improvements when nothing matches
+
+After an adaptive or robust search, choose **Find improvements** in the
+no-match message. Manifold tests one change at a time. It keeps every
+requirement, goal limit and case in place, even when you are viewing a
+single case. If the current search already has an all-case match, tighten a
+goal filter to explore a more demanding target.
+
+- **Lower bound** and **Upper bound** ask what happens if a component can
+  reach beyond its current design range. The scan tests the new endpoint,
+  leaving every other design input at a sampled value.
+- **Lower deviation**, **Upper deviation** and **Both deviations** ask how
+  much tighter control over one uncertain input could help. These appear
+  in a robust search. The nominal design stays fixed for each retest.
+  Verify that a process or measurement can justify the smaller deviations.
+
+Expand **Scan settings** to select inputs or change the maximum bound
+expansion. The default is 10% of each variable's span. Set it to zero to
+test only deviations. When the scan runs out of evaluations, select fewer
+inputs to spend more of the budget on those changes.
+
+Select a result to compare the original and revised worst-case scores and
+inspect the exact design inputs. Results with matches appear first, ordered
+by the fraction of the original interval changed. This ordering says
+nothing about implementation cost. The counts describe only the designs
+retested at the displayed change. Smaller changes may also work.
+
+Choose **Try change** to explore the revised problem in a temporary copy.
+A fresh search may sample different designs. Choose **Back to original** to
+return. To retain the exact example from the scan, choose **Save copy &
+design**. This saves a separate problem and scenario together in one Undo
+step. Extending a variable replaces its explicit grid ticks with a uniform
+grid of the same size. The original problem stays intact.
+
 ## Search from a plot
 
 On a live response plot choose **Investigate → Design space**. Choose an

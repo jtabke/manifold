@@ -1,5 +1,27 @@
+import { stressCapacity, type DesignStress } from "./designStress.ts";
+import {
+  MAX_DESIGN_EVALUATIONS,
+  MAX_DESIGN_CHECKS,
+} from "./designSpaceInputs.ts";
 import type { DesignPoint, DesignSpace } from "./designSpace.ts";
 import { proximity } from "./designRefinement.ts";
+
+export function adaptiveCapacity(space: DesignSpace, stress?: DesignStress) {
+  if (stress !== undefined) return stressCapacity(space, stress);
+  const cases = 1 + space.cases.length;
+  return Math.floor(
+    Math.min(
+      MAX_DESIGN_EVALUATIONS / cases,
+      MAX_DESIGN_CHECKS /
+        (cases *
+          Math.max(
+            1 + (space.objectives?.length ?? 0),
+            space.requirements.length,
+          )),
+      MAX_DESIGN_CHECKS / space.variables.length,
+    ),
+  );
+}
 
 export type SampleOrigin = "global" | "refined" | "boundary";
 type Sample = { point: DesignPoint; origin: SampleOrigin };

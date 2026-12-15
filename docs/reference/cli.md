@@ -49,6 +49,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `worksheet` | `FILE [--region ID] [--compact]` | Effective worksheet context, regions and document ID. |
 | `design-space` | `FILE [--problem ID or --plot ID] [--offset N --limit N] [--index N] [--case N or all]` | Discover problems, plots, scenarios, variables and checks. Select one problem or plot to inspect its search. |
 | `design-space` | `FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J] [--case N or all] [--offset N --limit N]` | Sample the continuous bounds of a named problem without evaluating its grid. |
+| `design-space` | `FILE --problem ID --adaptive N [--stress] --improvements [--expansion FRACTION] [--improvement-inputs ID,ID]` | Screen one change at a time when no sampled design meets every check and goal limit across all cases. |
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. |
@@ -250,6 +251,51 @@ requirements in all cases. Score filters affect inspection only. Saving creates
 a scenario without switching the active design. Add `stress: true` to
 `keepProblemDesign` to recheck the saved plan too. This requires a saved
 plan and keeps the unperturbed assignments.
+
+### Test changes to an adaptive search
+
+```sh
+manifold design-space study.manifold --problem "$id" --adaptive 128 --stress --improvements
+```
+
+This read-only screen uses every case and the saved goal limits, even in a
+single-case view. `explorer.improvements.baselineMatches` counts original
+samples satisfying all those conditions. When positive, `rows` is empty.
+Otherwise the screen revisits promising samples, varying one input at a
+time. It spends up to one additional search capacity. Read `designs` and
+`evaluations` under `explorer.improvements` for this extra work. Check
+`partial` for incomplete screening.
+
+By default, `--expansion 0.1` permits a variable bound to move outward by up
+to 10% of its span. With `--stress`, the screen can also reduce deviations.
+Use `--expansion 0` to test only those reductions. Use `--improvement-inputs`
+with one ID or comma-separated distinct IDs to restrict testing to specific
+variables or active stress inputs.
+
+Each row gives the `input`, `kind`, `fraction` and exact `before` and `after`
+ranges. For `lowerBound` or `upperBound`, the fraction is relative to the
+original variable span and the bounds use base units. For `low`, `high` or
+`both`, each affected deviation shrinks toward zero by the given fraction of
+its magnitude. Deviations use authored units.
+
+The row reports the smallest successful fraction tested or the widest
+tested change when none succeeded. Counts of `tested`, `matched` and
+`unresolved` refer to that setting. A non-null `witness` gives the original
+sample `index`, revised `inputs` in base units and all-case `scores`.
+This evidence does not establish a minimum required change or a continuous
+feasible range. Confirm the engineering assumption independently.
+
+To keep a reviewed alternative, copy `explorer.problem.space`, `explorer.limits`
+and any active `explorer.adaptive.stress`. Apply the row's `after` values to
+the matching variable or deviation range. Keep the variable's step count,
+omit explicit `samples` on an extended variable and clear `selected`,
+`reference` and `selection`. Create a separate problem via
+`saveEngineeringProblem` and use its alias with `keepProblemDesign` in the
+same guarded batch. Use the exact `witness.inputs` and add `stress: true`
+for a stressed run. Rerunning adaptive search can discover new combinations
+and may follow a different sequence of samples.
+
+### Plot studies
 
 Run `design-space FILE --plot ID` for the plot's `suggested` settings and `results`.
 Results are null until you save a search. Plot choices and suggestions are starting

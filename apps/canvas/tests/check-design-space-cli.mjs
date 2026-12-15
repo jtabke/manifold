@@ -3,7 +3,10 @@ import { mkdtemp, readFile, writeFile, rm, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { openHeadlessWorkspace } from "manifold-canvas/headless";
+import {
+  applyDesignChange,
+  openHeadlessWorkspace,
+} from "manifold-canvas/headless";
 import { editWorkspace } from "manifold-canvas/agent";
 import { runJson } from "./agent-test-cli.mjs";
 
@@ -34,6 +37,13 @@ try {
   );
   assert.equal(inputsRule.properties.stress.type, "boolean");
   assert.match(caps.discovery.adaptive, /--stress/);
+  assert.match(caps.discovery.adaptive, /--improvements/);
+  assert.match(caps.discovery.adaptive, /--improvement-inputs/);
+  assert.equal(
+    caps.discovery.adaptivePreviewSchema.properties.improvements.anyOf[1]
+      .properties.expansion.minimum,
+    0,
+  );
   assert.deepEqual(inputsRule.required, [
     "operation",
     "problem",
@@ -229,8 +239,110 @@ try {
     );
   }
   assert(sampled.explorer.summary.matched < sampled.explorer.summary.total);
+  assert.equal(sampled.explorer.improvements, undefined);
+  const successful = run([...fromProblem, "--adaptive", "8", "--improvements"]);
+  assert.equal(
+    successful.explorer.improvements.baselineMatches,
+    sampled.explorer.summary.matched,
+  );
+  assert.deepEqual(successful.explorer.improvements.rows, []);
+
+  // The original length never exceeds 3 m. The lower stress endpoint
+  // reduces its best area from 9 to 8.41 m², below the new threshold.
+  const stricter = await edit(
+    "problems.manifold",
+    "strict.manifold",
+    named.documentId,
+    [
+      {
+        operation: "saveEngineeringProblem",
+        id: problem,
+        name: "Tighter area",
+        space: discover.problems[0].space,
+        stress: plan,
+        limits: { [square]: 8.7 },
+      },
+    ],
+  );
+  const diagnosis = [
+    "design-space",
+    "strict.manifold",
+    "--problem",
+    problem,
+    "--adaptive",
+    "8",
+    "--stress",
+    "--improvements",
+  ];
+  const screened = run([
+    ...diagnosis,
+    "--expansion",
+    "0",
+    "--improvement-inputs",
+    named.aliases.length,
+  ]);
+  assert.equal(screened.documentId, stricter.documentId);
+  const { improvements } = screened.explorer;
+  assert.equal(improvements.baselineMatches, 0);
+  assert.equal(improvements.expansion, 0);
+  assert(
+    improvements.rows.every((row) =>
+      ["low", "high", "both"].includes(row.kind),
+    ),
+  );
+  const reduced = improvements.rows.find((row) => row.kind === "low");
+  assert(reduced.matched > 0);
+  assert.equal(reduced.before.low, -0.1);
+  assert.equal(reduced.after.high, 0.1);
+  assert(
+    (reduced.witness.inputs[named.aliases.length] + reduced.after.low) ** 2 >=
+      8.7,
+  );
+  const extended = run([...diagnosis, "--expansion", "0.05"]).explorer
+    .improvements;
+  const upper = extended.rows.find((row) => row.kind === "upperBound");
+  assert(upper.witness.scores[0] >= 8.7);
+  assert(upper.after.high > 3 && upper.after.high <= 3.1);
+  assert(upper.witness.inputs[named.aliases.length] <= upper.after.high);
+  const settings = applyDesignChange(
+    screened.explorer.problem.space,
+    plan,
+    upper,
+  );
+  assert.equal(settings.space.variables[0].high, upper.after.high);
+  assert.equal(screened.explorer.problem.space.variables[0].high, 3);
+  await edit("strict.manifold", "alternative.manifold", screened.documentId, [
+    {
+      operation: "saveEngineeringProblem",
+      name: "Revised area",
+      ...settings,
+      limits: screened.explorer.limits,
+      as: "revision",
+    },
+    {
+      operation: "keepProblemDesign",
+      problem: "$revision",
+      inputs: upper.witness.inputs,
+      stress: true,
+      name: "Longer part",
+    },
+  ]);
+  const alternative = run(["design-space", "alternative.manifold"]);
+  assert.deepEqual(alternative.problems[0], screened.problems[0]);
+  assert.equal(
+    alternative.problems[1].space.variables[0].high,
+    upper.after.high,
+  );
+  assert.deepEqual(alternative.problems[1].stress, plan);
+  assert.equal(alternative.scenarios.at(-1).label, "Longer part");
   for (const args of [
     ["--stress"],
+    ["--improvements"],
+    ["--adaptive", "8", "--expansion", "0.1"],
+    ["--adaptive", "8", "--improvement-inputs", named.aliases.length],
+    ["--adaptive", "8", "--improvements", "--expansion", "-1"],
+    ["--adaptive", "8", "--improvements", "--expansion", "1e999"],
+    ["--adaptive", "8", "--improvements", "--improvement-inputs", square],
     ["--adaptive", "8", "--stress", "--stress"],
     ["--reference", "0"],
     ["--selection", "0"],
@@ -551,6 +663,12 @@ try {
     const trialStress = readAdaptive({ adaptive: { budget: 4, stress } });
     assert.equal(trialStress.adaptive.evaluations, 40);
     assert.deepEqual(trialStress.adaptive.stress, stress);
+    const report = readAdaptive({
+      adaptive: { budget: 4, stress, improvements: { inputs: [x] } },
+    });
+    assert.equal(report.improvements.expansion, 0.1);
+    assert(report.improvements.rows.every((row) => row.input === x));
+    assert.equal(w.read().id, previewId);
     assert.throws(() =>
       w.keepProblemDesign(
         standalone,
@@ -581,6 +699,8 @@ try {
       { adaptive: { budget: 8, stress: true } },
       { adaptive: { budget: 8, stress: false } },
       { adaptive: { budget: 8, stress: { ...stress, samples: 1 } } },
+      { adaptive: { budget: 8, improvements: { expansion: NaN } } },
+      { adaptive: { budget: 8, improvements: { inputs: [x, x] } } },
       { adaptive: null },
     ])
       assert.throws(() => readAdaptive(invalid));

@@ -2,10 +2,18 @@ import {
   type DesignStress,
   validateDesignStress,
   stressPointEvaluator,
-  stressCapacity,
 } from "./designStress.ts";
 import { immutable } from "../notebook/immutable.ts";
-import { adaptiveSamples, type SampleOrigin } from "./adaptiveSampling.ts";
+import {
+  findDesignImprovements,
+  type ImprovementOptions,
+} from "./designImprovements.ts";
+export { adaptiveCapacity } from "./adaptiveSampling.ts";
+import {
+  adaptiveCapacity,
+  adaptiveSamples,
+  type SampleOrigin,
+} from "./adaptiveSampling.ts";
 import {
   designProblem,
   validateFilters,
@@ -18,8 +26,6 @@ import {
   evaluateProblemBaseline,
   type DesignPoint,
   type DesignSpace,
-  MAX_DESIGN_EVALUATIONS,
-  MAX_DESIGN_CHECKS,
 } from "./designSpace.ts";
 import { validateProblemDefinition } from "./designSpaceInputs.ts";
 import { describeExploration } from "./designSpaceStudy.ts";
@@ -29,28 +35,12 @@ import { responseQuantity } from "./responsePlot.ts";
 
 export type AdaptivePreview = {
   budget: number;
+  improvements?: true | ImprovementOptions;
   stress?: DesignStress;
   selected?: number;
   reference?: number;
   selection?: number[];
 };
-
-export function adaptiveCapacity(space: DesignSpace, stress?: DesignStress) {
-  if (stress !== undefined) return stressCapacity(space, stress);
-  const cases = 1 + space.cases.length;
-  return Math.floor(
-    Math.min(
-      MAX_DESIGN_EVALUATIONS / cases,
-      MAX_DESIGN_CHECKS /
-        (cases *
-          Math.max(
-            1 + (space.objectives?.length ?? 0),
-            space.requirements.length,
-          )),
-      MAX_DESIGN_CHECKS / space.variables.length,
-    ),
-  );
-}
 
 // Marginal gaps describe a single axis only. Even very small gaps can
 // coexist with large untested regions of the joint domain.
@@ -206,7 +196,14 @@ export function inspectAdaptiveDesign(
     Array.isArray(adaptive) ||
     Object.keys(adaptive).some(
       (k) =>
-        !["budget", "selected", "reference", "selection", "stress"].includes(k),
+        ![
+          "budget",
+          "selected",
+          "reference",
+          "selection",
+          "stress",
+          "improvements",
+        ].includes(k),
     )
   )
     throw Error(
@@ -248,6 +245,18 @@ export function inspectAdaptiveDesign(
       origins,
       metadata.stress,
     ),
+    ...(adaptive.improvements === undefined
+      ? {}
+      : {
+          improvements: findDesignImprovements(
+            page,
+            space,
+            result,
+            filters.limits ?? {},
+            metadata.stress,
+            adaptive.improvements,
+          ),
+        }),
     adaptive: metadata,
   };
 }

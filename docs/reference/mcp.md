@@ -1795,6 +1795,39 @@ is returned, holding every other input fixed. Unresolved samples are skipped.
 Inspect a row with `adaptive.selected` using the same budget and plan.
 These observations do not establish a continuous tolerance.
 
+If no adaptive sample meets every check and goal limit across all cases,
+add `adaptive.improvements: true` to screen individual changes to design
+bounds or active stress deviations. Use a saved problem or proposed space.
+For example, this request tests narrower deviations only for one input.
+
+```json
+{
+  "designExplorer": {
+    "problem": "<problem ID>",
+    "adaptive": {
+      "budget": 128,
+      "stress": true,
+      "improvements": { "expansion": 0, "inputs": ["<input ID>"] }
+    }
+  }
+}
+```
+
+Optional `expansion` is the maximum outward change as a fraction of each
+variable's span (default 0.1). Optional `inputs` takes distinct variable or
+active stress IDs. Read `designExplorer.improvements.baselineMatches`
+regardless of case focus. Any existing all-case match skips screening.
+Otherwise inspect `improvements.partial` and `improvements.rows` for tested
+changes, their counts and exact witnesses. See the
+[field meanings and units](cli.md#test-changes-to-an-adaptive-search).
+
+Review the engineering assumptions before proposing an alternative. In
+`prepare_edit`, create a separate problem with the row's `after` bounds or
+deviations and unchanged goal limits. Use its alias in `keepProblemDesign`
+with the row's exact `witness.inputs`, including `stress: true` for a saved
+stress plan. The original sample index identifies the starting design.
+Rerunning adaptive search can produce different samples.
+
 For a comparison, pass `adaptive: {budget: 128, selected: 4, reference: 0,
 selection: [0, 4]}` with indices observed in that run. Read `comparison`
 and `group.items`. Adaptive indices belong only to this preview. Keep them

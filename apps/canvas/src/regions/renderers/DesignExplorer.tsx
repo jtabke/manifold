@@ -20,6 +20,8 @@ import { suggestDesignSpace } from "../designSpaceStudy";
 import { designPlotHost, suggestWorksheetSpace } from "../designExplorerSetup";
 import { designGridIssue } from "../designSpaceInputs";
 import { ProblemBaseline } from "./ProblemBaseline";
+import { DesignImprovements } from "./DesignImprovements";
+import { applyDesignChange } from "../designImprovements";
 import { RobustDesignSetup } from "./RobustDesignSetup";
 import { useRobustDesign } from "./robustDesignWork";
 import type { DesignStress } from "../designStress";
@@ -183,6 +185,7 @@ function Study({
   const [stress, setStress] = useState(saved?.stress);
   const [configuration, configure] = useState<DesignSpace>();
   const [editing, edit] = useState<DesignSpace>();
+  const [improving, improve] = useState<DesignSpace>();
   const active = typeof preview === "object" ? preview.stress : undefined;
   const budget = typeof preview === "object" ? preview.budget : undefined;
   const work = useRobustDesign(page, space, stale ? undefined : active, budget);
@@ -195,6 +198,15 @@ function Study({
     "normal",
   );
   const [name, rename] = useState(saved?.name ?? "");
+  const [original, restore] = useState<{
+    space: DesignSpace;
+    stress: typeof stress;
+    limits: typeof limits;
+    name: string;
+    mode: typeof mode;
+    preview: Preview;
+  }>();
+  const [revision, revise] = useState(0);
   const [start] = useState(() => {
     if (plot) {
       try {
@@ -376,21 +388,36 @@ function Study({
               </button>
             )}
             <small>
-              {asProblem && stress && !active
-                ? "Deviations configured · Run robust search to include them."
-                : calculation?.adaptive && !form
-                  ? "Adaptive samples are temporary. Keep a design to save its inputs."
-                  : mode === "copy"
-                    ? "Save the current setup and filters independently."
-                    : plot
-                      ? "Plot study · Save as a problem to remember filters."
-                      : "Saved problems include filters, cases and references."}
+              {original
+                ? "What-if copy · The source problem stays unchanged."
+                : asProblem && stress && !active
+                  ? "Deviations configured · Run robust search to include them."
+                  : calculation?.adaptive && !form
+                    ? "Adaptive samples are temporary. Keep a design to save its inputs."
+                    : mode === "copy"
+                      ? "Save the current setup and filters independently."
+                      : plot
+                        ? "Plot study · Save as a problem to remember filters."
+                        : "Saved problems include filters, cases and references."}
             </small>
           </>
         )}
         {mode !== "normal" && (
           <button
             onClick={() => {
+              if (original) {
+                rename(original.name);
+                setSpace(original.space);
+                setLimits(original.limits);
+                setStress(original.stress);
+                setPreview(original.preview);
+                choose(original.mode);
+                revise((n) => n + 1);
+                edit(undefined);
+                restore(undefined);
+                report("");
+                return;
+              }
               rename(saved?.name ?? "");
               if (plot) {
                 setPreview("grid");
@@ -400,7 +427,7 @@ function Study({
               report("");
             }}
           >
-            Cancel
+            {original ? "Back to original" : "Cancel"}
           </button>
         )}
       </div>
@@ -491,10 +518,14 @@ function Study({
         />
       ) : (
         <ExplorerResults
-          key={active ? "robust" : calculation.adaptive ? "adaptive" : "grid"}
+          key={
+            revision +
+            (active ? "robust" : calculation.adaptive ? "adaptive" : "grid")
+          }
           problem={calculation.problem}
           result={calculation.result}
           adaptive={calculation.adaptive}
+          improve={calculation.adaptive && asProblem ? improve : undefined}
           canGrid={!calculation.issue}
           sample={asProblem ? sample : undefined}
           robust={asProblem ? configure : undefined}
@@ -520,6 +551,67 @@ function Study({
           mark={mark}
           save={save}
           checkCurrent={asProblem ? (s) => run(s, "current") : undefined}
+        />
+      )}
+      {improving && calculation?.result && calculation.adaptive && (
+        <DesignImprovements
+          page={page}
+          space={improving}
+          problem={calculation.problem}
+          result={calculation.result}
+          limits={limits}
+          stress={active}
+          stale={disabled}
+          inputs={options.inputs}
+          defaultName={suggestedName(improving)}
+          close={() => improve(undefined)}
+          accept={(change, copyName, design) => {
+            const next = applyDesignChange(improving, active, change);
+            const plan = next.stress ?? stress;
+            // A case lens can hide the conditions tested during the scan.
+            const updated = { ...next.space };
+            if (updated.focus) {
+              updated.focus = { ...updated.focus };
+              delete updated.focus.caseIndex;
+            }
+            if (design) {
+              // Let validation errors reach the active dialog. A successful
+              // save creates both records via the ordinary atomic command.
+              commit({
+                kind: "problem",
+                settings: {
+                  name: copyName,
+                  space: updated,
+                  limits,
+                  ...(plan ? { stress: plan } : {}),
+                },
+                design: design.name,
+                inputs: design.inputs,
+                ...(active ? { stress: true } : {}),
+              });
+              close();
+              return;
+            }
+            restore(
+              original ?? {
+                space: improving,
+                stress,
+                limits,
+                name,
+                mode,
+                preview,
+              },
+            );
+            rename(copyName);
+            choose("copy");
+            improve(undefined);
+            setStress(plan);
+            revise((n) => n + 1);
+            run(updated, {
+              budget: calculation.adaptive!.budget,
+              stress: next.stress,
+            });
+          }}
         />
       )}
       {configuration && (

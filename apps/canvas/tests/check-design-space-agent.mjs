@@ -505,6 +505,10 @@ console.log(
     const caps = call("capabilities");
     assert.match(caps.canvas.investigations.problems, /saveEngineeringProblem/);
     assert.match(caps.canvas.investigations.designExplorer, /adaptive/);
+    assert.match(
+      caps.canvas.investigations.designExplorer,
+      /adaptive.improvements/,
+    );
     assert.match(caps.canvas.investigations.problems, /keepProblemDesign/);
     for (const name of [
       "saveEngineeringProblem",
@@ -813,6 +817,97 @@ console.log(
     const [configured] = list().items;
     assert.deepEqual(configured.stress, stress);
     assert.equal(configured.stressMaximum, Math.floor(100000 / 14));
+    // The saved nominal view contains passes. Its reduced case caps area
+    // below the goal. No alteration to the width can change that cap.
+    const savedRequest = { budget: 8, stress: true, improvements: true };
+    const savedReport = explore({ problem, adaptive: savedRequest });
+    assert(savedReport.summary.matched > 0);
+    assert.equal(savedReport.improvements.baselineMatches, 0);
+    assert(savedReport.improvements.rows.length > 0);
+    assert(
+      savedReport.improvements.rows.every(
+        (row) => !row.witness && !row.matched,
+      ),
+    );
+    assert.deepEqual(
+      explore({ problem, adaptive: savedRequest, caseIndex: -1 }).improvements,
+      savedReport.improvements,
+    );
+    assert.deepEqual(
+      explore({ space, limits, adaptive: { ...savedRequest, stress } })
+        .improvements,
+      savedReport.improvements,
+    );
+    const narrow = {
+      ...space,
+      variables: [{ ...space.variables[0], high: 1.8 }],
+    };
+    const tighter = { [area]: 3.01 };
+    const options = { expansion: 0, inputs: [width] };
+    const request = {
+      space: narrow,
+      limits: tighter,
+      adaptive: { budget: 8, stress, improvements: options },
+    };
+    const trial = explore(request);
+    assert.equal(trial.improvements.baselineMatches, 0);
+    const reduced = trial.improvements.rows.find((row) => row.kind === "low");
+    assert.equal(reduced.input, width);
+    assert(reduced.tested >= reduced.matched && reduced.matched > 0);
+    assert(reduced.after.low > -0.1 && reduced.after.low <= 0);
+    assert.equal(reduced.after.high, 0.1);
+    assert(reduced.witness.scores[0] >= 3.01);
+    const changed = {
+      ...stress,
+      ranges: [{ ...stress.ranges[0], ...reduced.after }],
+    };
+    const revised = explore({
+      ...request,
+      adaptive: { budget: 8, stress: changed },
+    });
+    assert(revised.summary.matched > 0);
+    assert.deepEqual(list().items[0], configured);
+    const beforeRevision = session.state;
+    const alternative = prepare(
+      {
+        operation: make.operation,
+        name: "New tolerance",
+        as: "revision",
+        space: narrow,
+        limits: tighter,
+        stress: changed,
+      },
+      {
+        operation: "keepProblemDesign",
+        problem: "$revision",
+        inputs: reduced.witness.inputs,
+        name: "Adjusted design",
+        stress: true,
+      },
+    );
+    assert.equal(session.state, beforeRevision);
+    assistant.apply(alternative.id);
+    const revisedProblem = list().items.find((p) => p.name === "New tolerance");
+    assert.deepEqual(revisedProblem.stress, changed);
+    assert.deepEqual(revisedProblem.limits, tighter);
+    assert.equal(session.state.contexts.at(-1).label, "Adjusted design");
+    session.undo();
+    assert.deepEqual(session.state, beforeRevision);
+    for (const improvements of [
+      null,
+      false,
+      1,
+      [],
+      { extra: 1 },
+      { expansion: -1 },
+      { expansion: "0.2" },
+      { inputs: [] },
+      { inputs: [area] },
+      { inputs: [width, width] },
+    ])
+      assert.throws(() =>
+        explore({ problem, adaptive: { ...savedRequest, improvements } }),
+      );
     const tested = explore(stressed);
     assert.deepEqual(tested.adaptive.stress, stress);
     assert.equal(tested.adaptive.evaluations, 112);

@@ -61,6 +61,26 @@ evaluated and all other design inputs are equal. Keep goal filters separate
 from feasibility during sampling and revalidation. A robust Keep operation
 requires the saved plan and repeats the stress evaluation before saving.
 
+### Screening changes to a problem
+
+When no adaptive sample matches all checks and score limits, use one extra
+adaptive evaluation budget to screen changes to individual variable bounds
+and uncertainty intervals. Prioritize nearby misses across distinct patterns
+of failing checks, goals and cases. Retest actual coordinates against the
+same case overrides, requirements and score limits. Retain the common random
+draws, units, endpoint policy and seed for robust tests.
+
+Test outer changes and interior values, then bisect successful changes as
+the budget permits. Record only evaluated results. Keep incomplete scans
+and unresolved readings visible. A successful change is sufficient for its
+witness under the tested conditions. An unsuccessful probe cannot rule out
+an untested point or establish the minimum necessary change.
+
+Expose the same read-only scan on the live canvas, SDK and file CLI. A
+temporary copy can rerun the full sampler. Saving the witness reuses guarded
+problem creation and exact candidate Keep in one transaction. The witness
+belongs to the modified problem and must never silently change the source.
+
 ### Plot studies and shared evaluation
 
 Keep supporting settings on existing live plot investigations. Use stable

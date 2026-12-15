@@ -52,6 +52,13 @@ or recovering errors. For TypeScript integrations use the
    `selected.neighbors` for single-input changes that switch whether a sample
    meets checks and limits. Avoid inferring a continuous tolerance. Ordinary
    previews omit these variations.
+   If no adaptive design meets every case, check and goal limit, add
+   `--improvements` or `adaptive.improvements: true`. Review
+   `improvements.rows` and `improvements.partial` under the explorer.
+   Use `--expansion 0` with `--stress` to test only narrower deviations.
+   Verify revised assumptions independently. Preserve the original problem
+   and limits. Save reviewed changes on a separate problem and use its alias
+   with `keepProblemDesign`, exact `witness.inputs` and the same stress plan.
    On the live canvas, use MCP `inspect_canvas` with `{"xray":{"id":"OBJECT_ID"}}`
    to follow dependencies and checks through folded math. Pass a returned row ID to
    continue. These values describe the active worksheet scenario, not a plot probe.

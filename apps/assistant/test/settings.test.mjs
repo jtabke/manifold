@@ -174,6 +174,12 @@ test("read-only inspection discovers point and case previews for linked design v
   assert.deepEqual(saved, { const: true });
   assert.deepEqual(plan.required, ["samples", "seed", "ranges"]);
   assert.equal(plan.properties.ranges.items.additionalProperties, false);
+  const [defaults, options] = adaptive.properties.improvements.anyOf;
+  assert.deepEqual(defaults, { const: true });
+  assert.equal(options.additionalProperties, false);
+  assert.equal(options.properties.expansion.minimum, 0);
+  assert.equal(options.properties.inputs.minItems, 1);
+  assert.equal(options.properties.inputs.uniqueItems, true);
   const mcp = mcpTools.find((tool) => tool.name === "inspect_canvas");
   assert.deepEqual(mcp.inputSchema.properties.designExplorer, explorer);
   assert.deepEqual(

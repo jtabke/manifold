@@ -204,6 +204,33 @@ the same checks, save that plan on the problem first and call
 Inside a transaction use `edits.keepProblemDesign(id, inputs, name, true)`.
 The [file contract](cli.md#design-space) describes deviations, units and budgets.
 
+When no sampled design meets all checks and goal limits across every case,
+set `adaptive.improvements` to `true` or an `ImprovementOptions` object.
+The optional `expansion` is a nonnegative fraction of each variable span
+(default 0.1). Optional `inputs` restricts the search to distinct variable
+or active deviation IDs. Use `expansion: 0` with stress to test only narrower
+deviations. Check `explorer.improvements.partial` for incomplete screening.
+See the [row fields and units](cli.md#test-changes-to-an-adaptive-search).
+
+The headless entry point exports `applyDesignChange`, `DesignChange` and
+`ImprovementRow`. To prepare revised settings for review, pass a successful
+row and the original space and active plan. This leaves the workspace unchanged.
+
+```ts
+import { applyDesignChange } from "manifold-canvas/headless";
+
+const { space, stress } = applyDesignChange(
+  explorer.problem.space,
+  explorer.adaptive.stress,
+  row,
+);
+const settings = { name: "Revised study", space, stress, limits: explorer.limits };
+```
+
+After review, create a new problem with these settings. Use the exact
+`row.witness.inputs` and recheck the saved stress plan, when present, in
+the same transaction. A fresh search may follow different sample indices.
+
 ## Discovery and errors
 
 `models()` and `describeModel(item)` return immutable snapshots for the current baseline.

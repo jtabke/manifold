@@ -25,6 +25,12 @@ import type { DesignSpace } from "./regions/designSpaceInputs.ts";
 export type { DesignStress } from "./regions/designStress.ts";
 export type { AdaptiveQuery } from "./regions/adaptiveQuery.ts";
 export type { AdaptivePreview } from "./regions/adaptiveDesign.ts";
+export {
+  applyDesignChange,
+  type DesignChange,
+  type ImprovementOptions,
+  type ImprovementRow,
+} from "./regions/designImprovements.ts";
 export type { DesignPreview } from "./regions/designSpaceStudy.ts";
 export type { DesignSpace } from "./regions/designSpaceInputs.ts";
 export type {

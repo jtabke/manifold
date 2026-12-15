@@ -21,6 +21,7 @@ type Props = {
   canGrid: boolean;
   sample?: (space: DesignSpace) => void;
   robust?: (space: DesignSpace) => void;
+  improve?: (space: DesignSpace) => void;
   cancelExtension?: () => void;
   extend: (budget: number) => void;
   asProblem: boolean;
@@ -277,7 +278,9 @@ function Guidance({
   limit,
   reset,
   changeCase,
+  improve,
 }: Context & {
+  improve?: () => void;
   limit: Limit;
   reset: () => void;
   changeCase: (i: number) => void;
@@ -295,12 +298,18 @@ function Guidance({
   const alternative = result.cases.findIndex(
     (c, i) => i !== caseIndex && c.passed > 0,
   );
+  const find = improve && (
+    <button className="dw-primary" onClick={improve}>
+      Find improvements
+    </button>
+  );
   if (passed && !ranked.length)
     return (
       <div className="dw-hint" role="status">
         <b>No designs meet these filters.</b> {passed} pass the checks before
         filtering.
         <div className="dw-actions">
+          {find}
           {matches.goals.map(
             ({ id, relief }, i) =>
               relief !== null && (
@@ -316,7 +325,16 @@ function Guidance({
         </div>
       </div>
     );
-  if (ranked.length) return null;
+  if (ranked.length)
+    return find ? (
+      <div className="dw-hint">
+        <b>No sampled design meets the checks and filters across all cases.</b>
+        <div className="dw-actions">
+          {find}
+          <button onClick={() => changeCase(-1)}>View all cases</button>
+        </div>
+      </div>
+    ) : null;
   return (
     <div className="dw-hint">
       <b>
@@ -349,14 +367,15 @@ function Guidance({
       ) : (
         "Inspect the margins or edit the search ranges."
       )}
-      {alternative >= 0 && (
-        <div>
+      <div className="dw-actions">
+        {find}
+        {alternative >= 0 && (
           <button onClick={() => changeCase(alternative)}>
             Explore {result.cases[alternative].name} ·{" "}
             {result.cases[alternative].passed} pass
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
@@ -627,6 +646,7 @@ export function ExplorerResults({
   canGrid,
   sample,
   robust,
+  improve,
   cancelExtension,
   extend,
   asProblem,
@@ -648,6 +668,17 @@ export function ExplorerResults({
   const matches = useMemo(
     () => exploreDesigns(problem, result, filters),
     [problem, result, filters],
+  );
+  // A case lens can match the filters even when the same designs miss
+  // them in another case. Improvement tests always cover every case.
+  const needsImprovement = useMemo(
+    () =>
+      improve &&
+      !stale &&
+      !(
+        caseIndex === -1 ? matches : exploreDesigns(problem, result, { limits })
+      ).ranked.length,
+    [improve, stale, caseIndex, matches, problem, result, limits],
   );
   const [selected, pick] = useState(
     (adaptive ? matches.ranked[0] : space.selected) ??
@@ -822,7 +853,15 @@ export function ExplorerResults({
           onSelect={select}
           onLimit={limit}
         />
-        <Guidance {...context} limit={limit} reset={reset} changeCase={focus} />
+        <Guidance
+          {...context}
+          limit={limit}
+          reset={reset}
+          changeCase={focus}
+          improve={
+            needsImprovement && improve ? () => improve(current) : undefined
+          }
+        />
         <div className="dw-caption">
           <span>
             {matches.failed.toLocaleString()} failed · {matches.unresolved}{" "}
