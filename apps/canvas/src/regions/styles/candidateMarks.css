@@ -18,6 +18,7 @@
   position: absolute;
   transform: translate(-50%, -50%);
 }
+.er-app button[data-candidate-mark][data-status="passed"],
 .er-app button[data-candidate-mark][data-status="frontier"] {
   --mark-ink: var(--canvas-success);
 }

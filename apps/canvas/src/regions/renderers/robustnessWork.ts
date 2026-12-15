@@ -27,6 +27,7 @@ function job(
   trial?: Page,
 ): RobustnessJob {
   const keep = new Set(ids);
+  keep.add(page.active);
   const { texts } = project(page);
   return {
     ids,

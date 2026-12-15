@@ -160,8 +160,28 @@ function Comparison({
   draft,
 }: Props & { options: Options; draft: RobustnessDraft }) {
   const { ids, page, editVariations, trade, robustness } = shelf;
-  const [optimizing, optimize] = useState(false);
-  const [axes, editAxes] = useState<DesignAxis[]>([]);
+  const saved = shelf.replay?.entry.request;
+  const [restore, setRestore] = useState(() =>
+    saved &&
+    !shelf.replay?.compare &&
+    saved.plot === scope.plot &&
+    "from" in saved
+      ? saved
+      : undefined,
+  );
+  const [optimizing, optimize] = useState(!!restore);
+  const [axes, editAxes] = useState<DesignAxis[]>(
+    () =>
+      restore?.inputs.map((a) => ({
+        input: a.input,
+        label:
+          options.inputs.find((v) => v.input === a.input)?.label ??
+          "Unavailable",
+        unit: a.unit ?? "",
+        low: String(a.low),
+        high: String(a.high),
+      })) ?? [],
+  );
   const { ranges } = draft;
   const { inputs, outputs, objective } = options;
   const count = ids.length + Number(!!trial);
@@ -192,6 +212,12 @@ function Comparison({
       robustness.current = undefined;
     };
   }, [robustness, request, result]);
+  const { setCapture } = shelf;
+  useLayoutEffect(() => {
+    if (optimizing) return;
+    setCapture(result ? request : undefined);
+    return () => setCapture(undefined);
+  }, [result, request, optimizing, setCapture]);
   const edit = (next: Partial<RobustnessDraft>) =>
     editVariations({ ...draft, ...next });
   const available = inputs.filter(
@@ -406,7 +432,11 @@ function Comparison({
           base={result ? request : undefined}
           issue={issue}
           options={options}
-          close={() => optimize(false)}
+          restore={restore}
+          close={() => {
+            setRestore(undefined);
+            optimize(false);
+          }}
         />
       ) : ranked && selected && result && request ? (
         <>

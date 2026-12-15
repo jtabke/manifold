@@ -958,8 +958,8 @@ Only explicit save or accept actions change the document.
 In **Focus → Candidates → Trade space**, choose a saved stress test, then
 **Robustness**. Pick a case or all cases. The comparison includes visible
 designs and the current trial. It leaves each design fixed and runs in
-the background. This setup is temporary and separate from the saved
-Design Space's nominal uncertainty sampling.
+the background. Choose **Save investigation** to keep the setup. It is
+separate from the Design Space's nominal uncertainty sampling.
 
 1. Choose an output and optionally require a minimum or maximum in its
    display unit. **Checks only** uses the saved requirements. Each draw
@@ -1025,8 +1025,8 @@ overlap, and the search budget may leave some reversals untested.
 
 **Try design** previews the proposal alongside the candidates, keeping
 the starting design's other assignments. **Save candidate** keeps that
-alternative without replacing the working design. The search settings are
-temporary. **Ask** lets the agent inspect the same search and explain the
+alternative without replacing the working design. **Save investigation**
+keeps the search settings. **Ask** lets the agent inspect the same search and explain the
 trade-offs without editing the worksheet.
 
 ### Find which assumptions affect a design
@@ -1061,6 +1061,43 @@ action changes saved study bounds or tolerances. Use **Save candidate**
 to keep a design. **Ask** lets an agent inspect the same results, replay
 the inputs and explain the trade-offs. Return to **Optimize** to revise
 the nominal bounds. Changing a test setting clears the diagnosis.
+
+### Save and revisit an engineering question
+
+In **Focus**, open **Candidates → Investigations**. **New** starts a
+robustness comparison on a saved Design Space. Choose a plot first if
+the worksheet has several. You can also start from a comparison,
+optimization or assumption check that you have already run.
+
+1. Once results are ready, choose **Save** in the candidate shelf.
+   Name the investigation and optionally record a finding or a question.
+   The workspace keeps the selected designs, case scope, output, target,
+   sampling settings, deviation ranges and any search bounds. To start a
+   saved search from a live trial, save the trial as a candidate and
+   select it first. Temporary trial values are excluded.
+2. Open **Investigations** on the Focus tab bar to return to the library.
+   Select a question to compare its saved designs against the current
+   worksheet. Results are recalculated. The saved note is your original
+   text and can become outdated. An unavailable study reports the
+   dependency to review, such as a missing case or a changed unit.
+3. Review the worst output across the baseline, draws and enabled
+   extremes. A pass requires every selected check and any target to
+   hold throughout the test. The vertical mark shows the target. When
+   distant values hide differences, **Near target** zooms the linear
+   scale and marks off-scale values with arrows. Toggle to **Full scale**
+   to include them. Select a design or its linked mark on a plot to
+   inspect its limiting case. Plot positions use worksheet coordinates.
+4. **Inspect design** opens the detailed comparison. Use the play button
+   on a saved question to rerun its full analysis. Changing the settings
+   leaves the saved version intact until you choose **Save → Update
+   investigation**. To compare another assumption, give the revision a
+   new name and choose **Save as new**. Removing an investigation leaves
+   its candidates and worksheet intact. Save, update and removal support
+   workspace Undo.
+
+Named investigations travel with the native workspace. Shared plot and
+live view reports omit these settings and notes. Agents can
+[inspect, rerun and edit investigations](../reference/mcp.md#save-and-rerun-candidate-investigations).
 
 ### Display units and read response plots
 

@@ -6,7 +6,11 @@ import type {
   RobustnessRequest,
   robustnessInputs,
 } from "../candidateRobustness";
-import type { RobustSearchRequest, robustSearch } from "../robustSearch";
+import type {
+  AssumptionRequest,
+  RobustSearchRequest,
+  robustSearch,
+} from "../robustSearch";
 import { project } from "../worksheetProjection";
 import { responseQuantity } from "../responsePlot";
 import { worksheetInputUnit } from "../worksheetInputUnit";
@@ -23,6 +27,7 @@ type Props = {
   trial?: Page;
   base?: RobustnessRequest;
   issue?: string;
+  restore?: RobustSearchRequest | AssumptionRequest;
   options: Inputs;
   axes: DesignAxis[];
   edit: (axes: DesignAxis[]) => void;
@@ -266,6 +271,7 @@ export function RobustOptimizer({
   shelf,
   trial,
   base,
+  restore,
   issue,
   options,
   axes,
@@ -274,7 +280,10 @@ export function RobustOptimizer({
 }: Props) {
   const { trade, page, ids, robustRequest } = shelf;
   const from = trade.selectedId;
-  const [diagnosing, diagnose] = useState(false);
+  const [discovery, restoreDiscovery] = useState(() =>
+    restore && "expansion" in restore ? restore : undefined,
+  );
+  const [diagnosing, diagnose] = useState(!!discovery);
   const [sent, run] = useState<RobustSearchRequest>();
   const [notice, report] = useState("");
   const pane = useRef<HTMLDivElement>(null);
@@ -282,6 +291,13 @@ export function RobustOptimizer({
     () => prepare(axes, options, from, base),
     [axes, options, from, base],
   );
+  const launch = useRef(!!restore && !discovery);
+  useLayoutEffect(() => {
+    if (launch.current && request) {
+      launch.current = false;
+      run(request);
+    }
+  }, [request]);
   const active = sent === request ? sent : undefined;
   const reply = useRobustnessWork(page, ids, active, trial);
   const result =
@@ -305,6 +321,12 @@ export function RobustOptimizer({
       robustRequest.current = undefined;
     };
   }, [result, active, robustRequest, diagnosing]);
+  const { setCapture } = shelf;
+  useLayoutEffect(() => {
+    if (diagnosing) return;
+    setCapture(result ? active : undefined);
+    return () => setCapture(undefined);
+  }, [result, active, diagnosing, setCapture]);
   if (diagnosing)
     return (
       <AssumptionDiscovery
@@ -313,7 +335,11 @@ export function RobustOptimizer({
         options={options}
         base={request}
         issue={error ?? issue}
-        back={() => diagnose(false)}
+        restore={discovery}
+        back={() => {
+          restoreDiscovery(undefined);
+          diagnose(false);
+        }}
         close={close}
       />
     );

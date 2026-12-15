@@ -16,6 +16,7 @@ type Inputs = ReturnType<typeof robustnessInputs>;
 type Props = {
   shelf: ReturnType<typeof useCandidateShelf>;
   base?: RobustSearchRequest;
+  restore?: AssumptionRequest;
   issue?: string;
   options: Inputs;
   trial?: Page;
@@ -240,6 +241,7 @@ function Outcome({
 
 export function AssumptionDiscovery({
   shelf,
+  restore,
   base,
   issue,
   options,
@@ -248,16 +250,29 @@ export function AssumptionDiscovery({
   close,
 }: Props) {
   const { page, ids, assumptions } = shelf;
-  const [percent, setPercent] = useState("10");
+  const initialPercent = restore
+    ? String(Number((restore.expansion * 100).toPrecision(15)))
+    : "10";
+  const [percent, setPercent] = useState(initialPercent);
   const [sent, run] = useState<AssumptionRequest>();
   const [notice, report] = useState("");
   const panel = useRef<HTMLElement>(null);
   const pane = useRef<HTMLDivElement>(null);
   const request = useMemo(() => {
-    const expansion = Number(percent) / 100;
+    const expansion =
+      restore && percent === initialPercent
+        ? restore.expansion
+        : Number(percent) / 100;
     if (!base || !Number.isFinite(expansion) || expansion <= 0) return;
     return { ...base, expansion };
-  }, [base, percent]);
+  }, [base, percent, restore, initialPercent]);
+  const launch = useRef(!!restore);
+  useLayoutEffect(() => {
+    if (launch.current && request) {
+      launch.current = false;
+      run(request);
+    }
+  }, [request]);
   const active = request === sent ? sent : undefined;
   const reply = useRobustnessWork(page, ids, active, trial);
   const running = !!active && !reply;
@@ -269,14 +284,17 @@ export function AssumptionDiscovery({
       : reply && "error" in reply
         ? reply.error
         : undefined;
+  const { setCapture } = shelf;
   useLayoutEffect(() => {
     assumptions.current = result ? active : undefined;
+    setCapture(assumptions.current);
     report("");
     if (result) pane.current?.scrollIntoView({ block: "nearest" });
     return () => {
       assumptions.current = undefined;
+      setCapture(undefined);
     };
-  }, [result, active, assumptions]);
+  }, [result, active, assumptions, setCapture]);
   useLayoutEffect(() => {
     panel.current?.scrollIntoView({ block: "start" });
   }, []);

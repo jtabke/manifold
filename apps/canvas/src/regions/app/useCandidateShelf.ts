@@ -1,4 +1,11 @@
 import {
+  saveInvestigation,
+  removeInvestigation,
+  savedInvestigations,
+  resolveInvestigation,
+  type SavedInvestigation,
+} from "../savedInvestigations";
+import {
   robustTrial,
   type RobustSearchRequest,
   type AssumptionRequest,
@@ -7,6 +14,7 @@ import type { RobustnessDraft } from "../renderers/robustnessWork";
 import type { RobustnessRequest } from "../candidateRobustness";
 import type { BoundaryRequest } from "../jointBoundary";
 import type { JointRequest } from "../jointTarget";
+import { useInvestigationPreview } from "./useInvestigationPreview";
 import { useTradeSpace } from "./useTradeSpace";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Page, RegionSession } from "../document";
@@ -28,6 +36,9 @@ export type ShelfView = {
   filter: "all" | "quantity" | "equation" | "constraint";
   query: string;
   selected?: string[];
+  library?: boolean;
+  exact?: boolean;
+  hideTrial?: boolean;
 };
 const initial: ShelfView = { open: false, filter: "all", query: "" };
 
@@ -141,6 +152,16 @@ export function useCandidateShelf({
   const [variations, editVariations] = useState<RobustnessDraft>();
   const version = session.document;
   const [view, setView] = useState<ShelfView>(initial);
+  const [capture, setCapture] = useState<SavedInvestigation["request"]>();
+  const [selectedInvestigation, selectInvestigation] = useState<string>();
+  const [replay, setReplay] = useState<{
+    entry: SavedInvestigation;
+    serial: number;
+    compare?: boolean;
+  }>();
+  const studies = useMemo(() => savedInvestigations(page), [page]);
+  const browsing =
+    studies.find((s) => s.id === selectedInvestigation) ?? studies[0];
   const [history, setHistory] = useState<
     { trial: TrialSnapshot; display: TrialDisplay }[]
   >([]);
@@ -151,10 +172,17 @@ export function useCandidateShelf({
     if (!active) {
       setHistory((h) => (h.length ? [] : h));
       saved.current = new WeakSet();
+      setView((v) => (v.hideTrial ? { ...v, hideTrial: false } : v));
     } else if (narrow()) setView((v) => ({ ...v, open: false }));
   }, [active]);
-  const ids = useMemo(
-    () => [
+  const ids = useMemo(() => {
+    if (view.exact && view.selected) {
+      const available = view.selected.filter((id) =>
+        page.contexts.some((c) => c.id === id),
+      );
+      if (available.length) return available;
+    }
+    return [
       page.active,
       ...page.contexts
         .map((c) => c.id)
@@ -164,15 +192,20 @@ export function useCandidateShelf({
             id !== page.active &&
             (!view.selected || view.selected.includes(id)),
         ),
-    ],
-    [page.active, page.contexts, view.selected],
-  );
+    ];
+  }, [page.active, page.contexts, view.selected, view.exact]);
   const open = enabled && view.open;
+  const preview = useInvestigationPreview(
+    page,
+    ids,
+    open && view.library ? browsing : undefined,
+  );
+  const visibleTrial = snapshot && !view.hideTrial ? working : undefined;
   const trade = useTradeSpace(
     page,
     ids,
     open,
-    snapshot ? working : undefined,
+    visibleTrial,
     display?.input,
     display?.output,
   );
@@ -184,6 +217,93 @@ export function useCandidateShelf({
       throw Error("The worksheet changed. Review the design again.");
     if (busy())
       throw Error("Finish the current edit before changing candidates.");
+  };
+  const library = (shown: boolean, id?: string) => {
+    if (id) selectInvestigation(id);
+    setView((v) => ({ ...v, open: true, library: shown }));
+  };
+  const currentStudy =
+    (trade.robust &&
+      studies.find(
+        (s) =>
+          s.id === replay?.entry.id && s.request.plot === trade.scope?.plot,
+      )) ||
+    undefined;
+  const storeStudy = (name: string, note: string, id?: string) => {
+    check();
+    if (
+      !capture ||
+      capture !==
+        (assumptions.current ?? robustRequest.current ?? robustness.current)
+    )
+      throw Error("Run the current settings before saving this investigation.");
+    const key = saveInvestigation(session, {
+      id,
+      name,
+      note,
+      ids,
+      request: capture,
+    });
+    saved.current.add(session.document);
+    library(true, key);
+  };
+  const removeStudy = (id: string) => {
+    check();
+    removeInvestigation(session, id);
+    saved.current.add(session.document);
+  };
+  const startStudy = (plot: string) => {
+    check();
+    setReplay(undefined);
+    editVariations(undefined);
+    trade.investigate({ plot, caseIndex: "all" }, undefined, page.active);
+    trade.setRobust(true);
+    setView((v) => ({
+      ...v,
+      open: true,
+      library: false,
+      hideTrial: false,
+      exact: false,
+    }));
+  };
+  const runStudy = (savedStudy: SavedInvestigation, compareId?: string) => {
+    check();
+    const entry = resolveInvestigation(page, savedStudy);
+    const r = entry.request;
+    const { plot, caseIndex } = r;
+    const from = "from" in r ? r.from : entry.ids[0];
+    editVariations({
+      plot,
+      output: r.output,
+      mode: r.target?.mode ?? "checks",
+      target: r.target ? String(r.target.value) : "",
+      targetUnit: r.target?.unit,
+      samples: String(r.samples),
+      seed: String(r.seed),
+      corners: r.corners,
+      ranges: r.ranges.map((a) => ({
+        input: a.input,
+        unit: a.unit ?? "",
+        low: String(a.low),
+        high: String(a.high),
+      })),
+    });
+    trade.investigate({ plot, caseIndex }, undefined, compareId ?? from);
+    trade.setRobust(true);
+    selectInvestigation(entry.id);
+    setReplay((last) => ({
+      entry,
+      serial: (last?.serial ?? 0) + 1,
+      ...(compareId ? { compare: true } : {}),
+    }));
+    setView((v) => ({
+      ...v,
+      open: true,
+      library: false,
+      selected: entry.ids,
+      exact: true,
+      hideTrial: !!snapshot,
+    }));
   };
   const save = (name: string) => {
     check();
@@ -242,6 +362,7 @@ export function useCandidateShelf({
     if (snapshot && display)
       setHistory((h) => [...h, { trial: snapshot, display }]);
     resume(trial);
+    setView((v) => (v.hideTrial ? { ...v, hideTrial: false } : v));
     update({
       input: trial.proposal.input,
       output: optimization?.output ?? display?.output,
@@ -286,7 +407,8 @@ export function useCandidateShelf({
   ) => {
     if (inputs) explore(inputs);
     trade.investigate(scope, checkId, inputs ? "trial" : id);
-    setView((v) => ({ ...v, open: true }));
+    setReplay(undefined);
+    setView((v) => ({ ...v, open: true, library: false, hideTrial: false }));
   };
   const tryTarget = (
     points: { input: string; value: number }[],
@@ -357,6 +479,19 @@ export function useCandidateShelf({
     boundary,
     tryTarget,
     tryRobust,
+    studies,
+    browsing,
+    preview,
+    library,
+    currentStudy,
+    runStudy,
+    storeStudy,
+    removeStudy,
+    startStudy,
+    visibleTrial,
+    capture,
+    setCapture,
+    replay,
     robustRequest,
     assumptions,
     robustness,
@@ -383,9 +518,16 @@ export function useCandidateShelf({
     attention: open
       ? {
           open: true,
-          scenarioIds: ids,
-          selected: trade.selectedId,
-          ...(trade.attention ? { tradeSpace: trade.attention } : {}),
+          ...(view.library && browsing
+            ? { investigationId: browsing.id, scenarioIds: browsing.ids }
+            : {
+                scenarioIds: ids,
+                ...(currentStudy && { investigationId: currentStudy.id }),
+              }),
+          selected: view.library ? preview.link?.selected : trade.selectedId,
+          ...(!view.library && trade.attention
+            ? { tradeSpace: trade.attention }
+            : {}),
           filter: view.filter,
           query: view.query,
           ...(display?.referenceId ? { referenceId: display.referenceId } : {}),

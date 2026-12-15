@@ -8,6 +8,7 @@ import {
 import { readWorkspace } from "./browser-workspace.mjs";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
 import { setDesignSpace } from "../src/regions/designSpaceEdits.ts";
+import { saveInvestigation } from "../src/regions/savedInvestigations.ts";
 import { RegionSession } from "../src/regions/document.ts";
 
 await withCanvasBrowser(async (browser) => {
@@ -25,16 +26,46 @@ await withCanvasBrowser(async (browser) => {
   });
   const plot = session.addPlot(power, supply);
   session.move(plot, { x: 500, y: 60 });
-  setDesignSpace(session, plot, {
+  const space = {
     variables: [{ id: supply, low: 10, high: 20, steps: 2 }],
     objective: { id: power, mode: "max" },
     requirements: [limit],
     cases: [{ name: "Low resistance", inputs: { [resistance]: 5 } }],
-  });
+  };
+  setDesignSpace(session, plot, space);
   const model = session.createModelFromPlot(plot, {
     name: "Heater power",
     at: { x: 250, y: 65 },
   });
+  const savedSearch = {
+    plot,
+    output: power,
+    from: "original",
+    caseIndex: 0,
+    samples: 16,
+    seed: 17,
+    corners: true,
+    target: { mode: "atMost", value: 18, unit: "W" },
+    ranges: [{ input: supply, low: -1, high: 1, unit: "V" }],
+    inputs: [{ input: supply, low: 10.5, high: 16, unit: "V" }],
+  };
+  const investigationId = saveInvestigation(session, {
+    name: "Heater supply",
+    ids: ["original"],
+    request: savedSearch,
+  });
+  // The case at position 1 now names a different condition. A saved
+  // request for the old case must never run on the new one silently.
+  setDesignSpace(session, plot, {
+    ...space,
+    cases: [{ name: "Retired load", inputs: { [resistance]: 7 } }],
+  });
+  saveInvestigation(session, {
+    name: "Earlier conditions",
+    ids: ["original"],
+    request: { ...savedSearch, caseIndex: 1 },
+  });
+  setDesignSpace(session, plot, space);
   const storage = legacyWorkspace(session.state, []);
   session.dispose();
   let active,
@@ -78,11 +109,11 @@ await withCanvasBrowser(async (browser) => {
             text.startsWith(prefix),
           )?.[1];
           if (study) {
-            const { focus, ...exploration } = active;
+            const { focus, ...exploration } = active ?? {};
             const replay = await call(
               "inspect_canvas",
               {
-                exploration,
+                ...(active && { exploration }),
                 candidates: {
                   ids: shelf.scenarioIds,
                   [study]: shelf[study],
@@ -386,6 +417,9 @@ await withCanvasBrowser(async (browser) => {
     const beforeDiscovery = await readWorkspace(page);
     await button("Explore assumptions").click();
     await button("Check assumptions").click();
+    // A live trial has no stable scenario ID for replay in a future session.
+    await expect(button("Ask about assumptions")).toBeVisible();
+    await expect(button("Save investigation")).toBeDisabled();
     await button("Ask about assumptions").click();
     await expect(input).toHaveValue(/assumption/i);
     await send("Inspect live assumptions");
@@ -577,6 +611,35 @@ await withCanvasBrowser(async (browser) => {
     await expect(card).toContainText("32 W");
     await vary.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(card).toContainText("18 W");
+    // Reopening a persisted optimization from the shelf should give chat
+    // the same ID and settings without resurrecting an earlier trial.
+    await button("Candidates").click();
+    await button("Investigations").click();
+    await button("View investigation Earlier conditions").click();
+    await expect(
+      page.getByRole("region", { name: "Saved investigations" }),
+    ).toContainText("Retired load");
+    await expect(button("Run investigation Earlier conditions")).toBeDisabled();
+    await expect(button("Optimize design")).toBeDisabled();
+    await button("View investigation Heater supply").click();
+    await button("Run investigation Heater supply").click();
+    await button("Ask about robust optimization").click();
+    shelf = undefined;
+    robustSearch = undefined;
+    await send("Inspect live optimization");
+    await expect
+      .poll(() => shelf)
+      .toMatchObject({
+        investigationId,
+        scenarioIds: ["original"],
+        selected: "original",
+        robustSearch: savedSearch,
+      });
+    await expect
+      .poll(() => robustSearch?.baseline.worst)
+      .toBeCloseTo(13 ** 2 / 8, 8);
+    expect(active).toBeUndefined();
+    expect(robustSearch.options[0].matched).toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await companion.close();

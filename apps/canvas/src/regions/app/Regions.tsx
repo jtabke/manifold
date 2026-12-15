@@ -3529,13 +3529,13 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         ? {
             candidateShelf: {
               ...shelf.attention,
-              ...(shelf.assumptions.current
+              ...(!shelf.view.library && shelf.assumptions.current
                 ? { assumptionDiscovery: shelf.assumptions.current }
                 : {}),
-              ...(shelf.robustRequest.current
+              ...(!shelf.view.library && shelf.robustRequest.current
                 ? { robustSearch: shelf.robustRequest.current }
                 : {}),
-              ...(shelf.robustness.current
+              ...(!shelf.view.library && shelf.robustness.current
                 ? { robustness: shelf.robustness.current }
                 : {}),
             },
@@ -5414,7 +5414,7 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
         <WorkspaceDock
           canvasShell={(children) => (
             <CandidateLinks
-              link={shelf.trade.link}
+              link={shelf.view.library ? shelf.preview.link : shelf.trade.link}
               investigate={designPanel ? shelf.investigate : undefined}
             >
               <CanvasPanes
@@ -5423,13 +5423,23 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
                   designPanel
                     ? {
                         count: page.contexts.length - 1,
+                        investigationCount: shelf.studies.length,
+                        browsing: !!(shelf.open && shelf.view.library),
+                        browse: () =>
+                          shelf.open && shelf.view.library
+                            ? shelf.setView({ ...shelf.view, open: false })
+                            : shelf.library(true),
                         toggle: () =>
-                          shelf.setView({ ...shelf.view, open: !shelf.open }),
+                          shelf.setView({
+                            ...shelf.view,
+                            library: false,
+                            open: !shelf.open || !!shelf.view.library,
+                          }),
                         panel: shelf.open && (
                           <CandidateShelf
                             shelf={shelf}
                             page={page}
-                            trial={snapshot ? working : undefined}
+                            trial={shelf.visibleTrial}
                             output={trialState?.output}
                           />
                         ),

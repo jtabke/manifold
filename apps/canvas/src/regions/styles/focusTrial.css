@@ -1,6 +1,7 @@
 /* Keep the comparison beside the worksheet. A narrow canvas uses a sheet
    whose header and actions stay reachable as the contents scroll. */
-.er-app[data-workspace="focus"] .canvas-panes:has(> .focus-trial) {
+.er-app[data-workspace="focus"]
+  .canvas-panes:has(> .focus-trial, .candidate-shelf) {
   container: focus-panes / inline-size;
 }
 .er-app .er-exploration-controls.focus-trial {

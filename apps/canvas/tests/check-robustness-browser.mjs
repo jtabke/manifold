@@ -29,7 +29,7 @@ await withCanvasBrowser(async (browser) => {
   session.saveScenario("Lower voltage", [
     { region: supply, text: "supply = 6 V" },
   ]);
-  session.saveScenario("Higher resistance", [
+  const higher = session.saveScenario("Higher resistance", [
     { region: supply, text: "supply = 6 V" },
     { region: resistance, text: "resistance = 8 ohm" },
   ]);
@@ -283,8 +283,158 @@ await withCanvasBrowser(async (browser) => {
   const after = await readWorkspace(page);
   expect(after.document.id).toBe(before.document.id);
   expect(after.page).toEqual(before.page);
+
+  // Save only the chosen designs, even though the previous preview is
+  // still visible. The new investigation must survive a fresh canvas.
+  const shelf = page.getByRole("region", { name: "Candidate shelf" });
+  await button("Choose candidates").click();
+  await shelf.getByLabel("Lower voltage", { exact: true }).uncheck();
+  await button("Done").click();
+  await inspect("Higher resistance").click();
+  await optimize.click();
+  await expect(max).toHaveValue("9.8");
+  await button("Explore assumptions").click();
+  const save = button("Save investigation");
+  await extra.fill("-1");
+  await expect(save).toBeDisabled();
+  await extra.fill("7");
+  await check.click();
+  await expect(alternative).toBeVisible();
+  await save.click();
+  const form = page.getByRole("form", { name: "Save investigation" });
+  await expect(form).toContainText("live trial is excluded");
+  const name = form.getByRole("textbox", { name: "Investigation name" });
+  const note = form.getByRole("textbox", { name: "Investigation note" });
+  const submit = (label) =>
+    form.getByRole("button", { name: label, exact: true }).click();
+  const saved = async () =>
+    (await readWorkspace(page)).page.plots.find((p) => p.id === plot).study
+      .investigations ?? [];
+  await name.fill("   ");
+  await submit("Save investigation");
+  await expect(form.getByRole("alert")).toBeVisible();
+  expect(await saved()).toEqual([]);
+  const title = "Find a supply limit";
+  const memo = "Keep at least 1 A under the load.";
+  const reopen = (title) => button("Run investigation " + title);
+  await name.fill(title);
+  await note.fill(memo);
+  await submit("Save investigation");
+  await expect(reopen(title)).toBeVisible();
+  const overview = shelf.getByRole("region", {
+    name: "Live investigation results",
+  });
+  await expect(overview).toContainText("0 of 2 pass");
+  await expect(
+    overview.getByRole("button", { name: /^Review design/ }),
+  ).toHaveCount(2);
+  await expect(button("Review design Trial")).toHaveCount(0);
+  await expect(button("Review design Lower voltage")).toHaveCount(0);
+  await expect(button("Review design Original")).toContainText("Miss");
+  await button("Review design Higher resistance").click();
+  const mark = page.locator('[data-candidate-mark="' + higher + '"]').first();
+  await expect(mark).toHaveAttribute("aria-pressed", "true");
+  await expect(mark).toHaveAttribute("data-status", "failed");
+  await expect(overview).toContainText("0/32 draws");
+  await expect(overview).toContainText("1/2 extremes");
+  await expect(shelf).toContainText(memo);
+  await expect.poll(saved).toHaveLength(1);
+  const [record] = await saved();
+  expect(record).toMatchObject({
+    id: expect.any(String),
+    name: title,
+    note: memo,
+    ids: ["original", higher],
+    request: {
+      plot,
+      caseIndex: 0,
+      output: current,
+      from: higher,
+      seed: 2027,
+      samples: 32,
+      corners: true,
+      expansion: 0.07,
+      target: { mode: "atLeast", value: 1, unit: "A" },
+      ranges: [{ input: supply, low: -2, high: 2, unit: "V" }],
+      inputs: [{ input: supply, low: 6, high: 9.8, unit: "V" }],
+    },
+  });
+  await button("Inspect design").click();
+  await expect(inspect("Higher resistance")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(inspect("Trial")).toHaveCount(0);
+  await expect(inspect("Lower voltage")).toHaveCount(0);
+  await page.reload();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button("Open investigations").click();
+  await expect(reopen(title)).toBeVisible();
+  expect(await shelf.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await reopen(title).click();
+  await expect(alternative).toBeVisible();
+  await expect(extra).toHaveValue("7");
+  await expect(scope).toHaveValue("0");
+  await expect(field("Robustness output")).toHaveValue(current);
+  await expect(field("Robustness goal")).toHaveValue("atLeast");
+  await expect(field("Robustness target")).toHaveValue("1");
+  await expect(field("Seed")).toHaveValue("2027");
+  await expect(field("Draws")).toHaveValue("32");
+  await expect(low).toHaveValue("-2");
+  await expect(high).toHaveValue("2");
+  await expect(
+    panel.getByRole("checkbox", { name: /Test extremes/ }),
+  ).toBeChecked();
+  await expect(discovery).toContainText("2/2 extremes");
+  await expect(trial).toHaveCount(0);
+  expect(await saved()).toEqual([record]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await button("Back to optimization").click();
+  await expect(design("Starting design")).toHaveValue(higher);
+  await expect(min).toHaveValue("6");
+  await expect(max).toHaveValue("9.8");
+
+  // Replacing a study keeps its ID. Saving a variation leaves it intact.
+  await button("Explore assumptions").click();
+  await extra.fill("1");
+  await check.click();
+  await expect(button("Try reference design")).toBeVisible();
+  await expect(alternative).toHaveCount(0);
+  await save.click();
+  await expect(name).toHaveValue(title);
+  await expect(note).toHaveValue(memo);
+  await submit("Update investigation");
+  const updated = {
+    ...record,
+    request: { ...record.request, expansion: 0.01 },
+  };
+  await expect.poll(saved).toEqual([updated]);
+  await reopen(title).click();
+  await expect(button("Try reference design")).toBeVisible();
+  await expect(alternative).toHaveCount(0);
+  await extra.fill("9");
+  await expect(save).toBeDisabled();
+  await check.click();
+  await expect(alternative).toBeVisible();
+  await save.click();
+  const branch = "Wider supply range";
+  await name.fill(branch);
+  await submit("Save as new");
+  await expect(reopen(branch)).toBeVisible();
+  await expect.poll(saved).toHaveLength(2);
+  const both = await saved();
+  expect(both).toContainEqual(updated);
+  const copy = both.find((item) => item.name === branch);
+  expect(copy.id).not.toEqual(record.id);
+  expect(copy.request).toEqual({ ...record.request, expansion: 0.09 });
+  await button("Remove investigation " + branch).click();
+  await expect.poll(saved).toEqual([updated]);
+  await button("Undo").click();
+  await expect.poll(saved).toEqual(both);
   expect(errors).toEqual([]);
 });
 console.log(
-  "Candidate robustness, paired case scope, optional goal, stale invalidation, mobile selection, optimization and assumption previews passed.",
+  "Candidate robustness, stale invalidation, optimization, assumption previews and named investigations with mobile replay, branching and Undo passed.",
 );

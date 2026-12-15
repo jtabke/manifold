@@ -3,9 +3,12 @@ import type { useCandidateShelf } from "../app/useCandidateShelf";
 import type { Page } from "../document";
 import type { TradePoint } from "../candidateTradeSpace";
 
+type LinkedPoint = Pick<TradePoint, "label" | "id" | "trial"> & {
+  status: TradePoint["status"] | "passed";
+};
 export type CandidateLinkState = {
   page: Page;
-  points: TradePoint[];
+  points: LinkedPoint[];
   selected?: string;
   scopeName?: string;
   select: (id: string) => void;
@@ -31,7 +34,7 @@ export function CandidateLinks({
   link?: Omit<CandidateLinkState, "hover">;
   children: ReactNode;
 }) {
-  const [hovered, setHover] = useState<{ points: TradePoint[]; id: string }>();
+  const [hovered, setHover] = useState<{ points: LinkedPoint[]; id: string }>();
   const hover = (id?: string) =>
     setHover(link && id ? { points: link.points, id } : undefined);
   return (

@@ -4,6 +4,7 @@ import {
   Columns3,
   LayoutDashboard,
   Layers2,
+  BookOpen,
   Pencil,
   Plus,
   X,
@@ -22,7 +23,14 @@ export function CanvasPanes({
 }: {
   panesRef: Ref<HTMLDivElement>;
   trial?: ReactNode;
-  candidates?: { count: number; toggle: () => void; panel: ReactNode };
+  candidates?: {
+    count: number;
+    investigationCount: number;
+    browsing: boolean;
+    browse: () => void;
+    toggle: () => void;
+    panel: ReactNode;
+  };
   controls: CanvasTabControls;
   children: ReactNode;
   comparison?: ReactNode;
@@ -226,10 +234,23 @@ export function CanvasPanes({
           <LayoutDashboard size={15} />
         </button>
         <div className="canvas-tabs-spacer" />
+        {!!candidates?.investigationCount && (
+          <button
+            aria-label="Open investigations"
+            title="Open saved investigations"
+            className="cs-toggle cs-investigate"
+            aria-pressed={candidates.browsing}
+            onClick={candidates.browse}
+          >
+            <BookOpen size={15} />
+            <span>Investigations</span>{" "}
+            <span>{candidates.investigationCount}</span>
+          </button>
+        )}
         {candidates && (
           <button
             aria-label="Candidates"
-            aria-pressed={!!candidates.panel}
+            aria-pressed={!!candidates.panel && !candidates.browsing}
             title="Compare saved designs and the current trial"
             className="cs-toggle"
             onClick={candidates.toggle}
