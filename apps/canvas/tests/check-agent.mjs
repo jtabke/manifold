@@ -59,6 +59,7 @@ try {
       "keepDesignPoint",
       "keepProblemDesign",
       "createModel",
+      "createReusableModel",
       "insertWorksheetComponent",
       "setModelInput",
     ].sort(),

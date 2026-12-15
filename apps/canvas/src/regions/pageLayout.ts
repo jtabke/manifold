@@ -1,3 +1,5 @@
+import type { Document } from "@manifold/foundation";
+import { modelParent } from "./models.ts";
 import type { Page, Point } from "./document.ts";
 export const REGION_STEP = 72;
 /** Room for a normal math line or the authored note’s wrapped lines, plus breathing space. */
@@ -46,4 +48,38 @@ export function positions(
   for (const relation of page.dataRelations || [])
     out[relation.id] = page.layout[relation.id] || { x: 650, y: 420 };
   return out;
+}
+
+/** Conservative footprints for new worksheet models and cross-model plots.
+ * Contents of sibling scopes are not visible obstacles on this canvas. */
+export function worksheetObstacles(
+  page: Page,
+  document: Document,
+  scope?: string,
+) {
+  const boxes = Object.entries({ ...positions(page), ...page.layout }).flatMap(
+    ([key, at]) => {
+      if (modelParent(page, key) !== scope) return [];
+      const plot = page.plots.find((plot) => plot.id === key);
+      return [
+        {
+          ...at,
+          width: plot?.width ?? 500,
+          height:
+            plot?.height ??
+            (page.models?.some((m) => m.id === key) ? 320 : REGION_STEP),
+        },
+      ];
+    },
+  );
+  if (!scope)
+    for (const [, view] of document.views.entries()) {
+      if (
+        view.renderer.startsWith("canvas-region") ||
+        view.renderer.startsWith("canvas-layout")
+      )
+        continue;
+      boxes.push({ x: view.x, y: view.y, width: 400, height: 320 });
+    }
+  return boxes;
 }

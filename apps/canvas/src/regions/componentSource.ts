@@ -1,7 +1,7 @@
 /** Bring a pinned scalar model into the worksheet's own calculation language. */
 import * as f from "@manifold/foundation";
 import { parse, type MathSource, type Expression } from "../notebook/math.ts";
-import { AUTHORED_MODEL, type AuthoredModel } from "./authoredModels.ts";
+import type { ModelSource } from "./authoredModels.ts";
 import { canvasResources, canvasSchemas } from "./canvasSchemas.ts";
 import type { RegionSession } from "./document.ts";
 import { sameJson } from "./immutableJson.ts";
@@ -16,6 +16,8 @@ export type ComponentSource = {
   revision: string;
   definition: string;
   definitionRevision: string;
+  /** Pinned template before per-instance input overrides. */
+  source?: ModelSource;
   inputs: Input[];
   outputs: Port[];
   rows: MathSource[];
@@ -33,7 +35,7 @@ export function componentSource(
   session: RegionSession,
   instance: string,
 ): ComponentSource {
-  const { revision, definition, definitionRevision } = inspectModel(
+  const { revision, definition, definitionRevision, source } = inspectModel(
     session,
     instance,
   );
@@ -61,8 +63,7 @@ export function componentSource(
   );
   const byId = new Map(inputs.map((input) => [input.id, input]));
   let rows: MathSource[];
-  if (definitionRevision.schema === AUTHORED_MODEL) {
-    const { source } = definitionRevision.body as unknown as AuthoredModel;
+  if (source) {
     rows = source.rows.map((row) => {
       const input = byId.get(row.id);
       if (!input) return { ...row };
@@ -103,6 +104,7 @@ export function componentSource(
     revision: revision.id,
     definition: definitionRevision.item,
     definitionRevision: definitionRevision.id,
+    ...(source && { source }),
     inputs,
     outputs: Object.entries(definition.outputs).map(([id, { label }]) => ({
       id,

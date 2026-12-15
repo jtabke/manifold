@@ -2,6 +2,7 @@
 import { display, same, unitLabel, type Expression } from "../notebook/math.ts";
 import type { Page, Point } from "./document.ts";
 import { ancestors, curve, project } from "./worksheetProjection.ts";
+import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import { modelContents, modelParent, type NestedModel } from "./models.ts";
 import type { DatasetStates } from "./datasetModel.ts";
@@ -32,6 +33,15 @@ export function engineeringValue(page: Page, id: string): string {
   );
   if (preferred)
     return `${Number(preferred.fromBase(q.value).toPrecision(4))} ${preferred.label}`;
+  // Keep a placed input in its authored units, including whenever its
+  // worksheet source is edited to use another compatible unit.
+  if (
+    p.kinds[id] === "quantity" &&
+    page.models?.some((m) => m.componentOrigin && m.inputs.includes(id))
+  ) {
+    const unit = worksheetInputUnit(s, q);
+    if (unit.suffix) return unit.format(q.value);
+  }
   const divisor =
     s!.expression.kind === "binary" &&
     s!.expression.op === "/" &&

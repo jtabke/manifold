@@ -308,16 +308,32 @@ export function assistantReviewChanges(
     );
     const label = (after ?? before!).label;
     const selected = new Set(inputs.map((input) => input.id));
-    const change = add(id, "scalar model", label, before, after, (model) => {
-      if (!inputs.length)
-        return (
-          model.requests.map((r) => r.result.status).join(" · ") || model.label
-        );
-      return model.inputs
-        .filter((input) => selected.has(input.id))
-        .map((input) => input.label + " " + inputValue(input))
-        .join(" · ");
-    });
+    const change = add(
+      id,
+      "scalar model",
+      label,
+      before,
+      after,
+      (model, other) => {
+        if (model.source && !sameJson(model.source, other?.source)) {
+          const { rows, outputs } = model.source;
+          const results = rows.filter((row) => outputs.includes(row.id));
+          return [
+            rows.length + (rows.length === 1 ? " equation" : " equations"),
+            ...results.map((row) => row.text),
+          ].join(" · ");
+        }
+        if (!inputs.length)
+          return (
+            model.requests.map((r) => r.result.status).join(" · ") ||
+            model.label
+          );
+        return model.inputs
+          .filter((input) => selected.has(input.id))
+          .map((input) => input.label + " " + inputValue(input))
+          .join(" · ");
+      },
+    );
     if (inputs.length === 1) change.input = inputs[0].id;
   }
   for (const {

@@ -127,10 +127,11 @@ export function inspectModel(
   const body = selected.revision.body,
     definition = f.resolve(document, body.model, context);
   f.assert(definition.status === "resolved", "Model definition unavailable");
-  const graph =
+  const authored =
     definition.revision.schema === AUTHORED_MODEL
-      ? (definition.revision.body as unknown as AuthoredModel).model
-      : definition.revision.body;
+      ? (definition.revision.body as unknown as AuthoredModel)
+      : undefined;
+  const graph = authored ? authored.model : definition.revision.body;
   f.assert(
     [AUTHORED_MODEL, "scalar-model-definition@1"].includes(
       definition.revision.schema,
@@ -141,6 +142,7 @@ export function inspectModel(
   return {
     body,
     definition: graph,
+    ...(authored && { source: authored.source }),
     revision: selected.revision,
     definitionRevision: definition.revision,
   };

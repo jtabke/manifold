@@ -4,6 +4,7 @@ import {
   MAX_DESIGN_EVALUATIONS,
   type DesignSpace,
 } from "./designSpace.ts";
+import { project } from "./worksheetProjection.ts";
 import { plotChoices } from "./linking.ts";
 import { likelyConstant } from "./surfaceStudy.ts";
 
@@ -38,17 +39,37 @@ export function suggestWorksheetSpace(
   );
   const checks = requirements.filter((r) => selected.has(r.id));
   let pair = goals.length
-    ? choices(goals[0].id)[0]
-    : chosen.flatMap((i) => choices(i.id))[0];
-  if (!pair && !chosen.length && !goals.length) {
-    for (const { id } of outputs) {
+    ? choices(goals[0].id).at(0)
+    : chosen.flatMap((i) => choices(i.id)).at(0);
+  if (!goals.length && (!chosen.length || outputs.some((o) => o.model))) {
+    // Start a connected study at the end of the chain. Aliased inputs and
+    // internal calculations remain available through the full options list.
+    let candidates = outputs;
+    if (outputs.some((o) => o.model)) {
+      const p = project(page);
+      const consumed = new Set(
+        Object.entries(p.bindings).flatMap(([id, refs]) =>
+          p.statements.get(id)?.relation === "=" ? Object.values(refs) : [],
+        ),
+      );
+      const priority = (o: Options["outputs"][number]) =>
+        o.model && o.model.role !== "output" ? 2 : consumed.has(o.id) ? 1 : 0;
+      candidates = [...outputs].sort((a, b) => priority(a) - priority(b));
+    }
+    for (const { id } of candidates) {
       if (editable.has(id)) continue;
-      pair = choices(id)[0];
+      pair = choices(id).find((c) => !chosen.length || selected.has(c.input));
       if (pair) break;
     }
   }
   const drivers = new Set(pair ? choices(pair.output).map((c) => c.input) : []);
   const fallback =
+    inputs.find(
+      (i) =>
+        i.model?.role !== "internal" &&
+        !likelyConstant(i.name) &&
+        drivers.has(i.id),
+    ) ??
     inputs.find((i) => !likelyConstant(i.name) && drivers.has(i.id)) ??
     inputs.find((i) => i.id === pair?.input) ??
     inputs[0];

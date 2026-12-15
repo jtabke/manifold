@@ -5,6 +5,8 @@ import { archive, decodeWorkspace } from "./regions/artifacts.ts";
 import { canvasSchemas } from "./regions/app/canvasDocument.ts";
 import { exportJsonCanvas } from "./regions/app/jsonCanvasExport.ts";
 import { modelReference } from "./regions/modelCommands.ts";
+import type { ModelSource } from "./regions/authoredModels.ts";
+export type { ModelSource } from "./regions/authoredModels.ts";
 import {
   discoverWorksheetComponents,
   type WorksheetComponentRequest,
@@ -130,6 +132,7 @@ function describeModel(session: RegionSession, item: string) {
     document: document.document,
     revisionId: info.revision.id,
     definitionRevisionId: info.definitionRevision.id,
+    ...(info.source && { source: info.source }),
     inputs: Object.entries(info.definition.inputs).map(([id, input]) => {
       const node = info.definition.nodes[input.node];
       f.assert(
@@ -334,6 +337,16 @@ function host(session: RegionSession, ownsSession = true) {
                 : [],
           ),
         }),
+      );
+    },
+    createReusableModel(
+      name: string,
+      source: ModelSource,
+      at: WorksheetPosition,
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.createReusableModel(name, source, at),
       );
     },
     insertWorksheetComponent(

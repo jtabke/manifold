@@ -1,3 +1,4 @@
+import { DesignOptions } from "./DesignOptions";
 import { useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import type {
@@ -79,13 +80,11 @@ export function AdditionalGoals({
               }}
             >
               {!current && <option value={goal.id}>Unavailable</option>}
-              {options.outputs
-                .filter((o) => o.id === goal.id || !used.has(o.id))
-                .map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {label(o)}
-                  </option>
-                ))}
+              <DesignOptions
+                items={options.outputs.filter(
+                  (o) => o.id === goal.id || !used.has(o.id),
+                )}
+              />
             </select>
             {goal.mode === "target" && (
               <input

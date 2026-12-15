@@ -1,3 +1,4 @@
+import { DesignOptions } from "./DesignOptions";
 import { useState } from "react";
 import { Plus, X, ArrowUp } from "lucide-react";
 import type { Page } from "../document";
@@ -100,7 +101,6 @@ export function DesignSetup({
   };
   const out = outputs.find((o) => o.id === objective.id)!;
   const count = variables.reduce((n, v) => n * v.steps, 1);
-  const label = (a: Axis) => a.name + (a.unit ? " (" + a.unit + ")" : "");
   const issue = checkCurrent ? designGridIssue(draft) : undefined;
   function submit(action?: (s: DesignSpace) => void) {
     try {
@@ -187,14 +187,11 @@ export function DesignSetup({
                 });
               }}
             >
-              {outputs
-                .filter((o) => !draft.objectives?.some((g) => g.id === o.id))
-                .map((o) => (
-                  <option value={o.id} key={o.id}>
-                    {o.name}
-                    {o.unit ? " (" + o.unit + ")" : ""}
-                  </option>
-                ))}
+              <DesignOptions
+                items={outputs.filter(
+                  (o) => !draft.objectives?.some((g) => g.id === o.id),
+                )}
+              />
             </select>
             {objective.mode === "target" && (
               <Numeric
@@ -237,11 +234,7 @@ export function DesignSetup({
                       edit(variable(axis(e.target.value), v.steps))
                     }
                   >
-                    {[a, ...available].map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {label(o)}
-                      </option>
-                    ))}
+                    <DesignOptions items={[a, ...available]} />
                   </select>
                 </label>
                 <label>
@@ -394,11 +387,7 @@ export function DesignSetup({
                           edit({ inputs: { ...remove(id), [b.id]: b.value } });
                         }}
                       >
-                        {[a, ...extra].map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {label(b)}
-                          </option>
-                        ))}
+                        <DesignOptions items={[a, ...extra]} />
                       </select>
                       <Numeric
                         name={"Case " + (j + 1) + " " + a.name}

@@ -31,6 +31,7 @@ export type DesignSpace = {
 };
 
 type Output = {
+  model?: { id: string; name: string; role: "input" | "output" | "internal" };
   id: string;
   name: string;
   value: number;
@@ -52,6 +53,19 @@ export function designSpaceOptions(page: Page) {
   const inputs: Input[] = [],
     outputs: Output[] = [];
   const requirements: { id: string; text: string }[] = [];
+  const owners = new Map<string, NonNullable<Output["model"]>>();
+  for (const model of page.models ?? [])
+    for (const id of model.members) {
+      owners.set(id, {
+        id: model.id,
+        name: model.name,
+        role: model.outputs.includes(id)
+          ? "output"
+          : model.inputs.includes(id)
+            ? "input"
+            : "internal",
+      });
+    }
   const derived = new Set(page.dataRelations?.map((r) => r.output));
   for (const { id, source, indexedBinding, external } of page.regions) {
     if (p.kinds[id] === "constraint") {
@@ -63,8 +77,10 @@ export function designSpaceOptions(page: Page) {
     const q = responseQuantity(p, id);
     if (!s || !q || s.relation !== "=" || p.sources[s.name]?.length !== 1)
       continue;
+    const model = owners.get(id);
     const output = {
       id,
+      ...(model ? { model } : {}),
       name: s.anonymous ? p.texts[id] : s.name,
       value: q.value,
       unit: baseUnit(q),

@@ -1696,6 +1696,36 @@ must be published or cancelled before file transitions. Native files preserve so
 and checked results; Open starts no jobs. See [ADR 0035](../design/decisions/0035-authorable-scalar-models-and-general-outputs.md)
 for the design rationale.
 
+## Use reusable models together in Design Explorer
+
+Choose **Use in worksheet** on a model card. Pick a prefix such as `front`
+and review the proposed output names. Bind each input to a compatible
+worksheet quantity or computed result, or keep its current value. For example,
+link the displacement of a spring to `stroke = 4 mm`. A stiffness of 10 N/mm
+produces `front_F = 40 N`. Link that output to another component or use it
+in a check such as `front_F <= 50 N`.
+
+**Place component** adds folded models for the selected instance and any
+connected producers you kept. A shared producer appears once within that
+placement. One Undo removes the entire placement. A CSV observation starts as
+an editable value. For a live worksheet data source, choose its resolved
+worksheet quantity instead.
+
+The new models belong to the worksheet. Their links follow worksheet edits.
+Open a component to inspect or edit the equations. Later edits to the original
+model card or its library definition leave these copies unchanged. To try a
+second version alongside the first, place it with another prefix.
+
+A new plot spanning components appears in their nearest shared worksheet.
+A plot contained within one component stays with its equations.
+
+Open **Design Explorer**. The menus group quantities by model and list
+internal calculations under **Inside**. Choose an editable upstream input
+as a variable and a downstream output as an objective. For example, vary
+motor current and battery capacity together, maximize flow, minimize mass
+and check runtime across pressure cases. Saving a candidate keeps the
+chosen inputs in a scenario, with the same connected equations.
+
 ## Optimize a reusable model
 
 Choose **Optimize model** on a self-contained authored-model instance. Explicitly upgrade its

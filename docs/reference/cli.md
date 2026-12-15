@@ -134,6 +134,7 @@ for an example. Each edit has an `operation` and its fields:
 | `keepProblemDesign` | `problem`, `inputs`, `name` | `stress: true` to recheck the saved plan |
 | `keepDesignPoint` | `problem` or `plot`, `index`, `name` | None |
 | `createModel` | `family` | `as` |
+| `createReusableModel` | `name`, `source`, `at` | `as` |
 | `insertWorksheetComponent` | `instance`, `revision`, `prefix` | `bindings`, `at`, `as` |
 | `setModelInput` | `model`, `input`, `value` | None |
 
@@ -161,6 +162,48 @@ All edits publish through one existing headless transaction: one accepted root a
 in-process Undo step. Any rejected operation aborts the entire batch. Stale document IDs
 reject before edits. A successful edit may retain incomplete/unresolved source as a draft,
 just as the canvas does; editing success does not mean the mathematics is valid.
+
+## Author a reusable model
+
+Use `createReusableModel` to publish a new scalar definition and place its first
+instance, pinned to that definition revision. For example, this `edits` array
+defines conveyor shaft power and adjusts the instance speed to 5 m/s.
+
+```json
+[
+  {
+    "operation": "createReusableModel",
+    "name": "Conveyor",
+    "source": {
+      "rows": [
+        { "id": "pull", "text": "pull = 14 N", "mathVersion": 3 },
+        { "id": "velocity", "text": "speed = 3 m/s", "mathVersion": 3 },
+        { "id": "shaft", "text": "power = pull*speed", "mathVersion": 3 }
+      ],
+      "inputs": ["pull", "velocity"],
+      "outputs": ["shaft"]
+    },
+    "at": { "x": 20, "y": 60 },
+    "as": "belt"
+  },
+  { "operation": "setModelInput", "model": "$belt", "input": "velocity", "value": 5 }
+]
+```
+
+Give the model a name of 1–160 characters and supply canvas coordinates within
+±1,000,000. Use 1–32 self-contained, uniquely named assignments of up to
+1,200 characters each. Each row needs a unique ID matching
+`[A-Za-z][A-Za-z0-9_-]{0,60}`. Set `mathVersion` to 2 or 3 per row.
+Omitting it uses the authored-model default of v1. List literal row IDs in
+`inputs` and at least one row ID in `outputs`. References inside equations use
+the assigned names. The compiler checks dependencies, dimensions, finite
+values and the 256-node model graph limit before publishing.
+
+The alias names the new instance. Creation leaves existing definitions
+unchanged and does not execute a checked computation. Inspect
+`model FILE --model ID` or `worksheet-components FILE` for the pinned
+`source` and effective input values. In the example the template retains
+3 m/s. Use the accepted instance revision in a subsequent placement batch.
 
 ## Reuse a model in a worksheet
 
@@ -197,6 +240,8 @@ worksheet copies alone. Worksheet links remain live.
 `$support` names the folded model. Use `$support.inputs.PORT` or
 `$support.outputs.PORT` as region IDs in later edits in the same batch,
 including bindings on another component and objectives in a design problem.
+If the driver and responses belong to different models, `createPlot` places
+the plot in their nearest shared scope.
 The accepted `aliases` map omits the leading dollar sign. Reinspect
 `worksheet-components FILE` for `placed` models, their current ports and
 `componentOrigin`. Its instance, revision, definition, definition revision
@@ -207,6 +252,9 @@ and source-row-to-region mapping record the original placement. Inspect
 
 Run `design-space FILE` to list `problems`, plots, active and saved scenarios,
 and the available `options.inputs`, `options.outputs` and `options.requirements`.
+Inputs and outputs belonging to a worksheet model include `model.id`,
+`model.name` and `model.role` (input, output or internal). Use the region ID
+when setting variables and objectives. Internal calculations remain available.
 Use `saveEngineeringProblem` with a unique name and the same `space` as a plot
 study. Optional `limits` map objective IDs to score thresholds. Updating by ID
 replaces the settings. Include `limits` and `stress` to retain each one. Investigations stay

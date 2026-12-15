@@ -71,6 +71,7 @@ to an open browser tab. Export returns the same native archive format used by th
 | `result(reference, scope?)` | Inspect retained checked evidence and currency; never execute. |
 | `apply(commands, expectedDocumentId)` | Apply one validated atomic foundation command batch. |
 | `createModel(family, expectedDocumentId)` | Insert an installed model family (`spring` or `scale`) with a default canvas view; return its instance ID. |
+| `createReusableModel(name, source, at, expectedDocumentId)` | Compile a new `ModelSource`, publish its definition and place a pinned instance in one transaction. Returns the instance ID. Inspect `describeModel(id).source` for its original rows and port IDs. |
 | `setModelInput(item, port, value, expectedDocumentId)` | Set a scalar input through the existing domain command; use the port's declared unit. |
 | `compute(reference, scope?)` | Explicitly schedule execution; return `{ id, completion, cancel }`. Await `completion` and inspect its status and receipt. |
 | `undo(expectedDocumentId)` / `redo(expectedDocumentId)` | Use the shared owner's session history. No-op if that direction has no history. |
@@ -78,7 +79,7 @@ to an open browser tab. Export returns the same native archive format used by th
 | `exportJsonCanvas()` | Return `{ text, filename, byteLength, nodeCount, omittedRegionCount }` for a JSON Canvas 1.0 `.canvas` map. Only top-level, accepted worksheet text is projected; layouts are approximate. Omitted regions are counted separately from other objects, which are not exported. Read-only, 2 MiB limit, no filesystem access. Not a native backup. |
 | `dispose()` | Cancel owned work and release the host. Idempotent; other operations reject afterward. |
 
-`Command`, `Document`, `Json`, `Reference`, `Scope`, `ModelFamily`, `ModelDescription`,
+`Command`, `Document`, `Json`, `Reference`, `Scope`, `ModelFamily`, `ModelDescription`, `ModelSource`,
 `HeadlessErrorCode`, `HeadlessOptions`, `HeadlessWorkspace`, `HeadlessEdits`, `WorksheetPosition`, `WorksheetComponentRequest`,
 `DesignSpace`, `DesignQuery`, `DesignPreview`, `AdaptivePreview`, `EngineeringProblem`, `EngineeringProblemSettings` and `WorksheetSnapshot` types are exported by the entry point. Advanced callers can use
 `@manifold/foundation` for selectors, reference contracts, and immutable collection helpers.
@@ -138,7 +139,7 @@ New equations use mathematics v3. Updates and imports preserve each region's ver
 the same distinct `enableScientificMath` and `enableScientificMathV3` operations.
 
 The transaction callback receives `createEquation`, `updateEquation`, `createNote`,
-`updateNote`, `enableScientificMath`, `enableScientificMathV3`, `createModel`, `setModelInput`, `insertWorksheetComponent`,
+`updateNote`, `enableScientificMath`, `enableScientificMathV3`, `createModel`, `createReusableModel`, `setModelInput`, `insertWorksheetComponent`,
 `createPlot`, `saveEngineeringProblem`, `removeEngineeringProblem`, `keepProblemDesign`, `keepProblemPoint`,
 `setDesignSpace`, `pinDesignSpace` and `keepDesignPoint`. They use the staged document and need no
 individual document IDs. Do not call the live workspace, perform I/O, or start execution
@@ -147,6 +148,9 @@ are rejected. Returned promises/thenables are rejected as `INVALID_INPUT`; scope
 methods reject after the callback exits, so an async continuation cannot publish through it.
 This cannot undo arbitrary external effects performed by user callback code.
 
+For `edits.createReusableModel(name, source, at)` follow the
+[model authoring contract](cli.md#author-a-reusable-model).
+Inspect the accepted instance revision with `worksheetComponents()`.
 For `edits.insertWorksheetComponent(request)` use a `WorksheetComponentRequest`
 with `instance`, `revision`, `prefix` and optional `bindings` and `at`.
 See [component placement](cli.md#reuse-a-model-in-a-worksheet) for the binding

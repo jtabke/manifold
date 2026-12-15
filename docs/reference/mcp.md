@@ -952,6 +952,14 @@ Checks include internal requirements and those that reference exposed outputs.
 Use the original region IDs to inspect or update equations in either presentation.
 Independent scalar model instances have a separate `inspect_model` interface.
 
+To publish a new reusable scalar model, submit `createReusableModel` with
+`name`, `source`, `at` and optional `as` in a reviewed batch. See the
+[source example](cli.md#author-a-reusable-model) for stable row IDs,
+equations, math versions and exposed ports. The alias names the new pinned
+instance. After acceptance inspect `source` on the model or on its
+`worksheetComponents.items` entry, alongside the effective input values.
+Checked computation requires a separate request.
+
 To use a scalar model inside the worksheet, call `inspect_canvas` with
 `worksheetComponents:true`. Page `worksheetComponents.items` and
 `worksheetComponents.unavailable.items` with `offset` and `limit`. Review
@@ -1873,6 +1881,10 @@ it in `saveEngineeringProblem.stress` alongside the full `space` and any
 plan. Only the candidate's unperturbed inputs become scenario assignments.
 
 ### Explore a design space
+
+Design options for worksheet model members include `model.id`, `model.name` and
+`model.role` (input, output or internal). Suggestions favor exposed downstream
+results when the worksheet includes models. Specify output IDs to override them.
 
 Read `capabilities.canvas.investigations.designExplorer`. Before creating a
 plot, pass `designExplorer: {options: true}` to `inspect_canvas` for

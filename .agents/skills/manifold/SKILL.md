@@ -35,7 +35,10 @@ or recovering errors. For TypeScript integrations use the
    omits revision trees, receipt keys and request references. Discover
    opaque region, input, output and request IDs. Labels are not unique. Record the reviewed
    `documentId`, source, input units, diagnostics, constraints and evidence currency.
-   To reuse scalar models in the worksheet, inspect `worksheet-components FILE`
+   Use `createReusableModel` with name, source and at for a new scalar model.
+   Give each assignment a stable row ID, set mathVersion to 3 for current
+   arithmetic and specify inputs and outputs by row ID. After acceptance,
+   inspect the new instance. To reuse models, run `worksheet-components FILE`
    or pass `worksheetComponents:true` to `inspect_canvas`. Use `insertWorksheetComponent`
    with the discovered instance, revision, prefix and optional input bindings.
    Review the resulting worksheet links. Later scalar model edits leave these

@@ -113,6 +113,10 @@ await withCanvasBrowser(async (browser) => {
   await expect(
     page.getByRole("dialog", { name: "Design Explorer" }),
   ).toContainText("Total_F");
+  const goals = page.getByLabel("Design objective", { exact: true });
+  await expect(goals.locator("option:checked")).toContainText("Total_F");
+  await expect(goals.locator('optgroup[label$="· Outputs"]')).toHaveCount(2);
+  await expect(goals.locator('optgroup[label$="· Inputs"]')).toHaveCount(2);
   expect(errors).toEqual([]);
 });
 console.log(

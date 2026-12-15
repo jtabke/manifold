@@ -12,8 +12,12 @@ import { unitLabel } from "./notebook/math.ts";
 import {
   insertModel,
   inspectModel,
+  instantiateModel,
+  modelReference,
+  publishModel,
   setModelInput,
 } from "./regions/modelCommands.ts";
+import type { ModelSource } from "./regions/authoredModels.ts";
 import { modelFamilies, type ModelFamily } from "./regions/modelFamilies.ts";
 import {
   insertWorksheetComponent,
@@ -440,6 +444,31 @@ export function createHeadlessEdits(
       return run("keepDesignPoint", () =>
         keepDesignPoint(session, plot, index, name),
       );
+    },
+    createReusableModel(
+      name: string,
+      source: ModelSource,
+      at: WorksheetPosition,
+    ) {
+      return run("createReusableModel", () => {
+        if (
+          !at ||
+          ![at.x, at.y].every(
+            (value) => Number.isFinite(value) && Math.abs(value) <= 1e6,
+          )
+        )
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Choose canvas coordinates within ±1,000,000",
+          );
+        // Pin an instance of the new definition in this same staged edit.
+        const definition = publishModel(session, name, source);
+        return instantiateModel(
+          session,
+          modelReference(session.document, definition),
+          { x: at.x, y: at.y },
+        );
+      });
     },
     insertWorksheetComponent(request: WorksheetComponentRequest) {
       return run("insertWorksheetComponent", () =>

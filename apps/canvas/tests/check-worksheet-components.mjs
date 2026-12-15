@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { modelBoundary } from "../src/regions/models.ts";
+import { engineeringValue } from "../src/regions/systemExploration.ts";
 import { modelPort } from "@manifold/foundation";
 import { project, RegionSession } from "../src/regions/document.ts";
 import { responseQuantity } from "../src/regions/responsePlot.ts";
@@ -19,6 +21,8 @@ import {
   worksheetComponent,
 } from "../src/regions/worksheetComponents.ts";
 import { saveEngineeringProblem } from "../src/regions/engineeringProblems.ts";
+import { suggestWorksheetSpace } from "../src/regions/designExplorerSetup.ts";
+import { designSpaceOptions } from "../src/regions/designSpaceInputs.ts";
 import { evaluateDesignSpace } from "../src/regions/designSpace.ts";
 import { evaluateAdaptiveDesign } from "../src/regions/adaptiveDesign.ts";
 import { keepProblemDesign } from "../src/regions/designSpaceEdits.ts";
@@ -118,9 +122,26 @@ const value = (s, id) => responseQuantity(project(s.state), id)?.value;
   const before = s.state;
   const placed = place(s, system, "pack");
   assert.equal(placed.upstream.length, 3);
+  const options = designSpaceOptions(s.state);
+  assert.equal(
+    suggestWorksheetSpace(s.state, options).objective.id,
+    placed.outputs.sum,
+  );
+  assert.equal(
+    options.outputs.find((o) => o.id === placed.inputs.shaft).model.role,
+    "input",
+  );
+  assert.equal(
+    options.outputs.find((o) => o.id === placed.outputs.sum).model.id,
+    placed.id,
+  );
   const upstream = (id) => placed.upstream.find((m) => m.instance === id);
   const watts = upstream(drive).outputs.power;
   const current = upstream(drive).inputs.amps;
+  assert.equal(
+    suggestWorksheetSpace(s.state, options, current).objective.id,
+    placed.outputs.sum,
+  );
   assert.equal(value(s, placed.outputs.sum), 120);
   for (const branch of [shaft, heat])
     assert.deepEqual(
@@ -128,6 +149,10 @@ const value = (s, id) => responseQuantity(project(s.state), id)?.value;
       [watts],
     );
   assert.equal(s.state.models.length, 4);
+  assert.equal(
+    engineeringValue(s.state, upstream(drive).inputs.supply),
+    "24 V",
+  );
   assert.ok(s.state.models.every((m) => m.presentation.folded));
   s.undo();
   assert.deepEqual(s.state, before);
@@ -141,6 +166,20 @@ const value = (s, id) => responseQuantity(project(s.state), id)?.value;
   );
   write(s, "drive_current = 10 A", current);
   assert.equal(value(s, placed.outputs.sum), 240);
+  const chart = s.addPlot(placed.outputs.sum, current);
+  assert.ok(!s.state.models.some((m) => m.members.includes(chart)));
+  assert.ok(s.state.plots[0].at);
+  for (const m of s.state.models) {
+    const boundary = modelBoundary(s.state, m.members);
+    assert.ok(boundary.requiredInputs.every((key) => m.inputs.includes(key)));
+    assert.ok(boundary.requiredOutputs.every((key) => m.outputs.includes(key)));
+  }
+  const boundary = modelBoundary(
+    s.state,
+    s.state.models.find((m) => m.id === upstream(drive).id).members,
+  );
+  assert.ok(boundary.requiredInputs.includes(current));
+  assert.ok(!boundary.requiredOutputs.includes(current));
   const cap = write(s, "cooling_heat <= 36 W");
   const problem = saveEngineeringProblem(s, {
     name: "Shaft power with cooling",

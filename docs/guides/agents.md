@@ -89,7 +89,10 @@ with `results.selected.pass` across all cases before recommending a point.
 `results.probe.vsHeld` shows what changed from the held design. The file interface covers
 worksheet text, response plots, design searches and scalar models.
 
-To include an existing scalar model in a design search, run
+To build a reusable scalar model, use
+[`createReusableModel`](../reference/cli.md#author-a-reusable-model)
+with named equations and explicit input and output row IDs. Check the accepted
+instance before placing it. To include a scalar model in a design search, run
 `node apps/canvas/tools/manifold.mjs worksheet-components design.json` or
 pass `worksheetComponents:true` to `inspect_canvas`. Use
 [`insertWorksheetComponent`](../reference/cli.md#reuse-a-model-in-a-worksheet)

@@ -129,6 +129,7 @@ import {
   positions,
   regionAdvance,
   freeRegionPosition,
+  worksheetObstacles,
   REGION_STEP,
 } from "./pageLayout.ts";
 export { positions } from "./pageLayout.ts";
@@ -153,6 +154,7 @@ import {
 } from "./externalReference.ts";
 import {
   modelParent,
+  modelPath,
   validateModels,
   validateModelPresentation,
   validateWorksheetInterface,
@@ -2226,8 +2228,26 @@ export class RegionSession {
       },
     ];
     if (occupied) markAutomatic(next, [id], true);
-    const parent = modelParent(next, output);
-    if (parent) edit.model(parent)?.members.push(id);
+    // A plot spanning several components belongs with their common assembly.
+    // Putting it inside the response model would hide it and add spurious
+    // input ports for every other component used by the plot.
+    const path = (key: string) => modelPath(next, modelParent(next, key));
+    const paths = [input, ...extraOutputs].map(path);
+    const outputPath = path(output);
+    const outside = outputPath.findIndex((m, i) =>
+      paths.some((path) => path[i]?.id !== m.id),
+    );
+    const parent = outside === -1 ? outputPath.at(-1) : outputPath[outside - 1];
+    if (parent) edit.model(parent.id)?.members.push(id);
+    if (outside !== -1) {
+      const start = next.layout[outputPath[outside].id] ?? next.origin;
+      next.plots.at(-1)!.at = freeRegionPosition(
+        start,
+        325,
+        worksheetObstacles(this.state, this.document, parent?.id),
+      );
+      markAutomatic(next, [id], true);
+    }
     this.apply(next);
     return id;
   }

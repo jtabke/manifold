@@ -1,3 +1,4 @@
+import { DesignOptions } from "./DesignOptions";
 import { useDeferredValue, useMemo } from "react";
 import { Plus, X } from "lucide-react";
 import { scaleUnitValue } from "../../notebook/scientific";
@@ -89,12 +90,7 @@ export function UncertaintySetup({
                   )
                 }
               >
-                {[a, ...available].map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                    {o.unit ? " (" + o.unit + ")" : ""}
-                  </option>
-                ))}
+                <DesignOptions items={[a, ...available]} />
               </select>
               <button
                 aria-label={"Remove uncertainty for " + a.name}

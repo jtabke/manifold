@@ -873,6 +873,8 @@ export function assistantCapabilities() {
         label: exteriorLabels[kind],
         requiresSource: exteriorNeedsSource(kind),
       })),
+      reusableModels:
+        "Use createReusableModel {name,source,at,as?} to create a new reusable definition and its pinned instance. Follow discovery.reusableModels for source syntax. After acceptance use inspect_canvas with worksheetComponents:true for the authored source, effective input values and current revision before placing the component.",
       worksheetComponents:
         "Pass worksheetComponents:true to inspect_canvas. Page worksheetComponents.items and worksheetComponents.unavailable.items using offset and limit. Use the discovered instance, revision and a unique prefix with insertWorksheetComponent. Map input port IDs to live worksheet IDs in bindings. Omit an input to use its current value, capture its observation as a value or copy its upstream model. This creates a folded worksheet model independent of later scalar model changes. With as:drive, use $drive.inputs.PORT and $drive.outputs.PORT as IDs in subsequent edits. Read worksheetModels[].componentOrigin for historical revision and row IDs. Inspect current worksheet source and use updateEquation by region ID.",
       worksheetModels:

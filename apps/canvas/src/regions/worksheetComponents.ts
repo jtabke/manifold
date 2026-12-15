@@ -15,13 +15,16 @@ import {
 import type { Page, Point, RegionSession } from "./document.ts";
 import { inspectModel, modelViews } from "./modelCommands.ts";
 import {
-  modelParent,
   validateModels,
   validateWorksheetInterface,
   type NestedModel,
 } from "./models.ts";
 import { PageEdit } from "./pageEdits.ts";
-import { freeRegionPosition, positions, REGION_STEP } from "./pageLayout.ts";
+import {
+  freeRegionPosition,
+  worksheetObstacles,
+  REGION_STEP,
+} from "./pageLayout.ts";
 import { responseQuantity, sameResponseUnits } from "./responsePlot.ts";
 import { displayWorksheetValue } from "./worksheetDisplayUnit.ts";
 import { project } from "./worksheetProjection.ts";
@@ -203,33 +206,14 @@ type Placement = {
 };
 
 function placement(session: RegionSession, instance: string) {
-  const page = session.state,
-    current = positions(page);
   const view = instanceViews(session).find(
     (v) => v.reference.item === instance,
   );
   if (!view) throw Error("Choose a current scalar model on this canvas.");
-  const occupied = [
-    ...[...session.document.views.entries()].map(([, { x, y }]) => ({
-      x,
-      y,
-      width: 400,
-      height: 320,
-    })),
-    ...Object.entries({ ...current, ...page.layout })
-      .filter(([id]) => !modelParent(page, id))
-      .map(([id, at]) => {
-        const plot = page.plots.find((p) => p.id === id);
-        return {
-          ...at,
-          width: plot?.width ?? 500,
-          height:
-            plot?.height ??
-            (page.models?.some((m) => m.id === id) ? 320 : REGION_STEP),
-        };
-      }),
-  ];
-  return { start: { x: view.x + 420, y: view.y }, occupied };
+  return {
+    start: { x: view.x + 420, y: view.y },
+    occupied: worksheetObstacles(session.state, session.document),
+  };
 }
 
 /** Plan the whole network before publication. Consume each shared upstream
@@ -364,7 +348,10 @@ export function planWorksheetComponent(
       outputs = source.outputs.map((p) => result.outputs[p.id]);
     models.push({
       id: result.id,
-      name: (local + " · " + source.name).slice(0, 80),
+      name: (source.name.toLowerCase() === local.toLowerCase()
+        ? source.name
+        : local + " · " + source.name
+      ).slice(0, 80),
       members: [...ids.values()],
       inputs,
       outputs,

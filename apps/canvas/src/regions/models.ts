@@ -141,14 +141,24 @@ export function modelBoundary(
       { source: r.dataset, target: r.id, kind: "evidence" },
       { source: r.output, target: r.id, kind: "computation" },
     );
-  for (const r of [...page.plots, ...representations])
+  const views = [...page.plots, ...representations];
+  for (const r of views)
     for (const source of [r.input, r.output, ...(r.extraOutputs ?? [])])
       if (source) edges.push({ source, target: r.id, kind: "representation" });
   const crossing = edges.filter(
     (e) => inside.has(e.source) !== inside.has(e.target),
   );
   for (const e of crossing) {
-    if (inside.has(e.source)) outgoing.add(e.source);
+    // An external plot sweeping an assigned input uses its existing input
+    // port. It does not turn the driver into another model output.
+    if (
+      inside.has(e.source) &&
+      e.kind === "representation" &&
+      p.kinds[e.source] === "quantity" &&
+      views.some((v) => v.id === e.target && v.input === e.source)
+    )
+      incoming.add(e.source);
+    else if (inside.has(e.source)) outgoing.add(e.source);
     else {
       const s = p.statements.get(e.target);
       // An assigned input replaced by a reviewed alias keeps its own port.
@@ -198,7 +208,13 @@ export function defaultFoldedOutputs(
       (p.kinds[id] === "equation" && !consumed.has(id)) ||
       page.dataRelations?.some((r) => r.id === id),
   );
-  return [...new Set([...results, ...boundary.requiredOutputs])];
+  // Preserve the folding proposal for pre-existing plots, including their
+  // swept quantities. A driver already exposed as an input need not be
+  // duplicated as an output when a new external plot is attached later.
+  const visibleSources = boundary.crossing
+    .filter((e) => boundary.inside.has(e.source))
+    .map((e) => e.source);
+  return [...new Set([...results, ...visibleSources])];
 }
 
 /** A failed or unresolved requirement must survive the change of representation. */

@@ -6,7 +6,7 @@ import {
   type ModelDefinition,
   type ProjectionResult,
 } from "@manifold/foundation";
-import type { HeadlessWorkspace } from "./headless.ts";
+import type { HeadlessWorkspace, ModelSource } from "./headless.ts";
 import { HeadlessError } from "./headlessErrors.ts";
 import { modelFamilies } from "./regions/modelFamilies.ts";
 import { sameJson } from "./regions/immutableJson.ts";
@@ -39,6 +39,42 @@ const position = {
   properties: { x: { type: "number" }, y: { type: "number" } },
   required: ["x", "y"],
   additionalProperties: false,
+};
+const rowId = { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_-]{0,60}$" };
+const modelPorts = {
+  type: "array",
+  items: rowId,
+  uniqueItems: true,
+  maxItems: 32,
+};
+const modelSource = {
+  type: "object",
+  properties: {
+    rows: {
+      type: "array",
+      minItems: 1,
+      maxItems: 32,
+      items: {
+        type: "object",
+        properties: {
+          id: rowId,
+          text: { ...string, maxLength: 1200 },
+          mathVersion: { enum: [2, 3] },
+        },
+        required: ["id", "text"],
+        additionalProperties: false,
+      },
+    },
+    inputs: modelPorts,
+    outputs: { ...modelPorts, minItems: 1 },
+  },
+  required: ["rows", "inputs", "outputs"],
+  additionalProperties: false,
+};
+const canvasCoordinate = { type: "number", minimum: -1e6, maximum: 1e6 };
+const canvasPoint = {
+  ...position,
+  properties: { x: canvasCoordinate, y: canvasCoordinate },
 };
 const operations = {
   createEquation: { text, as: alias, at: position },
@@ -86,12 +122,18 @@ const operations = {
     name: { ...string, maxLength: 80 },
   },
   createModel: { family: { enum: Object.keys(modelFamilies) }, as: alias },
+  createReusableModel: {
+    name: { ...string, maxLength: 160 },
+    source: modelSource,
+    at: canvasPoint,
+    as: alias,
+  },
   insertWorksheetComponent: {
     instance: string,
     revision: string,
     prefix: { ...string, pattern: "^[A-Za-z][A-Za-z0-9_]*$" },
     bindings: { type: "object", additionalProperties: string },
-    at: position,
+    at: canvasPoint,
     as: alias,
   },
   setModelInput: {
@@ -115,6 +157,7 @@ const required = {
   keepProblemDesign: ["problem", "inputs", "name"],
   keepDesignPoint: ["index", "name"],
   createModel: ["family"],
+  createReusableModel: ["name", "source", "at"],
   insertWorksheetComponent: ["instance", "revision", "prefix"],
   setModelInput: ["model", "input", "value"],
 } as const;
@@ -142,6 +185,8 @@ export function agentCapabilities() {
       default: "full",
       compactCommands: ["inspect", "worksheet", "models", "model"],
       regionFilter: "worksheet --region ID",
+      reusableModels:
+        "Use createReusableModel {name,source,at,as?} to publish a new scalar definition with a pinned instance. The alias names the instance. Supply 1–32 named assignments in source.rows [{id,text,mathVersion?}]. Omit mathVersion for historical v1 or specify 2 or 3 per row. List literal row IDs in inputs and at least one row ID in outputs. Use model FILE --model ID for authored source. After acceptance, inspect worksheet-components FILE for the current revision before placing. No checked computation runs during creation.",
       worksheetComponents:
         "Use worksheet-components FILE for items with instance, revision, suggested prefix, outputs and per-input compatible worksheet choices. Inspect unavailable for exclusions and placed[].componentOrigin for historical revision and row IDs. insertWorksheetComponent {instance,revision,prefix,bindings?,at?,as?} creates a folded editable snapshot. Bindings map input port IDs to live worksheet IDs. Omitted ports keep current values, capture observations as values or bring linked models along. Later scalar model edits do not change the worksheet. With as:drive, use $drive.inputs.PORT and $drive.outputs.PORT in subsequent ID fields. Use design-space to explore the resulting worksheet.",
       problems:
@@ -309,6 +354,8 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             value.some((v) => typeof v !== "string" || !v.length)
           )
             invalid("Expected worksheet output IDs");
+        } else if (field === "source") {
+          record(value);
         } else if (field === "bindings") {
           if (
             Object.values(record(value)).some(
@@ -435,6 +482,13 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
               edit.index as number,
               edit.name as string,
             );
+          break;
+        case "createReusableModel":
+          created = editor.createReusableModel(
+            edit.name as string,
+            edit.source as ModelSource,
+            at!,
+          );
           break;
         case "insertWorksheetComponent": {
           const placed = editor.insertWorksheetComponent({
@@ -727,6 +781,7 @@ export function compareWorkspaces(
     snapshot.models.map((model) => ({
       id: model.id,
       label: model.label,
+      ...(model.source && { source: model.source }),
       inputs: model.inputs.map((input) => ({
         ...input,
         projection: projection(input.projection),
