@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { RegionSession, project } from "../src/regions/document.ts";
 import { applyGoal, goalCurve, solveGoal } from "../src/regions/goalSeek.ts";
 import { goalChecks, goalPreview } from "../src/regions/goalPreview.ts";
+import { trialTarget, trialTargetInputs } from "../src/regions/trialTarget.ts";
+import { previewValues } from "../src/regions/exploration.ts";
 import { heater } from "./visualization-fixture.mjs";
 
 function close(actual, expected, tolerance = 1e-12) {
@@ -153,6 +155,14 @@ function fixture(input, formula, low, high, view = null) {
   assert.equal(curve.inputScale, 0.001);
   assert.equal(curve.outputUnit, "mm^2");
   assert.equal(curve.outputScale, 1e-6);
+  const driver = trialTarget(s.state, output, 90000, [
+    { input: source, low: 0, high: 1 },
+  ]).drivers[0];
+  assert.equal(driver.unit, "mm");
+  close(driver.current, 0.25);
+  close(driver.solutions[0].value, 0.3);
+  close(driver.solutions[0].achieved, 90000, 1e-8);
+  assert.match(driver.solutions[0].text, / mm$/);
   const [solution] = roots(0.72);
   close(solution.x, Math.sqrt(0.72));
   assert.match(solution.text, / mm$/);
@@ -200,6 +210,137 @@ function fixture(input, formula, low, high, view = null) {
   assert.equal(s.state, before);
   s.dispose();
 }
+// A target can be reached through different upstream inputs. Keep the other
+// trial values, authored units and checks even when no plot exists.
+{
+  const s = new RegionSession();
+  const [supply, load, ceiling, , power, limit, held] = [
+    "supply = 12 V",
+    "load = 8 ohm",
+    "ceiling = 24 W",
+    "amps = supply/load",
+    "power = supply * amps",
+    "power <= ceiling",
+    "load > 8 ohm",
+  ].map((text) => {
+    const id = s.create();
+    assert.ok(s.write(id, text).ok);
+    return id;
+  });
+  s.setResultDisplayUnit(power, "kW");
+  const original = s.state;
+  const page = previewValues(original, [
+    { input: supply, value: 15 },
+    { input: load, value: 10 },
+  ]);
+  const defaults = trialTargetInputs(page, power);
+  assert.deepEqual(
+    defaults.map((d) => d.input),
+    [supply, load],
+  );
+  close(defaults[0].low, 5.25);
+  close(defaults[0].high, 24.75);
+  const discovery = trialTarget(page, power);
+  assert.equal(discovery.unit, "kW");
+  assert.equal(discovery.current, 0.0225);
+  assert.equal(discovery.target, discovery.current);
+  assert.equal(discovery.drivers[0].unit, "V");
+  assert.equal(discovery.drivers[0].current, 15);
+  for (const d of discovery.drivers) close(d.solutions[0].value, d.current);
+  const domain = { ...defaults[0], output: power };
+  const cached = goalCurve(page, domain);
+  const [voltage, resistance] = trialTarget(page, power, 0.032).drivers;
+  assert.equal(goalCurve(page, domain), cached);
+  close(voltage.solutions[0].value, Math.sqrt(320));
+  close(resistance.solutions[0].value, 225 / 32);
+  close(voltage.samples[0].y, 5.25 ** 2 / 10000);
+  assert.match(voltage.solutions[0].text, / V$/);
+  for (const d of [voltage, resistance]) {
+    const root = d.solutions[0];
+    close(root.achieved, 0.032);
+    assert.deepEqual(
+      root.checks.map((c) => [c.id, c.pass]),
+      [
+        [limit, false],
+        [held, d === voltage],
+      ],
+    );
+    assert.equal(root.checks[0].margin, "8 W over");
+    const applied = previewValues(page, [
+      { input: d.input, value: root.value },
+    ]);
+    assert.equal(project(applied).texts[d.input], root.text);
+    close(project(applied).solved.values.get("power").value, 32);
+  }
+  const selected = trialTarget(page, power, 0.024, [
+    { input: load, low: 9, high: 10 },
+    { input: supply, low: 10, high: 11 },
+  ]);
+  assert.deepEqual(
+    selected.drivers.map((d) => d.input),
+    [load, supply],
+  );
+  close(selected.drivers[0].solutions[0].value, 225 / 24);
+  assert.deepEqual(selected.drivers[1].solutions, []);
+  assert.equal(selected.drivers[0].solutions[0].checks[0].pass, true);
+  for (const output of [supply, limit, "missing"]) {
+    assert.deepEqual(trialTargetInputs(page, output), []);
+    assert.throws(() => trialTarget(page, output), /equation/);
+  }
+  for (const v of ["12", NaN, null, Infinity, Number.MAX_VALUE])
+    assert.throws(() => trialTarget(page, power, v), /target/);
+  for (const ranges of [
+    [],
+    null,
+    [defaults[0], defaults[0]],
+    ...[ceiling, power, "absent"].map((input) => [{ input, low: 0, high: 1 }]),
+    ...[NaN, -Infinity, 1, 0].map((high) => [{ input: supply, low: 1, high }]),
+  ])
+    assert.throws(() => trialTarget(page, power, 0.016, ranges));
+  assert.equal(s.state, original);
+  assert.equal(project(original).solved.values.get("power").value, 18);
+  assert.equal(project(page).solved.values.get("power").value, 22.5);
+  s.dispose();
+}
+{
+  const { s, source, output, add } = fixture("0.5", "u^2", -3, 3);
+  add("u <= 1");
+  add("missing <= 2");
+  const bounds = [{ input: source, low: -3, high: 3 }];
+  const roots = trialTarget(s.state, output, 2, bounds).drivers[0].solutions;
+  assert.equal(roots.length, 2);
+  close(roots[0].value, Math.SQRT2);
+  close(roots[1].value, -Math.SQRT2);
+  assert.deepEqual(
+    roots.map((s) => s.checks[0].pass),
+    [false, true],
+  );
+  assert.ok(roots[0].checks[1].error);
+  const old = {
+    ...s.state,
+    regions: s.state.regions.map((r) => ({ ...r, mathVersion: 1 })),
+  };
+  const legacy = trialTarget(old, output, 2, bounds).drivers[0];
+  assert.deepEqual(legacy.solutions, []);
+  assert.match(legacy.error, /precision/);
+  s.write(output, "answer = 1/u");
+  const discontinuous = trialTarget(s.state, output, 0, bounds).drivers[0];
+  assert.deepEqual(discontinuous.solutions, []);
+  assert.ok(discontinuous.samples.some((p) => p.y === null));
+  s.dispose();
+}
+{
+  const { s, source, output } = fixture("20 degC", "u + 2 K", -50, 100);
+  const result = trialTarget(s.state, output, -10, [
+    { input: source, low: 223.15, high: 373.15 },
+  ]);
+  assert.equal(result.unit, "°C");
+  close(result.current, 22);
+  close(result.drivers[0].solutions[0].value, 261.15);
+  close(result.drivers[0].solutions[0].achieved, -10);
+  close(result.drivers[0].samples[0].y, -48);
+  s.dispose();
+}
 console.log(
-  "Inverse response roots, tangencies, discontinuities, unit precision, scenario checks, guarded acceptance and Undo pass.",
+  "Trial targets, multi-input alternatives, exact constraint previews, inverse response roots, tangencies, discontinuities, unit precision, scenario checks, guarded acceptance and Undo pass.",
 );

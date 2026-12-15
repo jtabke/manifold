@@ -16,6 +16,7 @@ import {
   type Projection,
 } from "./worksheetProjection.ts";
 
+type GoalDomain = Pick<Plot, "input" | "output" | "low" | "high" | "view">;
 type Sample = { x: number; y: number | null };
 type Point = { x: number; y: number };
 type Evaluate = (x: number) => number | null;
@@ -69,7 +70,7 @@ function turningPoint(
   return best;
 }
 
-function samplesFor(plot: Plot, offset: number, read: Evaluate) {
+function samplesFor(plot: GoalDomain, offset: number, read: Evaluate) {
   const { low, high } = plot;
   const xs = new Set([low, high]);
   if (low < 0 && high > 0) xs.add(0);
@@ -133,7 +134,12 @@ function samplesFor(plot: Plot, offset: number, read: Evaluate) {
   return samples.sort((a, b) => a.x - b.x);
 }
 
-function prepare(page: Page, plot: Plot, p: Projection) {
+function prepare(
+  page: Page,
+  plot: GoalDomain,
+  p: Projection,
+  solve: ReturnType<typeof worksheetProjection.studySolver>,
+) {
   const input = p.statements.get(plot.input),
     output = p.statements.get(plot.output);
   const x = responseQuantity(p, plot.input),
@@ -156,7 +162,6 @@ function prepare(page: Page, plot: Plot, p: Projection) {
     y,
     page.regions.find((r) => r.id === plot.output)?.displayUnit,
   );
-  const solve = worksheetProjection.studySolver(page, [plot.output]);
   const read: Evaluate = (value) => {
     const result = solve({ [input.name]: { ...x, value } });
     const q = result.values.get(output.name);
@@ -183,31 +188,43 @@ function prepare(page: Page, plot: Plot, p: Projection) {
   return { curve, read, from, input, x };
 }
 
-// Reuse one read-only sweep per active worksheet projection while dragging.
+// A target gesture can compare several upstream inputs. Share one compiled
+// equation and retain only the last sweep for each input of the active output.
 const recent = new WeakMap<
   Projection,
-  { key: string; model: ReturnType<typeof prepare> }
+  {
+    output: string;
+    solve: ReturnType<typeof worksheetProjection.studySolver>;
+    drivers: Map<string, { key: string; model: ReturnType<typeof prepare> }>;
+  }
 >();
-function modelFor(page: Page, plot: Plot) {
+function modelFor(page: Page, plot: GoalDomain) {
   if (!validBounds(plot.low, plot.high))
     throw Error("Set finite increasing bounds for the plot input.");
   const p = project(page);
+  let family = recent.get(p);
+  if (!family || family.output !== plot.output) {
+    family = {
+      output: plot.output,
+      solve: worksheetProjection.studySolver(page, [plot.output]),
+      drivers: new Map(),
+    };
+    recent.set(p, family);
+  }
   const key = JSON.stringify([
-    plot.input,
-    plot.output,
     plot.low,
     plot.high,
     plot.view?.xScale,
     page.regions.find((r) => r.id === plot.output)?.displayUnit,
   ]);
-  const prior = recent.get(p);
+  const prior = family.drivers.get(plot.input);
   if (prior?.key === key) return prior.model;
-  const model = prepare(page, plot, p);
-  recent.set(p, { key, model });
+  const model = prepare(page, plot, p, family.solve);
+  family.drivers.set(plot.input, { key, model });
   return model;
 }
 
-export function goalCurve(page: Page, plot: Plot) {
+export function goalCurve(page: Page, plot: GoalDomain) {
   return modelFor(page, plot).curve;
 }
 
@@ -267,7 +284,7 @@ function contactTolerance(sample: Point, left?: Sample, right?: Sample) {
 
 export function solveGoal(
   page: Page,
-  plot: Plot,
+  plot: GoalDomain,
   target: number,
   near?: number,
 ) {

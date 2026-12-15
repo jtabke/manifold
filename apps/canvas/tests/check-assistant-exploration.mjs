@@ -56,6 +56,24 @@ try {
   assert.deepEqual(schema.required, ["input", "low", "high"]);
   assert.equal(schema.additionalProperties, false);
   assert.equal(schema.properties.fromScenario.type, "string");
+  const targetSchema = mcpTools.find((t) => t.name === "inspect_canvas")
+    .inputSchema.properties.trialTarget;
+  assert.deepEqual(targetSchema.required, ["output"]);
+  assert.equal(targetSchema.additionalProperties, false);
+  assert.equal(targetSchema.properties.inputs.minItems, 1);
+  assert.deepEqual(targetSchema.properties.inputs.items.required, [
+    "input",
+    "low",
+    "high",
+  ]);
+  assert.equal(
+    targetSchema.properties.inputs.items.additionalProperties,
+    false,
+  );
+  assert.match(
+    assistant.tool("sweep", "capabilities", {}).canvas.trialTarget,
+    /trialTarget.*drivers.*attention.trialTarget.*exploration/,
+  );
   const shelf = mcpTools.find((t) => t.name === "inspect_canvas").inputSchema
     .properties.candidates;
   assert.deepEqual(shelf.required, ["ids"]);
@@ -102,6 +120,95 @@ try {
       .candidates,
     shelf,
   );
+  assert.deepEqual(
+    tools.find((t) => t.name === "inspect_canvas").parameters.properties
+      .trialTarget,
+    targetSchema,
+  );
+  const solve = (trialTarget, exploration) =>
+    assistant.tool("sweep", "inspect_canvas", {
+      trialTarget,
+      ...(exploration ? { exploration } : {}),
+    }).trialTarget;
+  const targetDiscovery = solve({ output: power });
+  assert.equal(targetDiscovery.current, 18);
+  assert.equal(targetDiscovery.unit, "W");
+  assert.equal(targetDiscovery.target, 18);
+  assert.deepEqual(
+    targetDiscovery.drivers.map((d) => d.input),
+    [supply, resistance],
+  );
+  assert.ok(targetDiscovery.drivers.every((d) => !("samples" in d)));
+  const volts = { input: supply, low: 10, high: 20, unit: "V" };
+  const ohms = { input: resistance, low: 4, high: 18, unit: "ohm" };
+  const desired = {
+    output: power,
+    target: 32,
+    unit: "W",
+    inputs: [volts, ohms],
+  };
+  const matches = solve(desired);
+  assert.deepEqual(
+    matches.drivers.map((d) => d.solutions[0].value),
+    [16, 4.5],
+  );
+  for (const d of matches.drivers) {
+    const solution = d.solutions[0];
+    assert.equal(solution.achieved, 32);
+    assert.equal(solution.checks.find((c) => c.id === check).pass, false);
+    assert.equal(
+      solution.checks.find((c) => c.id === check).margin,
+      "8 W over",
+    );
+  }
+  const temperatures = solve({
+    output: delta,
+    target: 19,
+    inputs: [{ input: thermal, low: 20, high: 35, unit: "°C" }],
+  });
+  assert.equal(temperatures.drivers[0].current, 25);
+  assert.equal(temperatures.drivers[0].solutions[0].value, 29);
+  const lengths = solve({
+    output: area,
+    target: 0.000049,
+    inputs: [{ input: width, low: -9, high: 9, unit: "mm" }],
+  });
+  assert.equal(lengths.drivers[0].current, 3);
+  assert.equal(lengths.drivers[0].low, -9);
+  assert.equal(lengths.drivers[0].high, 9);
+  assert.deepEqual(
+    lengths.drivers[0].solutions.map((s) => Number(s.value.toPrecision(12))),
+    [7, -7],
+  );
+  assert.deepEqual(solve({ ...desired, target: -5 }).drivers[0].solutions, []);
+  for (const invalid of [
+    null,
+    {},
+    { output: "missing" },
+    { output: supply },
+    { ...desired, target: "2 W" },
+    { ...desired, target: Infinity },
+    { ...desired, unit: "kW" },
+    { ...desired, inputs: "unknown" },
+    { ...desired, inputs: [] },
+    { ...desired, inputs: [volts, volts] },
+    ...[
+      { input: width },
+      { input: power },
+      { unit: "mV" },
+      { low: 21 },
+      { high: 10 },
+      { low: "10" },
+      { high: null },
+      { apply: true },
+    ].map((overrides) => ({
+      ...desired,
+      inputs: [{ ...volts, ...overrides }],
+    })),
+    { ...desired, apply: true },
+  ])
+    assert.throws(() => solve(invalid));
+  assert.equal(session.document, doc);
   const request = { input: supply, low: 12, high: 20, unit: "V", step: 0.5 };
   const preview = inspect(request);
   assert.equal(preview.documentId, doc.id);
@@ -239,6 +346,22 @@ try {
     { input: thermal, value: 29, reference: 10, unit: "°C" },
   ];
   const multi = inspect({ ...focused, others: held });
+  const heldPoint = { ...focused, others: held };
+  const heldTarget = { ...desired, target: 20.25 };
+  const adjusted = solve(heldTarget, heldPoint);
+  assert.equal(adjusted.current, 16);
+  const solution = adjusted.drivers[0].solutions[0];
+  assert.equal(solution.value, 18);
+  const reproduced = inspect({ ...heldPoint, value: solution.value });
+  assert.equal(
+    reproduced.trial.rows.find((r) => r.id === power).trial.value,
+    "20.25 W",
+  );
+  assert.equal(
+    reproduced.trial.rows.find((r) => r.id === check).trial.margin,
+    "3.75 W margin",
+  );
+  assert.deepEqual(reproduced.trial.others, multi.trial.others);
   const rows = multi.trial.rows;
   assert.deepEqual(
     rows.map((r) => r.id),
@@ -351,6 +474,7 @@ try {
     assert.throws(() => inspect({ ...request, ...override }));
   }
   assert.equal(session.document, doc);
+  const focusedMatches = solve(desired, focused);
   assistant.end("sweep");
   const mcp = createMcpCanvas(
     session,
@@ -358,6 +482,7 @@ try {
     {
       inspect: () => ({
         workspaceStyle: "focus",
+        trialTarget: desired,
         exploration: activeExploration(
           session.state,
           supply,
@@ -378,6 +503,37 @@ try {
     const { focus: active, ...view } = attention.exploration;
     assert.equal(active, true);
     assert.deepEqual(view, focused);
+    const advertised = await mcp.call("read", "capabilities", {});
+    assert.match(advertised.canvas.trialTarget, /drivers/);
+    assert.deepEqual(attention.trialTarget, desired);
+    assert.deepEqual(
+      (
+        await mcp.call("read", "inspect_canvas", {
+          trialTarget: attention.trialTarget,
+          exploration: view,
+        })
+      ).trialTarget,
+      focusedMatches,
+    );
+    assert.deepEqual(
+      (
+        await mcp.call("read", "inspect_canvas", {
+          trialTarget: heldTarget,
+          exploration: live,
+        })
+      ).trialTarget,
+      adjusted,
+    );
+    await assert.rejects(
+      mcp.call("read", "inspect_canvas", {
+        trialTarget: { ...desired, unit: "kg" },
+      }),
+    );
+    await assert.rejects(
+      mcp.call("read", "inspect_canvas", {
+        trialTarget: { ...desired, inputs: [{ ...volts, input: width }] },
+      }),
+    );
     assert.deepEqual((await read(view)).exploration.trial, trial);
     assert.deepEqual((await read(live)).exploration, multi);
     await assert.rejects(read({ ...request, others: [held[0], held[0]] }));

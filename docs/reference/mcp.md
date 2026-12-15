@@ -1202,6 +1202,55 @@ one layer while the model still draws that row. A projection error is
 reported in `liveView.visual.unavailable`. Use `selectLiveRow` on any
 result row to link its selection to other panels.
 
+### Target a result in Focus
+
+Read `capabilities.canvas.trialTarget`. Pass
+`{"trialTarget":{"output":"power-id"}}` to `inspect_canvas` for a resolved
+worksheet equation, including one without a plot. The response gives the
+output's `unit`, `current` and `target`, plus the editable upstream
+`drivers` and their default search bounds. Omitting the target uses the
+current result. Omitting `inputs` searches all editable drivers.
+
+Supply the target in the **output display unit** and each driver's bounds
+in **its authored input unit**. Optional unit labels must match. This example
+starts with a temporary 16 V, 16 ohm trial and seeks 20.25 W by changing
+one input at a time.
+
+```json
+{
+  "exploration": {
+    "input": "supply-id", "value": 16, "low": 10, "high": 20, "unit": "V",
+    "others": [{ "input": "resistance-id", "value": 16, "unit": "ohm" }]
+  },
+  "trialTarget": {
+    "output": "power-id", "target": 20.25, "unit": "W",
+    "inputs": [
+      { "input": "supply-id", "low": 10, "high": 20, "unit": "V" },
+      { "input": "resistance-id", "low": 4, "high": 18, "unit": "ohm" }
+    ]
+  }
+}
+```
+
+Use distinct input IDs. Each `drivers[].solutions` entry reports the input
+`value`, resulting `achieved` output, assignment `text` and worksheet `checks`.
+For each check inspect `pass`, `margin` and any `error`. A missing `pass`
+indicates an unresolved check. A target match can still violate a requirement.
+Read any driver `error`. An empty list means no verified match was found in
+the specified range. Numerical sampling can miss branches.
+
+To reproduce an open target, pass `attention.trialTarget` alongside the
+active `attention.exploration` without its display-only `focus` flag.
+Without an exact exploration the solver uses the working worksheet.
+To try the 18 V solution above, change the primary exploration value to 18
+and keep resistance at 16 ohm. For a different driver, move it to the
+primary input with its returned bounds and value, and preserve all other
+trial values and references in `others`. Inspect the result with
+`candidates.tradeSpace.scope` to test saved study cases separately.
+Target inspection leaves the document unchanged. Use `exploration.trial.keepInputs`
+with a reviewed `saveScenario` to keep a branch or submit all requested
+assignment changes in one reviewed edit batch.
+
 ### Solve for a worksheet input
 
 Read `capabilities.canvas.goal`. Use `inspect_canvas` with

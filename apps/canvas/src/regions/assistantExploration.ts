@@ -18,6 +18,15 @@ import {
   sweep,
 } from "./worksheetProjection.ts";
 
+/** The visible target can be replayed with the accompanying exploration.
+ * Inputs use their authored units and the result uses its display unit. */
+export type TrialTargetRequest = {
+  output: string;
+  target: number;
+  unit: string;
+  inputs: { input: string; low: number; high: number; unit: string }[];
+};
+
 type RequestedRange = {
   input: string;
   low: number;

@@ -29,6 +29,7 @@ import { liveQueryHelp } from "./liveTable.ts";
 import { customVisualHelp } from "./customVisual.ts";
 import { applyGoal, goalCurve, solveGoal } from "./goalSeek.ts";
 import { goalChecks, goalPreview } from "./goalPreview.ts";
+import { trialTarget } from "./trialTarget.ts";
 import {
   designSpaceHelp,
   designSpaceSchema,
@@ -732,6 +733,8 @@ export function assistantCapabilities() {
         "Pass layout: {} to inspect_canvas for a read-only preview of organizeWorkspace. Pass the same optional scope (worksheet model ID, omitted for root) and width (320–5000 world pixels) to either. layout.items follows object pagination and includes role, fixed, current geometry and proposed coordinates for each move. Inspect every page. Items with folded: true stay hidden and are arranged after visible details. Manually placed objects and groups stay fixed. Omit at when creating movable equations, notes, plots and worksheet models. Finish a new composition with organizeWorkspace in the same batch. Use placeObjects for explicit coordinates.",
       plotModel:
         "Preview a live plot's proposed model with inspect_canvas and plotModel: {plot}. Review members, equations, checks, shared sources left outside and required ports. createModelFromPlot takes the plot ID or creation alias and creates a folded worksheet model with the original plot as its response exterior. Omit name, inputs, outputs and at to use the plan. Supply complete port lists when overriding them. Use as for a model alias.",
+      trialTarget:
+        "Use inspect_canvas with trialTarget:{output} to discover editable upstream inputs for a resolved worksheet equation, including equations without plots. Read unit, current and drivers. Supply target in the output display unit, optional matching unit and optional inputs:[{input,low,high,unit?}] in authored input units. Each driver varies alone and returns solutions with value, achieved output and worksheet checks. Empty solutions mean no verified match in range. Combine with an exact exploration to solve at a trial, including all held inputs. To mirror the open target use attention.trialTarget and attention.exploration without the focus flag. Preview a solution by passing its input, bounds, unit and value to exploration with the other trial values in others. Use exploration.trial.keepInputs for a reviewed saveScenario or apply the normal reviewed assignment edits. Add candidates.tradeSpace.scope separately to stress-test the exact preview.",
       exploration:
         "Pass exploration: {input,low,high,step?,unit?,output?,value?,reference?,others?,fromScenario?} to inspect_canvas for a temporary worksheet range. Optional fromScenario seeds the primary and held input values from a saved design ID. Explicit values take precedence. Choose bounds containing the requested point. Use trial.keepInputs when available as inputs for saveScenario. Include value to evaluate an exact in-range trial and optional reference to compare. Hold additional distinct inputs with others: [{input,value,unit?,low?,high?,step?,reference?}] in each input’s authored units. The sweep varies only input. trial.others reports normalized values and ranges. A reference on any input compares the entire design, defaulting omitted references to accepted values. Follow exploration.trial.pagination with offset and limit for affected equation values and check margins in trial.rows. Read attention.workspaceStyle for focus or standard. attention.exploration reports active input, bounds, value and optional Focus output, reference and others. Reuse those fields in exploration to inspect the same trial, omitting the focus flag. Use stable worksheet IDs and the input’s authored units. An optional downstream equation selects the response. Read derived response points and gaps, never infer safety or a continuous guarantee from samples. In built-in chat the last valid range in a completed turn offers the user an Explore button. Only the user can open, accept, keep or cancel this preview. For a requested persistent change, submit updateEquation edits together in one guarded batch or use saveScenario with all changed assignments through the existing edit workflow.",
       modelControls:
@@ -1119,6 +1122,63 @@ function inspectCandidateTradeSpace(
   return { ...comparison, check, drivers, points };
 }
 
+/** A trial is already a complete worksheet. Keep the numerical search in
+ * base input units and convert just the public request and response. */
+function inspectTrialTarget(page: Page, raw: unknown) {
+  const request = object(raw);
+  fields(request, ["output", "target", "unit", "inputs"]);
+  const { target, inputs, unit } = request;
+  if (
+    target !== undefined &&
+    (typeof target !== "number" || !Number.isFinite(target))
+  )
+    throw Error("Use a finite target in the result's display unit.");
+  if (inputs !== undefined && (!Array.isArray(inputs) || !inputs.length))
+    throw Error("Choose one or more distinct inputs or omit inputs.");
+  const p = project(page);
+  const inputUnit = (input: string) => {
+    const q = responseQuantity(p, input);
+    if (!q || p.kinds[input] !== "quantity")
+      throw Error("Choose a resolved worksheet input.");
+    return worksheetInputUnit(p.statements.get(input), q);
+  };
+  const ranges = inputs?.map((item: unknown) => {
+    const axis = object(item);
+    fields(axis, ["input", "low", "high", "unit"]);
+    const input = text(axis.input);
+    const u = inputUnit(input);
+    if (axis.unit !== undefined && axis.unit !== u.label)
+      throw Error("Use the input's authored unit for its search range.");
+    const { low, high } = axis;
+    if (
+      typeof low !== "number" ||
+      typeof high !== "number" ||
+      !Number.isFinite(low) ||
+      !Number.isFinite(high) ||
+      low >= high
+    )
+      throw Error("Set finite increasing bounds for each input.");
+    return { input, low: u.toBase(low), high: u.toBase(high) };
+  });
+  const result = trialTarget(page, text(request.output), target, ranges);
+  if (unit !== undefined && unit !== result.unit)
+    throw Error("Use the result's display unit for its target.");
+  const drivers = result.drivers.map(({ samples: _, ...driver }) => {
+    const { fromBase } = inputUnit(driver.input);
+    return {
+      ...driver,
+      current: fromBase(driver.current),
+      low: fromBase(driver.low),
+      high: fromBase(driver.high),
+      solutions: driver.solutions.map((s) => ({
+        ...s,
+        value: fromBase(s.value),
+      })),
+    };
+  });
+  return { ...result, drivers };
+}
+
 export function summarizeCanvas(
   session: RegionSession,
   args: unknown,
@@ -1145,6 +1205,7 @@ export function summarizeCanvas(
     "plotModel",
     "modelControls",
     "exploration",
+    "trialTarget",
     "exteriorSources",
     "tabIds",
   ]);
@@ -1357,6 +1418,12 @@ export function summarizeCanvas(
       Number(limit),
     );
   }
+  const targeting = Object.hasOwn(options, "trialTarget")
+    ? inspectTrialTarget(
+        evaluation?.working ?? session.state,
+        options.trialTarget,
+      )
+    : undefined;
   let candidates;
   if (Object.hasOwn(options, "candidates")) {
     const request = object(options.candidates);
@@ -1627,6 +1694,7 @@ export function summarizeCanvas(
     ...(plotModel ? { plotModel } : {}),
     ...(modelControls ? { modelControls } : {}),
     ...(evaluation ? { exploration: evaluation.exploration } : {}),
+    ...(targeting ? { trialTarget: targeting } : {}),
     ...(choices ? { exteriorSources: choices } : {}),
     ...(inspector ? { inspector } : {}),
     ...(xray ? { xray } : {}),
