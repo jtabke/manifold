@@ -396,7 +396,7 @@ export function canvasTools(
           jointBoundary: {
             ...jointTarget,
             description:
-              "Hold one free input at successive values while retuning the others for the same goals and optional study. Inspect any necessary bounds derived from equations separately from numerical matches. Use top-level offset and limit to page through points.",
+              "Hold one free input at successive values while retuning the others for the same goals and optional study. Inspect any necessary bounds derived from equations separately from numerical matches. A step with excluded records a whole interval ruled out by retesting the equations. Use top-level offset and limit to page through points.",
             properties: {
               ...jointTarget.properties,
               inputs: { ...targetInputs, minItems: 2 },

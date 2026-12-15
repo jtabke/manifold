@@ -822,6 +822,10 @@ and model controls keep their usual behavior.
   equations rule out. A cross marks a search miss and a square marks an
   unresolved reading. Neither proves that no solution exists. A match only
   verifies that sample, even when neighboring samples match.
+- Expand **Range test** inside **Required** to see where the equations
+  contradict the goals when the entire input range on one side of a match
+  is tested. This can tighten the initial limit. Any gap left between the
+  limit and the closest match remains unresolved.
 - Drag on the chart or use the arrow keys to review samples. Home and End
   jump to the extremes. **Try** previews the full assignment. **Back to
   trial** restores the trace. **Ask** includes the selected point and ranges

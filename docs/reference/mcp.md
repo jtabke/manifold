@@ -1422,6 +1422,13 @@ and `checks`. A missing solution is an unresolved gap. A numerical miss
 cannot prove exclusion. Even adjacent passing points cannot certify every
 value in between.
 
+A trace can tighten the initial `jointTarget.necessary` bounds. A step with
+`excluded: {low, high}` records a contradiction over that entire interval
+of the swept input, in its authored unit. The other ranges stay fixed.
+The step identifies the case and source where propagation found the
+conflict. Retain the trace's bounds with the points and report any gap
+to the nearest match as unresolved. The solver does not assume monotonicity.
+
 To replay an open profile, pass `attention.jointBoundary` with the exact
 `attention.exploration`, omitting `focus`. Use `attention.boundaryPoint`
 when present to locate the selected `value` and plotted `metric` ID. For

@@ -7,7 +7,7 @@ import { setDesignSpace } from "../src/regions/designSpaceEdits.ts";
 
 await withCanvasBrowser(async (browser) => {
   const session = new RegionSession();
-  const [size, rate, base, load, , , , score] = [
+  const [size, rate, base, load, , , , score, area] = [
     "size=7 kg",
     "rate=1800 W/kg",
     "base=15 kg",
@@ -16,6 +16,7 @@ await withCanvasBrowser(async (browser) => {
     "margin=100*(capacity-base-size)/capacity",
     "left=size*rate-load",
     "score=min(margin,100*left/(size*rate))",
+    "area=size*size/(1 kg*1 kg)",
   ].map((text, i) => {
     const id = session.create({ x: 55, y: 50 + i * 78 });
     expect(session.write(id, text).ok).toBe(true);
@@ -125,8 +126,15 @@ await withCanvasBrowser(async (browser) => {
   await why.locator(":scope > summary").click();
   await click("Trace limits for size");
   await expect(field("Boundary input")).toHaveValue(size);
+  await field("Add outcome").selectOption(area);
+  await field("Goal for area").selectOption("atLeast");
+  await field("Target area").fill("64");
   await expect(chart).toHaveCount(0);
   await expect(trial.getByRole("slider", { name: "Trace size" })).toBeVisible();
+  await why.locator(":scope > summary").click();
+  await why.getByText("Range test", { exact: true }).click();
+  await expect(why).toContainText("equations conflict across the full range");
+  await expect(why).toContainText("area=size*size");
   await trial.getByRole("button", { name: /Lowest match/ }).click();
   await click("Try boundary point");
   await click("Accept design");

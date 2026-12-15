@@ -14,7 +14,7 @@ import {
 } from "./jointTarget.ts";
 import {
   necessaryBounds,
-  supportsSolutions,
+  traceBounds,
   type NecessaryBounds,
 } from "./necessaryBounds.ts";
 import { responseQuantity, sameResponseUnits } from "./responsePlot.ts";
@@ -215,18 +215,19 @@ export function jointBoundary(
   }
   if (tried.size < total) progress?.(total, total);
   const sorted = ordered();
+  const limits = traceBounds(
+    page,
+    full,
+    axis,
+    necessary,
+    sorted.flatMap((p) => p.solution ?? []),
+  );
   return {
     axis,
     inputs: full.inputs,
     goals: full.goals,
     points: sorted,
     evaluations,
-    ...(necessary &&
-    supportsSolutions(
-      necessary,
-      sorted.flatMap((p) => p.solution ?? []),
-    )
-      ? { necessary }
-      : {}),
+    ...(limits ? { necessary: limits } : {}),
   };
 }

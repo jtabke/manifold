@@ -17,7 +17,12 @@ type Range = { low: number; high: number };
 type Bound = Range & { input: string };
 type Reading = Range & { label: string; unit: string };
 type Step = Context &
-  Reading & { input: string; path: string[]; edge: "low" | "high" };
+  Reading & {
+    input: string;
+    path: string[];
+    edge: "low" | "high";
+    excluded?: Range;
+  };
 type Contradiction = Context &
   Reading & { requiredLow?: number; requiredHigh?: number };
 export type NecessaryBounds = {
@@ -25,6 +30,7 @@ export type NecessaryBounds = {
   steps: Step[];
   conflict: boolean;
   contradiction?: Contradiction;
+  conflictAt?: Context;
 };
 
 type Condition = {
@@ -74,7 +80,81 @@ export function supportsSolutions(
   return true;
 }
 
-function derive(page: Page, result: JointResult): NecessaryBounds | undefined {
+// A trace supplies verified interior points. Tighten either end by testing
+// the entire exterior interval up to each probe. Searching a smaller box
+// can expose dependencies missed by propagation over the original box.
+// No monotonicity of the worksheet or of the numerical solver is assumed.
+export function traceBounds(
+  page: Page,
+  result: JointResult,
+  axis: JointResult["inputs"][number],
+  initial: NecessaryBounds | undefined,
+  solutions: JointResult["solutions"],
+): NecessaryBounds | undefined {
+  if (initial && !supportsSolutions(initial, solutions)) return;
+  const index = result.inputs.indexOf(axis);
+  const matches = solutions
+    .filter((s) => s.matched)
+    .map((s) => s.values[index].value);
+  if (!matches.length || initial?.conflict) return initial;
+  const bounds =
+    initial?.bounds.map((b) => ({ ...b })) ??
+    result.inputs.map(({ input, low, high }) => ({ input, low, high }));
+  const steps = initial?.steps.slice() ?? [];
+  const bound = bounds[index];
+  for (const edge of ["low", "high"] as const) {
+    const lower = edge === "low";
+    let outside = bound[edge],
+      inside = lower ? Math.min(...matches) : Math.max(...matches);
+    const budget = { remaining: 250000 };
+    let best: Step | undefined;
+    for (let i = 0; i < 16; i++) {
+      const mid = outside + (inside - outside) / 2;
+      if (
+        !Number.isFinite(mid) ||
+        mid === inside ||
+        mid === outside ||
+        Math.abs(inside - outside) < (axis.high - axis.low) * 1e-8
+      )
+        break;
+      const excluded = lower
+        ? { low: axis.low, high: mid }
+        : { low: mid, high: axis.high };
+      const inputs = result.inputs.slice();
+      inputs[index] = { ...axis, ...excluded };
+      let probe;
+      try {
+        probe = derive(page, { ...result, inputs }, budget);
+      } catch {
+        break;
+      }
+      const cause = probe?.conflictAt;
+      if (!cause) {
+        inside = mid;
+        continue;
+      }
+      outside = mid;
+      bound[edge] = mid;
+      best = {
+        ...cause,
+        ...bound,
+        label: axis.label,
+        unit: axis.unit,
+        edge,
+        path: [cause.source],
+        excluded,
+      };
+    }
+    if (best) steps.push(best);
+  }
+  return steps.length ? { bounds, steps, conflict: false } : undefined;
+}
+
+function derive(
+  page: Page,
+  result: JointResult,
+  budget = { remaining: 250000 },
+): NecessaryBounds | undefined {
   const p = project(page);
   const { study } = result;
   const space = study
@@ -133,16 +213,16 @@ function derive(page: Page, result: JointResult): NecessaryBounds | undefined {
       required: less ? { low: -Infinity, high: 0 } : { low: 0, high: Infinity },
     });
   }
-  let remaining = 250000;
+
   function spend(n: number) {
-    remaining -= n;
-    if (remaining < 0) throw Error("Bound analysis budget exhausted.");
+    budget.remaining -= n;
+    if (budget.remaining < 0) throw Error("Bound analysis budget exhausted.");
   }
   const steps = new Map<string, Step>();
   const published = new Map(
     result.inputs.map(({ input, low, high }) => [input, { input, low, high }]),
   );
-  let conflict = false;
+  let conflictAt: Context | undefined;
   let contradiction: Contradiction | undefined;
   outerLoop: for (let pass = 0; pass < 6; pass++) {
     let changed = false;
@@ -166,7 +246,7 @@ function derive(page: Page, result: JointResult): NecessaryBounds | undefined {
           equation: p.texts[source],
         };
         if (solved.incompatible) {
-          conflict = true;
+          conflictAt = context;
           const { original } = solved;
           if (original.high < required.low || original.low > required.high) {
             const { fromBase, label, unit } = rule;
@@ -226,11 +306,12 @@ function derive(page: Page, result: JointResult): NecessaryBounds | undefined {
       }
     if (!changed) break;
   }
-  if (!steps.size && !conflict) return;
+  if (!steps.size && !conflictAt) return;
   return {
     bounds: [...published.values()],
     steps: [...steps.values()],
-    conflict,
+    conflict: !!conflictAt,
+    ...(conflictAt ? { conflictAt } : {}),
     ...(contradiction ? { contradiction } : {}),
   };
 }

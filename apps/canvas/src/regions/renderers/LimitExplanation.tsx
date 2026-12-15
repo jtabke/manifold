@@ -141,11 +141,20 @@ export function LimitExplanation({
                   {step.name} ·{" "}
                   <b>
                     {step.label} {step.edge === "low" ? "≥" : "≤"}{" "}
-                    {shown(step[step.edge], step.unit)}
+                    {shown(step[step.edge], step.unit, step.excluded ? 9 : 7)}
                   </b>
                 </div>
                 <details>
-                  <summary>Show equations</summary>
+                  <summary>
+                    {step.excluded ? "Range test" : "Show equations"}
+                  </summary>
+                  {step.excluded && (
+                    <div>
+                      The equations conflict across the full range from{" "}
+                      {step.excluded.low} to {step.excluded.high} {step.unit}{" "}
+                      with the other input ranges unchanged.
+                    </div>
+                  )}
                   {step.caseIndex !== undefined && (
                     <div>{condition(step.caseIndex)}</div>
                   )}

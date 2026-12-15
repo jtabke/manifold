@@ -4,7 +4,7 @@ import type { BoundaryPoint, BoundaryResult } from "../jointBoundary";
 import type { JointRequest, JointResult, JointSolution } from "../jointTarget";
 import type { NecessaryBounds } from "../necessaryBounds";
 import type { FocusTrialContext, TrialDisplay } from "./FocusTrial";
-import { JointOption, limiting, pair } from "./JointResults";
+import { JointOption, limiting } from "./JointResults";
 import { LimitExplanation, narrowed, shown } from "./LimitExplanation";
 import { useJointWork } from "./jointWork";
 import { fraction } from "./surfaceGeometry";
@@ -366,14 +366,12 @@ export function BoundaryView({
       if (
         limit > driver.low &&
         limit < driver.high &&
-        shown(limit) !== shown(match)
+        Math.abs(limit - match) > (driver.high - driver.low) * 1e-8
       ) {
         gaps.push(
-          pair(
-            Math.min(limit, match),
-            Math.max(limit, match),
-            driver.unit,
-          ).join(" to "),
+          [Math.min(limit, match), Math.max(limit, match)]
+            .map((v) => shown(v, driver.unit, 9))
+            .join(" to "),
         );
       }
     }

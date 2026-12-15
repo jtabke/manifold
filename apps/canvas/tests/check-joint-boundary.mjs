@@ -148,6 +148,37 @@ function replay(page, request, point) {
   s.dispose();
 }
 {
+  // A repeated input gives loose interval bounds over the full domain.
+  // Retest whole exterior ranges on both sides of a passing sample.
+  const [s, x, y, f] = fixture("x=2.2", "y=0.2", "f=x*(x+y)");
+  const request = {
+    axis: x,
+    inputs: [axis(x, 1, 4), axis(y, 0, 1)],
+    goals: [{ output: f, target: 6, tolerance: 0.1 }],
+  };
+  const trace = jointBoundary(s.state, request);
+  const low = (Math.sqrt(1 + 4 * 5.9) - 1) / 2;
+  const high = Math.sqrt(6.1);
+  const box = trace.necessary.bounds[0];
+  assert.ok(box.low <= low && box.low > low - 0.0001);
+  assert.ok(box.high >= high && box.high < high + 0.0001);
+  const tests = trace.necessary.steps.filter((t) => t.excluded);
+  assert.equal(tests.length, 2);
+  assert.deepEqual(
+    tests.map((t) => t.excluded),
+    [
+      { low: 1, high: box.low },
+      { low: box.high, high: 4 },
+    ],
+  );
+  for (const t of tests) {
+    assert.equal(t.source, f);
+    assert.equal(t.input, x);
+  }
+  assert.ok(trace.points.some((p) => p.solution?.matched));
+  s.dispose();
+}
+{
   // Auto tolerance is computed once from the original target and worksheet.
   const [s, x, y, f] = fixture("x=1000000", "y=0", "f=x+y");
   const request = {

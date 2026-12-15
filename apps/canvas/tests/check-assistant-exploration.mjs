@@ -532,6 +532,23 @@ try {
   );
   assert.ok(gapProfile.points.some((p) => p.solution?.matched));
   assert.ok(!gapProfile.necessary?.conflict);
+  // With resistance >= 4 ohm, 49 W requires at least 14 V. The
+  // original interval for supply * current loses that correlation.
+  const coupled = assistant.tool("sweep", "inspect_canvas", {
+    jointBoundary: {
+      goals: [{ output: power, target: 49, mode: "atLeast" }],
+      inputs: [volts, ohms],
+      axis: supply,
+      samples: 3,
+    },
+  }).jointBoundary;
+  const test = coupled.necessary.steps.find((t) => t.excluded);
+  assert.equal(test.input, supply);
+  assert.equal(test.source, power);
+  assert.equal(test.excluded.low, 10);
+  assert.ok(test.excluded.high > 13.9999 && test.excluded.high <= 14);
+  assert.equal(coupled.necessary.bounds[0].low, test.excluded.high);
+  assert.ok(coupled.points.some((p) => p.solution?.matched));
   assert.equal(option.matched, true);
   assert.ok(option.results.every((r) => r.met));
   const chosen = (id) => option.values.find((v) => v.input === id).value;
