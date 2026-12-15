@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
   Lock,
@@ -8,14 +8,13 @@ import {
   X,
 } from "lucide-react";
 import type { TrialTargetRequest } from "../assistantExploration";
-import { jointWork, jointWorker } from "./jointWork";
+import { useJointWork } from "./jointWork";
 import { Sensitivity, useSensitivityControls } from "./Sensitivity";
 import {
   jointPoints,
   jointTargetInputs,
   type JointRequest,
   type JointSolution,
-  type JointResult,
 } from "../jointTarget";
 import { JointStudy, JointShortfall } from "./JointStudy";
 import { project } from "../worksheetProjection";
@@ -26,56 +25,15 @@ import { validBounds } from "../plotView";
 import { previewValues } from "../exploration";
 import type { Page } from "../document";
 import type { TargetProps } from "./TargetPanel";
+import { BoundaryView, useBoundaryControls } from "./BoundaryView";
+import { LimitExplanation } from "./LimitExplanation";
 import { JointResults } from "./JointResults";
 
 type Mode = NonNullable<JointRequest["goals"][number]["mode"]>;
 type Goal = { mode: Mode; output: string; target: string; tolerance: string };
 type Axis = { input: string; low: string; high: string; free: boolean };
-type Outcome = {
-  page: Page;
-  request: JointRequest;
-  result?: JointResult;
-  error?: string;
-};
 const number = (s: string) => (s.trim() ? Number(s) : NaN);
 const short = (v: number) => Number(v.toPrecision(7));
-
-// Superseded searches can never publish into the next trial. A new request
-// immediately hides the old options even before the worker is terminated.
-function useSearch(page: Page, request?: JointRequest) {
-  const [response, setResponse] = useState<Outcome>();
-  useEffect(() => {
-    if (!request) return;
-    let worker: Worker | undefined;
-    let cancelled = false;
-    const finish = (answer: Pick<Outcome, "result" | "error">) => {
-      worker?.terminate();
-      if (!cancelled) setResponse({ page, request, ...answer });
-    };
-    const timer = window.setTimeout(() => {
-      try {
-        const work = jointWork(page, request);
-        worker = jointWorker();
-        worker.onmessage = ({ data }) => finish(data);
-        worker.onmessageerror = worker.onerror = () =>
-          finish({
-            error: "The joint search could not finish. Edit a goal to retry.",
-          });
-        worker.postMessage(work);
-      } catch (e) {
-        finish({ error: (e as Error).message });
-      }
-    }, 120);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-      worker?.terminate();
-    };
-  }, [page, request]);
-  return response?.page === page && response.request === request
-    ? response
-    : undefined;
-}
 
 function metrics(page: Page) {
   const p = project(page);
@@ -248,7 +206,7 @@ export function JointTargetView({
     if (!inputs.length) return { error: "Unlock an input to search." };
     return { request: { goals: targets, inputs, ...(study ? { study } : {}) } };
   }, [goals, outputs, drivers, study, space]);
-  const answer = useSearch(working, request);
+  const answer = useJointWork(working, request);
   const draft = answer?.error ? undefined : request;
   const [comparisonValid, validComparison] = useState(true);
   useLayoutEffect(() => {
@@ -284,9 +242,18 @@ export function JointTargetView({
   const extra = outputs.filter(
     (o) => !goals.some((g) => g.output === o.output),
   );
-  const [comparing, compare] = useState(
-    !!(saved && saved === display.target && display.comparisons),
+  const restored =
+    saved && saved === display.target ? display.boundary : undefined;
+  const [mode, setMode] = useState<"options" | "compare" | "limits">(
+    restored
+      ? "limits"
+      : saved && saved === display.target && display.comparisons
+        ? "compare"
+        : "options",
   );
+  const boundaryControls = useBoundaryControls(restored);
+  const [axis, setAxis] = useState(restored?.axis);
+  const canTrace = !!request && request.inputs.length > 1;
   const assumptions = useMemo(
     () =>
       drivers
@@ -299,6 +266,8 @@ export function JointTargetView({
         })),
     [drivers],
   );
+  const comparing = mode === "compare" && assumptions.length > 0;
+  const trace = mode === "limits" && canTrace;
   const controls = useSensitivityControls(
     assumptions,
     saved && saved === display.target ? display.comparisons : undefined,
@@ -535,17 +504,43 @@ export function JointTargetView({
         <p role="alert">{error || answer?.error || issue}</p>
       )}
       {request && !answer && <p role="status">Finding options…</p>}
-      {request && assumptions.length > 0 && (
-        <div className="jt-mode" role="group" aria-label="Search results">
-          <button aria-pressed={!comparing} onClick={() => compare(false)}>
+      {request && (canTrace || assumptions.length > 0) && (
+        <div
+          className="jt-mode jt-results-mode"
+          role="group"
+          aria-label="Search results"
+        >
+          <button
+            aria-pressed={!trace && !comparing}
+            onClick={() => setMode("options")}
+          >
             Options
           </button>
-          <button aria-pressed={comparing} onClick={() => compare(true)}>
-            Compare assumptions
-          </button>
+          {!!assumptions.length && (
+            <button aria-pressed={comparing} onClick={() => setMode("compare")}>
+              Compare assumptions
+            </button>
+          )}
+          {canTrace && (
+            <button aria-pressed={trace} onClick={() => setMode("limits")}>
+              Limits
+            </button>
+          )}
         </div>
       )}
-      {draft && comparing && assumptions.length > 0 ? (
+      {draft && trace && answer?.result ? (
+        <BoundaryView
+          context={context}
+          request={draft}
+          baseline={answer.result}
+          necessary={answer.necessary}
+          axis={axis}
+          setAxis={setAxis}
+          controls={boundaryControls}
+          onTry={attempt}
+          setValid={validComparison}
+        />
+      ) : draft && comparing ? (
         <Sensitivity
           context={context}
           request={draft}
@@ -554,7 +549,7 @@ export function JointTargetView({
           controls={controls}
           setValid={validComparison}
           onTry={(row) => attempt(row.solution)}
-          onUnlock={({ axes: added }) => {
+          onUnlock={({ axes: added }, showLimits) => {
             editAxes([
               ...axes.filter((a) => !added.some((b) => b.input === a.input)),
               ...added.map(({ input, low, high }) => ({
@@ -565,12 +560,28 @@ export function JointTargetView({
               })),
             ]);
             report("");
-            compare(false);
+            if (showLimits) setAxis(added[0].input);
+            setMode(showLimits ? "limits" : "options");
           }}
         />
       ) : (
         answer?.result && (
           <>
+            {answer.necessary && (
+              <LimitExplanation
+                page={working}
+                necessary={answer.necessary}
+                result={answer.result}
+                trace={
+                  canTrace
+                    ? (id) => {
+                        setAxis(id);
+                        setMode("limits");
+                      }
+                    : undefined
+                }
+              />
+            )}
             <JointResults
               result={answer.result}
               context={context}

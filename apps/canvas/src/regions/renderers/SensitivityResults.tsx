@@ -13,7 +13,7 @@ type Props = {
   result: JointResult;
   rows: SensitivityRow[];
   onTry: (row: SensitivityRow) => void;
-  onUnlock: (row: SensitivityRow) => void;
+  onUnlock: (row: SensitivityRow, trace?: boolean) => void;
 };
 
 function Score({ solution }: { solution?: JointSolution }) {
@@ -237,6 +237,14 @@ function Row({
             >
               <LockOpen size={13} /> Unlock{" "}
               {axes.length === 1 ? "input" : "group"}
+            </button>
+            <button
+              type="button"
+              aria-label={"Trace limits for " + names}
+              title="Unlock and explore the limits of this design"
+              onClick={() => onUnlock(row, true)}
+            >
+              Trace limits
             </button>
             {canTry && (
               <button

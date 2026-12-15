@@ -1,3 +1,4 @@
+import type { BoundaryRequest } from "../jointBoundary";
 import type { JointRequest } from "../jointTarget";
 import { useTradeSpace } from "./useTradeSpace";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -119,6 +120,10 @@ export function useCandidateShelf({
   const target = useRef<TrialDisplay["target"]>(undefined);
   const sensitivity = useRef<
     (JointRequest & { groups: JointRequest["inputs"][] }) | undefined
+  >(undefined);
+  const boundary = useRef<
+    | { request: BoundaryRequest; point?: { value: number; metric: string } }
+    | undefined
   >(undefined);
   const version = session.document;
   const [view, setView] = useState<ShelfView>(initial);
@@ -260,6 +265,11 @@ export function useCandidateShelf({
           ...display,
           target: draft,
           comparisons: sensitivity.current?.groups,
+          boundary: boundary.current && {
+            axis: boundary.current.request.axis,
+            samples: boundary.current.request.samples,
+            ...boundary.current.point,
+          },
         },
       },
     ]);
@@ -295,6 +305,7 @@ export function useCandidateShelf({
     open,
     target,
     sensitivity,
+    boundary,
     tryTarget,
     page,
     working,

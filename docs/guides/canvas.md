@@ -808,6 +808,24 @@ and model controls keep their usual behavior.
   which change is cheapest or whether a component is available. **Try**
   previews the full option. **Unlock input** or **Unlock group** adds the
   displayed ranges to the main search so you can refine them.
+- Expand **Required** or **Conflicting limits** to see which equations and
+  cases constrain the search. These limits apply only to the current inputs,
+  ranges, goals and selected cases. Unsupported expressions can leave gaps
+  in the analysis. A value within the limits may still fail other checks.
+- With two or more free inputs, open **Limits** or choose **Trace** beside a
+  derived limit. **Trace limits** on an assumption comparison also unlocks
+  those inputs at their comparison ranges. **Vary** fixes one input at each
+  sample while the solver retunes the others. **Show** plots an outcome or
+  another input so you can inspect what changed to reach a match.
+- **Samples** sets the initial grid. The trace also includes trial values,
+  search results and refinements near transitions. Shading marks what the
+  equations rule out. A cross marks a search miss and a square marks an
+  unresolved reading. Neither proves that no solution exists. A match only
+  verifies that sample, even when neighboring samples match.
+- Drag on the chart or use the arrow keys to review samples. Home and End
+  jump to the extremes. **Try** previews the full assignment. **Back to
+  trial** restores the trace. **Ask** includes the selected point and ranges
+  so the agent can inspect the same trade-off.
 - Study cases are evaluated separately. To test stresses acting at the same
   time, add a case containing all those overrides in the Design Space.
 - The search tries several starting points and verifies each option against

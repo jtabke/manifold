@@ -35,6 +35,12 @@ import "../styles/focusTrial.css";
 export type TrialDisplay = {
   target?: TrialTargetRequest | JointRequest;
   comparisons?: JointRequest["inputs"][];
+  boundary?: {
+    axis: string;
+    samples?: number;
+    metric?: string;
+    value?: number;
+  };
   candidate?: string;
   referenceId?: string;
   input: string;
@@ -596,19 +602,37 @@ export function FocusTrial({
                         "). If any fail, trace the shortfall to editable inputs and distinguish fixed case overrides."
                       : "";
                   const sensitivity = context.shelf.sensitivity.current;
+                  const boundary = context.shelf.boundary.current;
+                  const axis = boundary?.request.axis;
+                  const axisName =
+                    axis &&
+                    (page.regions.find((r) => r.id === axis)?.label ||
+                      accepted.statements.get(axis)?.name ||
+                      axis);
+                  const unit = draft.inputs.find((a) => a.input === axis)?.unit;
+
                   context.shelf.ask(
                     draft.goals.map((g) => g.output),
                     "Compare ways to reach " +
                       objectives.join(" and ") +
                       " together in the live trial." +
                       conditions +
-                      (sensitivity
-                        ? " Start with " +
-                          free +
-                          ". Compare the selected assumptions using the live sensitivity groups. Separate changes with the design held fixed from changes after retuning it. Report the proposed values, limiting cases and assumptions to validate."
-                        : " Vary only " +
-                          free +
-                          " within the displayed ranges. Identify missed targets, worksheet margins and study failures.") +
+                      (boundary
+                        ? " Trace the limits for " +
+                          axisName +
+                          (boundary.point
+                            ? " near " +
+                              boundary.point.value +
+                              (unit ? " " + unit : "")
+                            : "") +
+                          ". Explain which equations and cases restrict the inputs. Distinguish necessary bounds from sampled matches and inconclusive misses. Show what changes in the other inputs."
+                        : sensitivity
+                          ? " Start with " +
+                            free +
+                            ". Compare the selected assumptions using the live sensitivity groups. Separate changes with the design held fixed from changes after retuning it. Report the proposed values, limiting cases and assumptions to validate."
+                          : " Vary only " +
+                            free +
+                            " within the displayed ranges. Identify missed targets, worksheet margins and study failures.") +
                       " Leave the worksheet unchanged.",
                   );
                   return;

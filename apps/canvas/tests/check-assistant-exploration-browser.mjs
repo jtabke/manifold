@@ -41,6 +41,8 @@ await withCanvasBrowser(async (browser) => {
     target,
     jointTarget,
     jointSensitivity,
+    jointBoundary,
+    boundaryPoint,
     shelf,
     rejected = false;
   const companion = await startCompanion({
@@ -61,6 +63,8 @@ await withCanvasBrowser(async (browser) => {
           target = attention.trialTarget;
           jointTarget = attention.jointTarget;
           jointSensitivity = attention.jointSensitivity;
+          jointBoundary = attention.jointBoundary;
+          boundaryPoint = attention.boundaryPoint;
           shelf = attention.candidateShelf;
           return;
         }
@@ -295,6 +299,33 @@ await withCanvasBrowser(async (browser) => {
     expect(target).toBeUndefined();
     await button("Hide chat").click();
     await button("Expand trial").click();
+    await button("Limits").click();
+    await vary
+      .getByLabel("Boundary input", { exact: true })
+      .selectOption(supply);
+    await vary.getByLabel("Boundary samples", { exact: true }).fill("5");
+    await vary
+      .getByLabel("Boundary metric", { exact: true })
+      .selectOption(resistance);
+    const chart = vary.getByRole("slider", { name: "Trace supply" });
+    await chart.press("Home");
+    await button("Ask about output target").click();
+    await expect(input).toHaveValue(/Trace the limits for supply near/);
+    await send("Inspect live");
+    await expect
+      .poll(() => jointBoundary)
+      .toMatchObject({
+        axis: supply,
+        samples: 5,
+        inputs: [{ input: supply }, { input: resistance }],
+      });
+    expect(boundaryPoint).toMatchObject({
+      metric: resistance,
+      value: jointBoundary.inputs[0].low,
+    });
+    await button("Hide chat").click();
+    await button("Expand trial").click();
+    await button("Options").click();
     // The assistant gets the same case subset even with the shelf closed.
     await vary
       .getByLabel("Goal for power", { exact: true })
@@ -318,6 +349,8 @@ await withCanvasBrowser(async (browser) => {
       });
     await button("Hide chat").click();
     await button("Expand trial").click();
+    expect(jointBoundary).toBeUndefined();
+    expect(boundaryPoint).toBeUndefined();
     await button("Lock resistance").click();
     await button("Compare assumptions").click();
     await vary.locator(".sp-setup summary").click();

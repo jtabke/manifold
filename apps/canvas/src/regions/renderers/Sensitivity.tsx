@@ -1,8 +1,8 @@
-import { useMemo, useState, useEffect, useLayoutEffect } from "react";
+import { useMemo, useState, useLayoutEffect } from "react";
 import type { JointRequest, JointResult } from "../jointTarget";
 import type { SensitivityRow } from "../jointSensitivity";
 import { validBounds } from "../plotView";
-import { jointWork, jointWorker } from "./jointWork";
+import { useJointWork } from "./jointWork";
 import type { FocusTrialContext } from "./FocusTrial";
 import { SensitivityResults } from "./SensitivityResults";
 import "../styles/sensitivity.css";
@@ -22,62 +22,10 @@ type Props = {
   result?: JointResult;
   assumptions: Choice[];
   controls: ReturnType<typeof useSensitivityControls>;
-  onUnlock: (row: SensitivityRow) => void;
+  onUnlock: (row: SensitivityRow, trace?: boolean) => void;
   onTry: (row: SensitivityRow) => void;
   setValid: (ok: boolean) => void;
 };
-type Comparison = JointRequest & { groups: JointRequest["inputs"][] };
-type Response = {
-  draft: Comparison;
-  baseline: JointResult;
-  rows?: SensitivityRow[];
-  error?: string;
-  progress?: number;
-};
-
-function useComparison(
-  page: FocusTrialContext["working"],
-  draft?: Comparison,
-  baseline?: JointResult,
-) {
-  const [answer, setAnswer] = useState<Response>();
-  useEffect(() => {
-    if (!draft || !baseline) return;
-    let worker: Worker | undefined;
-    let active = true;
-    const receive = (data: Pick<Response, "error" | "progress" | "rows">) => {
-      if (!active) return;
-      if (data.progress === undefined) worker?.terminate();
-      setAnswer({ draft, baseline, ...data });
-    };
-    const timer = window.setTimeout(() => {
-      try {
-        const { groups, ...request } = draft;
-        const work = jointWork(page, request);
-        work.comparison = { groups, baseline };
-        worker = jointWorker();
-        worker.onmessage = ({ data }) => receive(data);
-        worker.onmessageerror = worker.onerror = () =>
-          receive({
-            error:
-              "Could not finish comparing assumptions. Review the ranges and try again.",
-          });
-        worker.postMessage(work);
-      } catch (e) {
-        receive({ error: (e as Error).message });
-      }
-    }, 140);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-      worker?.terminate();
-    };
-  }, [page, draft, baseline]);
-  return answer && answer.draft === draft && answer.baseline === baseline
-    ? answer
-    : undefined;
-}
-
 export function useSensitivityControls(
   assumptions: Choice[],
   saved?: JointRequest["inputs"][],
@@ -151,7 +99,7 @@ export function Sensitivity({
       draft: error ? undefined : { ...request, groups },
     };
   }, [edits, assumptions, combine, request]);
-  const answer = useComparison(working, draft, result);
+  const answer = useJointWork(working, draft, result);
   const ready = answer?.error ? undefined : draft;
   useLayoutEffect(() => {
     setValid(!!ready);

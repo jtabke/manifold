@@ -174,12 +174,13 @@ function CaseDetails({
   );
 }
 
-function JointOption({
+export function JointOption({
   result,
   index,
   context,
   onTry,
-}: Props & { index: number }) {
+  boundary,
+}: Props & { index: number; boundary?: boolean }) {
   const solution = result.solutions[index];
   const { working, shelf } = context;
   const { scope } = shelf.trade;
@@ -199,7 +200,9 @@ function JointOption({
     <article
       className="tt-option jr-option"
       data-matched={solution.matched}
-      aria-label={"Joint option " + (index + 1)}
+      aria-label={
+        boundary ? "Selected boundary point" : "Joint option " + (index + 1)
+      }
     >
       <div className="tt-line jr-header">
         {result.solutions.length > 1 ? (
@@ -213,7 +216,15 @@ function JointOption({
             <b>{changed ? "Option " + (index + 1) : "Current trial"}</b>
           </button>
         ) : (
-          <b>{changed ? "Option 1" : "Current trial"}</b>
+          <b>
+            {boundary
+              ? solution.matched
+                ? "Match"
+                : "Miss"
+              : changed
+                ? "Option 1"
+                : "Current trial"}
+          </b>
         )}
         <small data-status={solution.matched ? "passed" : "unknown"}>
           {cases
@@ -230,7 +241,11 @@ function JointOption({
           <button
             type="button"
             className="tt-try"
-            aria-label={"Try joint option " + (index + 1)}
+            aria-label={
+              boundary
+                ? "Try boundary point"
+                : "Try joint option " + (index + 1)
+            }
             onClick={() => onTry(index)}
           >
             Try <ChevronRight size={13} />

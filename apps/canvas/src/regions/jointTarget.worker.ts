@@ -1,7 +1,14 @@
 import {
+  jointBoundary,
+  type BoundaryRequest,
+  type BoundaryResult,
+} from "./jointBoundary.ts";
+import { necessaryBounds, type NecessaryBounds } from "./necessaryBounds.ts";
+import {
   validateSensitivityGroups,
   sensitivityRow,
   sortSensitivity,
+  type SensitivityRow,
 } from "./jointSensitivity.ts";
 import {
   jointTarget,
@@ -12,12 +19,26 @@ import type { Page } from "./document.ts";
 
 // Transfer the effective rows, bindings and requested study only. No session,
 // datasets, saved alternatives or history cross the worker boundary.
+export type JointJob =
+  | JointRequest
+  | BoundaryRequest
+  | (JointRequest & { groups: JointRequest["inputs"][] });
 export type JointWork = Pick<Page, "regions" | "links" | "plots"> & {
-  request: JointRequest;
-  comparison?: { groups: JointRequest["inputs"][]; baseline: JointResult };
+  request: JointJob;
+  baseline?: JointResult;
 };
+export type JointReply = {
+  result?: JointResult;
+  necessary?: NecessaryBounds;
+  rows?: SensitivityRow[];
+  boundary?: BoundaryResult;
+  progress?: number;
+  total?: number;
+  error?: string;
+};
+const send = (message: JointReply) => self.postMessage(message);
 self.onmessage = ({
-  data: { regions, links, plots, request, comparison },
+  data: { regions, links, plots, request, baseline },
 }: MessageEvent<JointWork>) => {
   try {
     const page: Page = {
@@ -29,19 +50,31 @@ self.onmessage = ({
       layout: {},
       origin: { x: 0, y: 0 },
     };
-    if (comparison) {
-      const { groups, baseline } = comparison;
-      validateSensitivityGroups(page, request, groups);
-      const rows = groups.map((group, i) => {
-        const { row } = sensitivityRow(page, request, group, baseline);
-        self.postMessage({ progress: i + 1 });
-        return row;
+    if ("axis" in request) {
+      send({
+        boundary: jointBoundary(
+          page,
+          request,
+          (progress, total) => send({ progress, total }),
+          baseline,
+        ),
       });
-      self.postMessage({ rows: sortSensitivity(rows, baseline.goals) });
       return;
     }
-    self.postMessage({ result: jointTarget(page, request) });
+    if ("groups" in request && baseline) {
+      const { groups, ...base } = request;
+      validateSensitivityGroups(page, base, groups);
+      const rows = groups.map((group, i) => {
+        const { row } = sensitivityRow(page, base, group, baseline);
+        send({ progress: i + 1 });
+        return row;
+      });
+      send({ rows: sortSensitivity(rows, baseline.goals) });
+      return;
+    }
+    const result = jointTarget(page, request);
+    send({ result, necessary: necessaryBounds(page, result) });
   } catch (error) {
-    self.postMessage({ error: (error as Error).message });
+    send({ error: (error as Error).message });
   }
 };

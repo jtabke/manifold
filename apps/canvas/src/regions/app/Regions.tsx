@@ -3514,6 +3514,14 @@ export default function Regions({ initial }: { initial: InitialWorkspace }) {
           ? { jointTarget: shelf.target.current }
           : { trialTarget: shelf.target.current }
         : {}),
+      ...(shelf.boundary.current
+        ? {
+            jointBoundary: shelf.boundary.current.request,
+            ...(shelf.boundary.current.point
+              ? { boundaryPoint: shelf.boundary.current.point }
+              : {}),
+          }
+        : {}),
       ...(shelf.sensitivity.current
         ? { jointSensitivity: shelf.sensitivity.current }
         : {}),
