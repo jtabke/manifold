@@ -1,0 +1,152 @@
+import type { Page, RegionSession } from "./document.ts";
+import {
+  designSpaceDimensions,
+  validateProblemDefinition,
+  type DesignSpace,
+} from "./designSpaceInputs.ts";
+import { validateDesignLimits } from "./designExplorer.ts";
+import type { SavedInvestigation } from "./savedInvestigations.ts";
+
+/** A worksheet-bound problem has its own identity, independent of any plot.
+ * Limits express preferences in score units. They never change check verdicts. */
+export type EngineeringProblem = {
+  id: string;
+  name: string;
+  space: DesignSpace;
+  limits?: Record<string, number>;
+  investigations?: SavedInvestigation[];
+};
+
+export type EngineeringProblemSettings = Omit<
+  EngineeringProblem,
+  "id" | "investigations"
+> & { id?: string };
+
+export type EngineeringProblemEdit =
+  | { save: EngineeringProblemSettings }
+  | { remove: string };
+
+function validateSettings(
+  page: Page,
+  item: EngineeringProblemSettings,
+  stored: boolean,
+) {
+  if (
+    !item ||
+    typeof item !== "object" ||
+    Array.isArray(item) ||
+    Object.keys(item).some(
+      (k) =>
+        !["id", "name", "space", "limits"].includes(k) &&
+        !(stored && k === "investigations"),
+    ) ||
+    typeof item.name !== "string" ||
+    !item.name.trim() ||
+    item.name.trim().length > 160 ||
+    /[\u0000-\u001f\u007f]/.test(item.name)
+  )
+    throw Error(
+      "Provide problem settings with a name of up to 160 characters.",
+    );
+  validateProblemDefinition(page, item.space, stored);
+  if (stored && item.space.dimensions === undefined)
+    throw Error("A saved problem needs physical dimensions.");
+  if (item.limits !== undefined)
+    validateDesignLimits(
+      [item.space.objective, ...(item.space.objectives ?? [])],
+      item.limits,
+    );
+}
+
+// Reopening is structural. A broken or dimensionally changed formula can be
+// repaired without discarding its previous settings. Evaluating checks it live.
+export function validateEngineeringProblems(
+  page: Page,
+  validId: (id: unknown) => boolean,
+) {
+  if (page.problems === undefined) return;
+  if (!Array.isArray(page.problems)) throw Error("Invalid problem collection.");
+  const ids = new Set([
+    ...page.regions.map((r) => r.id),
+    ...page.plots.map((p) => p.id),
+    ...page.contexts.map((c) => c.id),
+    ...(page.dataRelations ?? []).map((r) => r.id),
+    ...(page.models ?? []).map((m) => m.id),
+  ]);
+  const names = new Set<string>();
+  for (const item of page.problems) {
+    validateSettings(page, item, true);
+    const name = item.name.trim().toLowerCase();
+    if (
+      !validId(item.id) ||
+      !item.id.startsWith("problem-") ||
+      ids.has(item.id) ||
+      names.has(name)
+    )
+      throw Error("Use distinct engineering problem IDs and names.");
+    ids.add(item.id);
+    names.add(name);
+  }
+}
+
+export function planEngineeringProblemEdit(
+  page: Page,
+  change: EngineeringProblemEdit,
+) {
+  const all = page.problems ?? [];
+  if ("remove" in change) {
+    if (!all.some((p) => p.id === change.remove))
+      throw Error("Choose an existing problem to remove.");
+    return {
+      id: change.remove,
+      problems: all.filter((p) => p.id !== change.remove),
+    };
+  }
+  const settings = change.save;
+  validateSettings(page, settings, false);
+  const previous = all.find((p) => p.id === settings.id);
+  if (settings.id !== undefined && !previous)
+    throw Error("Choose an existing problem to update.");
+  const name = settings.name.trim();
+  if (
+    all.some(
+      (p) =>
+        p !== previous && p.name.trim().toLowerCase() === name.toLowerCase(),
+    )
+  )
+    throw Error("Choose a unique problem name.");
+  const id = previous?.id ?? "problem-" + crypto.randomUUID();
+  const space = structuredClone(settings.space);
+  space.dimensions ??= designSpaceDimensions(page, space);
+  const item: EngineeringProblem = {
+    id,
+    name,
+    space,
+    ...(settings.limits && Object.keys(settings.limits).length
+      ? { limits: { ...settings.limits } }
+      : {}),
+    ...(previous?.investigations
+      ? { investigations: previous.investigations }
+      : {}),
+  };
+  return {
+    id,
+    problems: previous
+      ? all.map((p) => (p === previous ? item : p))
+      : [...all, item],
+  };
+}
+
+export function saveEngineeringProblem(
+  session: RegionSession,
+  settings: EngineeringProblemSettings,
+): string {
+  return session.editEngineeringProblem({ save: settings });
+}
+
+export function removeEngineeringProblem(
+  session: RegionSession,
+  id: string,
+): void {
+  session.editEngineeringProblem({ remove: id });
+}

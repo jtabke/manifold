@@ -60,16 +60,29 @@ import {
   designExplorerHelp,
   designSpaceHelp,
   designSpaceSchema,
+  inspectEngineeringProblem,
   inspectDesignExplorer,
   inspectDesignSpace,
 } from "./designSpaceStudy.ts";
 import {
   resolveDesignSpace,
+  resolveProblemLimits,
+  keepProblemPoint,
   pinDesignSpace,
   setDesignSpace,
   keepDesignPoint,
 } from "./designSpaceEdits.ts";
 import { designSpaceOptions } from "./designSpace.ts";
+import {
+  validateProblemDefinition,
+  designGridIssue,
+} from "./designSpaceInputs.ts";
+import { designLimitsSchema } from "./designSpaceSchema.ts";
+import {
+  saveEngineeringProblem,
+  removeEngineeringProblem,
+} from "./engineeringProblems.ts";
+import { studySpace } from "./studySpace.ts";
 import {
   designPlotHost,
   suggestWorksheetSpace,
@@ -488,13 +501,33 @@ const definitions = {
     properties: { plot: string, readings: extraOutputs, at: point, as: string },
     required: ["plot"],
   },
+  saveEngineeringProblem: {
+    properties: {
+      id: string,
+      name: string,
+      space: designSpaceSchema,
+      limits: designLimitsSchema,
+      as: string,
+    },
+    required: ["name", "space"],
+    anyOf: [{ not: { required: ["as"] } }, { not: { required: ["id"] } }],
+  },
+  removeEngineeringProblem: {
+    properties: { id: string },
+    required: ["id"],
+  },
   keepDesignPoint: {
     properties: {
       plot: string,
+      problem: string,
       index: { type: "integer", minimum: 0 },
       name: string,
     },
-    required: ["plot", "index", "name"],
+    required: ["index", "name"],
+    anyOf: [
+      { required: ["plot"], not: { required: ["problem"] } },
+      { required: ["problem"], not: { required: ["plot"] } },
+    ],
   },
   saveInvestigation: {
     properties: {
@@ -767,7 +800,7 @@ export function assistantCapabilities() {
       designScenarios:
         "inspect_canvas lists scenarios and the active ID. For the candidate shelf, read attention.candidateShelf when open (scenarioIds, filter, query, optional selected ID, referenceId and tradeSpace with goals, scope and check). To compare against a saved candidate, include its ID in candidates.ids alongside an exploration. Read the exact held reference values from attention.exploration. Pass candidates: {ids:[scenario IDs]} for side-by-side readings in that order. Follow candidates.pagination and candidates.metrics.pagination with offset and limit. Pick distinct numeric IDs from candidates.metrics.items and add candidates.tradeSpace: {x,y,xMode,yMode} with min or max for each direction. Read tradeSpace.points in column order for coordinates, checks, status and dominatedBy. tradeSpace.frontier lists nondominated IDs among eligible points across the full comparison. Discover saved study requirements and case inputs in candidates.studies. Optional tradeSpace.scope:{plot,caseIndex} uses those requirements and exact designs with case overrides in base units. Choose 0 for nominal, 1..N for a named case or all for worst values per axis and eligibility across every case. Without scope, check all worksheet constraints at each design. See candidateRobustness for candidates.robustness and paired uncertainty tests. Read tradeSpace.cases for counts, points[].cases for individual results and xCase/yCase for limiting axes. Pass tradeSpace.check from points[].checks to read tradeSpace.drivers and points[].driverValues for editable inputs and case overrides. Combine with an exact exploration to include a temporary trial in both the table and trade space. Explore candidate with exploration.fromScenario to seed a trial. For Try point, preview designSpace:{space,index} with the saved study and read designSpace.selected.inputs even on failure. Convert variable values using (value - offset) / scale from investigation.designOptions.inputs. Pass exploration.input, value and range plus exploration.others with scoped candidates. Leave case overrides out of trial inputs. Save candidate with saveScenario and trial.keepInputs. Back to trial, filtering, and visual layout are personal controls. Pass compareScenarios: {left,right} using distinct IDs to inspect changed values, checks and margins. saveScenario takes a unique name and inputs [{region,text}] with compatible worksheet assignments. The active design stays unchanged. selectScenario switches the working scenario. promoteScenario copies compatible inputs to Original, activates Original and retains the named scenario. Use the reviewed edit workflow. In chat only the user can switch visual overlays, keep a proposal, apply or dismiss it.",
       candidateRobustness:
-        "Read inspect_canvas with candidates.ids and candidates.robustnessInputs:{plot,output?} using a plot in candidates.studies. Page inputs.items and outputs.items, then inspect objective for the selected output and unit. Use candidates.robustness:{plot,caseIndex,output?,ranges:[{input,low,high,unit?}],samples,seed,corners?,target?:{value,mode,unit?}}. Each authored-unit range is a deviation from each candidate after case overrides and must include zero. Use nominal 0, one case index or all. Optional atLeast or atMost uses the selected output's display unit. Include an exact exploration for the trial. Replay attention.candidateShelf.robustness with scenarioIds and attention.exploration without focus. Page robustness.rows in column order with offset and limit. Match attention.candidateShelf.selected by ID. To explore a driver use exploration.input with fromScenario for a saved design. Compare baseline to passed, failed and unresolved counts under shared stratified uniform draws with independent inputs. Inspect cases, worst and drivers. Set corners:true to also test every combination of low and high deviations. Read rows[].corners and corners.worst separately from random draws. Passing every corner leaves the interior unproven. Each driver resets just that deviation to zero on paired draws. flips counts rescued and lost passes. Report ranges, cases, seed and samples. These counts depend on the assumed ranges and do not establish a probability of success.",
+        "Read inspect_canvas with candidates.ids and candidates.robustnessInputs:{plot,output?} using a plot or problem ID in candidates.studies. Page inputs.items and outputs.items, then inspect objective for the selected output and unit. Use candidates.robustness:{plot,caseIndex,output?,ranges:[{input,low,high,unit?}],samples,seed,corners?,target?:{value,mode,unit?}}. Each authored-unit range is a deviation from each candidate after case overrides and must include zero. Use nominal 0, one case index or all. Optional atLeast or atMost uses the selected output's display unit. Include an exact exploration for the trial. Replay attention.candidateShelf.robustness with scenarioIds and attention.exploration without focus. Page robustness.rows in column order with offset and limit. Match attention.candidateShelf.selected by ID. To explore a driver use exploration.input with fromScenario for a saved design. Compare baseline to passed, failed and unresolved counts under shared stratified uniform draws with independent inputs. Inspect cases, worst and drivers. Set corners:true to also test every combination of low and high deviations. Read rows[].corners and corners.worst separately from random draws. Passing every corner leaves the interior unproven. Each driver resets just that deviation to zero on paired draws. flips counts rescued and lost passes. Report ranges, cases, seed and samples. These counts depend on the assumed ranges and do not establish a probability of success.",
       robustSearch:
         "Use inspect_canvas with candidates.ids and candidates.robustSearch. Discover editable inputs via candidates.robustnessInputs. Reuse the candidates.robustness settings, including ranges of deviations, and add from (an ID in candidates.ids or trial with an exact exploration) and inputs [{input,low,high,unit?}] with absolute bounds in authored units. Replay attention.candidateShelf.robustSearch with scenarioIds and the exact exploration without focus. Each fixed design faces the baseline, identical draws and optional corners across the selected cases. Read the starting baseline, page options using offset and limit, and compare matched, worst, limiting, movement and contributions. A finite search cannot prove optimality or infeasibility. Replay an option's complete exploration in inspect_canvas alongside candidates.robustness. Review exploration.trial.keepInputs before a reviewed saveScenario.",
       assumptionDiscovery:
@@ -838,9 +871,11 @@ export function assistantCapabilities() {
       goal: "Use inspect_canvas with goal:{plot} for a live plot's primary input, output, bounds, units, currentChecks and paged samples. All coordinates are base values. Convert a displayed value using base = displayed * scale + offset for that axis. Add target (output) and optionally near (input) for paged numerical solutions nearest to near or currentX first. Each solution includes x, y and assignment text. Check previewChecks for the nearest solution or change near to inspect another branch. No match or a gap is not proof of infeasibility. applyGoal takes plot, target and the selected solution x as near. It solves again against the staged worksheet and changes the active design input through the ordinary edit workflow. Use saveScenario with the solution text to retain an alternative instead.",
       investigations: {
         saved:
-          "Pass investigations:true to inspect_canvas. Page investigations.items with offset and limit. Match attention.candidateShelf.investigationId by id. A ready item's request resolves the saved case on the current study. To rerun, use candidates.ids = item.ids and candidates[item.mode] = item.request where mode is robustness, robustSearch or assumptionDiscovery. To reproduce the summary, remove from, inputs and expansion from the request and read candidates.robustness.rows[].overall for pass, worst and caseName on the saved IDs. An unavailable item includes its saved request and issue for repair. Never substitute a different case or treat a saved note as a result. Use saveInvestigation with name, ids, request and optional note. Pass the complete settings and id to update, or omit id and supply a new name to branch. Save a trial as a scenario first. Use removeInvestigation with id to remove only the saved settings. Review the plot change and re-read the list after applying.",
+          "Pass investigations:true to inspect_canvas. Page investigations.items with offset and limit. Match attention.candidateShelf.investigationId by id. A ready item's request resolves the saved case on the current study. To rerun, use candidates.ids = item.ids and candidates[item.mode] = item.request where mode is robustness, robustSearch or assumptionDiscovery. To reproduce the summary, remove from, inputs and expansion from the request and read candidates.robustness.rows[].overall for pass, worst and caseName on the saved IDs. An unavailable item includes its saved request and issue for repair. Never substitute a different case or treat a saved note as a result. Use saveInvestigation with name, ids, request and optional note. Pass the complete settings and id to update, or omit id and supply a new name to branch. Save a trial as a scenario first. Use removeInvestigation with id to remove only the saved settings. Review the problem or plot change and re-read the list after applying.",
         designSpace: designSpaceHelp,
         designExplorer: designExplorerHelp,
+        problems:
+          "Use inspect_canvas with problems:true to page problems.items by offset and limit for id, name, space, limits, investigationIds and status. Inspect designExplorer:{problem:id} to evaluate without a plot, using the saved case focus and limits unless overridden (caseIndex:-1 for all, limits:{} to clear). baseline evaluates the active worksheet across all cases. When gridIssue is present the grid was not run, so there are no sampled results. Review baseline.outsideBounds separately. Save an independent problem via saveEngineeringProblem with name, full space and optional limits keyed by objective ID in base units. Copy space from designExplorer.problem.space for a plot or another problem, omitting id on creation. Optional as on creation allows later $alias references. Supply an existing id to replace the settings, omitting limits clears them. Keep a passing design using keepDesignPoint with problem, index and name. removeEngineeringProblem takes id. Use the problem ID in place of plot in candidates.studies scopes, robustness and joint target requests, and saveInvestigation. Manage investigations separately with saveInvestigation and removeInvestigation. Removing a problem removes its attached investigations.",
         workflow:
           "Pass investigation:sourceID to inspect_canvas for the current study, suggested settings, column or input options and computed values. Follow offset and limit for pages of rows, cells and marks. setInvestigation replaces the study on a live plot or dataset using the original source ID. Use study:null to remove it. Managed saveInvestigation entries are separate and survive setup replacement. A plot study can combine surface, instruments and space. Design Space searches from active worksheet inputs independently of surface and instrument previews. When combined, surface.point owns both axes. Keep only other IDs in instruments.inputs. Preview and saved probes do not change worksheet inputs. Use keepInputs with saveScenario to keep a selected point. The user controls presentation, downloading files and sharing.",
         csv: csvStudyHelp,
@@ -1333,8 +1368,25 @@ function inspectExplorerQuery(
   if (Object.hasOwn(request, "options")) {
     fields(request, ["options"]);
     const designOptions = designSpaceOptions(page);
-    const source = request.options === true ? undefined : text(request.options);
-    if (source && !designOptions.outputs.some((o) => o.id === source))
+    const source =
+      request.options === true
+        ? undefined
+        : Array.isArray(request.options)
+          ? request.options.map(text)
+          : text(request.options);
+    if (Array.isArray(source)) {
+      const eligible = new Set(
+        [...designOptions.outputs, ...designOptions.requirements].map(
+          (item) => item.id,
+        ),
+      );
+      if (
+        !source.length ||
+        new Set(source).size !== source.length ||
+        source.some((id) => !eligible.has(id))
+      )
+        throw Error("Select distinct worksheet inputs, outputs or checks.");
+    } else if (source && !designOptions.outputs.some((o) => o.id === source))
       throw Error(
         "Choose an available worksheet input or output to start a study.",
       );
@@ -1345,9 +1397,24 @@ function inspectExplorerQuery(
       },
     };
   }
-  fields(request, ["plot", "space", "caseIndex", "limits"]);
-  if (Object.hasOwn(request, "plot") === Object.hasOwn(request, "space"))
-    throw Error("Provide exactly one saved plot ID or proposed Design Space.");
+  fields(request, ["plot", "problem", "space", "caseIndex", "limits"]);
+  if (
+    ["plot", "problem", "space"].filter((key) => Object.hasOwn(request, key))
+      .length !== 1
+  )
+    throw Error(
+      "Provide exactly one problem ID, plot ID or proposed Design Space.",
+    );
+  const filters = {
+    caseIndex: request.caseIndex as number | undefined,
+    limits: request.limits as Record<string, number> | undefined,
+  };
+  if (Object.hasOwn(request, "problem")) {
+    const id = text(request.problem);
+    const saved = page.problems?.find((item) => item.id === id);
+    if (!saved) throw Error("Choose a saved engineering problem.");
+    return inspectEngineeringProblem(page, saved, filters, offset, limit);
+  }
   const plot = Object.hasOwn(request, "plot") ? text(request.plot) : undefined;
   const space = plot
     ? page.plots.find((p) => p.id === plot)?.study?.space
@@ -1355,16 +1422,7 @@ function inspectExplorerQuery(
   if (!space)
     throw Error("Choose a saved plot study or provide Design Space settings.");
   return {
-    ...inspectDesignExplorer(
-      page,
-      space,
-      {
-        caseIndex: request.caseIndex as number | undefined,
-        limits: request.limits as Record<string, number> | undefined,
-      },
-      offset,
-      limit,
-    ),
+    ...inspectDesignExplorer(page, space, filters, offset, limit),
     ...(plot
       ? { plot }
       : { suggested: { plot: designPlotHost(page, space) ?? null } }),
@@ -1384,12 +1442,9 @@ function inspectJointInputs(page: Page, raw: unknown) {
   )
     throw Error("Choose distinct resolved worksheet equations.");
   const plot = request.plot === undefined ? undefined : text(request.plot);
-  const space =
-    plot === undefined
-      ? undefined
-      : page.plots.find((s) => s.id === plot)?.study?.space;
+  const space = plot === undefined ? undefined : studySpace(page, plot);
   if (plot !== undefined && !space)
-    throw Error("Choose a saved Design Space plot.");
+    throw Error("Choose a saved engineering problem or Design Space plot.");
   const variables = new Map(space?.variables.map((v) => [v.id, v]));
   const drivers = [...outputs, ...(space?.requirements ?? [])].map((id) => ({
     id,
@@ -1605,6 +1660,7 @@ export function summarizeCanvas(
     "investigations",
     "designSpace",
     "designExplorer",
+    "problems",
     "indexedCsv",
     "csvChart",
     "csvBin",
@@ -1742,6 +1798,37 @@ export function summarizeCanvas(
       hasMore: Number(offset) + Number(limit) < values.length,
     },
   });
+  let problems;
+  if (Object.hasOwn(options, "problems")) {
+    if (options.problems !== true)
+      throw Error("Use problems:true to list engineering problems.");
+    const { items, pagination } = portion(session.state.problems ?? []);
+    problems = {
+      pagination,
+      items: items.map(({ investigations, ...item }) => {
+        const investigationIds = investigations?.map((entry) => entry.id) ?? [];
+        // A changed worksheet may leave a saved search unavailable. Return
+        // the actual settings even then, so it can be repaired by ID.
+        try {
+          validateProblemDefinition(session.state, item.space);
+          const gridIssue = designGridIssue(item.space);
+          return {
+            ...item,
+            investigationIds,
+            status: "ready",
+            ...(gridIssue ? { gridIssue } : {}),
+          };
+        } catch (error) {
+          return {
+            ...item,
+            investigationIds,
+            status: "unavailable",
+            issue: (error as Error).message,
+          };
+        }
+      }),
+    };
+  }
   let investigations;
   if (Object.hasOwn(options, "investigations")) {
     if (options.investigations !== true)
@@ -2202,6 +2289,7 @@ export function summarizeCanvas(
     ...(investigations ? { investigations } : {}),
     ...(designSpace ? { designSpace } : {}),
     ...(designExplorer ? { designExplorer } : {}),
+    ...(problems ? { problems } : {}),
     ...(chart ? { csvChart: chart } : {}),
     indexedDatasets: session.state.regions.flatMap(
       ({
@@ -2660,6 +2748,7 @@ export function canvasChanges(
         after: reviewLiveView(after),
       }),
     ),
+    problems: changed(previous.problems ?? [], page.problems ?? []),
     investigations: changed(investigations(previous), investigations(page)),
     indexedBindings: changed(indexedBindings(previous), indexedBindings(page)),
     indexedViews: changed(indexedViews(previous), indexedViews(page)).filter(
@@ -3141,10 +3230,30 @@ export function editCanvas(
         edit.readings === undefined ? [] : extraLines(edit.readings),
         edit.at === undefined ? undefined : at(edit.at),
       );
+    } else if (operation === "saveEngineeringProblem") {
+      if (edit.id !== undefined && edit.as !== undefined)
+        throw Error("Only new problems can declare a creation alias.");
+      const space = resolveDesignSpace(edit.space, target);
+      if (!space)
+        throw Error("Provide the complete engineering problem settings.");
+      created = saveEngineeringProblem(session, {
+        ...(edit.id !== undefined ? { id: target(edit.id) } : {}),
+        name: text(edit.name),
+        space,
+        ...(edit.limits !== undefined
+          ? { limits: resolveProblemLimits(edit.limits, target) }
+          : {}),
+      });
+    } else if (operation === "removeEngineeringProblem") {
+      removeEngineeringProblem(session, target(edit.id));
     } else if (operation === "keepDesignPoint") {
-      keepDesignPoint(
+      const named = Object.hasOwn(edit, "problem");
+      if (named === Object.hasOwn(edit, "plot"))
+        throw Error("Choose one problem or plot ID.");
+      const keep = named ? keepProblemPoint : keepDesignPoint;
+      keep(
         session,
-        target(edit.plot),
+        target(named ? edit.problem : edit.plot),
         edit.index as number,
         text(edit.name),
       );
@@ -3157,12 +3266,13 @@ export function editCanvas(
         throw Error(
           "Choose an investigation name, optional note and saved designs.",
         );
+      const request = object(edit.request) as SavedInvestigation["request"];
       saveInvestigation(session, {
         ...(edit.id !== undefined ? { id: text(edit.id) } : {}),
         name: edit.name,
         ...(edit.note !== undefined ? { note: edit.note } : {}),
         ids: edit.ids.map(text),
-        request: object(edit.request) as SavedInvestigation["request"],
+        request: { ...request, plot: target(request.plot) },
       });
     } else if (operation === "removeInvestigation") {
       removeInvestigation(session, text(edit.id));

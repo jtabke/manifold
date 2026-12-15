@@ -1,3 +1,4 @@
+import { validatedStudySpace } from "./studySpace.ts";
 import { immutable } from "../notebook/immutable.ts";
 import { scaleUnitValue } from "../notebook/scientific.ts";
 import { candidateHeaders } from "./candidateDesigns.ts";
@@ -7,7 +8,6 @@ import {
   designSpaceOptions,
   MAX_DESIGN_CHECKS,
   MAX_DESIGN_EVALUATIONS,
-  validateDesignSpace,
 } from "./designSpace.ts";
 import { quantile, uncertaintyColumns } from "./designUncertainty.ts";
 import type { Page } from "./document.ts";
@@ -36,9 +36,7 @@ type Worst = {
 };
 
 function settings(page: Page, plot: string, output?: string) {
-  const space = page.plots.find((p) => p.id === plot)?.study?.space;
-  if (!space) throw Error("Choose a saved Design Space plot.");
-  validateDesignSpace(page, space);
+  const space = validatedStudySpace(page, plot);
   const p = project(page);
   const options = designSpaceOptions(page);
   const regions = new Map(page.regions.map((r) => [r.id, r]));

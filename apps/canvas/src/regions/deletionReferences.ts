@@ -11,6 +11,7 @@ export type DeletionBlocker = {
   kind:
     | "Worksheet region"
     | "Live view"
+    | "Engineering problem"
     | "Live response plot"
     | "Data relation"
     | "Computed result"
@@ -135,6 +136,19 @@ export function worksheetDeletionReferences(
           ],
           true,
         );
+    for (const problem of page.problems ?? []) {
+      add(
+        problem.id,
+        "Engineering problem",
+        problem.name,
+        studyReferences(problem),
+        false,
+      );
+      const blocker = blockers.get(problem.id);
+      if (blocker)
+        blocker.remedy =
+          "Edit or remove this problem in Design Explorer before deleting.";
+    }
     for (const plot of page.plots)
       add(
         plot.id,

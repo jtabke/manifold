@@ -1,3 +1,4 @@
+import { studySpace } from "../studySpace";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Sparkles, X, ArrowUpRight, SlidersHorizontal } from "lucide-react";
 import type { useCandidateShelf } from "../app/useCandidateShelf";
@@ -112,10 +113,7 @@ export function RobustnessPanel(props: Props) {
       plot: scope.plot,
       ranges: [],
       samples: "",
-      seed: String(
-        page.plots.find((p) => p.id === scope.plot)?.study?.space?.uncertainty
-          ?.seed ?? 1,
-      ),
+      seed: String(studySpace(page, scope.plot)?.uncertainty?.seed ?? 1),
       mode: "checks",
       target: "",
     }),

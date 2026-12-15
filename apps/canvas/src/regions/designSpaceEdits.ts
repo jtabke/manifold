@@ -6,6 +6,27 @@ import {
 } from "./designSpaceInputs.ts";
 import { designAssignments } from "./designSpaceStudy.ts";
 
+function keyed<T>(record: Record<string, T>, target: (id: string) => string) {
+  if (!record || typeof record !== "object" || Array.isArray(record))
+    throw Error("Use an object keyed by worksheet IDs.");
+  const entries = Object.entries(record).map(
+    ([key, v]) => [target(key), v] as const,
+  );
+  const mapped = Object.fromEntries(entries);
+  if (Object.keys(mapped).length !== entries.length)
+    throw Error("Use one value per worksheet ID.");
+  return mapped;
+}
+
+// Resolve aliases exactly as for case inputs. The problem owner validates
+// goal membership, finite scores and target-error bounds on save.
+export function resolveProblemLimits(
+  value: unknown,
+  target: (id: string) => string,
+) {
+  return keyed(value as Record<string, number>, target);
+}
+
 /** Resolve only reference fields. The full shape is checked by the domain
  * validator after resolution, including any unknown nested properties. */
 export function resolveDesignSpace(
@@ -18,17 +39,6 @@ export function resolveDesignSpace(
       throw Error("Choose a worksheet ID or an earlier creation alias.");
     return target(raw);
   };
-  function keyed<T>(record: Record<string, T>) {
-    if (!record || typeof record !== "object" || Array.isArray(record))
-      throw Error("Use an object keyed by worksheet IDs.");
-    const entries = Object.entries(record).map(
-      ([key, v]) => [id(key), v] as const,
-    );
-    const mapped = Object.fromEntries(entries);
-    if (Object.keys(mapped).length !== entries.length)
-      throw Error("Use one value per worksheet input.");
-    return mapped;
-  }
   const space = value as DesignSpace;
   if (
     !Array.isArray(space.variables) ||
@@ -61,9 +71,9 @@ export function resolveDesignSpace(
           },
         }
       : {}),
-    cases: space.cases.map((c) => ({ ...c, inputs: keyed(c?.inputs) })),
+    cases: space.cases.map((c) => ({ ...c, inputs: keyed(c?.inputs, id) })),
     ...(space.dimensions !== undefined
-      ? { dimensions: keyed(space.dimensions) }
+      ? { dimensions: keyed(space.dimensions, id) }
       : {}),
   };
 }
@@ -104,6 +114,26 @@ export function keepDesignPoint(
 ) {
   const space = sourcePlot(session, plot).study?.space;
   if (!space) throw Error("Save a design space on this plot first.");
+  return keepPoint(session, space, index, name);
+}
+
+export function keepProblemPoint(
+  session: RegionSession,
+  problem: string,
+  index: number,
+  name: string,
+) {
+  const saved = session.state.problems?.find((p) => p.id === problem);
+  if (!saved) throw Error("Choose a saved engineering problem.");
+  return keepPoint(session, saved.space, index, name);
+}
+
+function keepPoint(
+  session: RegionSession,
+  space: DesignSpace,
+  index: number,
+  name: string,
+) {
   if (!Number.isSafeInteger(index) || index < 0 || typeof name !== "string")
     throw Error("Choose a grid index and a new design name.");
   const assignments = designAssignments(session.state, space, index);

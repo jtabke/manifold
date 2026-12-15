@@ -1,3 +1,4 @@
+import { studyContext } from "../studySpace";
 import type { Page } from "../document";
 import { useEffect, useState } from "react";
 import type { JointResult } from "../jointTarget";
@@ -8,14 +9,7 @@ function jointWork(page: Page, request: JointJob): JointWork {
   const work: JointWork = {
     request,
     links: page.links,
-    plots: request.study
-      ? page.plots
-          .filter((plot) => plot.id === request.study!.plot)
-          .map((plot) => ({
-            ...plot,
-            study: { space: plot.study?.space },
-          }))
-      : [],
+    ...studyContext(page, request.study?.plot),
     regions: page.regions.flatMap(
       ({
         id,

@@ -131,10 +131,62 @@ export function coordinate(v: DesignSpace["variables"][number], i: number) {
   return Number.isFinite(sum) ? sum / n : v.low + (v.high - v.low) * (i / n);
 }
 
+const precisionIssue = "Use bounds with enough precision for distinct samples.";
+function distinctSamples(v: DesignSpace["variables"][number]) {
+  for (let i = 1; i < v.steps; i++)
+    if (!(coordinate(v, i - 1) < coordinate(v, i))) return false;
+  return true;
+}
+
+/** A grid is one possible execution plan. Budget it before inspecting samples.
+ * Products can exceed numeric precision for otherwise valid problem domains. */
+export function designGridIssue(space: DesignSpace): string | undefined {
+  const evaluations = space.variables.reduce(
+    (n, v) => n * v.steps,
+    1 + space.cases.length,
+  );
+  if (evaluations > MAX_DESIGN_EVALUATIONS) {
+    const count = Number.isSafeInteger(evaluations) ? evaluations : "too many";
+    return `This grid needs ${count} evaluations including cases. Reduce samples or cases to fit ${MAX_DESIGN_EVALUATIONS} evaluations.`;
+  }
+  if (evaluations * (1 + (space.objectives?.length ?? 0)) > MAX_DESIGN_CHECKS)
+    return `Reduce samples, cases or goals to fit ${MAX_DESIGN_CHECKS} objective evaluations.`;
+  if (evaluations * space.requirements.length > MAX_DESIGN_CHECKS)
+    return `Reduce samples or cases to fit ${MAX_DESIGN_CHECKS} individual requirement checks.`;
+  // Setup also calls this with partially edited fields. Never enumerate an
+  // unbounded axis because another draft count is zero or missing.
+  if (
+    space.variables.every(
+      (v) => Number.isSafeInteger(v.steps) && v.steps >= 2,
+    ) &&
+    !space.variables.every(distinctSamples)
+  )
+    return precisionIssue;
+}
+
 export function validateDesignSpace(
   page: Page,
   space: DesignSpace,
   structuralOnly = false,
+) {
+  validateSettings(page, space, structuralOnly, true);
+}
+
+/** Validate a reusable problem for single-design studies and adaptive searches.
+ * Never enumerate an implicit axis just to define a problem or reopen a file. */
+export function validateProblemDefinition(
+  page: Page,
+  space: DesignSpace,
+  structuralOnly = false,
+) {
+  validateSettings(page, space, structuralOnly, false);
+}
+
+function validateSettings(
+  page: Page,
+  space: DesignSpace,
+  structuralOnly: boolean,
+  fullGrid: boolean,
 ) {
   if (
     !fields(space, [
@@ -199,7 +251,7 @@ export function validateDesignSpace(
       !Number.isFinite(v.high) ||
       v.low >= v.high ||
       !Number.isFinite(v.high - v.low) ||
-      !Number.isInteger(v.steps) ||
+      !Number.isSafeInteger(v.steps) ||
       v.steps < 2
     )
       throw Error(
@@ -219,19 +271,20 @@ export function validateDesignSpace(
     varying.add(v.id);
     total *= v.steps;
   }
-  const evaluations = total * (1 + cases.length);
-  if (evaluations > MAX_DESIGN_EVALUATIONS)
-    throw Error(
-      `This grid needs ${evaluations} evaluations including cases. Reduce samples or cases to fit ${MAX_DESIGN_EVALUATIONS} evaluations.`,
-    );
-  if (evaluations * goals.length > MAX_DESIGN_CHECKS)
-    throw Error(
-      `Reduce samples, cases or goals to fit ${MAX_DESIGN_CHECKS} objective evaluations.`,
-    );
-  if (evaluations * requirements.length > MAX_DESIGN_CHECKS)
-    throw Error(
-      `Reduce samples or cases to fit ${MAX_DESIGN_CHECKS} individual requirement checks.`,
-    );
+  if (fullGrid) {
+    const issue = designGridIssue(space);
+    if (issue) throw Error(issue);
+  } else {
+    const perDesign = 1 + cases.length;
+    if (
+      perDesign > MAX_DESIGN_EVALUATIONS ||
+      perDesign * Math.max(goals.length, requirements.length) >
+        MAX_DESIGN_CHECKS
+    )
+      throw Error(
+        `Reduce cases, goals or requirements to fit ${MAX_DESIGN_EVALUATIONS} evaluations and ${MAX_DESIGN_CHECKS} checks per design.`,
+      );
+  }
   const focus = space.focus;
   if (
     focus !== undefined &&
@@ -251,7 +304,7 @@ export function validateDesignSpace(
       "Choose a chart and case from this design search. A check overlay requires a selected requirement and a visible map.",
     );
   const inGrid = (index: number) =>
-    Number.isInteger(index) && index >= 0 && index < total;
+    Number.isSafeInteger(index) && index >= 0 && index < total;
   if (selected !== undefined && !inGrid(selected))
     throw Error("Choose a point in this design grid.");
   if (space.reference !== undefined && !inGrid(space.reference))
@@ -264,10 +317,8 @@ export function validateDesignSpace(
       !space.selection.every(inGrid))
   )
     throw Error("Choose distinct selection indices in this design grid.");
-  for (const v of variables)
-    for (let i = 1; i < v.steps; i++)
-      if (coordinate(v, i - 1) >= coordinate(v, i))
-        throw Error("Use bounds with enough precision for distinct samples.");
+  if (!fullGrid && variables.some((v) => v.samples && !distinctSamples(v)))
+    throw Error(precisionIssue);
   const constants = space.constants ?? [];
   if (
     space.constants === null ||

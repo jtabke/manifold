@@ -52,6 +52,13 @@ export class PageEdit {
     this.page.plots = result.values!;
     return result.value;
   }
+  problem(id: string) {
+    const result = this.record(this.page.problems, id, (value) => ({
+      ...value,
+    }));
+    if (result.values) this.page.problems = result.values;
+    return result.value;
+  }
   model(id: string) {
     const result = this.record(this.page.models, id, (value) =>
       structuredClone(value),

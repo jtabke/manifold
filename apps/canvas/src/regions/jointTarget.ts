@@ -1,3 +1,4 @@
+import { studySpace } from "./studySpace.ts";
 import { scenarioReading } from "./designScenarios.ts";
 import type { Page } from "./document.ts";
 import {
@@ -66,12 +67,9 @@ export function jointTargetInputs(
   studyPlot?: string,
 ): TargetRange[] {
   const p = project(page);
-  const space =
-    studyPlot === undefined
-      ? undefined
-      : page.plots.find((plot) => plot.id === studyPlot)?.study?.space;
+  const space = studySpace(page, studyPlot);
   if (studyPlot !== undefined && !space)
-    throw Error("Choose a saved Design Space plot.");
+    throw Error("Choose a saved engineering problem or Design Space plot.");
   const upstream = new Set(
     [
       ...outputs.filter(

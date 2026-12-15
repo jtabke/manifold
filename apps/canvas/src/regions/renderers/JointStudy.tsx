@@ -1,3 +1,4 @@
+import { studySpace } from "../studySpace";
 import { useMemo, useState } from "react";
 import { FlaskConical } from "lucide-react";
 import { tradeStudies } from "../candidateCases";
@@ -135,8 +136,7 @@ export function JointShortfall({
   const [selected, select] = useState("");
   const solution = result.solutions[0];
   if (!solution?.cases || solution.matched || !result.study) return null;
-  const space = page.plots.find((p) => p.id === result.study!.plot)?.study
-    ?.space;
+  const space = studySpace(page, result.study!.plot);
   if (!space) return null;
   const p = project(page);
   const misses = solution.cases.flatMap((c) => {

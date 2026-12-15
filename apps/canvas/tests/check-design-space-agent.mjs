@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { RegionSession } from "../src/regions/document.ts";
 import { createCanvasAssistant } from "../src/regions/assistant.ts";
 import { assistantReviewChanges } from "../src/regions/assistantReview.ts";
 import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
@@ -231,6 +232,23 @@ try {
   const created = explore({ plot: s.state.plots.at(-1).id });
   assert.equal(created.selected.index, choices.selected.index);
   assert.deepEqual(created.problem.space.focus, multi.focus);
+  // Copying a plot setup leaves the new problem usable after the plot is detached.
+  a.apply(
+    prepare(
+      {
+        operation: "saveEngineeringProblem",
+        name: "Heater trade",
+        space: created.problem.space,
+        limits,
+      },
+      { operation: "setDesignSpace", plot: created.plot, space: null },
+    ).id,
+  );
+  const [copied] = call("inspect_canvas", { problems: true }).problems.items;
+  assert.deepEqual(copied.space, created.problem.space);
+  assert.deepEqual(explore({ problem: copied.id }).limits, limits);
+  assert.throws(() => explore({ plot: created.plot }));
+  s.undo();
   s.undo();
   assert.deepEqual(s.state, before);
   for (const patch of [
@@ -464,4 +482,243 @@ try {
 }
 console.log(
   "Design space discovery, map coverage, clamped probe, ranking, atomic scenario and reload passed.",
+);
+
+// A named problem can be created and solved without a plot. All references,
+// including score limits keyed by goal ID, use the same batch aliases.
+{
+  const session = new RegionSession();
+  const assistant = createCanvasAssistant(session);
+  assistant.begin("problem");
+  try {
+    const call = (name, args = {}) => assistant.tool("problem", name, args);
+    const inspect = (args) => call("inspect_canvas", args);
+    const list = (opts = {}) => inspect({ problems: true, ...opts }).problems;
+    const explore = (designExplorer) =>
+      inspect({ designExplorer }).designExplorer;
+    const prepare = (...edits) =>
+      call("prepare_edit", {
+        explanation: "Compare constrained areas.",
+        batch: { expectedDocumentId: session.document.id, edits },
+      });
+    const caps = call("capabilities");
+    assert.match(caps.canvas.investigations.problems, /saveEngineeringProblem/);
+    for (const name of [
+      "saveEngineeringProblem",
+      "removeEngineeringProblem",
+      "keepDesignPoint",
+    ]) {
+      assert.equal(
+        caps.editSchema.properties.edits.items.oneOf.filter(
+          (op) => op.properties.operation.const === name,
+        ).length,
+        1,
+      );
+    }
+    assert.deepEqual(list().items, []);
+    const create = (as, text) => ({ operation: "createEquation", as, text });
+    const make = {
+      operation: "saveEngineeringProblem",
+      name: "Area trade",
+      as: "study",
+      space: {
+        variables: [{ id: "$width", low: 1, high: 3, steps: 3 }],
+        objective: { id: "$area", mode: "max" },
+        cases: [{ name: "Reduced", inputs: { $cap: 4 } }],
+        requirements: ["$check"],
+        focus: { view: "map", caseIndex: 0 },
+        selected: 1,
+      },
+      limits: { $area: 5 },
+    };
+    const keep = {
+      operation: "keepDesignPoint",
+      name: "Two metres",
+      problem: "$study",
+      index: 1,
+    };
+    const before = session.state;
+    const batch = prepare(
+      create("width", "width = 1 m"),
+      create("cap", "cap = 9 m^2"),
+      create("area", "area = width^2"),
+      create("check", "area <= cap"),
+      make,
+      keep,
+    );
+    const change = assistantReviewChanges(batch).find(
+      (c) => c.kind === "engineering problem",
+    );
+    assert.equal(change.label, "Area trade");
+    assert.match(change.after, /area 5/);
+    assert.equal(session.state, before);
+    assistant.apply(batch.id);
+    const [item] = list().items;
+    assert.equal(item.status, "ready");
+    assert.equal(item.id, change.id);
+    assert.equal(session.state.plots.length, 0);
+    assert.equal(session.state.contexts.at(-1).label, "Two metres");
+    const { id: problem, space, limits } = item;
+    const area = space.objective.id;
+    const width = space.variables[0].id;
+    const check = space.requirements[0];
+    assert.deepEqual(limits, { [area]: 5 });
+    const saved = explore({ problem });
+    assert.deepEqual(saved.savedProblem, { id: problem, name: "Area trade" });
+    assert.equal(saved.caseIndex, 0);
+    assert.deepEqual(saved.limits, limits);
+    assert.equal(saved.summary.matched, 1);
+    assert.equal(saved.summary.matchesAll, 0);
+    assert.equal(saved.baseline.pass, true);
+    assert.deepEqual(saved.baseline.outsideBounds, []);
+    assert.equal(saved.baseline.cases.length, 2);
+    assert.deepEqual(explore({ space }).baseline, saved.baseline);
+    // A wider problem remains inspectable without requesting the entire grid.
+    const oversized = {
+      ...space,
+      variables: [{ ...space.variables[0], low: 2, steps: 5500 }],
+    };
+    const preview = explore({ space: oversized });
+    assert.match(preview.gridIssue, /11000 evaluations/);
+    assert.equal(preview.summary, undefined);
+    assert.equal(preview.selected, undefined);
+    assert.deepEqual(preview.baseline.inputs, { [width]: 1 });
+    assert.deepEqual(preview.baseline.outsideBounds, [width]);
+    assert.deepEqual(preview.baseline.scores, [1]);
+    assistant.apply(
+      prepare({
+        operation: make.operation,
+        name: "Wide",
+        space: oversized,
+        limits,
+      }).id,
+    );
+    const big = list().items.find((p) => p.name === "Wide");
+    assert.equal(big.status, "ready");
+    assert.equal(big.gridIssue, preview.gridIssue);
+    const large = explore({ problem: big.id });
+    assert.deepEqual(large.baseline, preview.baseline);
+    assert.deepEqual(large.limits, limits);
+    assert.equal(large.caseIndex, 0);
+    assert.equal(large.gridIssue, preview.gridIssue);
+    assert.equal(large.matches, undefined);
+    assert.throws(() => explore({ problem: big.id, limits: { [width]: 3 } }));
+    assert.throws(() => explore({ problem: big.id, caseIndex: 2 }));
+    assert.throws(
+      () => prepare({ ...keep, problem: big.id, name: "Big point" }),
+      /11000 evaluations/,
+    );
+    assert.throws(
+      () => inspect({ designSpace: { space: oversized, index: 1 } }),
+      /11000 evaluations/,
+    );
+    session.undo();
+    assert.equal(explore({ problem, caseIndex: -1 }).summary.matched, 0);
+    assert.equal(explore({ problem, limits: {} }).summary.matched, 3);
+    assert.equal(explore({ problem }).summary.matched, 1);
+    const stale = prepare({
+      operation: "updateEquation",
+      region: area,
+      text: "area = width",
+    });
+    assistant.apply(stale.id);
+    const unavailable = list().items[0];
+    assert.equal(unavailable.status, "unavailable");
+    assert.match(unavailable.issue, /dimensions/);
+    assert.deepEqual(unavailable.space, space);
+    assert.throws(() => explore({ problem }));
+    session.undo();
+    const seeded = explore({ options: [width, area, check] }).suggested.space;
+    assert.equal(seeded.objective.id, area);
+    assert.deepEqual(seeded.requirements, [check]);
+    assert.equal(seeded.variables[0].id, width);
+    const update = {
+      operation: make.operation,
+      id: problem,
+      name: "Revised area",
+      space,
+    };
+    const changedCase = prepare({
+      ...update,
+      name: item.name,
+      limits,
+      space: {
+        ...space,
+        cases: [
+          {
+            name: "Reduced",
+            inputs: { [Object.keys(space.cases[0].inputs)[0]]: 6 },
+          },
+        ],
+      },
+    });
+    const caseReview = assistantReviewChanges(changedCase).find(
+      (c) => c.id === problem,
+    );
+    assert.match(caseReview.before, /Reduced .* 4/);
+    assert.match(caseReview.after, /Reduced .* 6/);
+    assert.throws(() => inspect({ problems: false }));
+    for (const request of [
+      { problem: "unknown" },
+      { problem, space },
+      { problem, plot: problem },
+      { plot: problem },
+      { problem, caseIndex: null },
+      { problem, limits: null },
+      { options: [] },
+      { options: [width, width] },
+      { options: [width, "missing"] },
+    ]) {
+      assert.throws(() => explore(request));
+    }
+    for (const edit of [
+      { ...keep, problem, name: "Nominal only", index: 2 },
+      { ...keep, problem, name: "Both IDs", plot: problem },
+      { ...keep, problem: "$missing" },
+      { ...update, id: "unknown" },
+      { ...update, id: problem, as: "new" },
+      { ...update, space: null },
+      { ...update, limits: { [width]: 3 } },
+      { ...update, limits: [] },
+      { ...update, limits: { [area]: "5" } },
+      { ...update, investigations: [] },
+      { operation: "removeEngineeringProblem", id: "unknown" },
+    ])
+      assert.throws(() => prepare(edit));
+    const copy = { operation: make.operation, name: "Copy", space, limits };
+    const proposal = prepare(update, copy);
+    const review = assistantReviewChanges(proposal).find(
+      (c) => c.id === problem,
+    );
+    assert.match(review.after, /Revised area/);
+    assert.match(review.after, /No filters/);
+    assistant.apply(proposal.id);
+    assert.equal(list({ limit: 1 }).pagination.hasMore, true);
+    const second = list({ offset: 1, limit: 1 }).items[0];
+    assert.equal(second.name, "Copy");
+    assert.notEqual(second.id, problem);
+    assert.deepEqual(explore({ problem }).limits, {});
+    const remove = prepare({
+      operation: "removeEngineeringProblem",
+      id: problem,
+    });
+    assert.equal(
+      assistantReviewChanges(remove).find((c) => c.id === problem).after,
+      null,
+    );
+    assistant.apply(remove.id);
+    assert.throws(() => explore({ problem }));
+    assert.deepEqual(list().items, [second]);
+    session.undo();
+    session.undo();
+    assert.deepEqual(list().items, [item]);
+    session.undo();
+    assert.deepEqual(session.state, before);
+  } finally {
+    assistant.close();
+    session.dispose();
+  }
+}
+console.log(
+  "Named problem discovery, selection seeds, aliases, review, scoped limits, Keep, copy, remove and Undo passed.",
 );

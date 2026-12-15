@@ -1,3 +1,4 @@
+import { studySpace } from "../studySpace";
 import { limitingCase } from "../sensitivityProbes";
 import { Check, ChevronRight, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -79,8 +80,7 @@ function CaseDetails({
 }) {
   const [open, setOpen] = useState(false);
   const { working } = context;
-  const space = working.plots.find((p) => p.id === result.study?.plot)?.study
-    ?.space;
+  const space = studySpace(working, result.study?.plot);
   const p = useMemo(() => project(working), [working]);
   const failed = cases.find((c) => !c.pass);
   const check = failed?.checks.find((c) => c.pass === false);

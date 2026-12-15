@@ -23,7 +23,10 @@ export type JointJob =
   | JointRequest
   | BoundaryRequest
   | (JointRequest & { groups: JointRequest["inputs"][] });
-export type JointWork = Pick<Page, "regions" | "links" | "plots"> & {
+export type JointWork = Pick<
+  Page,
+  "regions" | "links" | "plots" | "problems"
+> & {
   request: JointJob;
   baseline?: JointResult;
 };
@@ -38,7 +41,7 @@ export type JointReply = {
 };
 const send = (message: JointReply) => self.postMessage(message);
 self.onmessage = ({
-  data: { regions, links, plots, request, baseline },
+  data: { regions, links, plots, problems, request, baseline },
 }: MessageEvent<JointWork>) => {
   try {
     const page: Page = {
@@ -47,6 +50,7 @@ self.onmessage = ({
       active: "trial",
       contexts: [{ id: "trial", label: "Trial", base: {}, overrides: {} }],
       plots,
+      problems,
       layout: {},
       origin: { x: 0, y: 0 },
     };

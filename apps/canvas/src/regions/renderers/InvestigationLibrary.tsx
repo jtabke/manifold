@@ -1,3 +1,4 @@
+import { tradeStudies } from "../candidateCases";
 import { useState } from "react";
 import {
   ArrowRight,
@@ -339,8 +340,9 @@ function ResultsPanel({
 export function InvestigationLibrary({ shelf }: { shelf: Shelf }) {
   const { studies, page, browsing: entry } = shelf;
   const [error, report] = useState("");
-  const [plot, choose] = useState<string>();
-  const plots = page.plots.filter((p) => p.study?.space);
+  const [source, choose] = useState<string>();
+  const sources = tradeStudies(page);
+  const current = sources.find((s) => s.plot === source) ?? sources[0];
   const { result, issue, unavailable } = shelf.preview;
   function perform(f: () => void) {
     try {
@@ -355,36 +357,24 @@ export function InvestigationLibrary({ shelf }: { shelf: Shelf }) {
       <div className="il-list">
         <div className="il-heading">
           <strong>Saved studies</strong>
-          {!!plots.length && (
+          {current && (
             <button
-              onClick={() =>
-                perform(() => shelf.startStudy(plot ?? plots[0].id))
-              }
+              onClick={() => perform(() => shelf.startStudy(current.plot))}
               aria-label="New investigation"
             >
               <Plus size={14} /> New
             </button>
           )}
         </div>
-        {plots.length > 1 && (
+        {sources.length > 1 && (
           <select
             aria-label="Design space for new investigation"
-            value={plot ?? plots[0].id}
+            value={current.plot}
             onChange={(e) => choose(e.target.value)}
           >
-            {plots.map((p) => (
-              <option value={p.id} key={p.id}>
-                {
-                  page.regions
-                    .find((r) => r.id === p.output)
-                    ?.text.split(/[:=]/)[0]
-                }{" "}
-                vs{" "}
-                {
-                  page.regions
-                    .find((r) => r.id === p.input)
-                    ?.text.split(/[:=]/)[0]
-                }
+            {sources.map((s) => (
+              <option value={s.plot} key={s.plot}>
+                {s.label}
               </option>
             ))}
           </select>

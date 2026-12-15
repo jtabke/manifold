@@ -11,7 +11,7 @@ Usage: manifold <command> [workspace.json] [options]
   create --output FILE                 Create an empty native workspace
   inspect FILE [--compact]             Inspect worksheet, models and result currency
   worksheet FILE [--region ID] [--compact]  Inspect worksheet source and derived values
-  design-space FILE [--plot ID [--offset N --limit N] [--index N] [--case N|all]]
+  design-space FILE [--plot ID|--problem ID [--offset N --limit N] [--index N] [--case N|all]]
                                        Discover settings or query a saved design grid
   models FILE [--compact]              Discover models and public ports/requests
   model FILE --model ID [--compact]    Inspect one discovered model
@@ -44,7 +44,7 @@ function parse(args) {
     create: ["output"],
     inspect: ["compact"],
     worksheet: ["region", "compact"],
-    "design-space": ["plot", "offset", "limit", "index", "case"],
+    "design-space": ["plot", "problem", "offset", "limit", "index", "case"],
     models: ["compact"],
     model: ["model", "compact"],
     edit: ["changes", "output"],
@@ -89,9 +89,11 @@ function parse(args) {
   };
   for (const name of required[command] ?? [])
     if (!options[name]) fail(`Missing --${name}`);
+  if (options.plot && options.problem) fail("Choose --plot or --problem.");
   for (const name of ["offset", "limit", "index", "case"]) {
     if (options[name] === undefined) continue;
-    if (!options.plot) fail(`--${name} requires --plot`);
+    if (!options.plot && !options.problem)
+      fail(`--${name} requires --plot or --problem`);
     if (name === "case" && options[name] === "all") continue;
     if (!/^\d+$/.test(options[name]))
       fail(
@@ -243,7 +245,7 @@ async function main() {
       }
       case "design-space":
         data = workspace.designSpace(
-          options.plot,
+          options.problem ? { problem: options.problem } : options.plot,
           options.offset,
           options.limit,
           options.index === undefined && options.case === undefined

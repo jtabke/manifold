@@ -108,6 +108,116 @@ try {
   const space = catalog.plots[0].study.space;
   assert(space.dimensions[gap]);
   assert.deepEqual(space.cases[0].inputs, { [gap]: 0.01 });
+  const named = await edit(
+    "base.manifold",
+    "problems.manifold",
+    base.documentId,
+    [
+      { operation: "createEquation", text: "length = 2 m", as: "length" },
+      { operation: "createEquation", text: "square = length^2", as: "square" },
+      {
+        operation: "saveEngineeringProblem",
+        name: "Area",
+        limits: { $square: 5 },
+        as: "area",
+        space: {
+          variables: [{ id: "$length", low: 1, high: 3, steps: 3 }],
+          objective: { id: "$square", mode: "max" },
+          cases: [],
+          requirements: [],
+        },
+      },
+      {
+        operation: "keepDesignPoint",
+        problem: "$area",
+        index: 2,
+        name: "Maximum",
+      },
+    ],
+  );
+  const { area: problem, square } = named.aliases;
+  const discover = run(["design-space", "problems.manifold"]);
+  assert.deepEqual(discover.plots, []);
+  assert.equal(discover.problems[0].id, problem);
+  assert.deepEqual(discover.problems[0].limits, { [square]: 5 });
+  const fromProblem = [
+    "design-space",
+    "problems.manifold",
+    "--problem",
+    problem,
+  ];
+  const preview = run([...fromProblem, "--index", "1", "--case", "0"]);
+  assert.equal(preview.results.probe.index, 1);
+  assert.equal(preview.explorer.selected.index, 1);
+  assert.equal(preview.explorer.summary.matched, 1);
+  assert.deepEqual(preview.explorer.baseline.scores, [4]);
+  assert.equal(preview.scenarios.at(-1).label, "Maximum");
+  run([...fromProblem, "--plot", plot], 2);
+  run(["design-space", "problems.manifold", "--problem", "missing"], 2);
+  for (const op of [
+    { operation: "keepDesignPoint", index: 1, name: "No source" },
+    {
+      operation: "keepDesignPoint",
+      index: 1,
+      problem,
+      plot,
+      name: "Two sources",
+    },
+    {
+      operation: "saveEngineeringProblem",
+      id: problem,
+      name: "Test",
+      space: discover.problems[0].space,
+      as: "old",
+    },
+    {
+      operation: "saveEngineeringProblem",
+      id: problem,
+      name: "Test",
+      space: discover.problems[0].space,
+      limits: { unknown: 2 },
+    },
+  ])
+    await edit(
+      "problems.manifold",
+      "rejected.manifold",
+      named.documentId,
+      [op],
+      2,
+    );
+  const oversized = await edit(
+    "problems.manifold",
+    "large.manifold",
+    named.documentId,
+    [
+      {
+        operation: "saveEngineeringProblem",
+        name: "Extended",
+        id: problem,
+        space: {
+          ...discover.problems[0].space,
+          variables: [
+            { id: named.aliases.length, low: 3, high: 4, steps: 20000 },
+          ],
+        },
+      },
+    ],
+  );
+  const big = run(["design-space", "large.manifold", "--problem", problem]);
+  assert.equal(big.results, null);
+  assert.match(big.explorer.gridIssue, /20000/);
+  assert.deepEqual(big.explorer.baseline.outsideBounds, [named.aliases.length]);
+  assert.deepEqual(big.explorer.baseline.scores, [4]);
+  run(
+    ["design-space", "large.manifold", "--problem", problem, "--index", "1"],
+    2,
+  );
+  await edit("large.manifold", "cleared.manifold", oversized.documentId, [
+    { operation: "removeEngineeringProblem", id: problem },
+  ]);
+  const delta = run(["diff", "large.manifold", "cleared.manifold"]);
+  assert.equal(delta.problems[0].before.id, problem);
+  assert.deepEqual(delta.plots, []);
   const query = ["design-space", "study.manifold", "--plot", plot];
   const { suggested, results } = run([...query, "--limit", "1"]);
   assert.equal(suggested.objective.id, area);

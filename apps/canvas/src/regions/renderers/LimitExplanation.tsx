@@ -1,3 +1,4 @@
+import { studySpace } from "../studySpace";
 import type { Page } from "../document";
 import type { NecessaryBounds } from "../necessaryBounds";
 import type { JointResult } from "../jointTarget";
@@ -53,8 +54,7 @@ export function LimitExplanation({
     options[0];
   if (!lead && !conflict) return null;
   const p = project(page);
-  const space = page.plots.find((pl) => pl.id === result.study?.plot)?.study
-    ?.space;
+  const space = studySpace(page, result.study?.plot);
   const condition = (index?: number) => {
     if (!index) return "";
     const values = space?.cases[index - 1]?.inputs ?? {};

@@ -3,6 +3,7 @@ import { openCanvasPage, withCanvasBrowser } from "./browser-harness.mjs";
 import { readWorkspace } from "./browser-workspace.mjs";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
 import { setDesignSpace } from "../src/regions/designSpaceEdits.ts";
+import { saveEngineeringProblem } from "../src/regions/engineeringProblems.ts";
 import { RegionSession } from "../src/regions/document.ts";
 
 await withCanvasBrowser(async (browser) => {
@@ -18,14 +19,12 @@ await withCanvasBrowser(async (browser) => {
     expect(session.write(id, text).ok).toBe(true);
     return id;
   });
-  const plot = session.addPlot(power, supply);
-  session.move(plot, { x: 500, y: 60 });
-  setDesignSpace(session, plot, {
+  const space = {
     variables: [{ id: supply, low: 4, high: 14, steps: 3 }],
     objective: { id: power, mode: "max" },
     requirements: [limit],
     cases: [{ name: "Low resistance", inputs: { [resistance]: 3 } }],
-  });
+  };
   session.saveScenario("Lower voltage", [
     { region: supply, text: "supply = 6 V" },
   ]);
@@ -33,8 +32,79 @@ await withCanvasBrowser(async (browser) => {
     { region: supply, text: "supply = 6 V" },
     { region: resistance, text: "resistance = 8 ohm" },
   ]);
+  // A problem with no host plot can run both workers and own a saved stress test.
+  const problem = saveEngineeringProblem(session, {
+    name: "Operating envelope",
+    space,
+  });
+  const standalone = legacyWorkspace(session.state, []);
+  session.undo();
+  const plot = session.addPlot(power, supply);
+  session.move(plot, { x: 500, y: 60 });
+  setDesignSpace(session, plot, space);
   const storage = legacyWorkspace(session.state, []);
   session.dispose();
+  {
+    const { page, errors } = await openCanvasPage(browser, {
+      storage: standalone,
+    });
+    const click = (name) =>
+      page.getByRole("button", { name, exact: true }).click();
+    const field = (name) => page.getByLabel(name, { exact: true });
+    await click("Focus workspace");
+    await click("Candidates");
+    await click("Trade space");
+    await expect(field("Test conditions")).toContainText("Operating envelope");
+    await field("Test conditions").selectOption(problem);
+    await click("Robustness");
+    await field("Add uncertain input").selectOption(supply);
+    await field("supply lower deviation").fill("-2");
+    await field("supply upper deviation").fill("2");
+    await field("Draws").fill("16");
+    await expect(
+      page.getByRole("button", { name: "Inspect robustness of Lower voltage" }),
+    ).toContainText("16/16");
+    await click("Save investigation");
+    const form = page.getByRole("form", { name: "Save investigation" });
+    await form
+      .getByRole("textbox", { name: "Investigation name" })
+      .fill("Stress without a plot");
+    await form
+      .getByRole("button", { name: "Save investigation", exact: true })
+      .click();
+    const saved = async () => (await readWorkspace(page)).page;
+    await expect
+      .poll(
+        async () =>
+          (await saved()).problems[0].investigations?.[0]?.request.plot,
+      )
+      .toBe(problem);
+    expect((await saved()).plots).toHaveLength(0);
+    await page.reload();
+    await click("Open investigations");
+    await expect(
+      page.getByRole("region", { name: "Live investigation results" }),
+    ).toContainText("2 of 3 pass");
+    await click("Run investigation Stress without a plot");
+    await expect(field("Draws")).toHaveValue("16");
+    await expect(
+      page.getByRole("button", { name: "Inspect robustness of Original" }),
+    ).toContainText("0/16");
+    await page.reload();
+    await click("Explore");
+    await click("Explore supply");
+    await field("Trial output").selectOption(power);
+    await click("Target");
+    await field("Output target").fill("4");
+    await click("Together");
+    await field("Goal for power").selectOption("atLeast");
+    await field("Solve for").selectOption(problem);
+    await expect(page.locator(".jr-option").first()).toContainText(
+      "2/2 cases pass",
+    );
+    expect(errors).toEqual([]);
+    await page.close();
+  }
   const { page, errors } = await openCanvasPage(browser, {
     storage,
     viewport: { width: 1280, height: 900 },

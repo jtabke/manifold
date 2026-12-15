@@ -1,3 +1,4 @@
+import { studyContext } from "../studySpace";
 import { useEffect, useState } from "react";
 import { project } from "../worksheetProjection";
 import type { Page } from "../document";
@@ -39,9 +40,7 @@ function job(
       links: page.links,
       layout: {},
       origin: page.origin,
-      plots: page.plots
-        .filter((p) => p.id === request.plot)
-        .map((p) => ({ ...p, study: { space: p.study?.space } })),
+      ...studyContext(page, request.plot),
       regions: page.regions
         .filter((r) => !r.data && !r.indexedCsv && !r.external && !r.liveView)
         .map((r) => (r.indexedBinding ? { ...r, text: texts[r.id] } : r)),

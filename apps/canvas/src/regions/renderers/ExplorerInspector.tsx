@@ -13,6 +13,7 @@ type Props = {
   pick: (index: number) => void;
   compare: (index?: number) => void;
   refine?: () => void;
+  asProblem: boolean;
   stale: boolean;
   keep: (name: string) => void;
 };
@@ -29,6 +30,7 @@ export function ExplorerInspector({
   pick,
   compare,
   refine,
+  asProblem,
   stale,
   keep,
 }: Props) {
@@ -102,7 +104,8 @@ export function ExplorerInspector({
                   onChange={(e) => setName(e.target.value)}
                 />
                 <button disabled={stale || !name.trim()} type="submit">
-                  Save study &amp; design #{selected}
+                  Save {asProblem ? "problem" : "study"} &amp; design #
+                  {selected}
                 </button>
                 <button type="button" onClick={() => setName(undefined)}>
                   Cancel

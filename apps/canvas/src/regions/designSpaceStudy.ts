@@ -5,12 +5,16 @@ import {
   designSpaceDimensions,
   designSpaceOptions,
   evaluateDesignSpace,
+  evaluateProblemBaseline,
   projectDesignCase,
 } from "./designSpace.ts";
+import type { EngineeringProblem } from "./engineeringProblems.ts";
+import { designGridIssue } from "./designSpaceInputs.ts";
 import { diagnoseDesign } from "./designDiagnosis.ts";
 import {
   designProblem,
   exploreDesigns,
+  validateFilters,
   type DesignExplorerFilters,
 } from "./designExplorer.ts";
 import {
@@ -86,6 +90,29 @@ export type DesignPreview = Readonly<{
   caseIndex?: number | "all";
 }>;
 
+export function inspectEngineeringProblem(
+  page: Page,
+  item: EngineeringProblem,
+  filters: DesignExplorerFilters = {},
+  offset = 0,
+  limit = 25,
+) {
+  const { id, name, space } = item;
+  const scoped = {
+    caseIndex:
+      filters.caseIndex === undefined
+        ? space.focus?.caseIndex
+        : filters.caseIndex,
+    limits: filters.limits === undefined ? item.limits : filters.limits,
+  };
+  return {
+    savedProblem: { id, name },
+    ...inspectDesignExplorer(page, space, scoped, offset, limit),
+  };
+}
+
+/** A problem can outgrow a synchronous grid. Keep the current operating
+ * point available and distinguish an unrun grid from zero matches. */
 export function inspectDesignExplorer(
   page: Page,
   space: DesignSpace,
@@ -93,8 +120,17 @@ export function inspectDesignExplorer(
   offset: number,
   limit: number,
 ) {
-  const result = evaluateDesignSpace(page, space);
   const problem = designProblem(page, space);
+  const baseline = evaluateProblemBaseline(page, space);
+  const gridIssue = designGridIssue(space);
+  if (gridIssue)
+    return {
+      problem,
+      baseline,
+      ...validateFilters(problem, filters),
+      gridIssue,
+    };
+  const result = evaluateDesignSpace(page, space);
   const {
     caseIndex,
     ranked,
@@ -129,6 +165,7 @@ export function inspectDesignExplorer(
   });
   return {
     problem,
+    baseline,
     caseIndex,
     limits: filters.limits ?? {},
     summary: { ...counts, matched: ranked.length, frontier: frontier.length },
@@ -152,12 +189,9 @@ export function inspectDesignExplorer(
   };
 }
 
-export function inspectDesignSpace(
-  page: Page,
+export function validateDesignPreview(
   study: DesignSpace,
-  offset = 0,
-  limit = 25,
-  preview: DesignPreview = {},
+  preview: DesignPreview,
 ) {
   if (
     !preview ||
@@ -182,7 +216,17 @@ export function inspectDesignSpace(
       caseIndex > study.cases.length)
   )
     throw Error("Choose an existing case index or all.");
+  return { index, caseIndex };
+}
 
+export function inspectDesignSpace(
+  page: Page,
+  study: DesignSpace,
+  offset = 0,
+  limit = 25,
+  preview: DesignPreview = {},
+) {
+  const { index, caseIndex } = validateDesignPreview(study, preview);
   // Evaluate the unchanged study so a preview never masks invalid saved settings.
   const result = evaluateDesignSpace(page, study);
   const { points, ranked, frontier, sensitivity, cases, failures } = result;

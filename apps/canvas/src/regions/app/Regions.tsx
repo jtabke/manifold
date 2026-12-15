@@ -4,7 +4,15 @@ import { CandidateShelf } from "../renderers/CandidateShelf";
 import { FocusLauncher, type TrialDisplay } from "../renderers/FocusTrial";
 import "../styles/focusWorkspace.css";
 import { DesignExplorer } from "../renderers/DesignExplorer";
-import { keepDesignPoint, setDesignSpace } from "../designSpaceEdits";
+import {
+  saveEngineeringProblem,
+  removeEngineeringProblem,
+} from "../engineeringProblems";
+import {
+  keepDesignPoint,
+  keepProblemPoint,
+  setDesignSpace,
+} from "../designSpaceEdits";
 import { evaluateDesignSpace } from "../designSpace";
 import { queryIndexedCsv } from "../indexedCsvStore";
 import { ShareLiveView } from "../renderers/ShareLiveView";
@@ -470,6 +478,7 @@ export default function Regions({
     page: Page;
     version: typeof acceptedDocument;
     source?: string;
+    selection: string[];
   }>();
   const exploreDesigns = () => {
     if (
@@ -484,6 +493,7 @@ export default function Regions({
       page,
       version: acceptedDocument,
       source: selectedPlot?.id ?? selectedId ?? undefined,
+      selection: canvasSelection.filter((id) => p.statements.has(id)),
     });
   };
   const investigate = (id: string) => {
@@ -5033,29 +5043,50 @@ export default function Regions({
           <DesignExplorer
             page={explorer.page}
             source={explorer.source}
+            selection={explorer.selection}
             stale={acceptedDocument !== explorer.version}
             close={() => openExplorer(undefined)}
-            save={(target, space, name) => {
+            commit={(action) => {
               if (
                 session.document !== explorer.version ||
                 !beforeModelAction() ||
                 session.document !== explorer.version
               )
                 throw Error("The worksheet changed. Reopen Design Explorer.");
-              const id = session.atomic((staged) => {
+              const created = session.atomic((staged) => {
+                if (action.kind === "remove") {
+                  removeEngineeringProblem(staged, action.id);
+                  return;
+                }
+                if (action.kind === "problem") {
+                  const problem = saveEngineeringProblem(
+                    staged,
+                    action.settings,
+                  );
+                  if (action.design)
+                    keepProblemPoint(
+                      staged,
+                      problem,
+                      action.settings.space.selected!,
+                      action.design,
+                    );
+                  return;
+                }
+                const { target, space, design } = action;
                 const id =
                   typeof target === "string"
                     ? target
                     : staged.addPlot(target.output, target.input);
                 setDesignSpace(staged, id, space);
-                if (name) keepDesignPoint(staged, id, space.selected!, name);
-                return id;
+                if (design)
+                  keepDesignPoint(staged, id, space.selected!, design);
+                if (typeof target !== "string") return id;
               });
-              if (typeof target !== "string") {
-                setCanvasSelection([id]);
-                setSelected(id);
+              if (created) {
+                setCanvasSelection([created]);
+                setSelected(created);
                 revealAreaCanvas.current?.();
-                requestAnimationFrame(() => revealCommandObject(id));
+                requestAnimationFrame(() => revealCommandObject(created));
               }
             }}
           />

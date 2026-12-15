@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { createCanvasAssistant } from "../src/regions/assistant.ts";
+import { assistantReviewChanges } from "../src/regions/assistantReview.ts";
+import { saveEngineeringProblem } from "../src/regions/engineeringProblems.ts";
+import { studyContext } from "../src/regions/studySpace.ts";
 import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
 import { candidateRobustness } from "../src/regions/candidateRobustness.ts";
 import { RegionSession } from "../src/regions/document.ts";
@@ -16,6 +20,156 @@ import {
   resolveInvestigation,
   removeInvestigation,
 } from "../src/regions/savedInvestigations.ts";
+
+// Reuse a named engineering problem from a clean worksheet with no plots.
+// Its 12,003 grid evaluations exceed the plot budget, but a few cases fit.
+{
+  const session = new RegionSession();
+  const assistant = createCanvasAssistant(session);
+  try {
+    const [size, offset, output, check] = [
+      "size=3 m",
+      "offset=2 m",
+      "total=size+offset",
+      "total<=7 m",
+    ].map((text) => {
+      const id = session.create();
+      assert.ok(session.write(id, text).ok);
+      return id;
+    });
+    const space = {
+      variables: [{ id: size, low: 2, high: 5, steps: 4001 }],
+      objective: { id: output, mode: "max" },
+      requirements: [check],
+      cases: [
+        { name: "Heavy", inputs: { [offset]: 4 } },
+        { name: "Low", inputs: { [offset]: 1 } },
+      ],
+    };
+    const plot = saveEngineeringProblem(session, { name: "Envelope", space });
+    const ids = [
+      session.state.active,
+      session.saveScenario("Shorter", [{ region: size, text: "size=2 m" }]),
+    ];
+    const request = {
+      plot,
+      caseIndex: 1,
+      ranges: [{ input: size, low: -0.5, high: 0.5 }],
+      samples: 8,
+      seed: 23,
+    };
+    assistant.begin("problem");
+    const read = (options) =>
+      assistant.tool("problem", "inspect_canvas", options);
+    const save = (patch) =>
+      assistant.tool("problem", "prepare_edit", {
+        explanation: "Compare designs under the saved problem conditions.",
+        batch: {
+          expectedDocumentId: session.document.id,
+          edits: [
+            {
+              operation: "saveInvestigation",
+              name: "High offset",
+              ids,
+              request,
+              ...patch,
+            },
+          ],
+        },
+      });
+    const { jointTargetInputs, candidates } = read({
+      jointTargetInputs: { plot, outputs: [output] },
+      candidates: {
+        ids,
+        robustnessInputs: { plot },
+        robustness: request,
+        robustSearch: {
+          ...request,
+          from: ids[0],
+          inputs: [{ input: size, low: 2, high: 5 }],
+        },
+        tradeSpace: {
+          x: size,
+          y: output,
+          xMode: "min",
+          yMode: "max",
+          scope: { plot, caseIndex: "all" },
+        },
+      },
+    });
+    assert.equal(jointTargetInputs.study.plot, plot);
+    assert.equal(jointTargetInputs.items.find((a) => a.input === size).low, 2);
+    assert.equal(candidates.studies[0].label, "Envelope");
+    assert.equal(candidates.tradeSpace.cases[1].name, "Heavy");
+    assert.equal(candidates.robustnessInputs.objective.output, output);
+    assert.deepEqual(
+      candidates.robustness.rows.map((r) => r.passed),
+      [4, 8],
+    );
+    assert.equal(candidates.robustSearch.baseline.matched, false);
+    assert.equal(candidates.robustSearch.options[0].matched, true);
+    const result = read({
+      jointTarget: {
+        study: { plot, cases: [0, 1, 2] },
+        inputs: [{ input: size, low: 2, high: 5 }],
+        goals: [{ output, target: 3, mode: "atLeast" }],
+      },
+    }).jointTarget;
+    assert.equal(result.solutions[0].matched, true);
+    assert.equal(result.solutions[0].cases.length, 3);
+    assert.throws(() =>
+      save({ request: { ...request, plot: "problem-missing" } }),
+    );
+    const proposal = save();
+    assert.ok(
+      assistantReviewChanges(proposal).some(
+        (c) => c.id === plot && c.after.includes("High offset"),
+      ),
+    );
+    assistant.apply(proposal.id);
+    const item = read({ investigations: true }).investigations.items[0];
+    assert.equal(item.status, "ready");
+    assert.equal(item.request.plot, plot);
+    const replay = save({ id: item.id, name: "Offset comparison" });
+    assert.ok(
+      assistantReviewChanges(replay).some(
+        (c) =>
+          c.id === plot &&
+          c.before.includes("High offset") &&
+          c.after.includes("Offset comparison"),
+      ),
+    );
+    assistant.apply(replay.id);
+    session.undo();
+    assert.equal(savedInvestigations(session.state)[0].name, "High offset");
+    saveEngineeringProblem(session, {
+      id: plot,
+      name: "Revised",
+      space: { ...space, cases: [...space.cases].reverse() },
+    });
+    const page = (await decodeWorkspace(archive(session.native()))).page;
+    assert.deepEqual(page.plots, []);
+    const saved = savedInvestigations(page)[0];
+    assert.equal(saved.id, item.id);
+    const resolved = resolveInvestigation(page, saved);
+    assert.equal(resolved.request.caseIndex, 2);
+    const work = studyContext(page, plot);
+    assert.equal(work.problems[0].investigations, undefined);
+    assert.deepEqual(
+      candidateRobustness({ ...page, ...work }, ids, resolved.request).rows.map(
+        (r) => r.passed,
+      ),
+      [4, 8],
+    );
+    removeInvestigation(session, item.id);
+    assert.equal(session.state.problems[0].investigations, undefined);
+    session.undo();
+    assert.equal(savedInvestigations(session.state)[0].id, item.id);
+  } finally {
+    assistant.close();
+    session.dispose();
+  }
+}
 
 const s = new RegionSession();
 const add = (text) => {

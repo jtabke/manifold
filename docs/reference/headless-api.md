@@ -52,7 +52,10 @@ to an open browser tab. Export returns the same native archive format used by th
 | `createNote(text, expectedDocumentId, at?)` / `updateNote(region, text, expectedDocumentId)` | Create/update plain worksheet prose without silently interpreting it as mathematics. |
 | `transaction(expectedDocumentId, edits => value)` | Compose synchronous high-level worksheet/model edits into one publication and one Undo. Return the callback's value after successful publication. |
 | `designs()` | Inspect plot sources, saved study settings and scenario assignments without evaluating grids. |
-| `designSpace(plot?, offset?, limit?, preview?)` | Discover variable, objective and requirement options. A plot ID requests suggestions and its current saved grid results. Supply a `DesignPreview` to inspect a point or case without editing. |
+| `saveEngineeringProblem(settings, expectedDocumentId)` | Create a named problem with `name`, `space` and optional `limits`. Include `id` to replace the settings. Returns the problem ID. |
+| `removeEngineeringProblem(id, expectedDocumentId)` | Remove a problem and its saved investigations. |
+| `keepProblemPoint(problem, index, name, expectedDocumentId)` | Recheck and keep a feasible grid point as a scenario. |
+| `designSpace(target?, offset?, limit?, preview?)` | Discover problems and worksheet options. Use `{ problem: id }` for saved filters, case, current worksheet baseline and grid status under `explorer`. A plot ID requests suggestions and its current saved grid results. Supply a `DesignPreview` to inspect a point or case without editing. |
 | `createPlot(output, input, expectedDocumentId, extraOutputs?, at?)` | Create a worksheet response plot and return its ID. |
 | `setDesignSpace(plot, space, expectedDocumentId)` | Save a validated `DesignSpace`, or pass null to remove just the search. |
 | `pinDesignSpace(plot, expectedDocumentId, readings?, at?)` | Create a live search panel and optional linked worksheet readings. Returns its region ID. |
@@ -74,7 +77,7 @@ to an open browser tab. Export returns the same native archive format used by th
 
 `Command`, `Document`, `Json`, `Reference`, `Scope`, `ModelFamily`, `ModelDescription`,
 `HeadlessErrorCode`, `HeadlessOptions`, `HeadlessWorkspace`, `HeadlessEdits`, `WorksheetPosition`,
-`DesignSpace`, and `WorksheetSnapshot` types are exported by the entry point. Advanced callers can use
+`DesignSpace`, `EngineeringProblem`, `EngineeringProblemSettings` and `WorksheetSnapshot` types are exported by the entry point. Advanced callers can use
 `@manifold/foundation` for selectors, reference contracts, and immutable collection helpers.
 For example, `workspace.reference(instanceId, modelPort("force"))` projects a public model
 port, where `modelPort` is imported from `@manifold/foundation`.
@@ -133,7 +136,8 @@ the same distinct `enableScientificMath` and `enableScientificMathV3` operations
 
 The transaction callback receives `createEquation`, `updateEquation`, `createNote`,
 `updateNote`, `enableScientificMath`, `enableScientificMathV3`, `createModel`, `setModelInput`,
-`createPlot`, `setDesignSpace`, `pinDesignSpace` and `keepDesignPoint`. They use the staged document and need no
+`createPlot`, `saveEngineeringProblem`, `removeEngineeringProblem`, `keepProblemPoint`,
+`setDesignSpace`, `pinDesignSpace` and `keepDesignPoint`. They use the staged document and need no
 individual document IDs. Do not call the live workspace, perform I/O, or start execution
 inside the callback. Calls to the live workspace (including nested transactions/disposal)
 are rejected. Returned promises/thenables are rejected as `INVALID_INPUT`; scoped editor

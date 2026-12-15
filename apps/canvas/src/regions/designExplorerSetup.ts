@@ -1,5 +1,9 @@
 import type { Page } from "./document.ts";
-import { designSpaceOptions, type DesignSpace } from "./designSpace.ts";
+import {
+  designSpaceOptions,
+  MAX_DESIGN_EVALUATIONS,
+  type DesignSpace,
+} from "./designSpace.ts";
 import { plotChoices } from "./linking.ts";
 import { likelyConstant } from "./surfaceStudy.ts";
 
@@ -19,14 +23,24 @@ function responseChoices(page: Page, options: Options) {
 export function suggestWorksheetSpace(
   page: Page,
   options: Options,
-  source?: string,
+  source?: string | string[],
 ): DesignSpace | undefined {
   const { inputs, outputs, requirements } = options;
   if (!inputs.length) return;
   const choices = responseChoices(page, options);
   const editable = new Set(inputs.map((i) => i.id));
-  let pair = source ? choices(source)[0] : undefined;
-  if (!pair) {
+  const selected = new Set(
+    Array.isArray(source) ? source : source ? [source] : [],
+  );
+  const chosen = inputs.filter((input) => selected.has(input.id));
+  const goals = outputs.filter(
+    (o) => selected.has(o.id) && !editable.has(o.id),
+  );
+  const checks = requirements.filter((r) => selected.has(r.id));
+  let pair = goals.length
+    ? choices(goals[0].id)[0]
+    : chosen.flatMap((i) => choices(i.id))[0];
+  if (!pair && !chosen.length && !goals.length) {
     for (const { id } of outputs) {
       if (editable.has(id)) continue;
       pair = choices(id)[0];
@@ -34,23 +48,31 @@ export function suggestWorksheetSpace(
     }
   }
   const drivers = new Set(pair ? choices(pair.output).map((c) => c.input) : []);
-  const input =
-    inputs.find((i) => i.id === source && drivers.has(i.id)) ??
+  const fallback =
     inputs.find((i) => !likelyConstant(i.name) && drivers.has(i.id)) ??
     inputs.find((i) => i.id === pair?.input) ??
     inputs[0];
-  const radius = Math.abs(input.value - input.offset) / 2 || input.scale;
+  const axes = chosen.length ? chosen : [fallback];
+  const steps = Math.max(
+    2,
+    Math.min(25, Math.floor(MAX_DESIGN_EVALUATIONS ** (1 / axes.length))),
+  );
+  const objectives = goals
+    .slice(1)
+    .map(({ id }) => ({ id, mode: "max" as const }));
   return {
-    objective: { id: pair?.output ?? input.id, mode: "max" },
-    variables: [
-      {
+    objective: { id: goals[0]?.id ?? pair?.output ?? axes[0].id, mode: "max" },
+    ...(objectives.length ? { objectives } : {}),
+    variables: axes.map((input) => {
+      const radius = Math.abs(input.value - input.offset) / 2 || input.scale;
+      return {
         id: input.id,
         low: input.value - radius,
         high: input.value + radius,
-        steps: 25,
-      },
-    ],
-    requirements: requirements.map((r) => r.id),
+        steps,
+      };
+    }),
+    requirements: (checks.length ? checks : requirements).map((r) => r.id),
     cases: [],
   };
 }

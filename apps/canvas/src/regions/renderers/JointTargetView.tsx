@@ -1,3 +1,4 @@
+import { studySpace } from "../studySpace";
 import { useLayoutEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
@@ -73,7 +74,7 @@ export function JointTargetView({
   const { working, display, shelf, others } = context;
   const outputs = useMemo(() => metrics(working), [working]);
   const [study, selectStudy] = useState<JointRequest["study"]>(saved?.study);
-  const space = working.plots.find((p) => p.id === study?.plot)?.study?.space;
+  const space = studySpace(working, study?.plot);
   const [goals, editGoals] = useState<Goal[]>(
     () =>
       saved?.goals.map((g) => ({

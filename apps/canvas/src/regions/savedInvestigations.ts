@@ -1,3 +1,4 @@
+import { studySpace } from "./studySpace.ts";
 import type { Page, RegionSession } from "./document.ts";
 import {
   prepareRobustness,
@@ -149,12 +150,15 @@ export function validateSavedInvestigations(
         ? !text(item.caseName)
         : item.caseName !== undefined)
     )
-      throw Error("Invalid saved investigation plot or case.");
+      throw Error("Invalid saved investigation source or case.");
   }
 }
 
 export function savedInvestigations(page: Page): SavedInvestigation[] {
-  return page.plots.flatMap((p) => p.study?.investigations ?? []);
+  return [
+    ...page.plots.flatMap((p) => p.study?.investigations ?? []),
+    ...(page.problems ?? []).flatMap((p) => p.investigations ?? []),
+  ];
 }
 
 export function validateInvestigationIds(
@@ -195,10 +199,10 @@ export function resolveInvestigation(
   saved: SavedInvestigation,
 ): SavedInvestigation {
   const { request, caseName } = saved;
-  const space = page.plots.find((p) => p.id === request.plot)?.study?.space;
+  const space = studySpace(page, request.plot);
   if (!space)
     throw Error(
-      "Restore Design Space on this plot to rerun the investigation.",
+      "Restore Design Space or its saved problem to rerun the investigation.",
     );
   let resolved = saved;
   if (caseName !== undefined) {
@@ -234,7 +238,7 @@ export function planInvestigationEdit(page: Page, change: InvestigationEdit) {
   const plot = r.plot;
   const previous = all.find((i) => i.id === data.id);
   if (data.id !== undefined && previous?.request.plot !== plot)
-    throw Error("Choose an existing investigation on this plot to update.");
+    throw Error("Choose an existing investigation on this study to update.");
   if (
     all.some(
       (i) =>
@@ -264,9 +268,7 @@ export function planInvestigationEdit(page: Page, change: InvestigationEdit) {
     ...(data.note !== undefined ? { note: data.note } : {}),
     ...(r.caseIndex !== "all" && r.caseIndex > 0
       ? {
-          caseName: page.plots.find((p) => p.id === plot)!.study!.space!.cases[
-            r.caseIndex - 1
-          ].name,
+          caseName: studySpace(page, plot)!.cases[r.caseIndex - 1].name,
         }
       : {}),
   };

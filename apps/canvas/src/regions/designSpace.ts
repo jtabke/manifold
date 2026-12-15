@@ -13,6 +13,7 @@ import {
 import {
   baseUnit,
   coordinate,
+  validateProblemDefinition,
   validateDesignSpace,
   type DesignSpace,
 } from "./designSpaceInputs.ts";
@@ -259,6 +260,43 @@ function worstScore(
   return { score, worstCase };
 }
 
+function evaluateScores(
+  goals: DesignSpace["objective"][],
+  cases: DesignCaseResult[],
+) {
+  const worst = goals.map((goal, i) => worstScore(cases, goal, i));
+  const scores = worst.map((w) => w.score);
+  return {
+    scores,
+    worstCases: worst.map((w) => w.worstCase),
+    pass: verdict(cases, scores.includes(null)),
+  };
+}
+
+// The active worksheet is a physical point, even if it is off the chosen
+// grid or outside the search bounds. Never round it to a sampled coordinate.
+export function evaluateProblemBaseline(page: Page, space: DesignSpace) {
+  validateProblemDefinition(page, space);
+  const p = project(page);
+  const inputs = Object.fromEntries(
+    space.variables.map(({ id }) => [id, responseQuantity(p, id)!.value]),
+  );
+  const outsideBounds = space.variables
+    .filter(({ id, low, high }) => inputs[id] < low || inputs[id] > high)
+    .map((v) => v.id);
+  const solve = createDesignSolver(page, space);
+  const cases = [
+    solve(inputs, "Nominal"),
+    ...space.cases.map((c) => solve({ ...inputs, ...c.inputs }, c.name)),
+  ];
+  return {
+    inputs,
+    outsideBounds,
+    cases,
+    ...evaluateScores([space.objective, ...(space.objectives ?? [])], cases),
+  };
+}
+
 /** Hold the other coordinates fixed. Report the largest observed objective
  * span across such slices (one case at a time) and the count of adjacent,
  * resolved pairs that differ in all-case feasibility. */
@@ -398,10 +436,7 @@ function search(
       if (results.some((c) => c.checks[i].pass === false)) row.failed++;
       if (results.some((c) => c.checks[i].pass === null)) row.unresolved++;
     });
-    const worst = goals.map((goal, j) => worstScore(results, goal, j));
-    const scores = worst.map((w) => w.score);
-    const worstCases = worst.map((w) => w.worstCase);
-    const pass = verdict(results, scores.includes(null));
+    const { scores, worstCases, pass } = evaluateScores(goals, results);
     const point = {
       index,
       inputs,

@@ -15,6 +15,11 @@ import {
   type HeadlessEdits,
   type WorksheetPosition,
 } from "./headlessAuthoring.ts";
+import type { EngineeringProblemSettings } from "./regions/engineeringProblems.ts";
+export type {
+  EngineeringProblemSettings,
+  EngineeringProblem,
+} from "./regions/engineeringProblems.ts";
 import type { DesignSpace } from "./regions/designSpaceInputs.ts";
 import type { DesignPreview } from "./regions/designSpaceStudy.ts";
 export type { DesignPreview } from "./regions/designSpaceStudy.ts";
@@ -306,14 +311,14 @@ function host(session: RegionSession, ownsSession = true) {
       return headlessOperation("designs", () => designSnapshot(session));
     },
     designSpace(
-      plot?: string,
+      target?: string | { problem: string },
       offset?: number,
       limit?: number,
       preview?: DesignPreview,
     ) {
       check();
       return headlessOperation("designSpace", () =>
-        inspectDesign(session, plot, offset, limit, preview),
+        inspectDesign(session, target, offset, limit, preview),
       );
     },
     transaction,
@@ -364,6 +369,29 @@ function host(session: RegionSession, ownsSession = true) {
     ) {
       return transaction(expectedDocumentId, (edits) =>
         edits.createPlot(output, input, extraOutputs, at),
+      );
+    },
+    saveEngineeringProblem(
+      settings: EngineeringProblemSettings,
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.saveEngineeringProblem(settings),
+      );
+    },
+    removeEngineeringProblem(id: string, expectedDocumentId: string) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.removeEngineeringProblem(id),
+      );
+    },
+    keepProblemPoint(
+      problem: string,
+      index: number,
+      name: string,
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.keepProblemPoint(problem, index, name),
       );
     },
     setDesignSpace(

@@ -150,13 +150,24 @@ test("read-only inspection discovers point and case previews for linked design v
   const explorer = inspect.parameters.properties.designExplorer;
   assert.deepEqual(
     explorer.oneOf.map((branch) => branch.required),
-    [["options"], ["plot"], ["space"]],
+    [["options"], ["problem"], ["plot"], ["space"]],
+  );
+  assert.equal(inspect.parameters.properties.problems.const, true);
+  assert.equal(explorer.properties.problem.type, "string");
+  assert(
+    explorer.properties.options.anyOf.some(
+      (p) => p.type === "array" && p.uniqueItems,
+    ),
   );
   assert.deepEqual(explorer.properties.space, space);
   assert.equal(explorer.properties.caseIndex.minimum, -1);
   assert.equal(explorer.properties.limits.additionalProperties.type, "number");
   const mcp = mcpTools.find((tool) => tool.name === "inspect_canvas");
   assert.deepEqual(mcp.inputSchema.properties.designExplorer, explorer);
+  assert.deepEqual(
+    mcp.inputSchema.properties.problems,
+    inspect.parameters.properties.problems,
+  );
 });
 
 test("real SDK model/thinking/access changes preserve history without settings or credential writes", async () => {

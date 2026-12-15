@@ -1,3 +1,4 @@
+import { studySpace } from "../studySpace";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, ChevronRight, Sparkles, X } from "lucide-react";
 import type { useCandidateShelf } from "../app/useCandidateShelf";
@@ -358,9 +359,9 @@ export function RobustOptimizer({
     const q = responseQuantity(project(source), input);
     const center = q ? unit.fromBase(q.value) : a.current;
     const span = Math.abs(center) * 0.1 || 1;
-    const saved = page.plots
-      .find((p) => p.id === trade.scope?.plot)
-      ?.study?.space?.variables.find((v) => v.id === input);
+    const saved = studySpace(page, trade.scope?.plot)?.variables.find(
+      (v) => v.id === input,
+    );
     const low = saved
       ? unit.fromBase(saved.low)
       : Number((center - span).toPrecision(10));

@@ -9,7 +9,11 @@ import {
 } from "./indexedCsv.ts";
 import { possibleCsvCell } from "./csvCapacity.ts";
 import { validateLiveView } from "./liveView.ts";
-import { validateInvestigationIds } from "./savedInvestigations.ts";
+import { validateEngineeringProblems } from "./engineeringProblems.ts";
+import {
+  validateSavedInvestigations,
+  validateInvestigationIds,
+} from "./savedInvestigations.ts";
 import { validatePlotStudy } from "./investigations.ts";
 import { validateCsvStudy } from "./csvStudy.ts";
 /** Full application validation for Page + Artifact payloads during import/recovery. */
@@ -385,6 +389,10 @@ export function validateWorkspaceData(
     }
   for (const plot of p.plots)
     if (plot.study !== undefined) validatePlotStudy(p, plot, plot.study, true);
+  validateEngineeringProblems(p, id);
+  for (const problem of p.problems ?? [])
+    if (problem.investigations !== undefined)
+      validateSavedInvestigations(problem.id, problem.investigations);
   validateInvestigationIds(p, id);
   for (const a of value.artifacts) {
     if (

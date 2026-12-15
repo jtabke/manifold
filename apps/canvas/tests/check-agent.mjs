@@ -52,6 +52,8 @@ try {
       "createNote",
       "updateNote",
       "createPlot",
+      "saveEngineeringProblem",
+      "removeEngineeringProblem",
       "setDesignSpace",
       "pinDesignSpace",
       "keepDesignPoint",

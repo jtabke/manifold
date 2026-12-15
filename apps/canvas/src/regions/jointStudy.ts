@@ -1,9 +1,9 @@
+import { validatedStudySpace } from "./studySpace.ts";
 import { designCheckReading } from "./candidateCases.ts";
 import {
   createDesignSolver,
   MAX_DESIGN_CHECKS,
   MAX_DESIGN_EVALUATIONS,
-  validateDesignSpace,
   type DesignCaseResult,
 } from "./designSpace.ts";
 import type { Page } from "./document.ts";
@@ -46,9 +46,7 @@ export function goalResidual(goal: Goal, value: number) {
  * The saved setup is immutable. The selected cases override *only* their named
  * inputs, after the common candidate values have been supplied. */
 export function jointStudy(page: Page, scope: Scope, goals: Axis[]) {
-  const space = page.plots.find((p) => p.id === scope?.plot)?.study?.space;
-  if (!space) throw Error("Choose a saved Design Space plot.");
-  validateDesignSpace(page, space);
+  const space = validatedStudySpace(page, scope?.plot);
   const { cases } = scope;
   if (
     !Array.isArray(cases) ||

@@ -1,3 +1,4 @@
+import { validatedStudySpace } from "./studySpace.ts";
 import type {
   TradeCase,
   TradeCheck,
@@ -8,8 +9,8 @@ import {
   createDesignSolver,
   MAX_DESIGN_CHECKS,
   MAX_DESIGN_EVALUATIONS,
-  validateDesignSpace,
   type DesignCaseResult,
+  type DesignSpace,
   type DesignCheck,
 } from "./designSpace.ts";
 import { scenarioPage } from "./designScenarios.ts";
@@ -23,29 +24,29 @@ export type TradeScope = { plot: string; caseIndex: number | "all" };
 
 export function tradeStudies(page: Page) {
   const p = project(page);
-  return page.plots.flatMap((plot) => {
-    const space = plot.study?.space;
-    if (!space) return [];
-    const label = (id: string) =>
-      page.regions.find((r) => r.id === id)?.label ||
-      p.statements.get(id)?.name ||
-      p.texts[id];
-    return [
-      {
-        plot: plot.id,
-        label: label(plot.output) + " vs " + label(plot.input),
-        requirements: space.requirements,
-        cases: [
-          {
-            caseIndex: 0,
-            name: "Nominal",
-            inputs: {} as Record<string, number>,
-          },
-          ...space.cases.map((c, i) => ({ ...c, caseIndex: i + 1 })),
-        ],
-      },
-    ];
+  const label = (id: string) =>
+    page.regions.find((r) => r.id === id)?.label ||
+    p.statements.get(id)?.name ||
+    p.texts[id];
+  const describe = (plot: string, label: string, space: DesignSpace) => ({
+    plot,
+    label,
+    requirements: space.requirements,
+    cases: [
+      { caseIndex: 0, name: "Nominal", inputs: {} as Record<string, number> },
+      ...space.cases.map((c, i) => ({ ...c, caseIndex: i + 1 })),
+    ],
   });
+  return [
+    ...page.plots.flatMap(({ id, output, input, study }) =>
+      study?.space
+        ? [describe(id, label(output) + " vs " + label(input), study.space)]
+        : [],
+    ),
+    ...(page.problems ?? []).map(({ id, name, space }) =>
+      describe(id, name, space),
+    ),
+  ];
 }
 
 export function designCheckReading(
@@ -103,9 +104,7 @@ export function candidateCases(
   convert: ((value: number) => number)[],
   trial?: Page,
 ) {
-  const space = page.plots.find((plot) => plot.id === scope?.plot)?.study
-    ?.space;
-  if (!space) throw Error("Choose a saved Design Space plot.");
+  const space = validatedStudySpace(page, scope?.plot);
   const { caseIndex } = scope;
   if (
     caseIndex !== "all" &&
@@ -114,7 +113,6 @@ export function candidateCases(
       caseIndex > space.cases.length)
   )
     throw Error("Choose nominal, a saved case or all cases from this study.");
-  validateDesignSpace(page, space);
   const evaluations = columns.length * (space.cases.length + 1);
   if (
     evaluations > MAX_DESIGN_EVALUATIONS ||

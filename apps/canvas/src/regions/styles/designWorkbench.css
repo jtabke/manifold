@@ -29,7 +29,7 @@
   font-weight: 600;
   margin-right: 12px;
 }
-.dw-header button {
+.dw-header button:last-child {
   margin-left: auto;
 }
 .dw-row {
@@ -39,6 +39,7 @@
 .dw-actions {
   gap: 6px;
 }
+.dw-problem input,
 .dw-header select,
 .dw-body select,
 .dw-body input:not([type="range"]) {
@@ -59,7 +60,7 @@
   max-width: min(100%, 260px);
   background: var(--canvas-surface);
 }
-.er-app .dw :is(.dw-header, .dw-body, .dw-notice) button {
+.er-app .dw :is(.dw-header, .dw-problem, .dw-body, .dw-notice) button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -83,7 +84,7 @@
 }
 .er-app
   .dw
-  :is(.dw-header, .dw-body, .dw-notice)
+  :is(.dw-header, .dw-problem, .dw-body, .dw-notice)
   button:is(:hover:not(:disabled), [aria-pressed="true"]) {
   color: var(--canvas-accent);
   background: var(--canvas-accent-tint);
@@ -409,4 +410,61 @@
   .dw-setup {
     padding: 10px;
   }
+}
+
+.dw-problem,
+.dw-problem label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dw-problem {
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--canvas-border);
+}
+.dw-problem label {
+  color: var(--canvas-muted);
+  min-width: 0;
+  flex: 0 1 440px;
+}
+.dw-problem input {
+  flex: 1;
+  min-width: 95px;
+}
+.dw-problem small {
+  color: var(--canvas-muted);
+  font-size: 12px;
+}
+@media (max-width: 700px) {
+  .dw-problem {
+    padding: 6px 12px;
+  }
+  .dw-problem small {
+    display: none;
+  }
+  .dw-header {
+    gap: 5px;
+  }
+  .dw-header button {
+    padding: 5px;
+  }
+}
+.dw-current > section {
+  margin-top: 14px;
+}
+.dw-current .dw-good {
+  color: var(--canvas-success);
+}
+.dw-current .dw-warn {
+  color: var(--canvas-warning);
+}
+.dw-current .dw-actions span {
+  padding: 6px 9px;
+  background: var(--canvas-surface);
+  border-radius: 5px;
+}
+.dw-current .dw-table tbody tr:hover {
+  background: none;
+  cursor: default;
 }

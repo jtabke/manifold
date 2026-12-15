@@ -183,7 +183,7 @@ coordinates and a passing result for every worksheet check.
   `checks` for diagnostics, margins and any provisional or binding flags.
 
 To stress-test these exact designs, read `candidates.studies` for each
-saved Design Space plot, its requirement IDs and its cases. Pass
+saved problem or Design Space plot, its requirement IDs and its cases. Pass
 `"scope": {"plot":"plot-id","caseIndex":"all"}` inside `candidates.tradeSpace`.
 This uses **only that study's requirements** and the requested pair of
 goals. Case `0` is nominal. Named cases `1..N` override their listed inputs
@@ -1317,7 +1317,7 @@ in one document-guarded edit batch for review and a single Undo.
 #### Meet requirements across operating conditions
 
 Read `candidates.studies` with `{"candidates":{"ids":["<active scenario ID>"]}}`.
-Choose a saved Design Space plot. Discover the inputs that can affect the
+Choose a saved problem or Design Space plot. Discover the inputs that can affect the
 goals or the study’s requirements with a second read.
 
 ```json
@@ -1586,6 +1586,81 @@ are stored separately from the editable setup and survive setup replacement.
 
 ## Search a design space
 
+### Named engineering problems
+
+Read `capabilities.canvas.investigations.problems`. Call `inspect_canvas`
+with `{"problems":true}` to list `problems.items`. Follow `problems.pagination`
+with top-level `offset` and `limit`. Each entry includes `id`, `name`, `space`,
+optional `limits`, attached `investigationIds` and `status`. For an
+`unavailable` problem, read `issue` and review the saved settings against
+the current worksheet before repairing them.
+
+Pass `designExplorer: {problem: "<problem ID>"}` to `inspect_canvas`.
+Read `designExplorer.savedProblem` for identity and `designExplorer.problem`
+for the resolved definition, including `space`. The named query defaults to
+the saved case focus and limits. Use `caseIndex: -1` for all cases or
+`limits: {}` to clear filters in the preview. Limits only filter the results.
+The worksheet checks determine feasibility independently.
+
+For either a proposed `space` or a saved problem, read `designExplorer.baseline`
+to check the active worksheet across **all** cases, regardless of the preview
+filters. It includes current `inputs`, per-case results in `cases`, `pass`,
+`scores` and `worstCases`. Values use physical base units. Check
+`outsideBounds` separately for input IDs outside the proposed search ranges.
+
+A ready problem can exceed the synchronous grid budget. In this case,
+`problems.items[]` and `designExplorer` report `gridIssue`. The explorer
+returns the definition, filters and baseline without sampled results.
+You can still save the definition. Reduce sampling to run the grid before
+previewing or keeping a grid index.
+
+Use a reviewed `prepare_edit` batch with the current `expectedDocumentId`.
+For example, save a problem directly from worksheet IDs and keep a point
+that has already been checked across every case.
+
+```json
+[
+  {
+    "operation": "saveEngineeringProblem",
+    "name": "Heater capacity",
+    "space": {
+      "variables": [{ "id": "<supply ID>", "low": 8, "high": 20, "steps": 5 }],
+      "objective": { "id": "<power ID>", "mode": "max" },
+      "requirements": ["<power check ID>"],
+      "cases": [{ "name": "Derated", "inputs": { "<ceiling ID>": 10 } }]
+    },
+    "limits": { "<power ID>": 6 },
+    "as": "heater"
+  },
+  {
+    "operation": "keepDesignPoint",
+    "problem": "$heater",
+    "index": 0,
+    "name": "Low voltage"
+  }
+]
+```
+
+Use the array as `batch.edits`. Reference earlier worksheet creations by
+`$alias` in `space` and limit keys. To update, include `id`, a unique name
+and the full space. Omitted limits clear the saved filters. To copy a
+problem or plot study, use its `designExplorer.problem.space`, choose a new
+name and omit `id`. Creation allows `as`. The copy remains independent of
+its source and starts without saved investigations. Updating an existing
+problem preserves its investigations. Use `removeEngineeringProblem` with
+`id` to remove the definition and its investigations. Existing scenarios
+remain available. Undo restores the removed problem.
+
+A named problem provides the cases and requirements for other studies.
+Use its ID in the existing `plot` field of `candidates.tradeSpace.scope`,
+`robustnessInputs`, `robustness`, `robustSearch`, `assumptionDiscovery`,
+`jointTargetInputs` and the `study` of joint target, sensitivity and boundary
+requests. These requests use their own goals and settings. Discover both
+problem and plot IDs in `candidates.studies`. Operations on actual plots,
+including `setDesignSpace` and `pinDesignSpace`, still require a plot ID.
+
+### Plot studies
+
 Read `capabilities.canvas.investigations.designSpace`. Call `inspect_canvas`
 with `investigation` set to a worksheet plot ID. Read
 `investigation.designOptions`, `suggested.space` and saved `study.space`.
@@ -1626,9 +1701,13 @@ Read `capabilities.canvas.investigations.designExplorer`. Before creating a
 plot, pass `designExplorer: {options: true}` to `inspect_canvas` for
 `designOptions.inputs`, `outputs`, `requirements` and `suggested.space`.
 Use an input or output ID in place of `true` to seed the suggestion.
+For a selection, supply an array of distinct IDs such as
+`designExplorer: {options: ["<input ID>", "<output ID>", "<check ID>"]}`.
+Review the suggested objectives, ranges and checks before saving.
 
 To see which inputs drive multiple goals and checks, call `inspect_canvas` with
-`designExplorer: {plot}` for a saved study or `designExplorer: {space}`
+`designExplorer: {problem}` for a named problem, `designExplorer: {plot}`
+for a plot study or `designExplorer: {space}`
 for a proposed setup. Match the IDs in `problem.goals[].inputs` and
 `problem.requirements[].inputs` against `problem.variables` and
 `problem.assumptions`. The latter show fixed inputs, case overrides and
@@ -1651,8 +1730,9 @@ goal is to minimize current. This query finds samples that deliver at least
 ```
 
 Limits are inclusive, keyed by objective ID and expressed in base units.
-For a target use the maximum absolute error. The default `caseIndex` of
-`-1` uses each objective's worst score across all cases. Choose `0` for
+For a target use the maximum absolute error. A `caseIndex` of `-1` uses
+each objective's worst score across all cases. This is the default for a
+plot or proposed space. Choose `0` for
 nominal or `1..N` for a named case to rank designs passing that case alone.
 Read `summary.passed` before limits and `summary.matched` after them.
 `summary.passesAll` and `summary.matchesAll` count the designs in each
@@ -1669,19 +1749,20 @@ inspect `cases`, `failures` and paged `nearMisses.items`. Read `diagnosis`
 for the selected design's blockers, nearest passing design or sampled
 conflict. Review its per-case margins in `selected.cases`.
 
-The filters are local to each query. To save a group, collect the distinct
+Query overrides are temporary. To save a group, collect the distinct
 grid indices from all desired pages into `problem.space.selection`. Inspect
 this fixed selection through `group.items`, independent of filters. Set
 `reference` and `selected` on that space to compare two designs. Pass the
 updated space to `designExplorer` to preview the all-case `comparison`,
-then propose `setDesignSpace` on the plot. Recheck indices after changing
+then propose `saveEngineeringProblem` with the problem ID or
+`setDesignSpace` on a plot. Recheck indices after changing
 the grid. The same operation updates goals, inputs, requirements and cases.
 For a saved case view set `space.focus.caseIndex` to a nonnegative case
 index and include `focus.view`. Omit `focus.caseIndex` for all cases. To
 refine around a point, request `designSpace: {space, index}` and apply the
 remapped fields from `refinements.local` as described below.
 
-For a new study, use one `prepare_edit` batch guarded by
+For a study on a new plot, use one `prepare_edit` batch guarded by
 `expectedDocumentId`. First use `createPlot` with a calculated output, a
 worksheet input it depends on and `as: "study"`. A standalone preview
 returns this pair in `suggested.plot` when one is available. Follow with
@@ -1749,7 +1830,7 @@ for numerical interpretation and preview limits.
 
 Use `inspect_canvas` with `candidates.ids` and
 `"robustnessInputs": {"plot": "plot-id"}` inside `candidates`. Choose a saved
-plot from `candidates.studies`. Read `candidates.robustnessInputs.inputs.items`
+problem or plot from `candidates.studies`. Read `candidates.robustnessInputs.inputs.items`
 for editable IDs and their authored units. Study constants are excluded.
 Read `outputs.items` for available output IDs. Pass an optional `output`
 in `robustnessInputs` to inspect its `objective` and display unit. By
@@ -2026,12 +2107,14 @@ a comparison of two designs with the same voltage deviations.
 - For a search, add `from` and `inputs` to the request. For assumption
   discovery, also include `expansion`. Use a saved scenario ID in `ids`
   for `from`. Save a temporary trial as a scenario before referring to it.
-- To update an entry on the same plot, include its `id` and all settings,
+- Use a problem ID or plot ID in `request.plot`. You can also reference
+  an earlier problem creation in this batch via `$alias`.
+- To update an entry on the same problem or plot, include its `id` and all settings,
   including any note to retain. To branch, omit `id` and choose a unique name.
 - Use `{"operation":"removeInvestigation","id":"investigation-id"}` to
   remove an entry. This preserves the designs and the underlying study.
 
-Review the plot change and re-read the listing after applying. Use the
+Review the problem or plot change and re-read the listing after applying. Use the
 standard proposal, conflict and Undo flow. Do not include these entries
 in `setInvestigation`, which edits the plot or CSV setup.
 

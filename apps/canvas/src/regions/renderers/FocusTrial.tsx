@@ -1,3 +1,4 @@
+import { studySpace } from "../studySpace";
 import { TrialStudy } from "./CandidateStudy";
 import type { useCandidateShelf } from "../app/useCandidateShelf";
 import { useMemo, useState, type ReactNode } from "react";
@@ -588,9 +589,7 @@ export function FocusTrial({
                   const free = draft.inputs
                     .map(({ input }) => accepted.statements.get(input)?.name)
                     .join(", ");
-                  const space = page.plots.find(
-                    (p) => p.id === draft.study?.plot,
-                  )?.study?.space;
+                  const space = studySpace(page, draft.study?.plot);
                   const conditions =
                     space && draft.study
                       ? " Require the goals and saved study checks in every selected case (" +

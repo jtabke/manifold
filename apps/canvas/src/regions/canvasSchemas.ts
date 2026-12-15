@@ -42,6 +42,7 @@ export const groups = [
   "models",
   "dataRelations",
   "calculations",
+  "problems",
 ] as const;
 export type Group = (typeof groups)[number];
 export const kinds: Record<Group, string> = {
@@ -51,6 +52,7 @@ export const kinds: Record<Group, string> = {
   models: "model",
   dataRelations: "relation",
   calculations: "calculation",
+  problems: "problem",
 };
 export const itemId = (group: Group, id: string) => kinds[group] + ":" + id;
 export const reference = (
@@ -76,6 +78,7 @@ export function meta(body: f.Json): asserts body is Record<string, f.Json> {
     "extras",
     "artifacts",
     "calculations",
+    "problems",
   ]);
   f.identity(body.document);
   f.assert(
@@ -110,7 +113,8 @@ export function meta(body: f.Json): asserts body is Record<string, f.Json> {
       f.assert(
         group === "models" ||
           group === "dataRelations" ||
-          group === "calculations",
+          group === "calculations" ||
+          group === "problems",
         "Missing canvas collection",
       );
       continue;

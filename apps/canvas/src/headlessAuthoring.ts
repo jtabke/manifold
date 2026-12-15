@@ -17,20 +17,29 @@ import {
 import { modelFamilies, type ModelFamily } from "./regions/modelFamilies.ts";
 import { HeadlessError, headlessOperation } from "./headlessErrors.ts";
 import {
+  designGridIssue,
   designSpaceOptions,
   type DesignSpace,
 } from "./regions/designSpaceInputs.ts";
 import {
+  inspectEngineeringProblem,
   inspectDesignSpace,
+  validateDesignPreview,
   suggestDesignSpace,
   type DesignPreview,
 } from "./regions/designSpaceStudy.ts";
 import {
   setDesignSpace,
+  keepProblemPoint,
   keepDesignPoint,
   pinDesignSpace,
 } from "./regions/designSpaceEdits.ts";
 
+import {
+  saveEngineeringProblem,
+  removeEngineeringProblem,
+  type EngineeringProblemSettings,
+} from "./regions/engineeringProblems.ts";
 export function modelInfo(session: RegionSession, item: string) {
   const revision = f.current(session.document, item);
   if (!revision)
@@ -100,6 +109,7 @@ export function designSnapshot(session: RegionSession) {
   const { plots, contexts, active } = session.state;
   return f.freeze({
     documentId: session.document.id,
+    problems: session.state.problems ?? [],
     designViews: session.state.regions.flatMap((r) =>
       r.liveView?.panels.some((p) => p.kind === "space")
         ? [{ id: r.id, view: r.liveView }]
@@ -124,7 +134,7 @@ export function designSnapshot(session: RegionSession) {
 
 export function inspectDesign(
   session: RegionSession,
-  plot?: string,
+  target?: string | { problem: string },
   offset = 0,
   limit = 25,
   preview?: DesignPreview,
@@ -141,25 +151,59 @@ export function inspectDesign(
       "Use a nonnegative offset and a limit of 1–100.",
     );
   const page = session.state;
+  const plot = typeof target === "string" ? target : undefined;
+  const named = target !== undefined && typeof target !== "string";
+  const problem = named
+    ? page.problems?.find((item) => item.id === target.problem)
+    : undefined;
+  if (named && !problem)
+    throw new HeadlessError("ITEM_NOT_FOUND", "Engineering problem not found", {
+      item: target.problem,
+    });
   const source = page.plots.find((p) => p.id === plot);
   if (plot !== undefined && !source)
     throw new HeadlessError("ITEM_NOT_FOUND", "Worksheet plot not found", {
       item: plot,
     });
-  const space = source?.study?.space;
+  const space = problem?.space ?? source?.study?.space;
   if (preview !== undefined && !space)
     throw new HeadlessError(
       "INVALID_INPUT",
-      "Preview requires a plot with a saved design search.",
+      "Preview requires a saved problem or plot study.",
     );
+  const issue = problem && designGridIssue(problem.space);
+  if (issue && problem && preview !== undefined)
+    validateDesignPreview(problem.space, preview);
+  if (issue && preview?.index !== undefined)
+    throw new HeadlessError("INVALID_INPUT", issue);
+  const results =
+    space && !issue
+      ? inspectDesignSpace(page, space, offset, limit, preview)
+      : null;
+  const scope = preview?.caseIndex ?? problem?.space.focus?.caseIndex ?? "all";
   return f.freeze({
     ...designSnapshot(session),
+    ...(problem
+      ? {
+          problem: problem.id,
+          explorer: inspectEngineeringProblem(
+            page,
+            preview?.index === undefined
+              ? problem
+              : {
+                  ...problem,
+                  space: { ...problem.space, selected: preview.index },
+                },
+            { limits: problem.limits, caseIndex: scope === "all" ? -1 : scope },
+            offset,
+            limit,
+          ),
+        }
+      : {}),
     options: designSpaceOptions(page),
     plot: plot ?? null,
     suggested: source ? (suggestDesignSpace(page, source) ?? null) : null,
-    results: space
-      ? inspectDesignSpace(page, space, offset, limit, preview)
-      : null,
+    results,
   });
 }
 
@@ -275,6 +319,21 @@ export function createHeadlessEdits(
         if (at !== undefined) session.arrange({ [plot]: at });
         return plot;
       });
+    },
+    saveEngineeringProblem(settings: EngineeringProblemSettings) {
+      return run("saveEngineeringProblem", () =>
+        saveEngineeringProblem(session, settings),
+      );
+    },
+    removeEngineeringProblem(id: string) {
+      return run("removeEngineeringProblem", () =>
+        removeEngineeringProblem(session, id),
+      );
+    },
+    keepProblemPoint(problem: string, index: number, name: string) {
+      return run("keepProblemPoint", () =>
+        keepProblemPoint(session, problem, index, name),
+      );
     },
     setDesignSpace(plot: string, space: DesignSpace | null) {
       return run("setDesignSpace", () => setDesignSpace(session, plot, space));

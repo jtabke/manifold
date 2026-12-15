@@ -11,10 +11,14 @@ import { HeadlessError } from "./headlessErrors.ts";
 import { modelFamilies } from "./regions/modelFamilies.ts";
 import { sameJson } from "./regions/immutableJson.ts";
 import {
+  designLimitsSchema,
   designSpaceSchema,
   designTradeoffsHelp,
 } from "./regions/designSpaceSchema.ts";
-import { resolveDesignSpace } from "./regions/designSpaceEdits.ts";
+import {
+  resolveDesignSpace,
+  resolveProblemLimits,
+} from "./regions/designSpaceEdits.ts";
 import {
   functionsForVersion,
   scientificConstants,
@@ -45,6 +49,14 @@ const operations = {
     as: alias,
     at: position,
   },
+  saveEngineeringProblem: {
+    id: string,
+    name: { ...string, maxLength: 160 },
+    space: designSpaceSchema,
+    limits: designLimitsSchema,
+    as: alias,
+  },
+  removeEngineeringProblem: { id: string },
   setDesignSpace: {
     plot: string,
     space: { anyOf: [designSpaceSchema, { type: "null" }] },
@@ -56,6 +68,7 @@ const operations = {
     as: alias,
   },
   keepDesignPoint: {
+    problem: string,
     plot: string,
     index: { type: "integer", minimum: 0 },
     name: { ...string, maxLength: 80 },
@@ -75,9 +88,11 @@ const required = {
   createNote: ["text"],
   updateNote: ["region", "text"],
   createPlot: ["output", "input"],
+  saveEngineeringProblem: ["name", "space"],
+  removeEngineeringProblem: ["id"],
   setDesignSpace: ["plot", "space"],
   pinDesignSpace: ["plot"],
-  keepDesignPoint: ["plot", "index", "name"],
+  keepDesignPoint: ["index", "name"],
   createModel: ["family"],
   setModelInput: ["model", "input", "value"],
 } as const;
@@ -104,6 +119,8 @@ export function agentCapabilities() {
       default: "full",
       compactCommands: ["inspect", "worksheet", "models", "model"],
       regionFilter: "worksheet --region ID",
+      problems:
+        "Use design-space FILE to discover problems and worksheet options. saveEngineeringProblem {name,space,limits?,id?,as?} creates a named problem without a plot or replaces one by id. Omit id for creation, as only on create. Limits use objective IDs and base-unit scores, minimum for max, maximum for min or absolute target error. Inspect with design-space FILE --problem ID for explorer matches under the saved limits and case, plus all-case results. keepDesignPoint {problem,index,name} rechecks all cases, independently of filters. removeEngineeringProblem {id} removes that definition and its investigations.",
       designSpace:
         "File CLI: design-space FILE lists plots, saved studies, scenarios, options.inputs, outputs and requirements. Use createPlot then setDesignSpace with plot ID and space in base units (base = displayed * scale + offset). Leave dimensions out on creation to capture them. Use null to remove only the search. design-space FILE --plot ID [--offset N --limit 1..100] [--index N] [--case N|all] returns suggested settings and results, including items in grid order, ranked feasible points and a detailed best point. Nominal plus every named case must pass all selected checks. Keep a reviewed results.ranked entry using keepDesignPoint {plot,index,name} with its zero-based grid index, not its rank. pinDesignSpace {plot,readings?,as?,at?} adds a linked view with optional worksheet IDs. keepDesignPoint rechecks the point and saves the variable assignments as a scenario without switching the active design. A bounded worksheet search has no checked computation receipt. " +
         designTradeoffsHelp,
@@ -167,6 +184,16 @@ export function agentCapabilities() {
                   "operation",
                   ...required[operation as keyof typeof required],
                 ],
+                ...(operation === "keepDesignPoint"
+                  ? {
+                      oneOf: [
+                        { required: ["plot"] },
+                        { required: ["problem"] },
+                      ],
+                    }
+                  : operation === "saveEngineeringProblem"
+                    ? { not: { required: ["id", "as"] } }
+                    : {}),
                 additionalProperties: false,
               }),
             ),
@@ -177,7 +204,7 @@ export function agentCapabilities() {
       additionalProperties: false,
     },
     aliases:
-      "Optional 'as' names on creation; refer to earlier creations with '$name' in region/model/plot references, plot input and output IDs, design variable, objective and requirement IDs, and case input keys. Names match [A-Za-z][A-Za-z0-9_-]* and must be unique per batch.",
+      "Optional 'as' names on creation; refer to earlier creations with '$name' in region/model/plot/problem references, plot input and output IDs, design variable, objective and requirement IDs, and case input keys. Names match [A-Za-z][A-Za-z0-9_-]* and must be unique per batch.",
   });
 }
 
@@ -254,6 +281,8 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             value.some((v) => typeof v !== "string" || !v.length)
           )
             invalid("Expected worksheet output IDs");
+        } else if (field === "limits") {
+          record(value);
         } else if (field === "space") {
           if (value !== null) record(value);
         } else if (field === "at") {
@@ -307,6 +336,24 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             at,
           );
           break;
+        case "saveEngineeringProblem": {
+          if (edit.id && edit.as)
+            invalid("Only a new problem can define an alias");
+          const space = resolveDesignSpace(edit.space, target);
+          if (!space) invalid("Provide a design space");
+          created = editor.saveEngineeringProblem({
+            ...(edit.id ? { id: target(edit.id as string) } : {}),
+            name: edit.name as string,
+            space,
+            ...(edit.limits === undefined
+              ? {}
+              : { limits: resolveProblemLimits(edit.limits, target) }),
+          });
+          break;
+        }
+        case "removeEngineeringProblem":
+          editor.removeEngineeringProblem(target(edit.id as string));
+          break;
         case "setDesignSpace":
           editor.setDesignSpace(
             target(edit.plot as string),
@@ -321,11 +368,20 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
           );
           break;
         case "keepDesignPoint":
-          editor.keepDesignPoint(
-            target(edit.plot as string),
-            edit.index as number,
-            edit.name as string,
-          );
+          if (!!edit.plot === !!edit.problem)
+            invalid("Choose either plot or problem.");
+          if (edit.problem)
+            editor.keepProblemPoint(
+              target(edit.problem as string),
+              edit.index as number,
+              edit.name as string,
+            );
+          else
+            editor.keepDesignPoint(
+              target(edit.plot as string),
+              edit.index as number,
+              edit.name as string,
+            );
           break;
         case "createModel":
           created = editor.createModel(
@@ -631,6 +687,7 @@ export function compareWorkspaces(
     regions: changes(a.worksheet.regions, b.worksheet.regions),
     models: changes(semanticModels(a), semanticModels(b)),
     plots: changes(left.plots, right.plots),
+    problems: changes(left.problems, right.problems),
     scenarios: changes(left.scenarios, right.scenarios),
     designViews: changes(left.designViews, right.designViews),
   });

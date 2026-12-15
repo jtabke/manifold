@@ -1,3 +1,4 @@
+import { studySpace } from "./studySpace.ts";
 import {
   coordinate,
   MAX_DESIGN_CHECKS,
@@ -39,10 +40,7 @@ export const MAX_BOUNDARY_SAMPLES = Math.floor(
 );
 function capacity(page: Page, full: JointResult) {
   const cases = full.study?.cases.length ?? 1;
-  const checks = full.study
-    ? (page.plots.find((p) => p.id === full.study!.plot)?.study?.space
-        ?.requirements.length ?? 0)
-    : 0;
+  const checks = studySpace(page, full.study?.plot)?.requirements.length ?? 0;
   return Math.floor(
     Math.min(
       MAX_DESIGN_EVALUATIONS / cases,

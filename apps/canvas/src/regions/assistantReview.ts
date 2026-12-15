@@ -1,6 +1,7 @@
 import { ownedRenderer } from "./canvasSchemas.ts";
 import type { AssistantProposal } from "./assistant.ts";
 import type { Point } from "./document.ts";
+import type { EngineeringProblem } from "./engineeringProblems.ts";
 import type { SavedInvestigation } from "./savedInvestigations.ts";
 import { sameJson } from "./immutableJson.ts";
 import { VISUALIZATIONS, responseMark } from "./visualization.ts";
@@ -104,6 +105,116 @@ function investigationSummary(
     );
   if (note) parts.push(note);
   return parts.join(" · ");
+}
+
+function problemSummary(
+  item: EngineeringProblem,
+  old: EngineeringProblem | null,
+  symbol: (id: string) => string | undefined,
+) {
+  const { space, limits, investigations } = item;
+  const prior = old?.space;
+  const label = (id: string) => symbol(id) ?? id;
+  const values = (entries: Record<string, number>) =>
+    Object.entries(entries)
+      .map(([id, n]) => label(id) + " " + n)
+      .join(", ");
+  const parts: string[] = [];
+  // Review text is short. Describe changed fields before unchanged context.
+  if (!sameJson(investigations, old?.investigations)) {
+    const entries = investigations ?? [];
+    for (const entry of entries) {
+      const previous = old?.investigations?.find((e) => e.id === entry.id);
+      if (!sameJson(entry, previous))
+        parts.push(investigationSummary(entry, previous, symbol));
+    }
+    parts.push(entries.length + " investigations");
+  }
+  if (item.name !== old?.name) parts.push(item.name);
+  if (!sameJson(limits, old?.limits))
+    parts.push(limits ? "Limits " + values(limits) : "No filters");
+  const goals = [space.objective, ...(space.objectives ?? [])];
+  if (
+    !sameJson(space.objective, prior?.objective) ||
+    !sameJson(space.objectives, prior?.objectives)
+  )
+    parts.push(
+      goals
+        .map(
+          (g) =>
+            g.mode +
+            " " +
+            label(g.id) +
+            (g.target !== undefined ? " at " + g.target : ""),
+        )
+        .join(", "),
+    );
+  if (!sameJson(space.variables, prior?.variables))
+    parts.push(
+      space.variables
+        .filter((v, i) => !sameJson(v, prior?.variables[i]))
+        .map((v) => label(v.id) + " " + v.low + "–" + v.high + " × " + v.steps)
+        .join(", ") || space.variables.length + " variables",
+    );
+  if (!sameJson(space.requirements, prior?.requirements))
+    parts.push(
+      space.requirements.length
+        ? "Checks " + space.requirements.map(label).join(", ")
+        : "No checks",
+    );
+  if (!sameJson(space.cases, prior?.cases))
+    parts.push(
+      space.cases
+        .filter((c, i) => !sameJson(c, prior?.cases[i]))
+        .map((c) => c.name + " · " + values(c.inputs))
+        .join(", ") ||
+        (space.cases.length
+          ? space.cases.length + " extra cases"
+          : "Nominal only"),
+    );
+  if (!sameJson(space.constants, prior?.constants))
+    parts.push(
+      space.constants?.length
+        ? "Fixed " + space.constants.map(label).join(", ")
+        : "No constants",
+    );
+  if (!sameJson(space.uncertainty, prior?.uncertainty))
+    parts.push(
+      space.uncertainty
+        ? space.uncertainty.samples + " draws, seed " + space.uncertainty.seed
+        : "No draws",
+    );
+  if (!sameJson(space.focus, prior?.focus)) {
+    const index = space.focus?.caseIndex;
+    if (space.focus) parts.push(space.focus.view);
+    if (space.focus?.check) parts.push("Overlay " + label(space.focus.check));
+    parts.push(
+      index === undefined
+        ? "All cases"
+        : index === 0
+          ? "Nominal"
+          : space.cases[index - 1].name,
+    );
+  }
+  if (space.selected !== prior?.selected)
+    parts.push(
+      space.selected === undefined
+        ? "Default point"
+        : "Point #" + space.selected,
+    );
+  if (space.reference !== prior?.reference)
+    parts.push(
+      space.reference === undefined
+        ? "No reference"
+        : "Reference #" + space.reference,
+    );
+  if (!sameJson(space.selection, prior?.selection))
+    parts.push(
+      space.selection?.length
+        ? "Selected " + space.selection.join(", ")
+        : "No selected points",
+    );
+  return parts.join(" · ") || item.name;
 }
 
 /** Project the frozen proposal only. Captions can use known names, but never
@@ -281,6 +392,16 @@ export function assistantReviewChanges(
           .filter(Boolean)
           .join(" · ");
       },
+    );
+  }
+  for (const { id, before, after } of canvas.problems ?? []) {
+    add(
+      id,
+      "engineering problem",
+      (after ?? before!).name,
+      before,
+      after,
+      (item, old) => problemSummary(item, old, symbol),
     );
   }
   for (const { id, before, after } of canvas.investigations ?? []) {

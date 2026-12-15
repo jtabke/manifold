@@ -12,7 +12,22 @@ under changes to other assumptions.
 
 ## Decision
 
-Keep search settings on existing live plot investigations. Use stable
+### Named engineering problems
+
+A worksheet owns named problems independently of its plots. A stable problem
+ID binds search settings, score filters and investigations. Changing views or
+copying a plot study into a problem leaves the original definition intact.
+The active scenario supplies the current values. Evaluate these exactly across
+cases on demand. Store settings and references, recomputing derived results
+from the worksheet so they follow equation changes.
+
+Separate structural validation from grid execution. A large domain remains
+usable for current design checks, joint solves and stress tests. Report the
+reason when a grid cannot run. Never infer infeasibility from a skipped grid.
+
+### Plot studies and shared evaluation
+
+Keep supporting settings on existing live plot investigations. Use stable
 worksheet IDs, physical coordinates and dimension guards. Reuse the
 worksheet projection for the objective and all selected inequalities.
 Enumerate bounded grids in first-axis-fastest order. Check each

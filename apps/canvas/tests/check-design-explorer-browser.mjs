@@ -41,22 +41,80 @@ await withCanvasBrowser(async (browser) => {
     ).toBeVisible();
     const read = async () => (await readWorkspace(page)).page;
     expect((await read()).plots).toHaveLength(0);
-    await button(dialog, "Set reference").click();
+    const action = (name) => button(dialog, name).click();
+    const field = (name) => dialog.getByLabel(name, { exact: true });
+    await field("Problem name").fill("Envelope");
+    await field("area minimum").fill("1");
+    await action("Set reference");
     await dialog.getByRole("slider", { name: "Inspect design" }).press("Home");
     await expect(dialog).toContainText("Δ vs #4");
     await button(dialog, "Keep as design").click();
     await dialog.getByLabel("Design name", { exact: true }).fill("Short");
-    await button(dialog, "Save study & design #0").click();
+    await button(dialog, "Save problem & design #0").click();
     await expect(dialog).toBeHidden();
     await expect
-      .poll(async () => (await read()).plots[0]?.study?.space?.reference)
+      .poll(async () => (await read()).problems?.[0]?.space.reference)
       .toBe(4);
     expect((await read()).contexts.at(-1).label).toBe("Short");
+    expect((await read()).plots).toHaveLength(0);
+    const original = (await read()).problems[0];
+    expect(original.name).toBe("Envelope");
+    expect(original.limits).toEqual({ [area]: 1 });
     await button(page, "Undo").click();
-    await expect.poll(async () => (await read()).plots.length).toBe(0);
+    await expect.poll(async () => (await read()).problems?.length ?? 0).toBe(0);
     expect((await read()).contexts.some((c) => c.label === "Short")).toBe(
       false,
     );
+    await button(page, "Redo").click();
+    await expect.poll(async () => (await read()).problems?.length).toBe(1);
+    await page.reload();
+    await open(page);
+    await expect(field("Design study")).toHaveValue(original.id);
+    await expect(field("area minimum")).toHaveValue("1");
+    await action("Check current design");
+    await expect(
+      dialog.getByRole("region", { name: "Worksheet evaluation" }),
+    ).toContainText("1 of 1 pass");
+    await action("Search designs");
+    await expect(field("area minimum")).toHaveValue("1");
+    await action("Rename");
+    await field("Problem name").fill("Small envelope");
+    await action("Save problem");
+    await expect
+      .poll(async () => (await read()).problems[0].name)
+      .toBe("Small envelope");
+    expect((await read()).problems[0].id).toBe(original.id);
+    await open(page);
+    await action("Save a copy");
+    await field("Problem name").fill("small envelope");
+    await action("Save problem");
+    await expect(dialog.getByRole("alert")).toContainText("unique");
+    await field("Problem name").fill("Fine grid");
+    await action("Edit problem");
+    await field("length samples").fill("20000");
+    await expect(button(dialog, "Search designs")).toHaveCount(0);
+    await action("Check current design");
+    await expect(dialog).toContainText("Grid preview unavailable");
+    await action("Save problem");
+    await expect.poll(async () => (await read()).problems.length).toBe(2);
+    const copy = (await read()).problems[1];
+    expect(copy.name).toBe("Fine grid");
+    expect(copy.id).not.toBe(original.id);
+    expect(copy.limits).toEqual(original.limits);
+    expect(copy.space.variables[0].steps).toBe(20000);
+    await page.reload();
+    await open(page);
+    await field("Design study").selectOption(copy.id);
+    await expect(dialog).toContainText("1 of 1 pass");
+    await action("Remove");
+    await action("Confirm removal");
+    await expect.poll(async () => (await read()).problems.length).toBe(1);
+    expect((await read()).plots).toHaveLength(0);
+    await open(page);
+    await action("New problem");
+    await action("Save problem");
+    await expect.poll(async () => (await read()).problems.length).toBe(2);
+    expect((await read()).plots).toHaveLength(0);
     expect(errors).toEqual([]);
     await page.close();
   }
@@ -122,6 +180,17 @@ await withCanvasBrowser(async (browser) => {
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   expect((await read()).focus.caseIndex).toBe(0);
+  await page.setViewportSize({ width: 1320, height: 850 });
+  await open(page);
+  const prior = await read();
+  await field("area minimum").fill("3");
+  await action("Save as problem");
+  await field("Problem name").fill("Plot branch");
+  await action("Save problem");
+  await expect
+    .poll(async () => (await readWorkspace(page)).page.problems?.[0]?.limits)
+    .toEqual({ [area]: 3 });
+  expect(await read()).toEqual(prior);
   expect(errors).toEqual([]);
 });
 console.log(

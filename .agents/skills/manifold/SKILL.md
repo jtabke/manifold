@@ -35,9 +35,11 @@ or recovering errors. For TypeScript integrations use the
    omits revision trees, receipt keys and request references. Discover
    opaque region, input, output and request IDs. Labels are not unique. Record the reviewed
    `documentId`, source, input units, diagnostics, constraints and evidence currency.
-   For a design study, use `design-space FILE` to discover plots, scenarios, editable
+   For a design study, use `design-space FILE` to discover problems, plots, scenarios, editable
    quantities, objectives and checks. Use `design-space FILE --plot ID` to get
-   suggested settings and evaluate an existing search.
+   suggested settings. Use `design-space FILE --problem ID` for the saved Explorer
+   scope and exact `explorer.baseline`. A `gridIssue` means the grid was skipped.
+   On the live canvas inspect `problems: true` then `designExplorer: {problem: ID}`.
    On the live canvas, use MCP `inspect_canvas` with `{"xray":{"id":"OBJECT_ID"}}`
    to follow dependencies and checks through folded math. Pass a returned row ID to
    continue. These values describe the active worksheet scenario, not a plot probe.
@@ -53,7 +55,9 @@ or recovering errors. For TypeScript integrations use the
    derive outputs from those inputs, unchanged requirement constraints and plain-language
    assumptions. Save the initial worksheet before revising a discovered input; inspect its
    new document ID rather than reusing the authoring batch's old guard.
-   For Design Space, use `createPlot` if necessary, then `setDesignSpace` with the
+   For a standalone problem use `saveEngineeringProblem` with a unique name,
+   `space` and optional objective `limits`. Preserve limits on replacement by ID.
+   For a plot study, use `createPlot` if needed, then `setDesignSpace` with the
    reviewed variables, cases, objective and requirement IDs. Use physical base units.
    Optional `constants` exclude fixed inputs from variables and case overrides.
    Add distinct extra `objectives` for Pareto trade-offs. Review `frontier`
@@ -74,7 +78,7 @@ or recovering errors. For TypeScript integrations use the
    Use `uncertainty` with explicit nominal fixed-input ranges, a seed and
    draw count. Report the assumptions alongside sample fractions.
    Use `pinDesignSpace` with a plot ID or alias and optional `readings` IDs to add a live view.
-   Inspect the saved candidate with `design-space FILE --plot ID` before using
+   Inspect `design-space FILE --problem ID` or `--plot ID` before using
    `keepDesignPoint` with a feasible point's zero-based grid index in a new batch.
    Report which requirements and cases the search covered. A finite grid can miss
    feasible points and its ranking applies only to the samples evaluated.

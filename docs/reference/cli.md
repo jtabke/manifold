@@ -47,7 +47,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `create` | `--output FILE` | Empty native workspace plus its inspection snapshot and output path. |
 | `inspect` | `FILE [--compact]` | Document identity/root ID, worksheet and model snapshots. |
 | `worksheet` | `FILE [--region ID] [--compact]` | Effective worksheet context, regions and document ID. |
-| `design-space` | `FILE [--plot ID [--offset N --limit N] [--index N] [--case N or all]]` | Discover worksheet plots, scenarios, variable choices and checks. Supply a plot ID for suggested settings and results from its saved search. |
+| `design-space` | `FILE [--problem ID or --plot ID] [--offset N --limit N] [--index N] [--case N or all]` | Discover problems, plots, scenarios, variables and checks. Select one problem or plot to inspect its search. |
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. |
@@ -124,9 +124,11 @@ for an example. Each edit has an `operation` and its fields:
 | `createEquation`, `createNote` | `text` | `as`, `at` |
 | `updateEquation`, `updateNote` | `region`, `text` | None |
 | `createPlot` | `output`, `input` | `extraOutputs`, `at`, `as` |
+| `saveEngineeringProblem` | `name`, `space` | `id` to replace, `limits`, `as` on creation |
+| `removeEngineeringProblem` | `id` | None |
 | `setDesignSpace` | `plot`, `space` | None |
 | `pinDesignSpace` | `plot` | `readings`, `at`, `as` |
-| `keepDesignPoint` | `plot`, `index`, `name` | None |
+| `keepDesignPoint` | `problem` or `plot`, `index`, `name` | None |
 | `createModel` | `family` | `as` |
 | `setModelInput` | `model`, `input`, `value` | None |
 
@@ -157,8 +159,20 @@ just as the canvas does; editing success does not mean the mathematics is valid.
 
 ## Design Space
 
-Run `design-space FILE` to list plot IDs and saved studies, active and saved scenarios,
+Run `design-space FILE` to list `problems`, plots, active and saved scenarios,
 and the available `options.inputs`, `options.outputs` and `options.requirements`.
+Use `saveEngineeringProblem` with a unique name and the same `space` as a plot
+study. Optional `limits` map objective IDs to score thresholds. Updating by ID
+replaces the settings, so include limits to retain them. Investigations stay
+with the problem. Removing it deletes those investigations too.
+
+Run `design-space FILE --problem ID` to inspect the saved filters and case in
+`explorer`, including the exact current worksheet evaluation in `explorer.baseline`.
+Use `--case all` to override a single case. The unfiltered grid is in `results`.
+When `explorer.gridIssue` explains why the grid was skipped, `results` is null
+and a preview index is unavailable. To keep a passing point use
+`keepDesignPoint` with `problem`, `index` and `name`.
+
 Run `design-space FILE --plot ID` for the plot's `suggested` settings and `results`.
 Results are null until you save a search. Plot choices and suggestions are starting
 points. Review every range and requirement.

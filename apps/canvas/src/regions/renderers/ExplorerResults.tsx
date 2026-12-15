@@ -15,7 +15,11 @@ import { ExplorerInspector } from "./ExplorerInspector";
 type Props = {
   problem: DesignProblem;
   result: DesignSpaceResult;
-  newPlot: boolean;
+  asProblem: boolean;
+  checkCurrent?: (space: DesignSpace) => void;
+  limits: Record<string, number>;
+  setLimits: (limits: Record<string, number>) => void;
+  saveWithPlot?: (space: DesignSpace) => void;
   stale: boolean;
   edit: (space: DesignSpace) => void;
   change: (space: DesignSpace) => void;
@@ -468,7 +472,11 @@ function Samples({
 export function ExplorerResults({
   problem,
   result,
-  newPlot,
+  asProblem,
+  checkCurrent,
+  limits,
+  setLimits,
+  saveWithPlot,
   stale,
   edit,
   change,
@@ -478,7 +486,7 @@ export function ExplorerResults({
   const { space } = problem;
   const [panel, show] = useState("chart");
   const [caseIndex, changeCase] = useState(space.focus?.caseIndex ?? -1);
-  const [limits, setLimits] = useState<Record<string, number>>({});
+
   const filters = useMemo(() => ({ limits, caseIndex }), [limits, caseIndex]);
   const matches = useMemo(
     () => exploreDesigns(problem, result, filters),
@@ -492,12 +500,10 @@ export function ExplorerResults({
   const context = { problem, matches, result };
   const reset = () => setLimits({});
   const limit: Limit = (id, value) => {
-    setLimits((prev) => {
-      const next = { ...prev };
-      if (value === undefined) delete next[id];
-      else next[id] = value;
-      return next;
-    });
+    const next = { ...limits };
+    if (value === undefined) delete next[id];
+    else next[id] = value;
+    setLimits(next);
   };
   const current: DesignSpace = {
     ...space,
@@ -568,12 +574,21 @@ export function ExplorerResults({
             <button onClick={() => edit(current)}>
               <SlidersHorizontal size={14} /> Edit problem
             </button>
+            {saveWithPlot && (
+              <button
+                disabled={stale}
+                title="Create a response plot instead of a named problem. Filters are temporary on plots."
+                onClick={() => saveWithPlot(current)}
+              >
+                Save with plot
+              </button>
+            )}
             <button
               className="dw-primary"
               disabled={stale}
               onClick={() => save(current)}
             >
-              <Save size={14} /> {newPlot ? "Save with plot" : "Save study"}
+              <Save size={14} /> {asProblem ? "Save problem" : "Save study"}
             </button>
           </div>
         </div>
@@ -622,8 +637,13 @@ export function ExplorerResults({
         <div className="dw-caption">
           <span>
             {matches.failed.toLocaleString()} failed · {matches.unresolved}{" "}
-            unresolved · {matches.excluded} filtered out. Filters are temporary.
+            unresolved · {matches.excluded} filtered out.
           </span>
+          {checkCurrent && (
+            <button onClick={() => checkCurrent(current)}>
+              Check current design
+            </button>
+          )}
           {caseIndex >= 0 && result.cases.length > 1 && (
             <button onClick={() => focus(-1)}>
               {matches.passesAll
@@ -654,6 +674,7 @@ export function ExplorerResults({
         }}
         stale={stale}
         refine={proposal ? refine : undefined}
+        asProblem={asProblem}
         keep={(name) => save(current, name)}
       />
     </div>

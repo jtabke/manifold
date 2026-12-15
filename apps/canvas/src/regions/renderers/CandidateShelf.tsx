@@ -51,7 +51,9 @@ export function CandidateShelf({
   const [saving, save] = useState(false);
   const browsing = !!view.library;
   const showStudies =
-    shelf.studies.length > 0 || page.plots.some((p) => p.study?.space);
+    shelf.studies.length > 0 ||
+    !!page.problems?.length ||
+    page.plots.some((p) => p.study?.space);
   const live =
     shelf.capture && "from" in shelf.capture && shelf.capture.from === "trial";
   const [choosing, choose] = useState(false);

@@ -4,17 +4,16 @@ import { proximity } from "./designRefinement.ts";
 import {
   designSpaceOptions,
   projectDesignCase,
-  validateDesignSpace,
   type DesignSpace,
   type DesignSpaceResult,
 } from "./designSpace.ts";
-import { baseUnit } from "./designSpaceInputs.ts";
+import { baseUnit, validateProblemDefinition } from "./designSpaceInputs.ts";
 import { ancestors, project } from "./worksheetProjection.ts";
 
 /** A worksheet problem independent of any particular plot. Values, bounds and
  * case overrides stay in base units. Input units describe the authored scale. */
 export function designProblem(page: Page, space: DesignSpace) {
-  validateDesignSpace(page, space);
+  validateProblemDefinition(page, space);
   const p = project(page);
   const options = designSpaceOptions(page);
   const outputs = new Map(options.outputs.map((o) => [o.id, o]));
@@ -109,7 +108,7 @@ function record(value: unknown) {
   );
 }
 
-function validateFilters(
+export function validateFilters(
   problem: DesignProblem,
   filters: DesignExplorerFilters,
 ) {
@@ -127,15 +126,22 @@ function validateFilters(
     throw Error(
       "Choose -1 for all cases, 0 for nominal or a named case index.",
     );
+  validateDesignLimits(problem.goals, limits);
+  return { caseIndex, limits };
+}
+
+export function validateDesignLimits(
+  goals: DesignSpace["objective"][],
+  limits: Record<string, number>,
+) {
   if (!record(limits)) throw Error("Provide score limits keyed by goal ID.");
-  const modes = new Map(problem.goals.map((g) => [g.id, g.mode]));
+  const modes = new Map(goals.map((g) => [g.id, g.mode]));
   for (const [id, limit] of Object.entries(limits)) {
     if (!modes.has(id) || !Number.isFinite(limit))
       throw Error("Use a finite limit for each selected goal ID.");
     if (modes.get(id) === "target" && limit < 0)
       throw Error("Maximum absolute target error cannot be negative.");
   }
-  return { caseIndex, limits };
 }
 
 type Range = { id: string; low: number | null; high: number | null };

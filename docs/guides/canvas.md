@@ -1199,8 +1199,8 @@ beside **Expand plot**. Start from the question you want to answer.
   point under **Linked responses** to find the original row. Large overlays
   retain a subset of observations. The CSV views use the full table.
 - [Design Explorer](design-space.md#design-explorer). Choose **View → Design
-  Explorer** to start from worksheet equations, filter trade-offs, compare
-  designs and investigate conflicting requirements across stress cases.
+  Explorer** to save a named problem from worksheet equations, check the
+  current design across cases, search and filter trade-offs. Plots are optional.
 - [Explore a design map](surface-study.md). Change two inputs together and
   check the cross sections, failed samples and precise operating point.
 - [Build interactive components](instruments.md). Connect input sliders to

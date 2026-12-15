@@ -3,10 +3,17 @@
 ## Design Explorer
 
 Open **Design Explorer** on the canvas tab bar or choose **View → Design
-Explorer**. Select a saved study or **New worksheet study**. If the worksheet
-has no plots, setup opens directly. An editable input and a calculated output
-are enough to get started. Review the suggested objective, physical bounds,
-sample counts and checks before choosing **Search designs**.
+Explorer**. Choose **New problem** or reopen a saved problem or plot study.
+You can select inputs, computed outputs and checks together on the worksheet
+first to seed setup. Review the objectives, variable ranges, sample counts
+and checks. Give the problem a name and choose **Save problem** at any time.
+
+**Check current design** evaluates the exact active worksheet values, including
+values between samples or outside a variable range. Read each case's objectives
+and failed checks before spending time on a search. **Search designs** evaluates
+the grid. If the grid is too large, the problem and current design remain
+available. Reduce samples for a preview or use the saved problem for a joint
+solve or stress test. An unavailable preview says nothing about feasibility.
 
 The Explorer evaluates the active worksheet scenario. **Edit problem** changes
 the grid, objectives, requirements, fixed inputs and stress cases in a preview.
@@ -37,12 +44,16 @@ On small screens use **Chart**, **Problem** and **Design** to switch panels.
   design, retaining the physical selection and reference. Use **Group
   frontier** or **Group matches** to capture a fixed set of grid points.
   Further filtering leaves the group intact.
-- **Save deliberately.** Filters are temporary. **Save study** retains the
-  problem, selected case, held point, reference and group on the source plot.
-  **Save with plot** creates a linked response plot when the study has no
-  host. This requires an equation that depends on an input. **Keep as design**
-  also saves the selected variable assignments as a named scenario. Undo
-  reverts the save together. Close without saving to discard the preview.
+- **Save deliberately.** **Save problem** remembers filters, case, held point,
+  reference and group. Filters express preferences and never change the checks.
+  Use **Save a copy** to try another formulation on the same worksheet.
+  **Keep as design** also saves the selected assignments as a named scenario.
+  Undo reverts the save together. Removing a problem removes its investigations
+  and leaves equations, plots and scenarios intact.
+- **Work with a plot.** Choose **Save as problem**, name the copy and save
+  to branch from a plot study. The original stays independent. **Save study**
+  still writes to the plot and omits filters. **Save with plot** creates a
+  linked response plot from a new study with a suitable equation.
 
 For a reproducible agent query, see [Explore a design space](../reference/mcp.md#explore-a-design-space).
 

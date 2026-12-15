@@ -1,3 +1,4 @@
+import { studySpace } from "../studySpace";
 import { useMemo, useState } from "react";
 import {
   candidateMetrics,
@@ -11,15 +12,21 @@ import type { Page } from "../document";
 function suggestedGoals(
   page: Page,
   metrics: ReturnType<typeof candidateMetrics>,
-  input?: string,
-  output?: string,
-  studyId?: string,
+  {
+    input,
+    output,
+    studyId,
+  }: { input?: string; output?: string; studyId?: string },
 ): TradeGoals | undefined {
   const valid = new Set(metrics.map((m) => m.id));
   if (valid.size < 2) return;
-  for (const plot of page.plots) {
-    if (studyId && plot.id !== studyId) continue;
-    const space = plot.study?.space;
+  const spaces = studyId
+    ? [studySpace(page, studyId)]
+    : [
+        ...page.plots.map((plot) => plot.study?.space),
+        ...(page.problems ?? []).map((problem) => problem.space),
+      ];
+  for (const space of spaces) {
     if (!space) continue;
     const [x, y] = [space.objective, ...(space.objectives ?? [])].filter(
       (g) => valid.has(g.id) && g.mode !== "target",
@@ -27,22 +34,38 @@ function suggestedGoals(
     if (x && y && x.id !== y.id && x.mode !== "target" && y.mode !== "target")
       return { x: x.id, y: y.id, xMode: x.mode, yMode: y.mode };
   }
-  const plot =
-    page.plots.find((p) => (studyId ? p.id === studyId : p.input === input)) ??
-    page.plots[0];
+  const plot = studyId
+    ? page.plots.find((p) => p.id === studyId)
+    : (page.plots.find((p) => p.input === input) ?? page.plots[0]);
+  const problem = studyId
+    ? page.problems?.find((p) => p.id === studyId)
+    : !plot && page.problems?.length
+      ? page.problems[0]
+      : undefined;
+  const goal = problem?.space.objective;
   const first = (...ids: (string | undefined)[]) =>
     ids.find((id) => id && valid.has(id));
   const x =
-    first(input, plot?.input, metrics.find((m) => m.kind === "quantity")?.id) ??
-    metrics[0].id;
+    first(
+      input,
+      plot?.input,
+      problem?.space.variables[0]?.id,
+      metrics.find((m) => m.kind === "quantity")?.id,
+    ) ?? metrics[0].id;
   valid.delete(x);
   const y =
     first(
       output,
       plot?.output,
+      goal?.id,
       metrics.find((m) => m.kind === "equation" && m.id !== x)?.id,
     ) ?? metrics.find((m) => m.id !== x)!.id;
-  return { x, y, xMode: "min", yMode: "max" };
+  return {
+    x,
+    y,
+    xMode: goal?.id === x && goal.mode === "max" ? "max" : "min",
+    yMode: goal?.id === y && goal.mode === "min" ? "min" : "max",
+  };
 }
 
 export function useTradeSpace(
@@ -66,7 +89,7 @@ export function useTradeSpace(
       chosen &&
       [chosen.x, chosen.y].every((id) => metrics.some((m) => m.id === id))
         ? chosen
-        : suggestedGoals(page, metrics, input, output),
+        : suggestedGoals(page, metrics, { input, output }),
     [page, metrics, chosen, input, output],
   );
   const studies = useMemo(
@@ -78,7 +101,7 @@ export function useTradeSpace(
   const [test, chooseTest] = useState<{ scope: TradeScope; name?: string }>();
   function setScope(next?: TradeScope) {
     if (!next) setRobust(false);
-    const space = page.plots.find((p) => p.id === next?.plot)?.study?.space;
+    const space = studySpace(page, next?.plot);
     const name =
       next && next.caseIndex !== "all" && next.caseIndex > 0
         ? space?.cases[next.caseIndex - 1]?.name
@@ -118,15 +141,8 @@ export function useTradeSpace(
   function investigate(next?: TradeScope, checkId?: string, id?: string) {
     if (id) select(id);
     if (next) {
-      const source = page.plots.find((p) => p.id === next.plot);
       setGoals(
-        suggestedGoals(
-          page,
-          candidateMetrics(page),
-          source?.input,
-          source?.output,
-          next.plot,
-        ),
+        suggestedGoals(page, candidateMetrics(page), { studyId: next.plot }),
       );
     } else if (!chosen) setGoals(goals);
     setScope(next);

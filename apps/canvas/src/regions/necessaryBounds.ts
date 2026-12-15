@@ -1,3 +1,4 @@
+import { studySpace } from "./studySpace.ts";
 import { contract, down, up, outer } from "./boundIntervals.ts";
 import { project } from "./worksheetProjection.ts";
 import { responseQuantity } from "./responsePlot.ts";
@@ -157,9 +158,7 @@ function derive(
 ): NecessaryBounds | undefined {
   const p = project(page);
   const { study } = result;
-  const space = study
-    ? page.plots.find((q) => q.id === study.plot)?.study?.space
-    : undefined;
+  const space = studySpace(page, study?.plot);
   if (study && !space) return;
   const conditions: Condition[] = study
     ? study.cases.map((caseIndex) =>

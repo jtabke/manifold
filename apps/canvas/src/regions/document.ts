@@ -1,4 +1,9 @@
 import {
+  planEngineeringProblemEdit,
+  type EngineeringProblemEdit,
+  type EngineeringProblem,
+} from "./engineeringProblems.ts";
+import {
   planInvestigationEdit,
   type InvestigationEdit,
 } from "./savedInvestigations.ts";
@@ -232,6 +237,7 @@ export type Page = {
   dataRelations?: DatasetComputation[];
   models?: NestedModel[];
   calculations?: KeptCalculation[];
+  problems?: EngineeringProblem[];
 };
 export type ConnectionEdit = {
   source: string;
@@ -299,6 +305,8 @@ function withoutEmpty(page: Page, retained: readonly string[] = []): Page {
       for (const id of liveViewReferences(r.liveView)) protectedIds.add(id);
   for (const bindings of Object.values(page.links || {}))
     for (const target of Object.values(bindings)) protectedIds.add(target);
+  for (const problem of page.problems ?? [])
+    for (const id of studyReferences(problem)) protectedIds.add(id);
   for (const plot of page.plots) {
     protectedIds.add(plot.input);
     for (const id of studyReferences(plot.study)) protectedIds.add(id);
@@ -1124,9 +1132,26 @@ export class RegionSession {
     r.text = "View · " + view.title;
     this.apply(edit.page);
   }
+  editEngineeringProblem(change: EngineeringProblemEdit) {
+    const { id, problems } = planEngineeringProblemEdit(this.state, change);
+    if (sameJson(problems, this.state.problems)) return id;
+    const next = { ...this.state };
+    if (problems.length) next.problems = problems;
+    else delete next.problems;
+    this.apply(next);
+    return id;
+  }
   editSavedInvestigation(change: InvestigationEdit) {
     const { id, plot, entries } = planInvestigationEdit(this.state, change);
     const edit = new PageEdit(this.state);
+    const problem = edit.problem(plot);
+    if (problem) {
+      if (sameJson(problem.investigations, entries)) return id;
+      if (entries.length) problem.investigations = entries;
+      else delete problem.investigations;
+      this.apply(edit.page);
+      return id;
+    }
     const target = edit.plot(plot)!;
     if (sameJson(target.study?.investigations, entries)) return id;
     const study = { ...target.study };

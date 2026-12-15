@@ -1,3 +1,4 @@
+import { studySpace } from "../studySpace";
 import { useState } from "react";
 import { ChevronRight, LockOpen } from "lucide-react";
 import type { Page } from "../document";
@@ -149,8 +150,7 @@ function Row({
   const { axes, solution } = row;
   const names = axes.map((a) => a.label).join(" + ");
   const values = new Map(solution?.values.map((v) => [v.input, v]));
-  const space = page.plots.find((p) => p.id === result.study?.plot)?.study
-    ?.space;
+  const space = studySpace(page, result.study?.plot);
   const overrides = (input: string) =>
     solution?.cases?.filter((c) =>
       Object.hasOwn(space?.cases[c.caseIndex - 1]?.inputs ?? {}, input),

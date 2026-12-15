@@ -8,6 +8,10 @@ import {
   evaluateDesignSpace,
   MAX_DESIGN_EVALUATIONS,
 } from "../designSpace";
+import {
+  validateProblemDefinition,
+  designGridIssue,
+} from "../designSpaceInputs";
 import { likelyConstant } from "../surfaceStudy";
 import { project } from "../worksheetProjection";
 import { responseQuantity } from "../responsePlot";
@@ -49,12 +53,16 @@ export function DesignSetup({
   options,
   initial,
   run,
+  checkCurrent,
+  saveProblem,
   cancel,
 }: {
   page: Page;
   options: Options;
   initial: DesignSpace;
   run: (s: DesignSpace) => void;
+  checkCurrent?: (s: DesignSpace) => void;
+  saveProblem?: (s: DesignSpace) => void;
   cancel: () => void;
 }) {
   const [draft, set] = useState(initial);
@@ -89,7 +97,8 @@ export function DesignSetup({
   const out = outputs.find((o) => o.id === objective.id)!;
   const count = variables.reduce((n, v) => n * v.steps, 1);
   const label = (a: Axis) => a.name + (a.unit ? " (" + a.unit + ")" : "");
-  function submit() {
+  const issue = checkCurrent ? designGridIssue(draft) : undefined;
+  function submit(action?: (s: DesignSpace) => void) {
     try {
       const space: DesignSpace = {
         variables,
@@ -101,7 +110,8 @@ export function DesignSetup({
         ...(constants.length ? { constants } : {}),
       };
       space.dimensions = designSpaceDimensions(page, space);
-      const result = evaluateDesignSpace(page, space);
+      if (action) validateProblemDefinition(page, space);
+      const result = action ? undefined : evaluateDesignSpace(page, space);
       const sameGrid =
         JSON.stringify(variables) === JSON.stringify(initial.variables);
       if (sameGrid) {
@@ -109,9 +119,26 @@ export function DesignSetup({
           space.reference = initial.reference;
         if (initial.selection) space.selection = initial.selection;
       }
-      space.selected =
-        (sameGrid ? initial.selected : undefined) ?? result.ranked[0] ?? 0;
-      run(space);
+      if (sameGrid && initial.selected !== undefined)
+        space.selected = initial.selected;
+      else if (result) space.selected = result.ranked[0] ?? 0;
+      if (
+        checkCurrent &&
+        initial.focus &&
+        JSON.stringify(initial.cases) === JSON.stringify(cases)
+      ) {
+        const { view, caseIndex, check } = initial.focus;
+        if (
+          (view !== "linked" && view !== "tradeoffs") ||
+          space.objectives?.length
+        )
+          space.focus = {
+            view,
+            ...(caseIndex === undefined ? {} : { caseIndex }),
+            ...(check && requirements.includes(check) ? { check } : {}),
+          };
+      }
+      (action ?? run)(space);
     } catch (e) {
       report((e as Error).message);
     }
@@ -480,11 +507,30 @@ export function DesignSetup({
               Changing this grid clears the reference and selected group.
             </small>
           ) : null}
+          {issue && (
+            <p role="status">
+              Grid preview unavailable. {issue} You can still check or save this
+              problem.
+            </p>
+          )}
           {error && <p role="alert">{error}</p>}
           <div className="ds-line">
-            <button className="ds-primary" onClick={submit}>
-              Search designs
-            </button>
+            {!issue && (
+              <button className="ds-primary" onClick={() => submit()}>
+                Search designs
+              </button>
+            )}
+            {checkCurrent && (
+              <button
+                className={issue ? "ds-primary" : ""}
+                onClick={() => submit(checkCurrent)}
+              >
+                Check current design
+              </button>
+            )}
+            {saveProblem && (
+              <button onClick={() => submit(saveProblem)}>Save problem</button>
+            )}
             <button onClick={cancel}>Discard setup</button>
           </div>
         </section>
