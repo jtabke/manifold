@@ -10,6 +10,7 @@ import {
   type RobustSearchRequest,
   type AssumptionRequest,
 } from "../robustSearch";
+import { crossoverPoint, type CrossoverRequest } from "../candidateCrossover";
 import type { RobustnessDraft } from "../renderers/robustnessWork";
 import type { RobustnessRequest } from "../candidateRobustness";
 import type { BoundaryRequest } from "../jointBoundary";
@@ -147,6 +148,9 @@ export function useCandidateShelf({
     | { request: BoundaryRequest; point?: { value: number; metric: string } }
     | undefined
   >(undefined);
+  const crossover = useRef<
+    { request: CrossoverRequest; value: number } | undefined
+  >(undefined);
   const assumptions = useRef<AssumptionRequest | undefined>(undefined);
   const robustRequest = useRef<RobustSearchRequest | undefined>(undefined);
   const robustness = useRef<RobustnessRequest | undefined>(undefined);
@@ -224,10 +228,12 @@ export function useCandidateShelf({
     setView((v) => ({ ...v, open: true, library: shown }));
   };
   const currentStudy =
-    (trade.robust &&
+    ((trade.robust || trade.cross) &&
       studies.find(
         (s) =>
-          s.id === replay?.entry.id && s.request.plot === trade.scope?.plot,
+          s.id === replay?.entry.id &&
+          s.request.plot === trade.scope?.plot &&
+          "pair" in s.request === trade.cross,
       )) ||
     undefined;
   const storeStudy = (name: string, note: string, id?: string) => {
@@ -235,14 +241,17 @@ export function useCandidateShelf({
     if (
       !capture ||
       capture !==
-        (assumptions.current ?? robustRequest.current ?? robustness.current)
+        (crossover.current?.request ??
+          assumptions.current ??
+          robustRequest.current ??
+          robustness.current)
     )
       throw Error("Run the current settings before saving this investigation.");
     const key = saveInvestigation(session, {
       id,
       name,
       note,
-      ids,
+      ids: "pair" in capture ? [...capture.pair] : ids,
       request: capture,
     });
     saved.current.add(session.document);
@@ -273,24 +282,26 @@ export function useCandidateShelf({
     const r = entry.request;
     const { plot, caseIndex } = r;
     const from = "from" in r ? r.from : entry.ids[0];
-    editVariations({
-      plot,
-      output: r.output,
-      mode: r.target?.mode ?? "checks",
-      target: r.target ? String(r.target.value) : "",
-      targetUnit: r.target?.unit,
-      samples: String(r.samples),
-      seed: String(r.seed),
-      corners: r.corners,
-      ranges: r.ranges.map((a) => ({
-        input: a.input,
-        unit: a.unit ?? "",
-        low: String(a.low),
-        high: String(a.high),
-      })),
-    });
+    if (!("pair" in r))
+      editVariations({
+        plot,
+        output: r.output,
+        mode: r.target?.mode ?? "checks",
+        target: r.target ? String(r.target.value) : "",
+        targetUnit: r.target?.unit,
+        samples: String(r.samples),
+        seed: String(r.seed),
+        corners: r.corners,
+        ranges: r.ranges.map((a) => ({
+          input: a.input,
+          unit: a.unit ?? "",
+          low: String(a.low),
+          high: String(a.high),
+        })),
+      });
     trade.investigate({ plot, caseIndex }, undefined, compareId ?? from);
-    trade.setRobust(true);
+    if ("pair" in r) trade.setCross(true);
+    else trade.setRobust(true);
     selectInvestigation(entry.id);
     setReplay((last) => ({
       entry,
@@ -330,7 +341,7 @@ export function useCandidateShelf({
   const explore = (
     id: string | Record<string, number>,
     primary?: string,
-    optimization?: RobustSearchRequest,
+    optimization?: Pick<RobustSearchRequest, "from" | "output">,
   ) => {
     check();
     if (primary && !canVaryInput(page, project(page), primary))
@@ -376,6 +387,21 @@ export function useCandidateShelf({
     trade.select("trial");
     refresh((n) => n + 1);
     if (narrow()) setView((v) => ({ ...v, open: false }));
+  };
+  const tryCrossover = (
+    design: 0 | 1,
+    request: CrossoverRequest,
+    value: number,
+  ) => {
+    check();
+    if (
+      crossover.current?.request !== request ||
+      crossover.current.value !== value
+    )
+      throw Error("Review the current comparison before trying this sample.");
+    const from = request.pair[design];
+    const points = crossoverPoint(page, from, request, value, visibleTrial);
+    explore(points, request.input, { from, output: request.output });
   };
   const tryRobust = (
     request: RobustSearchRequest,
@@ -480,6 +506,8 @@ export function useCandidateShelf({
     sensitivity,
     boundary,
     tryTarget,
+    crossover,
+    tryCrossover,
     tryRobust,
     studies,
     browsing,

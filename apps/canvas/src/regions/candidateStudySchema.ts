@@ -119,9 +119,58 @@ export const candidateDiscovery = {
   },
   required: [...candidateSearch.required, "expansion"],
 };
+export const candidateCrossover = {
+  type: "object",
+  description:
+    "Sweep a shared assumption across two designs. Set low and high in the input's authored unit. The optional target uses the displayed output unit. Case overrides take precedence. Page points.items and events.items with offset and limit.",
+  properties: {
+    ...candidateScope.properties,
+    pair: {
+      type: "array",
+      minItems: 2,
+      maxItems: 2,
+      uniqueItems: true,
+      description:
+        "Two saved IDs in candidates.ids, or one saved ID and trial with an exact exploration.",
+      items: worksheetObject.properties.id,
+    },
+    output: worksheetObject.properties.id,
+    outputUnit: { type: "string", maxLength: 160 },
+    mode: { type: "string", enum: ["min", "max"] },
+    ...targetInputs.items.properties,
+    samples: {
+      type: "integer",
+      minimum: 2,
+      maximum: 5000,
+      description:
+        "Initial sample count. The maximum falls with more selected cases or checks. Start with 9 samples per input.",
+    },
+    target: { type: "number" },
+  },
+  required: [
+    "plot",
+    "caseIndex",
+    "pair",
+    "output",
+    "mode",
+    "input",
+    "low",
+    "high",
+    "unit",
+    "samples",
+  ],
+  additionalProperties: false,
+};
+
 export const savedInvestigationRequest = {
   description:
-    "Save a comparison, search or assumption check with saved scenario IDs. Run it via inspect_canvas.candidates.",
-  anyOf: [candidateRobustness, candidateSearch, candidateDiscovery],
+    "Save a comparison, search, crossover or assumption check with saved scenario IDs. Run it via inspect_canvas.candidates.",
+  anyOf: [
+    candidateRobustness,
+    candidateSearch,
+    candidateDiscovery,
+    candidateCrossover,
+  ],
+  properties: { pair: { items: { not: { const: "trial" } } } },
   not: { required: ["from"], properties: { from: { const: "trial" } } },
 };

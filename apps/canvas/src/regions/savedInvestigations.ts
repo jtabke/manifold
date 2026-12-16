@@ -1,3 +1,7 @@
+import {
+  prepareCrossover,
+  type CrossoverRequest,
+} from "./candidateCrossover.ts";
 import { studySpace } from "./studySpace.ts";
 import type { Page, RegionSession } from "./document.ts";
 import {
@@ -11,7 +15,11 @@ import {
 } from "./robustSearch.ts";
 
 // Only inputs are durable. Results always come from the current worksheet.
-type Request = RobustnessRequest | RobustSearchRequest | AssumptionRequest;
+type Request =
+  | CrossoverRequest
+  | RobustnessRequest
+  | RobustSearchRequest
+  | AssumptionRequest;
 export type SavedInvestigation = {
   id: string;
   name: string;
@@ -89,6 +97,45 @@ function checkSettings(item: InvestigationSettings, stored: boolean) {
     throw Error(
       "Choose distinct saved designs. Save a live trial as a candidate first.",
     );
+  if (r && typeof r === "object" && "pair" in r) {
+    if (
+      !keys(r, [
+        "plot",
+        "caseIndex",
+        "output",
+        "target",
+        "samples",
+        "input",
+        "low",
+        "high",
+        "unit",
+        "outputUnit",
+        "mode",
+        "pair",
+      ]) ||
+      !text(r.plot) ||
+      !text(r.input) ||
+      !text(r.output) ||
+      typeof r.unit !== "string" ||
+      ((stored || r.outputUnit !== undefined) &&
+        typeof r.outputUnit !== "string") ||
+      (r.caseIndex !== "all" &&
+        (!Number.isSafeInteger(r.caseIndex) || r.caseIndex < 0)) ||
+      !Number.isSafeInteger(r.samples) ||
+      r.samples < 2 ||
+      !Array.isArray(r.pair) ||
+      r.pair.length !== 2 ||
+      r.pair[0] === r.pair[1] ||
+      !r.pair.every((id) => ids.includes(id)) ||
+      !["min", "max"].includes(r.mode) ||
+      !Number.isFinite(r.low) ||
+      !Number.isFinite(r.high) ||
+      r.low >= r.high ||
+      (r.target !== undefined && !Number.isFinite(r.target))
+    )
+      throw Error("Choose two saved designs and valid crossover settings.");
+    return;
+  }
   if (
     !keys(r, [
       "plot",
@@ -172,7 +219,9 @@ export function validateInvestigationIds(
         !validId(id) ||
         !ids.every(validId) ||
         !validId(r.output) ||
-        !r.ranges.every((v) => validId(v.input)) ||
+        ("pair" in r
+          ? !validId(r.input)
+          : !r.ranges.every((v) => validId(v.input))) ||
         ("from" in r && !r.inputs.every((v) => validId(v.input))),
     ) ||
     new Set(all.map((i) => i.id)).size !== all.length ||
@@ -187,11 +236,35 @@ function validateLive(page: Page, ids: string[], request: Request) {
     throw Error(
       "A saved design is missing. Choose the comparison designs again.",
     );
-  if ("from" in request) {
-    const { expansion: _, ...settings } = request as AssumptionRequest;
-    return prepareRobustSearch(page, settings, undefined, ids.length).plan;
+  if ("pair" in request) {
+    const { output } = prepareCrossover(page, ids, request);
+    return {
+      ...request,
+      pair: [...request.pair] as [string, string],
+      outputUnit: output.unit,
+    };
   }
-  return prepareRobustness(page, request, ids.length);
+  const plan = (() => {
+    if ("from" in request) {
+      const { expansion: _, ...settings } = request as AssumptionRequest;
+      return prepareRobustSearch(page, settings, undefined, ids.length).plan;
+    }
+    return prepareRobustness(page, request, ids.length);
+  })();
+  const units = (ranges: RobustnessRequest["ranges"]) =>
+    ranges.map((v) => ({
+      ...v,
+      unit: plan.axes.find((a) => a.id === v.input)!.unit,
+    }));
+  return {
+    ...request,
+    output: plan.objective.output,
+    ranges: units(request.ranges),
+    ...("from" in request ? { inputs: units(request.inputs) } : {}),
+    ...(request.target
+      ? { target: { ...request.target, unit: plan.objective.unit } }
+      : {}),
+  };
 }
 
 export function resolveInvestigation(
@@ -246,19 +319,7 @@ export function planInvestigationEdit(page: Page, change: InvestigationEdit) {
     )
   )
     throw Error("Choose a unique investigation name.");
-  const plan = validateLive(page, ids, r);
-  const units = (ranges: RobustnessRequest["ranges"]) =>
-    ranges.map((v) => ({
-      ...v,
-      unit: plan.axes.find((a) => a.id === v.input)!.unit,
-    }));
-  const request: Request = {
-    ...r,
-    output: plan.objective.output,
-    ranges: units(r.ranges),
-    ...("from" in r ? { inputs: units(r.inputs) } : {}),
-    ...(r.target ? { target: { ...r.target, unit: plan.objective.unit } } : {}),
-  };
+  const request: Request = validateLive(page, ids, r);
   const id = data.id ?? "investigation-" + crypto.randomUUID();
   const updated: SavedInvestigation = {
     id,

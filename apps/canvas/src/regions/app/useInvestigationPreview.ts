@@ -9,7 +9,7 @@ import type {
   candidateRobustness,
 } from "../candidateRobustness";
 import { useRobustnessWork } from "../renderers/robustnessWork";
-type Request = SavedInvestigation["request"];
+type Request = Exclude<SavedInvestigation["request"], { pair: unknown }>;
 // Run only the comparison when browsing. Optimization and boundary probes
 // remain explicit. No result stored in the document can stand in for a run.
 function summaryRequest(r: Request): RobustnessRequest {
@@ -56,9 +56,8 @@ export function useInvestigationPreview(
   const resolved = useMemo(() => {
     if (!entry) return {};
     try {
-      return {
-        request: summaryRequest(resolveInvestigation(page, entry).request),
-      };
+      const r = resolveInvestigation(page, entry).request;
+      return "pair" in r ? { cross: r } : { request: summaryRequest(r) };
     } catch (e) {
       return { error: (e as Error).message };
     }
@@ -70,7 +69,10 @@ export function useInvestigationPreview(
 
   const [selection, setSelection] = useState<{ study: string; id: string }>();
   const ranked = useMemo(
-    () => (result ? rank(result, entry?.request.target) : []),
+    () =>
+      result && entry && !("pair" in entry.request)
+        ? rank(result, entry.request.target)
+        : [],
     [result, entry],
   );
   const points = useMemo(
@@ -98,5 +100,12 @@ export function useInvestigationPreview(
       selected,
       select: (id: string) => setSelection({ study: entry.id, id }),
     };
-  return { result, ranked, issue, unavailable: !!resolved.error, link };
+  return {
+    cross: resolved.cross,
+    result,
+    ranked,
+    issue,
+    unavailable: !!resolved.error,
+    link,
+  };
 }

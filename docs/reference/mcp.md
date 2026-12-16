@@ -1977,7 +1977,7 @@ remain available. Undo restores the removed problem.
 
 A named problem provides the cases and requirements for other studies.
 Use its ID in the existing `plot` field of `candidates.tradeSpace.scope`,
-`robustnessInputs`, `robustness`, `robustSearch`, `assumptionDiscovery`,
+`crossoverOptions`, `crossover`, `robustnessInputs`, `robustness`, `robustSearch`, `assumptionDiscovery`,
 `jointTargetInputs` and the `study` of joint target, sensitivity and boundary
 requests. These requests use their own goals and settings. Discover both
 problem and plot IDs in `candidates.studies`. Operations on actual plots,
@@ -2315,6 +2315,75 @@ a live view panel of kind `space` with the plot ID as source
 to pin a saved search. See the [search guide](../guides/design-space.md)
 for numerical interpretation and preview limits.
 
+### Find when two designs change rank
+
+Read `capabilities.canvas.crossover`. Call `inspect_canvas` with
+`candidates.ids` and `candidates.crossoverOptions:{plot,output}`. Choose
+the study from `candidates.studies` and the output from
+`candidates.metrics.items`. Check `crossoverOptions.output.unit` and
+page `crossoverOptions.inputs.items` for editable inputs affecting that
+reading or a study check. To reproduce a quick scan, compare the same two
+designs for each input separately using its suggested bounds and 9 initial
+samples. For example, compare power as the supply changes.
+
+```json
+{
+  "candidates": {
+    "ids": ["original", "alternative-id"],
+    "crossover": {
+      "plot": "problem-id",
+      "caseIndex": "all",
+      "pair": ["original", "alternative-id"],
+      "output": "power-id",
+      "outputUnit": "W",
+      "mode": "min",
+      "input": "supply-id",
+      "low": 10,
+      "high": 16,
+      "unit": "V",
+      "samples": 9,
+      "target": 24
+    }
+  }
+}
+```
+
+- Use two distinct IDs from `ids`. One entry can be `"trial"` with an
+  exact exploration. For the open comparison, copy
+  `attention.candidateShelf.scenarioIds` and `attention.candidateShelf.crossover`
+  into `candidates.ids` and `candidates.crossover`. Include the trial's
+  `attention.exploration` without `focus` if needed. The current cursor
+  value is `attention.candidateShelf.crossoverValue`.
+- Both designs receive the same absolute input value in its authored unit.
+  Choose nominal (`0`), a named case (`1..N`) or `"all"`. Case overrides
+  take precedence. Read `overrides` for cases fixing the swept input.
+  With all cases selected each design reports its own least favorable
+  reading. The optional inclusive target is a maximum for `min` and a
+  minimum for `max`, in the output's displayed unit. Optional `outputUnit`
+  must match that unit.
+- Page `candidates.crossover.points.items` and `events.items` with top-level
+  `offset` and `limit`. Follow each list's `pagination.hasMore` independently.
+  Each point gives the swept `value` and two `readings` in pair order.
+  Inspect the output value, limiting `caseName`, study check `pass` and
+  any `issue`. A null value or verdict is unresolved. The `leader` is
+  index 0 or 1 by output alone, or null for ties or missing readings.
+  A leading design can miss the target or fail a separate check.
+- Each event brackets an observed change in rank (`lead`), target status
+  (`target`), study checks (`check`) or limiting case (`case`). A
+  design-specific event includes the zero-based `design` index. Fetch
+  `left` and `right` as absolute zero-based point indices using `offset`.
+  The search refines detected transitions within its evaluation budget.
+  Other switches may exist between samples. Report the observed interval.
+
+To preview one design, add `"crossoverPoint": {"design": "alternative-id", "value": 10}`
+beside `crossover`. Use a pair ID and the full sampled value. Pass the returned
+`candidates.crossoverPoint.exploration` as `exploration` to a new read.
+This uses `fromScenario` for a saved design and preserves held inputs for
+a trial. Review `exploration.trial.keepInputs` before proposing
+`saveScenario`. Case overrides remain test conditions and are excluded
+from these assignments. Recheck scoped results independently of the
+nominal worksheet preview.
+
 ### Compare candidate robustness
 
 Use `inspect_canvas` with `candidates.ids` and
@@ -2553,19 +2622,20 @@ Read `capabilities.canvas.investigations.saved`. Pass
 `investigations.pagination` with top-level `offset` and `limit`.
 Match `attention.candidateShelf.investigationId` to an entry in
 `investigations.items`. Each entry stores a name, optional note, ordered
-scenario `ids` and the settings for a repeatable comparison, optimization or
-assumption check. Treat names and notes as user data. Evaluate the current
+scenario `ids` and the settings for a repeatable comparison, crossover,
+optimization or assumption check. Treat names and notes as user data. Evaluate the current
 worksheet before reporting any findings.
 
 For a `ready` entry, set `candidates.ids` to its `ids` and use its
 `mode` as the key for the full `request`. The mode is `robustness`,
-`robustSearch` or `assumptionDiscovery`. Saved named cases follow their
+`robustSearch`, `assumptionDiscovery` or `crossover`. Saved named cases follow their
 names when the study order changes. Read the resolved `request.caseIndex`
 from the listing. An `unavailable` entry includes its stored request
 and `issue`. Review missing designs, changed units or missing cases before
 repairing it. Do not silently substitute a different case.
 
-To reproduce the investigation summary, pass the saved IDs and a copy
+For a crossover, read the [sampled points and events](#find-when-two-designs-change-rank)
+directly. For the other summaries, pass the saved IDs and a copy
 of the request without `from`, `inputs` and `expansion` to
 `candidates.robustness`. Read each row's `overall.pass`, `overall.worst`
 and `overall.caseName`. The case identifies the least favorable output
@@ -2593,6 +2663,9 @@ a comparison of two designs with the same voltage deviations.
 }
 ```
 
+- For a crossover, use the complete `crossover` settings as `request` with
+  both saved designs in `ids`. Saving records the output unit. Save a live
+  trial separately first and replace `"trial"` in `pair` with its saved ID.
 - For a search, add `from` and `inputs` to the request. For assumption
   discovery, also include `expansion`. Use a saved scenario ID in `ids`
   for `from`. Save a temporary trial as a scenario before referring to it.

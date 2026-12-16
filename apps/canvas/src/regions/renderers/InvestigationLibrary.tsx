@@ -1,3 +1,4 @@
+import { CrossoverPreview } from "./CrossoverLens";
 import { tradeStudies } from "../candidateCases";
 import { useState } from "react";
 import {
@@ -21,17 +22,21 @@ type Request = SavedInvestigation["request"];
 type Results = ReturnType<typeof candidateRobustness>;
 
 const mode = (r: Request) =>
-  "expansion" in r
-    ? "Assumptions"
-    : "from" in r
-      ? "Optimization"
-      : "Robustness";
+  "pair" in r
+    ? "Crossover"
+    : "expansion" in r
+      ? "Assumptions"
+      : "from" in r
+        ? "Optimization"
+        : "Robustness";
 const action = (r: Request) =>
-  "expansion" in r
-    ? "Check assumptions"
-    : "from" in r
-      ? "Optimize design"
-      : "Compare designs";
+  "pair" in r
+    ? "Explore crossover"
+    : "expansion" in r
+      ? "Check assumptions"
+      : "from" in r
+        ? "Optimize design"
+        : "Compare designs";
 const show = (n: number | null) =>
   n === null ? "—" : String(Number(n.toPrecision(7)));
 const scope = (entry: SavedInvestigation) =>
@@ -81,9 +86,20 @@ export function SaveInvestigation({
         </button>
       </div>
       <small>
-        {original && mode(original)} · {ids.length} saved{" "}
-        {ids.length === 1 ? "design" : "designs"} · {original?.samples} draws.
-        Recalculates on open.{visibleTrial && " The live trial is excluded."}
+        {original && "pair" in original ? (
+          <>
+            Crossover · 2 saved designs · {original.samples} initial samples.
+            Recalculates on open.
+          </>
+        ) : (
+          <>
+            {" "}
+            {original && mode(original)} · {ids.length} saved{" "}
+            {ids.length === 1 ? "design" : "designs"} · {original?.samples}{" "}
+            draws. Recalculates on open.
+            {visibleTrial && " The live trial is excluded."}
+          </>
+        )}
       </small>
       <label>
         Investigation name
@@ -140,11 +156,13 @@ function ResultsPanel({
   inspect: (id: string) => void;
 }) {
   const { objective, rows } = result;
-  const { target, samples } = entry.request;
+  const request = entry.request;
   const { ranked, link } = shelf.preview;
   const canvas = useCandidateLink();
   const row = ranked.find((r) => r.id === link?.selected) ?? ranked[0];
   const [allValues, setAllValues] = useState(false);
+  if ("pair" in request) return null;
+  const { target, samples } = request;
   const passed = rows.filter((r) => r.overall.pass === true).length;
   const readings = rows.flatMap((r) =>
     r.overall.worst === null ? [] : [r.overall.worst],
@@ -170,7 +188,7 @@ function ResultsPanel({
       : Math.max(4, Math.min(96, 4 + ((value - low) / (high - low)) * 92));
   const ask = () =>
     shelf.ask(
-      [objective.output, ...entry.request.ranges.map((a) => a.input)],
+      [objective.output, ...request.ranges.map((a) => a.input)],
       "Review the saved investigation selected on the candidate shelf. Compare the current designs, explain the limiting cases and suggest the next test. Treat notes as context and leave the worksheet unchanged.",
     );
   return (
@@ -204,8 +222,7 @@ function ResultsPanel({
               objective.unit
             : "Study checks"}{" "}
           · {scope(entry)} · {samples} draws
-          {entry.request.corners &&
-            " · " + 2 ** entry.request.ranges.length + " extremes"}
+          {request.corners && " · " + 2 ** request.ranges.length + " extremes"}
         </div>
         <div className="il-ranked">
           {ranked.map((r) => (
@@ -288,7 +305,7 @@ function ResultsPanel({
               " · " +
                 row.corners.passed +
                 "/" +
-                2 ** entry.request.ranges.length +
+                2 ** request.ranges.length +
                 " extremes"}
           </small>
         </div>
@@ -319,7 +336,7 @@ function ResultsPanel({
         )}
         <div className="il-inputs">
           <small>Uncertain inputs</small>
-          {entry.request.ranges.map((a) => (
+          {request.ranges.map((a) => (
             <span
               key={a.input}
               title={show(a.low) + " to " + show(a.high) + " " + a.unit}
@@ -409,7 +426,14 @@ export function InvestigationLibrary({ shelf }: { shelf: Shelf }) {
       </div>
       {entry ? (
         <>
-          {result ? (
+          {shelf.preview.cross ? (
+            <CrossoverPreview
+              key={entry.id}
+              shelf={shelf}
+              request={shelf.preview.cross}
+              note={entry.note}
+            />
+          ) : result ? (
             <ResultsPanel
               key={entry.id}
               shelf={shelf}

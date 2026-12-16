@@ -196,6 +196,25 @@ try {
     caps.robustSearch,
     /candidates\.robustSearch.*robustnessInputs.*attention\.candidateShelf\.robustSearch.*contributions.*exploration.*keepInputs/,
   );
+  const crossoverSchema = shelf.properties.crossover;
+  assert.deepEqual(shelf.properties.crossoverOptions.required, [
+    "plot",
+    "output",
+  ]);
+  assert.equal(crossoverSchema.additionalProperties, false);
+  assert.deepEqual(shelf.properties.crossoverPoint.required, [
+    "design",
+    "value",
+  ]);
+  assert.equal(crossoverSchema.properties.pair.uniqueItems, true);
+  assert.equal(crossoverSchema.properties.pair.minItems, 2);
+  assert.equal(crossoverSchema.properties.pair.maxItems, 2);
+  assert.deepEqual(crossoverSchema.properties.mode.enum, ["min", "max"]);
+  assert.equal(crossoverSchema.properties.target.type, "number");
+  assert.match(
+    caps.crossover,
+    /crossoverOptions.*candidates.crossover.*attention.candidateShelf.crossover.*points.items.*events.items.*fromScenario.*saveInvestigation/,
+  );
   const assumptionSchema = shelf.properties.assumptionDiscovery;
   assert.deepEqual(assumptionSchema.required, [
     ...optimizeSchema.required,
@@ -233,7 +252,12 @@ try {
     robustnessSchema,
     optimizeSchema,
     assumptionSchema,
+    crossoverSchema,
   ]);
+  assert.equal(
+    saveSchema.properties.request.properties.pair.items.not.const,
+    "trial",
+  );
   assert.equal(
     saveSchema.properties.request.not.properties.from.const,
     "trial",
@@ -2288,6 +2312,20 @@ try {
     assert.throws(() =>
       call("inspect_canvas", query({ scope, check: invalid })),
     );
+  const crossover = {
+    plot,
+    caseIndex: 0,
+    output: power,
+    outputUnit: "W",
+    mode: "max",
+    pair: ["trial", seed],
+    input: supply,
+    low: 10,
+    high: 16,
+    unit: "V",
+    samples: 9,
+    target: 18,
+  };
   const stressReader = createMcpCanvas(
     session,
     { read: () => ({}) },
@@ -2306,6 +2344,8 @@ try {
           robustness,
           robustSearch,
           assumptionDiscovery,
+          crossover,
+          crossoverValue: 10,
         },
       }),
     },
@@ -2319,6 +2359,127 @@ try {
     const { focus, ...exploration } = info.attention.exploration;
     assert.equal(focus, true);
     const shelfState = info.attention.candidateShelf;
+    assert.deepEqual(shelfState.crossover, crossover);
+    const sweep = {
+      exploration,
+      candidates: {
+        ids: shelfState.scenarioIds,
+        crossoverOptions: { plot, output: power },
+        crossover: shelfState.crossover,
+      },
+    };
+    const { crossoverOptions: available, crossover: series } = (
+      await read(sweep)
+    ).candidates;
+    assert.equal(available.output.unit, "W");
+    const axis = available.inputs.items.find((a) => a.input === supply);
+    assert.deepEqual([axis.unit, axis.low, axis.high], ["V", 12, 16]);
+    assert.deepEqual(
+      series.designs.map((d) => d.id),
+      crossover.pair,
+    );
+    const sample = series.points.items[0];
+    assert.equal(sample.value, shelfState.crossoverValue);
+    assert.equal(sample.leader, 0);
+    assert.deepEqual(
+      sample.readings.map((r) => r.value),
+      [12.5, 10],
+    );
+    assert.ok(series.events.items.some((e) => e.kind === "target"));
+    assert.ok(series.events.items.some((e) => e.kind === "check"));
+    const event = series.events.items[0];
+    const slice = (await read({ ...sweep, offset: event.right, limit: 1 }))
+      .candidates.crossover;
+    assert.deepEqual(slice.points.items, [series.points.items[event.right]]);
+    assert.equal(slice.points.pagination.total, series.points.pagination.total);
+    const events = (await read({ ...sweep, offset: 1, limit: 1 })).candidates
+      .crossover.events;
+    assert.deepEqual(events.items, [series.events.items[1]]);
+    const preview = async (crossoverPoint) =>
+      (
+        await read({
+          ...sweep,
+          candidates: { ...sweep.candidates, crossoverPoint },
+        })
+      ).candidates.crossoverPoint;
+    const point = await preview({ design: seed, value: sample.value });
+    assert.equal(point.exploration.fromScenario, seed);
+    assert.equal(point.exploration.reference, 13);
+    const probe = await read({ exploration: point.exploration });
+    assert.equal(
+      probe.exploration.trial.rows.find((r) => r.id === power).trial.value,
+      "10 W",
+    );
+    const fromTrial = await preview({ design: "trial", value: sample.value });
+    assert.equal(fromTrial.exploration.reference, 14);
+    const trialReplay = (await read({ exploration: fromTrial.exploration }))
+      .exploration.trial;
+    assert.equal(trialReplay.others.find((r) => r.input === width).value, 4);
+    assert.equal(
+      trialReplay.rows.find((r) => r.id === power).trial.value,
+      "12.5 W",
+    );
+    const nominalHeld = await read({
+      exploration: {
+        ...exploration,
+        others: exploration.others.map((o) =>
+          o.input === width ? { ...o, value: 3 } : o,
+        ),
+      },
+      candidates: {
+        ...sweep.candidates,
+        crossoverPoint: { design: "trial", value: sample.value },
+      },
+    });
+    assert.equal(
+      nominalHeld.candidates.crossoverPoint.exploration.others.find(
+        (o) => o.input === width,
+      ).value,
+      3,
+    );
+    for (const invalid of [
+      { design: "original", value: sample.value },
+      { design: seed, value: 10.012345 },
+      { design: seed, value: sample.value, apply: true },
+    ]) {
+      await assert.rejects(preview(invalid));
+    }
+    await assert.rejects(
+      read({
+        candidates: {
+          ids: shortlist.ids,
+          crossoverPoint: { design: seed, value: sample.value },
+        },
+      }),
+    );
+    await assert.rejects(read({ candidates: sweep.candidates }));
+    for (const patch of [
+      { pair: [seed, seed] },
+      { pair: [seed, "missing"] },
+      { input: thermal },
+      { samples: 1 },
+      { unit: "kg" },
+      { outputUnit: "kW" },
+      { target: "18" },
+      { apply: true },
+    ])
+      await assert.rejects(
+        read({
+          ...sweep,
+          candidates: {
+            ...sweep.candidates,
+            crossover: { ...crossover, ...patch },
+          },
+        }),
+      );
+    await assert.rejects(
+      read({
+        candidates: {
+          ids: shortlist.ids,
+          crossoverOptions: { plot, output: power, apply: true },
+        },
+      }),
+    );
     assert.deepEqual(shelfState.robustness, robustness);
     assert.deepEqual(shelfState.robustSearch, robustSearch);
     const optimizedReplay = await read({
@@ -2475,6 +2636,29 @@ try {
       request: { ...assumptionDiscovery, from: seed },
     };
     assert.equal(list().pagination.total, 0);
+    // A crossover replays the pair under the original assumptions, without
+    // saving any derived samples or ephemeral trial IDs.
+    assert.throws(() =>
+      editStudy({ ...investigationEdit, request: crossover }),
+    );
+    const { outputUnit, ...unstamped } = crossover;
+    const savedSweep = { ...unstamped, pair: ["original", seed] };
+    const preview = call("inspect_canvas", {
+      candidates: { ids: shortlist.ids, crossover: savedSweep },
+    }).candidates.crossover;
+    const proposed = editStudy({ ...investigationEdit, request: savedSweep });
+    assert.equal(list().pagination.total, 0);
+    assistant.apply(proposed.id);
+    const [stored] = list().items;
+    assert.equal(stored.mode, "crossover");
+    assert.equal(stored.status, "ready");
+    assert.deepEqual(stored.request, { ...savedSweep, outputUnit });
+    const replayed = call("inspect_canvas", {
+      candidates: { ids: stored.ids, [stored.mode]: stored.request },
+    }).candidates.crossover;
+    assert.deepEqual(replayed, preview);
+    session.undo();
+    assert.deepEqual(session.state, beforeSave);
     for (const investigations of [false, null, {}, 1])
       assert.throws(() => list({ investigations }));
     for (const invalid of [

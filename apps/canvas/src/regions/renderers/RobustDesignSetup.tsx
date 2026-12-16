@@ -83,7 +83,9 @@ export function RobustDesignSetup({
   const extremes = corners ? 2 ** ranges.length : 0;
   const evaluations =
     budget * (1 + space.cases.length) * (1 + stress.samples + extremes);
-  const investigations = savedInvestigations(page);
+  const investigations = savedInvestigations(page).filter(
+    (item) => !("pair" in item.request),
+  );
   const available = inputs.filter(
     (a) =>
       !space.constants?.includes(a.id) && !ranges.some((r) => r.input === a.id),
@@ -132,7 +134,7 @@ export function RobustDesignSetup({
                   const source = investigations.find(
                     (item) => item.id === e.target.value,
                   );
-                  if (source) {
+                  if (source && !("pair" in source.request)) {
                     change(draft(source.request));
                     setSourceName(source.name);
                   }

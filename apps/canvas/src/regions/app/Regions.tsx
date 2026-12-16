@@ -3688,6 +3688,12 @@ export default function Regions({
         ? {
             candidateShelf: {
               ...shelf.attention,
+              ...(shelf.crossover.current
+                ? {
+                    crossover: shelf.crossover.current.request,
+                    crossoverValue: shelf.crossover.current.value,
+                  }
+                : {}),
               ...(!shelf.view.library && shelf.assumptions.current
                 ? { assumptionDiscovery: shelf.assumptions.current }
                 : {}),

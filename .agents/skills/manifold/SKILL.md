@@ -130,6 +130,18 @@ or recovering errors. For TypeScript integrations use the
    identified by `row.output` with `row.goal`. Report the changed bound or
    tolerance and verify all selected cases and checks. An empty search
    cannot rule out alternatives. Keep original requirements intact.
+   For a live comparison across a shared assumption, inspect
+   `capabilities.canvas.crossover`. Use `inspect_canvas` with `candidates.ids`
+   and `candidates.crossoverOptions:{plot,output}`. Page `inputs.items`.
+   Scan each input with `candidates.crossover`, an ordered design pair
+   and 9 initial samples. Replay `attention.candidateShelf.crossover`
+   alongside the saved scenario IDs and any exact trial exploration.
+   Inspect `events.items` and their absolute indices in `points.items`.
+   Check requirements and targets separately from the leading metric.
+   Include `candidates.crossoverPoint:{design,value}` for a pair ID and
+   exact sampled value. Replay the returned `crossoverPoint.exploration`
+   before a reviewed scenario save. To keep settings only, use
+   `saveInvestigation` with two saved designs and the crossover request.
    On the live canvas, use MCP `inspect_canvas` with `{"xray":{"id":"OBJECT_ID"}}`
    to follow dependencies and checks through folded math. Pass a returned row ID to
    continue. These values describe the active worksheet scenario, not a plot probe.

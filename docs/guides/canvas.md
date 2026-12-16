@@ -1074,6 +1074,30 @@ variable values, even if the point failed. Case overrides stay in the
 study. **Back to trial** restores the previous trial when there was one.
 Only explicit save or accept actions change the document.
 
+### Find where two designs trade places
+
+In **Focus → Candidates → Trade space**, choose a saved study under
+**Test conditions**. With two designs available, **Crossovers** scans
+one editable input at a time behind the result and its checks. It uses
+the study bounds where available and suggests a local range otherwise.
+Open a finding to compare the selected design and a second candidate.
+You can change either design, the case, result, direction, target or range.
+
+- Both designs get the same value of the swept input. Case overrides
+  still apply. **Worst across cases** uses each design's own worst
+  reading for the selected direction and checks all selected requirements.
+- Scrub the graph or use the arrow keys. Choose either end of an observed
+  interval to inspect the samples on opposite sides. A design can lead
+  on the result and still miss the target or fail a check.
+- The scan starts with up to nine samples per input. The detailed view
+  starts with up to 41. Both refine observed changes within the study
+  budget. A narrow reversal between samples can go undetected.
+- **Try A** or **Try B** previews the design and shared input on the
+  worksheet. The case stays in the study. **Ask** drafts a question about
+  the selected sample. **Save investigation** keeps the settings and
+  reruns them on the current model when reopened. Save a live trial as a
+  candidate first if you want to keep that pair.
+
 ### Compare robustness under input variation
 
 In **Focus → Candidates → Trade space**, choose a saved stress test, then

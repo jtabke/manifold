@@ -27,6 +27,8 @@ const names = [
   "check-assistant-exploration-browser.mjs",
   "check-focus-workspace-browser.mjs",
   "check-candidate-shelf-browser.mjs",
+  "check-candidate-crossover-browser.mjs",
+  "check-candidate-crossover.mjs",
   "check-sensitivity-browser.mjs",
   "check-joint-tradeoffs-browser.mjs",
   "check-boundary-browser.mjs",

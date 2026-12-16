@@ -21,6 +21,7 @@ import {
 } from "./InvestigationLibrary";
 import { StudyPicker } from "./CandidateStudy";
 import { RobustnessPanel } from "./RobustnessPanel";
+import { CrossoverLens } from "./CrossoverLens";
 import { TradeSpace } from "./TradeSpace";
 import { candidateComparison } from "../candidateDesigns";
 import type { Page } from "../document";
@@ -55,7 +56,9 @@ export function CandidateShelf({
     !!page.problems?.length ||
     page.plots.some((p) => p.study?.space);
   const live =
-    shelf.capture && "from" in shelf.capture && shelf.capture.from === "trial";
+    shelf.capture &&
+    (("from" in shelf.capture && shelf.capture.from === "trial") ||
+      ("pair" in shelf.capture && shelf.capture.pair.includes("trial")));
   const [choosing, choose] = useState(false);
   const [error, report] = useState("");
   const scroll = useRef<HTMLDivElement>(null);
@@ -211,7 +214,7 @@ export function CandidateShelf({
                 <span>Investigations</span>
               </button>
             )}
-            {trade.robust && (
+            {(trade.robust || trade.cross) && (
               <button
                 aria-label="Save investigation"
                 className="il-save"
@@ -307,7 +310,17 @@ export function CandidateShelf({
             report={report}
           />
         ) : trade.show ? (
-          !browsing && <TradeSpace shelf={shelf} report={report} />
+          !browsing && (
+            <>
+              {trade.study && trade.scope && (
+                <CrossoverLens
+                  key={trade.study.plot + ":" + shelf.replay?.serial}
+                  shelf={shelf}
+                />
+              )}
+              {!trade.cross && <TradeSpace shelf={shelf} report={report} />}
+            </>
+          )
         ) : (
           <div className="cs-scroll" ref={scroll}>
             <table aria-label="Candidate comparison">

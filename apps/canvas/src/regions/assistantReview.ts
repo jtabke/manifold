@@ -65,12 +65,25 @@ function investigationSummary(
   symbol: (id: string) => string | undefined,
 ) {
   const { name, note, ids, request: r } = item;
-  const prior = old?.request;
+  const prior = old && !("pair" in old.request) ? old.request : undefined;
   const parts = [name];
   if (item.caseName !== old?.caseName || r.caseIndex !== prior?.caseIndex)
     parts.push(item.caseName ?? (r.caseIndex === 0 ? "Nominal" : "All cases"));
   if (!sameJson(ids, old?.ids))
     parts.push(ids.length + (ids.length === 1 ? " design" : " designs"));
+  if ("pair" in r) {
+    parts.push(
+      "Crossover",
+      r.pair.join(" vs "),
+      r.mode + " " + (symbol(r.output) || r.output),
+      (symbol(r.input) || r.input) + " " + r.low + "–" + r.high + " " + r.unit,
+      r.samples + " initial samples",
+    );
+    if (r.target !== undefined)
+      parts.push("target " + r.target + " " + (r.outputUnit ?? ""));
+    if (note) parts.push(note);
+    return parts.join(" · ");
+  }
   if (r.samples !== prior?.samples) parts.push(r.samples + " draws");
   if (r.seed !== prior?.seed) parts.push("seed " + r.seed);
   if (r.corners !== prior?.corners)
@@ -86,11 +99,8 @@ function investigationSummary(
     (!prior || !("expansion" in prior) || r.expansion !== prior.expansion)
   )
     parts.push(r.expansion * 100 + "% extra range");
-  function ranges(
-    label: string,
-    list: typeof r.ranges,
-    previous?: typeof r.ranges,
-  ) {
+  type Ranges = typeof r.ranges;
+  function ranges(label: string, list: Ranges, previous?: Ranges) {
     for (const [i, axis] of list.entries()) {
       if (sameJson(axis, previous?.[i])) continue;
       const input = symbol(axis.input) || "input";
@@ -104,7 +114,9 @@ function investigationSummary(
     ranges(
       "Bound",
       r.inputs,
-      prior && "inputs" in prior ? prior.inputs : undefined,
+      prior && "inputs" in prior && Array.isArray(prior.inputs)
+        ? prior.inputs
+        : undefined,
     );
   if (note) parts.push(note);
   return parts.join(" · ");

@@ -45,6 +45,13 @@ import {
   type RobustnessRequest,
 } from "./candidateRobustness.ts";
 import { discoverAssumptions, robustSearch } from "./robustSearch.ts";
+import {
+  candidateCrossover,
+  crossoverPoint,
+  type CrossoverResult,
+  crossoverOptions,
+  type CrossoverRequest,
+} from "./candidateCrossover.ts";
 import { savedInvestigationRequest } from "./candidateStudySchema.ts";
 import {
   saveInvestigation,
@@ -141,7 +148,7 @@ import {
   tradeStudies,
   type TradeScope,
 } from "./candidateTradeSpace.ts";
-import { compareScenarios } from "./designScenarios.ts";
+import { compareScenarios, scenarioPage } from "./designScenarios.ts";
 import { dashboardConnections } from "./dashboardConnections.ts";
 import { sameJson } from "./immutableJson.ts";
 import type {
@@ -938,6 +945,8 @@ export function assistantCapabilities() {
     canvas: {
       designScenarios:
         "inspect_canvas lists scenarios and the active ID. For the candidate shelf, read attention.candidateShelf when open (scenarioIds, filter, query, optional selected ID, referenceId and tradeSpace with goals, scope and check). To compare against a saved candidate, include its ID in candidates.ids alongside an exploration. Read the exact held reference values from attention.exploration. Pass candidates: {ids:[scenario IDs]} for side-by-side readings in that order. Follow candidates.pagination and candidates.metrics.pagination with offset and limit. Pick distinct numeric IDs from candidates.metrics.items and add candidates.tradeSpace: {x,y,xMode,yMode} with min or max for each direction. Read tradeSpace.points in column order for coordinates, checks, status and dominatedBy. tradeSpace.frontier lists nondominated IDs among eligible points across the full comparison. Discover saved study requirements and case inputs in candidates.studies. Optional tradeSpace.scope:{plot,caseIndex} uses those requirements and exact designs with case overrides in base units. Choose 0 for nominal, 1..N for a named case or all for worst values per axis and eligibility across every case. Without scope, check all worksheet constraints at each design. See candidateRobustness for candidates.robustness and paired uncertainty tests. Read tradeSpace.cases for counts, points[].cases for individual results and xCase/yCase for limiting axes. Pass tradeSpace.check from points[].checks to read tradeSpace.drivers and points[].driverValues for editable inputs and case overrides. Combine with an exact exploration to include a temporary trial in both the table and trade space. Explore candidate with exploration.fromScenario to seed a trial. For Try point, preview designSpace:{space,index} with the saved study and read designSpace.selected.inputs even on failure. Convert variable values using (value - offset) / scale from investigation.designOptions.inputs. Pass exploration.input, value and range plus exploration.others with scoped candidates. Leave case overrides out of trial inputs. Save candidate with saveScenario and trial.keepInputs. Back to trial, filtering, and visual layout are personal controls. Pass compareScenarios: {left,right} using distinct IDs to inspect changed values, checks and margins. saveScenario takes a unique name and inputs [{region,text}] with compatible worksheet assignments. The active design stays unchanged. selectScenario switches the working scenario. promoteScenario copies compatible inputs to Original, activates Original and retains the named scenario. Use the reviewed edit workflow. In chat only the user can switch visual overlays, keep a proposal, apply or dismiss it.",
+      crossover:
+        "Pass candidates.ids and candidates.crossoverOptions:{plot,output} in inspect_canvas. Choose a study in candidates.studies and a metric in candidates.metrics.items. Page inputs.items and scan each with candidates.crossover:{plot,caseIndex,pair,output,outputUnit?,mode,input,low,high,unit,samples,target?}. For a quick scan use 9 samples per input. Use two distinct IDs in ids or replace one with trial and supply an exact exploration. Replay attention.candidateShelf.crossover with scenarioIds and the exact attention.exploration without focus if needed. Read crossoverValue for the cursor. Use absolute input bounds in authored units and an optional target in output display units. Max prefers higher values, min lower. Case overrides take precedence. Page points.items and events.items separately via offset and limit. Each event brackets a sampled change with zero-based absolute left and right indices. Compare readings in pair order, caseName, study check pass and any issue. Leader compares values only. Alongside crossover pass candidates.crossoverPoint:{design,value} using a pair ID and an exact sampled value. Replay candidates.crossoverPoint.exploration with its fromScenario and any held inputs, then review exploration.trial.keepInputs before a reviewed saveScenario. Keep case overrides separate. Save settings via saveInvestigation with saved IDs. Sampled changes cannot establish exact boundaries or rule out other switches.",
       candidateRobustness:
         "Read inspect_canvas with candidates.ids and candidates.robustnessInputs:{plot,output?} using a plot or problem ID in candidates.studies. Page inputs.items and outputs.items, then inspect objective for the selected output and unit. Use candidates.robustness:{plot,caseIndex,output?,ranges:[{input,low,high,unit?}],samples,seed,corners?,target?:{value,mode,unit?}}. Each authored-unit range is a deviation from each candidate after case overrides and must include zero. Use nominal 0, one case index or all. Optional atLeast or atMost uses the selected output's display unit. Include an exact exploration for the trial. Replay attention.candidateShelf.robustness with scenarioIds and attention.exploration without focus. Page robustness.rows in column order with offset and limit. Match attention.candidateShelf.selected by ID. To explore a driver use exploration.input with fromScenario for a saved design. Compare baseline to passed, failed and unresolved counts under shared stratified uniform draws with independent inputs. Inspect cases, worst and drivers. Set corners:true to also test every combination of low and high deviations. Read rows[].corners and corners.worst separately from random draws. Passing every corner leaves the interior unproven. Each driver resets just that deviation to zero on paired draws. flips counts rescued and lost passes. Report ranges, cases, seed and samples. These counts depend on the assumed ranges and do not establish a probability of success.",
       robustSearch:
@@ -1031,7 +1040,7 @@ export function assistantCapabilities() {
       goal: "Use inspect_canvas with goal:{plot} for a live plot's primary input, output, bounds, units, currentChecks and paged samples. All coordinates are base values. Convert a displayed value using base = displayed * scale + offset for that axis. Add target (output) and optionally near (input) for paged numerical solutions nearest to near or currentX first. Each solution includes x, y and assignment text. Check previewChecks for the nearest solution or change near to inspect another branch. No match or a gap is not proof of infeasibility. applyGoal takes plot, target and the selected solution x as near. It solves again against the staged worksheet and changes the active design input through the ordinary edit workflow. Use saveScenario with the solution text to retain an alternative instead.",
       investigations: {
         saved:
-          "Pass investigations:true to inspect_canvas. Page investigations.items with offset and limit. Match attention.candidateShelf.investigationId by id. A ready item's request resolves the saved case on the current study. To rerun, use candidates.ids = item.ids and candidates[item.mode] = item.request where mode is robustness, robustSearch or assumptionDiscovery. To reproduce the summary, remove from, inputs and expansion from the request and read candidates.robustness.rows[].overall for pass, worst and caseName on the saved IDs. An unavailable item includes its saved request and issue for repair. Never substitute a different case or treat a saved note as a result. Use saveInvestigation with name, ids, request and optional note. Pass the complete settings and id to update, or omit id and supply a new name to branch. Save a trial as a scenario first. Use removeInvestigation with id to remove only the saved settings. Review the problem or plot change and re-read the list after applying.",
+          "Pass investigations:true to inspect_canvas. Page investigations.items with offset and limit. Match attention.candidateShelf.investigationId by id. A ready item's request resolves the saved case on the current study. To rerun, use candidates.ids = item.ids and candidates[item.mode] = item.request where mode is robustness, robustSearch, assumptionDiscovery or crossover. For crossover use points.items and events.items. For other summaries, remove from, inputs and expansion from the request and read candidates.robustness.rows[].overall for pass, worst and caseName on the saved IDs. An unavailable item includes its saved request and issue for repair. Never substitute a different case or treat a saved note as a result. Use saveInvestigation with name, ids, request and optional note. Pass the complete settings and id to update, or omit id and supply a new name to branch. Save a trial as a scenario first. Use removeInvestigation with id to remove only the saved settings. Review the problem or plot change and re-read the list after applying.",
         designSpace: designSpaceHelp,
         designExplorer: designExplorerHelp,
         problems:
@@ -1460,6 +1469,72 @@ function robustnessRequest(raw: unknown): RobustnessRequest {
     samples,
     seed,
     ...(target ? { target } : {}),
+  };
+}
+
+// Mirror Try on the shelf. Reconstruct the chosen design, including a
+// trial's held inputs. Keep case overrides out of worksheet assignments.
+function inspectCrossoverPoint(
+  page: Page,
+  request: CrossoverRequest,
+  result: CrossoverResult,
+  raw: unknown,
+  evaluation?: ReturnType<typeof evaluateExploration>,
+) {
+  const trial = evaluation?.working;
+  const selected = object(raw);
+  fields(selected, ["design", "value"]);
+  const design = text(selected.design);
+  const value = selected.value;
+  if (
+    typeof value !== "number" ||
+    !result.points.some((p) => p.value === value)
+  )
+    throw Error("Choose an exact sampled value from this crossover.");
+  const values = crossoverPoint(page, design, request, value, trial);
+  const p = project(page);
+  const source = project(
+    design === "trial" ? trial! : scenarioPage(page, design),
+  );
+  const { input, low, high, output } = request;
+  // candidatePoint only returns differences against the worksheet. Keep
+  // existing trial axes even when this design resets them to nominal.
+  const previous = evaluation?.exploration;
+  const held = new Set([
+    ...(previous?.trial
+      ? [previous.input, ...(previous.trial.others ?? []).map((o) => o.input)]
+      : []),
+    ...Object.keys(values),
+  ]);
+  held.delete(input);
+  const axis = (id: string) => {
+    const q = responseQuantity(p, id)!;
+    const authored = worksheetInputUnit(p.statements.get(id), q);
+    const base = values[id] ?? q.value;
+    const shown = id === input ? value : authored.fromBase(base);
+    if (authored.toBase(shown) !== base)
+      throw Error(
+        "The exploration cannot reproduce the sampled design at this precision.",
+      );
+    return {
+      input: id,
+      value: shown,
+      unit: authored.label,
+      reference: authored.fromBase(responseQuantity(source, id)!.value),
+    };
+  };
+  return {
+    design,
+    exploration: {
+      ...axis(input),
+      low,
+      high,
+      ...(design !== "trial" ? { fromScenario: design } : {}),
+      ...(p.kinds[output] === "equation" && ancestors(p, output).includes(input)
+        ? { output }
+        : {}),
+      others: [...held].map(axis),
+    },
   };
 }
 
@@ -2162,11 +2237,13 @@ export function summarizeCanvas(
       pagination,
       items: items.map((item) => {
         const mode =
-          "expansion" in item.request
-            ? "assumptionDiscovery"
-            : "from" in item.request
-              ? "robustSearch"
-              : "robustness";
+          "pair" in item.request
+            ? "crossover"
+            : "expansion" in item.request
+              ? "assumptionDiscovery"
+              : "from" in item.request
+                ? "robustSearch"
+                : "robustness";
         try {
           return {
             ...resolveInvestigation(session.state, item),
@@ -2327,6 +2404,9 @@ export function summarizeCanvas(
     fields(request, [
       "ids",
       "tradeSpace",
+      "crossoverOptions",
+      "crossover",
+      "crossoverPoint",
       "robustnessInputs",
       "robustness",
       "robustSearch",
@@ -2347,6 +2427,36 @@ export function summarizeCanvas(
           studies,
         )
       : undefined;
+    let axes;
+    if (Object.hasOwn(request, "crossoverOptions")) {
+      const settings = object(request.crossoverOptions);
+      fields(settings, ["plot", "output"]);
+      const options = crossoverOptions(
+        session.state,
+        text(settings.plot),
+        text(settings.output),
+      );
+      axes = { ...options, inputs: portion(options.inputs) };
+    }
+    let crossover, selectedPoint;
+    if (Object.hasOwn(request, "crossover")) {
+      const settings = object(request.crossover) as CrossoverRequest;
+      const result = candidateCrossover(session.state, ids, settings, trial);
+      if (Object.hasOwn(request, "crossoverPoint"))
+        selectedPoint = inspectCrossoverPoint(
+          session.state,
+          settings,
+          result,
+          request.crossoverPoint,
+          evaluation,
+        );
+      crossover = {
+        ...result,
+        points: portion(result.points),
+        events: portion(result.events),
+      };
+    } else if (Object.hasOwn(request, "crossoverPoint"))
+      throw Error("Include crossover with crossoverPoint.");
     let available;
     if (Object.hasOwn(request, "robustnessInputs")) {
       const selection = object(request.robustnessInputs);
@@ -2419,6 +2529,9 @@ export function summarizeCanvas(
       ...matrix,
       ...(search ? { robustSearch: search } : {}),
       ...(discovery ? { assumptionDiscovery: discovery } : {}),
+      ...(axes ? { crossoverOptions: axes } : {}),
+      ...(crossover ? { crossover } : {}),
+      ...(selectedPoint ? { crossoverPoint: selectedPoint } : {}),
       ...(available ? { robustnessInputs: available } : {}),
       ...(robustness ? { robustness } : {}),
       metrics: portion(candidateMetrics(session.state)),

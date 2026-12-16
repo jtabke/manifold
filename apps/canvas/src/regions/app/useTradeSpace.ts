@@ -77,7 +77,11 @@ export function useTradeSpace(
   output?: string,
 ) {
   const [show, setShow] = useState(false);
-  const [robust, setRobust] = useState(false);
+  const [analysisMode, setMode] = useState<"trade" | "robust" | "cross">(
+    "trade",
+  );
+  const setRobust = (value: boolean) => setMode(value ? "robust" : "trade");
+  const setCross = (value: boolean) => setMode(value ? "cross" : "trade");
   const [chosen, setGoals] = useState<TradeGoals>();
   const [selection, select] = useState<string>();
   const metrics = useMemo(
@@ -153,7 +157,9 @@ export function useTradeSpace(
   return {
     show,
     studies,
-    robust: robust && !!study,
+    cross: analysisMode === "cross" && !!study,
+    setCross,
+    robust: analysisMode === "robust" && !!study,
     setRobust,
     scope,
     setScope,
