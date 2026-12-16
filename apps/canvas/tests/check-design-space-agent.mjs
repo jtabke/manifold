@@ -509,6 +509,7 @@ console.log(
       caps.canvas.investigations.designExplorer,
       /adaptive.improvements/,
     );
+    assert.match(caps.canvas.investigations.designExplorer, /adaptive.levers/);
     assert.match(caps.canvas.investigations.problems, /keepProblemDesign/);
     for (const name of [
       "saveEngineeringProblem",
@@ -867,6 +868,91 @@ console.log(
     });
     assert(revised.summary.matched > 0);
     assert.deepEqual(list().items[0], configured);
+    // A fixed depth prevents meeting the area limit under width variation.
+    // Keep a reviewed design through the same batch as the problem copy.
+    const beforeLevers = session.state;
+    assistant.apply(
+      prepare(
+        create("depth", "depth=1 m"),
+        create("surface", "surface=width*depth"),
+      ).id,
+    );
+    const depth = session.state.regions.find((r) => r.text === "depth=1 m").id;
+    const surface = session.state.regions.find(
+      (r) => r.text === "surface=width*depth",
+    ).id;
+    const dimensions = {
+      variables: [{ id: width, low: 1, high: 2, steps: 3 }],
+      objective: { id: surface, mode: "max" },
+      requirements: [],
+      cases: [],
+    };
+    const goals = { [surface]: 2 };
+    const leverScreen = (levers, limits = goals) =>
+      explore({
+        space: dimensions,
+        limits,
+        adaptive: { budget: 8, stress, levers },
+      });
+    const beforeScreen = session.state;
+    const screened = leverScreen(true);
+    assert.equal(screened.levers.baselineMatches, 0);
+    assert.deepEqual(leverScreen({ ranges: [] }).levers, screened.levers);
+    const ranges = [{ input: depth, low: 0.9, high: 1.2 }];
+    const [newAxis] = leverScreen({ inputs: [depth], ranges }).levers.rows;
+    assert.equal(newAxis.input, depth);
+    assert.equal(newAxis.best.match, true);
+    assert.equal(newAxis.reset.match, false);
+    assert.equal(newAxis.reset.inputs[width], newAxis.best.inputs[width]);
+    assert(newAxis.nearest.scores[0] >= 2);
+    assert.throws(() => leverScreen(true, {}));
+    for (const invalid of [
+      false,
+      null,
+      [],
+      { extra: true },
+      { fraction: 0 },
+      { fraction: Infinity },
+      { inputs: [] },
+      { inputs: [width] },
+      { inputs: [depth, depth] },
+      { ranges: [{ ...ranges[0], low: 1.08 }] },
+      { ranges: [{ ...ranges[0], high: NaN }] },
+    ])
+      assert.throws(() => leverScreen(invalid));
+    const settings = {
+      ...dimensions,
+      variables: [
+        ...dimensions.variables,
+        { id: newAxis.input, low: newAxis.low, high: newAxis.high, steps: 3 },
+      ],
+    };
+    const proposalLever = prepare(
+      {
+        operation: "saveEngineeringProblem",
+        name: "Width and depth",
+        space: settings,
+        limits: goals,
+        stress,
+        as: "wider",
+      },
+      {
+        operation: "keepProblemDesign",
+        problem: "$wider",
+        inputs: newAxis.best.inputs,
+        stress: true,
+        name: "Wider plate",
+      },
+    );
+    assert.equal(session.state, beforeScreen);
+    assistant.apply(proposalLever.id);
+    assert.equal(session.state.contexts.at(-1).label, "Wider plate");
+    assert.deepEqual(list().items.at(-1).stress, stress);
+    assert.deepEqual(list().items.at(-1).space.variables, settings.variables);
+    session.undo();
+    assert.deepEqual(session.state, beforeScreen);
+    session.undo();
+    assert.deepEqual(session.state, beforeLevers);
     const beforeRevision = session.state;
     const alternative = prepare(
       {

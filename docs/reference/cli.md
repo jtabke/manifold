@@ -50,6 +50,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `design-space` | `FILE [--problem ID or --plot ID] [--offset N --limit N] [--index N] [--case N or all]` | Discover problems, plots, scenarios, variables and checks. Select one problem or plot to inspect its search. |
 | `design-space` | `FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J] [--case N or all] [--offset N --limit N]` | Sample the continuous bounds of a named problem without evaluating its grid. |
 | `design-space` | `FILE --problem ID --adaptive N [--stress] --improvements [--expansion FRACTION] [--improvement-inputs ID,ID]` | Screen one change at a time when no sampled design meets every check and goal limit across all cases. |
+| `design-space` | `FILE --problem ID --adaptive N [--stress] --levers [--lever-options FILE]` | Test additional worksheet inputs as design variables under the existing checks, cases and goal limits. |
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `worksheet-components` | `FILE` | Reusable scalar instances with port choices, unavailable instances, and previously placed worksheet copies. |
 | `architecture` | `FILE --problem ID [--routes FILE \| --scenario ID] [--index N]` | Discover worksheet model connections or compare a trial or saved scenario against the active design. |
@@ -694,6 +695,62 @@ omit explicit `samples` on an extended variable and clear `selected`,
 same guarded batch. Use the exact `witness.inputs` and add `stress: true`
 for a stressed run. Rerunning adaptive search can discover new combinations
 and may follow a different sequence of samples.
+
+### Find inputs missing from an adaptive search
+
+```sh
+manifold design-space study.manifold --problem "$id" --adaptive 128 --stress --levers
+```
+
+Use a problem with at least one goal limit. Include `--stress` for the saved
+deviations. This read-only scan adds one input at a time while allowing
+the original variables to move within their bounds. It tests the same
+requirements, cases, limits and active stress plan throughout.
+
+`explorer.levers.rows` covers editable inputs that drive goals or checks.
+The scan excludes existing variables, locked constants, grid uncertainty
+axes and inputs overridden by a named case. Review whether each proposed
+input is physically controllable. For example, an assumed battery property
+may require new hardware or measurements.
+
+By default the scan varies each input by ±10% of its authored magnitude,
+using one authored unit as the scale at zero. To override this, pass
+`--lever-options FILE` with a JSON object. All fields are optional.
+
+```json
+{
+  "inputs": ["<input ID>"],
+  "fraction": 0.05,
+  "ranges": [{ "input": "<input ID>", "low": 0.019, "high": 0.023 }]
+}
+```
+
+`inputs` restricts the scan to distinct eligible IDs. Each `ranges` entry
+overrides the positive `fraction` for one selected ID. Bounds use base units,
+must increase and must include the current value. An explicit range alone
+does not restrict the scan to that input.
+
+- Compare `baseline`, the strongest original sample, with each row's
+  `best` reading. The ranking considers checks and goal limits, then the
+  smallest normalized margin across limited goals.
+- `reset` restores just the added input to its worksheet value while keeping
+  the other settings from `best`. Its `inputs` map omits the restored ID.
+  If this loses the match, the added change mattered for that candidate.
+- `nearest` is the closest **tested** matching value of the new input to
+  `current`, with other variables allowed to change. It can differ from
+  `best`. A missing match does not establish infeasibility.
+- Inspect `scores`, `worstCases` and `limiting` in goal order. Check
+  `match` for all requirements and limits. Review `unresolved` in each row
+  and `designs`, `evaluations` and `partial` for the additional search.
+
+To keep a reviewed match, copy `explorer.problem.space`, append
+`{id: row.input, low: row.low, high: row.high, steps: 3}` to `variables`
+and omit `selected`, `reference`, `selection`, `dimensions` and `focus`.
+The headless helper `expandLever(space, row)` makes this copy. Use
+`saveEngineeringProblem` with a new name, the original limits and the
+tested stress plan. In the same guarded batch, use the new problem's alias
+in `keepProblemDesign` with the matching reading's exact `inputs`. Include
+`stress: true` when the scan used stress.
 
 ### Plot studies
 

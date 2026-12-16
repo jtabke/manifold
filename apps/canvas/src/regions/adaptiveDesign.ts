@@ -8,6 +8,7 @@ import {
   findDesignImprovements,
   type ImprovementOptions,
 } from "./designImprovements.ts";
+import { findDesignLevers, type LeverOptions } from "./designLevers.ts";
 export { adaptiveCapacity } from "./adaptiveSampling.ts";
 import {
   adaptiveCapacity,
@@ -36,6 +37,7 @@ import { responseQuantity } from "./responsePlot.ts";
 export type AdaptivePreview = {
   budget: number;
   improvements?: true | ImprovementOptions;
+  levers?: true | LeverOptions;
   stress?: DesignStress;
   selected?: number;
   reference?: number;
@@ -203,6 +205,7 @@ export function inspectAdaptiveDesign(
           "selection",
           "stress",
           "improvements",
+          "levers",
         ].includes(k),
     )
   )
@@ -255,6 +258,18 @@ export function inspectAdaptiveDesign(
             filters.limits ?? {},
             metadata.stress,
             adaptive.improvements,
+          ),
+        }),
+    ...(adaptive.levers === undefined
+      ? {}
+      : {
+          levers: findDesignLevers(
+            page,
+            space,
+            result,
+            filters.limits ?? {},
+            metadata.stress,
+            adaptive.levers,
           ),
         }),
     adaptive: metadata,

@@ -1,0 +1,73 @@
+.di .dl-switch {
+  align-self: flex-start;
+  margin: 12px 12px 0;
+  background: var(--canvas-bg);
+  padding: 3px;
+  border-radius: 9px;
+  flex: none;
+}
+.di .dl-ranges {
+  display: grid;
+  gap: 8px;
+  max-height: min(38dvh, 350px);
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 2px;
+}
+.dl-range {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.dl-range label:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dl-range label:not(:first-child) {
+  color: var(--canvas-muted);
+  font-size: 12px;
+}
+.dl-range input:disabled {
+  opacity: 0.5;
+}
+.di .dl-results {
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+}
+.dl-goals > div + div {
+  border-top: 1px solid var(--canvas-border);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.dl-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  margin: 7px 0 5px;
+  border-radius: 7px;
+  overflow: hidden;
+}
+.dl-values > div {
+  flex: 1 1 74px;
+  background: var(--canvas-surface);
+  padding: 7px;
+}
+.dl-values > div:nth-child(2) {
+  background: var(--canvas-accent-tint);
+}
+.dl-values b {
+  font-size: 14px;
+  font-weight: 550;
+}
+@container (max-width:610px) {
+  .di .dl-results {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dl-range {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dl-range label:first-child {
+    grid-column: 1/-1;
+  }
+}

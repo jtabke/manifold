@@ -2071,6 +2071,14 @@ that the problem is infeasible. Review the closest sample, unlock another
 variable or adjust the budget. Use **Find improvements** to investigate
 changes to the ranges or tolerances themselves.
 
+## Test an input outside the current search
+
+In **Design Explorer**, run **Adaptive search** or **Robust search** on a study with a goal limit. Choose **Find improvements → Other inputs**. Manifold tries one additional upstream input at a time and adjusts the original variables with it. Constants, case overrides and grid uncertainty axes stay out of the list. Robust search reuses the same cases, deviations and draws.
+
+Open **Input ranges** to select inputs and replace the suggested ±10% ranges with bounds supported by your data. Each range must include the current value. **Best score** favors the largest minimum normalized margin to the limits. **Closest match** shows the smallest tested change to that input meeting all checks and limits. Other variables may have moved. **Reset** restores just the added input at the best design to show how much it contributed.
+
+Use **Try input** to search a temporary copy, or **Save copy & design** to keep the exact candidate and its expanded study. Repeat on the expanded study to explore another input together with the first. A bounded scan can miss combinations. Check that the proposed settings can coexist, and add deviations for newly adjustable inputs before relying on the result.
+
 ## Define the system graph
 
 In **Design Explorer**, open a saved problem with worksheet models and choose

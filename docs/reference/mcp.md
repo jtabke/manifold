@@ -2150,6 +2150,30 @@ with the row's exact `witness.inputs`, including `stress: true` for a saved
 stress plan. The original sample index identifies the starting design.
 Rerunning adaptive search can produce different samples.
 
+To test an input missing from the current search, use a goal limit
+and add `adaptive.levers: true` to `designExplorer`. This example
+restricts the scan to one input and keeps the saved stress plan.
+
+```json
+{
+  "designExplorer": {
+    "problem": "<problem ID>",
+    "adaptive": {
+      "budget": 128,
+      "stress": true,
+      "levers": { "inputs": ["<input ID>"], "fraction": 0.05 }
+    }
+  }
+}
+```
+
+Review `designExplorer.levers.baseline`, `partial` and the rows' `best`,
+`reset` and `nearest` readings. Check the
+[eligibility rules, explicit ranges and replay procedure](cli.md#find-inputs-missing-from-an-adaptive-search).
+For a reviewed match, propose a new problem with the expanded variables,
+unchanged limits and tested plan. Use its alias in `keepProblemDesign`
+with the exact matching `inputs` and `stress: true` for a stressed run.
+
 For a comparison, pass `adaptive: {budget: 128, selected: 4, reference: 0,
 selection: [0, 4]}` with indices observed in that run. Read `comparison`
 and `group.items`. Adaptive indices belong only to this preview. Keep them

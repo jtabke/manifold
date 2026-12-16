@@ -30,6 +30,7 @@ import { ArchitectureSearchDialog } from "./ArchitectureSearchDialog";
 import { ProblemBaseline } from "./ProblemBaseline";
 import { DesignImprovements } from "./DesignImprovements";
 import { applyDesignChange } from "../designImprovements";
+import { expandLever } from "../designLevers";
 import { RobustDesignSetup } from "./RobustDesignSetup";
 import { useRobustDesign } from "./robustDesignWork";
 import type { DesignStress } from "../designStress";
@@ -664,7 +665,10 @@ function Study({
           defaultName={suggestedName(improving)}
           close={() => improve(undefined)}
           accept={(change, copyName, design) => {
-            const next = applyDesignChange(improving, active, change);
+            const next =
+              "kind" in change
+                ? applyDesignChange(improving, active, change)
+                : { space: expandLever(improving, change), stress: active };
             const plan = next.stress ?? stress;
             // A case lens can hide the conditions tested during the scan.
             const updated = { ...next.space };
@@ -707,7 +711,10 @@ function Study({
             setStress(plan);
             revise((n) => n + 1);
             run(updated, {
-              budget: calculation.adaptive!.budget,
+              budget: Math.min(
+                calculation.adaptive!.budget,
+                adaptiveCapacity(updated, next.stress),
+              ),
               stress: next.stress,
             });
           }}

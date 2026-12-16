@@ -174,6 +174,18 @@ test("read-only inspection discovers point and case previews for linked design v
   assert.deepEqual(saved, { const: true });
   assert.deepEqual(plan.required, ["samples", "seed", "ranges"]);
   assert.equal(plan.properties.ranges.items.additionalProperties, false);
+  const [auto, levers] = adaptive.properties.levers.anyOf;
+  assert.deepEqual(auto, { const: true });
+  assert.equal(levers.additionalProperties, false);
+  assert.equal(levers.properties.inputs.uniqueItems, true);
+  assert.equal(levers.properties.fraction.exclusiveMinimum, 0);
+  assert.deepEqual(levers.properties.ranges.items.required, [
+    "input",
+    "low",
+    "high",
+  ]);
+  assert.equal(levers.properties.ranges.items.additionalProperties, false);
+  assert.match(explorer.description, /adaptive.levers/);
   const [defaults, options] = adaptive.properties.improvements.anyOf;
   assert.deepEqual(defaults, { const: true });
   assert.equal(options.additionalProperties, false);

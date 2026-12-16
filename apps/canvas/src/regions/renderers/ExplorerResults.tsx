@@ -867,6 +867,14 @@ export function ExplorerResults({
             {matches.failed.toLocaleString()} failed · {matches.unresolved}{" "}
             unresolved · {matches.excluded} filtered out.
           </span>
+          {improve &&
+            !needsImprovement &&
+            !stale &&
+            Object.keys(limits).length > 0 && (
+              <button onClick={() => improve(current)}>
+                Find improvements
+              </button>
+            )}
           {checkCurrent && (
             <button onClick={() => checkCurrent(current)}>
               Check current design

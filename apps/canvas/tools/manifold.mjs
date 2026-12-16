@@ -32,6 +32,8 @@ Usage: manifold <command> [workspace.json] [options]
                                        Explore up to N designs, with optional --case, --offset and --limit
   design-space FILE --problem ID --adaptive N [--stress] --improvements [--expansion FRACTION] [--improvement-inputs ID,ID]
                                        Test changes to bounds or active deviations across all cases
+  design-space FILE --problem ID --adaptive N [--stress] --levers [--lever-options FILE]
+                                       Try additional worksheet inputs against saved goal limits
   models FILE [--compact]              Discover models and public ports/requests
   model FILE --model ID [--compact]    Inspect one discovered model
   edit FILE --changes FILE --output FILE  Apply an atomic JSON edit batch
@@ -86,6 +88,8 @@ function parse(args) {
       "adaptive",
       "stress",
       "improvements",
+      "levers",
+      "lever-options",
       "expansion",
       "improvement-inputs",
       "reference",
@@ -120,6 +124,7 @@ function parse(args) {
         "compact",
         "stress",
         "improvements",
+        "levers",
         "understand",
         "combination-options",
       ].includes(name)
@@ -167,6 +172,9 @@ function parse(args) {
     fail("Choose --routes or --scenario.");
   if (options.plot && options.problem) fail("Choose --plot or --problem.");
   if (options.stress && !options.adaptive) fail("--stress requires --adaptive");
+  if (options.levers && !options.adaptive) fail("--levers requires --adaptive");
+  if (options["lever-options"] && !options.levers)
+    fail("--lever-options requires --levers");
   if (options.improvements && !options.adaptive)
     fail("--improvements requires --adaptive");
   for (const name of ["expansion", "improvement-inputs"])
@@ -223,6 +231,7 @@ function designPreview({
   adaptive,
   stress,
   improvements,
+  levers,
   expansion,
   "improvement-inputs": inputs,
   reference,
@@ -238,6 +247,7 @@ function designPreview({
         reference,
         selection,
         stress,
+        ...(levers && { levers }),
         ...(improvements && {
           improvements:
             expansion === undefined && inputs === undefined
@@ -425,6 +435,16 @@ async function main() {
         data = workspace.worksheetComponents();
         break;
       case "design-space":
+        if (options["lever-options"]) {
+          const path = options["lever-options"];
+          const plan = jsonFile(
+            await readBoundedText(resolve(path), MAX_CANVAS_FILE_BYTES),
+            path,
+          );
+          if (!plan || typeof plan !== "object" || Array.isArray(plan))
+            fail("Use --lever-options with a JSON object.");
+          options.levers = plan;
+        }
         data = workspace.designSpace(
           options.problem ? { problem: options.problem } : options.plot,
           options.offset,

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   applyDesignChange,
+  expandLever,
   openHeadlessWorkspace,
 } from "manifold-canvas/headless";
 import { editWorkspace } from "manifold-canvas/agent";
@@ -37,6 +38,13 @@ try {
   );
   assert.equal(inputsRule.properties.stress.type, "boolean");
   assert.match(caps.discovery.adaptive, /--stress/);
+  assert.match(caps.discovery.adaptive, /--levers/);
+  assert.match(caps.discovery.adaptive, /--lever-options/);
+  assert.equal(
+    caps.discovery.adaptivePreviewSchema.properties.levers.anyOf[1].properties
+      .ranges.items.properties.low.type,
+    "number",
+  );
   assert.match(caps.discovery.adaptive, /--improvements/);
   assert.match(caps.discovery.adaptive, /--improvement-inputs/);
   assert.equal(
@@ -335,7 +343,96 @@ try {
   );
   assert.deepEqual(alternative.problems[1].stress, plan);
   assert.equal(alternative.scenarios.at(-1).label, "Longer part");
+  // Explicit range in base metres, despite worksheet labels in mm.
+  const axisPlan = {
+    samples: 4,
+    seed: 23,
+    corners: true,
+    ranges: [{ input: x, low: -1, high: 1, unit: "mm" }],
+  };
+  const oneAxis = await edit(
+    "study.manifold",
+    "one-axis.manifold",
+    authored.documentId,
+    [
+      {
+        operation: "saveEngineeringProblem",
+        name: "One axis",
+        as: "plate",
+        space: {
+          variables: [{ id: x, low: 0.01, high: 0.02, steps: 3 }],
+          objective: { id: area, mode: "max" },
+          requirements: [],
+          cases: [],
+        },
+        limits: { [area]: 0.00041 },
+        stress: axisPlan,
+      },
+    ],
+  );
+  const levers = [
+    "design-space",
+    "one-axis.manifold",
+    "--problem",
+    oneAxis.aliases.plate,
+    "--adaptive",
+    "8",
+    "--stress",
+    "--levers",
+  ];
+  const screen = run(levers);
+  assert.equal(screen.documentId, oneAxis.documentId);
+  assert.equal(screen.explorer.levers.baselineMatches, 0);
+  assert.equal(screen.explorer.levers.rows[0].input, y);
+  await writeFile(
+    file("lever.json"),
+    JSON.stringify({
+      inputs: [y],
+      ranges: [{ input: y, low: 0.019, high: 0.023 }],
+    }),
+  );
+  const extra = run([...levers, "--lever-options", "lever.json"]).explorer;
+  const [added] = extra.levers.rows;
+  assert.equal(added.low, 0.019);
+  assert.equal(added.high, 0.023);
+  assert(added.best.match);
+  assert(added.nearest.match);
+  assert.equal(added.reset.match, false);
+  const next = expandLever(extra.problem.space, added);
+  assert.equal(next.variables.length, 2);
+  assert.equal(extra.problem.space.variables.length, 1);
+  await edit("one-axis.manifold", "lever.manifold", oneAxis.documentId, [
+    {
+      operation: "saveEngineeringProblem",
+      name: "Two axes",
+      space: next,
+      stress: axisPlan,
+      limits: extra.limits,
+      as: "two",
+    },
+    {
+      operation: "keepProblemDesign",
+      name: "Wider plate",
+      problem: "$two",
+      stress: true,
+      inputs: added.best.inputs,
+    },
+  ]);
+  const reopened = run(["design-space", "lever.manifold"]);
+  assert.deepEqual(reopened.problems[0], screen.problems[0]);
+  assert.deepEqual(reopened.problems[1].stress, axisPlan);
+  assert.equal(reopened.scenarios.at(-1).label, "Wider plate");
+  for (const value of [
+    false,
+    { inputs: [x] },
+    { inputs: [y], ranges: [{ input: y, low: 19, high: 23 }] },
+  ]) {
+    await writeFile(file("lever.json"), JSON.stringify(value));
+    run([...levers, "--lever-options", "lever.json"], 2);
+  }
   for (const args of [
+    ["--levers"],
+    ["--adaptive", "8", "--lever-options", "lever.json"],
     ["--stress"],
     ["--improvements"],
     ["--adaptive", "8", "--expansion", "0.1"],

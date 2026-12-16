@@ -19,12 +19,14 @@ import type {
 } from "../designImprovements.worker";
 import { studyWorkerPage } from "./studyWorkerPage";
 import { display, fmt, shown } from "./designFormatting";
+import { DesignLevers } from "./DesignLevers";
+import type { LeverRow } from "../designLevers";
 import "../styles/designImprovements.css";
 
 type Scan = ReturnType<typeof findDesignImprovements>;
 type Row = Scan["rows"][number];
 type Axis = ReturnType<typeof designSpaceOptions>["inputs"][number];
-type Props = {
+export type ImprovementProps = {
   page: Page;
   space: DesignSpace;
   problem: DesignProblem;
@@ -36,14 +38,14 @@ type Props = {
   stale: boolean;
   close: () => void;
   accept: (
-    change: DesignChange,
+    change: DesignChange | LeverRow,
     copyName: string,
     design?: { name: string; inputs: Record<string, number> },
   ) => void;
 };
 
 function useScan(
-  { page, space, result, stress, limits, stale }: Props,
+  { page, space, result, stress, limits, stale }: ImprovementProps,
   options?: ImprovementOptions,
 ) {
   const [answer, set] = useState<{
@@ -130,28 +132,11 @@ function Proposal({
 }: {
   row: Row;
   axis: Axis;
-  source: Props;
+  source: ImprovementProps;
 }) {
-  const { page, problem, limits, defaultName, accept } = source;
+  const { problem, limits } = source;
   const { label, change, exact, amount } = describe(row, axis);
-  const [copy, setCopy] = useState(defaultName);
-  const [name, rename] = useState(() => proposalName(page, label));
-  const [saving, save] = useState(false);
-  const [error, report] = useState("");
   const { witness } = row;
-  const submit = (keep: boolean) => {
-    try {
-      accept(
-        row,
-        copy.trim(),
-        keep && witness
-          ? { name: name.trim(), inputs: witness.inputs }
-          : undefined,
-      );
-    } catch (e) {
-      report((e as Error).message);
-    }
-  };
   return (
     <section aria-label="Proposed change">
       <h3>{label}</h3>
@@ -213,7 +198,47 @@ function Proposal({
             : "None of the resolved designs met all checks and filters with this change."}
         </div>
       )}
-      {saving && witness ? (
+      <ProposalActions
+        source={source}
+        row={row}
+        label={label}
+        inputs={witness?.inputs}
+      />
+    </section>
+  );
+}
+
+function ProposalActions({
+  source,
+  row,
+  label,
+  inputs,
+}: {
+  source: ImprovementProps;
+  row: Row | LeverRow;
+  label: string;
+  inputs?: Record<string, number>;
+}) {
+  const { page, defaultName, accept } = source;
+  const action = "kind" in row ? "Try change" : "Try input";
+  const [copy, setCopy] = useState(defaultName);
+  const [name, rename] = useState(() => proposalName(page, label));
+  const [saving, save] = useState(false);
+  const [error, report] = useState("");
+  const submit = (keep: boolean) => {
+    try {
+      accept(
+        row,
+        copy.trim(),
+        keep && inputs ? { name: name.trim(), inputs } : undefined,
+      );
+    } catch (e) {
+      report((e as Error).message);
+    }
+  };
+  return (
+    <>
+      {saving && inputs ? (
         <form
           className="ds-stack"
           onSubmit={(e) => {
@@ -240,8 +265,8 @@ function Proposal({
             />
           </label>
           <small>
-            Save the changed assumption in a new problem and keep this exact
-            design as a separate scenario.
+            Save the study settings in a new problem and keep this exact design
+            as a separate scenario.
           </small>
           <div className="dw-actions">
             <button
@@ -270,20 +295,20 @@ function Proposal({
               disabled={!row.tested}
               onClick={() => submit(false)}
             >
-              Try change
+              {action}
             </button>
-            {witness && (
+            {inputs && (
               <button onClick={() => save(true)}>Save copy &amp; design</button>
             )}
           </div>
           <small>
-            Try change runs a new search in a temporary copy. It may sample
+            {action} runs a new search in a temporary copy. It may sample
             different designs. The original stays unchanged.
           </small>
         </>
       )}
       {error && <div role="alert">{error}</div>}
-    </section>
+    </>
   );
 }
 
@@ -294,7 +319,7 @@ function Results({
 }: {
   scan: Scan;
   axes: Map<string, Axis>;
-  source: Props;
+  source: ImprovementProps;
 }) {
   const [index, select] = useState(0);
   const row = scan.rows[index];
@@ -365,7 +390,7 @@ function Results({
   );
 }
 
-export function DesignImprovements(props: Props) {
+export function DesignImprovements(props: ImprovementProps) {
   const { space, inputs, stress, stale, close } = props;
   const dialog = useRef<HTMLDialogElement>(null);
   const settings = useRef<HTMLDetailsElement>(null);
@@ -384,7 +409,8 @@ export function DesignImprovements(props: Props) {
   const [enabled, setEnabled] = useState(() => new Set(axes.keys()));
   const [amount, setAmount] = useState("10");
   const [plan, run] = useState<ImprovementOptions | undefined>({});
-  const answer = useScan(props, plan);
+  const [other, showOther] = useState(false);
+  const answer = useScan(props, other ? undefined : plan);
   const expansion = amount.trim() ? Number(amount) / 100 : NaN;
   const eligible = (id: string) =>
     uncertain.has(id) || (expansion > 0 && variable.has(id));
@@ -408,9 +434,40 @@ export function DesignImprovements(props: Props) {
           <X size={16} />
         </button>
       </header>
-      <div className="di-body">
+      <div
+        className="dw-actions ds-switch dl-switch"
+        role="group"
+        aria-label="Improvement options"
+      >
+        <button aria-pressed={!other} onClick={() => showOther(false)}>
+          Bounds &amp; deviations
+        </button>
+        <button aria-pressed={other} onClick={() => showOther(true)}>
+          Other inputs
+        </button>
+      </div>
+      <div className="di-body" key={String(other)}>
         {stale ? (
           <div role="alert">The worksheet changed. Reopen Design Explorer.</div>
+        ) : other ? (
+          Object.keys(props.limits).length ? (
+            <DesignLevers
+              source={props}
+              actions={(row, reading) => (
+                <ProposalActions
+                  source={props}
+                  row={row}
+                  label={row.name}
+                  inputs={reading?.match ? reading.inputs : undefined}
+                />
+              )}
+            />
+          ) : (
+            <div role="status">
+              Set a goal limit in Design Explorer to see which other inputs
+              could help you meet it.
+            </div>
+          )
         ) : (
           <>
             <div>

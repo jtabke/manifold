@@ -152,7 +152,7 @@ export function canvasTools(
           designExplorer: {
             type: "object",
             description:
-              "Use options:true to discover worksheet inputs, outputs and checks. Supply a saved problem ID, plot ID or proposed space to explore shared dependencies, possible relief and paged matching designs, frontier and near misses. Read baseline to check the current design across all cases. If gridIssue prevents a grid preview, use adaptive with a problem or space. Add adaptive.stress:true to evaluate the saved stress plan or supply a preview plan. Add adaptive.improvements:true to test changes to one bound or deviation range at a time when there are no all-case matches. Check passesAll before keeping a design.",
+              "Use options:true to discover worksheet inputs, outputs and checks. Supply a saved problem ID, plot ID or proposed space to explore shared dependencies, possible relief and paged matching designs, frontier and near misses. Read baseline to check the current design across all cases. If gridIssue prevents a grid preview, use adaptive with a problem or space. Add adaptive.stress:true to evaluate the saved stress plan or supply a preview plan. Add adaptive.improvements:true to test changes to one bound or deviation range at a time when there are no all-case matches. Add adaptive.levers:true to screen additional worksheet variables against active goal limits. Check passesAll before keeping a design.",
             properties: {
               options: {
                 description:

@@ -115,6 +115,12 @@ or recovering errors. For TypeScript integrations use the
    Verify revised assumptions independently. Preserve the original problem
    and limits. Save reviewed changes on a separate problem and use its alias
    with `keepProblemDesign`, exact `witness.inputs` and the same stress plan.
+   To test previously fixed inputs against the same goal limits, add
+   `--levers` or `adaptive.levers: true` to an adaptive run. Compare
+   `levers.baseline`, `partial` and each row's `best`, `reset` and `nearest`.
+   Confirm the new variable is physically controllable. Follow the
+   [expanded problem procedure](../../../docs/reference/cli.md#find-inputs-missing-from-an-adaptive-search)
+   to retain a reviewed match and recheck it under the same stress plan.
    For a direct outcome trial on the live canvas, inspect
    `attention.trialTarget` and `attention.exploration`. Replay both via
    `inspect_canvas` with the exploration's display-only `focus` flag removed.
