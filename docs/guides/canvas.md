@@ -1098,6 +1098,35 @@ You can change either design, the case, result, direction, target or range.
   reruns them on the current model when reopened. Save a live trial as a
   candidate first if you want to keep that pair.
 
+### Find decisions that change only when assumptions move together
+
+Choose **Interactions** beside **Crossovers** in Trade space. The scan
+looks for changes in which design leads, which passes its checks and
+which meets the target. It starts with editable inputs shared by both
+designs within the study or suggested ranges. An input overridden in
+every selected case cannot contribute to the scan.
+
+Select a finding in **Combined effects**. The outlined cell is the exact
+sample. Use the arrow keys or drag to compare nearby cells. For a pair,
+compare the reference, each change alone and both together. For **3+
+inputs**, the map shows two axes and holds the other changes fixed.
+The reference on that map includes the held values. The finding compares
+against the original designs and checks every smaller combination at the
+reported values. Choose a row under **Undo one change** to see what
+happens if just that input returns to its original value.
+
+To explore your own combination, choose two axes, edit the ranges and grid,
+then choose **Hold another input** for each additional assumption. Select
+a held input in an axis menu to swap it with the plotted variable at the
+current cell. **Try A** and **Try B** preview the complete assignment.
+**Save investigation** keeps the axes, ranges, resolution and held values
+so you can rerun the map on the current worksheet.
+
+The search probes a finite set of directions and scales. Verifying a group
+of four changes requires checking 15 smaller combinations, including the
+baseline. Larger groups cost more. A scan can miss other interactions
+even if it stays within the evaluation budget.
+
 ### Compare robustness under input variation
 
 In **Focus → Candidates → Trade space**, choose a saved stress test, then

@@ -17,20 +17,27 @@ import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import { ancestors, project } from "./worksheetProjection.ts";
 
-export type CrossoverRequest = {
+export type InteractionRequest = {
   plot: string;
   caseIndex: number | "all";
   pair: [string, string];
   output: string;
   outputUnit?: string;
   mode: "min" | "max";
+  target?: number;
+};
+type Sweep = {
   input: string;
   low: number;
   high: number;
   unit: string;
   samples: number;
-  target?: number;
 };
+export type CrossoverRequest = InteractionRequest &
+  Sweep & {
+    second?: Sweep;
+    held?: { input: string; value: number; unit: string }[];
+  };
 
 export type CrossoverReading = {
   value: number | null;
@@ -158,51 +165,39 @@ function transitions(
   return events;
 }
 
-/** Compare fixed designs at the same absolute input. Saved case overrides
- * apply last, even when they fix the entire axis. No optimizer or other
- * worksheet input moves. Checks, target and objective rank are independent. */
-export function prepareCrossover(
+const axisFields = ["input", "unit", "low", "high", "samples"];
+function fields(obj: unknown, allowed: string[]) {
+  return (
+    !!obj &&
+    typeof obj === "object" &&
+    !Array.isArray(obj) &&
+    Object.keys(obj).every((k) => allowed.includes(k))
+  );
+}
+
+// Compile once for the pair. Discovery can then evaluate different subsets
+// of inputs against the very same cases and validation as an explicit map.
+function comparison(
   page: Page,
   ids: readonly string[],
-  request: CrossoverRequest,
+  request: InteractionRequest,
   trial?: Page,
+  sweep = false,
 ) {
   if (
-    !request ||
-    typeof request !== "object" ||
-    Array.isArray(request) ||
-    Object.keys(request).some(
-      (k) =>
-        ![
-          "plot",
-          "caseIndex",
-          "pair",
-          "output",
-          "outputUnit",
-          "mode",
-          "input",
-          "low",
-          "high",
-          "unit",
-          "samples",
-          "target",
-        ].includes(k),
-    )
+    !fields(request, [
+      "plot",
+      "caseIndex",
+      "pair",
+      "output",
+      "outputUnit",
+      "mode",
+      "target",
+      ...(sweep ? [...axisFields, "second", "held"] : []),
+    ])
   )
     throw Error("Choose a crossover study and its settings.");
-  const {
-    plot,
-    caseIndex,
-    pair,
-    output,
-    mode,
-    input,
-    low,
-    high,
-    unit,
-    samples,
-    target,
-  } = request;
+  const { plot, caseIndex, pair, output, mode, target } = request;
   const headers = candidateHeaders(page, ids, trial);
   if (!Array.isArray(pair) || pair.length !== 2 || pair[0] === pair[1])
     throw Error("Choose two distinct designs for comparison.");
@@ -236,54 +231,23 @@ export function prepareCrossover(
   const limit = crossoverSampleLimit(cases.length, space.requirements.length);
   if (limit < 2)
     throw Error("Choose fewer cases or requirements for this comparison.");
-  if (!Number.isInteger(samples) || samples < 2 || samples > limit)
-    throw Error(`Choose 2–${limit} whole samples for this crossover.`);
-  const driver = inputs.find((a) => a.input === input);
-  if (!driver)
-    throw Error(
-      "Choose an unlocked input upstream of the output or study checks.",
-    );
-  if (driver.unit !== unit)
-    throw Error("Use the worksheet input's authored unit.");
-  const authored = worksheetInputUnit(
-    p.statements.get(input),
-    responseQuantity(p, input)!,
+  const varied = new Set(cases.flatMap((c) => Object.keys(c.inputs)));
+  const candidates = designs.map(({ id }) =>
+    id === "trial" ? trial! : scenarioPage(page, id),
   );
-  if (
-    !validBounds(low, high) ||
-    !validBounds(authored.toBase(low), authored.toBase(high))
-  )
-    throw Error("Set finite increasing bounds for this crossover.");
-
-  const grid = { id: input, low, high, steps: samples };
-  const values = Array.from({ length: samples }, (_, i) => coordinate(grid, i));
-  const toBase = (value: number) =>
-    value === driver.current
-      ? responseQuantity(p, input)!.value
-      : authored.toBase(value);
-  for (let i = 1; i < values.length; i++) {
-    if (!(toBase(values[i]) > toBase(values[i - 1])))
-      throw Error("Use bounds with enough precision for distinct samples.");
-  }
-  const overrides = cases
-    .filter((c) => Object.hasOwn(c.inputs, input))
-    .map((c) => c.name);
-  const varied = new Set([
-    input,
-    ...cases.flatMap((c) => Object.keys(c.inputs)),
-  ]);
-  const evaluators = designs.map(({ id, label }) => {
-    const design = id === "trial" ? trial! : scenarioPage(page, id);
-    const candidate = project(design);
+  const projections = candidates.map((design) => project(design));
+  const compatible = (candidate: typeof p, key: string) =>
+    candidate.kinds[key] === "quantity" &&
+    candidate.statements.get(key)?.name === p.statements.get(key)?.name &&
+    sameResponseUnits(
+      responseQuantity(candidate, key),
+      responseQuantity(p, key),
+    );
+  const evaluators = candidates.map((design, i) => {
+    const candidate = projections[i];
+    const { label } = designs[i];
     for (const key of varied) {
-      if (
-        candidate.kinds[key] !== "quantity" ||
-        candidate.statements.get(key)?.name !== p.statements.get(key)?.name ||
-        !sameResponseUnits(
-          responseQuantity(candidate, key),
-          responseQuantity(p, key),
-        )
-      )
+      if (!compatible(candidate, key))
         throw Error(
           "Resolve the swept input and case overrides in compatible units for " +
             label +
@@ -295,14 +259,14 @@ export function prepareCrossover(
       { ...space, objective: { id: output, mode }, objectives: undefined },
       p,
     );
-    return (base: number): CrossoverReading => {
+    return (assignments: Record<string, number>): CrossoverReading => {
       let pass: boolean | null = true,
         issue: string | undefined;
       let worst: number | undefined,
         caseName = "";
       let missing: CrossoverReading | undefined;
       for (const c of cases) {
-        const result = solve({ [input]: base, ...c.inputs }, c.name);
+        const result = solve({ ...assignments, ...c.inputs }, c.name);
         for (const check of result.checks) {
           if (
             check.pass === true ||
@@ -335,9 +299,11 @@ export function prepareCrossover(
     };
   });
 
-  const sample = (value: number): CrossoverPoint => {
-    const base = toBase(value);
-    const readings = evaluators.map((read) => read(base));
+  const evaluate = (
+    assignments: Record<string, number>,
+    value = 0,
+  ): CrossoverPoint => {
+    const readings = evaluators.map((read) => read(assignments));
     const [a, b] = readings.map((r) => r.value);
     const leader =
       a === null || b === null || a === b
@@ -347,16 +313,194 @@ export function prepareCrossover(
           : 1;
     return { value, readings, leader };
   };
+
+  const byInput = new Map(inputs.map((i) => [i.input, i]));
+  function resolve(input: string) {
+    const option = byInput.get(input);
+    if (
+      !option ||
+      !projections.every((candidate) => compatible(candidate, input))
+    )
+      return;
+    const current = responseQuantity(p, input)!;
+    const authored = worksheetInputUnit(p.statements.get(input), current);
+    const [a, b] = projections.map(
+      (candidate) => responseQuantity(candidate, input)!.value,
+    );
+    const shared = a === b;
+    const reference = shared ? a : current.value;
+    const anchor = authored.fromBase(reference);
+    const toBase = (value: number) =>
+      value === anchor
+        ? reference
+        : value === option.current
+          ? current.value
+          : authored.toBase(value);
+    const overrides = cases
+      .filter((c) => Object.hasOwn(c.inputs, input))
+      .map((c) => c.name);
+    return {
+      option: { ...option, current: anchor },
+      shared,
+      toBase,
+      overrides,
+    };
+  }
   return {
-    input: { label: driver.label, unit },
     output: axis,
     designs,
-    overrides,
-    values,
-    toBase,
-    sample,
     limit,
     cases: cases.length,
+    inputs,
+    resolve,
+    evaluate,
+  };
+}
+
+/** Shared, in-range assumptions give discovery a real unperturbed anchor.
+ * Sweeping a variable that distinguishes the two candidates would collapse
+ * the very decision the scan is meant to explain. */
+export function prepareInteractionSampler(
+  page: Page,
+  ids: readonly string[],
+  request: InteractionRequest,
+  trial?: Page,
+) {
+  const plan = comparison(page, ids, request, trial);
+  const axes = new Map<string, (value: number) => number>();
+  const inputs = plan.inputs.flatMap(({ input }) => {
+    const axis = plan.resolve(input);
+    if (!axis?.shared || axis.overrides.length === plan.cases) return [];
+    const { current, low, high } = axis.option;
+    if (!Number.isFinite(current) || current < low || current > high) return [];
+    axes.set(input, axis.toBase);
+    return [axis.option];
+  });
+  const sample = (values: Record<string, number>) => {
+    const assignments: Record<string, number> = Object.create(null);
+    for (const [id, value] of Object.entries(values)) {
+      const convert = axes.get(id);
+      const base = convert && Number.isFinite(value) ? convert(value) : NaN;
+      if (!Number.isFinite(base))
+        throw Error("Use finite values for shared assumptions.");
+      assignments[id] = base;
+    }
+    return plan.evaluate(assignments);
+  };
+  return { inputs, limit: plan.limit, cases: plan.cases, sample };
+}
+
+/** Compare fixed designs at shared absolute values. Case overrides apply
+ * last. A map samples the design reference exactly when it fits alongside
+ * both endpoints and uses the closest endpoint otherwise. */
+export function prepareCrossover(
+  page: Page,
+  ids: readonly string[],
+  request: CrossoverRequest,
+  trial?: Page,
+) {
+  const plan = comparison(page, ids, request, trial, true);
+  const { limit, cases, output, designs } = plan;
+  const { second, held } = request;
+  if (second !== undefined && !fields(second, axisFields))
+    throw Error("Choose a valid second sweep.");
+  if (held !== undefined && (!second || !Array.isArray(held)))
+    throw Error("Hold additional inputs only on a two-axis map.");
+  if (second && request.samples * second.samples > limit)
+    throw Error(
+      "Reduce map samples to fit " +
+        limit +
+        " cells across these cases and checks.",
+    );
+  const overrides: string[] = [];
+  const seen = new Set<string>();
+  function axis(input: string, unit: string) {
+    if (seen.has(input)) throw Error("Use distinct swept and held inputs.");
+    seen.add(input);
+    const driver = plan.resolve(input);
+    if (!driver)
+      throw Error(
+        "Choose a compatible unlocked input upstream of the output or study checks.",
+      );
+    if (driver.option.unit !== unit)
+      throw Error("Use the worksheet input's authored unit.");
+    for (const name of driver.overrides)
+      overrides.push(second ? driver.option.label + " · " + name : name);
+    return driver;
+  }
+  function grid({ input, low, high, unit, samples }: Sweep) {
+    if (!Number.isInteger(samples) || samples < 2 || samples > limit)
+      throw Error(`Choose 2–${limit} whole samples for this crossover.`);
+    const {
+      option: { current, label },
+      toBase,
+    } = axis(input, unit);
+    if (!validBounds(low, high) || !validBounds(toBase(low), toBase(high)))
+      throw Error("Set finite increasing bounds for this crossover.");
+    const settings = { id: input, low, high, steps: samples };
+    const values = Array.from({ length: samples }, (_, i) =>
+      coordinate(settings, i),
+    );
+    let reference = 0;
+    if (second) {
+      const position = Math.round(
+        ((current - low) / (high - low)) * (samples - 1),
+      );
+      reference = Math.max(0, Math.min(samples - 1, position));
+      if (current > low && current < high && samples > 2) {
+        reference = Math.max(1, Math.min(samples - 2, reference));
+        values[reference] = current;
+      }
+    }
+    for (let i = 1; i < values.length; i++) {
+      if (
+        !(
+          values[i] > values[i - 1] && toBase(values[i]) > toBase(values[i - 1])
+        )
+      )
+        throw Error("Use bounds with enough precision for distinct samples.");
+    }
+    return { axis: { label, unit }, values, reference, toBase };
+  }
+  const x = grid(request),
+    y = second && grid(second);
+  const fixed: Record<string, number> = Object.create(null);
+  for (const item of held ?? []) {
+    if (
+      !fields(item, ["input", "unit", "value"]) ||
+      !Number.isFinite(item.value)
+    )
+      throw Error("Use finite held input values.");
+    const base = axis(item.input, item.unit).toBase(item.value);
+    if (!Number.isFinite(base))
+      throw Error("Held input exceeds the worksheet unit range.");
+    fixed[item.input] = base;
+  }
+  const assignments = (value: number, row?: number) => {
+    const values: Record<string, number> = {
+      ...fixed,
+      [request.input]: x.toBase(value),
+    };
+    if (y && second) {
+      if (row === undefined) throw Error("Choose a row on this map.");
+      values[second.input] = y.toBase(row);
+    }
+    return values;
+  };
+  return {
+    input: x.axis,
+    output,
+    designs,
+    overrides,
+    values: x.values,
+    toBase: x.toBase,
+    reference: x.reference,
+    second: y,
+    assignments,
+    sample: (value: number, row?: number) =>
+      plan.evaluate(assignments(value, row), value),
+    limit,
+    cases,
   };
 }
 
@@ -366,6 +510,8 @@ export function candidateCrossover(
   request: CrossoverRequest,
   trial?: Page,
 ): CrossoverResult {
+  if (request?.second !== undefined)
+    throw Error("Use an interaction map for a second input.");
   const {
     input,
     output,
@@ -378,7 +524,7 @@ export function candidateCrossover(
     cases,
   } = prepareCrossover(page, ids, request, trial);
   const { mode, target } = request;
-  const points = values.map(sample);
+  const points = values.map((value) => sample(value));
   let events = transitions(points, mode, target);
   // Refine both sides of a tied interval, sharing every midpoint across
   // objectives and checks. Never interpolate through a gap or extrapolate.
@@ -422,9 +568,10 @@ export function crossoverPoint(
   request: CrossoverRequest,
   value: number,
   trial?: Page,
+  y?: number,
 ): Record<string, number> {
-  const { input, pair, low, high } = request;
-  const { toBase } = prepareCrossover(
+  const { pair, low, high } = request;
+  const plan = prepareCrossover(
     page,
     pair.filter((d) => d !== "trial"),
     request,
@@ -434,7 +581,12 @@ export function crossoverPoint(
     !pair.includes(id) ||
     !Number.isFinite(value) ||
     value < low ||
-    value > high
+    value > high ||
+    (plan.second
+      ? y === undefined ||
+        !plan.values.includes(value) ||
+        !plan.second.values.includes(y)
+      : y !== undefined)
   )
     throw Error("Choose a design and value from this crossover.");
   // Reuse the normal scenario validation for a live trial as well. Changing
@@ -447,7 +599,7 @@ export function crossoverPoint(
   const values = Object.fromEntries(
     candidatePoint(source, id).map((p) => [p.input, p.value]),
   );
-  values[input] = toBase(value);
+  Object.assign(values, plan.assignments(value, y));
   const replay = project(
     previewValues(
       page,

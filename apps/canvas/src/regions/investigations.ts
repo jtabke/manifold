@@ -55,7 +55,13 @@ export function studyReferences(
       ...(study?.stress?.ranges.map((r) => r.input) ?? []),
       ...(study?.investigations ?? []).flatMap(({ request: r }) => [
         r.output!,
-        ...("pair" in r ? [r.input] : r.ranges.map((v) => v.input)),
+        ...("pair" in r
+          ? [
+              r.input,
+              ...(r.second ? [r.second.input] : []),
+              ...(r.held ?? []).map((h) => h.input),
+            ]
+          : r.ranges.map((v) => v.input)),
         ...("from" in r ? r.inputs.map((v) => v.input) : []),
       ]),
       ...(study?.space

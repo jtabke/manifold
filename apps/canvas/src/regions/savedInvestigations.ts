@@ -112,7 +112,32 @@ function checkSettings(item: InvestigationSettings, stored: boolean) {
         "outputUnit",
         "mode",
         "pair",
+        "second",
+        "held",
       ]) ||
+      (r.second !== undefined &&
+        (!keys(r.second, ["input", "low", "high", "unit", "samples"]) ||
+          !text(r.second.input) ||
+          r.second.input === r.input ||
+          typeof r.second.unit !== "string" ||
+          !Number.isFinite(r.second.low) ||
+          !Number.isFinite(r.second.high) ||
+          r.second.low >= r.second.high ||
+          !Number.isSafeInteger(r.second.samples) ||
+          r.second.samples < 2)) ||
+      (r.held !== undefined &&
+        (!r.second ||
+          !Array.isArray(r.held) ||
+          r.held.some(
+            (h) =>
+              !keys(h, ["input", "unit", "value"]) ||
+              !text(h.input) ||
+              typeof h.unit !== "string" ||
+              !Number.isFinite(h.value),
+          ) ||
+          new Set([r.input, r.second.input, ...r.held.map((h) => h.input)])
+            .size !==
+            r.held.length + 2)) ||
       !text(r.plot) ||
       !text(r.input) ||
       !text(r.output) ||
@@ -220,7 +245,9 @@ export function validateInvestigationIds(
         !ids.every(validId) ||
         !validId(r.output) ||
         ("pair" in r
-          ? !validId(r.input)
+          ? !validId(r.input) ||
+            (r.second && !validId(r.second.input)) ||
+            r.held?.some((h) => !validId(h.input))
           : !r.ranges.every((v) => validId(v.input))) ||
         ("from" in r && !r.inputs.every((v) => validId(v.input))),
     ) ||
@@ -241,6 +268,8 @@ function validateLive(page: Page, ids: string[], request: Request) {
     return {
       ...request,
       pair: [...request.pair] as [string, string],
+      ...(request.second ? { second: { ...request.second } } : {}),
+      ...(request.held ? { held: request.held.map((h) => ({ ...h })) } : {}),
       outputUnit: output.unit,
     };
   }

@@ -149,7 +149,7 @@ export function useCandidateShelf({
     | undefined
   >(undefined);
   const crossover = useRef<
-    { request: CrossoverRequest; value: number } | undefined
+    { request: CrossoverRequest; value: number; y?: number } | undefined
   >(undefined);
   const assumptions = useRef<AssumptionRequest | undefined>(undefined);
   const robustRequest = useRef<RobustSearchRequest | undefined>(undefined);
@@ -392,15 +392,17 @@ export function useCandidateShelf({
     design: 0 | 1,
     request: CrossoverRequest,
     value: number,
+    y?: number,
   ) => {
     check();
     if (
       crossover.current?.request !== request ||
-      crossover.current.value !== value
+      crossover.current.value !== value ||
+      crossover.current.y !== y
     )
       throw Error("Review the current comparison before trying this sample.");
     const from = request.pair[design];
-    const points = crossoverPoint(page, from, request, value, visibleTrial);
+    const points = crossoverPoint(page, from, request, value, visibleTrial, y);
     explore(points, request.input, { from, output: request.output });
   };
   const tryRobust = (

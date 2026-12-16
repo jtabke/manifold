@@ -1977,7 +1977,7 @@ remain available. Undo restores the removed problem.
 
 A named problem provides the cases and requirements for other studies.
 Use its ID in the existing `plot` field of `candidates.tradeSpace.scope`,
-`crossoverOptions`, `crossover`, `robustnessInputs`, `robustness`, `robustSearch`, `assumptionDiscovery`,
+`crossoverOptions`, `interactions`, `combinations`, `crossover`, `robustnessInputs`, `robustness`, `robustSearch`, `assumptionDiscovery`,
 `jointTargetInputs` and the `study` of joint target, sensitivity and boundary
 requests. These requests use their own goals and settings. Discover both
 problem and plot IDs in `candidates.studies`. Operations on actual plots,
@@ -2384,6 +2384,77 @@ a trial. Review `exploration.trial.keepInputs` before proposing
 from these assignments. Recheck scoped results independently of the
 nominal worksheet preview.
 
+### Discover joint changes and replay a decision map
+
+Read `capabilities.canvas.interactions`. In `inspect_canvas`, use
+`candidates.interactions` to look for changes that occur when two inputs
+move together but neither move alone has that effect. Use
+`candidates.combinations` for three or more shared inputs. Both accept
+the same settings. For example, start with a pair search.
+
+```json
+{
+  "candidates": {
+    "ids": ["original", "alternative-id"],
+    "interactions": {
+      "plot": "problem-id",
+      "caseIndex": 0,
+      "pair": ["original", "alternative-id"],
+      "output": "power-id",
+      "outputUnit": "W",
+      "mode": "max",
+      "target": 24
+    }
+  }
+}
+```
+
+Discovery uses compatible, editable inputs with a shared value inside
+their bounds. It skips inputs fixed in every selected case. Check
+`evaluations`, `truncated` and the paged `findings.items` list.
+A scan samples a finite set of changes. Even a completed scan can miss
+a reversal between its probes.
+
+- For pairs, `total` counts eligible pairs and `tested` counts pairs
+  probed. Check `kind` for a change in the leading output (`lead`),
+  requirements (`check`) or threshold (`target`). The latter two refer
+  to the design at the zero-based `design` index in `pair`.
+- For larger combinations, `inputs` counts eligible inputs and `tested`
+  counts distinct probes with at least three changes. Inspect each
+  finding's `changes`, `baseline` and `combined`. Each `without[i]`
+  omits just `changes[i]`. The solver verifies that every proper subset
+  keeps the original outcome for the reported event at these sampled
+  values. `verifiedSubsets` includes the baseline and excludes the full
+  combination. Other outcomes can change independently.
+
+To reproduce a finding, pass its `request` as `candidates.crossover`
+with the same `ids` and any trial exploration. A map adds
+`second: {input, low, high, unit, samples}` to a one-axis crossover.
+Optional `held: [{input, value, unit}]` fixes additional shared values
+throughout the grid. Preserve these assignments for a larger combination.
+The map reference includes them, so consult the finding's `baseline`
+for the unchanged designs. Use distinct input IDs and authored units.
+Case overrides still apply. To define a different map, choose axes and
+bounds from `crossoverOptions.inputs.items`. Keep the product of sample
+counts within the study evaluation budget.
+
+Page `xs.items`, `ys.items` and `points.items` independently using
+`offset` and `limit`. A map returns cells in row order with X varying
+fastest. Each cell includes X as `value`, Y as `y` and readings in pair
+order. `reference.x` and `reference.y` are zero-based axis indices.
+For a map with at least three samples per axis, an in-range shared value
+is included exactly. If the designs differ on an axis, its reference
+uses the working worksheet. Out-of-range references use the nearest
+endpoint. Check the actual axis arrays before drawing conclusions.
+
+For the open map, read `attention.candidateShelf.crossover`,
+`crossoverValue` and `crossoverY`. Pass
+`candidates.crossoverPoint: {design, value, y}` with the exact coordinates
+from one sampled cell or a finding's `x` and `y`. Replay the returned
+`exploration` to preview both inputs and the held assignments. Use
+`saveInvestigation` with the map request to save its settings. Re-run
+discovery to check the joint effect after worksheet changes.
+
 ### Compare candidate robustness
 
 Use `inspect_canvas` with `candidates.ids` and
@@ -2635,7 +2706,7 @@ and `issue`. Review missing designs, changed units or missing cases before
 repairing it. Do not silently substitute a different case.
 
 For a crossover, read the [sampled points and events](#find-when-two-designs-change-rank)
-directly. For the other summaries, pass the saved IDs and a copy
+or [decision map](#discover-joint-changes-and-replay-a-decision-map) directly. For the other summaries, pass the saved IDs and a copy
 of the request without `from`, `inputs` and `expansion` to
 `candidates.robustness`. Read each row's `overall.pass`, `overall.worst`
 and `overall.caseName`. The case identifies the least favorable output
@@ -2664,7 +2735,8 @@ a comparison of two designs with the same voltage deviations.
 ```
 
 - For a crossover, use the complete `crossover` settings as `request` with
-  both saved designs in `ids`. Saving records the output unit. Save a live
+  both saved designs in `ids`. For a map include `second` and any `held`
+  settings. Saving records the output unit. Save a live
   trial separately first and replace `"trial"` in `pair` with its saved ID.
 - For a search, add `from` and `inputs` to the request. For assumption
   discovery, also include `expansion`. Use a saved scenario ID in `ids`

@@ -77,7 +77,27 @@ function investigationSummary(
       r.pair.join(" vs "),
       r.mode + " " + (symbol(r.output) || r.output),
       (symbol(r.input) || r.input) + " " + r.low + "–" + r.high + " " + r.unit,
-      r.samples + " initial samples",
+      ...(r.second
+        ? [
+            (symbol(r.second.input) || r.second.input) +
+              " " +
+              r.second.low +
+              "–" +
+              r.second.high +
+              " " +
+              r.second.unit,
+            r.samples + " × " + r.second.samples + " samples",
+            ...(r.held ?? []).map(
+              (h) =>
+                "Hold " +
+                (symbol(h.input) || h.input) +
+                " at " +
+                h.value +
+                " " +
+                h.unit,
+            ),
+          ]
+        : [r.samples + " initial samples"]),
     );
     if (r.target !== undefined)
       parts.push("target " + r.target + " " + (r.outputUnit ?? ""));

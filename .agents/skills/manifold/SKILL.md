@@ -142,6 +142,18 @@ or recovering errors. For TypeScript integrations use the
    exact sampled value. Replay the returned `crossoverPoint.exploration`
    before a reviewed scenario save. To keep settings only, use
    `saveInvestigation` with two saved designs and the crossover request.
+   For joint changes, inspect `capabilities.canvas.interactions`. Pass
+   `candidates.ids` with `candidates.interactions:{plot,caseIndex,pair,output,mode}`
+   for pairs or `candidates.combinations` with the same settings for three
+   or more inputs. Optionally include `outputUnit` and `target`. Check
+   coverage, `truncated` and `findings.items`. Compare a combination's
+   `baseline`, `combined`, `without` and `verifiedSubsets` for the reported
+   change. Replay a finding's `request` under `candidates.crossover` with
+   `second` and any `held` inputs intact. Page map cells in `points.items`
+   and pass `candidates.crossoverPoint:{design,value,y}` with the exact
+   sampled coordinates. For a live map use `attention.candidateShelf`
+   fields `crossover`, `crossoverValue` and `crossoverY`. Save the map
+   settings with `saveInvestigation`. The scan can miss other changes.
    On the live canvas, use MCP `inspect_canvas` with `{"xray":{"id":"OBJECT_ID"}}`
    to follow dependencies and checks through folded math. Pass a returned row ID to
    continue. These values describe the active worksheet scenario, not a plot probe.

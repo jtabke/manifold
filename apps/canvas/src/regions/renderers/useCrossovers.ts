@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import type { Page } from "../document";
-import type { CrossoverRequest } from "../candidateCrossover";
 import type { CrossoverJob, CrossoverReply } from "../crossover.worker";
 import { studyContext } from "../studySpace";
 import { studyWorkerPage } from "./studyWorkerPage";
@@ -11,7 +10,7 @@ type Results = Map<string, CrossoverReply>;
 const cache = new WeakMap<Page, WeakMap<Page, Results>>();
 export function useCrossovers(
   page: Page,
-  requests: CrossoverRequest[],
+  requests: CrossoverJob["requests"],
   trial?: Page,
 ) {
   const signature = JSON.stringify(requests);
@@ -77,7 +76,7 @@ export function useCrossovers(
         worker.onmessage = ({ data }: MessageEvent<CrossoverReply>) => {
           if (!active) return;
           series.set(data.key, data);
-          if (data.result) {
+          if (!data.error) {
             recent.set(data.key, data);
             if (recent.size > 32) recent.delete(recent.keys().next().value!);
           }

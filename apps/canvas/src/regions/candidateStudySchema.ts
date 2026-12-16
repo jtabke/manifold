@@ -119,10 +119,10 @@ export const candidateDiscovery = {
   },
   required: [...candidateSearch.required, "expansion"],
 };
-export const candidateCrossover = {
+export const candidateInteractions = {
   type: "object",
   description:
-    "Sweep a shared assumption across two designs. Set low and high in the input's authored unit. The optional target uses the displayed output unit. Case overrides take precedence. Page points.items and events.items with offset and limit.",
+    "Search pairs of shared inputs for a change in leader, check or target missed by moving either input alone. Page findings.items and use each request as crossover for the map.",
   properties: {
     ...candidateScope.properties,
     pair: {
@@ -137,28 +137,59 @@ export const candidateCrossover = {
     output: worksheetObject.properties.id,
     outputUnit: { type: "string", maxLength: 160 },
     mode: { type: "string", enum: ["min", "max"] },
+    target: { type: "number" },
+  },
+  required: ["plot", "caseIndex", "pair", "output", "mode"],
+  additionalProperties: false,
+};
+
+export const candidateCombinations = {
+  ...candidateInteractions,
+  description:
+    "Search combinations of shared inputs for a joint change. Page findings.items and inspect changes, baseline, combined, without and verifiedSubsets. Replay request as crossover, retaining held inputs.",
+};
+
+const crossoverAxis = {
+  ...targetInputs.items,
+  properties: {
     ...targetInputs.items.properties,
     samples: {
       type: "integer",
       minimum: 2,
       maximum: 5000,
       description:
-        "Initial sample count. The maximum falls with more selected cases or checks. Start with 9 samples per input.",
+        "Initial count on a sweep or axis length on a map. The product of map axis lengths must fit the budget for the selected cases and checks.",
     },
-    target: { type: "number" },
   },
-  required: [
-    "plot",
-    "caseIndex",
-    "pair",
-    "output",
-    "mode",
-    "input",
-    "low",
-    "high",
-    "unit",
-    "samples",
-  ],
+  required: [...targetInputs.items.required, "unit", "samples"],
+};
+
+export const candidateCrossover = {
+  type: "object",
+  description:
+    "Sweep a shared assumption across two designs, or include second to map two assumptions together. Bounds and held values use authored units. Target uses the displayed output unit. Case overrides take precedence. Page points.items and, on one-axis sweeps, events.items.",
+  properties: {
+    ...candidateInteractions.properties,
+    ...crossoverAxis.properties,
+    second: crossoverAxis,
+    held: {
+      type: "array",
+      description:
+        "Additional shared inputs fixed in every cell of this map. Use distinct IDs outside the two axes.",
+      items: {
+        type: "object",
+        properties: {
+          input: worksheetObject.properties.id,
+          value: { type: "number" },
+          unit: targetInputs.items.properties.unit,
+        },
+        required: ["input", "value", "unit"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: [...candidateInteractions.required, ...crossoverAxis.required],
+  anyOf: [{ not: { required: ["held"] } }, { required: ["second"] }],
   additionalProperties: false,
 };
 

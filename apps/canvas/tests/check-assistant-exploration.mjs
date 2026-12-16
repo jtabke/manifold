@@ -4,6 +4,7 @@ import { canvasTools } from "../../assistant/src/canvas-tools.mjs";
 import { assistantReviewChanges } from "../src/regions/assistantReview.ts";
 import { createCanvasAssistant } from "../src/regions/assistant.ts";
 import { createMcpCanvas } from "../src/regions/mcp.ts";
+import { setDesignSpace } from "../src/regions/designSpaceEdits.ts";
 import { RegionSession } from "../src/regions/document.ts";
 import {
   activeExploration,
@@ -214,6 +215,33 @@ try {
   assert.match(
     caps.crossover,
     /crossoverOptions.*candidates.crossover.*attention.candidateShelf.crossover.*points.items.*events.items.*fromScenario.*saveInvestigation/,
+  );
+  for (const name of ["interactions", "combinations"]) {
+    assert.deepEqual(shelf.properties[name].required, [
+      "plot",
+      "caseIndex",
+      "pair",
+      "output",
+      "mode",
+    ]);
+    assert.equal(shelf.properties[name].additionalProperties, false);
+  }
+  assert.deepEqual(crossoverSchema.properties.second.required, [
+    "input",
+    "low",
+    "high",
+    "unit",
+    "samples",
+  ]);
+  assert.deepEqual(crossoverSchema.properties.held.items.required, [
+    "input",
+    "value",
+    "unit",
+  ]);
+  assert.equal(shelf.properties.crossoverPoint.properties.y.type, "number");
+  assert.match(
+    caps.interactions,
+    /candidates.interactions.*candidates.combinations.*verifiedSubsets.*crossoverPoint.*crossoverY/,
   );
   const assumptionSchema = shelf.properties.assumptionDiscovery;
   assert.deepEqual(assumptionSchema.required, [
@@ -2419,6 +2447,28 @@ try {
       trialReplay.rows.find((r) => r.id === power).trial.value,
       "12.5 W",
     );
+    const mapped = await read({
+      exploration,
+      candidates: {
+        ids: shelfState.scenarioIds,
+        crossover: {
+          ...crossover,
+          second: {
+            input: resistance,
+            low: 6,
+            high: 12,
+            unit: "ohm",
+            samples: 5,
+          },
+        },
+        crossoverPoint: { design: "trial", value: sample.value, y: 12 },
+      },
+    });
+    const mapTrial = (
+      await read({ exploration: mapped.candidates.crossoverPoint.exploration })
+    ).exploration.trial;
+    assert.equal(mapTrial.others.find((o) => o.input === resistance).value, 12);
+    assert.equal(mapTrial.others.find((o) => o.input === width).value, 4);
     const nominalHeld = await read({
       exploration: {
         ...exploration,
@@ -2440,6 +2490,7 @@ try {
     for (const invalid of [
       { design: "original", value: sample.value },
       { design: seed, value: 10.012345 },
+      { design: seed, value: sample.value, y: 1 },
       { design: seed, value: sample.value, apply: true },
     ]) {
       await assert.rejects(preview(invalid));
@@ -2840,6 +2891,197 @@ try {
 } finally {
   assistant.close();
   session.dispose();
+}
+// A two-input scan and a three-input combination both change the winner.
+// Keep the third move in the map and verify the cursor replays all three.
+{
+  const sheet = new RegionSession();
+  const [a, b, c, sign, metric] = [
+    "rise = 0",
+    "fall = 0",
+    "loss = 0",
+    "gain = 1",
+    "score = gain * (1.2 - rise - fall - loss)",
+  ].map((text) => {
+    const id = sheet.create();
+    assert.ok(sheet.write(id, text).ok, text);
+    return id;
+  });
+  const plot = sheet.addPlot(metric, a);
+  setDesignSpace(sheet, plot, {
+    variables: [a, b, c].map((id) => ({ id, low: 0, high: 1, steps: 3 })),
+    objective: { id: metric, mode: "max" },
+    requirements: [],
+    cases: [],
+  });
+  const other = sheet.saveScenario("Negative gain", [
+    { region: sign, text: "gain = -1" },
+  ]);
+  const ids = [sheet.state.active, other];
+  const settings = {
+    plot,
+    caseIndex: 0,
+    pair: ids,
+    output: metric,
+    mode: "max",
+  };
+  const before = sheet.document;
+  const beforePage = sheet.state;
+  const writer = createCanvasAssistant(sheet);
+  let cursor;
+  const reader = createMcpCanvas(
+    sheet,
+    { read: () => ({}) },
+    { inspect: () => ({ candidateShelf: cursor }) },
+    { scope: "read" },
+  );
+  try {
+    writer.begin("maps", "reviewed-edits");
+    const tool = (name, args = {}) => writer.tool("maps", name, args);
+    const inspect = (args) => reader.call("read", "inspect_canvas", args);
+    const read = async (request, options = {}) =>
+      (await inspect({ candidates: { ids, ...request }, ...options }))
+        .candidates;
+    const { interactions, combinations } = await read({
+      interactions: settings,
+      combinations: settings,
+    });
+    assert.equal(interactions.total, 3);
+    assert.equal(interactions.tested, 3);
+    assert.equal(interactions.truncated, false);
+    const pair = interactions.findings.items.find((f) => f.kind === "lead");
+    assert.ok(pair);
+    assert.equal(combinations.inputs, 3);
+    const triple = combinations.findings.items.find((f) => f.kind === "lead");
+    assert.equal(triple.verifiedSubsets, 7);
+    assert.equal(triple.changes.length, 3);
+    assert.equal(triple.baseline.leader, 0);
+    assert.equal(triple.combined.leader, 1);
+    assert.deepEqual(
+      triple.without.map((p) => p.leader),
+      [0, 0, 0],
+    );
+    assert.equal(triple.request.held.length, 1);
+    const part = (
+      await read({ interactions: settings }, { limit: 1, offset: 1 })
+    ).interactions.findings;
+    assert.deepEqual(part.items, [interactions.findings.items[1]]);
+    assert.equal(part.pagination.total, interactions.findings.items.length);
+    for (const witness of [pair, triple]) {
+      const { request: crossover, x, y } = witness;
+      cursor = {
+        open: true,
+        scenarioIds: ids,
+        crossover,
+        crossoverValue: x,
+        crossoverY: y,
+      };
+      const active = (await inspect({})).attention.candidateShelf;
+      assert.deepEqual(active, cursor);
+      const pick = {
+        design: other,
+        value: active.crossoverValue,
+        y: active.crossoverY,
+      };
+      const { crossover: map, crossoverPoint } = await read({
+        crossover: active.crossover,
+        crossoverPoint: pick,
+      });
+      assert.equal(map.xs.pagination.total, crossover.samples);
+      assert.equal(map.ys.pagination.total, crossover.second.samples);
+      assert.equal(
+        map.points.pagination.total,
+        crossover.samples * crossover.second.samples,
+      );
+      const offset =
+        map.ys.items.indexOf(y) * map.xs.pagination.total +
+        map.xs.items.indexOf(x);
+      const cell = (await read({ crossover }, { offset, limit: 1 })).crossover
+        .points.items[0];
+      assert.equal(cell.value, x);
+      assert.equal(cell.y, y);
+      assert.equal(cell.leader, 1);
+      const { trial } = (
+        await inspect({ exploration: crossoverPoint.exploration })
+      ).exploration;
+      assert.equal(trial.value, x);
+      assert.equal(
+        trial.others.find((o) => o.input === crossover.second.input).value,
+        y,
+      );
+      for (const h of crossover.held ?? [])
+        assert.equal(
+          trial.others.find((o) => o.input === h.input).value,
+          h.value,
+        );
+      for (const patch of [
+        { y: undefined },
+        { y: -1 },
+        { value: -1 },
+        { design: "missing" },
+        { apply: true },
+      ]) {
+        await assert.rejects(
+          read({ crossover, crossoverPoint: { ...pick, ...patch } }),
+        );
+      }
+    }
+    for (const op of ["interactions", "combinations"]) {
+      for (const patch of [
+        { apply: true },
+        { outputUnit: "m" },
+        { pair: [other, other] },
+      ])
+        await assert.rejects(read({ [op]: { ...settings, ...patch } }));
+    }
+    const crossover = triple.request;
+    const held = crossover.held[0];
+    for (const patch of [
+      { second: null },
+      { second: { ...crossover.second, input: crossover.input } },
+      { second: { ...crossover.second, unit: "kg" } },
+      { held: [held, held] },
+      { held: [{ ...held, input: crossover.input }] },
+      { held: [{ ...held, unit: "kg" }] },
+    ])
+      await assert.rejects(read({ crossover: { ...crossover, ...patch } }));
+    const { second, ...one } = crossover;
+    await assert.rejects(read({ crossover: one }));
+    assert.equal(sheet.document, before);
+    const save = (request) =>
+      tool("prepare_edit", {
+        explanation: "Keep this decision map",
+        batch: {
+          expectedDocumentId: sheet.document.id,
+          edits: [
+            {
+              operation: "saveInvestigation",
+              name: "Joint effect",
+              ids,
+              request,
+            },
+          ],
+        },
+      });
+    assert.throws(() => save({ ...crossover, held: [held, held] }));
+    const proposal = save(crossover);
+    assert.equal(sheet.document, before);
+    writer.apply(proposal.id);
+    const saved = tool("inspect_canvas", { investigations: true })
+      .investigations.items[0];
+    assert.equal(saved.mode, "crossover");
+    assert.deepEqual(saved.request, { ...crossover, outputUnit: "" });
+    const replay = tool("inspect_canvas", {
+      candidates: { ids: saved.ids, [saved.mode]: saved.request },
+    }).candidates.crossover;
+    assert.deepEqual(replay, (await read({ crossover })).crossover);
+    sheet.undo();
+    assert.deepEqual(sheet.state, beforePage);
+  } finally {
+    reader.close();
+    writer.close();
+    sheet.dispose();
+  }
 }
 console.log(
   "Agent exploration samples, joint targets, sensitivity comparisons, feasibility boundaries, candidate robustness, robust optimization, assumption discovery and Focus trials verified through built-in and MCP reads, including exact values, references, units, check margins, pagination and no mutations.",

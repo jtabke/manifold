@@ -23,7 +23,9 @@ type Results = ReturnType<typeof candidateRobustness>;
 
 const mode = (r: Request) =>
   "pair" in r
-    ? "Crossover"
+    ? r.second
+      ? "Interaction map"
+      : "Crossover"
     : "expansion" in r
       ? "Assumptions"
       : "from" in r
@@ -31,7 +33,9 @@ const mode = (r: Request) =>
         : "Robustness";
 const action = (r: Request) =>
   "pair" in r
-    ? "Explore crossover"
+    ? r.second
+      ? "Explore map"
+      : "Explore crossover"
     : "expansion" in r
       ? "Check assumptions"
       : "from" in r
@@ -88,8 +92,16 @@ export function SaveInvestigation({
       <small>
         {original && "pair" in original ? (
           <>
-            Crossover · 2 saved designs · {original.samples} initial samples.
-            Recalculates on open.
+            {mode(original)} · 2 saved designs ·{" "}
+            {original.second
+              ? original.samples +
+                " × " +
+                original.second.samples +
+                " samples · " +
+                (original.held?.length ?? 0) +
+                " held inputs"
+              : original.samples + " initial samples"}
+            . Recalculates on open.
           </>
         ) : (
           <>
