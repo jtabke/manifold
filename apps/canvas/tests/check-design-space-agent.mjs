@@ -818,6 +818,80 @@ console.log(
     const [configured] = list().items;
     assert.deepEqual(configured.stress, stress);
     assert.equal(configured.stressMaximum, Math.floor(100000 / 14));
+    // Live previews always test every case, even with a saved nominal focus.
+    assert.match(
+      caps.canvas.investigations.designExplorer,
+      /attention.liveDesign/,
+    );
+    assert.equal(
+      caps.canvas.investigations.liveRequestSchema.additionalProperties,
+      false,
+    );
+    const beforeLive = session.state;
+    const { liveRequest } = explore({ problem, live: true });
+    assert.deepEqual(liveRequest, {
+      inputs: { [width]: 1 },
+      free: [],
+      objective: area,
+      limits,
+      stress: true,
+      budget: 64,
+    });
+    const replay = (live) => explore({ problem, live }).live;
+    const held = replay(liveRequest);
+    assert.equal(held.evaluations, 1);
+    assert.equal(held.match, false);
+    assert.equal(held.point.cases.length, 2);
+    assert.equal(held.point.stress.corners.passed, 2);
+    const solve = { ...liveRequest, free: [width], limits: { [area]: 2 } };
+    const better = replay(solve);
+    assert.equal(better.match, true);
+    assert(better.point.scores[0] > held.point.scores[0]);
+    assert(better.point.inputs[width] <= 1.9);
+    assert.deepEqual(
+      replay({ ...liveRequest, inputs: better.point.inputs }).point.scores,
+      better.point.scores,
+    );
+    assert.equal(
+      replay({ ...liveRequest, inputs: better.point.inputs }).match,
+      false,
+    );
+    for (const bad of [
+      null,
+      false,
+      {},
+      { ...solve, free: [area] },
+      { ...solve, free: [width, width] },
+      { ...solve, inputs: {} },
+      { ...solve, inputs: { [width]: 5 } },
+      { ...solve, budget: configured.stressMaximum + 1 },
+      { ...solve, extra: true },
+      { ...solve, stress: 1 },
+      { ...solve, objective: width },
+      { ...solve, limits: { [width]: 1 } },
+    ]) {
+      assert.throws(() => explore({ problem, live: bad }));
+    }
+    for (const invalid of [
+      { space, live: true },
+      { problem, caseIndex: 0, live: solve },
+      { problem, live: true, limits },
+      { problem, live: solve, adaptive: { budget: 5 } },
+    ])
+      assert.throws(() => explore(invalid));
+    assert.equal(session.state, beforeLive);
+    const keepLive = prepare({
+      ...hold,
+      name: "Live trial",
+      inputs: better.point.inputs,
+    });
+    assert.equal(session.state, beforeLive);
+    assistant.apply(keepLive.id);
+    assert.equal(session.state.contexts.at(-1).label, "Live trial");
+    assert.equal(session.state.active, beforeLive.active);
+    assert.deepEqual(session.state.problems, beforeLive.problems);
+    session.undo();
+    assert.deepEqual(session.state, beforeLive);
     // The saved nominal view contains passes. Its reduced case caps area
     // below the goal. No alteration to the width can change that cap.
     const savedRequest = { budget: 8, stress: true, improvements: true };

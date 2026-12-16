@@ -1,0 +1,156 @@
+.ldm-map {
+  container: field / inline-size;
+  flex: 1 0 auto;
+  display: grid;
+  grid-template-columns: fit-content(27%) minmax(0, 1fr);
+  grid-template-rows: auto minmax(210px, 1fr) auto auto;
+  column-gap: 12px;
+  min-width: 0;
+  padding: 0 9px 0 0;
+  color: var(--canvas-muted);
+  font-size: 11px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.ldm-label {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  padding-bottom: 12px;
+  color: var(--canvas-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+.ldm-label:last-child {
+  padding: 4px 0 0;
+  grid-column: 2;
+}
+.ldm-label b {
+  font-weight: 600;
+  color: var(--canvas-accent);
+}
+.ldm-label > *,
+.ldm-x > span,
+.ldm-y > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ldm-y {
+  display: flex;
+  flex-direction: column;
+  text-align: right;
+  margin-block: -7.5px;
+  justify-content: space-between;
+  min-width: 0;
+}
+.ldm-x {
+  grid-column: 2;
+  position: relative;
+  height: 24px;
+  margin-top: 9px;
+}
+.ldm-x > span {
+  position: absolute;
+  max-width: 22%;
+  transform: translateX(-50%);
+}
+.ldm-x > span:first-child {
+  transform: none;
+}
+.ldm-x > span:last-child {
+  transform: translateX(-100%);
+}
+.ldm-x[data-long="true"] > span:nth-child(even) {
+  display: none;
+}
+.ldm-x[data-long="true"] > span {
+  max-width: 32%;
+}
+@container field (max-width: 390px) {
+  .ldm-x > span:nth-child(even) {
+    display: none;
+  }
+  .ldm-x > span {
+    max-width: 32%;
+  }
+  .ldm-x[data-long="true"] > span:nth-child(3) {
+    display: none;
+  }
+  .ldm-x[data-long="true"] > span {
+    max-width: 48%;
+  }
+}
+.ldm-field {
+  position: relative;
+  min-width: 0;
+  user-select: none;
+  touch-action: none;
+  cursor: crosshair;
+  border-radius: 6px;
+  background-color: color-mix(in srgb, var(--canvas-bg) 85%, black);
+  box-shadow: 0 0 0 1px var(--canvas-border);
+}
+.ldm-field:focus-visible {
+  outline: 2px solid var(--canvas-accent);
+  outline-offset: 3px;
+}
+.ldm-field > * {
+  position: absolute;
+  pointer-events: none;
+}
+.ldm-samples,
+.ldm-matches,
+.ldm-guides {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+.ldm-matches {
+  /* An endpoint can be the only matching sample. Keep corner dots visible. */
+  overflow: visible;
+}
+.ldm-samples {
+  --ldm-rule: color-mix(in srgb, var(--canvas-text) 9%, transparent);
+  background:
+    linear-gradient(to right, var(--ldm-rule) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--ldm-rule) 1px, transparent 1px);
+  background-size: 25% 25%;
+}
+.ldm-guides {
+  stroke: var(--canvas-accent);
+  stroke-opacity: 0.7;
+  stroke-dasharray: 3 4;
+}
+.ldm-link {
+  stroke: var(--canvas-text);
+  stroke-width: 1.5;
+  stroke-opacity: 0.85;
+  stroke-dasharray: 5 3;
+}
+.ldm-cursor,
+.ldm-pin {
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 2px solid var(--canvas-text);
+}
+.ldm-cursor {
+  width: 14px;
+  height: 14px;
+  background: var(--canvas-accent-strong);
+  border-color: var(--canvas-accent);
+  box-shadow:
+    0 0 0 1px var(--canvas-bg),
+    0 0 0 6px color-mix(in srgb, var(--canvas-accent) 22%, transparent),
+    0 0 15px color-mix(in srgb, var(--canvas-accent) 25%, transparent);
+}
+.ldm-pin {
+  width: 11px;
+  height: 11px;
+  background: var(--canvas-bg);
+}

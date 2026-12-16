@@ -2071,6 +2071,18 @@ that the problem is infeasible. Review the closest sample, unlock another
 variable or adjust the budget. Use **Find improvements** to investigate
 changes to the ranges or tolerances themselves.
 
+## Explore a design while the canvas stays open
+
+Save a named problem in **Design Explorer**. Open **Live design** in the canvas tab bar or the View menu. You can also launch it from a saved study in Design Explorer. Select the study and objective, then edit its limit in the displayed score units. Drag the sampled range slider to see which existing samples still meet the limit without waiting for a new search. For a target objective the limit is the maximum absolute error. Other goals retain their limits. The scan checks every named case and the nominal case. **Stress on** includes the study's saved deviations, draws and optional corners. Grid uncertainty settings are separate.
+
+- **Held** inputs stay where you place them. Drag the map, use arrow keys, enter a value or move a slider. Hold Shift for smaller keyboard steps or to bypass snapping. Change X and Y to look along different dimensions. **Zoom in** narrows the sampled area around the cursor.
+- Switch an input to **Auto** to let the solver adjust it within its saved bounds at every point. With one held input you get a response curve. **Solve all** releases all design variables. **Hold all** freezes the result. When a search is slow, the cursor is evaluated separately from the surrounding samples.
+- Green dots mark tested matches. Shading describes samples, with no guarantee between them. **Lock nearest match** loads the closest passing sample in the visible axes scaled to the current view, including any adjusted inputs. **Refine point** spends a larger budget at the cursor. A bounded search can miss feasible designs.
+- **Pin design** keeps an exact reference for comparison under the same cases and stress settings. **Restore** locks the pinned inputs. **Load inputs** copies only the study variables from a scenario. Other assumptions continue to come from the active worksheet.
+- Trial labels and supported plot overlays compare the nominal candidate with the worksheet. The pane shows worst scores. **Try on canvas** sends the nominal inputs to the existing editable trial. **Keep design** rechecks requirements and saves the exact inputs in a new scenario, leaving the original active. A design can pass all requirements while missing a goal preference. Use Undo to remove the scenario.
+
+The pin, zoom, temporary limits and choice of free inputs are local to the open preview. Switching studies resets them. After a worksheet edit reload the study before keeping a candidate. Agents can [inspect and reproduce live design trials](../reference/mcp.md#live-design-trials).
+
 ## Test an input outside the current search
 
 In **Design Explorer**, run **Adaptive search** or **Robust search** on a study with a goal limit. Choose **Find improvements → Other inputs**. Manifold tries one additional upstream input at a time and adjusts the original variables with it. Constants, case overrides and grid uncertainty axes stay out of the list. Robust search reuses the same cases, deviations and draws.

@@ -95,6 +95,12 @@ or recovering errors. For TypeScript integrations use the
    use `saveArchitecture` with routes from the run at absolute index `row.run`,
    exact `row.point.inputs` and the same stress setting. Live results page
    `search.runs.items` and `search.frontier.items` with offset and limit.
+   For a live trial use `design-space FILE --problem ID --live-options`
+   or `designExplorer: {problem, live: true}`. Copy `liveRequest`, set
+   held inputs and `free` variable IDs, then pass `--live FILE` or
+   `designExplorer: {problem, live: request}`. Inspect `live.match` and
+   `live.point.pass`. Compare pinned inputs with `free: []` before keeping
+   a reviewed passing design with its exact inputs and stress flag.
    Use `design-space FILE --problem ID --adaptive 128` to sample continuous bounds.
    Inspect `explorer.adaptive`, `explorer.samples.items`, `matches` and `frontier`.
    `results` stays null in this mode. Adaptive indices are temporary. Pass

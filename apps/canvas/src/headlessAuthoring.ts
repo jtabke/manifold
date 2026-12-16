@@ -46,6 +46,8 @@ import {
   keepDesignPoint,
   pinDesignSpace,
 } from "./regions/designSpaceEdits.ts";
+import { inspectLiveDesign } from "./regions/liveDesignQuery.ts";
+import type { LiveRequest } from "./regions/liveDesign.ts";
 import { inspectAdaptiveDesign } from "./regions/adaptiveDesign.ts";
 import {
   adaptiveBudgets,
@@ -155,6 +157,7 @@ export function designSnapshot(session: RegionSession) {
 /** Keep grid indices and adaptive sample indices in distinct namespaces. */
 export type DesignQuery =
   | DesignPreview
+  | Readonly<{ live: true | LiveRequest }>
   | Readonly<{
       adaptive: AdaptiveQuery;
       caseIndex?: DesignPreview["caseIndex"];
@@ -224,6 +227,22 @@ export function inspectDesign(
       ...adaptiveBudgets(problem),
     })),
   };
+  if (preview && "live" in preview) {
+    if (!problem || Object.keys(preview).some((key) => key !== "live"))
+      throw new HeadlessError(
+        "INVALID_INPUT",
+        "Use live alone with a saved problem.",
+      );
+    return f.freeze({
+      ...discovery,
+      problem: problem.id,
+      explorer: inspectLiveDesign(page, problem, preview.live),
+      options: designSpaceOptions(page),
+      plot: null,
+      suggested: null,
+      results: null,
+    });
+  }
   const filters = {
     caseIndex: preview?.caseIndex === "all" ? -1 : preview?.caseIndex,
   };

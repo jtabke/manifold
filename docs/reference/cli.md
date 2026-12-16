@@ -50,6 +50,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `design-space` | `FILE [--problem ID or --plot ID] [--offset N --limit N] [--index N] [--case N or all]` | Discover problems, plots, scenarios, variables and checks. Select one problem or plot to inspect its search. |
 | `design-space` | `FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J] [--case N or all] [--offset N --limit N]` | Sample the continuous bounds of a named problem without evaluating its grid. |
 | `design-space` | `FILE --problem ID --adaptive N [--stress] --improvements [--expansion FRACTION] [--improvement-inputs ID,ID]` | Screen one change at a time when no sampled design meets every check and goal limit across all cases. |
+| `design-space` | `FILE --problem ID --live-options` or `FILE --problem ID --live FILE` | Discover or evaluate a live design, holding inputs or rebalancing selected variables. |
 | `design-space` | `FILE --problem ID --adaptive N [--stress] --levers [--lever-options FILE]` | Test additional worksheet inputs as design variables under the existing checks, cases and goal limits. |
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `worksheet-components` | `FILE` | Reusable scalar instances with port choices, unavailable instances, and previously placed worksheet copies. |
@@ -695,6 +696,53 @@ omit explicit `samples` on an extended variable and clear `selected`,
 same guarded batch. Use the exact `witness.inputs` and add `stress: true`
 for a stressed run. Rerunning adaptive search can discover new combinations
 and may follow a different sequence of samples.
+
+### Probe a live design
+
+Use a named problem to compare fixed inputs against a design where selected
+variables can move within their saved ranges. These queries work without a
+grid and leave all saved studies and scenarios unchanged.
+
+```sh
+manifold design-space study.manifold --problem "$id" --live-options
+manifold design-space study.manifold --problem "$id" --live trial.json
+```
+
+Save just the first command’s `explorer.liveRequest` object as `trial.json`.
+The suggested inputs come from the active worksheet, clamped to the bounds.
+Review the selected objective, saved limits and stress flag. For example,
+this request holds the first variable and resizes the second.
+
+```json
+{
+  "inputs": { "<first variable ID>": 0.5, "<second variable ID>": 0.25 },
+  "free": ["<second variable ID>"],
+  "objective": "<goal ID>",
+  "limits": { "<goal ID>": 0.1 },
+  "stress": false,
+  "budget": 64
+}
+```
+
+- Supply every variable in base units. Listed `free` variables use their
+  values as seeds. Set `free: []` to check a fixed design.
+- Pick a saved objective ID and provide the complete trial `limits`. Use
+  a floor for max, a ceiling for min and maximum absolute error for target.
+  An empty object clears limits only for this trial.
+- All named cases and the nominal case participate. Set `stress: true` for
+  the saved deviation plan. Choose a positive design budget up to the
+  problem’s `stressMaximum` with stress or `adaptiveMaximum` otherwise.
+  Use these commands separately from grid, case and adaptive flags.
+
+Inspect `explorer.live.point.inputs`, `scores` in saved goal order, `cases`
+and `pass` for the checks. `explorer.live.match` requires checks and trial
+limits to pass. `evaluations` counts tested designs. An unsuccessful search
+can miss feasible settings. For a comparison, pin the exact returned inputs
+in a second request with `free: []`. Vary the held coordinates to probe
+other parts of the map. Keep a reviewed passing design using
+`keepProblemDesign` with the problem ID, exact returned inputs, a new name
+and the same stress flag. This rechecks requirements. Trial limits remain
+temporary and require a separate problem edit to persist.
 
 ### Find inputs missing from an adaptive search
 

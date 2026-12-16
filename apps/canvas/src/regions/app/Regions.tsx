@@ -3,6 +3,7 @@ import { useCandidateShelf } from "./useCandidateShelf";
 import { CandidateShelf } from "../renderers/CandidateShelf";
 import { FocusLauncher, type TrialDisplay } from "../renderers/FocusTrial";
 import "../styles/focusWorkspace.css";
+import { LiveDesign, type LiveAttention } from "../renderers/LiveDesign";
 import { DesignExplorer } from "../renderers/DesignExplorer";
 import {
   saveEngineeringProblem,
@@ -165,7 +166,7 @@ import {
 } from "../document";
 import { noteReferences } from "../noteReferences";
 import { mathematical } from "../worksheetProjection";
-import { responseFor } from "../exploration";
+import { previewValues, responseFor } from "../exploration";
 import { activeExploration, explorationRange } from "../assistantExploration";
 import { ExplorationControls } from "../renderers/ExplorationControls";
 import {
@@ -516,6 +517,40 @@ export default function Regions({
     source?: string;
     selection: string[];
   }>();
+  const liveAttention = useRef<LiveAttention | undefined>(undefined);
+  const [live, setLive] = useState<{
+    page: Page;
+    version: typeof acceptedDocument;
+    initial: string;
+  }>();
+  function openLiveDesign(id?: string) {
+    if (
+      exploration ||
+      !beforeModelAction() ||
+      session.document !== acceptedDocument
+    ) {
+      setMessage(
+        "Finish the current edit or trial before opening live design.",
+      );
+      return;
+    }
+    const initial =
+      page.problems?.find((p) => p.id === id)?.id ?? page.problems?.at(-1)?.id;
+    if (initial) setLive({ page, version: acceptedDocument, initial });
+    else setLive(undefined);
+  }
+  function guardLiveDesign() {
+    if (
+      !live ||
+      session.document !== live.version ||
+      session.state !== live.page ||
+      exploration ||
+      !beforeModelAction() ||
+      session.document !== live.version ||
+      session.state !== live.page
+    )
+      throw Error("Finish any edit or trial and reload this study.");
+  }
   const exploreDesigns = () => {
     if (
       exploration ||
@@ -546,6 +581,7 @@ export default function Regions({
     openStudy({ id, page, version: acceptedDocument });
   };
   const [externalReview, setExternalReview] = useState<string>();
+  const [liveInputs, showLiveInputs] = useState<Record<string, number>>();
   const [agentPreview, setAgentPreview] = useState<Page | null>();
   const [designs, setDesigns] = useState<DesignPair>();
   const pair =
@@ -684,6 +720,22 @@ export default function Regions({
     message: (text) => setMessage(text),
     compare: (value) => setComparison(value),
   });
+  // Overlay the nominal point on existing response plots without giving
+  // worksheet edits access to unaccepted inputs. Reviews have priority.
+  const canOverlay =
+    !!live &&
+    live.version === acceptedDocument &&
+    live.page === page &&
+    !exploration &&
+    agentPreview === undefined &&
+    !pair;
+  const livePage = useMemo(() => {
+    if (!canOverlay || !liveInputs) return;
+    return previewValues(
+      page,
+      Object.entries(liveInputs).map(([input, value]) => ({ input, value })),
+    );
+  }, [canOverlay, page, liveInputs]);
   // Keep every pending input visible even when switching workspace chrome
   // or opening a multi-input offer from the standard workspace.
   const designPanel =
@@ -3684,6 +3736,9 @@ export default function Regions({
       ...(shelf.sensitivity.current
         ? { jointSensitivity: shelf.sensitivity.current }
         : {}),
+      ...(liveAttention.current && live?.version === acceptedDocument
+        ? { liveDesign: liveAttention.current }
+        : {}),
       ...(shelf.attention
         ? {
             candidateShelf: {
@@ -5289,6 +5344,10 @@ export default function Regions({
         {explorer && (
           <DesignExplorer
             page={explorer.page}
+            live={(id) => {
+              openExplorer(undefined);
+              openLiveDesign(id);
+            }}
             source={explorer.source}
             selection={explorer.selection}
             stale={acceptedDocument !== explorer.version}
@@ -5480,6 +5539,15 @@ export default function Regions({
             {selectedId && (
               <button onClick={() => setLensId(selectedId)}>
                 Relationship lens
+              </button>
+            )}
+            {!!page.problems?.length && (
+              <button
+                aria-pressed={!!live}
+                onClick={() => (live ? setLive(undefined) : openLiveDesign())}
+              >
+                <ChartNoAxesCombined size={16} />
+                <span>Live design</span>
               </button>
             )}
             <button onClick={exploreDesigns}>
@@ -5830,6 +5898,55 @@ export default function Regions({
               investigate={designPanel ? shelf.investigate : undefined}
             >
               <CanvasPanes
+                live={
+                  page.problems?.length || live
+                    ? {
+                        toggle: () =>
+                          live ? setLive(undefined) : openLiveDesign(),
+                        panel: live && (
+                          <LiveDesign
+                            page={live.page}
+                            initial={live.initial}
+                            attention={liveAttention}
+                            showInputs={showLiveInputs}
+                            close={() => setLive(undefined)}
+                            stale={
+                              live.version !== acceptedDocument ||
+                              live.page !== page
+                            }
+                            refresh={openLiveDesign}
+                            tryDesign={(inputs, goal) => {
+                              guardLiveDesign();
+                              const points = Object.entries(inputs).map(
+                                ([input, value]) => ({ input, value }),
+                              );
+                              trialFromProbe(points);
+                              setTrialDisplay({
+                                input: points[0].input,
+                                output: goal,
+                              });
+                              setSelectionDetail(undefined);
+                              setLive(undefined);
+                            }}
+                            keep={(problem, inputs, name, stress) => {
+                              guardLiveDesign();
+                              session.atomic((staged) =>
+                                keepProblemDesign(
+                                  staged,
+                                  problem,
+                                  inputs,
+                                  name,
+                                  stress,
+                                ),
+                              );
+                              setLive(undefined);
+                              setMessage("Saved " + name + " as a design.");
+                            }}
+                          />
+                        ),
+                      }
+                    : undefined
+                }
                 explore={exploreDesigns}
                 panesRef={reviewHost}
                 candidates={
@@ -7667,6 +7784,7 @@ export default function Regions({
                       page={page}
                       projection={p}
                       original={original}
+                      live={livePage ? project(livePage) : undefined}
                       sources={accepted.sources}
                       version={acceptedDocument}
                       zoom={zoom}
@@ -9208,12 +9326,14 @@ export default function Regions({
     </ArtifactComputationProvider>,
   );
   return (
-    <ProposedCaption.Provider value={agentPreview ? "Proposed" : "Alternative"}>
+    <ProposedCaption.Provider
+      value={agentPreview ? "Proposed" : livePage ? "Trial" : "Alternative"}
+    >
       <ProposedPage.Provider
         value={
           trialPage === page
             ? agentPreview === undefined
-              ? designPreview
+              ? (livePage ?? designPreview)
               : (agentPreview ?? undefined)
             : undefined
         }

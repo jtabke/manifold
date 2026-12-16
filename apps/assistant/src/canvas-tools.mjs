@@ -11,6 +11,7 @@ import {
 } from "../../canvas/src/regions/candidateStudySchema.ts";
 import {
   adaptivePreviewSchema,
+  liveRequestSchema,
   architectureQuerySchema,
   designLimitsSchema,
   designSpaceSchema,
@@ -152,7 +153,7 @@ export function canvasTools(
           designExplorer: {
             type: "object",
             description:
-              "Use options:true to discover worksheet inputs, outputs and checks. Supply a saved problem ID, plot ID or proposed space to explore shared dependencies, possible relief and paged matching designs, frontier and near misses. Read baseline to check the current design across all cases. If gridIssue prevents a grid preview, use adaptive with a problem or space. Add adaptive.stress:true to evaluate the saved stress plan or supply a preview plan. Add adaptive.improvements:true to test changes to one bound or deviation range at a time when there are no all-case matches. Add adaptive.levers:true to screen additional worksheet variables against active goal limits. Check passesAll before keeping a design.",
+              "Use options:true to discover worksheet inputs, outputs and checks. Supply a saved problem ID, plot ID or proposed space to explore shared dependencies, possible relief and paged matching designs, frontier and near misses. Read baseline to check the current design across all cases. If gridIssue prevents a grid preview, use adaptive with a problem or space. Add adaptive.stress:true to evaluate the saved stress plan or supply a preview plan. Add adaptive.improvements:true to test changes to one bound or deviation range at a time when there are no all-case matches. Use problem and live:true for liveRequest or replay attention.liveDesign with its problem and live. Supply a live request to hold inputs and rebalance selected variables. Inspect live.point.pass and live.match before keeping. Add adaptive.levers:true to screen additional worksheet variables against active goal limits. Check passesAll before keeping a design.",
             properties: {
               options: {
                 description:
@@ -171,6 +172,7 @@ export function canvasTools(
               problem: { type: "string", minLength: 1, maxLength: 160 },
               plot: { type: "string", minLength: 1, maxLength: 160 },
               space: designSpaceSchema,
+              live: { anyOf: [{ const: true }, liveRequestSchema] },
               adaptive: adaptivePreviewSchema,
               limits: {
                 ...designLimitsSchema,
@@ -192,6 +194,8 @@ export function canvasTools(
               { required: ["space"], not: { required: ["options"] } },
             ],
             not: { required: ["plot", "adaptive"] },
+            if: { required: ["live"] },
+            then: { required: ["problem"], maxProperties: 2 },
             additionalProperties: false,
           },
           designSpace: {

@@ -209,6 +209,58 @@ try {
     { input: named.aliases.length, low: -0.1, high: 0.1, unit: "m" },
   ]);
   assert.equal(discover.problems[0].stressMaximum, Math.floor(100000 / 7));
+  assert.match(caps.discovery.liveDesign, /--live-options/);
+  assert.equal(
+    caps.discovery.liveRequestSchema.properties.free.uniqueItems,
+    true,
+  );
+  const { liveRequest } = run([...fromProblem, "--live-options"]).explorer;
+  assert.deepEqual(liveRequest.inputs, { [named.aliases.length]: 2 });
+  assert.equal(liveRequest.stress, true);
+  assert.equal(liveRequest.objective, square);
+  const solve = [...fromProblem, "--live", "trial.json"];
+  await writeFile(
+    file("trial.json"),
+    JSON.stringify({ ...liveRequest, free: [named.aliases.length] }),
+  );
+  const resultLive = run(solve);
+  assert.equal(resultLive.results, null);
+  assert.equal(resultLive.explorer.live.match, true);
+  assert.deepEqual(resultLive.explorer.live.point.inputs, {
+    [named.aliases.length]: 3,
+  });
+  assert.equal(resultLive.explorer.live.point.scores[0], 2.9 ** 2);
+  const keptLive = await edit(
+    "problems.manifold",
+    "live.manifold",
+    discover.documentId,
+    [
+      {
+        operation: "keepProblemDesign",
+        problem,
+        name: "Sized",
+        inputs: resultLive.explorer.live.point.inputs,
+        stress: true,
+      },
+    ],
+  );
+  assert(keptLive.documentId !== discover.documentId);
+  assert.equal(
+    run(["design-space", "live.manifold"]).scenarios.at(-1).label,
+    "Sized",
+  );
+  for (const flags of [
+    ["--case", "0"],
+    ["--live-options"],
+    ["--adaptive", "8"],
+  ])
+    run([...solve, ...flags], 2);
+  run(["design-space", "problems.manifold", "--live-options"], 2);
+  await writeFile(
+    file("trial.json"),
+    JSON.stringify({ ...liveRequest, free: [square] }),
+  );
+  run(solve, 2);
   const stressed = run([
     ...fromProblem,
     "--adaptive",

@@ -54,6 +54,8 @@ const names = [
   "check-design-improvements-browser.mjs",
   "check-design-levers-browser.mjs",
   "check-design-levers.mjs",
+  "check-live-design-browser.mjs",
+  "check-live-design.mjs",
   "check-design-explorer-browser.mjs",
   "check-robust-design-browser.mjs",
   "check-design-uncertainty.mjs",

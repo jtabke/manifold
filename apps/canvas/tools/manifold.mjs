@@ -28,6 +28,7 @@ Usage: manifold <command> [workspace.json] [options]
   worksheet-components FILE            List reusable models, ports and compatible worksheet sources
   design-space FILE [--plot ID|--problem ID [--offset N --limit N] [--index N] [--case N|all]]
                                        Discover settings or query a saved design grid
+  design-space FILE --problem ID --live-options | --live FILE
   design-space FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J]
                                        Explore up to N designs, with optional --case, --offset and --limit
   design-space FILE --problem ID --adaptive N [--stress] --improvements [--expansion FRACTION] [--improvement-inputs ID,ID]
@@ -86,6 +87,8 @@ function parse(args) {
       "index",
       "case",
       "adaptive",
+      "live",
+      "live-options",
       "stress",
       "improvements",
       "levers",
@@ -125,6 +128,7 @@ function parse(args) {
         "stress",
         "improvements",
         "levers",
+        "live-options",
         "understand",
         "combination-options",
       ].includes(name)
@@ -170,6 +174,16 @@ function parse(args) {
   }
   if (options.routes && options.scenario)
     fail("Choose --routes or --scenario.");
+  if (options.live || options["live-options"]) {
+    const flag = options.live ? "live" : "live-options";
+    if (
+      !options.problem ||
+      Object.keys(options).some(
+        (key) => !["problem", flag, "json"].includes(key),
+      )
+    )
+      fail("Use --live FILE or --live-options alone with --problem.");
+  }
   if (options.plot && options.problem) fail("Choose --plot or --problem.");
   if (options.stress && !options.adaptive) fail("--stress requires --adaptive");
   if (options.levers && !options.adaptive) fail("--levers requires --adaptive");
@@ -228,6 +242,7 @@ function parse(args) {
   return { command, options, paths };
 }
 function designPreview({
+  live,
   adaptive,
   stress,
   improvements,
@@ -239,6 +254,7 @@ function designPreview({
   index,
   case: caseIndex,
 }) {
+  if (live !== undefined) return { live };
   if (adaptive !== undefined)
     return {
       adaptive: {
@@ -349,6 +365,12 @@ async function main() {
       import("../src/headless.ts"),
       import("../src/agent.ts"),
     ]);
+    async function readPlan(path) {
+      return jsonFile(
+        await readBoundedText(resolve(path), MAX_CANVAS_FILE_BYTES),
+        path,
+      );
+    }
     async function load(path) {
       path = resolve(path);
       const text = await readBoundedText(path, MAX_CANVAS_FILE_BYTES);
@@ -394,11 +416,6 @@ async function main() {
       }
       case "architecture": {
         const { problem, scenario, routes, search, synthesize } = options;
-        const readPlan = async (path) =>
-          jsonFile(
-            await readBoundedText(resolve(path), MAX_CANVAS_FILE_BYTES),
-            path,
-          );
         const probe = options.probe ? await readPlan(options.probe) : undefined;
         if (
           options.probe &&
@@ -435,12 +452,15 @@ async function main() {
         data = workspace.worksheetComponents();
         break;
       case "design-space":
+        if (options["live-options"]) options.live = true;
+        else if (options.live) {
+          const plan = await readPlan(options.live);
+          if (!plan || typeof plan !== "object" || Array.isArray(plan))
+            fail("Use --live with a JSON object.");
+          options.live = plan;
+        }
         if (options["lever-options"]) {
-          const path = options["lever-options"];
-          const plan = jsonFile(
-            await readBoundedText(resolve(path), MAX_CANVAS_FILE_BYTES),
-            path,
-          );
+          const plan = await readPlan(options["lever-options"]);
           if (!plan || typeof plan !== "object" || Array.isArray(plan))
             fail("Use --lever-options with a JSON object.");
           options.levers = plan;

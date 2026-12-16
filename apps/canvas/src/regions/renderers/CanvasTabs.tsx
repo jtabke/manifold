@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type Ref, type ReactNode } from "react";
 import {
+  Activity,
   ChartNoAxesCombined,
   Columns2,
   Columns3,
@@ -15,6 +16,7 @@ import "../styles/canvasTabs.css";
 
 export function CanvasPanes({
   panesRef,
+  live,
   explore,
   trial,
   candidates,
@@ -24,6 +26,7 @@ export function CanvasPanes({
   dashboard,
 }: {
   explore: () => void;
+  live?: { toggle: () => void; panel: ReactNode };
   panesRef: Ref<HTMLDivElement>;
   trial?: ReactNode;
   candidates?: {
@@ -102,6 +105,7 @@ export function CanvasPanes({
         )}
         {comparison}
         {trial}
+        {live?.panel}
       </div>
       <div
         className="canvas-tabs"
@@ -237,6 +241,18 @@ export function CanvasPanes({
           <LayoutDashboard size={15} />
         </button>
         <div className="canvas-tabs-spacer" />
+        {live && (
+          <button
+            className="canvas-live"
+            aria-label="Open live design"
+            title="Live design"
+            aria-pressed={!!live.panel}
+            onClick={live.toggle}
+          >
+            <Activity size={15} />
+            <span>Live design</span>
+          </button>
+        )}
         <button
           className="canvas-explore"
           title="Open Design Explorer"

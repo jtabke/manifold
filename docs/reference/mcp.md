@@ -2019,6 +2019,57 @@ The nominal case is implicit. An empty requirements array explicitly
 removes all checks from the ranking. Omit `dimensions` when defining new
 axes to capture their dimensions. Use `space: null` to remove the search.
 
+### Live design trials
+
+Inspect `problems: true` and then `designExplorer: {problem: "<ID>", live: true}`
+to obtain `designExplorer.liveRequest` with the active worksheet values clamped
+to bounds. If a trial is open, inspect `attention.liveDesign` for its problem,
+live request, map axes and optional pinned inputs. Copy just `problem` and
+`live` into `designExplorer` to replay it. These controls belong to the
+viewer. Agent previews evaluate the same trial without moving the user's
+cursor, changing their pin or mutating the document.
+
+```json
+{
+  "designExplorer": {
+    "problem": "<problem ID>",
+    "live": {
+      "inputs": { "<length ID>": 0.5, "<width ID>": 0.2 },
+      "free": ["<width ID>"],
+      "objective": "<area ID>",
+      "limits": { "<area ID>": 0.12 },
+      "stress": false,
+      "budget": 64
+    }
+  }
+}
+```
+
+When available, `attention.liveDesign.field` describes the sampled view.
+Copy the live request and replace its budget with `field.budget` for each
+cell. For each entry in `field.axes`, set `inputs[id]` to
+`low + (high - low) * (k / (field.size - 1))`, using exactly `high` at
+the last position. Start each axis at zero and use `field.size` positions.
+The first axis runs left to right and the second runs from low to high.
+Keep the same free-variable seeds throughout. The point query can use a
+larger budget than the field, so recheck the selected point before saving.
+
+Use all variable IDs in base units. Only the listed variables may move
+within saved bounds. Set `free: []` and use the pinned inputs to evaluate
+the reference. Change held coordinates to probe another point on the map.
+Supply a saved goal ID and the complete temporary limits, including `{}`
+to clear them. All cases participate regardless of case focus. Optional
+stress testing uses the saved plan when `stress` is true. Keep the design
+budget within `stressMaximum` for stress or `adaptiveMaximum` otherwise.
+
+Read `designExplorer.live.point` for exact inputs, scores in saved goal
+order, checks and cases. `live.match` includes the trial limits and
+`live.evaluations` counts sampled designs. A miss cannot prove infeasibility.
+Use `prepare_edit` with `keepProblemDesign`, the saved problem ID, exact
+`point.inputs`, a new name and the same stress flag for a reviewed design
+with `point.pass: true`. This rechecks requirements and leaves the saved
+limits untouched. See `capabilities.canvas.investigations.liveRequestSchema`.
+
 ### Adaptive search
 
 Use `inspect_canvas` with a saved problem ID or proposed `space`. To try a plot

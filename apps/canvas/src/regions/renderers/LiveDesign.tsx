@@ -1,0 +1,940 @@
+import {
+  useState,
+  useMemo,
+  useLayoutEffect,
+  type MutableRefObject,
+} from "react";
+import {
+  Activity,
+  ArrowUpRight,
+  LockKeyhole,
+  Maximize2,
+  Minimize2,
+  Pin,
+  RotateCcw,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { adaptiveCapacity } from "../adaptiveSampling";
+import { designSpaceOptions } from "../designSpaceInputs";
+import type { EngineeringProblem } from "../engineeringProblems";
+import type { Page } from "../document";
+import { initialLiveRequest } from "../liveDesignInitial";
+import type { LiveRequest } from "../liveDesign";
+import type { LiveJob, Cell } from "../liveDesign.worker";
+import { scaleUnitValue, unscaleUnitValue } from "../../notebook/scientific";
+import { LiveDesignMap } from "./LiveDesignMap";
+import { fmt, display } from "./designFormatting";
+import { useLiveProbe, useLiveField } from "./liveDesignWork";
+import { studyWorkerPage } from "./studyWorkerPage";
+import "../styles/liveDesign.css";
+
+type Values = LiveRequest["inputs"];
+export type LiveAttention = {
+  problem: string;
+  live: LiveRequest;
+  axes: string[];
+  pin?: Values;
+  field?: {
+    axes: { id: string; low: number; high: number }[];
+    size: number;
+    budget: number;
+  };
+};
+type Props = {
+  page: Page;
+  initial: string;
+  close: () => void;
+  stale: boolean;
+  refresh: (id: string) => void;
+  showInputs: (v: Values | undefined) => void;
+  attention: MutableRefObject<LiveAttention | undefined>;
+  tryDesign: (inputs: Values, goal: string) => void;
+  keep: (
+    problem: string,
+    inputs: Values,
+    name: string,
+    stress: boolean,
+  ) => void;
+};
+function initialize(page: Page, problem: EngineeringProblem) {
+  try {
+    const request = initialLiveRequest(page, problem);
+    const options = designSpaceOptions(page);
+    const variables = problem.space.variables.map((a) => ({
+      ...options.inputs.find((i) => a.id === i.id)!,
+      ...a,
+    }));
+    const goals = [
+      problem.space.objective,
+      ...(problem.space.objectives ?? []),
+    ].map((g) => ({ ...options.outputs.find((o) => o.id === g.id)!, ...g }));
+    return { request, variables, goals, workerPage: studyWorkerPage(page) };
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+type Setup = Exclude<ReturnType<typeof initialize>, string>;
+type Axis = Setup["variables"][number];
+const axisValue = (a: Axis, v: number) =>
+  unscaleUnitValue(v - a.offset, a.scale);
+const bound = (x: number, a: Axis) => Math.min(a.high, Math.max(a.low, x));
+
+export function LiveDesign(props: Props) {
+  const { page, close, stale, refresh } = props;
+  const [id, choose] = useState(props.initial);
+  const [full, expand] = useState(false);
+  const problem =
+    page.problems!.find((p) => p.id === id) ??
+    page.problems!.find((p) => p.id === props.initial)!;
+  const setup = useMemo(() => initialize(page, problem), [page, problem]);
+  return (
+    <section
+      className="ld"
+      data-expanded={full || undefined}
+      aria-label="Live design"
+      data-canvas-controls=""
+      onKeyDown={(e) => {
+        if (e.key !== "Tab") e.stopPropagation();
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="ld-header">
+        <Activity size={17} />
+        <strong>Live design</strong>
+        <select
+          aria-label="Live study"
+          value={id}
+          onChange={(e) => choose(e.target.value)}
+        >
+          {page.problems!.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        <button
+          aria-label={full ? "Dock live design" : "Expand live design"}
+          onClick={() => expand(!full)}
+        >
+          {full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+        </button>
+        <button aria-label="Close live design" onClick={close}>
+          <X size={16} />
+        </button>
+      </div>
+      {stale ? (
+        <div role="alert" className="ld-alert">
+          The worksheet changed.{" "}
+          <button onClick={() => refresh(id)}>Reload study</button>
+        </div>
+      ) : typeof setup === "string" ? (
+        <div className="ld-alert" role="alert">
+          {setup}
+        </div>
+      ) : (
+        <Study key={id} {...props} setup={setup} problem={problem} />
+      )}
+    </section>
+  );
+}
+
+function Study({
+  setup,
+  showInputs,
+  problem,
+  attention,
+  tryDesign,
+  keep,
+  page,
+}: Props & { setup: Setup; problem: EngineeringProblem }) {
+  const { request: initial, variables, goals, workerPage } = setup;
+  const [request, set] = useState(initial);
+  const [order, reorder] = useState(() => variables.map((v) => v.id));
+  const [pin, pinAt] = useState<Values>();
+  const [focus, zoom] = useState<Record<string, { low: number; high: number }>>(
+    {},
+  );
+  const [saving, save] = useState(false),
+    [name, rename] = useState("");
+  const [error, report] = useState("");
+  const { inputs, limits, objective, free, stress } = request;
+  const held = order.filter((id) => !free.includes(id));
+  const axes = held
+    .slice(0, 2)
+    .map((id) => ({ ...variables.find((v) => v.id === id)!, ...focus[id] }));
+  const [x, y] = axes;
+  const i = goals.findIndex((g) => g.id === objective),
+    goal = goals[i];
+  const limit = limits[objective];
+  // The selected score is always optimized in its declared direction.
+  // Its own limit only classifies the optimum. Other limits affect ranking.
+  const direction = goal.mode === "max" ? 1 : -1;
+  const otherLimits = { ...limits };
+  delete otherLimits[objective];
+  const searchKey = JSON.stringify({ ...request, limits: otherLimits });
+  const job = useMemo<LiveJob>(
+    () => ({ page: workerPage, problem, request: JSON.parse(searchKey), pin }),
+    [workerPage, problem, searchKey, pin],
+  );
+  const meets = (s: number | null) =>
+    limit === undefined || (s !== null && direction * (s - limit) >= 0);
+  const probe = useLiveProbe(job);
+  const reading = probe?.reading,
+    result = reading?.result,
+    point = result?.point;
+  useLayoutEffect(() => {
+    showInputs(point?.inputs);
+    return () => showInputs(undefined);
+  }, [showInputs, point]);
+  const score = point?.scores[i],
+    reference = reading?.pin?.point.scores[i];
+  const ci = point?.worstCases[i],
+    event = point?.stress?.limiting[i];
+  const cases = 1 + problem.space.cases.length;
+  const stressPlan = stress ? problem.stress : undefined;
+  const capacity = adaptiveCapacity(problem.space, stressPlan);
+  const perCell = free.length ? Math.min(request.budget, stress ? 12 : 32) : 1;
+  const side = y
+    ? capacity / perCell >= 289
+      ? 17
+      : capacity / perCell >= 81
+        ? 9
+        : 5
+    : Math.min(65, Math.max(9, Math.floor(capacity / perCell)));
+  // An axis move never invalidates its own field. Hold all other inputs,
+  // including free-variable seeds, fixed across the entire slice.
+  const slice = JSON.stringify({
+    request: {
+      ...job.request,
+      budget: perCell,
+      inputs: {
+        ...inputs,
+        ...Object.fromEntries(axes.map((a) => [a.id, a.low])),
+      },
+    },
+    field: {
+      axes: axes.map(({ id, low, high }) => ({ id, low, high })),
+      size: side,
+    },
+  });
+  const field = useMemo<LiveJob | undefined>(
+    () => (x ? { page: workerPage, problem, ...JSON.parse(slice) } : undefined),
+    [workerPage, problem, slice],
+  );
+  useLayoutEffect(() => {
+    attention.current = {
+      problem: problem.id,
+      live: request,
+      axes: held.slice(0, 2),
+      pin,
+      ...(field?.field ? { field: { ...field.field, budget: perCell } } : {}),
+    };
+    return () => {
+      attention.current = undefined;
+    };
+  }, [attention, problem, request, order, pin, field]);
+  const map = useLiveField(field);
+  const match = result?.match && meets(result.point.scores[i]);
+  const cells = useMemo(
+    () =>
+      (map?.cells ?? []).map((c) =>
+        c && c.match && !meets(c.score) ? { ...c, match: false } : c,
+      ),
+    [map, limit, direction],
+  );
+  const samples = cells.filter((c): c is Cell => !!c);
+  const passing = samples.filter((c) => c.match);
+  const distance = (c: Cell) =>
+    axes.reduce(
+      (s, a) => s + ((inputs[a.id] - c.inputs[a.id]) / (a.high - a.low)) ** 2,
+      0,
+    );
+  const scores = samples.flatMap((c) => (c.score == null ? [] : [c.score]));
+  const lo = Math.min(...scores),
+    hi = Math.max(...scores);
+  const nearest = passing.sort((a, b) => distance(a) - distance(b))[0];
+  function update(changes: Partial<LiveRequest>) {
+    report("");
+    save(false);
+    set({ ...request, ...changes });
+  }
+  function move(values: Values) {
+    update({ inputs: { ...inputs, ...values } });
+  }
+  function toggle(id: string) {
+    const auto = free.includes(id);
+    const next = auto ? free.filter((k) => k !== id) : [...free, id];
+    if (auto && !point) return;
+    zoom({});
+    update({
+      free: next,
+      inputs: auto ? { ...inputs, [id]: point!.inputs[id] } : inputs,
+      budget: Math.min(capacity, stress && next.length === 1 ? 16 : 64),
+    });
+  }
+  function changeAxis(n: number, id: string) {
+    const next = [...order],
+      from = order.indexOf(id),
+      to = order.indexOf(axes[n].id);
+    [next[from], next[to]] = [next[to], next[from]];
+    reorder(next);
+    zoom({});
+  }
+  function magnify() {
+    const bounds: typeof focus = {};
+    for (const a of axes) {
+      const v = variables.find((v) => v.id === a.id)!;
+      const width = (a.high - a.low) / 4;
+      const low = Math.max(
+        v.low,
+        Math.min(v.high - width, inputs[a.id] - width / 2),
+      );
+      const high = Math.min(v.high, low + width);
+      if (
+        high > low &&
+        width > Number.EPSILON * Math.max(Math.abs(high), Math.abs(low)) * 100
+      )
+        bounds[a.id] = { low, high };
+    }
+    zoom(bounds);
+  }
+  function reset() {
+    set(initial);
+    pinAt(undefined);
+    reorder(variables.map((a) => a.id));
+    zoom({});
+    save(false);
+    report("");
+  }
+  function act(fn: () => void) {
+    try {
+      report("");
+      fn();
+    } catch (e) {
+      report((e as Error).message);
+    }
+  }
+  const scoreName =
+    goal.mode === "target"
+      ? "Absolute error"
+      : goal.mode === "max"
+        ? "Maximize"
+        : "Minimize";
+  const worst = ci == null ? undefined : point?.cases[ci]?.name;
+  const changed = variables.some((a) => initial.inputs[a.id] !== a.value);
+  const labels = Object.keys(limits).length > 0;
+  const info = probe?.error || map?.error || error;
+
+  return (
+    <>
+      <div className="ld-scroll">
+        <div className="ld-row ld-top">
+          <label>
+            {scoreName}
+            <select
+              aria-label="Live objective"
+              value={objective}
+              onChange={(e) => update({ objective: e.target.value })}
+            >
+              {goals.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                  {g.mode === "target" ? " → " + fmt(g.target!) : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {direction === 1 ? "≥" : "≤"}
+            <input
+              type="number"
+              step="any"
+              aria-label="Goal limit"
+              placeholder="No limit"
+              value={limit ?? ""}
+              min={goal.mode === "target" ? 0 : undefined}
+              onChange={(e) => {
+                const next = { ...limits };
+                if (e.target.value === "") delete next[objective];
+                else if (e.target.validity.valid)
+                  next[objective] = e.target.valueAsNumber;
+                else return;
+                update({ limits: next });
+              }}
+            />
+            {goal.unit}
+          </label>
+          {problem.stress && (
+            <button
+              aria-pressed={stress}
+              onClick={() =>
+                update({
+                  stress: !stress,
+                  budget: Math.min(
+                    adaptiveCapacity(
+                      problem.space,
+                      !stress ? problem.stress : undefined,
+                    ),
+                    !stress && free.length === 1 ? 16 : 64,
+                  ),
+                })
+              }
+            >
+              Stress {stress ? "on" : "off"}
+            </button>
+          )}
+          <button
+            aria-label="Reset live design"
+            title="Reset live design"
+            onClick={reset}
+          >
+            <RotateCcw size={14} />
+          </button>
+        </div>
+        {info && (
+          <div className="ld-alert" role="alert">
+            {info}
+          </div>
+        )}
+        {x && (
+          <div className="ld-scale">
+            <span>{scores.length ? fmt(lo) : "—"}</span>
+            <input
+              aria-label="Slide goal limit"
+              type="range"
+              step="any"
+              min={scores.length ? lo : 0}
+              max={scores.length ? hi : 1}
+              value={
+                scores.length
+                  ? Math.min(hi, Math.max(lo, limit ?? score ?? lo))
+                  : 0
+              }
+              disabled={!(lo < hi)}
+              onChange={(e) =>
+                update({
+                  limits: { ...limits, [objective]: e.target.valueAsNumber },
+                })
+              }
+            />
+            <span>{scores.length ? fmt(hi) : "—"}</span>
+            <small>Sampled range</small>
+          </div>
+        )}
+        <div className="ld-body">
+          <div className="ld-field">
+            {x ? (
+              <>
+                <div className="ld-row ld-axes">
+                  {axes.map((a, n) => (
+                    <label key={n}>
+                      {n ? "Y" : "X"}
+                      <select
+                        aria-label={
+                          n ? "Vertical variable" : "Horizontal variable"
+                        }
+                        value={a.id}
+                        onChange={(e) => changeAxis(n, e.target.value)}
+                      >
+                        {variables
+                          .filter((v) => held.includes(v.id))
+                          .map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  ))}
+                  <button aria-label="Zoom into design field" onClick={magnify}>
+                    Zoom in
+                  </button>
+                  {!!Object.keys(focus).length && (
+                    <button onClick={() => zoom({})}>Fit</button>
+                  )}
+                </div>
+                {y ? (
+                  <LiveDesignMap
+                    x={x}
+                    y={y}
+                    size={side}
+                    cells={cells}
+                    cursor={[inputs[x.id], inputs[y.id]]}
+                    pin={pin ? [pin[x.id], pin[y.id]] : undefined}
+                    move={(a, b) => move({ [x.id]: a, [y.id]: b })}
+                    better={direction === 1 ? "higher" : "lower"}
+                  />
+                ) : (
+                  <Curve
+                    cells={cells}
+                    size={side}
+                    axis={x}
+                    current={inputs[x.id]}
+                    move={(value) => move({ [x.id]: value })}
+                    goal={goal.name}
+                  />
+                )}
+                <div className="ld-row ld-caption">
+                  <span>
+                    <i />
+                    {passing.length}{" "}
+                    {passing.length === 1 ? "match" : "matches"} ·{" "}
+                    {samples.length}/{side ** axes.length} sampled
+                  </span>
+                  {nearest && !match && (
+                    <button
+                      onClick={() => {
+                        update({ free: [], inputs: nearest.inputs });
+                        zoom({});
+                      }}
+                      title="Hold all inputs at the nearest passing sample in this view"
+                    >
+                      Lock nearest match
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="ld-auto">
+                <Sparkles size={20} />
+                All variables are free.
+                <small>
+                  Lock one to see its response or two to map a tradeoff.
+                </small>
+              </div>
+            )}
+          </div>
+          <div className="ld-summary">
+            <div className="ld-outcome" aria-live="polite">
+              <small>
+                Worst {goal.name}
+                {goal.mode === "target" ? " error" : ""}
+              </small>
+              <strong title={String(score ?? "")}>
+                {score == null ? "—" : fmt(score)} <small>{goal.unit}</small>
+              </strong>
+              <b data-ok={match}>
+                {!point
+                  ? probe?.error
+                    ? "Unavailable"
+                    : "Evaluating…"
+                  : point.pass === null
+                    ? "Unresolved"
+                    : !point.pass
+                      ? "Check failed"
+                      : !match
+                        ? "Outside limits"
+                        : labels
+                          ? "Meets limits"
+                          : "Checks pass"}
+              </b>
+              {limit !== undefined && score != null && (
+                <small>
+                  {(score - limit) * direction >= 0 ? "Margin " : "Short by "}
+                  {fmt(Math.abs(score - limit))} {goal.unit}
+                </small>
+              )}
+              <small>
+                {worst}
+                {event && event.kind !== "baseline"
+                  ? " · " + event.kind + " " + event.index
+                  : ""}
+              </small>
+            </div>
+            <div className="ld-reference">
+              {pin && (
+                <>
+                  <small>
+                    Pinned · {reference == null ? "—" : fmt(reference)}{" "}
+                    {goal.unit}
+                  </small>
+                  {reference != null && score != null && (
+                    <strong>
+                      {score > reference ? "+" : ""}
+                      {fmt(score - reference)} {goal.unit}
+                    </strong>
+                  )}
+                </>
+              )}
+              <div className="ld-row">
+                <button
+                  disabled={!point}
+                  aria-label="Pin design"
+                  onClick={() => pinAt(point!.inputs)}
+                >
+                  <Pin size={13} />
+                  {pin ? "Replace" : "Pin design"}
+                </button>
+                {pin && (
+                  <button
+                    aria-label="Restore pin"
+                    onClick={() => {
+                      update({ inputs: pin, free: [] });
+                      zoom({});
+                    }}
+                  >
+                    Restore
+                  </button>
+                )}
+              </div>
+            </div>
+            <small>
+              {cases} {cases === 1 ? "case" : "cases"}
+              {stressPlan
+                ? " · " + stressPlan.ranges.length + " deviations"
+                : ""}{" "}
+              · {result?.evaluations ?? "…"} tested here
+            </small>
+            {free.length > 0 && (
+              <small>
+                Up to {perCell} trials per sample. A miss can hide a solution.
+              </small>
+            )}
+            {free.length > 0 && request.budget < capacity && (
+              <button
+                onClick={() =>
+                  update({
+                    budget: Math.min(
+                      capacity,
+                      Math.max(64, request.budget * 2),
+                    ),
+                  })
+                }
+              >
+                Refine point
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="ld-row ld-title">
+          <strong>Design inputs</strong>
+          <small>
+            {free.length} auto · {held.length} held
+          </small>
+          {free.length > 0 ? (
+            <button
+              disabled={!point}
+              onClick={() => {
+                if (point) {
+                  update({ inputs: point.inputs, free: [] });
+                  zoom({});
+                }
+              }}
+            >
+              Hold all
+            </button>
+          ) : (
+            <button
+              onClick={() => {
+                update({
+                  free: variables.map((a) => a.id),
+                  budget: Math.min(64, capacity),
+                });
+                zoom({});
+              }}
+            >
+              Solve all
+            </button>
+          )}
+          {page.contexts.length > 1 && (
+            <select
+              aria-label="Load variable values"
+              value=""
+              onChange={(e) =>
+                act(() => {
+                  const c = page.contexts.find((c) => c.id === e.target.value)!;
+                  const opts = designSpaceOptions({ ...page, active: c.id });
+                  const values = Object.fromEntries(
+                    variables.map((a) => {
+                      const value = opts.inputs.find(
+                        (o) => o.id === a.id && o.dimension === a.dimension,
+                      )?.value;
+                      if (value === undefined || value !== bound(value, a))
+                        throw Error(
+                          a.name +
+                            " is unavailable or outside this study in " +
+                            c.label +
+                            ".",
+                        );
+                      return [a.id, value];
+                    }),
+                  );
+                  update({ inputs: values, free: [] });
+                  zoom({});
+                })
+              }
+            >
+              <option value="" disabled>
+                Load inputs…
+              </option>
+              {page.contexts.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        {changed && (
+          <small>
+            Starting values outside the study were moved to their nearest
+            bounds.
+          </small>
+        )}
+        {variables.map((a) => {
+          const auto = free.includes(a.id),
+            v = auto ? point?.inputs[a.id] : inputs[a.id];
+          const setValue = (n: number) => {
+            const value = bound(n, a);
+            if (
+              focus[a.id] &&
+              (value < focus[a.id].low || value > focus[a.id].high)
+            )
+              zoom({});
+            move({ [a.id]: value });
+          };
+          return (
+            <div className="ld-input" key={a.id}>
+              <span title={a.name}>{a.name}</span>
+              <input
+                aria-label={"Adjust " + a.name}
+                type="range"
+                min={a.low}
+                max={a.high}
+                step="any"
+                disabled={auto}
+                value={v ?? inputs[a.id]}
+                onChange={(e) => setValue(e.target.valueAsNumber)}
+              />
+              <NumberEdit
+                key={String(v)}
+                name={a.name}
+                value={v == null ? undefined : axisValue(a, v)}
+                disabled={auto}
+                min={axisValue(a, a.low)}
+                max={axisValue(a, a.high)}
+                onCommit={(n) =>
+                  setValue(scaleUnitValue(n, a.scale) + a.offset)
+                }
+              />
+              <small title={a.unit}>{a.unit}</small>
+              <button
+                aria-label={"Auto-size " + a.name}
+                title={
+                  auto
+                    ? "Hold the solved value"
+                    : "Let the solver change " + a.name
+                }
+                aria-pressed={auto}
+                disabled={auto && !point}
+                onClick={() => toggle(a.id)}
+              >
+                {auto ? <Sparkles size={13} /> : <LockKeyhole size={13} />}
+                {auto ? "Auto" : "Held"}
+              </button>
+            </div>
+          );
+        })}
+        {point && (
+          <details className="ld-details">
+            <summary>
+              Goals and checks · {goals.length} goals ·{" "}
+              {problem.space.requirements.length} checks
+            </summary>
+            {goals.map((g, j) => (
+              <div key={g.id} className="ld-row">
+                <span>
+                  {g.name}
+                  {g.mode === "target" ? " error" : ""}
+                </span>
+                <b>
+                  {fmt(point.scores[j])} {g.unit}
+                </b>
+                {limits[g.id] != null && (
+                  <span>
+                    {g.mode === "max" ? "≥" : "≤"} {fmt(limits[g.id])}
+                  </span>
+                )}
+              </div>
+            ))}
+            {point.cases.map((c, j) => (
+              <div className="ld-row" key={j}>
+                <span>{c.name}</span>
+                <span>
+                  {c.pass === true
+                    ? "Checks pass"
+                    : c.pass === false
+                      ? "Failed"
+                      : "Unresolved"}
+                </span>
+              </div>
+            ))}
+            {stressPlan && (
+              <small>
+                {stressPlan.samples} draws · seed {stressPlan.seed}
+                {stressPlan.corners ? " · corners included" : ""}
+              </small>
+            )}
+          </details>
+        )}
+      </div>
+      <div className="ld-footer">
+        {saving ? (
+          <form
+            className="ld-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (point?.pass && name.trim())
+                act(() => keep(problem.id, point.inputs, name.trim(), stress));
+            }}
+          >
+            <input
+              autoFocus
+              aria-label="Design name"
+              value={name}
+              placeholder="Design name"
+              maxLength={160}
+              onChange={(e) => rename(e.target.value)}
+            />
+            <button type="button" onClick={() => save(false)}>
+              Cancel
+            </button>
+            <button className="ld-save" disabled={!point?.pass || !name.trim()}>
+              Save design
+            </button>
+          </form>
+        ) : (
+          <div className="ld-row">
+            <small>Preview only · limits stay local</small>
+            <button
+              disabled={!point}
+              onClick={() => act(() => tryDesign(point!.inputs, objective))}
+            >
+              Try on canvas <ArrowUpRight size={14} />
+            </button>
+            <button
+              disabled={!point?.pass}
+              title="Keep the exact inputs as a scenario. Goal limits are preferences."
+              className="ld-save"
+              onClick={() => save(true)}
+            >
+              Keep design
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+function NumberEdit({
+  name,
+  value,
+  min,
+  max,
+  onCommit,
+  disabled,
+}: {
+  name: string;
+  value?: number;
+  min: number;
+  max: number;
+  disabled: boolean;
+  onCommit: (n: number) => void;
+}) {
+  return (
+    <input
+      type="number"
+      step="any"
+      min={min}
+      max={max}
+      aria-label={"Value of " + name}
+      defaultValue={value === undefined ? "" : disabled ? fmt(value) : value}
+      disabled={disabled}
+      title={fmt(min) + " – " + fmt(max)}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.currentTarget.value = String(value);
+          e.currentTarget.blur();
+        }
+        if (e.key === "Enter") {
+          e.currentTarget.reportValidity();
+          if (e.currentTarget.validity.valid) e.currentTarget.blur();
+        }
+      }}
+      onBlur={(e) => {
+        const el = e.currentTarget;
+        if (el.value !== "" && el.validity.valid) onCommit(el.valueAsNumber);
+        else el.value = String(value);
+      }}
+    />
+  );
+}
+function Curve({
+  cells,
+  axis,
+  current,
+  size,
+  goal,
+  move,
+}: {
+  cells: (Cell | undefined)[];
+  axis: Axis;
+  current: number;
+  size: number;
+  goal: string;
+  move: (n: number) => void;
+}) {
+  const scores = cells.flatMap((c) => (c?.score == null ? [] : [c.score]));
+  const low = Math.min(...scores),
+    high = Math.max(...scores);
+  return (
+    <div className="ld-curve">
+      <div className="ld-row">
+        {goal}
+        <small>
+          {scores.length ? fmt(low) + " – " + fmt(high) : "Sampling…"}
+        </small>
+      </div>
+      <div className="ld-bars">
+        {Array.from({ length: size }, (_, j) => {
+          const c = cells[j],
+            v = c?.inputs[axis.id];
+          const h =
+            c?.score == null
+              ? 0
+              : 5 + (95 * (c.score - low)) / (high - low || 1);
+          return (
+            <button
+              key={j}
+              disabled={!c}
+              style={{ height: h + "%" }}
+              data-ok={c?.match}
+              title={
+                v == null
+                  ? "Sampling"
+                  : display(v, axis) + " · " + fmt(c!.score)
+              }
+              aria-label={"Inspect sample " + (j + 1)}
+              onClick={() => move(v!)}
+            />
+          );
+        })}
+      </div>
+      <input
+        type="range"
+        aria-label="Probe curve"
+        min={axis.low}
+        max={axis.high}
+        step="any"
+        value={current}
+        onChange={(e) => move(e.target.valueAsNumber)}
+      />
+      <div className="ld-row">
+        <small>{fmt(axisValue(axis, axis.low))}</small>
+        {axis.name} · {display(current, axis)}
+        <small>{fmt(axisValue(axis, axis.high))}</small>
+      </div>
+    </div>
+  );
+}

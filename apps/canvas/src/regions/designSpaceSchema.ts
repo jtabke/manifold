@@ -264,6 +264,45 @@ export const problemInputsSchema = {
   minProperties: 1,
   additionalProperties: number,
 };
+export const liveRequestSchema = {
+  type: "object",
+  description:
+    "Probe a named problem across all cases. Keep every input fixed except those listed in free. Budgets count candidate designs.",
+  required: ["inputs", "free", "objective", "limits", "stress", "budget"],
+  additionalProperties: false,
+  properties: {
+    inputs: problemInputsSchema,
+    free: {
+      type: "array",
+      items: id,
+      uniqueItems: true,
+      description:
+        "Variable IDs allowed to move within their saved bounds. Use [] to replay exact inputs.",
+    },
+    objective: {
+      ...id,
+      description: "Saved goal ID to optimize in its declared direction.",
+    },
+    limits: {
+      ...designLimitsSchema,
+      description:
+        designLimitsSchema.description +
+        " Replaces all saved limits for this preview.",
+    },
+    stress: {
+      type: "boolean",
+      description: "Use the problem's saved deviation plan.",
+    },
+    budget: {
+      type: "integer",
+      minimum: 1,
+      description:
+        "At most stressMaximum with stress, adaptiveMaximum otherwise.",
+    },
+  },
+};
+export const liveDesignHelp =
+  "Inspect designExplorer:{problem,live:true} for liveRequest seeded from the worksheet, clamped to bounds. To replay attention.liveDesign use its problem and live fields only. Send designExplorer:{problem,live:liveRequest} separately from adaptive and grid queries. Set inputs in base units and free to IDs allowed to rebalance, or [] to hold every input. Supply objective, limits (replace all preview limits), stress and budget. Replay each map cell using attention.liveDesign.field axes, size and budget. Read live.match, live.point.scores in saved goal order, live.point.pass and cases. Use pin as inputs with free:[] to compare. Trial controls are personal. Keep a reviewed passing point via keepProblemDesign with problem, live.point.inputs, name and the same stress flag. Results are sampled.";
 const sampleIndex = { type: "integer", minimum: 0 };
 export const adaptivePreviewSchema = {
   type: "object",

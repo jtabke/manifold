@@ -247,6 +247,13 @@ if (point) {
 }
 ```
 
+For a live design trial, pass `{ live: true }` as the fourth argument to
+`workspace.designSpace({ problem: id }, 0, 25, preview)` to discover
+`explorer.liveRequest`. Edit the returned request in a copy and pass
+`{ live: request }` using the exported `LiveRequest` type. Inspect
+`explorer.live.point` and `explorer.live.match`. See
+[trial settings and replay](cli.md#probe-a-live-design).
+
 For an adaptive search, pass `{ adaptive: { budget: 128 }, caseIndex: "all" }`
 as the fourth argument to `workspace.designSpace({ problem: id }, 0, 25, preview)`.
 The optional `caseIndex` defaults to the saved scope. Put optional `selected`,

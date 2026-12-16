@@ -58,6 +58,7 @@ type Action =
     };
 type Props = {
   page: Page;
+  live: (id: string) => void;
   source?: string;
   selection: string[];
   stale: boolean;
@@ -140,6 +141,14 @@ export function DesignExplorer(props: Props) {
               </optgroup>
             )}
           </select>
+        )}
+        {page.problems?.some((p) => p.id === id) && !dirty && !props.stale && (
+          <button
+            onClick={() => props.live(id)}
+            title="Explore this study on the canvas"
+          >
+            Live design
+          </button>
         )}
         {id && (
           <button

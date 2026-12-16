@@ -67,6 +67,7 @@ export type {
 } from "./regions/engineeringProblems.ts";
 import type { DesignSpace } from "./regions/designSpaceInputs.ts";
 export type { DesignStress } from "./regions/designStress.ts";
+export type { LiveRequest } from "./regions/liveDesign.ts";
 export type { AdaptiveQuery } from "./regions/adaptiveQuery.ts";
 export type { AdaptivePreview } from "./regions/adaptiveDesign.ts";
 export { expandLever, type LeverOptions } from "./regions/designLevers.ts";

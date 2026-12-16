@@ -99,6 +99,8 @@ import {
   setDesignSpace,
   keepDesignPoint,
 } from "./designSpaceEdits.ts";
+import { inspectLiveDesign } from "./liveDesignQuery.ts";
+import type { LiveRequest } from "./liveDesign.ts";
 import { inspectAdaptiveDesign } from "./adaptiveDesign.ts";
 import {
   adaptiveBudgets,
@@ -111,6 +113,8 @@ import {
   designGridIssue,
 } from "./designSpaceInputs.ts";
 import {
+  liveDesignHelp,
+  liveRequestSchema,
   systemGraphHelp,
   designLimitsSchema,
   designStressSchema,
@@ -1051,7 +1055,8 @@ export function assistantCapabilities() {
         saved:
           "Pass investigations:true to inspect_canvas. Page investigations.items with offset and limit. Match attention.candidateShelf.investigationId by id. A ready item's request resolves the saved case on the current study. To rerun, use candidates.ids = item.ids and candidates[item.mode] = item.request where mode is robustness, robustSearch, assumptionDiscovery or crossover. For crossover use points.items and events.items. For other summaries, remove from, inputs and expansion from the request and read candidates.robustness.rows[].overall for pass, worst and caseName on the saved IDs. An unavailable item includes its saved request and issue for repair. Never substitute a different case or treat a saved note as a result. Use saveInvestigation with name, ids, request and optional note. Pass the complete settings and id to update, or omit id and supply a new name to branch. Save a trial as a scenario first. Use removeInvestigation with id to remove only the saved settings. Review the problem or plot change and re-read the list after applying.",
         designSpace: designSpaceHelp,
-        designExplorer: designExplorerHelp,
+        designExplorer: designExplorerHelp + " " + liveDesignHelp,
+        liveRequestSchema,
         problems:
           "Use inspect_canvas with problems:true to page problems.items by offset and limit for id, name, space, limits, adaptiveMaximum, optional stress and stressMaximum, investigationIds and status. Inspect designExplorer:{problem:id} to evaluate without a plot, using the saved case focus and limits unless overridden (caseIndex:-1 for all, limits:{} to clear). baseline evaluates the active worksheet across all cases. When gridIssue is present the grid was not run, so there are no sampled results. Review baseline.outsideBounds separately. Save an independent problem via saveEngineeringProblem with name, full space and optional limits keyed by objective ID in base units. Copy space from designExplorer.problem.space for a plot or another problem, omitting id on creation. Optional as on creation allows later $alias references. Supply an existing id to replace the settings, omitting limits or stress clears each omitted setting. Optional stress:{ranges:[{input,low,high,unit?}],samples,seed,corners?} uses additive deviations in each input’s authored units. For a grid use keepDesignPoint with problem, index and name. For adaptive previews use keepProblemDesign with problem, inputs (complete base-unit values) and name. Both recheck all cases. For a stressed design add stress:true to keepProblemDesign to recheck the saved plan too. removeEngineeringProblem takes id. Use the problem ID in place of plot in candidates.studies scopes, robustness and joint target requests, and saveInvestigation. Manage investigations separately with saveInvestigation and removeInvestigation. Removing a problem removes its attached investigations.",
         workflow:
@@ -1653,6 +1658,17 @@ function inspectExplorerQuery(
         space: suggestWorksheetSpace(page, designOptions, source) ?? null,
       },
     };
+  }
+  if (Object.hasOwn(request, "live")) {
+    fields(request, ["problem", "live"]);
+    const problem = text(request.problem);
+    const saved = page.problems?.find((item) => item.id === problem);
+    if (!saved) throw Error("Choose a saved engineering problem.");
+    return inspectLiveDesign(
+      page,
+      saved,
+      request.live === true ? true : (object(request.live) as LiveRequest),
+    );
   }
   fields(request, [
     "plot",

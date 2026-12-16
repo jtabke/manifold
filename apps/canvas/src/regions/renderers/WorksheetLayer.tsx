@@ -184,6 +184,7 @@ type SheetProps = {
   page: Page;
   projection: Projection;
   original?: Projection;
+  live?: Projection;
   sources: Projection["sources"];
   version: unknown;
   zoom: number;
@@ -265,6 +266,7 @@ export function WorksheetLayer({
   page,
   projection: p,
   original,
+  live,
   sources,
   version,
   zoom,
@@ -403,6 +405,7 @@ export function WorksheetLayer({
           ? undefined
           : p.errors.get(id),
       q = s && p.solved.values.get(s.name),
+      trialValue = s && live?.solved.values.get(s.name),
       condition = p.solved.constraints.get(id),
       margin = condition && constraintMargin(p, id),
       other = s && original?.solved.values.get(s.name),
@@ -1073,6 +1076,16 @@ export function WorksheetLayer({
           selected === id && (
             <small className="er-informal">
               Informal thought · not executable
+            </small>
+          )}
+        {kind === "quantity" &&
+          hasDisplay &&
+          trialValue &&
+          q &&
+          trialValue.value !== q.value && (
+            <small className="ld-trial-value" title={String(trialValue.value)}>
+              Trial ·{" "}
+              {displayWorksheetValue(trialValue, region.displayUnit, format)}
             </small>
           )}
         {!quiet &&
