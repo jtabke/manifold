@@ -24,6 +24,8 @@ jobs:
       - run: npm --prefix apps/canvas run format:check
       - run: npm --prefix apps/canvas run build
       - run: npm --prefix apps/canvas test -- --jobs 2
+  # Ubuntu 24.04 runners include Chromium runtime libraries. Install the pinned
+  # browser without refreshing unrelated third-party apt repositories.
   browser-platform:
     # Playwright 1.56 supports Ubuntu 24.04, not the newer ubuntu-latest image.
     runs-on: ubuntu-24.04
@@ -45,7 +47,7 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-      - run: npx --no-install playwright install --with-deps chromium
+      - run: npx --no-install playwright install chromium
       - run: node packages/foundation/test/browser.mjs
       - run: node packages/foundation/test/composition-browser.mjs
       - run: node packages/cli/test/preview-browser.mjs
@@ -75,7 +77,7 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-      - run: npx --no-install playwright install --with-deps chromium
+      - run: npx --no-install playwright install chromium
       - run: npm --prefix apps/canvas run build
       - run: npm --prefix apps/canvas run test:all-browser -- --shard ${{ matrix.shard }}/4 --retries 1
   verify:
@@ -118,5 +120,5 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-      - run: npx --no-install playwright install --with-deps chromium
+      - run: npx --no-install playwright install chromium
       - run: make check-optimizer check-optimizer-browser
