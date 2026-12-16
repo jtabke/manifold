@@ -1,0 +1,232 @@
+.iv-dialog.da {
+  width: min(1100px, calc(100vw - 44px));
+  height: auto;
+  max-height: min(910px, calc(100dvh - 42px));
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.da-columns {
+  overflow-wrap: anywhere;
+  display: grid;
+  grid-template-columns: minmax(300px, 38%) minmax(0, 1fr);
+  min-height: 0;
+}
+.da-compose,
+.da-readout {
+  min-width: 0;
+  padding: 18px 20px;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.da-compose {
+  border-right: 1px solid var(--canvas-border);
+}
+.da-readout {
+  background: var(--canvas-bg);
+}
+.da :is(.da-compose, .da-readout) > small {
+  margin-top: 4px;
+}
+.da-compose > label,
+.da-compose > button,
+.da-route,
+.da-case {
+  margin-top: 12px;
+}
+.da label {
+  display: block;
+  font-size: 12px;
+  color: var(--canvas-muted);
+}
+.da label :is(select, input) {
+  margin-top: 4px;
+  width: 100%;
+  color: var(--canvas-text);
+  background: var(--canvas-bg);
+}
+.da-route {
+  border-block-start: 1px solid var(--canvas-border);
+  padding-top: 12px;
+}
+.da-route label {
+  flex: 1;
+  min-width: 0;
+}
+.da-route > small {
+  margin-top: 5px;
+  font-family: var(--font-mono, monospace);
+}
+.da-route .dw-row {
+  align-items: flex-end;
+}
+.da-source {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.da-source svg {
+  flex: none;
+  color: var(--canvas-accent);
+}
+.er-app .da-compose > button {
+  width: 100%;
+  justify-content: center;
+  border: 1px solid var(--canvas-border);
+}
+.er-app .da-compose > button.ds-primary {
+  border-color: transparent;
+}
+.iv-dialog.da .da-scope h3,
+.iv-dialog.da .da-results h3 {
+  margin: 18px 0 6px;
+}
+.da-scope b {
+  color: var(--canvas-accent);
+  font-weight: 500;
+}
+.da-scope p {
+  margin: 18px 0 0;
+  color: var(--canvas-muted);
+}
+.da .da-warning,
+.da [role="alert"] {
+  color: var(--canvas-warning);
+  margin: 12px 0;
+}
+.da-results table {
+  table-layout: fixed;
+  margin-top: 10px;
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+.da-results :is(th, td) {
+  font-weight: 500;
+  padding: 9px 0 9px 8px;
+  text-align: right;
+  vertical-align: top;
+  border-bottom: 1px solid var(--canvas-border);
+}
+.da-results :is(th, td):first-child {
+  width: 38%;
+  text-align: left;
+  padding-left: 0;
+}
+.da-results thead th {
+  color: var(--canvas-muted);
+  font-size: 12px;
+}
+.da-results [data-pass="true"] {
+  color: var(--graphite-green, var(--canvas-success));
+}
+.da-results [data-pass="false"] {
+  color: var(--canvas-warning);
+}
+.da-meter,
+.da-meter span {
+  display: block;
+  height: 5px;
+  border-radius: 3px;
+}
+.da-meter {
+  margin: 5px 0;
+  background: var(--canvas-border);
+}
+.da-meter span {
+  background: var(--graphite-green, var(--canvas-success));
+}
+.da-case {
+  background: var(--canvas-surface);
+  padding: 10px 12px;
+  border-radius: 7px;
+}
+.da-case summary {
+  color: var(--canvas-text);
+  font-weight: 500;
+}
+.da-case summary > span {
+  display: inline-flex;
+  margin-inline-start: 12px;
+  align-items: center;
+  vertical-align: middle;
+  gap: 6px;
+}
+.da-case summary svg {
+  color: var(--canvas-muted);
+}
+.da-case table {
+  margin: 0;
+}
+.da-case tbody tr:last-child > * {
+  border: 0;
+}
+.da form {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--canvas-border);
+}
+.da form label {
+  flex: 1;
+  max-width: 340px;
+  min-width: 0;
+}
+@media (max-width: 820px) {
+  .iv-dialog.da {
+    width: calc(100vw - 20px);
+    max-height: calc(100dvh - 20px);
+  }
+  .da-columns {
+    display: block;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .da-compose,
+  .da-readout {
+    overflow: visible;
+    padding: 14px;
+    border: 0;
+  }
+  .da form {
+    padding: 10px;
+    gap: 6px;
+  }
+  .da-results table {
+    font-size: 12px;
+  }
+  .da-results :is(th, td):first-child {
+    width: 34%;
+  }
+}
+.da-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 8px;
+}
+.er-app .da-legend button {
+  font-size: 12px;
+  padding: 4px 6px;
+  border: 1px solid var(--canvas-border);
+}
+.da-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.da-grid svg {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  cursor: crosshair;
+}
+.da-grid output {
+  display: block;
+  margin-top: 8px;
+  font-size: 13px;
+}

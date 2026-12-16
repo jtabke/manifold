@@ -52,6 +52,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `design-space` | `FILE --problem ID --adaptive N [--stress] --improvements [--expansion FRACTION] [--improvement-inputs ID,ID]` | Screen one change at a time when no sampled design meets every check and goal limit across all cases. |
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `worksheet-components` | `FILE` | Reusable scalar instances with port choices, unavailable instances, and previously placed worksheet copies. |
+| `architecture` | `FILE --problem ID [--routes FILE \| --scenario ID] [--index N]` | Discover worksheet model connections or compare a trial or saved scenario against the active design. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. |
 | `validate` | `FILE [--strict]` | Admission/content report; strict mode exits 3 when issues exist. |
@@ -136,6 +137,8 @@ for an example. Each edit has an `operation` and its fields:
 | `createModel` | `family` | `as` |
 | `createReusableModel` | `name`, `source`, `at` | `as` |
 | `insertWorksheetComponent` | `instance`, `revision`, `prefix` | `bindings`, `at`, `as` |
+| `saveArchitecture` | `problem`, `name`, `routes` | `as` |
+| `selectScenario` | `scenario` | None |
 | `setModelInput` | `model`, `input`, `value` | None |
 
 `at` has finite canvas coordinates `{ x, y }`. Text must be nonempty and within 5,000
@@ -247,6 +250,63 @@ The accepted `aliases` map omits the leading dollar sign. Reinspect
 `componentOrigin`. Its instance, revision, definition, definition revision
 and source-row-to-region mapping record the original placement. Inspect
 `worksheet FILE` for current equations and values after local edits.
+
+## Compare architectures
+
+Use `design-space FILE` to find a saved engineering problem. Run
+`architecture FILE --problem ID` and record `documentId` and `active`. Inspect
+`options.ports` for exposed model inputs and outputs, their current equations
+and dimensionally compatible `choices`. Review `options.swaps[].routes` for
+suggested substitutions, including how the replacement receives its inputs.
+Check the engineering meaning of each connection even when the units match.
+`options.scenarios` lists saved IDs and their scenario-specific connections.
+
+Preview with `architecture FILE --problem ID --routes routes.json`. The file
+contains a JSON array of pairs of worksheet region IDs. Each `target` port
+takes the value of its `source`, preserving downstream references. For example,
+to pass a common load to a second drive and use its power calculation, replace
+the example IDs with inspected IDs.
+
+```json
+[
+  { "target": "second-load", "source": "first-load" },
+  { "target": "first-power", "source": "second-power" }
+]
+```
+
+The routes are checked together. Each target must be unique. Variables,
+case inputs, constants, uncertainty and stress inputs stay available to the
+study. Cycles, incompatible sources and proposals with no change are rejected.
+Use `--scenario ID` instead of `--routes` to compare a saved scenario, including
+its saved assumptions. Neither preview changes the active design.
+
+Inspect `comparison.goals` and compare `before.baseline` and `after.baseline`
+across nominal and named cases. Check `comparison.disconnected` for inputs that
+no longer affect any goal or requirement. Each side's `grid` reports `total`,
+`passed`, `unresolved` and `best` across the saved grid. If `gridIssue` is
+present, only baselines were evaluated. The preview excludes score filters and
+stress sampling. Recheck shortlisted designs with the saved study and stress plan.
+
+When a grid is available, `comparison.changes` reports how the feasible
+region moved. The character at zero-based index `i` in `states` is `+` for
+`gained`, `-` for `lost`, `=` for `retained`, `.` for `neither` and `?` for
+`unresolved` or mismatched coordinates. Each field counts designs in that
+category. For each axis in `changes.axes`, look up the base-unit coordinate
+at `values[Math.floor(i / stride) % values.length]`. Convert it to the
+indicated display unit with `(value - offset) / scale`.
+
+Add `--index N` to a preview to inspect `comparison.point.before` and
+`comparison.point.after`. Each includes inputs, objectives, case outcomes and
+requirement margins. For instance, inspect the first `-` to find a constraint
+that now fails. Switch scenarios to work on the routed design. Promotion to
+Original is only available for input changes.
+
+To keep a trial, include the reviewed routes in a guarded `edit` batch with
+`{"operation":"saveArchitecture","problem":"problem-id","name":"Second drive","routes":[{"target":"second-load","source":"first-load"},{"target":"first-power","source":"second-power"}],"as":"drive"}`.
+This creates and activates a uniquely named scenario, inheriting active
+assumptions and connections. Use `{"operation":"selectScenario","scenario":"original"}`
+to switch back to Original. Either operation accepts earlier creation aliases
+for IDs, including component ports in routes and `$drive` as a scenario ID.
 
 ## Design Space
 

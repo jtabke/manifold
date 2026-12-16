@@ -61,6 +61,8 @@ try {
       "createModel",
       "createReusableModel",
       "insertWorksheetComponent",
+      "saveArchitecture",
+      "selectScenario",
       "setModelInput",
     ].sort(),
   );

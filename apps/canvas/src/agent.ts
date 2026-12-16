@@ -7,11 +7,14 @@ import {
   type ProjectionResult,
 } from "@manifold/foundation";
 import type { HeadlessWorkspace, ModelSource } from "./headless.ts";
+import { resolveArchitectureRoutes } from "./regions/architectureQuery.ts";
 import { HeadlessError } from "./headlessErrors.ts";
 import { modelFamilies } from "./regions/modelFamilies.ts";
 import { sameJson } from "./regions/immutableJson.ts";
 import {
   adaptivePreviewSchema,
+  architectureQuerySchema,
+  architectureRoutesSchema,
   designLimitsSchema,
   designStressSchema,
   problemInputsSchema,
@@ -121,6 +124,13 @@ const operations = {
     index: { type: "integer", minimum: 0 },
     name: { ...string, maxLength: 80 },
   },
+  saveArchitecture: {
+    problem: string,
+    name: { ...string, maxLength: 80 },
+    routes: architectureRoutesSchema,
+    as: alias,
+  },
+  selectScenario: { scenario: string },
   createModel: { family: { enum: Object.keys(modelFamilies) }, as: alias },
   createReusableModel: {
     name: { ...string, maxLength: 160 },
@@ -156,6 +166,8 @@ const required = {
   pinDesignSpace: ["plot"],
   keepProblemDesign: ["problem", "inputs", "name"],
   keepDesignPoint: ["index", "name"],
+  saveArchitecture: ["problem", "name", "routes"],
+  selectScenario: ["scenario"],
   createModel: ["family"],
   createReusableModel: ["name", "source", "at"],
   insertWorksheetComponent: ["instance", "revision", "prefix"],
@@ -172,6 +184,7 @@ export function agentCapabilities() {
       "inspect",
       "worksheet",
       "worksheet-components",
+      "architecture",
       "design-space",
       "models",
       "model",
@@ -187,6 +200,9 @@ export function agentCapabilities() {
       regionFilter: "worksheet --region ID",
       reusableModels:
         "Use createReusableModel {name,source,at,as?} to publish a new scalar definition with a pinned instance. The alias names the instance. Supply 1–32 named assignments in source.rows [{id,text,mathVersion?}]. Omit mathVersion for historical v1 or specify 2 or 3 per row. List literal row IDs in inputs and at least one row ID in outputs. Use model FILE --model ID for authored source. After acceptance, inspect worksheet-components FILE for the current revision before placing. No checked computation runs during creation.",
+      architectureQuerySchema,
+      architecture:
+        "Use architecture FILE --problem ID to discover options.ports, swaps and scenarios. Pass --routes FILE with a JSON array of {target,source} region IDs to preview changes or --scenario ID to compare a saved design. Check comparison.before, after and disconnected. For each grid index i, changes.states[i] encodes + gained, - lost, = passes both, . fails both, ? unresolved. Each changes.axes entry gives base values at floor(i/stride) % values.length. Add --index i to compare cases at that grid point in comparison.point. Grid counts consider saved requirements and cases without filters or stress sampling. Use saveArchitecture {problem,name,routes,as?} to save and activate the new scenario. selectScenario {scenario} switches to any existing ID including original.",
       worksheetComponents:
         "Use worksheet-components FILE for items with instance, revision, suggested prefix, outputs and per-input compatible worksheet choices. Inspect unavailable for exclusions and placed[].componentOrigin for historical revision and row IDs. insertWorksheetComponent {instance,revision,prefix,bindings?,at?,as?} creates a folded editable snapshot. Bindings map input port IDs to live worksheet IDs. Omitted ports keep current values, capture observations as values or bring linked models along. Later scalar model edits do not change the worksheet. With as:drive, use $drive.inputs.PORT and $drive.outputs.PORT in subsequent ID fields. Use design-space to explore the resulting worksheet.",
       problems:
@@ -277,7 +293,7 @@ export function agentCapabilities() {
       additionalProperties: false,
     },
     aliases:
-      "Optional 'as' names on creation; refer to earlier creations with '$name' in region/model/plot/problem references, plot input and output IDs, design variable, objective and requirement IDs, and case or problem input keys. Component bindings accept aliases as values. Use $name.inputs.PORT and $name.outputs.PORT for a placed component. Names match [A-Za-z][A-Za-z0-9_-]* and must be unique per batch.",
+      "Optional 'as' names on creation. Refer to earlier creations with '$name' in region/model/plot/problem references, plot input and output IDs, design variable, objective and requirement IDs, and case or problem input keys. Component bindings, architecture route targets and sources, and selectScenario accept aliases. Use $name.inputs.PORT and $name.outputs.PORT for a placed component. Names match [A-Za-z][A-Za-z0-9_-]* and must be unique per batch.",
   });
 }
 
@@ -356,6 +372,8 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             invalid("Expected worksheet output IDs");
         } else if (field === "source") {
           record(value);
+        } else if (field === "routes") {
+          if (!Array.isArray(value)) invalid("Expected architecture routes.");
         } else if (field === "bindings") {
           if (
             Object.values(record(value)).some(
@@ -489,6 +507,16 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             edit.source as ModelSource,
             at!,
           );
+          break;
+        case "saveArchitecture":
+          created = editor.saveArchitecture({
+            problem: target(edit.problem as string),
+            name: edit.name as string,
+            routes: resolveArchitectureRoutes(edit.routes, target),
+          });
+          break;
+        case "selectScenario":
+          editor.selectScenario(target(edit.scenario as string));
           break;
         case "insertWorksheetComponent": {
           const placed = editor.insertWorksheetComponent({

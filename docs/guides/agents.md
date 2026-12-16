@@ -100,6 +100,13 @@ to connect the selected ports to worksheet quantities. Explain which inputs
 are live and which values were captured. Recheck the resulting worksheet
 before using its inputs and objectives in a study.
 
+To test a different component against the same goals, inspect
+[`architecture FILE --problem ID`](../reference/cli.md#compare-architectures)
+or use `inspect_canvas` with `architecture:{problem:ID}`. Preview the proposed
+connections, check for disconnected assumptions and compare each case before
+recommending a change. `saveArchitecture` keeps the trial as a new active
+scenario. `selectScenario` restores the prior design by ID.
+
 Compact discovery reduces provenance noise without changing the default full JSON contract.
 For full dimensions, selectors or evidence provenance, omit `--compact` and focus on
 `model design.json --model '<id>'` or `worksheet design.json --region '<id>'`. Read the

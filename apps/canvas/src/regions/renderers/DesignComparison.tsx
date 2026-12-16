@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Columns2, X } from "lucide-react";
+import { scenarioConnections } from "../worksheetProjection";
 import { compareScenarios } from "../designScenarios";
 import type { RegionSession } from "../document";
 import "../styles/designComparison.css";
@@ -122,7 +123,12 @@ export function DesignComparison({
       {error && <p role="alert">{error}</p>}
       {pair.right !== "original" && (
         <footer>
-          {confirmation === session.document ? (
+          {scenarioConnections(page, pair.right).length ? (
+            <p>
+              Use the scenario selector to work with these connections.
+              Promotion to Original only copies input values.
+            </p>
+          ) : confirmation === session.document ? (
             <>
               <p>
                 Replace Original’s inputs with <b>{label(pair.right)}</b> and

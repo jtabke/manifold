@@ -245,6 +245,23 @@ relationships remain shared. Use `selectScenario` with a `scenario` ID to switch
 to Original and activate it. Each requires normal edit authority and revision checks.
 Reinspect to obtain newly saved IDs and active values.
 
+For model substitutions, call `inspect_canvas` with `{"architecture":{"problem":"problem-id"}}`.
+Use the top-level `offset` and `limit` to page `architecture.options.ports.items`,
+`swaps.items` and `scenarios.items`. Preview a set of connections by adding
+`routes:[{target,source}]` inside `architecture`. Alternatively, add
+`scenario:ID` to compare a saved scenario to the active one. Both return
+`architecture.comparison` without changing the worksheet. Check the
+[comparison fields and route example](cli.md#compare-architectures).
+Use the zero-based position of a gain or loss in `comparison.changes.states`
+as `architecture.index` with the same routes or scenario to inspect the
+paired cases in `comparison.point`.
+
+Propose `saveArchitecture` with the saved `problem`, a unique `name`, reviewed
+`routes` and optional `as`. Review `diff.canvas.scenarios[].routes` and
+the changed assignments. Applying the edit activates the new scenario.
+Use `selectScenario` with the previously inspected `architecture.active`
+to restore the previous design. The usual permissions and revision guards apply.
+
 Pass `{"exploration":{"input":"input-id","output":"equation-id","low":12,"high":20,"step":0.5,"unit":"V"}}`
 to `inspect_canvas` to sample a temporary worksheet range. Use an assigned input ID,
 finite increasing bounds and the input’s authored units. Optional `unit` must match.

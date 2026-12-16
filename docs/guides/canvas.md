@@ -1726,6 +1726,34 @@ motor current and battery capacity together, maximize flow, minimize mass
 and check runtime across pressure cases. Saving a candidate keeps the
 chosen inputs in a scenario, with the same connected equations.
 
+## Compare architectures
+
+Open a saved problem in **Design Explorer** and choose **Compare architectures**.
+Use worksheet models with exposed inputs and outputs. You can place another
+reusable component first or use a named worksheet quantity as a source.
+
+1. Choose a **Component swap** or a port and its new source. A route replaces
+   the port equation in the proposed scenario. Downstream equations and plots
+   still read the same port. Review every suggested route, including which
+   inputs feed the replacement. Matching dimensions alone cannot establish
+   that a quantity has the intended physical meaning.
+2. Choose **Compare designs**. Check which inputs stopped influencing the
+   objectives and requirements. The top table compares worksheet values and
+   shows the limiting case for each goal. A saved alternative includes its
+   own assumptions. Use a new proposal to isolate a change in connections.
+3. In **Grid changes**, select a cell or a legend item to see the same design
+   in both systems. Arrow keys move one sample at a time. Use the sliders for
+   additional variables. Inspect **Operating cases** for changes to the actual
+   margins. **Use worksheet values** returns to the baseline comparison.
+4. Name the proposal and choose **Save and activate**. Switch back to Original
+   with the scenario selector. Keeping a design from the new scenario retains
+   its connections. Promotion to Original only handles input changes.
+
+The comparison uses the saved study and its operating cases. Goal filters and
+uncertainty sampling are separate. Run the saved study under each scenario for
+those checks. When the grid exceeds the evaluation budget you can still compare
+worksheet values. The equations behind both designs remain shared and editable.
+
 ## Optimize a reusable model
 
 Choose **Optimize model** on a self-contained authored-model instance. Explicitly upgrade its

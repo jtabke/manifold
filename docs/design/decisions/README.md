@@ -112,6 +112,7 @@ contexts require retained identity, and a reliable Keep/Undo requires one owner.
 | [0054: Interactive worksheet fitting](0054-interactive-worksheet-fitting.md) | Fit a worksheet response to selected observations and review parameter changes together. | Proposed. |
 | [0055: Worksheet design space](0055-worksheet-design-space.md) | Search worksheet designs across selected checks and stress cases. | Proposed. |
 | [0056: Worksheet components](0056-worksheet-components.md) | Bring connected scalar models into worksheet calculations and engineering studies. | Proposed. |
+| [0057: Architecture scenarios](0057-architecture-scenarios.md) | Compare model connections using the same problem, cases and worksheet identities. | Proposed. |
 
 ## Record lifecycle and template
 

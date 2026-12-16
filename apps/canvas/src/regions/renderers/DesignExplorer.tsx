@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChartNoAxesCombined,
+  GitCompareArrows,
   Copy,
   Pencil,
   Plus,
@@ -19,6 +20,8 @@ import { adaptiveCapacity, evaluateAdaptiveDesign } from "../adaptiveDesign";
 import { suggestDesignSpace } from "../designSpaceStudy";
 import { designPlotHost, suggestWorksheetSpace } from "../designExplorerSetup";
 import { designGridIssue } from "../designSpaceInputs";
+import { DesignArchitecture } from "./DesignArchitecture";
+import type { ArchitectureRoute } from "../designArchitecture";
 import { ProblemBaseline } from "./ProblemBaseline";
 import { DesignImprovements } from "./DesignImprovements";
 import { applyDesignChange } from "../designImprovements";
@@ -36,6 +39,12 @@ type Action =
       design?: string;
       stress?: boolean;
       inputs?: Record<string, number>;
+    }
+  | {
+      kind: "architecture";
+      problem: string;
+      routes: ArchitectureRoute[];
+      name: string;
     }
   | { kind: "remove"; id: string }
   | {
@@ -185,6 +194,7 @@ function Study({
   const [stress, setStress] = useState(saved?.stress);
   const [configuration, configure] = useState<DesignSpace>();
   const [editing, edit] = useState<DesignSpace>();
+  const [architecture, showArchitecture] = useState(false);
   const [improving, improve] = useState<DesignSpace>();
   const active = typeof preview === "object" ? preview.stress : undefined;
   const budget = typeof preview === "object" ? preview.budget : undefined;
@@ -363,6 +373,14 @@ function Study({
                   }}
                 />
               </label>
+            )}
+            {mode === "normal" && saved && !form && !!page.models?.length && (
+              <button
+                disabled={disabled}
+                onClick={() => showArchitecture(true)}
+              >
+                <GitCompareArrows size={14} /> Compare architectures
+              </button>
             )}
             {mode === "normal" && saved && (
               <button onClick={() => choose("rename")}>
@@ -551,6 +569,24 @@ function Study({
           mark={mark}
           save={save}
           checkCurrent={asProblem ? (s) => run(s, "current") : undefined}
+        />
+      )}
+      {architecture && saved && (
+        <DesignArchitecture
+          page={page}
+          problem={saved}
+          stale={stale}
+          unsaved={
+            saved.space !== space ||
+            (saved.limits !== limits &&
+              (!!saved.limits || !!Object.keys(limits).length)) ||
+            stress !== saved.stress
+          }
+          close={() => showArchitecture(false)}
+          save={(name, routes) => {
+            commit({ kind: "architecture", problem: saved.id, name, routes });
+            close();
+          }}
         />
       )}
       {improving && calculation?.result && calculation.adaptive && (

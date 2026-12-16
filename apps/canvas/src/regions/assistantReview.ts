@@ -341,13 +341,17 @@ export function assistantReviewChanges(
     before,
     after,
     assignments,
+    routes,
     replacements,
   } of canvas.scenarios) {
     add(id, "scenario", (after ?? before!).label, before, after, (s) =>
       s.active
         ? replacements
           ? "Replace inputs · " + replacements.join(" · ")
-          : "Working design"
+          : routes?.length && assignments
+            ? "Route · " +
+              routes.map(({ target }) => assignments[target]).join(" · ")
+            : "Working design"
         : Object.values(assignments ?? {}).join(" · ") || "Saved alternative",
     );
   }

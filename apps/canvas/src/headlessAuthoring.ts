@@ -17,6 +17,7 @@ import {
   publishModel,
   setModelInput,
 } from "./regions/modelCommands.ts";
+import type { ArchitectureRequest } from "./regions/designArchitecture.ts";
 import type { ModelSource } from "./regions/authoredModels.ts";
 import { modelFamilies, type ModelFamily } from "./regions/modelFamilies.ts";
 import {
@@ -401,6 +402,16 @@ export function createHeadlessEdits(
         const plot = session.addPlot(output, input, extraOutputs);
         if (at !== undefined) session.arrange({ [plot]: at });
         return plot;
+      });
+    },
+    saveArchitecture(request: ArchitectureRequest) {
+      return run("saveArchitecture", () => session.saveArchitecture(request));
+    },
+    selectScenario(scenario: string) {
+      return run("selectScenario", () => {
+        if (!session.state.contexts.some((c) => c.id === scenario))
+          throw Error("Unknown design scenario.");
+        session.switchContext(scenario);
       });
     },
     saveEngineeringProblem(settings: EngineeringProblemSettings) {

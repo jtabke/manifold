@@ -614,6 +614,22 @@ export function ModelObject({
           </button>
         )}
       </div>
+      {!far && boundary.routes.length > 0 && (
+        <details
+          className="nm-feeds"
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <summary>
+            {boundary.routes.length} scenario{" "}
+            {boundary.routes.length === 1 ? "connection" : "connections"}
+          </summary>
+          {boundary.routes.map(({ target, source }) => (
+            <div key={target}>
+              {portTitle(target)} ← {portTitle(source)}
+            </div>
+          ))}
+        </details>
+      )}
       {far ? (
         <div className="nm-silhouette">{keyResult}</div>
       ) : custom ? (

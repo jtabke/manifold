@@ -5,6 +5,16 @@ import { archive, decodeWorkspace } from "./regions/artifacts.ts";
 import { canvasSchemas } from "./regions/app/canvasDocument.ts";
 import { exportJsonCanvas } from "./regions/app/jsonCanvasExport.ts";
 import { modelReference } from "./regions/modelCommands.ts";
+import type { ArchitectureRequest } from "./regions/designArchitecture.ts";
+import {
+  inspectArchitecture,
+  type ArchitectureQuery,
+} from "./regions/architectureQuery.ts";
+export type {
+  ArchitectureRoute,
+  ArchitectureRequest,
+} from "./regions/designArchitecture.ts";
+export type { ArchitectureQuery } from "./regions/architectureQuery.ts";
 import type { ModelSource } from "./regions/authoredModels.ts";
 export type { ModelSource } from "./regions/authoredModels.ts";
 import {
@@ -323,6 +333,25 @@ function host(session: RegionSession, ownsSession = true) {
     worksheet() {
       check();
       return headlessOperation("worksheet", () => worksheetSnapshot(session));
+    },
+    architecture(query: ArchitectureQuery) {
+      check();
+      return headlessOperation("architecture", () =>
+        f.freeze({
+          documentId: session.document.id,
+          ...inspectArchitecture(session.state, query),
+        }),
+      );
+    },
+    saveArchitecture(request: ArchitectureRequest, expectedDocumentId: string) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.saveArchitecture(request),
+      );
+    },
+    selectScenario(scenario: string, expectedDocumentId: string) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.selectScenario(scenario),
+      );
     },
     worksheetComponents() {
       check();

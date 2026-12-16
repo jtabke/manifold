@@ -73,6 +73,19 @@ export function effective(page: Page, context = page.active): Region[] {
     text: effectiveText(page, r, c),
   }));
 }
+/** Scenario-owned worksheet connections, separate from shared equation links. */
+export function scenarioConnections(page: Page, context = page.active) {
+  const c = page.contexts.find((item) => item.id === context);
+  if (!c) throw Error("Choose an existing worksheet scenario.");
+  if (c.id === "original") return [];
+  const p = project(page, context);
+  return Object.keys(c.overrides).flatMap((target) => {
+    const s = p.statements.get(target);
+    if (s?.relation !== "=" || s.expression.kind !== "name") return [];
+    const source = page.links?.[target]?.[s.expression.name];
+    return source ? [{ target, source }] : [];
+  });
+}
 export const WORKSHEET_CACHE_LIMITS = Object.freeze({
   snapshots: 8,
   snapshotWeight: 8 * 1024 * 1024,

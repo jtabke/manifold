@@ -8,6 +8,7 @@ import {
 } from "../../canvas/src/regions/candidateStudySchema.ts";
 import {
   adaptivePreviewSchema,
+  architectureQuerySchema,
   designLimitsSchema,
   designSpaceSchema,
 } from "../../canvas/src/regions/designSpaceSchema.ts";
@@ -128,6 +129,7 @@ export function canvasTools(
             required: ["id"],
             additionalProperties: false,
           },
+          architecture: architectureQuerySchema,
           worksheetComponents: {
             const: true,
             description:

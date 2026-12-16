@@ -1,4 +1,30 @@
 const id = { type: "string", minLength: 1 };
+export const architectureRoutesSchema = {
+  type: "array",
+  minItems: 1,
+  description:
+    "Route each exposed worksheet port target from a compatible source region. Use region IDs.",
+  items: {
+    type: "object",
+    additionalProperties: false,
+    required: ["target", "source"],
+    properties: { target: id, source: id },
+  },
+};
+export const architectureQuerySchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["problem"],
+  description:
+    "Discover model ports, substitutes and scenario routes for a saved problem. Add routes to preview a proposal or scenario to compare an existing alternative against the active design. Optionally inspect a zero-based grid index.",
+  properties: {
+    problem: id,
+    routes: architectureRoutesSchema,
+    scenario: id,
+    index: { type: "integer", minimum: 0 },
+  },
+  not: { required: ["routes", "scenario"] },
+};
 const number = { type: "number" };
 const objective = {
   type: "object",

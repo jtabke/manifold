@@ -47,6 +47,16 @@ or recovering errors. For TypeScript integrations use the
    quantities, objectives and checks. Use `design-space FILE --plot ID` to get
    suggested settings. Use `design-space FILE --problem ID` for the saved Explorer
    scope and exact `explorer.baseline`. A `gridIssue` means the grid was skipped.
+   To compare model connections run `architecture FILE --problem ID` or pass
+   `architecture:{problem:ID}` to `inspect_canvas`. Review `options.ports`,
+   `swaps` and `scenarios`. Add `--routes FILE` (an array of `{target,source}`
+   region IDs) or `--scenario ID` to preview. Live queries accept `routes` or
+   `scenario` inside `architecture`. Check disconnected inputs and case results.
+   Use the position of a gain (+) or loss (-) in `comparison.changes.states`
+   as `--index N` or `architecture.index` to see the paired case margins.
+   Grid counts exclude score filters and stress sampling. Use `saveArchitecture`
+   with `problem`, `name` and reviewed `routes` to create and activate a scenario.
+   Use `selectScenario` with its `scenario` ID to switch back to a prior design.
    Use `design-space FILE --problem ID --adaptive 128` to sample continuous bounds.
    Inspect `explorer.adaptive`, `explorer.samples.items`, `matches` and `frontier`.
    `results` stays null in this mode. Adaptive indices are temporary. Pass

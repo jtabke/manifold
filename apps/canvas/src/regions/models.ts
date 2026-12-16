@@ -1,6 +1,6 @@
 /** Hierarchy is containment and an explicit interface over existing identities.
  * Evaluation continues to use the worksheet's existing bindings and contexts. */
-import { project } from "./worksheetProjection.ts";
+import { project, scenarioConnections } from "./worksheetProjection.ts";
 import type { Page } from "./document.ts";
 import type { CanvasTool } from "./canvasScene.ts";
 import type { Artifact } from "./artifacts.ts";
@@ -148,7 +148,25 @@ export function modelBoundary(
   const crossing = edges.filter(
     (e) => inside.has(e.source) !== inside.has(e.target),
   );
+  const routes = scenarioConnections(page);
+  const redirected = new Map(
+    routes.map(({ target, source }) => [target, source]),
+  );
   for (const e of crossing) {
+    // A substitution feeds the replacement from the old inputs and returns
+    // its results through the old outputs. Those public roles are unchanged.
+    if (e.kind === "computation" && redirected.get(e.target) === e.source) {
+      const port = inside.has(e.source) ? e.source : e.target;
+      const owner = page.models?.find((m) => m.members.includes(port));
+      if (owner?.outputs.includes(port)) {
+        outgoing.add(port);
+        continue;
+      }
+      if (owner?.inputs.includes(port)) {
+        incoming.add(port);
+        continue;
+      }
+    }
     // An external plot sweeping an assigned input uses its existing input
     // port. It does not turn the driver into another model output.
     if (
@@ -182,6 +200,7 @@ export function modelBoundary(
   return {
     inside,
     crossing,
+    routes: routes.filter((r) => inside.has(r.target)),
     requiredInputs: [...incoming],
     requiredOutputs: [...outgoing],
     inputs: [...new Set([...incoming, ...assigned])],

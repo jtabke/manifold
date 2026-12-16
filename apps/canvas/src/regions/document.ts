@@ -1,4 +1,10 @@
 import {
+  architectureRoutes,
+  branchContext,
+  planArchitecture,
+  type ArchitectureRequest,
+} from "./designArchitecture.ts";
+import {
   planWorksheetComponent,
   type WorksheetComponentRequest,
 } from "./worksheetComponents.ts";
@@ -2386,6 +2392,10 @@ export class RegionSession {
     const source = this.state.contexts.find((c) => c.id === id);
     if (!source || id === "original")
       throw Error("Choose a saved alternative.");
+    if (architectureRoutes(this.state, id).length)
+      throw Error(
+        "Select this architecture to work with its connections. Promotion to Original only copies input values.",
+      );
     this.withDraft((staged) => {
       staged.switchContext("original");
       const current = project(staged.state);
@@ -2437,26 +2447,17 @@ export class RegionSession {
       this.apply(staged.state, true);
     });
   }
+  saveArchitecture(request: ArchitectureRequest) {
+    const next = planArchitecture(this.state, request);
+    this.apply(next, true);
+    return next.active;
+  }
   branch(): string {
-    const next = new PageEdit(this.state).page,
-      p = project(next),
-      base: Record<string, string> = {};
-    for (const r of effective(next))
-      if (
-        !r.indexedBinding &&
-        p.kinds[r.id] === "quantity" &&
-        !p.errors.has(r.id)
-      )
-        base[r.id] = r.text;
+    const next = new PageEdit(this.state).page;
     const id = `alternative-${crypto.randomUUID()}`;
     next.contexts = [
       ...next.contexts,
-      {
-        id,
-        label: `Alternative ${next.contexts.length}`,
-        base,
-        overrides: {},
-      },
+      branchContext(this.state, id, `Alternative ${next.contexts.length}`),
     ];
     next.active = id;
     this.apply(next, true);

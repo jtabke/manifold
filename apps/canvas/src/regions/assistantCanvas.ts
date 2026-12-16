@@ -3,6 +3,11 @@ import {
   indexedAnalysisHelp,
   type IndexedAnalysis,
 } from "./indexedAnalysisSchema.ts";
+import {
+  inspectArchitecture,
+  resolveArchitectureRoutes,
+} from "./architectureQuery.ts";
+import { architectureRoutes } from "./designArchitecture.ts";
 import { discoverWorksheetComponents } from "./worksheetComponents.ts";
 import { indexedBindingViews } from "./indexedBindings.ts";
 import {
@@ -358,7 +363,6 @@ const definitions = {
     required: ["name", "inputs"],
   },
   promoteScenario: { properties: { scenario: string }, required: ["scenario"] },
-  selectScenario: { properties: { scenario: string }, required: ["scenario"] },
   organizeWorkspace: { properties: layoutOptions, required: [] },
   defineMeasurement: {
     properties: {
@@ -875,6 +879,8 @@ export function assistantCapabilities() {
       })),
       reusableModels:
         "Use createReusableModel {name,source,at,as?} to create a new reusable definition and its pinned instance. Follow discovery.reusableModels for source syntax. After acceptance use inspect_canvas with worksheetComponents:true for the authored source, effective input values and current revision before placing the component.",
+      architecture:
+        "Pass architecture:{problem:ID} to inspect_canvas. Page architecture.options.ports, swaps and scenarios with offset and limit. Each port includes compatible worksheet sources. Add routes:[{target,source}] using region IDs for a preview or scenario:ID to compare a saved scenario. Check comparison.before, after and disconnected. For each grid index i, changes.states[i] encodes + gained, - lost, = passes both, . fails both, ? unresolved. Each changes.axes entry gives base values at floor(i/stride) % values.length. Add index:i to compare cases at that grid point in comparison.point. Grid results use the saved checks and cases, excluding score filters and stress sampling. Use saveArchitecture {problem,name,routes,as?} to save and activate a scenario. Return to the previous design with selectScenario {scenario}.",
       worksheetComponents:
         "Pass worksheetComponents:true to inspect_canvas. Page worksheetComponents.items and worksheetComponents.unavailable.items using offset and limit. Use the discovered instance, revision and a unique prefix with insertWorksheetComponent. Map input port IDs to live worksheet IDs in bindings. Omit an input to use its current value, capture its observation as a value or copy its upstream model. This creates a folded worksheet model independent of later scalar model changes. With as:drive, use $drive.inputs.PORT and $drive.outputs.PORT as IDs in subsequent edits. Read worksheetModels[].componentOrigin for historical revision and row IDs. Inspect current worksheet source and use updateEquation by region ID.",
       worksheetModels:
@@ -1733,6 +1739,7 @@ export function summarizeCanvas(
     "xray",
     "plotModel",
     "worksheetComponents",
+    "architecture",
     "modelControls",
     "exploration",
     "trialTarget",
@@ -1862,6 +1869,22 @@ export function summarizeCanvas(
       hasMore: Number(offset) + Number(limit) < values.length,
     },
   });
+  let architecture;
+  if (Object.hasOwn(options, "architecture")) {
+    const result = inspectArchitecture(session.state, options.architecture);
+    const setup = result.options;
+    architecture = setup
+      ? {
+          ...result,
+          options: {
+            ...setup,
+            ports: portion(setup.ports),
+            swaps: portion(setup.swaps),
+            scenarios: portion(setup.scenarios),
+          },
+        }
+      : result;
+  }
   let components;
   if (Object.hasOwn(options, "worksheetComponents")) {
     if (options.worksheetComponents !== true)
@@ -2366,6 +2389,7 @@ export function summarizeCanvas(
     ...(designExplorer ? { designExplorer } : {}),
     ...(problems ? { problems } : {}),
     ...(components ? { worksheetComponents: components } : {}),
+    ...(architecture ? { architecture } : {}),
     ...(chart ? { csvChart: chart } : {}),
     indexedDatasets: session.state.regions.flatMap(
       ({
@@ -2805,18 +2829,22 @@ export function canvasChanges(
     }
   }
   return freeze({
-    scenarios: changed(before.scenarios, after.scenarios).map((change) => ({
-      ...(change.id === "original" && replacements.length
-        ? { replacements }
-        : {}),
-      ...change,
-      ...(!change.before
-        ? {
-            assignments: page.contexts.find((c) => c.id === change.id)
-              ?.overrides,
-          }
-        : {}),
-    })),
+    scenarios: changed(before.scenarios, after.scenarios).map((change) => {
+      const routes = change.after ? architectureRoutes(page, change.id) : [];
+      return {
+        ...(change.id === "original" && replacements.length
+          ? { replacements }
+          : {}),
+        ...change,
+        ...(routes.length ? { routes } : {}),
+        ...(!change.before || routes.length
+          ? {
+              assignments: page.contexts.find((c) => c.id === change.id)
+                ?.overrides,
+            }
+          : {}),
+      };
+    }),
     liveViews: changed(liveViews(previous), liveViews(page)).map(
       ({ id, before, after }) => ({
         id,
@@ -3043,6 +3071,12 @@ export function editCanvas(
       const editor = bindLiveWorkspace(session);
       try {
         const resolved = { ...edit };
+        if (operation === "saveArchitecture") {
+          resolved.problem = target(edit.problem);
+          resolved.routes = resolveArchitectureRoutes(edit.routes, target);
+        }
+        if (operation === "selectScenario")
+          resolved.scenario = target(edit.scenario);
         for (const field of ["region", "model", "instance"])
           if (resolved[field] !== undefined)
             resolved[field] = target(resolved[field]);
@@ -3086,12 +3120,7 @@ export function editCanvas(
       session.saveScenario(edit.name, inputs);
     } else if (operation === "promoteScenario")
       session.promoteScenario(text(edit.scenario));
-    else if (operation === "selectScenario") {
-      const id = text(edit.scenario);
-      if (!session.state.contexts.some((c) => c.id === id))
-        throw Error("Unknown design scenario.");
-      session.switchContext(id);
-    } else if (operation === "defineMeasurement") {
+    else if (operation === "defineMeasurement") {
       const dataset = target(edit.dataset);
       const data = session.state.regions.find((r) => r.id === dataset)?.data;
       if (!data) throw Error("Unknown measurement dataset.");

@@ -11,6 +11,8 @@ Usage: manifold <command> [workspace.json] [options]
   create --output FILE                 Create an empty native workspace
   inspect FILE [--compact]             Inspect worksheet, models and result currency
   worksheet FILE [--region ID] [--compact]  Inspect worksheet source and derived values
+  architecture FILE --problem ID [--routes FILE|--scenario ID] [--index N]
+                                       Inspect ports and swaps, preview a route array or compare a scenario
   worksheet-components FILE            List reusable models, ports and compatible worksheet sources
   design-space FILE [--plot ID|--problem ID [--offset N --limit N] [--index N] [--case N|all]]
                                        Discover settings or query a saved design grid
@@ -50,6 +52,7 @@ function parse(args) {
     inspect: ["compact"],
     worksheet: ["region", "compact"],
     "worksheet-components": [],
+    architecture: ["problem", "routes", "scenario", "index"],
     "design-space": [
       "plot",
       "problem",
@@ -103,6 +106,7 @@ function parse(args) {
   if (paths.length !== count)
     fail(`${command} expects ${count} workspace path(s)`);
   const required = {
+    architecture: ["problem"],
     create: ["output"],
     model: ["model"],
     edit: ["changes", "output"],
@@ -110,6 +114,8 @@ function parse(args) {
   };
   for (const name of required[command] ?? [])
     if (!options[name]) fail(`Missing --${name}`);
+  if (options.routes && options.scenario)
+    fail("Choose --routes or --scenario.");
   if (options.plot && options.problem) fail("Choose --plot or --problem.");
   if (options.stress && !options.adaptive) fail("--stress requires --adaptive");
   if (options.improvements && !options.adaptive)
@@ -325,6 +331,23 @@ async function main() {
             );
           data = { ...data, regions: [region] };
         }
+        break;
+      }
+      case "architecture": {
+        const { problem, scenario, routes } = options;
+        data = workspace.architecture({
+          ...(options.index !== undefined ? { index: options.index } : {}),
+          problem,
+          ...(scenario ? { scenario } : {}),
+          ...(routes
+            ? {
+                routes: jsonFile(
+                  await readBoundedText(resolve(routes), MAX_CANVAS_FILE_BYTES),
+                  routes,
+                ),
+              }
+            : {}),
+        });
         break;
       }
       case "worksheet-components":
