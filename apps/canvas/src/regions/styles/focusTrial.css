@@ -1,7 +1,6 @@
 /* Keep the comparison beside the worksheet. A narrow canvas uses a sheet
    whose header and actions stay reachable as the contents scroll. */
-.er-app[data-workspace="focus"]
-  .canvas-panes:has(> .focus-trial, .candidate-shelf) {
+.er-app .canvas-panes:has(> .focus-trial, .candidate-shelf) {
   container: focus-panes / inline-size;
 }
 .er-app .er-exploration-controls.focus-trial {
@@ -392,4 +391,35 @@
       display: none;
     }
   }
+}
+
+.er-app .er-exploration-controls > header .er-hold-baseline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 7px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+  min-width: 120px;
+  white-space: nowrap;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  cursor: pointer;
+}
+.er-app
+  .er-exploration-controls
+  > header
+  .er-hold-baseline[aria-pressed="true"] {
+  background: var(--canvas-accent-strong);
+  color: var(--canvas-on-accent);
+}
+.er-app
+  .er-exploration-controls[data-comparing-baseline="true"]
+  > :not(header) {
+  opacity: 0.55;
 }

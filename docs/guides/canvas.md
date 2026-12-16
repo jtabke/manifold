@@ -711,8 +711,37 @@ A starting value of zero steps by `0.01` in its authored unit. **Shift** makes t
 step ten times smaller. You can also focus the handle and press the arrow keys,
 or click it or press **Enter** to type an exact value.
 
-Dragging the equation text still selects source. Calculated results have no drag
-handle; use **Trace values** to find an assigned input instead.
+Dragging the equation text still selects source.
+
+### Pull a result into a trial
+
+Click a calculated worksheet result. In **Trace values**, open **Try … by
+varying…** and pick the input you want to change. This opens a temporary
+response curve, even for a result with no saved plot. You can also start on
+a worksheet response plot or the **Plot** view of a Focus trial.
+
+Drag the vertical handle on the right edge of the curve. The handle sets the
+requested output. The point on the curve shows the evaluated result. Use
+**↑** or **↓** to step, **Shift** for fine control, or **Home** and **End**
+for the axis endpoints. **Esc** during a drag restores the previous trial.
+On a shared axis the handle controls the primary response. Stacked plots have
+one handle per panel. To try another change alongside the first, drag the
+handle of another editable worksheet input or pull a second response. The
+trial lists each input and lets you remove changes individually.
+
+Manifold varies the horizontal input within its range and holds other trial
+inputs fixed. When several values on that axis give the same result, the
+solver favors the solution closest to the previous input value. **Closest
+sample** means the solver could not reproduce the target. A sampled search
+can miss solutions. Check the worksheet requirements even after a match.
+For example, pulling an 8 Ω heater to 32 W gives 16 V and exceeds a 24 W limit.
+
+Release to leave the trial open. Press **Hold to compare** with a pointer, or
+focus the button and hold **Space** or **Enter**, to see the saved worksheet
+and linked live readings. Release to see the trial again. A custom reference
+stays in place. Choose **Keep as alternative** to save a separate scenario,
+**Accept** to change the current one, or **Cancel** to discard the preview.
+One **Undo** reverses an accepted change or a saved alternative.
 
 From a model, plot or assigned input, open **Ask agent** and choose **Explore a range**.
 You can also ask “How does power change from 12 to 20 V?” The agent can return a

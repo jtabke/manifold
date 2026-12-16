@@ -127,3 +127,17 @@
 .er-trace-tray summary {
   cursor: pointer;
 }
+.er-app .er-trace-outcome {
+  width: 100%;
+  min-width: 0;
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+  border: 1px solid var(--canvas-border);
+  border-radius: 6px;
+  padding: 6px;
+  font-size: 12px;
+}
+.er-trace-outcome option {
+  color: var(--canvas-text);
+  background: var(--canvas-surface);
+}

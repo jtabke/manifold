@@ -87,6 +87,32 @@ try {
   expect((await saved()).page).toEqual(baseline);
   await change(30);
   await expect(page.locator('[data-result-for="P"]')).toContainText("90 W");
+  const peek = controls.getByRole("button", {
+    name: "Hold to compare with baseline",
+  });
+  const result = page.locator('[data-result-for="P"]');
+  await peek.hover();
+  await page.mouse.down();
+  await expect(peek).toHaveAttribute("aria-pressed", "true");
+  await expect(result).toContainText("60 W");
+  await expect(
+    controls.getByRole("button", { name: "Accept value" }),
+  ).toBeDisabled();
+  await expect(value).toHaveValue("30");
+  await page.mouse.move(5, 5);
+  await page.mouse.up();
+  await expect(result).toContainText("90 W");
+  await peek.focus();
+  await page.keyboard.down("Space");
+  await expect(result).toContainText("60 W");
+  await page.keyboard.press("Escape");
+  await page.keyboard.up("Space");
+  await expect(result).toContainText("90 W");
+  await page.keyboard.down("Enter");
+  await expect(result).toContainText("60 W");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.keyboard.up("Enter");
+  await expect(result).toContainText("90 W");
   await expect(controls.getByLabel("Exploration effects")).toContainText(
     "60 W → 90 W",
   );

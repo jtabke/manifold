@@ -37,7 +37,8 @@ import { customVisualHelp } from "./customVisual.ts";
 import { applyGoal, goalCurve, solveGoal } from "./goalSeek.ts";
 import { goalChecks, goalPreview } from "./goalPreview.ts";
 import { CANVAS_THEMES, DEFAULT_CANVAS_THEME } from "./canvasTheme.ts";
-import { trialTarget } from "./trialTarget.ts";
+import { trialTarget, trialTargetUnit } from "./trialTarget.ts";
+import { pullOutcome } from "./pullOutcome.ts";
 import {
   candidateRobustness,
   robustnessInputs,
@@ -867,9 +868,9 @@ export function assistantCapabilities() {
       jointTarget:
         "Use inspect_canvas with jointTarget:{goals:[{output,target,mode?,unit?,tolerance?}],inputs:[{input,low,high,unit?}],study?:{plot,cases}}. Discover equation drivers and units with trialTarget. Use mode target (default) for an exact goal with optional positive absolute tolerance, or atLeast or atMost for an inclusive bound without tolerance. Targets use output display units and input ranges use authored units. For a robust search read candidates.studies via candidates:{ids:[activeScenarioID]}. Pass its plot and a nonempty list of distinct case indices in study.cases (0 nominal, 1..N named). Use jointTargetInputs to discover requirement drivers, study constants and case overrides. Only listed inputs move and case overrides take precedence. Replay attention.jointTarget with attention.exploration omitting focus. With study, solutions[].matched requires every selected case to meet all goals and saved requirements. Inspect cases[].results, checks and pass. Outside cases, results and checks describe the worksheet. Report numerical misses as inconclusive. Inspect optional necessary.bounds and steps for limits implied by the equations. A necessary.conflict describes a contradiction within this request. Use jointBoundary to retune across one input. Preview all proposed values with exploration preserving held inputs and references. Keep via exploration.trial.keepInputs and reviewed saveScenario or submit one reviewed assignment batch.",
       trialTarget:
-        "Use inspect_canvas with trialTarget:{output} to discover editable upstream inputs for a resolved worksheet equation, including equations without plots. Read unit, current and drivers. Supply target in the output display unit, optional matching unit and optional inputs:[{input,low,high,unit?}] in authored input units. Each driver varies alone and returns solutions with value, achieved output and worksheet checks. Empty solutions mean no verified match in range. Combine with an exact exploration to solve at a trial, including all held inputs. To mirror the open target use attention.trialTarget and attention.exploration without the focus flag. Preview a solution by passing its input, bounds, unit and value to exploration with the other trial values in others. Use exploration.trial.keepInputs for a reviewed saveScenario or apply the normal reviewed assignment edits. Add candidates.tradeSpace.scope separately to stress-test the exact preview.",
+        "Use inspect_canvas with trialTarget:{output} to discover editable upstream inputs for a resolved worksheet equation, including equations without plots. Read unit, current and drivers. Supply target in the output display unit, optional matching unit and optional inputs:[{input,low,high,unit?}] in authored input units. Each driver varies alone and returns solutions with value, achieved output and worksheet checks. For an explicit target read drivers[].pull for the nearest verified match to the current input or, on a miss, a sampled alternative with matched:false. Pass an in-range near value in authored units with one explicit input to prefer another branch. Replay pull.value via exploration and inspect checks even on a match. Combine with an exact exploration to solve at a trial, including all held inputs. To mirror the open target use attention.trialTarget and attention.exploration without the focus flag. Preview a solution by passing its input, bounds, unit and value to exploration with the other trial values in others. Use exploration.trial.keepInputs for a reviewed saveScenario or apply the normal reviewed assignment edits. Add candidates.tradeSpace.scope separately to stress-test the exact preview.",
       exploration:
-        "Pass exploration: {input,low,high,step?,unit?,output?,value?,reference?,others?,fromScenario?} to inspect_canvas for a temporary worksheet range. Optional fromScenario seeds the primary and held input values from a saved design ID. Explicit values take precedence. Choose bounds containing the requested point. Use trial.keepInputs when available as inputs for saveScenario. Include value to evaluate an exact in-range trial and optional reference to compare. Hold additional distinct inputs with others: [{input,value,unit?,low?,high?,step?,reference?}] in each input’s authored units. The sweep varies only input. trial.others reports normalized values and ranges. A reference on any input compares the entire design, defaulting omitted references to accepted values. Follow exploration.trial.pagination with offset and limit for affected equation values and check margins in trial.rows. Read attention.workspaceStyle for focus or standard. attention.exploration reports active input, bounds, value and optional Focus output, reference and others. Reuse those fields in exploration to inspect the same trial, omitting the focus flag. Use stable worksheet IDs and the input’s authored units. An optional downstream equation selects the response. Read derived response points and gaps, never infer safety or a continuous guarantee from samples. In built-in chat the last valid range in a completed turn offers the user an Explore button. Only the user can open, accept, keep or cancel this preview. For a requested persistent change, submit updateEquation edits together in one guarded batch or use saveScenario with all changed assignments through the existing edit workflow.",
+        "Pass exploration: {input,low,high,step?,unit?,output?,value?,reference?,others?,fromScenario?} to inspect_canvas for a temporary worksheet range. Optional fromScenario seeds the primary and held input values from a saved design ID. Explicit values take precedence. Choose bounds containing the requested point. Use trial.keepInputs when available as inputs for saveScenario. Include value to evaluate an exact in-range trial and optional reference to compare. Hold additional distinct inputs with others: [{input,value,unit?,low?,high?,step?,reference?}] in each input’s authored units. The sweep varies only input. trial.others reports normalized values and ranges. A reference on any input compares the entire design, defaulting omitted references to accepted values. Follow exploration.trial.pagination with offset and limit for affected equation values and check margins in trial.rows. Read attention.workspaceStyle for focus or standard. While attention.comparingBaseline is true the user is viewing the accepted worksheet. Compare trial.rows[].current and trial.rows[].trial. The trial stays active. attention.exploration reports active input, bounds, value and optional Focus output, reference and others. Reuse those fields in exploration to inspect the same trial, omitting the focus flag. Use stable worksheet IDs and the input’s authored units. An optional downstream equation selects the response. Read derived response points and gaps, never infer safety or a continuous guarantee from samples. In built-in chat the last valid range in a completed turn offers the user an Explore button. Only the user can open, accept, keep or cancel this preview. For a requested persistent change, submit updateEquation edits together in one guarded batch or use saveScenario with all changed assignments through the existing edit workflow.",
       modelControls:
         "Use inspect_canvas with modelControls: {model} for adjustable inputs on response and parameter exteriors. Read items and follow modelControls.pagination with offset and limit. Values and suggested low, high and step use the displayed input units. Inspect the original input ID with inspect_workspace and edit its assignment using updateEquation, preserving its name and units. Drag previews are temporary.",
       modelAppearance:
@@ -1670,14 +1671,25 @@ function inspectSensitivity(
  * base input units and convert just the public request and response. */
 function inspectTrialTarget(page: Page, raw: unknown) {
   const request = object(raw);
-  fields(request, ["output", "target", "unit", "inputs"]);
-  const { target, inputs, unit } = request;
+  fields(request, ["output", "target", "unit", "inputs", "near"]);
+  const { target, inputs, unit, near } = request;
   if (
     target !== undefined &&
     (typeof target !== "number" || !Number.isFinite(target))
   )
     throw Error("Use a finite target in the result's display unit.");
   const axes = inputs === undefined ? undefined : targetInputs(inputs);
+  if (near !== undefined) {
+    if (target === undefined || axes?.length !== 1)
+      throw Error("Choose a target and one input range to select a branch.");
+    if (
+      typeof near !== "number" ||
+      !Number.isFinite(near) ||
+      near < axes[0].low ||
+      near > axes[0].high
+    )
+      throw Error("Choose a finite preference within the input range.");
+  }
   const p = project(page);
   const inputUnit = (input: string) => {
     const q = responseQuantity(p, input);
@@ -1694,10 +1706,39 @@ function inspectTrialTarget(page: Page, raw: unknown) {
   const result = trialTarget(page, text(request.output), target, ranges);
   if (unit !== undefined && unit !== result.unit)
     throw Error("Use the result's display unit for its target.");
-  const drivers = result.drivers.map(({ samples: _, ...driver }) => {
-    const { fromBase } = inputUnit(driver.input);
+  const { q, unit: display } = trialTargetUnit(page, result.output);
+  const desired =
+    target === undefined
+      ? undefined
+      : target === result.current
+        ? q.value
+        : display.toBase(target);
+  const drivers = result.drivers.map(({ samples, ...driver }) => {
+    const { fromBase, toBase } = inputUnit(driver.input);
+    const pull =
+      desired === undefined || !samples.length
+        ? undefined
+        : pullOutcome(
+            page,
+            {
+              input: driver.input,
+              output: result.output,
+              low: driver.low,
+              high: driver.high,
+            },
+            desired,
+            near === undefined ? driver.current : toBase(near),
+          );
+    const preview = pull && {
+      matched: pull.matched,
+      value: fromBase(pull.value),
+      achieved: display.fromBase(pull.achieved),
+    };
     return {
       ...driver,
+      ...(preview &&
+        Number.isFinite(preview.value) &&
+        Number.isFinite(preview.achieved) && { pull: preview }),
       current: fromBase(driver.current),
       low: fromBase(driver.low),
       high: fromBase(driver.high),

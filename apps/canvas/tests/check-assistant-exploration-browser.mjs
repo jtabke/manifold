@@ -457,6 +457,23 @@ await withCanvasBrowser(async (browser) => {
     await button("Hide chat").click();
     await button("Expand trial").click();
     await expect(vary.getByLabel("Trial output")).toHaveValue(power);
+    const pull = vary.getByRole("slider", {
+      name: "Pull power by varying supply",
+    });
+    await pull.press("ArrowUp");
+    const requested = Number(await pull.getAttribute("aria-valuenow"));
+    await button("Ask about trial").click();
+    await send("Inspect live pull");
+    await expect.poll(() => target?.output).toBe(power);
+    expect(target.target).toBeCloseTo(requested, 9);
+    expect(target.inputs).toEqual([
+      expect.objectContaining({ input: supply, unit: "V" }),
+    ]);
+    expect(active.value ** 2 / 8).toBeCloseTo(requested, 8);
+    await button("Hide chat").click();
+    await button("Expand trial").click();
+    await vary.getByLabel("Exploration value supply").fill("16");
+    await vary.getByLabel("Exploration value supply").press("Enter");
     await button("Target").click();
     await vary.getByLabel("Output target", { exact: true }).fill("18");
     await button("Ask about output target").click();

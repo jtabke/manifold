@@ -55,6 +55,7 @@ export function WorksheetTraceView({
   focus,
   follow,
   pin,
+  outcome,
   close,
   scrubFor,
   version,
@@ -66,6 +67,7 @@ export function WorksheetTraceView({
   focus: (id?: string, uses?: boolean) => void;
   follow: (id: string) => void;
   pin: () => void;
+  outcome?: { inputs: { input: string }[]; start: (input: string) => void };
   close: () => void;
   scrubFor: (id: string) => Scrub | undefined;
   version: unknown;
@@ -229,6 +231,23 @@ export function WorksheetTraceView({
             Values
           </button>
         </div>
+        {outcome && outcome.inputs.length > 0 && (
+          <select
+            className="er-trace-outcome"
+            aria-label={"Try " + trace.name + " by varying an input"}
+            value=""
+            onChange={(e) => outcome.start(e.currentTarget.value)}
+          >
+            <option value="" disabled>
+              Try {trace.name} by varying…
+            </option>
+            {outcome.inputs.map(({ input }) => (
+              <option key={input} value={input}>
+                {nameFor(input)}
+              </option>
+            ))}
+          </select>
+        )}
         {!!trace.inputs.length && (
           <div
             role="group"

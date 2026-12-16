@@ -3,6 +3,7 @@ import { RegionSession, project } from "../src/regions/document.ts";
 import { applyGoal, goalCurve, solveGoal } from "../src/regions/goalSeek.ts";
 import { goalChecks, goalPreview } from "../src/regions/goalPreview.ts";
 import { trialTarget, trialTargetInputs } from "../src/regions/trialTarget.ts";
+import { pullOutcome } from "../src/regions/pullOutcome.ts";
 import { previewValues } from "../src/regions/exploration.ts";
 import { heater } from "./visualization-fixture.mjs";
 
@@ -33,6 +34,25 @@ function fixture(input, formula, low, high, view = null) {
     roots: (target, near) => solveGoal(s.state, plot, target, near).solutions,
     apply: (target, near) => applyGoal(s, id, target, near),
   };
+}
+{
+  const { s, plot, output } = fixture("0.4", "u^2", -2, 2);
+  const pull = (target, near) => pullOutcome(s.state, plot, target, near);
+  const saved = s.state;
+  assert.deepEqual(pull(1, -0.6), { value: -1, achieved: 1, matched: true });
+  assert.deepEqual(pull(5, 0.6), { value: 2, achieved: 4, matched: false });
+  assert.deepEqual(pull(-1, 0.6), { value: 0, achieved: 0, matched: false });
+  assert.throws(() => pull(NaN, 0), /finite/);
+  assert.equal(s.state, saved);
+  assert.ok(s.write(output, "answer = floor(u)").ok);
+  assert.deepEqual(pull(0.25, 0.4), {
+    value: 0.4,
+    achieved: 0,
+    matched: false,
+  });
+  assert.ok(s.write(output, "answer = sqrt(u)").ok);
+  assert.equal(pullOutcome(s.state, { ...plot, high: -1 }, 1, -1), undefined);
+  s.dispose();
 }
 {
   const { session: s, id, resistance, power } = heater();

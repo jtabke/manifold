@@ -1,0 +1,101 @@
+.outcome-grip {
+  position: absolute;
+  pointer-events: none;
+  color: var(--canvas-accent);
+  --target-color: var(--canvas-accent);
+  font-variant-numeric: tabular-nums;
+  z-index: 1;
+}
+.outcome-grip[data-miss] {
+  --target-color: var(--canvas-warning);
+}
+.og-level {
+  position: absolute;
+  width: 100%;
+  border-top: 1px dashed transparent;
+}
+.outcome-grip:has(.og-reading, .og-level:hover, .og-level:focus-within)
+  .og-level {
+  border-color: color-mix(in srgb, var(--target-color) 70%, transparent);
+}
+.og-level [role="slider"] {
+  position: absolute;
+  top: -15px;
+  right: -17px;
+  width: 26px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  cursor: ns-resize;
+  pointer-events: auto;
+  touch-action: none;
+  border-radius: 7px;
+}
+.og-level [role="slider"] span {
+  width: 17px;
+  height: 24px;
+  border: 1px solid var(--target-color);
+  border-radius: 6px;
+  background: var(--canvas-surface);
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+}
+.og-level [role="slider"] span::before,
+.og-level [role="slider"] span::after {
+  content: "";
+  height: 5px;
+  width: 5px;
+  border: solid var(--target-color);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(-45deg);
+}
+.og-level [role="slider"] span::after {
+  transform: rotate(135deg);
+}
+.og-level [role="slider"]:is(:hover, :focus-visible) span {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--target-color) 20%, transparent);
+}
+.og-reading {
+  position: absolute;
+  right: 14px;
+  max-width: calc(100% - 16px);
+  padding: 3px 7px;
+  background: var(--canvas-surface);
+  color: var(--canvas-text);
+  border: 1px solid var(--target-color);
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.og-reading[data-above="true"] {
+  top: 3px;
+}
+.og-reading[data-above="false"] {
+  bottom: 3px;
+}
+.tv-pull-hint[data-miss] {
+  color: var(--canvas-accent);
+}
+.tv-pull-hint[data-miss="true"] {
+  color: var(--canvas-warning);
+}
+.er-app button.er-folded-value:disabled {
+  opacity: 1;
+  border-color: transparent;
+}
+@container focus-panes (max-width:780px) {
+  .er-app .focus-trial[data-comparing-baseline="true"] {
+    background: transparent;
+    box-shadow: none;
+    border-color: transparent;
+    & > header {
+      background: var(--canvas-surface);
+      border-radius: 9px;
+    }
+    & > :not(header) {
+      visibility: hidden;
+    }
+  }
+}

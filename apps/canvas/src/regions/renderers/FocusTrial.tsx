@@ -34,6 +34,7 @@ import { TrialViews } from "./TrialViews";
 import "../styles/focusTrial.css";
 
 export type TrialDisplay = {
+  origin?: "trace" | "plot";
   target?: TrialTargetRequest | JointRequest;
   comparisons?: JointRequest["inputs"][];
   boundary?: {
@@ -210,6 +211,7 @@ export function FocusTrial({
   range,
   change,
   controls,
+  compare,
   disabled,
   limits,
   actions,
@@ -222,6 +224,7 @@ export function FocusTrial({
   range: VariationRange;
   change: (value: number) => void;
   controls: ReactNode;
+  compare: ReactNode;
   disabled: boolean;
   limits: ReactNode;
   actions: ReactNode;
@@ -344,6 +347,7 @@ export function FocusTrial({
           {multi ? axes.length + " inputs" : axes[0].name}
           {minimized && !multi ? " · " + axes[0].shown : ""}
         </strong>
+        {compare}
         <span className="ft-case" title={scenario}>
           {scenario}
         </span>
@@ -471,6 +475,7 @@ export function FocusTrial({
           </>
         )}
         <TrialViews
+          working={working}
           renderTarget={(id) => (
             <TargetPanel
               setValid={setCanAskTarget}

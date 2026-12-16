@@ -19,6 +19,9 @@ import { evaluateDesignSpace } from "../designSpace";
 import { queryIndexedCsv } from "../indexedCsvStore";
 import { ShareLiveView } from "../renderers/ShareLiveView";
 import { applyGoal } from "../goalSeek";
+import { trialTargetInputs } from "../trialTarget";
+import { PullAttention, type OutcomeTrial } from "../renderers/OutcomeGrip";
+import type { TrialTargetRequest } from "../assistantExploration";
 import type { AcceptGoal } from "../renderers/GoalSeek";
 import { viewFromSelection, type LiveView } from "../liveView";
 import { Investigation } from "../renderers/Investigation";
@@ -364,6 +367,7 @@ export default function Regions({
     }
   };
   const [trialDisplay, setTrialDisplay] = useState<TrialDisplay>();
+  const pullAttention = useRef<TrialTargetRequest>(undefined);
   const assistantOpen = !!panelSide(chrome.preferences.layout, "assistant");
   const setAssistantOpen = (open: boolean) => chrome.show("assistant", open);
   // Removing the dock tab hides the chat; only ending it tears down the session.
@@ -620,6 +624,10 @@ export default function Regions({
     lastEdit,
     working,
     p,
+    trialPage,
+    trialProjection,
+    comparingBaseline,
+    setComparingBaseline,
     anchor: explorationAnchor,
     revertExploration,
     exploreValue,
@@ -637,7 +645,7 @@ export default function Regions({
     page,
     accepted,
     explicit,
-    reviewScrubs: focusWorkspace,
+    reviewScrubs: focusWorkspace || !!trialDisplay?.origin,
     scrubEnabled: !trial || trial === "scrub",
     select: (id) => {
       if (traceRequest) traceSource(id);
@@ -649,7 +657,9 @@ export default function Regions({
   // Keep every pending input visible even when switching workspace chrome
   // or opening a multi-input offer from the standard workspace.
   const designPanel =
-    (focusWorkspace && !measurementTrial) || !!variation?.others?.length;
+    ((focusWorkspace || trialDisplay?.origin === "trace") &&
+      !measurementTrial) ||
+    !!variation?.others?.length;
   const trialState = variation && {
     ...trialDisplay,
     input: variation.input,
@@ -1310,7 +1320,7 @@ export default function Regions({
         ids,
         question,
       ),
-    working,
+    working: trialPage,
     session,
     page,
     enabled: designPanel,
@@ -3563,7 +3573,9 @@ export default function Regions({
         ? "goals" in shelf.target.current
           ? { jointTarget: shelf.target.current }
           : { trialTarget: shelf.target.current }
-        : {}),
+        : pullAttention.current && snapshot
+          ? { trialTarget: pullAttention.current }
+          : {}),
       ...(shelf.boundary.current
         ? {
             jointBoundary: shelf.boundary.current.request,
@@ -3592,6 +3604,7 @@ export default function Regions({
           }
         : {}),
       theme,
+      ...(comparingBaseline && { comparingBaseline }),
       workspaceStyle: focusWorkspace ? "focus" : "standard",
       ...(variation && exploration
         ? {
@@ -3753,11 +3766,12 @@ export default function Regions({
       setMessage((error as Error).message);
     }
   };
+  const previewInput = comparingBaseline ? undefined : exploration?.input;
   const canvasEditors: Omit<EditorProps, "area"> = {
     editBuffers,
     page,
     current: working,
-    previewInput: exploration?.input,
+    previewInput,
     traceValues: (id) => openValueTrace(id),
     artifacts,
     selection: areaSelection || selectedId,
@@ -4273,7 +4287,7 @@ export default function Regions({
       exploration ||
       !beforeModelAction() ||
       session.document !== acceptedDocument ||
-      working !== session.state
+      trialPage !== session.state
     )
       throw Error(
         "The worksheet changed. Finish any edits and set the target again.",
@@ -4869,14 +4883,74 @@ export default function Regions({
       }}
     />
   );
-  const trialPanel = variation && exploration && working !== page && (
+  // A pull works from the worksheet slice captured at pointer-down. Each
+  // frame replaces just this axis, even when the other inputs are held.
+  function outcomeTrial(driver: string): OutcomeTrial | undefined {
+    if (
+      !trials.scrub ||
+      editing ||
+      measurementTrial ||
+      gestureActive ||
+      (exploration && !snapshot)
+    )
+      return;
+    return {
+      version: acceptedDocument,
+      active: !!snapshot,
+      comparing: comparingBaseline,
+      range:
+        variation?.input === driver
+          ? variation.range
+          : variation?.others?.find((a) => a.input === driver)?.range,
+      preview: ({ input, output, low, high }, value, anchor, moving) => {
+        if (
+          workspaceEdits.read().editing ||
+          spatial.moving() ||
+          session.foundation.preview()
+        )
+          throw Error("Finish the current edit before trying a result.");
+        trialFromProbe([{ input, value }], { low, high, anchor });
+        setTrialDisplay({
+          input,
+          output,
+          referenceId: trialState?.referenceId,
+          origin: trialState?.origin ?? "plot",
+          minimized: moving && (!snapshot || trialState?.minimized),
+        });
+        // Opening the trial can shrink the canvas. Keep the grip in place
+        // through release and reveal the plot if its right edge was clipped.
+        if (
+          !moving &&
+          (designPanel || (variation && variation.input !== input))
+        ) {
+          requestAnimationFrame(() => {
+            const frame = canvas.current;
+            if (
+              anchor.isConnected &&
+              frame &&
+              anchor.getBoundingClientRect().right >
+                frame.getBoundingClientRect().right
+            )
+              revealCanvasElement(anchor, { inline: "end", block: "nearest" });
+          });
+        }
+      },
+      restore: () => {
+        if (session.document !== acceptedDocument) return;
+        if (snapshot) resumeTrial(snapshot);
+        else revertExploration();
+        setTrialDisplay(trialDisplay);
+      },
+    };
+  }
+  const trialPanel = variation && exploration && trialPage !== page && (
     <ExplorationControls
       key={`${exploration.context}:${variation.input}:${shelf.revision}`}
       focus={
         designPanel && trialState
           ? {
               page,
-              working,
+              working: trialPage,
               display: trialState,
               saveCandidate: shelf.save,
               shelf,
@@ -4910,7 +4984,9 @@ export default function Regions({
       }
       proposal={exploration}
       accepted={accepted}
-      current={p}
+      current={trialProjection}
+      comparingBaseline={comparingBaseline}
+      setComparingBaseline={setComparingBaseline}
       range={variation.range}
       anchor={explorationAnchor}
       change={(value) => exploreValue(variation.input, value, undefined, false)}
@@ -4958,7 +5034,7 @@ export default function Regions({
             selected: externalReview,
             select: setExternalReview,
             setPreview: setAgentPreview,
-            exploring: working !== page,
+            exploring: trialPage !== page,
             scope: hierarchy.scope,
             reveal: revealCanvasObject,
           }}
@@ -5804,7 +5880,7 @@ export default function Regions({
                   <PinnedResults
                     ids={pinnedResults}
                     projection={p}
-                    previewInput={exploration?.input}
+                    previewInput={previewInput}
                     add={pinResult}
                     remove={(id) =>
                       setPinnedResults((ids) => ids.filter((x) => x !== id))
@@ -5833,10 +5909,10 @@ export default function Regions({
                 reviewHost={externalReview ? undefined : reviewHost}
                 setPreview={setAgentPreview}
                 showDesign={showDesign}
-                exploring={working !== page}
+                exploring={trialPage !== page}
                 trialPage={
-                  designPanel && variation && working !== page
-                    ? working
+                  designPanel && variation && trialPage !== page
+                    ? trialPage
                     : undefined
                 }
                 scope={hierarchy.scope}
@@ -7363,13 +7439,16 @@ export default function Regions({
                         related,
                         quiet,
                         compare,
-                        previewInput: exploration?.input,
-                        trialSlice: variation?.others?.length
-                          ? slicePage
+                        previewInput,
+                        trialSlice:
+                          previewInput && variation?.others?.length
+                            ? slicePage
+                            : undefined,
+                        heldInputs: previewInput
+                          ? variation?.others?.map((o) => o.input)
                           : undefined,
-                        heldInputs: variation?.others?.map((o) => o.input),
                         trialPage:
-                          designPanel && variation && working !== page
+                          variation && !measurementTrial && trialPage !== page
                             ? working
                             : undefined,
                         inspected:
@@ -7746,6 +7825,7 @@ export default function Regions({
                           cancelLayout={spatial.cancel}
                           comparisonContext={comparisonContext}
                           previewOnMove={trials.scrub}
+                          outcomeTrial={outcomeTrial(plot.input)}
                           previewOnRelease={
                             trials.scrub &&
                             (focusWorkspace || explicit || !!variation)
@@ -8215,6 +8295,35 @@ export default function Regions({
                   focus={traceSource}
                   follow={openValueTrace}
                   pin={() => pinResult(valueTrace.root)}
+                  outcome={
+                    !exploration && trials.scrub
+                      ? {
+                          inputs: trialTargetInputs(page, valueTrace.root),
+                          start: (input) => {
+                            if (
+                              !workspaceEdits.finish() ||
+                              session.document !== acceptedDocument
+                            )
+                              return;
+                            setTraceRequest(undefined);
+                            setSelectionDetail(undefined);
+                            setTrialDisplay({
+                              input,
+                              output: valueTrace.root,
+                              origin: "trace",
+                            });
+                            startVariation(input);
+                            requestAnimationFrame(() =>
+                              document
+                                .querySelector<HTMLElement>(
+                                  '.focus-trial .outcome-grip [role="slider"]',
+                                )
+                                ?.focus({ preventScroll: true }),
+                            );
+                          },
+                        }
+                      : undefined
+                  }
                   close={() => {
                     revertExploration();
                     closeValueTrace();
@@ -8770,14 +8879,16 @@ export default function Regions({
     <ProposedCaption.Provider value={agentPreview ? "Proposed" : "Alternative"}>
       <ProposedPage.Provider
         value={
-          working === page
+          trialPage === page
             ? agentPreview === undefined
               ? designPreview
               : (agentPreview ?? undefined)
             : undefined
         }
       >
-        {content}
+        <PullAttention.Provider value={pullAttention}>
+          {content}
+        </PullAttention.Provider>
       </ProposedPage.Provider>
     </ProposedCaption.Provider>
   );

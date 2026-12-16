@@ -345,6 +345,13 @@ when present. To review the same trial, pass the active `input`, `low`, `high`,
 Switching views, setting a personal reference and opening the agent are user
 controls.
 
+While the user presses **Hold to compare**, `attention.comparingBaseline` is true.
+The worksheet shows the accepted values of the active scenario and
+`attention.exploration` retains the trial. This temporary view is a personal
+control. To compare programmatically, read `current` and `trial` on the
+same `exploration.trial.rows` entry. A separate `reference` can differ from
+both values.
+
 This read-only request compares a 16 V, 16 ohm design with the accepted
 worksheet and a 10 V, 4 ohm reference. The response curve varies voltage
 from 12 to 20 V while holding resistance at 16 ohm.
@@ -1346,7 +1353,19 @@ indicates an unresolved check. A target match can still violate a requirement.
 Read any driver `error`. An empty list means no verified match was found in
 the specified range. Numerical sampling can miss branches.
 
-To reproduce an open target, pass `attention.trialTarget` alongside the
+An explicit `target` also requests a direct pull preview. When a reproducible
+point is available, `drivers[].pull` gives its input `value` in the driver's
+unit, the `achieved` result in the output display unit and `matched`. A match
+favors the solution nearest the current trial input. To follow a particular
+branch, supply one explicit input and set `trialTarget.near` to the previous
+input value within that range, in its authored unit. This preference affects
+the pull preview only. When `matched` is false, the preview offers a sampled
+alternative. The search can miss a valid design. Check the achieved result
+and all requirements by replaying `pull.value` as `exploration.value`,
+keeping the other axes fixed.
+
+To reproduce an open target or a visible vertical pull, pass
+`attention.trialTarget` alongside the
 active `attention.exploration` without its display-only `focus` flag.
 Without an exact exploration the solver uses the working worksheet.
 To try the 18 V solution above, change the primary exploration value to 18

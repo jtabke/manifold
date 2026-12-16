@@ -1,5 +1,6 @@
 import { useCandidateLink } from "./CandidateLink";
 import { CandidateMarks } from "./CandidateMarks";
+import { OutcomeHandle } from "./OutcomeGrip";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { unitLabel } from "../../notebook/math";
 import type { Page, Projection } from "../document";
@@ -28,6 +29,7 @@ import "../styles/trialViews.css";
 type Props = {
   renderTarget: (output: string) => React.ReactNode;
   page: Page;
+  working: Page;
   slicePage?: Page;
   referencePage?: Page;
   inputIds?: string[];
@@ -65,6 +67,7 @@ const heading = (name: string, unit: string) =>
 
 function TrialPlot({
   page,
+  working,
   inputId,
   outputId,
   displayed,
@@ -80,6 +83,7 @@ function TrialPlot({
   change,
 }: Axes & {
   page: Page;
+  working: Page;
   inputId: string;
   outputId: string;
   displayed: (n: number) => number;
@@ -117,7 +121,7 @@ function TrialPlot({
     width * 0.33,
     Math.max(...ticks.map((t) => number(t, 4).length)) * 6.5 + 14,
   );
-  const right = width - 20;
+  const right = width - 38;
   const x = (v: number) => left + horizontal.fraction(v) * (right - left);
   const y = (v: number) => 112 - 97 * vertical.fraction(v);
   const pick = (clientX: number) =>
@@ -145,7 +149,7 @@ function TrialPlot({
       aria-valuetext={input.format(trial.x)}
       title="Drag to try an input · Arrow keys to step · Shift for fine steps"
       onPointerDown={(e) => {
-        if (drag.startPointer(e, undefined)) {
+        if (e.isPrimary && drag.startPointer(e, undefined)) {
           restore.current = trial.x;
           drag.movePointer(e, pick(e.clientX));
         }
@@ -277,27 +281,53 @@ function TrialPlot({
       </svg>
     </div>
   );
-  return candidates ? (
+  return (
     <div className="tv-linked">
       {slider}
-      <svg width="100%" height="154" className="tv-candidates">
-        <CandidateMarks
-          link={candidates}
-          page={page}
-          input={inputId}
-          outputs={[outputId]}
-          x={x}
-          y={(v) => y(displayed(v))}
-          operating={{
-            x: x(trial.x),
-            y: trial.y !== undefined ? y(trial.y) : undefined,
+      {trial.y !== undefined && (
+        <OutcomeHandle
+          hint={"Drag ↕ to adjust " + outputName + " through " + inputName}
+          key={JSON.stringify([outputId, range.low, range.high])}
+          page={working}
+          output={outputId}
+          near={trial.x}
+          domain={{
+            input: inputId,
+            output: outputId,
+            low: range.low,
+            high: range.high,
           }}
-          bounds={[left, 15, right, 112]}
+          scale={vertical}
+          left={left}
+          right={width - 18}
+          top={15}
+          bottom={112}
+          trial={{
+            version: page,
+            active: true,
+            preview: (_, value) => change(value),
+            restore: () => change(trial.x),
+          }}
         />
-      </svg>
+      )}
+      {candidates && (
+        <svg width="100%" height="154" className="tv-candidates">
+          <CandidateMarks
+            link={candidates}
+            page={page}
+            input={inputId}
+            outputs={[outputId]}
+            x={x}
+            y={(v) => y(displayed(v))}
+            operating={{
+              x: x(trial.x),
+              y: trial.y !== undefined ? y(trial.y) : undefined,
+            }}
+            bounds={[left, 15, right, 112]}
+          />
+        </svg>
+      )}
     </div>
-  ) : (
-    slider
   );
 }
 
@@ -431,6 +461,7 @@ function TrialMath({
 export function TrialViews({
   renderTarget,
   page,
+  working,
   slicePage = page,
   referencePage,
   inputIds,
@@ -621,6 +652,7 @@ export function TrialViews({
       ) : view === "Plot" ? (
         <TrialPlot
           {...axes}
+          working={working}
           page={page}
           inputId={inputId}
           outputId={selected}

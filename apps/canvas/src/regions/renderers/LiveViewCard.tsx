@@ -217,7 +217,11 @@ export function LiveViewCard({
   const [error, report] = useState("");
   const savedProbe = useState<Preview>();
   const trialProbe = useState<Preview>();
-  const [preview, setPreview] = trialBase ? trialProbe : savedProbe;
+  // During a baseline peek neither an independent view probe nor a trial
+  // probe should obscure the accepted worksheet. Retain both on release.
+  const comparingBaseline = trialBase === page;
+  const [probe, setPreview] = trialBase ? trialProbe : savedProbe;
+  const preview = comparingBaseline ? undefined : probe;
   const [size, resize] = useState<Pick<LiveView, "width" | "height">>();
   const drag = useRef<
     { x: number; y: number; scale: number; view: LiveView } | undefined
@@ -539,7 +543,11 @@ export function LiveViewCard({
           </strong>
           {trialBase && !draft && (
             <span className="lv-trial">
-              {active?.page ? "View probe" : "Trial"}
+              {comparingBaseline
+                ? "Baseline"
+                : active?.page
+                  ? "View probe"
+                  : "Trial"}
             </span>
           )}
           {!draft && (

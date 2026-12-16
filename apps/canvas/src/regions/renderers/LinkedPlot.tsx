@@ -7,6 +7,7 @@ import {
   useState,
   type PointerEvent,
 } from "react";
+import { OutcomeGrip, type OutcomeTrial } from "./OutcomeGrip";
 import type { CandidateLinkState } from "./CandidateLink";
 import { CandidateMarks } from "./CandidateMarks";
 import { unitLabel } from "../../notebook/math";
@@ -31,6 +32,7 @@ import { autoScale, linkedScale } from "./linkedScale";
 import "../styles/linkedPlot.css";
 
 type Props = {
+  outcomeTrial?: OutcomeTrial;
   page: Page;
   plot: Plot;
   contexts: [string] | [string, string];
@@ -160,6 +162,7 @@ function Panel({
   page,
   plot,
   view,
+  outcomeTrial,
   ids,
   measurements,
   scale,
@@ -176,6 +179,7 @@ function Panel({
   onRange,
 }: Pick<
   Props,
+  | "outcomeTrial"
   | "page"
   | "plot"
   | "compact"
@@ -202,7 +206,8 @@ function Panel({
   const input = worksheetInputUnit(projection.statements.get(plot.input), q);
   const { axis, series, overlays } = view;
   const { unit, value } = display(page, ids[0], axis);
-  const right = width - end,
+  // Leave the endpoint available for the input gesture beside the output handle.
+  const right = width - end - (outcomeTrial ? 12 : 0),
     bottom = height - (last ? 19 : 5),
     top = 5;
   const x = (base: number) =>
@@ -655,6 +660,19 @@ function Panel({
             )}
           </svg>
         )}
+        {outcomeTrial && axis && !!series.length && yAxis && (
+          <OutcomeGrip
+            trial={outcomeTrial}
+            page={page}
+            plot={plot}
+            output={ids[0]}
+            scale={yAxis}
+            left={left}
+            right={width - end}
+            top={top}
+            bottom={bottom}
+          />
+        )}
       </div>
     </div>
   );
@@ -677,6 +695,7 @@ export function LinkedPlot(props: Props) {
 }
 
 function ResponsePanels({
+  outcomeTrial,
   onRow,
   page,
   plot,
@@ -762,6 +781,7 @@ function ResponsePanels({
       >
         {views.map((view, i) => (
           <Panel
+            outcomeTrial={outcomeTrial}
             key={rows[i][0]}
             page={page}
             plot={plot}

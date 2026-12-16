@@ -1,3 +1,5 @@
+import { OutcomeGrip, type OutcomeTrial } from "./OutcomeGrip";
+import { linkedScale } from "./linkedScale";
 import { useCandidateLink } from "./CandidateLink";
 import { CandidateMarks } from "./CandidateMarks";
 import { ScenarioTable } from "./ScenarioBars";
@@ -79,6 +81,7 @@ export function CurveRegion({
   cancelLayout,
   comparisonContext,
   previewOnMove,
+  outcomeTrial,
   previewOnRelease,
   vary,
   finishInput,
@@ -112,6 +115,7 @@ export function CurveRegion({
   cancelLayout: () => void;
   workingPage: import("../document").Page;
   comparisonContext?: string;
+  outcomeTrial?: OutcomeTrial;
   previewOnMove: boolean;
   previewOnRelease: boolean;
   vary: (input: string, anchor: Element, value?: number) => void;
@@ -355,6 +359,11 @@ export function CurveRegion({
     if (!hasValues) scrub.cancel();
   }, [hasValues]);
   const guide = preview ?? q?.value;
+  const pullScale =
+    !linked &&
+    outcomeTrial &&
+    hasValues &&
+    linkedScale(yValue(min - pad), yValue(max + pad), false);
   return (
     <section
       className={`er-plot ${width < 400 ? "is-narrow" : ""} ${multiple ? "er-multi-response" : ""} ${selected ? "is-selected" : ""}`}
@@ -698,6 +707,7 @@ export function CurveRegion({
           {linked ? (
             <div className="er-linked-frame">
               <LinkedPlot
+                outcomeTrial={outcomeTrial}
                 candidates={candidates}
                 page={page}
                 plot={domain}
@@ -923,6 +933,19 @@ export function CurveRegion({
             <p className="er-plot-blocked">
               Resolve the plotted quantities before calculating this response.
             </p>
+          )}
+          {pullScale && outcomeTrial && !overview && (
+            <OutcomeGrip
+              trial={outcomeTrial}
+              page={page}
+              plot={plot}
+              output={plot.output}
+              scale={pullScale}
+              left={left}
+              right={right + 12}
+              top={top}
+              bottom={bottom}
+            />
           )}
         </div>
       ) : (

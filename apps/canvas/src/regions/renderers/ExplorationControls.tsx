@@ -1,5 +1,6 @@
 import { FocusTrial, type FocusTrialContext } from "./FocusTrial";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Columns2 } from "lucide-react";
 import { display } from "../../notebook/math";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import type { Projection } from "../document";
@@ -14,12 +15,92 @@ import { useAnchor } from "./Interactions";
 
 const number = (value: number) => Number(value.toPrecision(7)).toString();
 
+function HoldBaseline({
+  active,
+  show,
+}: {
+  active: boolean;
+  show: (active: boolean) => void;
+}) {
+  const trigger = useRef<number | string>(undefined);
+  function release() {
+    trigger.current = undefined;
+    show(false);
+  }
+  useLayoutEffect(() => {
+    if (!active) return;
+    // Keep other pointers and shortcuts from acting on the hidden trial.
+    const block = (event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Tab") return release();
+      block(event);
+      if (event.key === "Escape") release();
+    };
+    const lost = () => release();
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("pointerdown", block, true);
+    window.addEventListener("click", block, true);
+    window.addEventListener("blur", lost);
+    document.addEventListener("visibilitychange", lost);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("pointerdown", block, true);
+      window.removeEventListener("click", block, true);
+      window.removeEventListener("blur", lost);
+      document.removeEventListener("visibilitychange", lost);
+      if (trigger.current !== undefined) release();
+    };
+  }, [active, show]);
+  return (
+    <button
+      type="button"
+      className="er-hold-baseline"
+      aria-pressed={active}
+      aria-label="Hold to compare with baseline"
+      title="Hold here or press and hold Space or Enter to see the saved worksheet"
+      onContextMenu={(event) => event.preventDefault()}
+      onPointerDown={(event) => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        event.currentTarget.focus({ preventScroll: true });
+        event.currentTarget.setPointerCapture(event.pointerId);
+        trigger.current = event.pointerId;
+        show(true);
+      }}
+      onPointerUp={(event) => {
+        if (event.pointerId === trigger.current) release();
+      }}
+      onPointerCancel={release}
+      onLostPointerCapture={release}
+      onBlur={release}
+      onKeyDown={(event) => {
+        if (event.key !== " " && event.key !== "Enter") return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        trigger.current = event.key;
+        show(true);
+      }}
+      onKeyUp={(event) => {
+        if (event.key === trigger.current) release();
+      }}
+    >
+      <Columns2 size={13} />
+      {active ? "Baseline" : "Hold to compare"}
+    </button>
+  );
+}
+
 /** Temporary exploration controls; the accepted document remains untouched. */
 export function ExplorationControls({
   focus,
   proposal,
   accepted,
   current,
+  comparingBaseline,
+  setComparingBaseline,
   range,
   anchor,
   change,
@@ -32,6 +113,8 @@ export function ExplorationControls({
   proposal: Exploration;
   accepted: Projection;
   current: Projection;
+  comparingBaseline: boolean;
+  setComparingBaseline: (show: boolean) => void;
   range: VariationRange;
   anchor?: Element;
   change: (value: number) => void;
@@ -226,15 +309,21 @@ export function ExplorationControls({
       )}
     </>
   );
+  const compare = (
+    <HoldBaseline active={comparingBaseline} show={setComparingBaseline} />
+  );
   const actions = (
     <footer>
       <button onClick={cancel}>Cancel</button>
-      <button disabled={!!rangeError || !!error || invalid} onClick={keep}>
+      <button
+        disabled={comparingBaseline || !!rangeError || !!error || invalid}
+        onClick={keep}
+      >
         Keep as alternative
       </button>
       <button
         className="er-accept"
-        disabled={!!rangeError || !!error || invalid}
+        disabled={comparingBaseline || !!rangeError || !!error || invalid}
         onClick={accept}
       >
         {inputs.length > 1 ? "Accept design" : "Accept value"}
@@ -249,6 +338,7 @@ export function ExplorationControls({
           : "er-exploration-controls"
       }
       data-canvas-controls=""
+      data-comparing-baseline={comparingBaseline}
       data-minimized={focus?.display.minimized}
       {...(focus ? {} : at)}
       aria-label={`Explore ${name}`}
@@ -270,7 +360,8 @@ export function ExplorationControls({
           current={current}
           range={range}
           change={change}
-          disabled={!!rangeError || !!error || invalid}
+          disabled={comparingBaseline || !!rangeError || !!error || invalid}
+          compare={compare}
           controls={controls}
           limits={rangeFields}
           actions={actions}
@@ -280,7 +371,7 @@ export function ExplorationControls({
         <>
           <header>
             <strong>Explore {name}</strong>
-            <span>Preview · baseline unchanged</span>
+            {compare}
           </header>
           {controls}
           {rangeFields}

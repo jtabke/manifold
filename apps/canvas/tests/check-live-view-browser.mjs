@@ -166,6 +166,9 @@ await withCanvasBrowser(async (browser) => {
   await expect(live.locator(".lv-reading strong")).toHaveText("18 W");
   await button("Close candidate shelf", page).click();
   await expect(mapPoint).toHaveCount(0);
+  // Leave a separate local probe on the saved page throughout the trial.
+  await live.getByLabel("Probe supply", { exact: true }).press("End");
+  await expect(live.locator(".lv-reading strong")).toHaveText("50 W");
   await button("Explore", page).click();
   await button("Explore supply", page).click();
   const trial = page.locator(".focus-trial");
@@ -195,10 +198,22 @@ await withCanvasBrowser(async (browser) => {
   await expect(value).toHaveValue("20");
   await expect(trial.locator(".tv-readings")).toContainText("40 W");
   await expect(live.locator(".lv-reading strong")).toHaveText("40 W");
+  // A temporary peek shows the accepted scenario, even with an independent
+  // reference and several trial inputs. Release restores the exact trial.
+  const peek = button("Hold to compare with baseline", trial);
+  await peek.focus();
+  await page.keyboard.down("Space");
+  await expect(live.locator(".lv-reading strong")).toHaveText("18 W");
+  await expect(live.locator(".surf-result")).toContainText("18 W");
+  await expect(value).toHaveValue("20");
+  await page.keyboard.up("Space");
+  await expect(live.locator(".lv-reading strong")).toHaveText("40 W");
+  await expect(live.locator(".surf-result")).toContainText("40 W");
+  expect(await read()).toEqual(saved);
   await button("Recall design", trial).click();
   await expect(live.locator(".lv-reading strong")).toHaveText("25.6 W");
   await button("Cancel", trial).click();
-  await live.getByLabel("Probe supply", { exact: true }).press("End");
+  await expect(live.locator(".lv-reading strong")).toHaveText("50 W");
   await button("Use map point", live).click();
   await expect(value).toHaveValue("20");
   await expect(trial.locator(".tv-readings")).toContainText("50 W");
@@ -206,6 +221,21 @@ await withCanvasBrowser(async (browser) => {
   await expect(live.locator(".lv-reading strong")).toHaveText("18 W");
   expect(await read()).toEqual(saved);
   await button("Focus workspace", page).click();
+  // Standard worksheet previews and Focus both drive pinned live readings.
+  await plot.hover();
+  await button("Explore supply on plot", plot).click();
+  const standard = page.locator(".er-exploration-controls");
+  const field = standard.getByLabel("Exploration value supply");
+  await field.fill("16");
+  await field.press("Enter");
+  await expect(live.locator(".lv-reading strong")).toHaveText("32 W");
+  await button("Hold to compare with baseline", standard).focus();
+  await page.keyboard.down("Enter");
+  await expect(live.locator(".lv-reading strong")).toHaveText("18 W");
+  await page.keyboard.up("Enter");
+  await expect(live.locator(".lv-reading strong")).toHaveText("32 W");
+  await button("Cancel", standard).click();
+  await expect(live.locator(".lv-reading strong")).toHaveText("18 W");
   // A manual source edit must update the pinned view and the independent
   // measurement query together. Undo restores both without losing the pin.
   await button("Trace power", live).click();

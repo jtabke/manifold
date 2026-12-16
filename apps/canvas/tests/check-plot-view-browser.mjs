@@ -6,7 +6,7 @@ import { RegionSession } from "../src/regions/document.ts";
 
 await withCanvasBrowser(async (browser) => {
   const s = new RegionSession();
-  const [input, , current, power] = [
+  const [input, resistance, current, power] = [
     "supply = 12 V",
     "resistance = 8 ohm",
     "current = supply / resistance",
@@ -37,6 +37,56 @@ await withCanvasBrowser(async (browser) => {
   const field = (name) => editor.getByLabel(name, { exact: true });
   const tab = (name) => plot.getByRole("tab", { name, exact: true });
   const read = async () => (await readWorkspace(page)).page.plots[0];
+  // Start directly from the response without opening a goal dialog.
+  // The solved assignment is temporary even in standard, immediate-edit mode.
+  const grip = plot.getByRole("slider", {
+    name: "Pull power by varying supply",
+  });
+  const trial = page.locator(".er-exploration-controls");
+  const voltage = trial.getByLabel("Exploration value supply");
+  const baseline = (await readWorkspace(page)).page;
+  const handle = await grip.boundingBox();
+  const startX = handle.x + handle.width / 2,
+    startY = handle.y + handle.height / 2;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX, startY - 20, { steps: 4 });
+  await expect
+    .poll(async () => Number(await voltage.inputValue()))
+    .toBeGreaterThan(12);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(trial).toHaveCount(0);
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX, startY - 25, { steps: 4 });
+  await page.mouse.up();
+  const t = Number(await grip.getAttribute("aria-valuenow"));
+  expect(t).toBeGreaterThan(18);
+  expect(Number(await voltage.inputValue()) ** 2 / 8).toBeCloseTo(t, 4);
+  await expect(plot.locator(".og-reading")).toContainText("Reached");
+  expect((await readWorkspace(page)).page).toEqual(baseline);
+  await button("Accept value").click();
+  await expect
+    .poll(async () => (await readWorkspace(page)).page)
+    .not.toEqual(baseline);
+  await page.getByLabel("Undo", { exact: true }).click();
+  await expect
+    .poll(async () => (await readWorkspace(page)).page)
+    .toEqual(baseline);
+  // A second input joins the same trial on the standard canvas.
+  await grip.press("ArrowUp");
+  const proposed = await voltage.inputValue();
+  await page
+    .locator('[data-region-id="' + resistance + '"] .er-scrubbable')
+    .first()
+    .press("ArrowRight");
+  await expect(trial.getByLabel("Trial inputs")).toBeVisible();
+  await trial.getByLabel("Vary supply in trial").click();
+  await expect(voltage).toHaveValue(proposed);
+  await expect(trial.locator(".tv-held")).toContainText("resistance");
+  await button("Cancel").click();
+  expect((await readWorkspace(page)).page).toEqual(baseline);
   await plot.hover();
   await button("Expand plot").click();
   const before = await read();
@@ -54,6 +104,10 @@ await withCanvasBrowser(async (browser) => {
   await button("Apply to plot").click();
   await expect.poll(async () => (await read()).view?.yRange).toEqual([0, 0.06]);
   await expect(plot.locator(".lp-info")).toContainText("0.018 kW");
+  await grip.press("ArrowUp");
+  expect(Number(await voltage.inputValue()) ** 2 / 8).toBeCloseTo(18.6, 4);
+  await expect(plot.locator(".og-reading")).toContainText("0.0186 kW");
+  await button("Cancel").click();
   await button("Undo").click();
   await expect.poll(read).toEqual(before);
   await button("Expand plot").click();
@@ -138,6 +192,15 @@ await withCanvasBrowser(async (browser) => {
   await expect.poll(read).toEqual(saved);
   await page.reload();
   await expect(plot.locator("[data-linked-panel]")).toHaveCount(2);
+  const stacked = plot.getByRole("slider", {
+    name: "Pull current by varying supply",
+  });
+  await stacked.press("ArrowUp");
+  expect(Number(await voltage.inputValue()) / 8).toBeCloseTo(
+    Number(await stacked.getAttribute("aria-valuenow")),
+    5,
+  );
+  await button("Cancel").click();
   await plot.locator(".lp-chart svg").first().click();
   await expect(
     page.getByLabel("Exploration value supply", { exact: true }),

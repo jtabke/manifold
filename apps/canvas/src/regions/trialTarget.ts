@@ -55,13 +55,7 @@ export function trialTarget(
   ranges?: readonly TargetRange[],
 ) {
   const p = project(page);
-  const source = page.regions.find((r) => r.id === output);
-  const q = responseQuantity(p, output);
-  if (!source || p.kinds[output] !== "equation" || !q)
-    throw Error("Choose a resolved worksheet equation to target.");
-  const unit =
-    preferredWorksheetUnit(q, source.displayUnit) ??
-    worksheetInputUnit(undefined, q);
+  const { unit, q, source } = trialTargetUnit(page, output);
   const current = unit.fromBase(q.value);
   const desired = target === undefined ? current : target;
   if (!Number.isFinite(desired))
@@ -151,4 +145,16 @@ export function trialTarget(
     target: desired,
     drivers,
   };
+}
+
+export function trialTargetUnit(page: Page, output: string) {
+  const p = project(page);
+  const source = page.regions.find((r) => r.id === output);
+  const q = responseQuantity(p, output);
+  if (!source || p.kinds[output] !== "equation" || !q)
+    throw Error("Choose a resolved worksheet equation to target.");
+  const unit =
+    preferredWorksheetUnit(q, source.displayUnit) ??
+    worksheetInputUnit(undefined, q);
+  return { unit, q, source };
 }

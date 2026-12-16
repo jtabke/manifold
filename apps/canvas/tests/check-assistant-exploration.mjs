@@ -62,6 +62,7 @@ try {
   assert.deepEqual(targetSchema.required, ["output"]);
   assert.equal(targetSchema.additionalProperties, false);
   assert.equal(targetSchema.properties.inputs.minItems, 1);
+  assert.equal(targetSchema.properties.near.type, "number");
   assert.deepEqual(targetSchema.properties.inputs.items.required, [
     "input",
     "low",
@@ -73,7 +74,7 @@ try {
   );
   assert.match(
     assistant.tool("sweep", "capabilities", {}).canvas.trialTarget,
-    /trialTarget.*drivers.*attention.trialTarget.*exploration/,
+    /trialTarget.*drivers.*pull.*near.*attention.trialTarget.*exploration/,
   );
   const jointSchema = mcpTools.find((t) => t.name === "inspect_canvas")
     .inputSchema.properties.jointTarget;
@@ -345,7 +346,9 @@ try {
     targetDiscovery.drivers.map((d) => d.input),
     [supply, resistance],
   );
-  assert.ok(targetDiscovery.drivers.every((d) => !("samples" in d)));
+  assert.ok(
+    targetDiscovery.drivers.every((d) => !("samples" in d) && !("pull" in d)),
+  );
   const volts = { input: supply, low: 10, high: 20, unit: "V" };
   const ohms = { input: resistance, low: 4, high: 18, unit: "ohm" };
   const desired = {
@@ -375,11 +378,17 @@ try {
   });
   assert.equal(temperatures.drivers[0].current, 25);
   assert.equal(temperatures.drivers[0].solutions[0].value, 29);
-  const lengths = solve({
+  assert.deepEqual(temperatures.drivers[0].pull, {
+    matched: true,
+    value: 29,
+    achieved: 19,
+  });
+  const areaTarget = {
     output: area,
     target: 0.000049,
     inputs: [{ input: width, low: -9, high: 9, unit: "mm" }],
-  });
+  };
+  const lengths = solve(areaTarget);
   assert.equal(lengths.drivers[0].current, 3);
   assert.equal(lengths.drivers[0].low, -9);
   assert.equal(lengths.drivers[0].high, 9);
@@ -387,7 +396,28 @@ try {
     lengths.drivers[0].solutions.map((s) => Number(s.value.toPrecision(12))),
     [7, -7],
   );
-  assert.deepEqual(solve({ ...desired, target: -5 }).drivers[0].solutions, []);
+  assert.equal(lengths.drivers[0].pull.matched, true);
+  assert.equal(Number(lengths.drivers[0].pull.value.toPrecision(12)), 7);
+  const negativeBranch = { ...areaTarget, near: -6 };
+  const negativePull = solve(negativeBranch).drivers[0].pull;
+  assert.equal(negativePull.matched, true);
+  assert.equal(Number(negativePull.value.toPrecision(12)), -7);
+  assert.equal(
+    Number(negativePull.achieved.toPrecision(12)),
+    negativeBranch.target,
+  );
+  const miss = solve({ ...desired, target: -5 }).drivers[0];
+  assert.deepEqual(miss.solutions, []);
+  assert.deepEqual(miss.pull, { value: 10, achieved: 12.5, matched: false });
+  const missTrial = inspect({
+    ...volts,
+    output: power,
+    value: miss.pull.value,
+  }).trial;
+  assert.equal(
+    missTrial.rows.find((r) => r.id === power).trial.value,
+    "12.5 W",
+  );
   for (const invalid of [
     null,
     {},
@@ -395,6 +425,14 @@ try {
     { output: supply },
     { ...desired, target: "2 W" },
     { ...desired, target: Infinity },
+    { ...desired, near: 16 },
+    { output: power, target: 32, near: 16 },
+    { output: power, inputs: [volts], near: 16 },
+    ...[null, "16", Infinity, NaN, 9, 21].map((near) => ({
+      ...desired,
+      inputs: [volts],
+      near,
+    })),
     { ...desired, unit: "kW" },
     { ...desired, inputs: "unknown" },
     { ...desired, inputs: [] },
@@ -559,7 +597,9 @@ try {
   assert.equal(adjusted.current, 16);
   const solution = adjusted.drivers[0].solutions[0];
   assert.equal(solution.value, 18);
-  const reproduced = inspect({ ...heldPoint, value: solution.value });
+  const pull = adjusted.drivers[0].pull;
+  assert.deepEqual(pull, { value: 18, achieved: 20.25, matched: true });
+  const reproduced = inspect({ ...heldPoint, value: pull.value });
   assert.equal(
     reproduced.trial.rows.find((r) => r.id === power).trial.value,
     "20.25 W",
@@ -842,6 +882,7 @@ try {
     {
       inspect: () => ({
         workspaceStyle: "focus",
+        comparingBaseline: true,
         trialTarget: desired,
         jointTarget: jointRequest,
         exploration: activeExploration(
@@ -865,7 +906,18 @@ try {
     assert.equal(active, true);
     assert.deepEqual(view, focused);
     const advertised = await mcp.call("read", "capabilities", {});
-    assert.match(advertised.canvas.trialTarget, /drivers/);
+    assert.match(advertised.canvas.trialTarget, /drivers.*pull.*near/);
+    assert.match(advertised.canvas.exploration, /attention.comparingBaseline/);
+    assert.equal(attention.comparingBaseline, true);
+    const pulled = (
+      await mcp.call("read", "inspect_canvas", { trialTarget: negativeBranch })
+    ).trialTarget;
+    assert.deepEqual(pulled.drivers[0].pull, negativePull);
+    await assert.rejects(
+      mcp.call("read", "inspect_canvas", {
+        trialTarget: { ...negativeBranch, near: -10 },
+      }),
+    );
     assert.deepEqual(attention.trialTarget, desired);
     assert.match(advertised.canvas.jointTarget, /attention.jointTarget/);
     assert.deepEqual(attention.jointTarget, jointRequest);
@@ -2480,6 +2532,13 @@ try {
     assert.deepEqual(session.state, beforeSave);
   }
   assistant.end("candidates");
+  session.setResultDisplayUnit(power, "kW");
+  assistant.begin("scaled-pull", "read-only");
+  const scaledPull = assistant.tool("scaled-pull", "inspect_canvas", {
+    trialTarget: { ...desired, inputs: [volts], unit: "kW", target: 0.032 },
+  }).trialTarget.drivers[0].pull;
+  assert.deepEqual(scaledPull, { value: 16, achieved: 0.032, matched: true });
+  assistant.end("scaled-pull");
 } finally {
   assistant.close();
   session.dispose();

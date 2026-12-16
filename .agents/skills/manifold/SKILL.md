@@ -115,6 +115,14 @@ or recovering errors. For TypeScript integrations use the
    Verify revised assumptions independently. Preserve the original problem
    and limits. Save reviewed changes on a separate problem and use its alias
    with `keepProblemDesign`, exact `witness.inputs` and the same stress plan.
+   For a direct outcome trial on the live canvas, inspect
+   `attention.trialTarget` and `attention.exploration`. Replay both via
+   `inspect_canvas` with the exploration's display-only `focus` flag removed.
+   To try another result, supply `trialTarget:{output,target}` in display
+   units. Inspect each `drivers[].pull` and distinguish a sampled miss from
+   a verified target match. Replay the input value in `exploration` and
+   review the trial checks separately. Compare `current` and `trial` rows
+   even when the user is holding the baseline comparison.
    On the live canvas, use MCP `inspect_canvas` with `{"xray":{"id":"OBJECT_ID"}}`
    to follow dependencies and checks through folded math. Pass a returned row ID to
    continue. These values describe the active worksheet scenario, not a plot probe.

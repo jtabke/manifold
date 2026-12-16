@@ -68,6 +68,26 @@ try {
     .getByRole("button", { name: "Inspect result P", exact: true })
     .click();
   await expect(tray.getByRole("heading")).toBeFocused();
+  // A derived quantity with indirect inputs can start a trial without a plot.
+  const driver = tray.getByLabel("Try P by varying an input");
+  await driver.selectOption(id("R"));
+  const pull = page.getByRole("slider", { name: "Pull P by varying R" });
+  await expect(pull).toBeFocused();
+  await pull.press("ArrowUp");
+  const goal = Number(await pull.getAttribute("aria-valuenow"));
+  expect(goal).toBeGreaterThan(24);
+  expect(
+    Number(await page.getByLabel("Exploration value R").inputValue()) * 4,
+  ).toBeCloseTo(goal, 4);
+  expect(await saved()).toEqual(baseline);
+  await page
+    .locator(".focus-trial")
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await expect(pull).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Inspect result P", exact: true })
+    .click();
   await expect(
     tray.getByRole("button", { name: "Symbols", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");

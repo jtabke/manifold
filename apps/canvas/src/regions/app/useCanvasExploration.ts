@@ -80,7 +80,7 @@ export function useCanvasExploration({
     () => (valid && others?.length ? previewValues(page, others) : page),
     [page, valid, others],
   );
-  const working = useMemo(() => {
+  const trialPage = useMemo(() => {
     const preview =
       valid && others?.length
         ? previewValues(page, [exploration, ...others])
@@ -96,7 +96,12 @@ export function useCanvasExploration({
       ),
     };
   }, [page, exploration, variation, valid, others]);
-  const p = useMemo(() => project(working), [working]);
+  // Compare changes only what is drawn. The controls, solver and agent keep
+  // the full trial (including held inputs and any independent reference).
+  const trialProjection = useMemo(() => project(trialPage), [trialPage]);
+  const [peek, setComparingBaseline] = useState(false);
+  const comparingBaseline = peek && valid && !!variation;
+  const p = comparingBaseline ? accepted : trialProjection;
   const immediate = !explicit && !variation;
   function revertExploration() {
     proposalRef.current = undefined;
@@ -111,12 +116,17 @@ export function useCanvasExploration({
   }, [page, exploration]);
   const bound = (id: string) =>
     page.regions.some((r) => r.id === id && r.indexedBinding);
-  function publish(proposal: Exploration, anchor?: Element, moving = false) {
+  function publish(
+    proposal: Exploration,
+    anchor?: Element,
+    moving = false,
+    selectInput = true,
+  ) {
     proposalRef.current = proposal;
     if (anchor) previewAnchor.current = anchor;
     setGestureActive(moving);
     setLastEdit(undefined);
-    select(proposal.input);
+    if (selectInput) select(proposal.input);
     setExploration(proposal);
     message("");
   }
@@ -205,7 +215,10 @@ export function useCanvasExploration({
   };
   // Bring a local map probe into the design without changing the saved
   // probe or discarding other trial inputs. Keep every previous reference.
-  const trialFromProbe = (points: { input: string; value: number }[]) => {
+  const trialFromProbe = (
+    points: { input: string; value: number }[],
+    pull?: { low: number; high: number; anchor: Element },
+  ) => {
     if (
       session.document !== version ||
       (exploration && !valid) ||
@@ -221,7 +234,10 @@ export function useCanvasExploration({
     }
     for (const { input, value } of points) {
       const axis = byId.get(input) ?? initialAxis(input, value);
-      const range = axis.range;
+      const range =
+        pull && !byId.has(input)
+          ? { ...axis.range, low: pull.low, high: pull.high }
+          : axis.range;
       byId.set(input, {
         ...axis,
         value,
@@ -235,7 +251,7 @@ export function useCanvasExploration({
     const { value, ...axis } = byId.get(points[0].input)!;
     byId.delete(axis.input);
     setVariation({ ...axis, others: [...byId.values()] });
-    publish(proposeValue(page, axis.input, value));
+    publish(proposeValue(page, axis.input, value), pull?.anchor, false, !pull);
   };
   const removeAxis = (id: string) => {
     if (!variation || !others?.length) return;
@@ -433,8 +449,12 @@ export function useCanvasExploration({
     removeAxis,
     gestureActive,
     lastEdit,
-    working,
+    working: comparingBaseline ? page : trialPage,
     p,
+    trialPage,
+    trialProjection,
+    comparingBaseline,
+    setComparingBaseline,
     anchor: previewAnchor.current,
     revertExploration,
     exploreValue,

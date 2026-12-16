@@ -132,6 +132,35 @@ await withCanvasBrowser(async (browser) => {
   await expect(value).toHaveValue("16");
   await expect(output).toHaveValue(current);
   await action("Plot");
+  // Pulling the result changes only the live trial. Escape during a drag
+  // restores the exact pre-gesture input without closing the trial.
+  const pull = trial.getByRole("slider", {
+    name: "Pull current by varying supply",
+  });
+  const grip = await pull.boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y - 4, { steps: 3 });
+  await expect
+    .poll(async () => Number(await value.inputValue()))
+    .toBeGreaterThan(16);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(value).toHaveValue("16");
+  await pull.press("ArrowDown");
+  await expect
+    .poll(async () => Number(await value.inputValue()))
+    .toBeLessThan(16);
+  await expect(trial.locator(".tv-linked").getByRole("status")).toContainText(
+    "Reached",
+  );
+  await pull.press("End");
+  await expect(trial.locator(".tv-linked").getByRole("status")).toContainText(
+    "Closest sample",
+  );
+  await expect(value).toHaveValue("19.8");
+  await expect(trial.locator(".tv-readings")).toContainText("2.475 A");
+  await action("Recall 16 V");
   await trial.getByLabel("Trial plot for supply").press("ArrowLeft");
   await expect(value).not.toHaveValue("16");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -221,6 +250,16 @@ await withCanvasBrowser(async (browser) => {
   await action("Plot");
   await expect(trial.locator(".tv-held")).toContainText("resistance = 10");
   await expect(result).toContainText("22.5 W");
+  const powerPull = trial.getByRole("slider", {
+    name: "Pull power by varying supply",
+  });
+  await powerPull.press("ArrowUp");
+  const requested = Number(await powerPull.getAttribute("aria-valuenow"));
+  const voltage = Number(await value.inputValue());
+  expect(requested).toBeGreaterThan(22.5);
+  expect(voltage ** 2 / 10).toBeCloseTo(requested, 4);
+  await expect(trial.locator(".tv-held")).toContainText("resistance = 10");
+  expect(await state()).toEqual(original);
   await action("Recall design");
   await expect(value).toHaveValue("16");
   await expect(result).toContainText("32 W");
