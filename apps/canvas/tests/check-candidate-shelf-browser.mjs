@@ -118,7 +118,7 @@ await withCanvasBrowser(async (browser) => {
   await expect(row("power").locator("td")).toHaveText([
     "19.6 W",
     "18 W",
-    "21.125 W",
+    "21.13 W",
     "22.5 W",
     "32 W",
   ]);
@@ -364,7 +364,7 @@ await withCanvasBrowser(async (browser) => {
   await button("Candidates").click();
   await expect(row("power").locator("td")).toHaveText([
     "18 W",
-    "21.125 W",
+    "21.13 W",
     "22.5 W",
     "32 W",
   ]);

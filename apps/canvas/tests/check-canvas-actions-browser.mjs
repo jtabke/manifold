@@ -256,25 +256,34 @@ try {
     const selectionLayout = () =>
       page.locator(".er-canvas").evaluate((canvas) => {
         const viewport = canvas.parentElement.getBoundingClientRect();
-        const toolbar = canvas.parentElement
-          .querySelector(".er-selection-tools")
-          .getBoundingClientRect();
+        const tools = canvas.parentElement.querySelector(".er-selection-tools");
+        const toolbar = tools.getBoundingClientRect();
+        // A docked toolbar has its own row below the scrollport. A plot's
+        // DOM box can extend behind it, but its painting is clipped.
+        const docked = tools.hasAttribute("data-docked");
         const boxes = [...canvas.querySelectorAll(".er-selection-outline")].map(
           (node) => node.getBoundingClientRect(),
         );
         return {
-          clear: [
-            ...boxes,
-            ...[...canvas.querySelectorAll(".er-region,.er-artifact")].map(
-              (n) => n.getBoundingClientRect(),
-            ),
-          ].every(
-            (b) =>
-              b.bottom <= toolbar.top ||
-              b.top >= toolbar.bottom ||
-              b.right <= toolbar.left ||
-              b.left >= toolbar.right,
-          ),
+          clear: docked
+            ? toolbar.top >= canvas.getBoundingClientRect().bottom &&
+              ["auto", "hidden", "scroll", "clip"].includes(
+                getComputedStyle(canvas).overflowY,
+              )
+            : [
+                ...boxes,
+                ...[
+                  ...canvas.querySelectorAll(
+                    ".er-region,.er-artifact,.er-plot",
+                  ),
+                ].map((n) => n.getBoundingClientRect()),
+              ].every(
+                (b) =>
+                  b.bottom <= toolbar.top ||
+                  b.top >= toolbar.bottom ||
+                  b.right <= toolbar.left ||
+                  b.left >= toolbar.right,
+              ),
           inside:
             toolbar.left >= viewport.left &&
             toolbar.right <= viewport.right &&

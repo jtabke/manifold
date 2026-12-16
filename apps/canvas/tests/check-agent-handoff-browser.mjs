@@ -302,7 +302,7 @@ try {
     );
     await expect(row(page, x.id)).toContainText("mm");
     await expect(row(page, limit.id).getByRole("status")).toHaveText(
-      mm < 3 ? "Satisfied" : "Not satisfied",
+      mm < 3 ? /Satisfied\s*· 10 N margin/ : /Not satisfied\s*· 10 N shortfall/,
     );
     await expect(model(page).getByLabel("Spring Displacement")).toHaveValue(
       "4",
