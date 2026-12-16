@@ -34,7 +34,7 @@ const blank = { target: "", source: "" };
 const verdict = (pass: boolean | null) =>
   pass === null ? "Unresolved" : pass ? "Pass" : "Fail";
 
-function RouteEditor({
+export function RouteEditor({
   ports,
   routes,
   change,

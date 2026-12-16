@@ -57,6 +57,14 @@ or recovering errors. For TypeScript integrations use the
    Grid counts exclude score filters and stress sampling. Use `saveArchitecture`
    with `problem`, `name` and reviewed `routes` to create and activate a scenario.
    Use `selectScenario` with its `scenario` ID to switch back to a prior design.
+   For combinations, review `options.moves`. Pass `--search FILE` with
+   `{budget,maxArchitectures,stress?,moves?}` or use `architecture.search`.
+   Use a per-system budget within `options.capacity` or `stressCapacity` with
+   a saved stress plan. Supplying moves replaces discovery. Check truncation,
+   failed runs and disconnected inputs. For a reviewed `search.frontier` row
+   use `saveArchitecture` with routes from the run at absolute index `row.run`,
+   exact `row.point.inputs` and the same stress setting. Live results page
+   `search.runs.items` and `search.frontier.items` with offset and limit.
    Use `design-space FILE --problem ID --adaptive 128` to sample continuous bounds.
    Inspect `explorer.adaptive`, `explorer.samples.items`, `matches` and `frontier`.
    `results` stays null in this mode. Adaptive indices are temporary. Pass

@@ -1,4 +1,4 @@
-import type { RegionSession } from "./document.ts";
+import type { Page, RegionSession } from "./document.ts";
 import {
   type DesignSpace,
   designSpaceDimensions,
@@ -178,7 +178,23 @@ export function keepProblemDesign(
   name: string,
   stress = false,
 ) {
-  const page = session.state;
+  const { assignments } = problemDesignAssignments(
+    session.state,
+    problem,
+    inputs,
+    name,
+    stress,
+  );
+  return session.saveScenario(name, assignments);
+}
+
+export function problemDesignAssignments(
+  page: Page,
+  problem: string,
+  inputs: Record<string, number>,
+  name: string,
+  stress = false,
+) {
   const saved = page.problems?.find((p) => p.id === problem);
   const space = saved?.space;
   if (typeof stress !== "boolean" || (stress && !saved?.stress))
@@ -214,11 +230,12 @@ export function keepProblemDesign(
     stress && saved?.stress
       ? stressPointEvaluator(page, space, saved.stress)
       : designPointEvaluator(page, space);
-  if (!evaluate(inputs, 0).pass)
+  const point = evaluate(inputs, 0);
+  if (!point.pass)
     throw Error(
       "Choose a resolved design that passes the selected requirements in every case.",
     );
-  return session.saveScenario(name, assignments);
+  return { assignments, point };
 }
 
 /** Construct the same live panels as the canvas, with optional worksheet readouts. */

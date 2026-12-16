@@ -256,6 +256,21 @@ Use the zero-based position of a gain or loss in `comparison.changes.states`
 as `architecture.index` with the same routes or scenario to inspect the
 paired cases in `comparison.point`.
 
+For [automatic architecture search](cli.md#search-architectures), inspect
+`architecture.options.moves.items` and `capacity`. Then call `inspect_canvas`
+with `{"architecture":{"problem":"problem-id","search":{"budget":64,"maxArchitectures":12}}}`.
+Choose a budget within capacity. With a saved stress plan, add `stress:true`
+inside `search` and use `stressCapacity`. To replace the discovered changes
+supply `search.moves` as an array of named route groups. Keep the query
+separate from `routes`, `scenario` and `index`.
+
+Review `architecture.search.truncated`, and page `search.runs.items` and
+`search.frontier.items` with the top-level `offset` and `limit`. The frontier
+row's `run` is an absolute index. Set `offset` to that index and `limit` to
+1 to read the corresponding run. To keep the design, include the run's
+`routes`, the row's exact `point.inputs` as `inputs` and the same stress flag
+in `saveArchitecture`.
+
 Propose `saveArchitecture` with the saved `problem`, a unique `name`, reviewed
 `routes` and optional `as`. Review `diff.canvas.scenarios[].routes` and
 the changed assignments. Applying the edit activates the new scenario.

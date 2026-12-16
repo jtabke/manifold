@@ -63,8 +63,8 @@ to an open browser tab. Export returns the same native archive format used by th
 | `keepDesignPoint(plot, index, name, expectedDocumentId)` | Check a grid index, save its variable assignments in a named scenario and return the scenario ID. |
 | `models()` | Discover all current scalar model instances with public input/output metadata and computation requests. |
 | `worksheetComponents()` | Discover `documentId`, reusable `items` with revisions and compatible binding choices, `unavailable` reasons, and `placed` worksheet models with origin records. |
-| `architecture(query)` | Read `documentId`, `active` and model connection options for `{problem}`. Include `routes` or `scenario` to compare against the active design without editing. |
-| `saveArchitecture(request, expectedDocumentId)` | Save and activate a named scenario with `{problem,name,routes}`. Returns the new scenario ID. |
+| `architecture(query)` | Read `documentId`, `active` and model connection options for `{problem}`. Include `routes` or `scenario` for a comparison, or `search` to optimize combinations without editing. |
+| `saveArchitecture(request, expectedDocumentId)` | Save and activate a named scenario with `{problem,name,routes,inputs?,stress?}`. Returns the new scenario ID. |
 | `selectScenario(scenario, expectedDocumentId)` | Activate an existing scenario by ID, including `original`. |
 | `insertWorksheetComponent(request, expectedDocumentId)` | Place an editable folded worksheet snapshot. Returns `id`, `instance`, `inputs`, `outputs` and an `upstream` array of included placements. Both port maps contain worksheet region IDs keyed by port ID. |
 | `describeModel(item)` | Describe one model, including units, defaults, bindings, projections, edit bounds, output references, and result status. |
@@ -168,6 +168,14 @@ read the paired results for a zero-based grid point. Pass the reviewed
 `ArchitectureRequest` to `edits.saveArchitecture(request)`. Restore the prior
 scenario with `edits.selectScenario(previousId)` if the new design should
 remain inactive.
+
+To [search architectures](cli.md#search-architectures), call
+`workspace.architecture({problem, search: {budget, maxArchitectures}})`.
+The exported `ArchitectureSearch` accepts optional `stress` and `moves`.
+Read `search.runs` and `search.frontier`. For a reviewed frontier row, use
+`search.runs[row.run].routes`, `row.point.inputs` and the same stress flag
+in the request to `saveArchitecture`. Empty routes keep exact input values
+in a new scenario on the active architecture.
 
 A thrown callback or any rejected scoped edit aborts the whole transaction, **even if the
 callback catches the edit error**. There is no partial commit, savepoint, or intermediate

@@ -53,6 +53,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `worksheet-components` | `FILE` | Reusable scalar instances with port choices, unavailable instances, and previously placed worksheet copies. |
 | `architecture` | `FILE --problem ID [--routes FILE \| --scenario ID] [--index N]` | Discover worksheet model connections or compare a trial or saved scenario against the active design. |
+| `architecture` | `FILE --problem ID --search FILE` | Optimize combinations of component changes across a shared set of goals. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. |
 | `validate` | `FILE [--strict]` | Admission/content report; strict mode exits 3 when issues exist. |
@@ -137,7 +138,7 @@ for an example. Each edit has an `operation` and its fields:
 | `createModel` | `family` | `as` |
 | `createReusableModel` | `name`, `source`, `at` | `as` |
 | `insertWorksheetComponent` | `instance`, `revision`, `prefix` | `bindings`, `at`, `as` |
-| `saveArchitecture` | `problem`, `name`, `routes` | `as` |
+| `saveArchitecture` | `problem`, `name`, `routes` | `inputs`, `stress`, `as` |
 | `selectScenario` | `scenario` | None |
 | `setModelInput` | `model`, `input`, `value` | None |
 
@@ -307,6 +308,57 @@ This creates and activates a uniquely named scenario, inheriting active
 assumptions and connections. Use `{"operation":"selectScenario","scenario":"original"}`
 to switch back to Original. Either operation accepts earlier creation aliases
 for IDs, including component ports in routes and `$drive` as a scenario ID.
+
+## Search architectures
+
+Use `architecture FILE --problem ID` and inspect `options.moves`. Each move
+has a name and a group of routes to apply together. Discovery includes
+substitutions on the paths to objectives or checks, compatible components
+that can be inserted into an existing connection, and route groups from
+other scenarios. Only their connections are reused. The active design
+supplies the starting assumptions. Check the engineering meaning of each
+route before evaluating a design.
+
+Run `architecture FILE --problem ID --search search.json` with a JSON object
+like this one, choosing a budget within `options.capacity`.
+
+```json
+{ "budget": 64, "maxArchitectures": 12 }
+```
+
+- `budget` sets the adaptive sample count per architecture. Add `"stress": true`
+  for the saved stress plan, using `options.stressCapacity` as the maximum.
+- `maxArchitectures` includes the active system, individual changes and
+  combinations. Unsuccessful attempts count toward the maximum. Increase it
+  when `search.truncated` is true to explore more combinations.
+- Omit `moves` for discovery. To specify which changes can be combined, pass
+  `moves` as an array of `{name,routes}` objects in the discovery format.
+  An empty array evaluates the active system only. Use the same region IDs as
+  for route previews. Run `--search` separately from `--routes`, `--scenario`
+  and `--index`.
+
+Inspect `search.goals` for score directions, targets and saved limits. In
+`search.runs`, the active design comes first. Review each run's `error` and
+`disconnected` drivers. The search also tests preliminary frontier inputs on
+the other architectures. The total `evaluated` includes these `replayed`
+designs. `passed` counts designs satisfying the requirements across all cases.
+`eligible` counts those also meeting saved goal limits. `best` is the
+highest-ranked eligible design or null. `localCount` counts locally
+nondominated designs and `frontierCount` counts survivors across systems.
+
+`search.frontier` contains sampled trade-offs across eligible designs. Each
+row has a zero-based `run` index and a `point` with exact base-unit inputs,
+case results and scores. Coverage depends on the proposed connections,
+budgets and modeling assumptions. A sampled frontier cannot certify a
+global optimum.
+
+To keep a row, propose `saveArchitecture` with a unique `name`, the same
+`problem`, `routes` from `search.runs[row.run]`, `inputs` from
+`row.point.inputs` and the same `stress` setting. Empty routes are valid for
+keeping inputs on the active architecture. The command rechecks the exact
+inputs against the bounds, cases and limits, including the saved stress plan
+when requested. It saves and activates one scenario. A route-only proposal
+omits both `inputs` and `stress`.
 
 ## Design Space
 

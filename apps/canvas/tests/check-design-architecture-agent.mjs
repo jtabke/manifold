@@ -1,3 +1,4 @@
+import { placeDrivePair } from "./architecture-fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -25,40 +26,12 @@ try {
     (s) => s.properties.operation.const === "saveArchitecture",
   );
   assert.deepEqual(schema.required, ["operation", "problem", "name", "routes"]);
-  assert.deepEqual(
-    schema.properties.routes,
-    caps.discovery.architectureQuerySchema.properties.routes,
-  );
+  assert.deepEqual(schema.properties.routes, {
+    ...caps.discovery.architectureQuerySchema.properties.routes,
+    minItems: 0,
+  });
 
-  const ids = workspace.transaction(workspace.read().id, (editor) =>
-    [1, 2].map((n) =>
-      editor.createReusableModel(
-        "Load " + n,
-        {
-          rows: [
-            { id: "force", text: "load = 5 N" },
-            { id: "speed", text: "speed = 2 m/s" },
-            { id: "power", text: "power = " + n + " * load * speed" },
-          ],
-          inputs: ["force", "speed"],
-          outputs: ["power"],
-        },
-        { x: n * 530, y: 30 },
-      ),
-    ),
-  );
-  const { items } = workspace.worksheetComponents();
-  const [original, backup] = workspace.transaction(
-    workspace.read().id,
-    (editor) =>
-      ids.map((instance, i) =>
-        editor.insertWorksheetComponent({
-          instance,
-          revision: items.find((m) => m.instance === instance).revision,
-          prefix: i ? "spare" : "main",
-        }),
-      ),
-  );
+  const { original, backup } = placeDrivePair(workspace);
   const problem = workspace.transaction(workspace.read().id, (editor) => {
     const check = editor.createEquation("main_power >= 10 W");
     return editor.saveEngineeringProblem({

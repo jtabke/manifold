@@ -107,6 +107,13 @@ connections, check for disconnected assumptions and compare each case before
 recommending a change. `saveArchitecture` keeps the trial as a new active
 scenario. `selectScenario` restores the prior design by ID.
 
+To [search combinations](../reference/cli.md#search-architectures), inspect
+`options.moves` first. Pass a JSON file with `budget` and `maxArchitectures`
+to `--search` or use `architecture.search` in `inspect_canvas`. Review failed
+runs, disconnected drivers and how much of the space was sampled. Check the
+limiting cases of the shortlisted frontier rows. Propose `saveArchitecture`
+with the reviewed run's routes, exact inputs and matching stress setting.
+
 Compact discovery reduces provenance noise without changing the default full JSON contract.
 For full dimensions, selectors or evidence provenance, omit `--compact` and focus on
 `model design.json --model '<id>'` or `worksheet design.json --region '<id>'`. Read the

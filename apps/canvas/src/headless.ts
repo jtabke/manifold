@@ -14,6 +14,12 @@ export type {
   ArchitectureRoute,
   ArchitectureRequest,
 } from "./regions/designArchitecture.ts";
+export type {
+  ArchitectureSearch,
+  ArchitectureMove,
+  ArchitectureSearchOptions,
+  ArchitectureSearchResult,
+} from "./regions/architectureSearch.ts";
 export type { ArchitectureQuery } from "./regions/architectureQuery.ts";
 import type { ModelSource } from "./regions/authoredModels.ts";
 export type { ModelSource } from "./regions/authoredModels.ts";

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChartNoAxesCombined,
   GitCompareArrows,
+  Network,
   Copy,
   Pencil,
   Plus,
@@ -21,7 +22,8 @@ import { suggestDesignSpace } from "../designSpaceStudy";
 import { designPlotHost, suggestWorksheetSpace } from "../designExplorerSetup";
 import { designGridIssue } from "../designSpaceInputs";
 import { DesignArchitecture } from "./DesignArchitecture";
-import type { ArchitectureRoute } from "../designArchitecture";
+import type { ArchitectureRequest } from "../designArchitecture";
+import { ArchitectureSearchDialog } from "./ArchitectureSearchDialog";
 import { ProblemBaseline } from "./ProblemBaseline";
 import { DesignImprovements } from "./DesignImprovements";
 import { applyDesignChange } from "../designImprovements";
@@ -40,12 +42,7 @@ type Action =
       stress?: boolean;
       inputs?: Record<string, number>;
     }
-  | {
-      kind: "architecture";
-      problem: string;
-      routes: ArchitectureRoute[];
-      name: string;
-    }
+  | ({ kind: "architecture" } & ArchitectureRequest)
   | { kind: "remove"; id: string }
   | {
       kind: "plot";
@@ -194,7 +191,7 @@ function Study({
   const [stress, setStress] = useState(saved?.stress);
   const [configuration, configure] = useState<DesignSpace>();
   const [editing, edit] = useState<DesignSpace>();
-  const [architecture, showArchitecture] = useState(false);
+  const [architecture, showArchitecture] = useState<"compare" | "search">();
   const [improving, improve] = useState<DesignSpace>();
   const active = typeof preview === "object" ? preview.stress : undefined;
   const budget = typeof preview === "object" ? preview.budget : undefined;
@@ -332,6 +329,24 @@ function Study({
       ...(active && inputs ? { stress: true } : {}),
     });
   };
+  const architectureDialog =
+    saved && architecture
+      ? {
+          page,
+          problem: saved,
+          stale,
+          unsaved:
+            saved.space !== space ||
+            (saved.limits !== limits &&
+              (!!saved.limits || !!Object.keys(limits).length)) ||
+            stress !== saved.stress,
+          close: () => showArchitecture(undefined),
+        }
+      : undefined;
+  const saveArchitecture = (request: ArchitectureRequest) => {
+    commit({ kind: "architecture", ...request });
+    close();
+  };
   const disabled = stale || mode === "remove" || pending;
   const setup = editing ?? calculation?.problem?.space ?? start;
   const form = !!editing || !calculation?.problem;
@@ -375,12 +390,20 @@ function Study({
               </label>
             )}
             {mode === "normal" && saved && !form && !!page.models?.length && (
-              <button
-                disabled={disabled}
-                onClick={() => showArchitecture(true)}
-              >
-                <GitCompareArrows size={14} /> Compare architectures
-              </button>
+              <>
+                <button
+                  disabled={disabled}
+                  onClick={() => showArchitecture("search")}
+                >
+                  <Network size={14} /> Search architectures
+                </button>
+                <button
+                  disabled={disabled}
+                  onClick={() => showArchitecture("compare")}
+                >
+                  <GitCompareArrows size={14} /> Compare architectures
+                </button>
+              </>
             )}
             {mode === "normal" && saved && (
               <button onClick={() => choose("rename")}>
@@ -571,24 +594,24 @@ function Study({
           checkCurrent={asProblem ? (s) => run(s, "current") : undefined}
         />
       )}
-      {architecture && saved && (
-        <DesignArchitecture
-          page={page}
-          problem={saved}
-          stale={stale}
-          unsaved={
-            saved.space !== space ||
-            (saved.limits !== limits &&
-              (!!saved.limits || !!Object.keys(limits).length)) ||
-            stress !== saved.stress
-          }
-          close={() => showArchitecture(false)}
-          save={(name, routes) => {
-            commit({ kind: "architecture", problem: saved.id, name, routes });
-            close();
-          }}
-        />
-      )}
+      {architectureDialog &&
+        (architecture === "search" ? (
+          <ArchitectureSearchDialog
+            {...architectureDialog}
+            save={saveArchitecture}
+          />
+        ) : (
+          <DesignArchitecture
+            {...architectureDialog}
+            save={(name, routes) =>
+              saveArchitecture({
+                problem: architectureDialog.problem.id,
+                name,
+                routes,
+              })
+            }
+          />
+        ))}
       {improving && calculation?.result && calculation.adaptive && (
         <DesignImprovements
           page={page}

@@ -11,19 +11,69 @@ export const architectureRoutesSchema = {
     properties: { target: id, source: id },
   },
 };
+const architectureSearchSchema = {
+  type: "object",
+  description:
+    "Explore combinations of model changes and optimize each design across all cases. Budget is per architecture. maxArchitectures includes the active design and unsuccessful attempts.",
+  required: ["budget", "maxArchitectures"],
+  additionalProperties: false,
+  properties: {
+    budget: { type: "integer", minimum: 1 },
+    maxArchitectures: { type: "integer", minimum: 1 },
+    stress: {
+      type: "boolean",
+      description: "Include the saved problem stress plan.",
+    },
+    moves: {
+      type: "array",
+      description:
+        "Replace the discovered moves. Each move is a group of routes that are applied together. Use an empty list to evaluate only the active architecture.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "routes"],
+        properties: { name: id, routes: architectureRoutesSchema },
+      },
+    },
+  },
+};
 export const architectureQuerySchema = {
   type: "object",
   additionalProperties: false,
   required: ["problem"],
   description:
-    "Discover model ports, substitutes and scenario routes for a saved problem. Add routes to preview a proposal or scenario to compare an existing alternative against the active design. Optionally inspect a zero-based grid index.",
+    "Discover model ports, substitutes and scenario routes for a saved problem. Add routes to preview a proposal or scenario to compare an existing alternative against the active design. Optionally inspect a zero-based grid index. Use search separately to find the combined Pareto frontier.",
   properties: {
     problem: id,
     routes: architectureRoutesSchema,
     scenario: id,
+    search: architectureSearchSchema,
     index: { type: "integer", minimum: 0 },
   },
   not: { required: ["routes", "scenario"] },
+  allOf: [
+    {
+      anyOf: [
+        { not: { required: ["index"] } },
+        { required: ["routes"] },
+        { required: ["scenario"] },
+      ],
+    },
+    {
+      anyOf: [
+        { not: { required: ["search"] } },
+        {
+          not: {
+            anyOf: [
+              { required: ["routes"] },
+              { required: ["scenario"] },
+              { required: ["index"] },
+            ],
+          },
+        },
+      ],
+    },
+  ],
 };
 const number = { type: "number" };
 const objective = {

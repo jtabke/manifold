@@ -6,9 +6,26 @@ import {
   type ArchitectureRoute,
 } from "./designArchitecture.ts";
 
-export type ArchitectureQuery = { problem: string; index?: number } & (
-  | { routes?: ArchitectureRoute[]; scenario?: never }
-  | { scenario: string; routes?: never }
+import {
+  architectureSearchOptions,
+  searchArchitectures,
+  type ArchitectureSearch,
+} from "./architectureSearch.ts";
+
+export type ArchitectureQuery = { problem: string } & (
+  | {
+      routes?: ArchitectureRoute[];
+      scenario?: never;
+      index?: number;
+      search?: never;
+    }
+  | { scenario: string; routes?: never; index?: number; search?: never }
+  | {
+      search: ArchitectureSearch;
+      scenario?: never;
+      routes?: never;
+      index?: never;
+    }
 );
 
 function id(value: unknown): string {
@@ -21,8 +38,9 @@ function id(value: unknown): string {
 export function resolveArchitectureRoutes(
   raw: unknown,
   resolve: (id: string) => string,
+  allowEmpty = false,
 ): ArchitectureRoute[] {
-  if (!Array.isArray(raw) || !raw.length)
+  if (!Array.isArray(raw) || (!raw.length && !allowEmpty))
     throw Error("Provide at least one architecture route.");
   return raw.map((route) => {
     if (
@@ -47,13 +65,31 @@ export function inspectArchitecture(page: Page, raw: unknown) {
     typeof raw !== "object" ||
     Array.isArray(raw) ||
     Object.keys(raw).some(
-      (key) => !["problem", "routes", "scenario", "index"].includes(key),
+      (key) =>
+        !["problem", "routes", "scenario", "index", "search"].includes(key),
     )
   )
     throw Error("Choose a saved problem with optional routes or scenario.");
   const query = raw as Record<string, unknown>;
   const problem = id(query.problem),
     active = page.active;
+  if (Object.hasOwn(query, "search")) {
+    if (["routes", "scenario", "index"].some((k) => Object.hasOwn(query, k)))
+      throw Error(
+        "Run an architecture search separately from route or scenario previews.",
+      );
+    return {
+      problem,
+      active,
+      options: null,
+      comparison: null,
+      search: searchArchitectures(
+        page,
+        problem,
+        query.search as ArchitectureSearch,
+      ),
+    };
+  }
   if (Object.hasOwn(query, "routes") && Object.hasOwn(query, "scenario"))
     throw Error("Preview new routes or compare a saved scenario, separately.");
   function inspect(result: ReturnType<typeof compareArchitecture>) {
@@ -84,10 +120,14 @@ export function inspectArchitecture(page: Page, raw: unknown) {
   }
   if (Object.hasOwn(query, "index"))
     throw Error("Choose routes or a saved scenario to inspect a grid point.");
+  const options = architectureOptions(page, problem);
   return {
     problem,
     active,
-    options: architectureOptions(page, problem),
+    options: {
+      ...options,
+      ...architectureSearchOptions(page, problem, options),
+    },
     comparison: null,
   };
 }

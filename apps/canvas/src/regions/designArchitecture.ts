@@ -1,6 +1,8 @@
 /** Architecture trials reuse the worksheet graph and solver. A route replaces
  * a port's definition in one context, preserving every downstream region ID. */
 import type { Context, Page } from "./document.ts";
+import { problemDesignAssignments } from "./designSpaceEdits.ts";
+import type { EngineeringProblem } from "./engineeringProblems.ts";
 import type { NestedModel } from "./models.ts";
 import { PageEdit } from "./pageEdits.ts";
 import {
@@ -29,6 +31,8 @@ export type ArchitectureRequest = {
   problem: string;
   name: string;
   routes: ArchitectureRoute[];
+  inputs?: Record<string, number>;
+  stress?: boolean;
 };
 export type ArchitectureReading = {
   baseline: ReturnType<typeof evaluateProblemBaseline>;
@@ -57,7 +61,7 @@ type Swap = {
   routes: ArchitectureRoute[];
 };
 
-function selectedProblem(page: Page, id: string) {
+export function selectedProblem(page: Page, id: string) {
   const problem = page.problems?.find((item) => item.id === id);
   if (!problem) throw Error("Choose a saved engineering problem.");
   validateProblemDefinition(page, problem.space);
@@ -249,7 +253,7 @@ function gridChanges(
   return { axes, states, ...counts };
 }
 export type ArchitectureChanges = ReturnType<typeof gridChanges>;
-function drivers(page: Page, space: DesignSpace) {
+export function drivers(page: Page, space: DesignSpace) {
   const p = project(page);
   const ids = [
     space.objective.id,
@@ -257,6 +261,35 @@ function drivers(page: Page, space: DesignSpace) {
     ...space.requirements,
   ];
   return new Set(ids.flatMap((id) => [id, ...ancestors(p, id)]));
+}
+export function disconnectedDrivers(
+  page: Page,
+  trial: Page,
+  space: DesignSpace,
+) {
+  const p = project(page);
+  const afterDrivers = drivers(trial, space);
+  return [...drivers(page, space)].flatMap((id) =>
+    p.kinds[id] === "quantity" && !afterDrivers.has(id)
+      ? [{ id, name: p.statements.get(id)!.name }]
+      : [],
+  );
+}
+export function withinGoalLimits(
+  problem: EngineeringProblem,
+  scores: (number | null)[],
+) {
+  return [problem.space.objective, ...(problem.space.objectives ?? [])].every(
+    (goal, i) => {
+      const limit = problem.limits?.[goal.id],
+        score = scores[i];
+      return (
+        score !== null &&
+        (limit === undefined ||
+          (goal.mode === "max" ? score >= limit : score <= limit))
+      );
+    },
+  );
 }
 function comparison(page: Page, trial: Page, space: DesignSpace) {
   const p = project(page),
@@ -266,12 +299,7 @@ function comparison(page: Page, trial: Page, space: DesignSpace) {
     name: p.statements.get(goal.id)!.name,
     unit: baseUnit(responseQuantity(p, goal.id)!),
   }));
-  const afterDrivers = drivers(trial, space);
-  const disconnected = [...drivers(page, space)].flatMap((id) =>
-    p.kinds[id] === "quantity" && !afterDrivers.has(id)
-      ? [{ id, name: p.statements.get(id)!.name }]
-      : [],
-  );
+  const disconnected = disconnectedDrivers(page, trial, space);
   const before = read(page, space, !!gridIssue),
     after = read(trial, space, !!gridIssue);
   const summary = {
@@ -316,17 +344,7 @@ export function compareArchitecture(
   routes: ArchitectureRoute[],
 ) {
   const { space } = selectedProblem(page, problem);
-  return comparison(
-    page,
-    trialPage(
-      page,
-      problem,
-      routes,
-      "preview-" + crypto.randomUUID(),
-      "Preview",
-    ),
-    space,
-  );
+  return comparison(page, trialPage(page, problem, routes), space);
 }
 export function planArchitecture(page: Page, request: ArchitectureRequest) {
   const name = request.name?.trim();
@@ -338,24 +356,53 @@ export function planArchitecture(page: Page, request: ArchitectureRequest) {
     )
   )
     throw Error("Choose a different scenario name.");
-  return trialPage(
+  const { problem, routes, inputs, stress } = request;
+  if (
+    stress !== undefined &&
+    (typeof stress !== "boolean" || inputs === undefined)
+  )
+    throw Error("Supply optimized design inputs with a boolean stress flag.");
+  const id = "alternative-" + crypto.randomUUID();
+  const trial = trialPage(
     page,
-    request.problem,
-    request.routes,
-    "alternative-" + crypto.randomUUID(),
+    problem,
+    routes,
+    id,
     name,
+    inputs !== undefined,
   );
+  if (inputs === undefined) return trial;
+  const { assignments, point } = problemDesignAssignments(
+    trial,
+    problem,
+    inputs,
+    name,
+    stress,
+  );
+  if (!withinGoalLimits(selectedProblem(trial, problem), point.scores))
+    throw Error("Choose a design meeting the saved goal limits.");
+  const edit = new PageEdit(trial);
+  const candidate = edit.context(id)!;
+  for (const { region, text } of assignments)
+    candidate.overrides[region] = text;
+  const before = project(trial),
+    after = project(edit.page);
+  for (const [key, error] of after.errors)
+    if (!before.errors.has(key))
+      throw Error("Resolve the downstream calculation before saving: " + error);
+  return edit.page;
 }
 
-function trialPage(
+export function trialPage(
   page: Page,
   problem: string,
   routes: ArchitectureRoute[],
-  id: string,
-  label: string,
+  id = "preview-" + crypto.randomUUID(),
+  label = "Preview",
+  allowActive = false,
 ) {
   const selected = selectedProblem(page, problem);
-  if (!Array.isArray(routes) || !routes.length)
+  if (!Array.isArray(routes) || (!allowActive && !routes.length))
     throw Error("Connect at least one worksheet model port.");
   const ports = new Map(
     candidates(page, selected).map((port) => [port.id, port]),
@@ -409,7 +456,7 @@ function trialPage(
     trial.overrides[target] = port.name + " = " + choice.name;
     edit.links(target)[choice.name] = source;
   }
-  if (!changed)
+  if (!changed && routes.length)
     throw Error("These connections already match the active worksheet.");
   // Validate the entire proposal together. A pair of edits can form a cycle
   // or intentionally break an existing path before redirecting it.

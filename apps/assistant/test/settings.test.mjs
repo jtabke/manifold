@@ -189,6 +189,14 @@ test("read-only inspection discovers point and case previews for linked design v
     "target",
     "source",
   ]);
+  assert.deepEqual(architecture.properties.search.required, [
+    "budget",
+    "maxArchitectures",
+  ]);
+  assert.deepEqual(
+    architecture.properties.search.properties.moves.items.properties.routes,
+    architecture.properties.routes,
+  );
   assert.deepEqual(mcp.inputSchema.properties.architecture, architecture);
   assert.equal(inspect.parameters.properties.worksheetComponents.const, true);
   assert.deepEqual(

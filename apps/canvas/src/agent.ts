@@ -127,7 +127,9 @@ const operations = {
   saveArchitecture: {
     problem: string,
     name: { ...string, maxLength: 80 },
-    routes: architectureRoutesSchema,
+    routes: { ...architectureRoutesSchema, minItems: 0 },
+    inputs: problemInputsSchema,
+    stress: { type: "boolean" },
     as: alias,
   },
   selectScenario: { scenario: string },
@@ -202,7 +204,7 @@ export function agentCapabilities() {
         "Use createReusableModel {name,source,at,as?} to publish a new scalar definition with a pinned instance. The alias names the instance. Supply 1–32 named assignments in source.rows [{id,text,mathVersion?}]. Omit mathVersion for historical v1 or specify 2 or 3 per row. List literal row IDs in inputs and at least one row ID in outputs. Use model FILE --model ID for authored source. After acceptance, inspect worksheet-components FILE for the current revision before placing. No checked computation runs during creation.",
       architectureQuerySchema,
       architecture:
-        "Use architecture FILE --problem ID to discover options.ports, swaps and scenarios. Pass --routes FILE with a JSON array of {target,source} region IDs to preview changes or --scenario ID to compare a saved design. Check comparison.before, after and disconnected. For each grid index i, changes.states[i] encodes + gained, - lost, = passes both, . fails both, ? unresolved. Each changes.axes entry gives base values at floor(i/stride) % values.length. Add --index i to compare cases at that grid point in comparison.point. Grid counts consider saved requirements and cases without filters or stress sampling. Use saveArchitecture {problem,name,routes,as?} to save and activate the new scenario. selectScenario {scenario} switches to any existing ID including original.",
+        "Use architecture FILE --problem ID to discover options.ports, swaps and scenarios. Pass --routes FILE with a JSON array of {target,source} region IDs to preview changes or --scenario ID to compare a saved design. Check comparison.before, after and disconnected. For each grid index i, changes.states[i] encodes + gained, - lost, = passes both, . fails both, ? unresolved. Each changes.axes entry gives base values at floor(i/stride) % values.length. Add --index i to compare cases at that grid point in comparison.point. Grid counts consider saved requirements and cases without filters or stress sampling. For adaptive search inspect options.moves and options.capacity, or stressCapacity with a saved stress plan. Use --search FILE with {budget,maxArchitectures,stress?,moves?} instead of --routes, --scenario or --index. Inspect search.runs, truncated and frontier. Use saveArchitecture {problem,name,routes,inputs?,stress?,as?} to save and activate the new scenario. For a frontier candidate use runs[row.run].routes, row.point.inputs and the same stress setting. Empty routes require inputs. selectScenario {scenario} switches to any existing ID including original.",
       worksheetComponents:
         "Use worksheet-components FILE for items with instance, revision, suggested prefix, outputs and per-input compatible worksheet choices. Inspect unavailable for exclusions and placed[].componentOrigin for historical revision and row IDs. insertWorksheetComponent {instance,revision,prefix,bindings?,at?,as?} creates a folded editable snapshot. Bindings map input port IDs to live worksheet IDs. Omitted ports keep current values, capture observations as values or bring linked models along. Later scalar model edits do not change the worksheet. With as:drive, use $drive.inputs.PORT and $drive.outputs.PORT in subsequent ID fields. Use design-space to explore the resulting worksheet.",
       problems:
@@ -280,9 +282,21 @@ export function agentCapabilities() {
                         { required: ["problem"] },
                       ],
                     }
-                  : operation === "saveEngineeringProblem"
-                    ? { not: { required: ["id", "as"] } }
-                    : {}),
+                  : operation === "saveArchitecture"
+                    ? {
+                        anyOf: [
+                          { required: ["inputs"] },
+                          {
+                            properties: {
+                              routes: { type: "array", minItems: 1 },
+                            },
+                            not: { required: ["stress"] },
+                          },
+                        ],
+                      }
+                    : operation === "saveEngineeringProblem"
+                      ? { not: { required: ["id", "as"] } }
+                      : {}),
                 additionalProperties: false,
               }),
             ),
@@ -381,7 +395,11 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             )
           )
             invalid("Bind each component input to a worksheet ID");
-        } else if (field === "stress" && operation === "keepProblemDesign") {
+        } else if (
+          field === "stress" &&
+          (operation === "keepProblemDesign" ||
+            operation === "saveArchitecture")
+        ) {
           if (typeof value !== "boolean")
             invalid("Expected a boolean stress flag.");
         } else if (
@@ -512,7 +530,17 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
           created = editor.saveArchitecture({
             problem: target(edit.problem as string),
             name: edit.name as string,
-            routes: resolveArchitectureRoutes(edit.routes, target),
+            routes: resolveArchitectureRoutes(
+              edit.routes,
+              target,
+              edit.inputs !== undefined,
+            ),
+            ...(edit.inputs !== undefined && {
+              inputs: resolveProblemInputs(edit.inputs, target),
+            }),
+            ...(edit.stress !== undefined && {
+              stress: edit.stress as boolean,
+            }),
           });
           break;
         case "selectScenario":

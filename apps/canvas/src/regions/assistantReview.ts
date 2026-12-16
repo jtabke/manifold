@@ -344,16 +344,28 @@ export function assistantReviewChanges(
     routes,
     replacements,
   } of canvas.scenarios) {
-    add(id, "scenario", (after ?? before!).label, before, after, (s) =>
-      s.active
-        ? replacements
-          ? "Replace inputs · " + replacements.join(" · ")
-          : routes?.length && assignments
-            ? "Route · " +
-              routes.map(({ target }) => assignments[target]).join(" · ")
-            : "Working design"
-        : Object.values(assignments ?? {}).join(" · ") || "Saved alternative",
-    );
+    // Keep optimized variables visible in the short review even when the
+    // scenario also routes many ports. Full assignments stay in the diff.
+    const targets = new Set(routes?.map((r) => r.target));
+    const inputs = Object.entries(assignments ?? {})
+      .filter(([id]) => !targets.has(id))
+      .map(([, value]) => value);
+    const summary = [
+      ...inputs,
+      ...(routes?.map(({ target }) => assignments?.[target]) ?? []),
+    ].join(" · ");
+    add(id, "scenario", (after ?? before!).label, before, after, (s) => {
+      if (!s.active) return summary || "Saved alternative";
+      if (replacements) return "Replace inputs · " + replacements.join(" · ");
+      if (!summary) return "Working design";
+      return (
+        (targets.size
+          ? targets.size + (targets.size === 1 ? " route" : " routes")
+          : "Inputs") +
+        " · " +
+        summary
+      );
+    });
   }
   for (const { id, before, after } of canvas.liveViews ?? []) {
     add(

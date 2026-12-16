@@ -1754,6 +1754,43 @@ uncertainty sampling are separate. Run the saved study under each scenario for
 those checks. When the grid exceeds the evaluation budget you can still compare
 worksheet values. The equations behind both designs remain shared and editable.
 
+## Search across architectures
+
+Open a saved problem with worksheet models in **Design Explorer** and choose
+**Search architectures**. Start from the scenario whose assumptions you want
+to use throughout the search.
+
+1. Review the proposed changes. Manifold looks for model substitutions on
+   paths to objectives and requirements, spare components already fed by the
+   same signal, and connections saved in other scenarios. It uses the current
+   assumptions even when borrowing connections from another scenario.
+2. Select the changes that make physical sense. Each group of connections is
+   tried together. For example, if a pump requires its controller, include the
+   combined group and deselect the individual changes. You can define a group
+   manually from compatible ports. Matching units alone cannot verify a design.
+3. Set the number of architectures to try and the adaptive sample budget per
+   architecture. The active system counts as the first attempt. Individual
+   changes come before combinations. Increase the attempt count if more
+   combinations remain. Enable saved deviations for a common stress test.
+4. Run the search. Each system gets its own adaptive search over the saved
+   bounds. Manifold then tries promising inputs on the other systems, so
+   different sampling patterns cannot hide a better result at those inputs.
+   These extra checks count toward the totals shown in the results.
+5. Select a point on the combined Pareto frontier. A point survives if no
+   eligible sample is at least as good on every objective and strictly better
+   on one. This includes objectives beyond the two displayed axes. Review
+   its connections, exact inputs, limiting cases and requirement margins.
+   Select a system in the list to see its best eligible primary score or
+   why it contributed no candidates.
+6. Choose **Save and activate** to recheck a design and keep its connections
+   and inputs together as one undoable scenario. Return to Original to try
+   another search from the same starting point.
+
+The results describe sampled designs within the selected alternatives,
+bounds and cases. Passing designs satisfy the requirements. Eligible designs
+also meet the saved score limits. Compare shortlisted designs under additional
+cases or tighter bounds before drawing engineering conclusions.
+
 ## Optimize a reusable model
 
 Choose **Optimize model** on a self-contained authored-model instance. Explicitly upgrade its

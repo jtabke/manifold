@@ -352,7 +352,7 @@ function sensitivity(points: DesignPoint[], space: DesignSpace) {
   });
 }
 
-function rankDesigns(
+export function rankDesigns(
   points: DesignPoint[],
   ranked: number[],
   goals: DesignSpace["objective"][],

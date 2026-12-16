@@ -5056,11 +5056,8 @@ export default function Regions({
                 throw Error("The worksheet changed. Reopen Design Explorer.");
               const created = session.atomic((staged) => {
                 if (action.kind === "architecture") {
-                  staged.saveArchitecture({
-                    problem: action.problem,
-                    name: action.name,
-                    routes: action.routes,
-                  });
+                  const { kind: _kind, ...request } = action;
+                  staged.saveArchitecture(request);
                   return;
                 }
                 if (action.kind === "remove") {
