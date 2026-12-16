@@ -16,6 +16,7 @@ import {
   type CanvasZoomSpeed,
 } from "../interaction/canvasZoomSpeed";
 import { MathLine, MathName } from "./MathLine";
+import { EquationSubstitution } from "./EquationSubstitution";
 import { MarkView } from "./DrawingMarks";
 import { ReferencedNote } from "./ReferencedNote";
 import { ComparisonPlot } from "./ComparisonPlot";
@@ -212,6 +213,7 @@ export function CanvasComparison({
         return (
           <span className="cc-note">
             <ReferencedNote
+              page={page}
               text={text}
               links={page.links?.[id] ?? {}}
               projection={p}
@@ -225,23 +227,37 @@ export function CanvasComparison({
       const result =
         read?.kind === "value" && read.available && responseQuantity(p, id);
       return (
-        <span className="cc-equation">
-          {show === "full" ? (
+        <span className="cc-equation" data-equation-display={show}>
+          {show !== "name-value" && show !== "value" ? (
             <MathLine statement={s} text={text} choose={noop} edit={noop} />
           ) : (
             show === "name-value" && <MathName name={s.name} />
+          )}
+          {show === "expanded" && result && (
+            <EquationSubstitution
+              page={page}
+              projection={p}
+              id={id}
+              choose={noop}
+              edit={noop}
+            />
           )}
           {read?.kind === "status" ? (
             <small data-pass={read.pass}>{read.text}</small>
           ) : !result ? (
             <small>Unavailable</small>
           ) : (
+            show !== "formula" &&
             (show !== "full" ||
               p.kinds[id] !== "quantity" ||
               region.displayUnit) && (
               <span>
                 {show !== "value" && "= "}
-                {displayWorksheetValue(result, region.displayUnit)}
+                {displayWorksheetValue(
+                  result,
+                  region.displayUnit,
+                  region.numberFormat ?? page.numberFormat,
+                )}
               </span>
             )
           )}
@@ -270,7 +286,7 @@ export function CanvasComparison({
               ...model.outputs.slice(0, model.presentation?.folded ? 1 : 3),
             ]),
           ].map((port) => {
-            const read = worksheetReadout(p, port);
+            const read = worksheetReadout(p, port, page);
             return (
               <span key={port}>
                 {read?.label ?? label(port)}{" "}

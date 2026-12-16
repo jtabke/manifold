@@ -53,6 +53,39 @@ await withCanvasBrowser(async (browser) => {
   await expect(page.getByLabel("Model Span", { exact: true })).toBeVisible();
   await expect(panel).toBeHidden();
   const before = (await readWorkspace(page)).page;
+  await trigger("Inspect result b").click();
+  const floating = page.getByRole("complementary", {
+    name: "Result inspector",
+  });
+  await expect(floating).toBeVisible();
+  await expect(floating).toContainText("9 m");
+  await expect(
+    floating.getByRole("region", { name: "Governing inputs" }),
+  ).toContainText("3 m");
+  await floating.getByRole("button", { name: "Relationship lens" }).click();
+  await expect(floating).toBeHidden();
+  const lens = page.getByRole("dialog", { name: "Relationship lens" });
+  await expect(lens.locator(`[data-lens-id="${b}"]`)).toBeVisible();
+  await expect(lens.locator(`[data-lens-id="${x}"]`)).toBeVisible();
+  await trigger("Close relationship lens").click();
+  await expect(lens).toBeHidden();
+  await trigger("Inspect result b").click();
+  const explore = floating.getByRole("button", { name: "Explore x" });
+  await expect(explore).toBeVisible();
+  expect(
+    await explore.evaluate((button) => {
+      const label = document.createRange();
+      label.selectNodeContents(button);
+      return label.getClientRects().length;
+    }),
+  ).toBe(1);
+  await explore.click();
+  await expect(floating).toBeHidden();
+  const trial = page.locator(".focus-trial, .er-exploration-controls").first();
+  await expect(trial).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(trial).toBeHidden();
+  expect((await readWorkspace(page)).page).toEqual(before);
   await trigger("View").click();
   await page.getByRole("checkbox", { name: "Inspector", exact: true }).check();
   await page.keyboard.press("Escape");
@@ -61,6 +94,12 @@ await withCanvasBrowser(async (browser) => {
   await inspecting(b);
   await expect(panel).toContainText("9 m");
   await expect(panel).toContainText("b = a + x");
+  await expect(panel.locator(".ci-math math")).toHaveCount(2);
+  await expect(panel.locator(".ci-math math").last()).toContainText("(6 m)");
+  await expect(action("Explore x")).toBeEnabled();
+  await expect(action("Relationship lens")).toBeEnabled();
+  await expect(action("Plot")).toBeEnabled();
+  await expect(panel).toContainText("0 m margin");
   await expect(panel.getByRole("region", { name: "Checks" })).toContainText(
     "met",
   );
@@ -124,6 +163,7 @@ await withCanvasBrowser(async (browser) => {
   await select(b);
   await expect(panel).toContainText("12 m");
   await expect(panel).toContainText("not met");
+  await expect(panel).toContainText("3 m shortfall");
   await trigger("Undo").click();
   await expect(panel).toContainText("9 m");
   const chart = page.locator(`[data-plot-id="${plot}"]`);

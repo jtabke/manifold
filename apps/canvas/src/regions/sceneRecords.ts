@@ -8,6 +8,7 @@ import {
   type CanvasTool,
   type Viewpoint,
 } from "./canvasScene.ts";
+import { drawings } from "./drawing.ts";
 import { sameJson } from "./immutableJson.ts";
 export const SCENE_ITEM = "canvas:scene";
 /** Includes qualified references and unique pinned scene metadata, not repeated UI materializations. */
@@ -93,7 +94,15 @@ function validateBody(kind: Kind, raw: f.Json): asserts raw is f.Json & Body {
     ids(value.viewpoints, 12);
     validateScene({ ...value, groups: [], tools: [], viewpoints: [] });
   } else if (kind === "group") {
-    f.fields(value, ["id", "name", "members", "layout", "collapsed", "auto"]);
+    f.fields(value, [
+      "id",
+      "name",
+      "members",
+      "layout",
+      "collapsed",
+      "auto",
+      "calculation",
+    ]);
     validateScene({ ...emptyScene(), groups: [value] });
   } else if (kind === "tool") {
     f.fields(value, [
@@ -337,6 +346,24 @@ export function validateSceneDocument(doc: f.Document) {
       ...value.tools.map((t) => item("tool", t.id)),
       ...value.viewpoints.map((v) => item("viewpoint", v.id)),
     ]);
+  let drawingIds: Set<string> | undefined;
+  for (const group of [value, ...value.viewpoints].flatMap((v) => v.groups))
+    for (const block of group.calculation?.narrative ?? []) {
+      if (block.target)
+        f.assert(
+          !!f.current(doc, "region:" + block.target) ||
+            !!f.current(doc, "plot:" + block.target) ||
+            (drawingIds ??= new Set(drawings(doc).map((d) => d.id))).has(
+              block.target,
+            ),
+          "Unknown calculation narrative target",
+        );
+      for (const id of [block.row, ...(block.values ?? [])])
+        f.assert(
+          !!f.current(doc, "region:" + id),
+          "Unknown calculation narrative row",
+        );
+    }
   for (const id of entityIds) {
     f.assert(
       !doc.allocated.views.get(id),

@@ -8,7 +8,8 @@ import type { IndexedCsv, IndexedCsvView } from "../indexedCsv";
 import { LiveViewCard } from "./LiveViewCard";
 import type { LiveView } from "../liveView";
 import { zoomBand } from "../semanticZoom";
-import { useMemo, type ReactNode } from "react";
+import { affectedRows } from "../worksheetProjection";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight,
   Check,
@@ -39,7 +40,13 @@ import { RegionCommandMenu } from "./RegionCommandMenu";
 import { ExternalReferenceView } from "./ExternalReferenceView";
 import type { CsvVisualization } from "../visualization";
 import { DataRegion } from "./DataRegion";
-import { MathLine, MathName } from "./MathLine";
+import { MathLine, MathName, FormattedQuantity } from "./MathLine";
+import { useStackAlignment } from "./useStackAlignment";
+import type { CanvasGroup } from "../canvasScene";
+import { calculationHighlights } from "../calculationSummary";
+import { constraintMargin } from "../constraintMargin";
+import { CalculationNarrative } from "./CalculationNarrative";
+import { EquationSubstitution } from "./EquationSubstitution";
 import { EquationDisplay } from "./EquationDisplay";
 import {
   MAX_EQUATION_WIDTH,
@@ -171,6 +178,9 @@ type SheetData = {
   follow: (relation: DatasetComputation, row: number) => void;
 };
 type SheetProps = {
+  pinned: readonly string[];
+  followNarrative: (id: string) => void;
+  groups: readonly CanvasGroup[];
   page: Page;
   projection: Projection;
   original?: Projection;
@@ -249,6 +259,9 @@ const measurementCaption = (
 
 /** Render worksheet records and transient attention. Only the application intents below can edit work. */
 export function WorksheetLayer({
+  pinned,
+  followNarrative,
+  groups,
   page,
   projection: p,
   original,
@@ -281,9 +294,47 @@ export function WorksheetLayer({
     relatedIds: dataRelatedIds,
     symbols: dataSymbols,
   } = data;
+  const { refs: stackRefs, calculations } = useStackAlignment(groups, zoom);
   const editing = editor.id,
     { scrubFor } = math,
     context = page.contexts.find((c) => c.id === page.active);
+  // Reveal locks the selected chain. Otherwise hover is temporary and
+  // leaving a row restores selection. Neither changes the document or scope.
+  const [hover, setHover] = useState<string>();
+  const preview =
+    overlay === "none" &&
+    !editing &&
+    !math.trace &&
+    !math.highlight &&
+    !attention.inspected.length &&
+    !activeData;
+  const hovered =
+    preview && hover && visible(hover) && p.statements.has(hover)
+      ? hover
+      : undefined;
+  // Replacing a row with its editor need not dispatch a pointer leave.
+  useEffect(() => {
+    if (hover && !hovered) setHover(undefined);
+  }, [hover, hovered]);
+  const root = preview
+    ? (hovered ?? selectedId)
+    : overlay === "dependencies"
+      ? (selectedId ?? expansionId)
+      : undefined;
+  const chain = useMemo(() => {
+    if (!root) return;
+    const inputs = new Set(ancestors(p, root));
+    // Don't follow consumers of inputs: siblings aren't affected by this row.
+    const outputs = root === selectedId ? related : affectedRows(p, [root]);
+    return (id: string) =>
+      id === root
+        ? "root"
+        : inputs.has(id)
+          ? "upstream"
+          : outputs.has(id)
+            ? "downstream"
+            : undefined;
+  }, [p, root, selectedId, related]);
   const resize = useLayoutGesture({
     geometry: { at: { x: 0, y: 0 }, width: 0, height: 0 },
     zoom,
@@ -297,6 +348,24 @@ export function WorksheetLayer({
         actions.resizeEquation(selected, Math.round(geometry.width));
     },
   });
+  const keyResults = useMemo(() => {
+    const used = new Set<string>();
+    for (const [id, bindings] of Object.entries(p.bindings))
+      if (p.kinds[id] === "equation")
+        for (const source of Object.values(bindings)) used.add(source);
+    const keys = new Set(
+      Object.keys(p.kinds).filter(
+        (id) => p.kinds[id] === "equation" && !used.has(id),
+      ),
+    );
+    for (const group of groups)
+      if (group.calculation) {
+        for (const id of group.members) keys.delete(id);
+        for (const id of calculationHighlights(group, p).outputs) keys.add(id);
+      }
+    for (const id of pinned) keys.add(id);
+    return keys;
+  }, [p, groups, pinned]);
   const labels = useMemo(
     () =>
       Object.fromEntries(
@@ -335,11 +404,15 @@ export function WorksheetLayer({
           : p.errors.get(id),
       q = s && p.solved.values.get(s.name),
       condition = p.solved.constraints.get(id),
+      margin = condition && constraintMargin(p, id),
       other = s && original?.solved.values.get(s.name),
       kind = p.kinds[id],
       linkedNote =
         !s && page.links?.[id] && Object.keys(page.links[id]).length > 0,
       traceRow = math.trace?.plan.rows.get(id),
+      dependency = chain?.(id),
+      calculation = calculations.get(id),
+      description = calculation?.descriptions[id],
       hasDisplay =
         s?.relation === "=" &&
         !region.data &&
@@ -357,16 +430,29 @@ export function WorksheetLayer({
         !!q &&
         !error &&
         !s?.anonymous &&
-        selected !== id &&
+        selectedId !== id &&
         expansionId !== id &&
-        overlay === "none" &&
+        math.expressionTarget !== id &&
+        (overlay === "none" ||
+          (overlay === "dependencies" && root && !dependency)) &&
         !math.highlight &&
         !attention.inspected.includes(id),
       displayMode = hasDisplay
         ? (region.equationDisplay ?? (overview ? "name-value" : "full"))
         : "full",
-      compact = displayMode !== "full",
-      showName = displayMode === "name-value" && !s?.anonymous,
+      compact = displayMode === "value" || displayMode === "name-value",
+      showName =
+        (displayMode === "name-value" || displayMode === "expanded") &&
+        !s?.anonymous,
+      format = region.numberFormat ?? page.numberFormat,
+      displayProps = {
+        region,
+        worksheetFormat: page.numberFormat,
+        name: s?.anonymous ? undefined : s?.name,
+        value: !error ? q : undefined,
+        save: (changes: EquationDisplayEdit) =>
+          actions.setEquationDisplay(id, changes),
+      },
       width = hasDisplay
         ? ((selected === id ? resize.preview?.width : undefined) ??
           region.equationWidth)
@@ -386,14 +472,31 @@ export function WorksheetLayer({
         key={id}
         data-region-id={id}
         data-zoom-summary={overview || undefined}
+        data-dependency={dependency}
         data-trace-row={traceRow ? "" : undefined}
         data-kind={region.liveView ? "live-view" : kind}
+        data-worksheet-role={
+          kind === "quantity" && scrub
+            ? "input"
+            : kind === "equation"
+              ? keyResults.has(id)
+                ? "result"
+                : "working"
+              : undefined
+        }
         data-equation-display={hasDisplay ? displayMode : undefined}
         data-equation-width={width}
+        data-calculation-row={
+          calculation && editing !== id
+            ? Object.keys(calculation.descriptions).length
+              ? "labelled"
+              : "plain"
+            : undefined
+        }
         data-interaction={
           editing === id ? "editing" : selected === id ? "selected" : "idle"
         }
-        className={`er-region ${editing === id ? "is-editing" : ""} ${activeData?.view === id ? "is-navigation-target" : ""} ${dataRelatedIds.has(id) || data.hover === id ? "is-data-connected" : ""} ${attention.inspected.includes(id) ? "is-connected" : ""} ${expansionId === id ? "is-investigating" : ""} ${id === attention.previewInput || attention.heldInputs?.includes(id) || previewDependent ? "er-preview-region" : ""} ${selected === id ? "is-selected" : ""} ${overlay === "dependencies" && selectedId && !related.has(id) ? "is-dimmed" : ""} ${overlay === "requirements" && kind === "constraint" ? "er-condition-focus" : ""} ${page.active !== "original" && context?.overrides[id] ? "er-overridden" : ""}`}
+        className={`er-region ${editing === id ? "is-editing" : ""} ${activeData?.view === id ? "is-navigation-target" : ""} ${dataRelatedIds.has(id) || data.hover === id ? "is-data-connected" : ""} ${attention.inspected.includes(id) ? "is-connected" : ""} ${expansionId === id ? "is-investigating" : ""} ${id === attention.previewInput || attention.heldInputs?.includes(id) || previewDependent ? "er-preview-region" : ""} ${selected === id ? "is-selected" : ""} ${overlay === "dependencies" && root && !dependency && editing !== id ? "is-dimmed" : ""} ${overlay === "requirements" && kind === "constraint" ? "er-condition-focus" : ""} ${page.active !== "original" && context?.overrides[id] ? "er-overridden" : ""}`}
         style={{
           left: at.x,
           top: at.y,
@@ -422,14 +525,7 @@ export function WorksheetLayer({
         >
           <GripVertical size={16} />
         </button>
-        {hasDisplay && (
-          <EquationDisplay
-            region={region}
-            name={s.anonymous ? undefined : s.name}
-            value={!error ? q : undefined}
-            save={(changes) => actions.setEquationDisplay(id, changes)}
-          />
-        )}
+        {hasDisplay && <EquationDisplay {...displayProps} />}
         {hasDisplay && selected === id && (
           <span
             className="er-equation-resize er-resize-handle"
@@ -491,6 +587,11 @@ export function WorksheetLayer({
             <X size={14} />
           </button>
         )}
+        {description && editing !== id && (
+          <span className="er-calculation-description" title={description}>
+            {description}
+          </span>
+        )}
         {editing === id ? (
           editor.render(id)
         ) : region.indexedBinding ? (
@@ -514,7 +615,7 @@ export function WorksheetLayer({
                   ? "Calculating…"
                   : error
                     ? "Check name"
-                    : displayWorksheetValue(q, region.displayUnit)}
+                    : displayWorksheetValue(q, region.displayUnit, format)}
             </strong>
           </button>
         ) : region.liveView ? (
@@ -619,10 +720,29 @@ export function WorksheetLayer({
             edit={() => editor.editReference(id)}
           />
         ) : s ? (
-          <div className="er-math-line" onDoubleClick={() => editor.begin(id)}>
+          <div
+            ref={stackRefs.get(id)}
+            className="er-math-line"
+            onPointerEnter={(event) => {
+              if (preview && !event.buttons && event.pointerType !== "touch")
+                setHover(id);
+            }}
+            onPointerLeave={() =>
+              setHover((current) => (current === id ? undefined : current))
+            }
+            onDoubleClick={() => editor.begin(id)}
+          >
             {!compact && (
               <MathLine
                 statement={s}
+                alignLiteral={
+                  !!calculation &&
+                  !width &&
+                  kind === "quantity" &&
+                  !traceRow &&
+                  !s.anonymous &&
+                  quantityLiteral(s.expression)
+                }
                 text={effectiveText}
                 inputVersion={version}
                 trace={traceRow}
@@ -723,30 +843,61 @@ export function WorksheetLayer({
                     : `Dataset blocked · ${dataState.error}`}
               </button>
             )}
-            {(compact ||
-              kind === "equation" ||
-              (kind === "quantity" &&
-                (!quantityLiteral(s.expression) || !!region.displayUnit))) &&
+            {displayMode === "expanded" && (
+              <EquationSubstitution
+                page={page}
+                projection={p}
+                id={id}
+                choose={(name) => actions.chooseTerm(id, name)}
+                edit={() => editor.begin(id)}
+              />
+            )}
+            {displayMode !== "formula" &&
+              (compact ||
+                kind === "equation" ||
+                (kind === "quantity" &&
+                  (!quantityLiteral(s.expression) || !!region.displayUnit))) &&
               q &&
               !error && (
                 <span className="er-result-controls">
-                  <button
-                    className={`er-result ${math.resultTarget === id ? "is-linked" : ""}`}
-                    data-result-for={s.name}
-                    data-trace-origin={traceRow?.definition?.id}
-                    aria-label={`Inspect result ${s.anonymous ? "expression" : s.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      actions.inspectResult(id, s.name);
-                    }}
-                  >
-                    {previewDependent && (
-                      <small className="er-result-preview">Preview</small>
-                    )}
-                    {showName && <MathName name={s.name} />}
-                    {(!compact || showName) && "= "}
-                    {displayWorksheetValue(q, region.displayUnit)}
-                  </button>
+                  <span data-result-for={s.name}>
+                    <FormattedQuantity
+                      q={q}
+                      label={region.displayUnit}
+                      format={format}
+                      renderUnit={
+                        hasDisplay
+                          ? (unit) =>
+                              unit && (
+                                <EquationDisplay
+                                  {...displayProps}
+                                  trigger={unit}
+                                />
+                              )
+                          : undefined
+                      }
+                      renderNumber={(number) => (
+                        <button
+                          className={`er-result ${math.resultTarget === id ? "is-linked" : ""}`}
+                          data-trace-origin={traceRow?.definition?.id}
+                          aria-label={`Inspect result ${s.anonymous ? "expression" : s.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            actions.inspectResult(id, s.name);
+                          }}
+                        >
+                          {previewDependent && (
+                            <small className="er-result-preview">Preview</small>
+                          )}
+                          {showName && <MathName name={s.name} />}
+                          {(!compact || showName) && "= "}
+                          <span className="er-quantity-number">
+                            <span>{number}</span>
+                          </span>
+                        </button>
+                      )}
+                    />
+                  </span>
                   {!hasDisplay && (
                     <ResultUnitControl
                       name={s.anonymous ? "expression" : s.name}
@@ -784,6 +935,9 @@ export function WorksheetLayer({
                 {condition.pass ? <Check size={14} /> : <X size={14} />}{" "}
                 {previewDependent ? "Preview · " : ""}
                 {condition.pass ? "Satisfied" : "Not satisfied"}
+                {margin && !condition.boundary && (
+                  <span className="er-check-distance">· {margin.text}</span>
+                )}
                 {condition.boundary && (
                   <span>
                     {q?.value === condition.bound.value
@@ -818,6 +972,7 @@ export function WorksheetLayer({
           >
             {effectiveText ? (
               <ReferencedNote
+                page={page}
                 text={effectiveText}
                 links={page.links?.[id] || {}}
                 projection={p}
@@ -830,6 +985,15 @@ export function WorksheetLayer({
               <span>Continue writing…</span>
             )}
           </div>
+        )}
+        {calculation?.narrative && editing !== id && (
+          <CalculationNarrative
+            blocks={calculation.narrative}
+            row={id}
+            p={p}
+            page={page}
+            follow={followNarrative}
+          />
         )}
         {dataRelation &&
           dataState?.result &&
@@ -919,10 +1083,11 @@ export function WorksheetLayer({
           kind === "equation" &&
           !error && (
             <small className="er-comparison">
-              Original {displayWorksheetValue(other, region.displayUnit)}{" "}
+              Original{" "}
+              {displayWorksheetValue(other, region.displayUnit, format)}{" "}
               <span>
                 → {context?.label}{" "}
-                {displayWorksheetValue(q, region.displayUnit)}
+                {displayWorksheetValue(q, region.displayUnit, format)}
               </span>
             </small>
           )}

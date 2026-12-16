@@ -782,12 +782,30 @@ applyAgentEdits(api, {
     { operation: "createEquation", text: "theta = 30 deg" },
     { operation: "createEquation", text: "F = 500 N" },
     { operation: "createEquation", text: "Fx = F*cos(theta)" },
+    { operation: "createEquation", text: "sigma_tau = 1 m" },
+    { operation: "createEquation", text: "Delta_T = sigma_tau + 1 m" },
   ],
 });
 close(
   api.worksheet().regions.find((r) => r.name === "Fx").quantity.value,
   (500 * Math.sqrt(3)) / 2,
 );
+const { greekLetters } = agentCapabilities().mathematics.nameNotation;
+assert.equal(greekLetters.sigma, "σ");
+assert.equal(greekLetters.tau, "τ");
+assert.equal(greekLetters.Delta, "Δ");
+assert.equal(greekLetters.delta, "δ");
+const delta = summarizeWorksheet(api).regions.find((r) => r.name === "Delta_T");
+assert.equal(delta.text, "Delta_T = sigma_tau + 1 m");
+assert.equal(delta.quantity.value, 2);
+// A display glyph is not a second spelling for an authored symbol.
+applyAgentEdits(api, {
+  expectedDocumentId: api.read().id,
+  edits: [{ operation: "createEquation", text: "other = σ_τ + 1 m" }],
+});
+const invalid = summarizeWorksheet(api).regions.at(-1);
+assert.ok(invalid.diagnostic);
+assert.equal(invalid.quantity, null);
 assert.ok(agentCapabilities().mathematics.functions.includes("cos"));
 for (const unit of ["lb", "lbf", "nmi"])
   assert.ok(agentCapabilities().mathematics.units.includes(unit));

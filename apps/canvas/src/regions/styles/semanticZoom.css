@@ -1,6 +1,37 @@
-.er-region[data-zoom-summary] .er-result {
-  font-size: 1.15em;
-  font-weight: 600;
+/* Keep the hit area and math layout stable as the pointer crosses rows. */
+@media screen {
+  .er-region[data-dependency="upstream"] {
+    --chain-ink: var(--canvas-success);
+    --chain-side: -8px;
+  }
+  .er-region[data-dependency="downstream"] {
+    --chain-ink: var(--canvas-accent);
+    --chain-side: 8px;
+  }
+  .er-region[data-dependency]:not([data-xray]) > .er-math-line {
+    border-radius: 5px;
+    background: color-mix(
+      in srgb,
+      var(--chain-ink, var(--canvas-accent)) 9%,
+      transparent
+    );
+    box-shadow: var(--chain-side, 0) 0 0 -4px var(--chain-ink, transparent);
+  }
+  .er-region[data-dependency="root"]:not([data-xray]) > .er-math-line {
+    outline: 2px solid var(--canvas-accent);
+    outline-offset: 3px;
+  }
+  .er-region.is-dimmed:not(:hover, :focus-within, [data-xray], .is-selected) {
+    opacity: 0.42;
+  }
+  .er-app
+    .er-region[data-zoom-summary]
+    .er-math-line
+    :is(button.er-result, button.er-inline-unit) {
+    font-size: 1.15em;
+    font-weight: 600;
+    white-space: nowrap;
+  }
 }
 .er-plot[data-zoom-summary]:not(:hover, :focus-within)
   :is(

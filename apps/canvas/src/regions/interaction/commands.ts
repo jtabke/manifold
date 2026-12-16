@@ -1,4 +1,5 @@
 /** A bounded command contract shared by toolbar, marking, context and search. */
+import { canArrangeCalculation } from "../calculationGroup.ts";
 import { plotChoices } from "../linking.ts";
 import {
   type Page,
@@ -59,6 +60,7 @@ type SimpleOperation =
   | "model.detail"
   | "model.toggle-fold"
   | "selection.fold-model"
+  | "selection.arrange-calculation"
   | "selection.organize"
   | "selection.group"
   | "selection.model"
@@ -677,6 +679,22 @@ export function resolveCommands(
     add("selection.organize", "Organize", "organize", "edit", {
       undo: undoEffect("document", "Undo restores the previous arrangement."),
     });
+    if (canArrangeCalculation(p, t.ids ?? []))
+      add(
+        "selection.arrange-calculation",
+        "Arrange calculation",
+        "organize",
+        undefined,
+        {
+          preview:
+            "Stack inputs, equations and checks in dependency order and move them as a group.",
+          keywords: ["equations", "align", "group", "dependencies"],
+          undo: undoEffect(
+            "document",
+            "Undo restores the original groups and positions.",
+          ),
+        },
+      );
     add("selection.group", "Group", "group", undefined, {
       undo: undoEffect(
         "view",

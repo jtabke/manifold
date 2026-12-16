@@ -78,6 +78,7 @@ export function worksheetSnapshot(session: RegionSession) {
   return f.freeze({
     documentId: session.document.id,
     context: page.active,
+    ...(page.numberFormat && { numberFormat: page.numberFormat }),
     regions: effective(page).map((region) => {
       const statement = projection.statements.get(region.id);
       const reading = region.indexedBinding && bindingReading(page, region.id);
@@ -96,6 +97,7 @@ export function worksheetSnapshot(session: RegionSession) {
         kind: projection.kinds[region.id],
         position: layout[region.id],
         ...(region.displayUnit ? { displayUnit: region.displayUnit } : {}),
+        ...(region.numberFormat && { numberFormat: region.numberFormat }),
         ...(region.equationDisplay
           ? { equationDisplay: region.equationDisplay }
           : {}),

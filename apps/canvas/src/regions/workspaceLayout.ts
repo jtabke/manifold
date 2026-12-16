@@ -14,6 +14,7 @@ import { MODEL_RENDERER } from "./foundationModels.ts";
 import { ANALYSIS_RENDERER } from "./modelAnalysis.ts";
 import { OPTIMIZATION_RENDERER } from "./modelOptimization.ts";
 import type { CanvasFrame } from "./selection.ts";
+import { calculationLayout } from "./canvasScene.ts";
 
 export type WorkspacePlan = {
   scope?: string;
@@ -24,10 +25,10 @@ export type WorkspacePlan = {
 
 /** The renderer is an optional source of measurements, never of document IDs
  * or permissions. New objects in a staged batch don't have a DOM yet. */
-export function planWorkspace(
+export function workspaceGeometry(
   session: RegionSession,
   options: { scope?: string; width?: number; context?: unknown } = {},
-): WorkspacePlan {
+) {
   const { scope } = options;
   const page = session.state;
   if (scope !== undefined && !page.models?.some((m) => m.id === scope))
@@ -191,11 +192,51 @@ export function planWorkspace(
     for (const f of drawingGeometry(drawings(session.document)).frames)
       add(f.id, "Drawing", "obstacle", f, f.width, f.height, true);
   }
-  const origin = scope ? { x: 110, y: 130 } : page.origin;
+  // Compose around a stack as one fixed obstacle. Folded rows still have
+  // authored coordinates but only their section headers occupy canvas space.
+  const stackMembers = new Set<string>();
+  const stacks: LayoutItem[] = [];
+  for (const group of scene.groups) {
+    if (!group.calculation) continue;
+    const rows = items.filter((row) => group.members.includes(row.id));
+    const stack = calculationLayout(
+      group,
+      rows.map((row) => ({ ...row, kind: "region" })),
+    );
+    if (!stack) continue;
+    for (const row of rows) stackMembers.add(row.id);
+    const { x, y, width, height } = stack.bounds;
+    stacks.push({
+      id: group.id,
+      fixed: true,
+      role: "obstacle",
+      x: x - 12,
+      y: y - 40,
+      width: width + 24,
+      height: height + 52,
+    });
+  }
+  const standalone = items.filter((row) => !stackMembers.has(row.id));
+  return { scope, width, items, standalone, stacks };
+}
+
+export function planWorkspace(
+  session: RegionSession,
+  options: { scope?: string; width?: number; context?: unknown } = {},
+): WorkspacePlan {
+  const { scope, width, items, standalone, stacks } = workspaceGeometry(
+    session,
+    options,
+  );
+  const origin = scope ? { x: 110, y: 130 } : session.state.origin;
   // Keep the visible layout compact and reserve space at the end for Show math.
   // Explicitly placed folded equations still protect their original locations.
   const proposed = composeWorkspace(
-    [...items.filter((i) => !i.folded), ...items.filter((i) => i.folded)],
+    [
+      ...stacks,
+      ...standalone.filter((i) => !i.folded),
+      ...standalone.filter((i) => i.folded),
+    ],
     { origin, width },
   );
   const placements: Record<string, Point> = {};

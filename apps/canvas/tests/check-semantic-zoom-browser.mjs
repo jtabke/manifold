@@ -6,7 +6,7 @@ import { RegionSession } from "../src/regions/document.ts";
 
 await withCanvasBrowser(async (browser) => {
   const s = new RegionSession();
-  const [x, y, check, t, u, v, w] = [
+  const [x, y, check, t, u, v, w, next, limit, sibling] = [
     "x = 3 m",
     "y = 2*x",
     "y <= 5 m",
@@ -14,6 +14,9 @@ await withCanvasBrowser(async (browser) => {
     "u = 3*t",
     "v = 5*t",
     "w = 7*t",
+    "next = u + t",
+    "next <= 20 m",
+    "sibling = 8*t",
   ].map((text, i) => {
     const id = s.create({ x: 130, y: 80 + i * 65 });
     expect(s.write(id, text).ok).toBe(true);
@@ -65,11 +68,40 @@ await withCanvasBrowser(async (browser) => {
   await expect(region(t)).not.toHaveAttribute("data-zoom-summary", "true");
   await expect(curve).toHaveAttribute("data-zoom-summary", "true");
   await expect(curve.locator("header")).toContainText("12 m");
+  const dependency = (id, role) =>
+    expect(region(id)).toHaveAttribute("data-dependency", role);
+  await region(u).locator(".er-math-line").hover();
+  await dependency(u, "root");
+  await dependency(t, "upstream");
+  await dependency(next, "downstream");
+  await dependency(limit, "downstream");
+  await expect(region(sibling)).not.toHaveAttribute("data-dependency", /.+/);
+  await expect(region(u)).toHaveAttribute("data-zoom-summary", "true");
   await region(u).click({ position: { x: 2, y: 2 } });
   await expect(region(u)).toHaveAttribute("data-equation-display", "full");
   await expect(
     region(u).getByRole("button", { name: "Edit u", exact: true }),
   ).toBeVisible();
+  await region(u)
+    .getByRole("button", { name: "Edit u", exact: true })
+    .press("Enter");
+  const editor = page.getByLabel("Write an engineering region", {
+    exact: true,
+  });
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue("u = 3*t");
+  await expect(region(t)).not.toHaveAttribute("data-dependency", /.+/);
+  await editor.press("Escape");
+  await page.mouse.move(0, 0);
+  await dependency(u, "root");
+  await page.getByRole("button", { name: "View", exact: true }).click();
+  await page.getByLabel("Reveal layer", { exact: true }).click();
+  await expect(region(sibling)).toHaveClass(/is-dimmed/);
+  await expect(region(sibling)).toHaveAttribute("data-zoom-summary", "true");
+  await expect(region(next)).toHaveAttribute("data-equation-display", "full");
+  await region(sibling).locator(".er-math-line").hover();
+  await dependency(u, "root");
+  await dependency(t, "upstream");
   await changeZoom("in", "detail");
   await expect(region(u)).toHaveAttribute("data-equation-display", "full");
   await expect(card.getByLabel("Model calculation preview")).toContainText("y");
@@ -77,5 +109,5 @@ await withCanvasBrowser(async (browser) => {
   expect(errors).toEqual([]);
 });
 console.log(
-  "Semantic zoom preserves checks, equation display choices and worksheet content.",
+  "Dependency focus and semantic zoom preserve editing, checks and worksheet content.",
 );

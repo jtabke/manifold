@@ -71,7 +71,7 @@ try {
     .getByRole("button", { name: "Run checked calculation", exact: true })
     .click();
   await ready();
-  await expect(result()).toContainText("91.6667");
+  await expect(result()).toContainText("91.67");
   const checkedTarget = () =>
     center(
       widget().getByRole("button", { name: "Move artifact", exact: true }),
@@ -173,10 +173,10 @@ try {
     .getByRole("button", { name: "Apply connection", exact: true })
     .click();
   await ready();
-  await expect(result()).toContainText("41.6667");
+  await expect(result()).toContainText("41.67");
   await page.getByLabel("Undo", { exact: true }).click();
   await ready();
-  await expect(result()).toContainText("91.6667");
+  await expect(result()).toContainText("91.67");
   checks.push(
     "A model output replaces an assumption after review and updates dependent Python results; Undo restores the original",
   );
@@ -189,7 +189,7 @@ try {
     review().getByRole("button", { name: "Apply connection", exact: true }),
   ).toHaveCount(0);
   await close();
-  await expect(result()).toContainText("91.6667");
+  await expect(result()).toContainText("91.67");
   checks.push(
     "An incompatible area-to-heat link is explained without mutating the model",
   );
@@ -214,7 +214,7 @@ try {
   expect((await readWorkspace(page)).page.links).toBeTruthy();
   await page.reload();
   await ready();
-  await expect(result()).toContainText("41.6667");
+  await expect(result()).toContainText("41.67");
   await page
     .getByRole("button", { name: "Link A", exact: true })
     .locator("..")

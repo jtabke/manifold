@@ -1,3 +1,5 @@
+import { DISPLAY_LABELS, formatSummary } from "../equationDisplay";
+import { DEFAULT_NUMBER_FORMAT } from "../../notebook/numberFormat";
 import { AssistantExplorationCard } from "./AssistantExplorationCard";
 import type { AssistantCanvasPort } from "../assistantCanvas";
 import { lazy, Suspense, useEffect, useState } from "react";
@@ -152,7 +154,8 @@ function ProposalReview({
       <p className="assistant-proposal-counts">
         {[
           [
-            proposal.diff.regions.length,
+            proposal.diff.regions.length +
+              Number(!!proposal.diff.worksheetFormat),
             "worksheet change",
             "worksheet changes",
           ],
@@ -239,6 +242,21 @@ function ProposalReview({
       </div>
       <details className="assistant-review-details">
         <summary>Review changes and diagnostics</summary>
+        {proposal.diff.worksheetFormat && (
+          <div className="assistant-source-diff">
+            <strong>Worksheet number format</strong>
+            <del>
+              {formatSummary(
+                proposal.diff.worksheetFormat.before ?? DEFAULT_NUMBER_FORMAT,
+              )}
+            </del>
+            <ins>
+              {formatSummary(
+                proposal.diff.worksheetFormat.after ?? DEFAULT_NUMBER_FORMAT,
+              )}
+            </ins>
+          </div>
+        )}
         {proposal.diff.regions.map((change) => {
           const sameSource =
             change.before &&
@@ -247,9 +265,11 @@ function ProposalReview({
           const displayChanged =
             sameSource &&
             (change.before?.equationDisplay !== change.after?.equationDisplay ||
-              change.before?.equationWidth !== change.after?.equationWidth);
+              change.before?.equationWidth !== change.after?.equationWidth ||
+              formatSummary(change.before?.numberFormat) !==
+                formatSummary(change.after?.numberFormat));
           const display = (region: typeof change.before) =>
-            `${region?.equationDisplay === "name-value" ? "Name + value" : region?.equationDisplay === "value" ? "Value only" : "Full equation"} · ${region?.equationWidth ? `${region.equationWidth} canvas px` : "Auto width"} · ${region?.displayUnit || "Automatic units"}`;
+            `${DISPLAY_LABELS[region?.equationDisplay ?? "full"]} · ${formatSummary(region?.numberFormat)} · ${region?.equationWidth ? `${region.equationWidth} canvas px` : "Auto width"} · ${region?.displayUnit || "Automatic units"}`;
           const unitOnly =
             !!change.before &&
             !!change.after &&

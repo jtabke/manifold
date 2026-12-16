@@ -163,8 +163,8 @@ try {
     ],
   );
   for (const effect of effects) {
-    assert.equal(effect.before, "F 20 kg*m/s^2 · 1 check met");
-    assert.equal(effect.after, "F 40 kg*m/s^2 · 1 failed");
+    assert.equal(effect.before, "F 20 kg·m/s² · 1 check met");
+    assert.equal(effect.after, "F 40 kg·m/s² · 1 failed");
   }
   assert.deepEqual(
     impact({

@@ -94,7 +94,11 @@ function Reading({
         ? worksheetInputUnit(p.statements.get(id), quantity).format(
             quantity.value,
           )
-        : displayWorksheetValue(quantity, r?.displayUnit)
+        : displayWorksheetValue(
+            quantity,
+            r?.displayUnit,
+            r?.numberFormat ?? page.numberFormat,
+          )
       : (reading?.text ?? "Unavailable");
   const Tag = trace ? "button" : "div";
   return (

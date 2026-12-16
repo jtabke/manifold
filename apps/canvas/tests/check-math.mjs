@@ -11,8 +11,71 @@ import {
   resetEvaluationWork,
   solvePrepared,
 } from "../src/notebook/math.ts";
+import { isNumberFormat, typesetUnit } from "../src/notebook/numberFormat.ts";
+import {
+  displayWorksheetValue,
+  fullWorksheetValue,
+} from "../src/regions/worksheetDisplayUnit.ts";
+
+const scalar = (value) => ({ value, dimension: [0, 0, 0, 0] });
+const length = (value) => ({ value, dimension: [0, 1, 0, 0] });
+assert.equal(display(scalar(0.1 + 0.2)), "0.3");
+assert.equal(fullWorksheetValue(scalar(0.1 + 0.2)), "0.30000000000000004");
+assert.equal(display(scalar(-0)), "0");
+assert.equal(display(scalar(-0.004), { mode: "fixed", digits: 2 }), "0.00");
+assert.equal(display(scalar(1.005), { mode: "fixed", digits: 2 }), "1.01");
+assert.equal(display(scalar(1.2), { mode: "fixed", digits: 3 }), "1.200");
+assert.equal(display(length(0.00000123456)), "1.235 µm");
+assert.equal(display(length(-999.99)), "-1 km");
+assert.equal(display({ value: 0.003, dimension: [1, 2, -3, 0, -1] }), "3 mV");
+assert.equal(display({ value: 4700, dimension: [1, 2, -3, 0, -2] }), "4.7 kΩ");
+assert.equal(display({ value: 5000, dimension: [0, 0, -1, 0] }), "5 kHz");
+assert.equal(display({ value: 0.001, dimension: [1, 0, 0, 0] }), "1 g");
+assert.equal(
+  display({ value: 12345678, dimension: [1, -1, -2, 0] }),
+  "12.35 MPa",
+);
+assert.equal(displayWorksheetValue(length(0.04), "m"), "0.04 m");
+assert.equal(
+  displayWorksheetValue(length(0.04), "mm", { mode: "fixed", digits: 2 }),
+  "40.00 mm",
+);
+assert.equal(fullWorksheetValue(length(0.04), "mm"), "40 mm");
+assert.equal(
+  display(length(0.04), { mode: "scientific", digits: 3 }),
+  "4 × 10⁻² m",
+);
+assert.equal(
+  display(length(0.04), { mode: "engineering", digits: 3 }),
+  "40 × 10⁻³ m",
+);
+assert.equal(display(scalar(1e-21)), "1 × 10⁻²¹");
+assert.equal(display(scalar(Number.MIN_VALUE)), "5 × 10⁻³²⁴");
+assert.equal(typesetUnit("kg*m^2*s^-12"), "kg·m²·s⁻¹²");
+assert.equal(typesetUnit("m × s^(−2)"), "m·s⁻²");
+assert.equal(
+  display(scalar(1.234), { mode: "scientific", digits: 3 }),
+  "1.23 × 10⁰",
+);
+assert.equal(isNumberFormat({ mode: "fixed", digits: 0 }), true);
+for (const spec of [
+  null,
+  { mode: "invalid", digits: 4 },
+  { mode: "significant", digits: 0 },
+  { mode: "fixed", digits: 16 },
+  { mode: "engineering", digits: 1.2 },
+  { mode: "fixed", digits: 4, extra: 1 },
+])
+  assert.equal(isNumberFormat(spec), false);
+
 const regions = (lines) =>
   lines.map((text, i) => ({ id: String(i), text, x: 0, y: 0 }));
+// Four-digit displays can coincide even when the unrounded value fails.
+const close = calculate(regions(["p = 1.0004 W", "p <= 1 W"]));
+assert.equal(display(close.values.get("p")), "1 W");
+assert.equal(close.values.get("p").value, 1.0004);
+assert.equal(close.constraints.get("1").pass, false);
+assert.match(close.constraints.get("1").boundary, /Actual 1\.0004, limit 1/);
 const thermal = [
   "T_ambient := 25 °C",
   "Q := 800 W",
@@ -23,7 +86,7 @@ const thermal = [
 ];
 const base = calculate(regions(thermal));
 assert.equal(base.errors.size, 0);
-assert.equal(display(base.values.get("T")), "91.6667 °C");
+assert.equal(display(base.values.get("T")), "91.67 °C");
 assert.equal(base.constraints.get("5").pass, true);
 // Independent thermal balance and lower area bound.
 assert.ok(
@@ -77,7 +140,7 @@ assert.equal(
       ]),
     ).values.get("T"),
   ),
-  "91.6667 °C",
+  "91.67 °C",
 );
 for (const lines of [
   ["x := 1 m + 1 W"],

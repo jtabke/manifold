@@ -2,6 +2,12 @@ import { workspaceStorage } from "./workspaceStorage.ts";
 /** Saved views and groups refer to representations; they never contain engineering definitions. */
 import type { Point } from "./document.ts";
 import { frameBounds, type CanvasFrame } from "./selection.ts";
+import {
+  assertNarrative,
+  retainNarrative,
+  unlinkNarrative,
+  type NarrativeBlock,
+} from "./calculationNarrative.ts";
 export type CanvasTool = Readonly<{
   collapsed?: boolean;
   id: string;
@@ -13,7 +19,20 @@ export type CanvasTool = Readonly<{
   width: number;
   height: number;
 }>;
+export type CalculationSection = Readonly<{
+  id: string;
+  name: string;
+  members: readonly string[];
+  collapsed?: boolean;
+}>;
+export type Calculation = Readonly<{
+  sections: readonly CalculationSection[];
+  descriptions: Readonly<Record<string, string>>;
+  important?: readonly string[];
+  narrative?: readonly NarrativeBlock[];
+}>;
 export type CanvasGroup = Readonly<{
+  calculation?: Calculation;
   id: string;
   name: string;
   members: readonly string[];
@@ -48,14 +67,87 @@ export const emptyScene = (): CanvasScene => ({
   tools: [],
   viewpoints: [],
 });
+const object = (v: unknown): v is Record<string, unknown> =>
+  !!v &&
+  typeof v === "object" &&
+  !Array.isArray(v) &&
+  (Object.getPrototypeOf(v) === Object.prototype ||
+    Object.getPrototypeOf(v) === null);
+const id = (v: unknown): v is string =>
+  typeof v === "string" &&
+  /^[a-z][a-zA-Z0-9-]{0,100}$/.test(v) &&
+  !["constructor", "prototype"].includes(v);
+
+export function assertCalculation(
+  value: unknown,
+  members: readonly string[],
+): asserts value is Calculation {
+  const label = (v: unknown, max: number) =>
+    typeof v === "string" &&
+    v.length <= max &&
+    !!v.trim() &&
+    !/[\p{Cc}\u2028\u2029]/u.test(v);
+  if (
+    !object(value) ||
+    Object.keys(value).some(
+      (k) =>
+        !["sections", "descriptions", "important", "narrative"].includes(k),
+    ) ||
+    !Array.isArray(value.sections) ||
+    !value.sections.length ||
+    value.sections.length > members.length ||
+    !object(value.descriptions)
+  )
+    throw Error(
+      "Provide calculation sections and a table of member descriptions.",
+    );
+  if (
+    Object.hasOwn(value, "important") &&
+    (!Array.isArray(value.important) ||
+      value.important.length > members.length ||
+      new Set(value.important).size !== value.important.length ||
+      value.important.some((id) => !members.includes(id)))
+  )
+    throw Error("Important rows must be distinct group member IDs.");
+  if (Object.hasOwn(value, "narrative"))
+    assertNarrative(value.narrative, members);
+  const seen = new Set<string>();
+  let index = 0;
+  for (const section of value.sections) {
+    if (
+      !object(section) ||
+      Object.keys(section).some(
+        (k) => !["id", "name", "members", "collapsed"].includes(k),
+      ) ||
+      !id(section.id) ||
+      seen.has(section.id) ||
+      !label(section.name, 80) ||
+      (Object.hasOwn(section, "collapsed") &&
+        typeof section.collapsed !== "boolean") ||
+      !Array.isArray(section.members) ||
+      !section.members.length
+    )
+      throw Error(
+        "Each section needs a unique valid ID, a single-line name (1–80 characters) and members. Collapsed must be boolean.",
+      );
+    seen.add(section.id);
+    for (const member of section.members)
+      if (index >= members.length || member !== members[index++])
+        throw Error(
+          "Sections must contain each group member once, in group order.",
+        );
+  }
+  if (index !== members.length)
+    throw Error("Sections must cover all group members.");
+  for (const [key, description] of Object.entries(value.descriptions))
+    if (!members.includes(key) || !label(description, 240))
+      throw Error(
+        "Descriptions must be single-line text (1–240 characters) keyed by group member ID.",
+      );
+}
+
 export function validateScene(value: unknown): asserts value is CanvasScene {
   const s = value as CanvasScene;
-  const object = (v: unknown): v is Record<string, unknown> =>
-    !!v && typeof v === "object" && !Array.isArray(v);
-  const id = (v: unknown): v is string =>
-    typeof v === "string" &&
-    /^[a-z][a-zA-Z0-9-]{0,100}$/.test(v) &&
-    !["constructor", "prototype"].includes(v);
   const refId = (v: unknown): v is string =>
     typeof v === "string" &&
     /^[A-Za-z0-9][A-Za-z0-9:._-]{0,159}$/.test(v) &&
@@ -66,6 +158,11 @@ export function validateScene(value: unknown): asserts value is CanvasScene {
     typeof v.y === "number" &&
     Number.isFinite(v.x + v.y) &&
     Math.abs(v.x) + Math.abs(v.y) < 1e12;
+  const validCalculation = (g: Record<string, unknown>, members: string[]) => {
+    if (Object.hasOwn(g, "calculation"))
+      assertCalculation(g.calculation, members);
+    return true;
+  };
   const groups = (v: unknown): v is CanvasGroup[] =>
     Array.isArray(v) &&
     v.length <= 32 &&
@@ -80,6 +177,7 @@ export function validateScene(value: unknown): asserts value is CanvasScene {
         g.members.length >= 2 &&
         g.members.length <= 128 &&
         g.members.every(refId) &&
+        validCalculation(g, g.members) &&
         (g.collapsed === undefined || typeof g.collapsed === "boolean") &&
         (g.auto === undefined || typeof g.auto === "boolean"),
     ) &&
@@ -169,12 +267,164 @@ export function groupMembers(
     groups.find((g) => g.id === id || g.members.includes(id))?.members || [id]
   );
 }
+/** Retain authored labels and folds across regrouping. A split section keeps
+ * its ID on its first run, and subsequent runs get distinct local IDs. */
+export function calculationForMembers(
+  members: readonly string[],
+  sources: readonly CanvasGroup[],
+): Calculation | undefined {
+  const important = members.filter((id) =>
+    sources.some((group) => group.calculation?.important?.includes(id)),
+  );
+  const origin = new Map<string, CalculationSection>();
+  const descriptions: Record<string, string> = {};
+  for (const { calculation } of sources) {
+    if (!calculation) continue;
+    for (const section of calculation.sections)
+      for (const member of section.members) origin.set(member, section);
+    for (const [member, text] of Object.entries(calculation.descriptions))
+      if (members.includes(member)) descriptions[member] = text;
+  }
+  if (!members.some((m) => origin.has(m))) return;
+  const reserved = new Set([...origin.values()].map((section) => section.id));
+  let suffix = 0;
+  const freshId = () => {
+    while (reserved.has(`section-${++suffix}`)) continue;
+    return `section-${suffix}`;
+  };
+  const fallback = {
+    id: reserved.has("additional") ? freshId() : "additional",
+    name: "Additional rows",
+    members: [],
+  };
+  const sections: CalculationSection[] = [];
+  let start = 0;
+  while (start < members.length) {
+    const section = origin.get(members[start]) ?? fallback;
+    let end = start + 1;
+    while (
+      end < members.length &&
+      (origin.get(members[end]) ?? fallback) === section
+    )
+      end++;
+    const id = sections.some((s) => s.id === section.id)
+      ? freshId()
+      : section.id;
+    sections.push({ ...section, id, members: members.slice(start, end) });
+    start = end;
+  }
+  const narrative = sources
+    .flatMap((g) => g.calculation?.narrative ?? [])
+    .filter((b) => members.includes(b.row))
+    .map((b) => retainNarrative(b, members));
+  return {
+    sections,
+    descriptions,
+    ...(important.length && { important }),
+    ...(narrative.length && { narrative }),
+  };
+}
+function retainMembers(
+  group: CanvasGroup,
+  members: readonly string[],
+): CanvasGroup {
+  if (members.length === group.members.length) return group;
+  const calculation = calculationForMembers(members, [group]);
+  return { ...group, members, ...(calculation && { calculation }) };
+}
+export function duplicateCalculations(
+  groups: readonly CanvasGroup[],
+  mapping: ReadonlyMap<string, string>,
+): CanvasGroup[] {
+  return groups.flatMap((group) => {
+    if (!group.calculation) return [];
+    const members = group.members.filter((id) => mapping.has(id));
+    if (members.length < 2) return [];
+    const calculation = calculationForMembers(members, [group])!;
+    const remap = (id: string) => mapping.get(id)!;
+    return [
+      {
+        ...group,
+        id: `group-${crypto.randomUUID()}`,
+        members: members.map(remap),
+        calculation: {
+          ...(calculation.important && {
+            important: calculation.important.map(remap),
+          }),
+          ...(calculation.narrative && {
+            narrative: calculation.narrative.map((b) => ({
+              ...b,
+              row: remap(b.row),
+              ...(b.values && { values: b.values.map(remap) }),
+              ...(b.target && { target: mapping.get(b.target) ?? b.target }),
+            })),
+          }),
+          sections: calculation.sections.map((section) => ({
+            ...section,
+            members: section.members.map(remap),
+          })),
+          descriptions: Object.fromEntries(
+            Object.entries(calculation.descriptions).map(([id, text]) => [
+              remap(id),
+              text,
+            ]),
+          ),
+        },
+      },
+    ];
+  });
+}
+
+/** Removing content (unlike detaching it) also invalidates saved arrangements. */
+export function removeGroupMembers(
+  groups: readonly CanvasGroup[],
+  removed: ReadonlySet<string>,
+) {
+  return groups
+    .map((group) =>
+      retainMembers(
+        group,
+        group.members.filter((id) => !removed.has(id)),
+      ),
+    )
+    .filter((group) => group.members.length > 1)
+    .map((group) => unlinkNarrative(group, removed));
+}
+export function removeSceneMembers(
+  scene: CanvasScene,
+  removed: ReadonlySet<string>,
+): CanvasScene {
+  const strip = <T extends CanvasScene | Viewpoint>(arrangement: T): T => {
+    const entries = <V>(source: Readonly<Record<string, V>>) =>
+      Object.fromEntries(
+        Object.entries(source).filter(([id]) => !removed.has(id)),
+      );
+    return {
+      ...arrangement,
+      groups: removeGroupMembers(arrangement.groups, removed),
+      ...(arrangement.closed && {
+        closed: arrangement.closed.filter((id) => !removed.has(id)),
+      }),
+      ...(arrangement.pins && { pins: entries(arrangement.pins) }),
+      ...("positions" in arrangement && {
+        positions: entries(arrangement.positions),
+      }),
+    };
+  };
+  return { ...strip(scene), viewpoints: scene.viewpoints.map(strip) };
+}
+
 export function detachMember(
   groups: readonly CanvasGroup[],
   id: string,
 ): CanvasGroup[] {
   return groups
-    .map((g) => ({ ...g, members: g.members.filter((m) => m !== id) }))
+    .map((g) =>
+      retainMembers(
+        g,
+        g.members.filter((m) => m !== id),
+      ),
+    )
     .filter((g) => g.members.length > 1);
 }
 export function dockObjects(
@@ -182,6 +432,7 @@ export function dockObjects(
   source: string,
   target: string,
   layout: CanvasGroup["layout"],
+  metadataSources: readonly CanvasGroup[] = groups,
 ): readonly CanvasGroup[] {
   const members = [
     ...new Set([
@@ -193,22 +444,74 @@ export function dockObjects(
   const targetGroup = groups.find(
     (g) => g.id === target || g.members.includes(target),
   );
+  const calculation = calculationForMembers(members, metadataSources);
   return [
     ...groups.filter((g) => !g.members.some((id) => members.includes(id))),
     {
       id: targetGroup?.id || `group-${crypto.randomUUID()}`,
       name: targetGroup?.name || "Analysis",
+      ...(calculation && { calculation }),
       members,
       layout,
       auto: true,
     },
   ];
 }
+/** A calculation is anchored by its first row, even while that row is folded.
+ * Explicit anchors denote the top of the whole stack, including its first
+ * header. Replaying placements without an anchor must not add that header twice. */
+export function calculationLayout(
+  group: CanvasGroup,
+  frames: readonly CanvasFrame[],
+  anchor?: Point,
+) {
+  if (!group.auto || group.layout !== "stack" || !group.calculation) return;
+  const byId = new Map(frames.map((frame) => [frame.id, frame]));
+  const rows = group.members.flatMap((id) => byId.get(id) ?? []);
+  const bounds = frameBounds(rows);
+  if (!bounds) return;
+  const headerHeight = 32,
+    inset = headerHeight + 8;
+  const x = anchor?.x ?? bounds.x,
+    top = anchor?.y ?? Math.max(44, bounds.y - inset),
+    hidden = new Set(
+      group.calculation.sections.flatMap((s) => (s.collapsed ? s.members : [])),
+    ),
+    width = Math.max(
+      350,
+      ...rows.filter((row) => !hidden.has(row.id)).map((row) => row.width),
+    );
+  const placements: Record<string, Point> = Object.create(null);
+  let y = top,
+    bottom = top;
+  const headers = group.calculation.sections.map((section) => {
+    const header = { id: section.id, x, y, width, height: headerHeight };
+    bottom = y + headerHeight;
+    y += inset;
+    for (const id of section.members) {
+      const frame = byId.get(id);
+      if (!frame) continue;
+      placements[id] = { x, y };
+      if (section.collapsed) continue;
+      bottom = y + frame.height;
+      y = bottom + 24;
+    }
+    return header;
+  });
+  return {
+    placements,
+    headers,
+    hidden,
+    bounds: { x, y: top, width, height: bottom - top },
+  };
+}
 export function groupPlacements(
   group: CanvasGroup,
   frames: CanvasFrame[],
   anchor?: Point,
 ): Record<string, Point> {
+  const stack = calculationLayout(group, frames, anchor);
+  if (stack) return stack.placements;
   const ordered = group.members
       .map((id) => frames.find((f) => f.id === id))
       .filter((f): f is CanvasFrame => !!f),
@@ -248,7 +551,7 @@ export function planDetach(
   const next = groups.flatMap((g) => {
     if (!partial.includes(g)) return [g];
     const members = g.members.filter((id) => !selected.has(id));
-    return members.length > 1 ? [{ ...g, members }] : [];
+    return members.length > 1 ? [retainMembers(g, members)] : [];
   });
   const placements: Record<string, Point> = Object.create(null);
   for (const previous of partial) {
@@ -286,7 +589,8 @@ export function planDock(
   const departure = planDetach(groups, moving, frames),
     anchor = frameBounds(frames.filter((f) => targets.includes(f.id)));
   if (!departure || !anchor) return;
-  const next = dockObjects(departure.groups, source, target, layout),
+  // Look up metadata before departure pruned a moving row from its old section.
+  const next = dockObjects(departure.groups, source, target, layout, groups),
     merged = next.find((g) => g.members.includes(moving[0]));
   if (!merged) return;
   const placements = Object.assign(

@@ -5,7 +5,14 @@ import {
   semanticKey,
 } from "../src/regions/document.ts";
 import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
-import { planWorkspace } from "../src/regions/workspaceLayout.ts";
+import {
+  planWorkspace,
+  workspaceGeometry,
+} from "../src/regions/workspaceLayout.ts";
+import {
+  arrangeCalculation,
+  setCalculationGroup,
+} from "../src/regions/calculationGroup.ts";
 
 const session = new RegionSession();
 const add = (text, at) => {
@@ -89,6 +96,33 @@ assert.throws(
   () => planWorkspace(session, { scope: input }),
   /existing worksheet/,
 );
+// Layout reserves the group toolbar and headers even if none of the members
+// have DOM measurements. Folding releases only the row portion of the stack.
+const members = [input, step, output, check];
+arrangeCalculation(session, members);
+const [group] = session.scene.groups;
+const [fullStack] = workspaceGeometry(session).stacks;
+const arranged = session.state.layout;
+arrangeCalculation(session, members);
+assert.deepEqual(session.state.layout, arranged);
+setCalculationGroup(session, group.id, {
+  ...group.calculation,
+  sections: group.calculation.sections.map((section) => ({
+    ...section,
+    collapsed: true,
+  })),
+});
+const {
+  stacks: [compactStack],
+  standalone,
+} = workspaceGeometry(session);
+assert.equal(compactStack.height, 52 + 3 * 32 + 2 * 8);
+assert.equal(compactStack.y, fullStack.y);
+assert.ok(compactStack.height < fullStack.height);
+assert.ok(!standalone.some((item) => members.includes(item.id)));
+assert.ok(members.every((id) => !(id in plan().placements)));
+session.undo();
+assert.deepEqual(workspaceGeometry(session).stacks[0], fullStack);
 console.log(
   "Workspace layout, placement protection, persistence and Undo passed",
 );

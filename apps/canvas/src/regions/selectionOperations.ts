@@ -6,7 +6,6 @@ import {
   editDrawings,
 } from "./drawing.ts";
 import { drawingGeometry } from "./drawingGeometry.ts";
-import { detachMember } from "./canvasScene.ts";
 import {
   DeletionBlocked,
   worksheetDeletionReferences,
@@ -119,21 +118,7 @@ export function deleteSelection(
     if (views.length) staged.deleteRegions(views);
     // Remove selected plot references before checking worksheet dependencies.
     for (const plot of plots) staged.deletePlot(plot.id);
-    if (regions.length) {
-      staged.deleteRegions(regions);
-      if (
-        staged.scene.groups.some((group) =>
-          group.members.some((id) => regions.includes(id)),
-        )
-      )
-        staged.setScene((scene) => ({
-          ...scene,
-          groups: regions.reduce(
-            (groups, id) => detachMember(groups, id),
-            scene.groups,
-          ),
-        }));
-    }
+    if (regions.length) staged.deleteRegions(regions);
     if (marks.length) deleteDrawings(staged, marks);
   });
 }

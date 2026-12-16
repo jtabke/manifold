@@ -19,6 +19,20 @@ For the equivalent commands without Make and frontend development, see the
 
 ## Equations and data
 
+While you type an equation, the preview shows the typeset expression and its result
+or check status. Errors appear beside that draft, with a column number when the
+editor can locate the problem. The rest of the worksheet still uses the committed
+value. You can keep editing the original source.
+
+After defining `length_a = 3 m`, try `length_b = leng`. Suggestions show resolved
+variables with their descriptions and current readings. Use ↑/↓ and **Tab** or
+click to insert one. Continue with ` + 5 ` (including the space): the editor
+offers length units. It can narrow suggestions for a simple sum, difference or
+limit, but does not assume the units of a product from the variable name.
+Type a unit prefix to narrow the list. Enter continues writing without accepting
+an automatic suggestion; Tab resumes normal value navigation when the token is
+complete. Explicit **@** references still accept Enter or Tab.
+
 With the default **Select / Edit** pointer, click blank canvas to place the writer, or
 start typing on the focused canvas.
 **Insert → Equation or note** opens the same writer in free space and returns
@@ -44,6 +58,13 @@ Equations display as typeset mathematics after editing: `sqrt(...)` becomes a ra
 uses a subscripted base. Fractions, powers and grouped expressions preserve their mathematical
 meaning. Keep typing the same plain-text source; double-click the formatted equation to edit
 it. A bundled math font keeps symbols consistent without a font service or local font install.
+
+Type `sigma`, `tau` or `Delta` to display σ, τ or Δ. The first underscore starts a subscript:
+`sigma_tau` shows σ with τ below it, and `Delta_T` shows Δ with T below it. Only exact,
+case-sensitive components change: `delta` shows δ, but `DeltaT` stays as typed. Further
+underscores stay visible so `x_a_b` and `x_ab` look different. Use the original names in
+references and edits. This formatting creates no aliases and does not change units.
+
 Tall expressions grow their rows, and results wrap below long equations instead of crowding them.
 Notes remain plain text; this is equation formatting, not a LaTeX editor for prose.
 
@@ -140,6 +161,24 @@ worksheet expressions, group compound unit suffixes explicitly, for example
 ## Configure the workspace
 
 **View** in the document header is always available, even when the toolbar is hidden.
+### Read, explore or present a worksheet
+
+In **View**, choose **Worksheet** for editing or **Explore** to use the Focus
+workspace and try changes before accepting them. **Present** shows the accepted
+worksheet in a read-only document, with calculation sections, results, checks,
+notes, drawings, response plots and table previews. Finish editing or leave a
+trial first. **Show all work** reveals folded steps and formulas temporarily.
+Use **Print / PDF** for the browser's print dialog, or Escape to return to the
+same canvas. A PDF is a snapshot, not a live workspace. Linked external views
+stay on the interactive canvas; check table previews before sharing.
+
+Choose **View → Density** for smaller type and closer rows (**Compact**),
+the usual spacing (**Comfortable**), or larger type (**Presentation**). This
+is a personal browser preference. It does not overwrite manual placements or
+change the worksheet. Adjustable input numbers are tinted; intermediate work
+is quieter. Terminal results, group highlights and pinned results stand out.
+A check's margin or shortfall uses unrounded values, not the displayed digits.
+
 Use **View → Theme** to switch between **Graphite**, the default with the Aurora
 logo, and **Classic**, the purple palette with the original logo. Manifold remembers
 the choice across workspaces and updates other open tabs in this browser. If browser
@@ -267,6 +306,26 @@ representations there. **Close comparison** keeps both tabs.
 check, plot or worksheet model. Use it to follow inputs and consumers,
 trace a value, edit its source, inspect checks, pin a result or open a
 model in a tab. The available actions depend on the selection.
+
+Click a calculated number to open the same result inspector without
+docking a panel. Compare the equation to the line with substituted readings.
+Open **Source equation** for the exact worksheet text. The readings are
+rounded for display; checks and margins use unrounded quantities. A strict
+limit fails at equality, even when its margin is zero. **Checks** includes
+downstream checks; **Used by** lists direct consumers and response plots.
+Use **Explore** beside a governing input to start a trial, **Trace** to
+follow bindings on the worksheet, or **Plot** to graph the response.
+
+Select a worksheet result and choose **Relationship lens** in the Result
+inspector, or choose **View → Relationship lens** for a selected row.
+Arrows go from a source to its uses. Choose **Upstream** for prerequisites,
+**Downstream** for results, checks and plots that depend on this row, or
+**Both**. A **Shared** source feeds multiple visible uses and appears only
+once. Scroll to follow long chains. Each card names its group, even if
+folded. Choose another worksheet card to center its own relationships;
+**Back** restores the previous focus and filter. Press **Escape** or close
+the lens to return to the original selection, folds, and camera. The lens
+does not edit the worksheet. It respects reduced-motion settings.
 
 Choose **X-ray** beside Pan, or hold **F8** for a quick look while
 you’re outside an editor. A custom F8 binding takes precedence. Hover
@@ -640,7 +699,7 @@ views and recent commands for the current session, along with engineering object
 
 ### Trace worksheet values
 
-Click a calculated result, or choose **Trace values** from a worksheet region’s commands.
+Click a calculated result and choose **Trace**, or choose **Trace values** from a worksheet region’s commands.
 Trace opens on **Symbols** with one direct input selected. Pick another input in the
 trace panel or click its symbol without replacing the equation. The wire runs through clear
 space to the actual term, approaching from above or below as the notation allows. For
@@ -664,9 +723,18 @@ Closing the trace panel restores ordinary equation editing; tracing creates no l
 Equations fit their contents up to a default width limit. Select a scalar equation
 and drag its right edge to give the result more room or to wrap it below the
 formula. Use **Display** to set an exact width, **Reset to auto**, or choose
-**Full equation**, **Name + value**, or **Value only**. The equation still
-calculates in every mode. Double-click to edit the source; tracing shows the full
-formula. Display settings travel with the workspace and support **Undo**.
+a representation:
+
+- **Full equation** shows the expression and its result.
+- **Formula only** leaves the result off the canvas.
+- **Expanded equation** adds a substitution line for resolved inputs. The
+  approximation sign marks rounded display values. The result uses the original
+  unrounded inputs. Select a substituted value to inspect its source.
+- **Name + value** or **Value only** keeps just the readout.
+
+The equation calculates in every mode. Double-click to edit the source;
+tracing shows the full formula. Display settings travel with the workspace
+and support **Undo**.
 
 **Display → Display unit** changes how a compatible quantity is shown without
 changing its value. For example, a length can display in mm rather than m. Dividing
@@ -715,7 +783,7 @@ Dragging the equation text still selects source.
 
 ### Pull a result into a trial
 
-Click a calculated worksheet result. In **Trace values**, open **Try … by
+Click a calculated worksheet result and choose **Trace**. In **Trace values**, open **Try … by
 varying…** and pick the input you want to change. This opens a temporary
 response curve, even for a result with no saved plot. You can also start on
 a worksheet response plot or the **Plot** view of a Focus trial.
@@ -1136,9 +1204,22 @@ live view reports omit these settings and notes. Agents can
 
 ### Display units and read response plots
 
-Choose **Units** beside an equation result to set its display unit, such as `mm`.
-The live preview shows the conversion. **Reset** restores automatic units. This
-setting does not change the equation or its calculation.
+Select an equation and choose **Display**, or click the result unit.
+Choose a compatible unit such as `mm` or enter a compound unit. The live
+preview shows the conversion. **Reset unit** restores automatic units.
+Display units include engineering prefixes (such as µm, kN and kPa) and
+psi. These choices do not introduce new reserved names in equation source.
+Hover over the result to inspect its full stored precision in the selected
+unit, or in base units when the display unit is automatic.
+
+Under **Number format**, choose **Fixed** for decimal places, or **Significant**,
+**Engineering** or **Scientific** for significant digits. The initial worksheet
+default is four significant digits. **Apply** saves the change for this equation.
+To use the same format across the worksheet, choose **Set as worksheet default**
+before **Apply**. This equation now inherits the default. Other equations with
+their own overrides keep them. Choose **Worksheet default** to remove an
+override or **Reset default** to restore four significant digits across
+inheriting equations. These changes affect display only, not the calculation.
 
 Select an equation and choose **Plot response** from its context menu or search,
 or **Plot** in its toolbar. When the equation has one eligible input, the live
@@ -1441,6 +1522,15 @@ response plot or a selected artifact, choose the source to preview. Set
 the front. These choices are saved with the worksheet. Folding keeps a
 compact version of your chosen exterior.
 
+Hover over worksheet math to preview its dependencies. The outline marks the
+current row. A bar on the left marks upstream definitions; a bar on the right
+marks downstream equations and checks. Select a row to keep the chain visible
+after moving away. To dim unrelated rows and keep the chain in view while
+moving the pointer, select the equation and click **View → Reveal**. The
+button changes to **Dependencies**. At overview zoom, the chain expands
+while other equations keep their summaries. These cues follow worksheet
+bindings, not drawing connectors or other equations that share an input.
+
 With automatic detail, zoom below 65% to see each expanded model's name,
 main result and check status. Solved named equations with default sizing
 and display show their name and value. Select one for its expression.
@@ -1558,6 +1648,67 @@ selection's move handle to move them together. Mathematical text/control gesture
 reserved for their editing and inspection actions; use the move handle there.
 Double-click a label to edit it without switching to label creation; Enter
 accepts, Shift+Enter adds a line, and Escape cancels.
+
+To lay out a calculation, Shift-click two or more inputs, equations or checks
+in one worksheet scope. Choose **Arrange calculation** in the selection menu
+or command search. Unlike **Group**, this aligns the selected rows in a stack
+with sources above their dependents. The order uses the active scenario and
+includes dependencies through unselected rows without moving those rows.
+Changing an equation does not reorder the group. Drag the group grip to move
+the stack together. Use **Ungroup** to keep the layout but release its members,
+or **Undo** immediately after arranging to restore the previous positions and grouping.
+
+While editing a row in an arranged calculation, press **Enter** to continue
+directly below it in the same section. Type another equation and press
+**Enter** to continue or **Esc** to finish. An empty writer adds no row.
+**Undo** removes the new equation and its group membership together.
+
+**Tab** and **Shift+Tab** select the next and previous numeric literals in
+visible equations, wrapping within the calculation. Type to replace the
+selection. Moving to another equation saves the current edit. When suggestions
+are open, **Tab** accepts the highlighted suggestion first.
+
+The stack starts with sections for the inputs, calculations and checks present.
+Choose **Sections** in the group header to give the calculation a title, rename
+sections, or add descriptions such as “Applied force” beside the equations.
+**Add section** starts a section at that row; **Merge up** removes a section
+boundary without removing rows. **Apply** saves the changes together. The
+stack aligns assignment signs, simple input magnitudes, and result values and
+units on full equations with automatic widths. Long expressions, explicit
+widths and expanded views can take extra space.
+
+Click a section heading to hide or reveal its rows. For example, collapse
+**Geometry** while keeping the stress calculation visible. Its area still
+updates when you change the dimensions. Following a pinned result temporarily
+reveals its folded section. **Return to canvas** restores the saved fold state.
+In **Sections**, star the inputs and results you want to see when the
+calculation is collapsed. Without stars in a category, the summary shows
+up to three inputs or up to three final results. Use the group chevron to
+collapse the calculation. The values and pass/fail counts for all checks
+update with the worksheet, including rows in folded sections. Choose
+**Show work** to return to the calculation without losing section folds.
+Section names, descriptions, stars and fold states are saved in
+the workspace; they do not modify equation source or dependencies.
+
+In **Calculation setup**, choose **Add narrative** and select the row to
+write below. Add an explanation, assumption, conclusion or citation.
+**Insert value** puts a numbered marker at the cursor and previews the
+current quantity. The value follows its equation through renames and
+recalculations. Use **Link source** to reference a worksheet note, table,
+plot or drawing. Select the link on the canvas to visit the original.
+Deleting a linked object removes the link but keeps your prose. A missing
+quantity is shown as a dash. Folding a row hides its narrative too.
+
+Agents can propose `arrangeCalculation` with `members` (2–128 distinct region
+IDs or creation aliases). Use ungrouped rows or exactly one complete group.
+Inspect `inspect_canvas.scene.groups` for the group ID, ordered members and
+automatic stack layout. Use `setCalculationGroup` with the group ID, optional
+`name`, and complete `calculation` (ordered sections with `collapsed` flags
+and `descriptions` keyed by row ID). Preserve section IDs when renaming or
+folding. Saved member positions are in `objects[].at`; the
+canvas adjusts vertical spacing for measured equation heights. To move the
+stack, apply the same offset to all member positions with `placeObjects`.
+To detach them, use `ungroupObjects` with the group ID.
 
 The selection toolbar offers **Delete** and **Group** for multiple objects.
 With worksheet objects selected, **Fold model** is beside them and **Duplicate**

@@ -215,7 +215,7 @@ import {
 import { useLinkedWorkspaceFile } from "./useLinkedWorkspaceFile";
 import { type InitialWorkspace } from "./canvasBootstrap";
 import { ArtifactComputationProvider } from "./artifactRuntime";
-import { REGION_STEP, regionAdvance, freeRegionPosition } from "../pageLayout";
+import { regionAdvance, freeRegionPosition } from "../pageLayout";
 import {
   DatasetReview,
   DatasetResult,
@@ -259,7 +259,13 @@ import {
 } from "../renderers/ModelViews";
 import "../styles/investigation.css";
 import { ArtifactView } from "../renderers/ArtifactView";
-import { CanvasInspector } from "../renderers/CanvasInspector";
+import { RelationshipLens } from "../renderers/RelationshipLens";
+import {
+  WorkspaceModes,
+  useWorksheetDensity,
+} from "../renderers/WorkspaceModes";
+import { WorksheetPresentation } from "../renderers/WorksheetPresentation";
+import { CanvasInspector, ResultInspector } from "../renderers/CanvasInspector";
 import { CanvasComparison } from "../renderers/CanvasComparison";
 import { firstTab } from "../canvasTabs";
 import { CanvasDashboard } from "../renderers/CanvasDashboard";
@@ -272,9 +278,22 @@ import { panelSide } from "../workspaceChrome";
 import { AreaEditor } from "../renderers/AreaEditors";
 import { useCanvasScene } from "./useCanvasScene";
 import { CanvasToolView, CanvasGroupView } from "../renderers/CanvasObjects";
-import { dockObjects } from "../canvasScene";
+import { dockObjects, type CanvasGroup } from "../canvasScene";
+import {
+  canArrangeCalculation,
+  setCalculationGroup,
+} from "../calculationGroup";
+import { CalculationEditor } from "../renderers/CalculationEditor";
 import type { EditorProps } from "../renderers/AreaEditors";
 import { sourceSpans } from "../editing";
+import {
+  calculationForEntry,
+  calculationTabTarget,
+  continueCalculation,
+  insertCalculationRow,
+  withCalculationRow,
+  type CalculationCursor,
+} from "../calculationEntry";
 import {
   planConnection,
   connectionChoices,
@@ -346,10 +365,20 @@ export default function Regions({
     plan: WorkspacePlan;
     document: RegionSession["document"];
   }>();
+  const [calculationEdit, setCalculationEdit] = useState<{
+    group: CanvasGroup;
+    page: Page;
+    document: RegionSession["document"];
+  }>();
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [pngTarget, setPngTarget] = useState<CommandTarget>();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const chrome = useWorkspaceChrome();
+  const density = useWorksheetDensity();
+  const [presenting, setPresenting] = useState(false);
+  const [inspectorId, inspectResultId] = useState<string>();
+  const [lensId, setLensId] = useState<string>();
+  const lensView = useRef<{ id: string; direction: string } | null>(null);
   const [focusWorkspace, setFocusWorkspace] = useState(() => {
     try {
       return localStorage.getItem("manifold.focusWorkspace") === "true";
@@ -676,8 +705,8 @@ export default function Regions({
     () => Object.create(null),
   );
   const basePlaces = useMemo(
-    () => positions(page, regionHeights),
-    [page, regionHeights],
+    () => positions(page, regionHeights, density.step),
+    [page, regionHeights, density.step],
   );
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
   const trials = {
@@ -1133,13 +1162,14 @@ export default function Regions({
           .map((r) => ({
             ...page.layout[r.id],
             width: 500,
-            height: regionAdvance(r.text, regionHeights[r.id]) - 16,
+            height:
+              regionAdvance(r.text, regionHeights[r.id], density.step) - 16,
           })),
       ];
       let nextY = page.origin.y;
       for (const r of page.regions) {
         if (page.layout[r.id]) continue;
-        const height = regionAdvance(r.text, regionHeights[r.id]);
+        const height = regionAdvance(r.text, regionHeights[r.id], density.step);
         places[r.id] = freeRegionPosition(
           { ...places[r.id], y: Math.max(places[r.id].y, nextY) },
           height,
@@ -1294,7 +1324,11 @@ export default function Regions({
       page.models?.find((m) => m.id === id)?.name || `View ${id.slice(-8)}`
     );
   };
+  const [pendingRow, setPendingRow] = useState<CalculationCursor>();
+  const calculationCursor =
+    pendingRow?.region === editing ? pendingRow : undefined;
   const spatial = useCanvasScene({
+    calculationCursor,
     sceneError: initial.data?.sceneError,
     page,
     session,
@@ -1903,6 +1937,7 @@ export default function Regions({
     if (mode !== "recovery") revertExploration();
   }
   const chooseTerm = (id: string, name: string) => {
+    inspectResultId(undefined);
     setSelectionDetail({
       owner: id,
       kind: accepted.statements.get(id)?.name === name ? "result" : "term",
@@ -2027,6 +2062,12 @@ export default function Regions({
     setTerm(undefined);
     skipBlur.current = false;
   };
+  const editingGroup =
+    editing &&
+    calculationForEntry(
+      spatial.scene.groups,
+      calculationCursor?.after ?? editing,
+    );
   const commit = (continuation = false) => {
     if (!editing) return true;
     const draft = writing.text,
@@ -2048,10 +2089,14 @@ export default function Regions({
         const result = staged.write(
           editing,
           draft,
-          continuation,
+          continuation && !editingGroup,
           Object.keys(draftLinks).length ? draftLinks : undefined,
         );
         if (!result.ok) throw Error(result.error || "Could not use this edit.");
+        if (calculationCursor && draft.trim())
+          insertCalculationRow(staged, calculationCursor);
+        if (editingGroup && continuation && draft.trim())
+          return { ...result, next: continueCalculation(staged, editing) };
         if (
           continuation &&
           result.next &&
@@ -2060,7 +2105,7 @@ export default function Regions({
         ) {
           const at = places[editing];
           const advance = Math.max(
-            regionAdvance(draft, regionHeights[editing]),
+            regionAdvance(draft, regionHeights[editing], density.step),
             (editor.current?.getBoundingClientRect().height ?? 0) / zoom + 16,
           );
           const occupied = readCanvasFrames().filter(
@@ -2073,7 +2118,7 @@ export default function Regions({
             result.next,
             freeRegionPosition(
               { x: at.x, y: at.y + advance },
-              REGION_STEP,
+              density.step,
               occupied,
             ),
             true,
@@ -2082,9 +2127,15 @@ export default function Regions({
         return result;
       });
     } catch (error) {
+      skipBlur.current = false;
       setMessage((error as Error).message);
       return false;
     }
+    setPendingRow(
+      editingGroup && result.next
+        ? { after: editing, region: result.next }
+        : undefined,
+    );
     if (continuation && result.next) {
       setSelected(result.next);
       setEditing(result.next);
@@ -2098,6 +2149,47 @@ export default function Regions({
       if (!retained) setSelected(undefined);
     }
     return true;
+  };
+  const groupTab = (backward: boolean) => {
+    const node = editor.current;
+    if (!editingGroup || !node || !editing) return;
+    const target = calculationTabTarget(
+      calculationCursor
+        ? withCalculationRow(editingGroup, calculationCursor)
+        : editingGroup,
+      accepted,
+      editing,
+      writing.text,
+      { start: node.selectionStart, end: node.selectionEnd },
+      backward,
+      (id) => {
+        const row = page.regions.find((r) => r.id === id);
+        return (
+          !!row &&
+          !row.external &&
+          !row.indexedBinding &&
+          !spatial.hidden.has(id) &&
+          !foldedRows.has(id)
+        );
+      },
+    );
+    if (target?.id === editing) {
+      node.setSelectionRange(target.span.start, target.span.end);
+      return;
+    }
+    skipBlur.current = true;
+    if (!commit() || !target) return;
+    const { id } = target;
+    const state = session.state;
+    // A rename can rewrite references in the destination before its number.
+    const text = project(state).texts[id];
+    setCanvasSelection([]);
+    setSelected(id);
+    setEditing(id);
+    setDraft(text);
+    setDraftLinks(state.links?.[id] || {});
+    setSelectionSpan(sourceSpans(text).at(backward ? -1 : 0));
+    skipBlur.current = false;
   };
   const branchFor = (focus?: string) => {
     if (exploration) {
@@ -2292,7 +2384,7 @@ export default function Regions({
   };
   const fileActionRef = useRef<(event: KeyboardEvent) => void>(() => {});
   fileActionRef.current = (event: KeyboardEvent) => {
-    if (isDialogEvent(event) || actionMenu) return;
+    if (lensId || presenting || isDialogEvent(event) || actionMenu) return;
     if (
       (event.ctrlKey || event.metaKey) &&
       !(event.ctrlKey && event.metaKey) &&
@@ -3325,10 +3417,9 @@ export default function Regions({
     });
   };
   const navigateLink = (source: string) => {
-    revealCanvasElement(
-      document.querySelector(`[data-region-id="${source}"]`),
-      { block: "nearest", inline: "nearest" },
-    );
+    if (spatial.revealMember(source))
+      requestAnimationFrame(() => revealCommandObject(source));
+    else revealCommandObject(source);
     inspectConnections(source);
   };
   const connectionNodes =
@@ -3453,6 +3544,7 @@ export default function Regions({
         exploration ||
         gestureActive ||
         layoutReview ||
+        calculationEdit ||
         cleanupOpen ||
         authoringModel ||
         referenceEditor ||
@@ -3672,6 +3764,15 @@ export default function Regions({
               ? "proposal"
               : null,
         zoomBand: zoomBand(zoom),
+        density: density.density,
+        mode: presenting ? "present" : focusWorkspace ? "explore" : "worksheet",
+        inspector: inspectorId ?? null,
+        relationshipLens: lensId ? lensView.current : null,
+        overlay,
+        dependencyRoot:
+          overlay === "dependencies"
+            ? (selectedId ?? expansionId ?? null)
+            : null,
         detailOverrides: hierarchy.detail,
       },
       point: assistantPoint,
@@ -4032,7 +4133,7 @@ export default function Regions({
     const group = spatial.scene.groups.find((group) =>
       group.members.some((member) => targets.includes(member)),
     );
-    if (group) spatial.focusObject(group.id);
+    if (group && !spatial.revealMember(id)) spatial.focusObject(group.id);
     // Scope/workspace changes publish before their DOM and camera updates.
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
@@ -4119,7 +4220,8 @@ export default function Regions({
     );
   const openValueTrace = (id: string, symbol?: string) => {
     if (!p.statements.has(id) || !finishCommandEdit()) return;
-    if (spatial.hidden.has(id)) {
+    const hidden = spatial.hidden.has(id);
+    if (hidden && !spatial.revealMember(id)) {
       setMessage("Expand the group to reveal this definition.");
       return;
     }
@@ -4134,7 +4236,7 @@ export default function Regions({
     setAreaSelection(id);
     setSelected(id);
     if (systemActive) followSystemQuantity(id);
-    else if (foldedRows.has(id))
+    else if (hidden || foldedRows.has(id))
       requestAnimationFrame(() => revealCommandObject(id));
     else revealCommandObject(id);
     setTraceRequest((old) => ({
@@ -4559,8 +4661,25 @@ export default function Regions({
       Duplicate
     </button>
   );
+  const arrangeCommand =
+    canvasSelection.length > 1
+      ? resolveCommands(
+          commandContextFor(undefined, selectionDetail, canvasSelection),
+          dispatchCommand,
+        ).find((command) => command.id === "selection.arrange-calculation")
+      : undefined;
   const selectionEdits = (
     <>
+      {arrangeCommand && (
+        <button
+          data-command-id={arrangeCommand.id}
+          title={arrangeCommand.unavailable || arrangeCommand.preview}
+          disabled={!!arrangeCommand.unavailable}
+          onClick={() => executeCommand(arrangeCommand)}
+        >
+          Arrange calculation
+        </button>
+      )}
       {foldSelection ? (
         <button
           data-command-id="selection.fold-model"
@@ -4943,6 +5062,21 @@ export default function Regions({
       },
     };
   }
+  const exploreFromInspector = (input: string, output: string) => {
+    if (!finishCommandEdit()) return;
+    setTrialDisplay({ input, output });
+    setXray(undefined);
+    setTraceRequest(undefined);
+    setSelectionDetail(undefined);
+    startVariation(input);
+  };
+  useEffect(() => {
+    if (
+      inspectorId &&
+      (editing || selected !== inspectorId || !p.statements.has(inspectorId))
+    )
+      inspectResultId(undefined);
+  }, [editing, selected, inspectorId, p]);
   const trialPanel = variation && exploration && trialPage !== page && (
     <ExplorationControls
       key={`${exploration.context}:${variation.input}:${shelf.revision}`}
@@ -5004,6 +5138,7 @@ export default function Regions({
         className={`er-app ${dashboard ? "is-dashboard" : ""} ${actionMenu ? "is-command-open" : ""} ${exploration ? "is-exploring" : ""} ${linkDrag ? "is-linking" : ""}`}
         data-theme={theme}
         data-workspace={focusWorkspace ? "focus" : "standard"}
+        data-density={density.density}
         aria-busy={hierarchy.transitioning}
         data-trial={trial || "combined"}
         data-interaction={explicit ? "A" : "B"}
@@ -5301,6 +5436,18 @@ export default function Regions({
             </button>
           </CanvasCommandMenu>
           <CanvasCommandMenu label="View">
+            <WorkspaceModes
+              layout={density}
+              explore={focusWorkspace}
+              toggle={toggleWorkspace}
+              disabled={!!(editing || exploration || gestureActive)}
+              present={() => setPresenting(true)}
+            />
+            {selectedId && (
+              <button onClick={() => setLensId(selectedId)}>
+                Relationship lens
+              </button>
+            )}
             <button onClick={exploreDesigns}>
               <ChartNoAxesCombined size={16} />
               <span>Design Explorer</span>
@@ -5843,6 +5990,9 @@ export default function Regions({
           panels={{
             inspector: panelSide(chrome.preferences.layout, "inspector") && (
               <CanvasInspector
+                plot={choosePlot}
+                openLens={setLensId}
+                explore={exploreFromInspector}
                 page={working}
                 projection={p}
                 id={
@@ -5878,6 +6028,7 @@ export default function Regions({
               <>
                 {panelSide(chrome.preferences.layout, "response") && (
                   <PinnedResults
+                    page={page}
                     ids={pinnedResults}
                     projection={p}
                     previewInput={previewInput}
@@ -6699,16 +6850,74 @@ export default function Regions({
                           !hiddenObjects.has(m.id),
                       )
                       .map((model) => renderCard(model, false))}
-                    {spatial.scene.groups.map((g) => {
+                    {spatial.presentedGroups.map((g) => {
                       if (!g.members.every(hierarchy.visible)) return null;
-                      const bounds = frameBounds(
-                        g.members.flatMap((id) => spatial.frame(id) ?? []),
-                      );
+                      const bounds = spatial.groupBounds(g);
                       return (
                         bounds && (
                           <CanvasGroupView
+                            page={working}
+                            projection={p}
                             key={g.id}
                             group={g}
+                            sectionHeaders={spatial.sectionHeaders(g)}
+                            editCalculation={
+                              g.auto &&
+                              g.layout === "stack" &&
+                              (g.calculation ||
+                                canArrangeCalculation(accepted, g.members))
+                                ? () => {
+                                    if (!beforeModelAction()) return;
+                                    const group = session.scene.groups.find(
+                                      (item) => item.id === g.id,
+                                    );
+                                    if (group)
+                                      setCalculationEdit({
+                                        group,
+                                        page: session.state,
+                                        document: session.document,
+                                      });
+                                  }
+                                : undefined
+                            }
+                            toggleSection={(sectionId) => {
+                              if (!g.calculation || !beforeModelAction())
+                                return;
+                              try {
+                                if (session.document !== acceptedDocument)
+                                  throw Error(
+                                    "The calculation changed. Try folding again.",
+                                  );
+                                const saved = session.scene.groups.find(
+                                  (group) => group.id === g.id,
+                                )?.calculation;
+                                if (!saved) return;
+                                if (
+                                  spatial.focus?.id === g.id &&
+                                  spatial.focus.section === sectionId
+                                ) {
+                                  spatial.clearSectionReveal();
+                                  closeValueTrace();
+                                  return;
+                                }
+                                setCalculationGroup(session, g.id, {
+                                  ...saved,
+                                  sections: saved.sections.map((section) =>
+                                    section.id === sectionId
+                                      ? {
+                                          ...section,
+                                          collapsed: !section.collapsed,
+                                        }
+                                      : section,
+                                  ),
+                                });
+                                setCanvasSelection([]);
+                                setSelected(undefined);
+                                closeValueTrace();
+                              } catch (error) {
+                                setMessage((error as Error).message);
+                              }
+                            }}
                             bounds={bounds}
                             compact={spatial.compact(g)}
                             zoom={zoom}
@@ -7416,6 +7625,11 @@ export default function Regions({
                       />
                     ))}
                     <WorksheetLayer
+                      pinned={pinnedResults}
+                      followNarrative={(id) =>
+                        void revealCanvasObject(id, undefined, true)
+                      }
+                      groups={spatial.scene.groups}
                       page={page}
                       projection={p}
                       original={original}
@@ -7501,6 +7715,8 @@ export default function Regions({
                             editor={editor}
                             skipBlur={skipBlur}
                             commit={commit}
+                            groups={spatial.scene.groups}
+                            groupTab={editingGroup ? groupTab : undefined}
                             paletteOpen={paletteOpen}
                           />
                         ),
@@ -7583,8 +7799,25 @@ export default function Regions({
                             setArtifactFocus({ id: a.id, target: "context" });
                             setSelected(id);
                             setTerm(undefined);
-                          } else if (trials.expand) openValueTrace(id);
-                          else chooseTerm(id, name);
+                          }
+                          if (trials.expand) {
+                            setSelected(id);
+                            setAreaSelection(id);
+                            setCanvasSelection([]);
+                            setTraceRequest(undefined);
+                            const side = panelSide(
+                              chrome.preferences.layout,
+                              "inspector",
+                            );
+                            const dock =
+                              side && chrome.preferences.layout.groups[side];
+                            if (
+                              !dock ||
+                              dock.collapsed ||
+                              dock.active !== "inspector"
+                            )
+                              inspectResultId(id);
+                          } else chooseTerm(id, name);
                         },
                         navigateLink,
                         traceValues: openValueTrace,
@@ -8831,6 +9064,71 @@ export default function Regions({
           <PngBackgroundDialog
             close={() => setPngTarget(undefined)}
             choose={(background) => exportPng(pngTarget, background)}
+          />
+        )}
+        {inspectorId &&
+          selected === inspectorId &&
+          !editing &&
+          p.statements.has(inspectorId) && (
+            <ResultInspector
+              key={inspectorId}
+              page={working}
+              projection={p}
+              id={inspectorId}
+              preview={working !== page}
+              edit={begin}
+              trace={openValueTrace}
+              pin={pinResult}
+              plot={choosePlot}
+              openLens={setLensId}
+              explore={exploreFromInspector}
+              close={() => inspectResultId(undefined)}
+            />
+          )}
+        {lensId && (
+          <RelationshipLens
+            key={lensId}
+            page={working}
+            projection={p}
+            groups={spatial.scene.groups}
+            id={lensId}
+            onViewChange={(view) => {
+              lensView.current = view;
+            }}
+            close={() => setLensId(undefined)}
+          />
+        )}
+        {presenting && (
+          <WorksheetPresentation
+            page={page}
+            projection={accepted}
+            drawing={spatial.drawing}
+            groups={spatial.scene.groups}
+            title={title}
+            close={() => setPresenting(false)}
+          />
+        )}
+        {calculationEdit && (
+          <CalculationEditor
+            document={calculationEdit.document}
+            group={calculationEdit.group}
+            page={calculationEdit.page}
+            close={() => setCalculationEdit(undefined)}
+            save={(calculation, name) => {
+              if (session.document !== calculationEdit.document)
+                throw Error(
+                  "The worksheet changed. Reopen Sections and try again.",
+                );
+              setCalculationGroup(
+                session,
+                calculationEdit.group.id,
+                calculation,
+                name,
+              );
+              setCanvasSelection([]);
+              setSelected(undefined);
+              closeValueTrace();
+            }}
           />
         )}
         {layoutReview && (

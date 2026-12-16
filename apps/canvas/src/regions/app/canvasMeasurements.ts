@@ -24,7 +24,7 @@ export function measureCanvasObjects(
         regionHeight?.(region, rect.height / scale);
       const parts = [
         ...el.querySelectorAll(
-          "math,.er-result,.er-condition,.er-region-error,textarea,.er-data,.er-external-reference,.er-source-caption,.er-record-feedback",
+          "math,.er-result,[data-result-for],.er-condition,.er-region-error,textarea,.er-data,.er-external-reference,.er-source-caption,.er-record-feedback",
         ),
       ].map((part) => part.getBoundingClientRect());
       const note = el.querySelector(".er-note");

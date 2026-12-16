@@ -1,3 +1,8 @@
+import {
+  formatReading,
+  readingText,
+  type NumberFormat,
+} from "./numberFormat.ts";
 import { immutable, ownMap } from "./immutable.ts";
 import {
   scientificBinary,
@@ -380,27 +385,28 @@ export type Calculation = {
   y: number;
   mathVersion?: 2 | 3;
 };
+const numericLiteral = (e: Expression): boolean =>
+  e.kind === "number" || (e.kind === "unary" && numericLiteral(e.expression));
+export const unitExpression = (e: Expression): boolean =>
+  e.kind === "unit" ||
+  (e.kind === "name" && (Object.hasOwn(units, e.name) || e.name === "degC")) ||
+  (e.kind === "binary" &&
+    (e.op === "^"
+      ? unitExpression(e.left) && numericLiteral(e.right)
+      : ["*", "/"].includes(e.op) &&
+        unitExpression(e.left) &&
+        unitExpression(e.right)));
 /** Display assignments quietly; show the result of actual arithmetic, even
  * when it has no variable references (e.g. answer = 2 + 3). */
 export function quantityLiteral(expression: Expression): boolean {
-  const number = (e: Expression): boolean =>
-    e.kind === "number" || (e.kind === "unary" && number(e.expression));
-  const unit = (e: Expression): boolean =>
-    e.kind === "unit" ||
-    (e.kind === "name" &&
-      (Object.hasOwn(units, e.name) || e.name === "degC")) ||
-    (e.kind === "binary" &&
-      (e.op === "^"
-        ? unit(e.left) && number(e.right)
-        : ["*", "/"].includes(e.op) && unit(e.left) && unit(e.right)));
-  if (number(expression)) return true;
+  if (numericLiteral(expression)) return true;
   if (expression.kind === "unary")
     return quantityLiteral(expression.expression);
   return (
     expression.kind === "binary" &&
     ["*", "/"].includes(expression.op) &&
     quantityLiteral(expression.left) &&
-    unit(expression.right)
+    unitExpression(expression.right)
   );
 }
 type CheckedConstraint = Readonly<{
@@ -760,12 +766,19 @@ export function unitLabel(q: Quantity): string {
     .filter(Boolean)
     .join("·");
 }
-export function display(q?: Quantity): string {
-  if (!q) return "—";
+/** Display aliases do not change the canonical units used by worksheet sources and exports. */
+export function readingUnit(q: Quantity) {
+  if (same(q.dimension, [1, 2, -3, 0, -1])) return "V";
+  if (same(q.dimension, [1, 2, -3, 0, -2])) return "Ω";
+  if (same(q.dimension, [0, 0, -1, 0])) return "Hz";
+  return unitLabel(q);
+}
+export function automaticReading(q: Quantity, format?: NumberFormat) {
   const value = q.absolute ? q.value - 273.15 : q.value;
-  if (same(q.dimension, units.Pa.dimension) && Math.abs(value) >= 1e6)
-    return `${Number((value / 1e6).toPrecision(6))} MPa`;
-  return `${Number(value.toPrecision(6))} ${unitLabel(q)}`.trim();
+  return formatReading(value, readingUnit(q), format, true);
+}
+export function display(q?: Quantity, format?: NumberFormat): string {
+  return q ? readingText(automaticReading(q, format)) : "—";
 }
 function collectReferences(e: Expression, out: Set<string>): void {
   if (e.kind === "name") {
@@ -799,7 +812,7 @@ function comparisonDetail(actual: Quantity, bound: Quantity, pass: boolean) {
   // Avoid formatting the usual well-separated samples in study sweeps.
   if (
     Math.abs(delta) >
-      1e-5 * Math.max(Math.abs(actual.value), Math.abs(bound.value)) ||
+      1e-3 * Math.max(Math.abs(actual.value), Math.abs(bound.value)) ||
     display(actual) !== display(bound)
   )
     return;

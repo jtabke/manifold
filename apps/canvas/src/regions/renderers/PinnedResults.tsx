@@ -1,10 +1,11 @@
 import { Pin, X } from "lucide-react";
-import type { Projection } from "../document";
+import type { Page, Projection } from "../document";
 import { isPreviewReading, worksheetReadout } from "../worksheetReadout";
 import "../styles/worksheetReadouts.css";
 
 export function PinnedResults({
   ids,
+  page,
   projection: p,
   previewInput,
   add,
@@ -12,6 +13,7 @@ export function PinnedResults({
   trace,
 }: {
   ids: readonly string[];
+  page: Page;
   projection: Projection;
   previewInput?: string;
   add: (id: string) => void;
@@ -30,7 +32,7 @@ export function PinnedResults({
       {ids.length > 0 && (
         <ul>
           {ids.map((id) => {
-            const read = worksheetReadout(p, id),
+            const read = worksheetReadout(p, id, page),
               label = read?.label ?? "Unavailable result",
               value = read?.text ?? "Unavailable",
               preview = isPreviewReading(p, id, previewInput);

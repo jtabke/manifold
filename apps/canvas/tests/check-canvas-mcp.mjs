@@ -21,6 +21,7 @@ const canvas = {
   inspect: () => ({
     selection: [session.state.regions[0]?.id].filter(Boolean),
     theme,
+    presentation: { mode: "present", density: "compact" },
   }),
   capture: async () => ({
     mimeType: "image/jpeg",
@@ -255,6 +256,18 @@ try {
   assert.equal(capabilities.theme.default, "graphite");
   assert.equal(capabilities.theme.readOnly, true);
   assert.match(
+    capabilities.workspaceModes,
+    /attention\.presentation\.mode.*density/,
+  );
+  assert.deepEqual((await call("inspect_canvas")).attention.presentation, {
+    mode: "present",
+    density: "compact",
+  });
+  await assert.rejects(
+    readonly.call("invalid-density", "inspect_canvas", { density: "compact" }),
+    code("OPERATION_REJECTED"),
+  );
+  assert.match(
     capabilities.theme.description,
     /attention\.theme.*View → Theme/,
   );
@@ -277,6 +290,7 @@ try {
     "classic",
   );
   assert.equal(session.document, beforeRead);
+  assert.match(capabilities.xray, /dependencyRoot.*zoomBand/);
   const { xray } = await readonly.call("trace", "inspect_canvas", {
     xray: { id: accepted.result.aliases.force },
   });

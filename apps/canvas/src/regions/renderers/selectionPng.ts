@@ -12,7 +12,7 @@ const attributes = [
   "data-tool-id",
 ];
 const chrome = [
-  "button:not(.er-result, .er-response-key, .er-folded-value, .nm-object[data-folded] .nm-behavior button)",
+  "button:not(.er-result, .er-inline-unit, .er-response-key, .er-folded-value, .nm-object[data-folded] .nm-behavior button)",
   ".er-live-plot-controls",
   "dialog",
   "iframe",
@@ -30,6 +30,7 @@ const chrome = [
   ".er-data-paging",
   ".er-data-link-tools",
   ".er-reference-menu",
+  ".er-authoring",
   ".er-artifact-controls",
   ".er-artifact-menu",
   ".er-artifact-resize",

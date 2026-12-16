@@ -47,6 +47,7 @@ function content(page: Page) {
         displayUnit,
         equationDisplay,
         equationWidth,
+        numberFormat,
         interfaceHidden,
         requirement,
         provisional,

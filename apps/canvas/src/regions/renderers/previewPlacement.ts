@@ -21,7 +21,7 @@ export function previewPlacement(
     rect,
     ...Array.from(
       canvas.querySelectorAll(
-        ".er-region math,.er-result,.er-condition,.er-note,.er-data,[data-plot-id],[data-model-id],[data-view-id],[data-data-relation-id],.er-spatial-compare",
+        ".er-region math,[data-result-for],.er-condition,.er-note,.er-data,[data-plot-id],[data-model-id],[data-view-id],[data-data-relation-id],.er-spatial-compare",
       ),
       (node) => node.getBoundingClientRect(),
     ).filter(

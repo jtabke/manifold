@@ -3,8 +3,8 @@ import { modelParent } from "./models.ts";
 import type { Page, Point } from "./document.ts";
 export const REGION_STEP = 72;
 /** Room for a normal math line or the authored note’s wrapped lines, plus breathing space. */
-export function regionAdvance(text: string, height = 0) {
-  return Math.max(REGION_STEP, text.split("\n").length * 29 + 24, height + 16);
+export function regionAdvance(text: string, height = 0, step = REGION_STEP) {
+  return Math.max(step, text.split("\n").length * 29 + 24, height + 16);
 }
 /** Find space for a new authored line, leaving every occupied rectangle untouched. */
 export function freeRegionPosition(
@@ -26,6 +26,7 @@ export function freeRegionPosition(
 export function positions(
   page: Page,
   heights: Readonly<Record<string, number>> = {},
+  step = REGION_STEP,
 ): Record<string, Point> {
   let y = page.origin.y;
   const out: Record<string, Point> = {};
@@ -38,6 +39,7 @@ export function positions(
     y += regionAdvance(
       r.text,
       Object.hasOwn(heights, r.id) ? heights[r.id] : 0,
+      step,
     );
   }
   for (const plot of page.plots)

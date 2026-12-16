@@ -27,6 +27,13 @@ assert.deepEqual(
 );
 assert.equal(trace(power).inputs.find((p) => p.id === u).editable, false);
 assert.equal(trace(power).inputs.find((p) => p.id === i).editable, true);
+session.setEquationDisplay(i, {
+  unit: "mA",
+  numberFormat: { mode: "fixed", digits: 1 },
+});
+assert.equal(trace(power, i).source.substitution, "2000.0 mA");
+assert.equal(trace(power, i).source.value.value, 2);
+session.undo();
 assert.deepEqual(
   trace(power, i).edges.map((e) => e.to),
   [power],

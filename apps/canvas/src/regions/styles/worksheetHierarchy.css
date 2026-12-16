@@ -1,0 +1,91 @@
+.er-mode-choices {
+  display: flex;
+  gap: 2px;
+  background: var(--canvas-bg);
+  padding: 3px;
+  border-radius: 7px;
+}
+.er-command-panel .er-mode-choices button {
+  flex: 1;
+  padding: 7px 3px;
+  font-size: 12px;
+  color: var(--canvas-muted);
+}
+.er-command-panel .er-mode-choices [aria-pressed="true"] {
+  background: var(--canvas-accent-tint);
+  color: var(--canvas-accent);
+  font-weight: 600;
+}
+.er-app[data-density="compact"]
+  .er-region[data-kind]:is(
+    [data-kind="quantity"],
+    [data-kind="equation"],
+    [data-kind="constraint"]
+  ) {
+  min-height: 38px;
+  padding-block: 2px;
+}
+.er-app[data-density="compact"] .er-region > .er-math-line {
+  font-size: 21px;
+  min-height: 34px;
+  row-gap: 2px;
+}
+.er-app[data-density="presentation"] .er-region > .er-math-line {
+  font-size: 31px;
+  min-height: 56px;
+}
+.er-app[data-density="presentation"]
+  .er-region
+  :is(.er-condition, .er-calculation-description) {
+  font-size: 16px;
+}
+.er-app[data-density="compact"] .er-region .er-calculation-description {
+  font-size: 13px;
+  line-height: 16px;
+}
+.er-app
+  .er-region[data-worksheet-role="input"]:not([data-trace-row])
+  .er-math-line
+  mn[data-number-input="literal:1"] {
+  color: color-mix(in srgb, var(--canvas-accent) 74%, var(--canvas-text));
+  font-variant-numeric: tabular-nums;
+}
+.er-app
+  .er-region[data-worksheet-role="working"]:not(
+    .is-selected,
+    [data-dependency],
+    [data-trace-row],
+    .er-preview-region
+  )
+  .er-math-line {
+  color: color-mix(in srgb, var(--canvas-text) 76%, var(--canvas-muted));
+}
+.er-app
+  .er-region[data-worksheet-role="result"]
+  .er-result
+  .er-quantity-number {
+  color: var(--canvas-text);
+  font-weight: 600;
+}
+.er-app
+  .er-region[data-worksheet-role="result"]:not([data-calculation-row])
+  .er-result-controls
+  .er-quantity {
+  font-size: 1em;
+}
+.er-app .er-region[data-worksheet-role="result"] .er-result-controls {
+  background: color-mix(in srgb, var(--canvas-accent) 8%, transparent);
+  border-radius: 5px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--canvas-accent) 8%, transparent);
+}
+@media (hover: hover) {
+  .er-app[data-workspace="standard"]
+    .er-region:not(:hover, :focus-within, .is-selected)
+    button.er-worksheet-scrub {
+    opacity: 0;
+  }
+}
+.er-app .er-condition .er-check-distance {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}

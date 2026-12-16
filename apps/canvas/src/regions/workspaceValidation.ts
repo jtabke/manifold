@@ -1,3 +1,4 @@
+import { isNumberFormat } from "../notebook/numberFormat.ts";
 import { lookupSource } from "./indexedInputs.ts";
 import { validateIndexedBindings } from "./indexedBindings.ts";
 import { validateIndexedLinks } from "./indexedLinks.ts";
@@ -108,6 +109,7 @@ export function validateWorkspaceData(
   )
     fail();
   const p = value.page;
+  if (p.numberFormat !== undefined && !isNumberFormat(p.numberFormat)) fail();
   if (
     p.title !== undefined &&
     (typeof p.title !== "string" ||
@@ -145,6 +147,7 @@ export function validateWorkspaceData(
           typeof r.interfaceHidden === "boolean") &&
         (r.equationDisplay === undefined ||
           isEquationDisplayMode(r.equationDisplay)) &&
+        (r.numberFormat === undefined || isNumberFormat(r.numberFormat)) &&
         (r.equationWidth === undefined || isEquationWidth(r.equationWidth)) &&
         (r.displayUnit === undefined ||
           (typeof r.displayUnit === "string" && r.displayUnit.length <= 60)),

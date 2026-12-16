@@ -44,11 +44,20 @@ for (const ref of refs)
 assert.equal(freeNoteAlias("Q_check", upper, bindings), "Q_check_2");
 assert.deepEqual(noteReferences("{{Q}}", {}), []);
 assert.deepEqual(noteReferences("constructor then __proto__", {}), []);
-const get = (id) => worksheetReadout(project(s.state), id);
+const get = (id) => worksheetReadout(project(s.state), id, s.state);
 const expression = add("2 * 5 W");
 assert.equal(get(expression).label, "2 * 5 W");
 assert.equal(get(expression).text, "10 W");
 assert.equal(get(input).text, "7.5 kPa");
+s.setEquationDisplay(input, {
+  unit: "kPa",
+  numberFormat: { mode: "fixed", digits: 3 },
+  worksheetFormat: { mode: "fixed", digits: 1 },
+});
+assert.equal(get(input).text, "7.500 kPa");
+assert.equal(get(expression).text, "10.0 W");
+s.undo();
+assert.equal(get(expression).text, "10 W");
 assert.equal(get(flow).text, "7.697 L/s");
 assert.deepEqual([get(limit).label, get(limit).text], ["Q ≥ 6 L/s", "met"]);
 assert.deepEqual([get(upper).label, get(upper).text], ["Q < 7 L/s", "not met"]);

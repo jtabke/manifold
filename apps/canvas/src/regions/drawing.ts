@@ -4,7 +4,7 @@ import { rendererViews } from "./rendererViews.ts";
 import { isCurve, MAX_SPLINE_POINTS } from "./drawingCurves.ts";
 import type { RegionSession, Point } from "./document.ts";
 import { drawingGeometry } from "./drawingGeometry.ts";
-import { detachMember } from "./canvasScene.ts";
+import { removeSceneMembers } from "./canvasScene.ts";
 import { sameJson } from "./immutableJson.ts";
 import {
   validateDrawingScale,
@@ -362,23 +362,21 @@ export function deleteDrawings(
   ids: string[],
   expected = session.document,
 ) {
-  if (
-    session.scene.groups.some((group) =>
-      group.members.some((id) => ids.includes(id)),
-    )
-  ) {
+  const scene = session.scene;
+  const targets = new Set([
+    ...ids,
+    ...drawings(expected)
+      .filter((e) => ids.includes(e.id))
+      .map((e) => e.view.id),
+  ]);
+  const next = removeSceneMembers(scene, targets);
+  if (!sameJson(next, scene)) {
     f.assert(
       session.document === expected,
       "Drawing changed; start the edit again",
     );
     session.atomic((staged) => {
-      staged.setScene((scene) => ({
-        ...scene,
-        groups: ids.reduce(
-          (groups, id) => detachMember(groups, id),
-          scene.groups,
-        ),
-      }));
+      staged.setScene(() => next);
       deleteDrawings(staged, ids);
     });
     return;

@@ -14,6 +14,7 @@ import {
   references,
   relationGlyph,
   quantityLiteral,
+  unitExpression,
   type Statement,
   type Expression,
 } from "../../notebook/math";
@@ -27,7 +28,9 @@ import {
   type Scrub,
 } from "../interaction/useNumberScrub";
 import { mathSource, caretInSpan, type SourceSpan } from "../editing";
-import { sourceSpans } from "../editing";
+import { greekLetters } from "../../notebook/nameNotation";
+import type { NumberFormat } from "../../notebook/numberFormat";
+import { fullWorksheetValue, worksheetReading } from "../worksheetDisplayUnit";
 import { WorksheetRadical } from "./WorksheetRadical";
 
 const m = (
@@ -35,17 +38,81 @@ const m = (
   children: ReactNode,
   props: Record<string, unknown> = {},
 ) => React.createElement(tag, props, children);
-export function MathName({ name }: { name: string }) {
-  return m("math", notation(name), { className: "er-typeset-math" });
+export function FormattedQuantity({
+  q,
+  label,
+  format,
+  renderNumber,
+  renderUnit,
+}: {
+  q?: Quantity;
+  label?: string;
+  format?: NumberFormat;
+  renderNumber?: (number: string) => ReactNode;
+  renderUnit?: (unit: string) => ReactNode;
+}) {
+  const { number, unit } = worksheetReading(q, label, format);
+  return (
+    <span
+      className="er-quantity"
+      title={q ? `Full precision: ${fullWorksheetValue(q, label)}` : undefined}
+    >
+      {renderNumber ? (
+        renderNumber(number)
+      ) : (
+        <span className="er-quantity-number">{number}</span>
+      )}
+      {unit && " "}
+      {renderUnit
+        ? renderUnit(unit)
+        : unit && <span className="er-quantity-unit">{unit}</span>}
+    </span>
+  );
 }
-function notation(name: string): ReactNode {
+
+export function MathName({ name }: { name: string }) {
+  return m("math", notation(name), {
+    className: "er-typeset-math",
+    "aria-label": name,
+  });
+}
+function notation(
+  name: string,
+  componentProps?: (offset: number, length: number) => Record<string, unknown>,
+): ReactNode {
+  // Bare pi can be a legacy variable, distinct from the scientific constant.
+  // Empty components are legal: don't hide leading or trailing underscores.
+  if (name === "degC") return m("mi", "°C");
   const parts = name.split("_");
-  return parts.length > 1
-    ? m("msub", [
-        m("mi", parts[0], { key: "a" }),
-        m("mi", parts.slice(1).join(""), { key: "b" }),
-      ])
-    : m("mi", name === "degC" ? "°C" : name);
+  if (name === "pi" || parts.includes("")) return m("mi", name);
+  const token = (part: string, offset: number) => {
+    const greek = Object.hasOwn(greekLetters, part);
+    return m("mi", greek ? greekLetters[part] : part, {
+      key: offset,
+      mathvariant: greek && /^[A-Z]/.test(part) ? "normal" : undefined,
+      ...(parts.length > 1 && componentProps?.(offset, part.length)),
+    });
+  };
+  const base = token(parts[0], 0);
+  if (parts.length === 1) return base;
+  const sub = [];
+  let offset = parts[0].length + 1;
+  for (const part of parts.slice(1)) {
+    // Keep subsequent separators visible: x_a_b and x_ab must differ.
+    if (sub.length)
+      sub.push(
+        m("mtext", "_", {
+          key: offset - 1,
+          ...componentProps?.(offset - 1, 1),
+        }),
+      );
+    sub.push(token(part, offset));
+    offset += part.length + 1;
+  }
+  return m("msub", [
+    base,
+    sub.length === 1 ? sub[0] : m("mrow", sub, { key: "sub" }),
+  ]);
 }
 type MathLineProps = Omit<
   Parameters<typeof MathLineContent>[0],
@@ -117,6 +184,7 @@ export function MathLine(props: MathLineProps) {
     props.directEdit,
     props.selectOnClick,
     props.inspectSymbols,
+    props.alignLiteral,
     props.highlightExpression,
     props.trace,
     props.traceValues,
@@ -192,6 +260,7 @@ function sourceAtPoint(
   );
 }
 function MathLineContent({
+  alignLiteral,
   statement,
   text,
   choose,
@@ -211,6 +280,7 @@ function MathLineContent({
   linkSources,
   onSymbol,
 }: {
+  alignLiteral?: boolean;
   statement: Statement;
   text: string;
   choose: (name: string) => void;
@@ -297,7 +367,6 @@ function MathLineContent({
     };
   }, []);
   useLayoutEffect(cancelSelection, [text, nativeEdit]);
-  const spans = sourceSpans(text);
   let number = 0;
   const source = mathSource(statement, text);
   const sourceProps = (span?: SourceSpan) =>
@@ -322,9 +391,20 @@ function MathLineContent({
     substitute = true,
     span?: SourceSpan,
   ): ReactNode => {
+    const typeset = () =>
+      notation(
+        name,
+        span &&
+          ((offset, length) =>
+            sourceProps({
+              start: span.start + offset,
+              end: span.start + offset + length,
+            })),
+      );
     const term =
       (substitute || statement.relation !== "=") && trace?.terms[name];
     if (term && span) {
+      const reading = term.substitution ?? display(term.value);
       const active = trace?.active === term.id;
       const attrs = {
         ...sourceProps(span),
@@ -340,39 +420,36 @@ function MathLineContent({
           "mrow",
           numberControl(
             `trace:${term.id}:${span.start}`,
-            `Vary ${name} in ${statement.name}: ${display(term.value)}`,
-            display(term.value),
+            `Vary ${name} in ${statement.name}: ${reading}`,
+            reading,
             { scrub, edit: () => choose(name) },
             "Drag to vary its source · arrow keys to nudge",
           ),
           attrs,
         );
-      return m(
-        "mrow",
-        traceValues ? m("mtext", display(term.value)) : notation(name),
-        {
-          ...attrs,
-          className: "er-term",
-          role: "button",
-          tabIndex: 0,
-          "aria-label": `Trace ${name} in ${statement.name}: ${display(term.value)}`,
-          onClick: (e: React.MouseEvent) => {
+      return m("mrow", traceValues ? m("mtext", reading) : typeset(), {
+        ...attrs,
+        className: "er-term",
+        role: "button",
+        tabIndex: 0,
+        "aria-label": `Trace ${name} in ${statement.name}: ${reading}`,
+        onClick: (e: React.MouseEvent) => {
+          e.stopPropagation();
+          choose(name);
+        },
+        onKeyDown: (e: React.KeyboardEvent) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
             e.stopPropagation();
             choose(name);
-          },
-          onKeyDown: (e: React.KeyboardEvent) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              e.stopPropagation();
-              choose(name);
-            }
-          },
+          }
         },
-      );
+      });
     }
     // Resolved names can switch focus; an unresolved name must never jump
     // to a guessed definition.
-    if (trace) return m("mrow", notation(name), sourceProps(span));
+    if (trace)
+      return m("mrow", typeset(), { ...sourceProps(span), "aria-label": name });
     const id =
       resolved?.sources[name]?.length === 1
         ? resolved.sources[name][0]
@@ -401,8 +478,9 @@ function MathLineContent({
           ],
           { key: "q" },
         ),
-        m("mtext", name === "T_inf" ? "T∞" : name, {
+        m("mrow", name === "T_inf" ? m("mtext", "T∞") : notation(name), {
           key: "n",
+          "aria-label": name,
           className: "er-term-caption",
         }),
       ]);
@@ -411,7 +489,7 @@ function MathLineContent({
           mathvariant: "normal",
           ...sourceProps(span),
         })
-      : m("mrow", notation(name), {
+      : m("mrow", typeset(), {
           className: `er-term ${highlight === name || highlights?.has(name) ? "is-linked" : ""}`,
           "data-symbol": name,
           title: selectOnClick
@@ -440,7 +518,10 @@ function MathLineContent({
               return;
             }
             if (onSymbol?.(name)) return;
-            if (directEdit && span) editAt(span, e.currentTarget, e.clientX);
+            if (directEdit && span)
+              edit(
+                sourceAtPoint(e.currentTarget, e.clientX, e.clientY) ?? span,
+              );
             else choose(name);
           },
           onKeyDown: (e: React.KeyboardEvent) => {
@@ -457,17 +538,23 @@ function MathLineContent({
   const expression = (e: Expression): ReactNode => {
     const mapped = source.expressions.get(e)!;
     if (e.kind === "number") {
-      const span = spans[number++];
+      number++;
+      const { span } = mapped;
+      // Preserve authored zeros and exponent notation. A Unicode power already
+      // sits inside msup; use its ordinary digit rather than raising it twice.
+      const token = text.slice(span.start, span.end);
+      const literal =
+        !token || token === "²" || token === "³" ? String(e.value) : token;
       if (trace) {
         const port = trace.definition;
         if (!port?.editable || number !== 1 || !scrub)
-          return m("mn", e.value, sourceProps(mapped.span));
+          return m("mn", literal, sourceProps(mapped.span));
         return m(
           "mrow",
           numberControl(
             "trace-source",
-            `Vary ${port.name}: ${display(port.value)}`,
-            e.value,
+            `Vary ${port.name}: ${port.substitution ?? display(port.value)}`,
+            literal,
             { scrub, edit: () => choose(port.name) },
             "Drag to vary its source · arrow keys to nudge",
           ),
@@ -476,7 +563,7 @@ function MathLineContent({
       }
       return m(
         "mrow",
-        numberControl(`literal:${number}`, `Edit value ${e.value}`, e.value, {
+        numberControl(`literal:${number}`, `Edit value ${literal}`, literal, {
           scrub: nativeEdit ? undefined : number === 1 ? scrub : undefined,
           edit: (element, point) =>
             directEdit ? editAt(mapped.span, element, point?.x) : edit(span),
@@ -598,10 +685,14 @@ function MathLineContent({
       );
     return m("mrow", [
       m("mrow", child(e.left), { key: "l" }),
-      m("mo", e.op === "*" ? "·" : e.op === "-" ? "−" : e.op, {
-        key: "o",
-        ...sourceProps(mapped.operator),
-      }),
+      e.op === "*" &&
+      mapped.operator?.start === mapped.operator?.end &&
+      unitExpression(e.right)
+        ? m("mspace", null, { key: "o", width: "0.2em" })
+        : m("mo", e.op === "*" ? "·" : e.op === "-" ? "−" : e.op, {
+            key: "o",
+            ...sourceProps(mapped.operator),
+          }),
       m("mrow", child(e.right, true), { key: "r" }),
     ]);
   };
@@ -622,12 +713,26 @@ function MathLineContent({
     m("mrow", [
       ...(!statement.anonymous
         ? [
-            m("mrow", symbol(statement.name, false, source.name), { key: "n" }),
-            m("mo", relationGlyph(statement.relation), {
-              key: "r",
-              ...sourceProps(source.relation),
-            }),
+            trace?.substitutionLine
+              ? m("mphantom", notation(statement.name), {
+                  key: "n",
+                  "aria-hidden": true,
+                })
+              : m("mrow", symbol(statement.name, false, source.name), {
+                  key: "n",
+                }),
+            m(
+              "mo",
+              trace?.substitutionLine ? "≈" : relationGlyph(statement.relation),
+              {
+                key: "r",
+                ...sourceProps(source.relation),
+              },
+            ),
           ]
+        : []),
+      ...(alignLiteral
+        ? [m("mspace", null, { key: "pad", "data-literal-pad": "" })]
         : []),
       m("mrow", expression(statement.expression), {
         key: "e",

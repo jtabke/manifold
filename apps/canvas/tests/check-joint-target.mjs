@@ -71,7 +71,7 @@ function replay(page, solution) {
   );
   assert.equal(match.checks[0].id, check);
   assert.equal(match.checks[0].pass, false);
-  assert.equal(match.checks[0].margin, "0.5 W over");
+  assert.equal(match.checks[0].margin, "500 mW over");
   const working = replay(trial, match);
   assert.equal(project(working).solved.values.get("factor").value, 1);
   const [near] = search({ inputs: inputs.slice(0, 1) }).solutions;

@@ -94,7 +94,8 @@ import { noteReferences } from "./noteReferences.ts";
 import { PageEdit } from "./pageEdits.ts";
 import { readScene, sceneCommands } from "./sceneRecords.ts";
 import {
-  detachMember,
+  removeGroupMembers,
+  duplicateCalculations,
   type CanvasScene,
   type Viewpoint,
 } from "./canvasScene.ts";
@@ -178,10 +179,12 @@ import {
 import {
   isEquationDisplayMode,
   isEquationWidth,
+  validateFormatChange,
   type EquationDisplayEdit,
   type EquationDisplayMode,
 } from "./equationDisplay.ts";
 import { worksheetDisplayUnit } from "./worksheetDisplayUnit.ts";
+import type { NumberFormat } from "../notebook/numberFormat.ts";
 export type Point = { x: number; y: number };
 export type Region = {
   id: string;
@@ -194,6 +197,7 @@ export type Region = {
   displayUnit?: string;
   equationDisplay?: EquationDisplayMode;
   equationWidth?: number;
+  numberFormat?: NumberFormat;
   data?: CsvData;
   indexedCsv?: IndexedCsv;
   indexedView?: IndexedCsvView;
@@ -235,6 +239,7 @@ export type Plot = {
   at?: Point;
 };
 export type Page = {
+  numberFormat?: NumberFormat;
   title?: string;
   regions: Region[];
   contexts: Context[];
@@ -1045,7 +1050,16 @@ export class RegionSession {
           if (context[key][region.id] !== undefined)
             context[key][id] = rewrite(context[key][region.id], region.id);
     }
-    this.apply(next);
+    const groups = duplicateCalculations(this.scene.groups, mapping);
+    if (groups.length) {
+      this.atomic((staged) => {
+        staged.apply(next);
+        staged.setScene((scene) => ({
+          ...scene,
+          groups: [...scene.groups, ...groups],
+        }));
+      });
+    } else this.apply(next);
     return [...mapping.values()];
   }
   renameDocument(value: string) {
@@ -2015,8 +2029,14 @@ export class RegionSession {
     }
   }
   setEquationDisplay(id: string, changes: EquationDisplayEdit) {
-    const { mode, width, unit } = changes;
-    if (mode === undefined && width === undefined && unit === undefined)
+    const { mode, width, unit, numberFormat, worksheetFormat } = changes;
+    validateFormatChange(numberFormat);
+    validateFormatChange(worksheetFormat);
+    if (
+      [mode, width, unit, numberFormat, worksheetFormat].every(
+        (v) => v === undefined,
+      )
+    )
       throw Error("Specify an equation display change.");
     if (mode !== undefined && !isEquationDisplayMode(mode))
       throw Error("Choose a valid equation display mode.");
@@ -2039,6 +2059,10 @@ export class RegionSession {
       throw Error("An unnamed result has no name to display.");
     const edit = new PageEdit(this.state),
       region = edit.region(id)!;
+    if (numberFormat === null) delete region.numberFormat;
+    else if (numberFormat) region.numberFormat = { ...numberFormat };
+    if (worksheetFormat === null) delete edit.page.numberFormat;
+    else if (worksheetFormat) edit.page.numberFormat = { ...worksheetFormat };
     if (mode === "full") delete region.equationDisplay;
     else if (mode !== undefined) region.equationDisplay = mode;
     if (width === null) delete region.equationWidth;
@@ -2055,6 +2079,10 @@ export class RegionSession {
       this.convertPlotLimits(edit, id, region.displayUnit);
     }
     if (
+      old.numberFormat?.mode !== region.numberFormat?.mode ||
+      old.numberFormat?.digits !== region.numberFormat?.digits ||
+      this.state.numberFormat?.mode !== edit.page.numberFormat?.mode ||
+      this.state.numberFormat?.digits !== edit.page.numberFormat?.digits ||
       old.equationDisplay !== region.equationDisplay ||
       old.equationWidth !== region.equationWidth ||
       old.displayUnit !== region.displayUnit
@@ -2293,10 +2321,7 @@ export class RegionSession {
         return {
           ...scene,
           tools,
-          groups: [...removed].reduce(
-            (groups, target) => detachMember(groups, target),
-            scene.groups,
-          ),
+          groups: removeGroupMembers(scene.groups, removed),
           ...(scene.closed
             ? { closed: scene.closed.filter((target) => !removed.has(target)) }
             : {}),

@@ -172,12 +172,14 @@ import {
 } from "./visualization.ts";
 import { measurementOptions, measurementSeries } from "./plotMeasurements.ts";
 import { unitLabel } from "../notebook/math.ts";
+import { completions, previewEquation } from "./worksheetAuthoring.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import { modelParameterControls } from "./modelParameterControls.ts";
 import { planWorkspace } from "./workspaceLayout.ts";
-import { inspectSelection } from "./canvasInspector.ts";
+import { inspectResult } from "./canvasInspector.ts";
 import { canvasXray } from "./canvasXray.ts";
+import { lensDirections, relationshipLens } from "./relationshipLens.ts";
 import {
   MODEL_EXTERIORS,
   MODEL_ICONS,
@@ -195,6 +197,9 @@ import {
   exteriorSources,
 } from "./modelExteriorView.ts";
 import { positions } from "./pageLayout.ts";
+import { insertCalculationRow } from "./calculationEntry.ts";
+import { calculationSummary } from "./calculationSummary.ts";
+import { arrangeCalculation, setCalculationGroup } from "./calculationGroup.ts";
 import { numericCell, readCsv } from "./dataSources.ts";
 import {
   deleteSelection,
@@ -216,6 +221,7 @@ import { ANALYSIS_RENDERER } from "./modelAnalysis.ts";
 import { createModelAnalysis } from "./modelAnalysisCommands.ts";
 import {
   EQUATION_DISPLAY_MODES,
+  validateFormatChange,
   MIN_EQUATION_WIDTH,
   MAX_EQUATION_WIDTH,
   isEquationDisplayMode,
@@ -238,6 +244,39 @@ export type AssistantCanvasPort = {
   capture: (args: unknown) => Promise<CanvasImage>;
 };
 const string = { type: "string", minLength: 1, maxLength: 160 };
+const groupMembers = {
+  type: "array",
+  minItems: 2,
+  maxItems: 128,
+  uniqueItems: true,
+  items: string,
+};
+const calculationLabel = (maxLength: number) => ({
+  type: "string",
+  maxLength,
+  pattern: "\\S",
+  not: { pattern: "[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]" },
+});
+const formatChange = {
+  anyOf: [
+    ...[["fixed"], ["significant", "engineering", "scientific"]].map(
+      (modes) => ({
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          mode: { enum: modes },
+          digits: {
+            type: "integer",
+            minimum: modes[0] === "fixed" ? 0 : 1,
+            maximum: 15,
+          },
+        },
+        required: ["mode", "digits"],
+      }),
+    ),
+    { type: "null" },
+  ],
+};
 const worksheetModelIds = {
   type: "array",
   maxItems: 256,
@@ -404,16 +443,79 @@ const definitions = {
     },
     required: ["placements"],
   },
+  insertCalculationRow: {
+    properties: { after: string, region: string },
+    required: ["after", "region"],
+  },
+  arrangeCalculation: {
+    properties: { members: groupMembers },
+    required: ["members"],
+  },
+  setCalculationGroup: {
+    properties: {
+      group: string,
+      name: calculationLabel(80),
+      collapsed: { type: "boolean" },
+      calculation: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          sections: {
+            type: "array",
+            minItems: 1,
+            maxItems: 128,
+            items: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                id: {
+                  type: "string",
+                  pattern: "^[a-z][a-zA-Z0-9-]{0,100}$",
+                  not: { enum: ["constructor", "prototype"] },
+                },
+                name: calculationLabel(80),
+                members: { ...groupMembers, minItems: 1 },
+                collapsed: { type: "boolean" },
+              },
+              required: ["id", "name", "members"],
+            },
+          },
+          important: { ...groupMembers, minItems: 0 },
+          narrative: {
+            type: "array",
+            maxItems: 1024,
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["row", "kind", "text"],
+              properties: {
+                row: string,
+                kind: {
+                  type: "string",
+                  enum: ["explanation", "assumption", "conclusion", "citation"],
+                },
+                text: { type: "string", minLength: 1, maxLength: 800 },
+                values: { type: "array", items: string, maxItems: 8 },
+                target: string,
+              },
+            },
+          },
+          descriptions: {
+            type: "object",
+            maxProperties: 128,
+            propertyNames: string,
+            additionalProperties: calculationLabel(240),
+          },
+        },
+        required: ["sections", "descriptions"],
+      },
+    },
+    required: ["group", "calculation"],
+  },
   groupObjects: {
     properties: {
       name: { type: "string", minLength: 1, maxLength: 80 },
-      members: {
-        type: "array",
-        minItems: 2,
-        maxItems: 128,
-        uniqueItems: true,
-        items: string,
-      },
+      members: groupMembers,
       layout: { enum: ["row", "stack"] },
     },
     required: ["name", "members", "layout"],
@@ -799,6 +901,8 @@ const definitions = {
     properties: {
       region: string,
       mode: { enum: EQUATION_DISPLAY_MODES },
+      numberFormat: formatChange,
+      worksheetFormat: formatChange,
       width: {
         anyOf: [
           {
@@ -816,6 +920,8 @@ const definitions = {
       { required: ["mode"] },
       { required: ["width"] },
       { required: ["unit"] },
+      { required: ["numberFormat"] },
+      { required: ["worksheetFormat"] },
     ],
   },
   setResultDisplayUnit: {
@@ -839,6 +945,12 @@ export function assistantCapabilities() {
         "Pass candidates.assumptionDiscovery with candidates.robustSearch settings plus expansion, a positive fraction of the nominal input width to probe beyond each bound. Replay attention.candidateShelf.assumptionDiscovery and scenarioIds with the exact trial exploration without focus if needed. Inspect reference for the best design found inside the bounds. Follow alternatives.items and measurements.items with offset and limit. Each alternative reports one bound changed from before to after, with other inputs allowed to move inside their bounds. Measurements scale one deviation range at the fixed reference. A null scale means no observed switch. Report partial results. Neither a miss nor an observed switch proves a limit. Replay reference or any alternative's exploration with the original candidates.robustness settings and use exploration.trial.keepInputs for a reviewed saveScenario.",
       coordinates:
         "Canvas/world pixels, not screen pixels. Use inspect_canvas for representation IDs, geometry, invocation point, viewport and scene. placeObjects uses representation IDs; drawing operations use drawing object IDs. New drawings use local points relative to at. Curves require three points (start, control, end); splines interpolate 2–128 knots. Other non-ink shapes require exactly two points; text is visual annotation, not engineering source. Optional connector start/end anchors use {drawing: object ID or creation alias, u, v} and must target live rectangle/ellipse drawings. Group only objects in the same worksheet scope. Grouping preserves positions; use placeObjects to arrange members. createAnalysis creates a scalar-model sweep in the input port's declared units, but its result requires the user's explicit Compute action after approval. No computation is executed.",
+      calculationEntry:
+        "To continue a calculation, read inspect_canvas.scene.groups for member order and section IDs. Batch createEquation with as and insertCalculationRow with after (member ID) and region ($alias or ungrouped worksheet row ID in that scope). The new row follows after in the same section. To step through values read inspect_workspace source in member order and use updateEquation by ID. Keyboard focus is personal.",
+      calculationNarrative:
+        "In setCalculationGroup include calculation.narrative to replace ordered blocks (omit to preserve, [] clears). Each {row,kind,text,values?,target?} follows a member row; max 8 per row. For explanation, assumption, conclusion or citation use plain text with {{1}}, {{2}}, … indexing values (up to eight group quantity IDs, all must appear). Link a source via target: existing region ID (including notes/tables), plot ID or drawings[].id. Read inspect_canvas.scene.groups[].calculation.narrative.",
+      calculationGroups:
+        "Read inspect_canvas.calculationSummaries for live inputs, outputs and check counts by group. In setCalculationGroup use optional collapsed:true to summarize or false to show work, and calculation.important for distinct starred member IDs. Omit important to preserve or send [] for automatic inputs and terminal results. Use arrangeCalculation with members (2–128 distinct worksheet region IDs or creation aliases in one scope) to align inputs, equations and checks in dependency order. Select ungrouped rows or exactly one whole group. Read inspect_canvas.scene.groups for ordered members, id, name, layout, auto and calculation; objects[].at gives saved positions. Automatic stacks adapt to rendered heights. For an automatic worksheet stack use setCalculationGroup with group (ID) and the complete calculation. Include name to change the group title (trimmed, single line, 1–80 characters); omit it to keep the title. Existing calculations remain editable if a row becomes a note or draft. Supply sections with unique stable id, name, members and optional collapsed (true hides rows). Nonempty sections must cover every member exactly once in group order. Supply descriptions keyed by member ID, or {} to clear. Use nonblank single-line labels. Use placeObjects with the same offset for each member to move together, or ungroupObjects with group ID to detach.",
       requestFocus:
         "In built-in chat, attached canvas selection IDs identify the objects the user chose for this request. They may differ from attention.selection. Resolve them with inspect_canvas or inspect_workspace before proposing changes. Drafts and attachments are personal and cannot be set by tools. Focus grants no permissions.",
       theme: {
@@ -851,10 +963,14 @@ export function assistantCapabilities() {
       },
       editReview:
         "In built-in Review edits mode, prepare_edit returns a pending proposal. Use review.changedIds for edits and review.effectIds for downstream effects. Read diff.regions, diff.models, diff.canvas, diff.margins and validation.issues by ID. Read impact for additional affected plots and worksheet models with before and after summaries. These are worksheet projections, not sampled curves or new computation results. Canvas navigation and highlighted objects are personal. Only the user can apply or dismiss this review. Reinspect the accepted document with inspect_workspace or inspect_canvas before a follow-up. Edit without review returns applied on success. External MCP proposals have separate permissions and proposal_status.",
+      workspaceModes:
+        "Read inspect_canvas attention.presentation.mode (worksheet, explore or present), density (compact, comfortable or presentation), inspector and relationshipLens. These personal display controls and printing are human-owned; inspect_workspace reads worksheet values, inspect_canvas.scene.groups supplies sections, descriptions, highlights and narrative, and inspector and xray follow sources without changing the view. Use setCalculationGroup to edit saved calculation content.",
       tabs: "inspect_canvas reports the user's personal canvas tabs in attention.tabs. Pass tabIds with one or two open IDs to read or compare their model scopes, selections, cameras and member IDs using standard object pagination. Use inspector or inspect_plot on the returned IDs and edit the shared worksheet by ID. Dashboard tabs report ordered model IDs and paged connections. Inspect attention.presentation for zoomBand and detailOverrides. Use setWorksheetModelAppearance for saved exteriors. Personal navigation, dashboard layout and zoom stay with the user.",
+      authoring:
+        "Pass authoring:{text,id?,caret?} to inspect_canvas to preview your own worksheet equation in the active scenario, optionally replacing a region by ID. caret is a zero-based UTF-16 offset, default end. Read result, pass, error, location, completion.expectedUnit and completion.items with variable IDs, values and descriptions. Replace [completion.start,completion.end) with an item's insert. This is a calculation preview, not approval or edit validation. Use the existing reviewed createEquation or updateEquation workflow. Personal unsaved drafts are private.",
       inspector:
-        "Pass inspector: {id} to inspect_canvas for an input, equation, check, live plot or worksheet model. Inspect related IDs, readouts, checks, and fold state in the accepted worksheet. Use inspector.pagination.hasMore with offset and limit for related rows. Trace by inspecting a related ID. Use inspect_workspace for full source, updateEquation for worksheet edits, setPlotMathFolded and setWorksheetModelFolded for disclosure. Panel visibility, pins and navigation are personal.",
-      xray: "Pass xray: {id} to inspect_canvas to trace a worksheet input, equation, check, plot or worksheet model through folded math in the accepted scenario. Read xray.rows for IDs, roles, direct links, values, diagnostics and check results. Follow xray.pagination.hasMore with offset and limit. Inspect another row by ID to follow it. Hover and display are personal. Use inspect_workspace for full source and the usual reviewed edit operations to change definitions or folding.",
+        "Pass inspector: {id} to inspect_canvas for an input, equation, check, live plot or worksheet model. Read source.text, source.quantity and related IDs in the accepted worksheet. For equations substitute direct input values; governing inputs include indirect quantities. Use explorable inputs with exploration or createPlot. Checks include downstream results, pass and margin (text and signed base quantity; null if unavailable). Inspect fold state for plots and models. Use inspector.pagination.hasMore with offset and limit for related rows. Trace by inspecting a related ID. Use inspect_workspace for full source, updateEquation for worksheet edits, setPlotMathFolded and setWorksheetModelFolded for disclosure. Panel visibility, pins and navigation are personal.",
+      xray: "Pass xray: {id} to inspect_canvas to trace a worksheet input, equation, check, plot or worksheet model through folded math in the accepted scenario. Read xray.rows for IDs, roles, direct links, values, diagnostics and check results. For a worksheet row, add xray.direction (upstream, downstream or both) for the temporary relationship lens. Pass attention.presentation.relationshipLens as xray to replay an open lens. Read level, group, shared and sources on the root and rows. Follow xray.pagination.hasMore with offset and limit. Inspect another row by ID to follow it. Read attention.presentation for overlay, dependencyRoot and zoomBand. In overview, automatic equation summaries show name and value. For an equation, input and equation rows are upstream; consumer and dependent check rows are downstream. Hover, selection, overlay and zoom are personal. Use inspect_workspace for full source and the usual reviewed edit operations to change definitions or folding.",
       layout:
         "Pass layout: {} to inspect_canvas for a read-only preview of organizeWorkspace. Pass the same optional scope (worksheet model ID, omitted for root) and width (320–5000 world pixels) to either. layout.items follows object pagination and includes role, fixed, current geometry and proposed coordinates for each move. Inspect every page. Items with folded: true stay hidden and are arranged after visible details. Manually placed objects and groups stay fixed. Omit at when creating movable equations, notes, plots and worksheet models. Finish a new composition with organizeWorkspace in the same batch. Use placeObjects for explicit coordinates.",
       plotModel:
@@ -945,7 +1061,7 @@ export function assistantCapabilities() {
       deletion:
         "Use deleteObjects to remove a selection of worksheet regions, drawing objects (use drawings[].id, not view), and live worksheet plots in one edit. Live dependencies outside the selection block the batch. Pass deletionIds to inspect_canvas to list the blockers before proposing a change. Do not use it to delete computed evidence or collapse a view.",
       worksheetPresentation:
-        "Inspect equationDisplay and equationWidth on worksheet regions (omitted means full and Auto). Use setEquationDisplay to set mode (full, name-value, value), width in canvas pixels (null for Auto), or unit (empty string for Automatic). setResultDisplayUnit also changes units alone. Use compatible units only; a dimensionless result cannot display a length unit. These edits leave equation source and base quantities unchanged.",
+        "Inspect worksheet.numberFormat (default: significant, 4 digits) and regions[].numberFormat (omitted inherits), equationDisplay and equationWidth (omitted means full and Auto). Use setEquationDisplay with a scalar region ID to set mode (full, formula for formula only, expanded for substitution, name-value, value), width in canvas pixels (null for Auto), unit (empty string for Automatic), numberFormat for this equation or worksheetFormat for the worksheet default. For either format use {mode: significant, scientific or engineering, digits: 1–15} or {mode: fixed, digits: 0–15 decimal places}; null resets that level. setResultDisplayUnit also changes units alone. Use compatible units only; a dimensionless result cannot display a length unit. These edits leave equation source and base quantities unchanged.",
       images:
         "Use look_at_canvas with id or up to 16 ids of visible representations and optional background (white by default, or dark) for a read-only image. Clipboard and download are local user actions, not agent tools.",
       exports:
@@ -1783,6 +1899,7 @@ export function summarizeCanvas(
     "csvBin",
     "measurement",
     "layout",
+    "authoring",
     "inspector",
     "xray",
     "plotModel",
@@ -2354,9 +2471,54 @@ export function summarizeCanvas(
     total,
     hasMore: end < total,
   });
+  let authoring;
+  if (Object.hasOwn(options, "authoring")) {
+    const request = object(options.authoring);
+    fields(request, ["id", "text", "caret"]);
+    const draft = request.text;
+    if (typeof draft !== "string" || draft.length > 1200 || !draft.trim())
+      throw Error("Supply 1–1200 characters of worksheet source.");
+    const caret = Object.hasOwn(request, "caret")
+      ? request.caret
+      : draft.length;
+    if (
+      typeof caret !== "number" ||
+      !Number.isInteger(caret) ||
+      caret < 0 ||
+      caret > draft.length
+    )
+      throw Error("Choose a caret offset within the source.");
+    let page = session.state;
+    let id = "preview";
+    if (Object.hasOwn(request, "id")) id = text(request.id);
+    else {
+      while (page.regions.some((r) => r.id === id)) id += "_";
+      page = {
+        ...page,
+        regions: [...page.regions, { id, text: "", mathVersion: 3 }],
+      };
+    }
+    const accepted = project(page);
+    const preview = previewEquation(page, accepted, id, draft);
+    authoring = {
+      text: preview?.text ?? draft,
+      result: preview?.result,
+      pass: preview?.pass,
+      error: preview?.error,
+      location: preview?.location,
+      completion: completions(
+        page,
+        accepted,
+        session.scene.groups,
+        id,
+        draft,
+        caret,
+      ),
+    };
+  }
   let inspector;
   if (Object.hasOwn(options, "inspector")) {
-    const details = inspectObject(options.inspector, inspectSelection);
+    const details = inspectObject(options.inspector, inspectResult);
     inspector = {
       ...details,
       related: details.related.slice(Number(offset), end),
@@ -2365,7 +2527,20 @@ export function summarizeCanvas(
   }
   let xray;
   if (Object.hasOwn(options, "xray")) {
-    const details = inspectObject(options.xray, canvasXray);
+    const request = object(options.xray);
+    fields(request, ["id", "direction"]);
+    const id = text(request.id);
+    const details = Object.hasOwn(request, "direction")
+      ? relationshipLens(
+          session.state,
+          project(session.state),
+          session.scene.groups,
+          id,
+          choice(lensDirections, request.direction, "relationship direction"),
+        )
+      : inspectObject(request, canvasXray);
+    if (!details)
+      throw Error("Choose a worksheet row for the relationship lens.");
     xray = {
       ...details,
       rows: details.rows.slice(Number(offset), end),
@@ -2373,6 +2548,11 @@ export function summarizeCanvas(
     };
   }
   const snapshot = inspectCanvas(session);
+  const summaryProjection = snapshot.scene.groups.some(
+    (group) => group.calculation,
+  )
+    ? project(session.state)
+    : undefined;
   const objects = snapshot.objects.slice(
     Number(offset),
     Number(offset) + Number(limit),
@@ -2562,6 +2742,7 @@ export function summarizeCanvas(
     ...(boundary ? { jointBoundary: boundary } : {}),
     ...(sensitivity ? { jointSensitivity: sensitivity } : {}),
     ...(choices ? { exteriorSources: choices } : {}),
+    ...(authoring ? { authoring } : {}),
     ...(inspector ? { inspector } : {}),
     ...(xray ? { xray } : {}),
     ...(layout ? { layout } : {}),
@@ -2597,6 +2778,16 @@ export function summarizeCanvas(
     artifacts: snapshot.artifacts.filter(
       (entry) =>
         ids.has(entry.id) || entry.views?.some((view) => ids.has(view.id)),
+    ),
+    calculationSummaries: snapshot.scene.groups.flatMap((group) =>
+      group.calculation && summaryProjection
+        ? [
+            {
+              group: group.id,
+              ...calculationSummary(group, summaryProjection, session.state),
+            },
+          ]
+        : [],
     ),
     scene: {
       ...snapshot.scene,
@@ -3292,6 +3483,23 @@ export function editCanvas(
         ...scene,
         tools: scene.tools.map(place),
       }));
+    } else if (operation === "insertCalculationRow") {
+      insertCalculationRow(session, {
+        after: target(edit.after),
+        region: target(edit.region),
+      });
+    } else if (operation === "arrangeCalculation") {
+      if (!Array.isArray(edit.members))
+        throw Error("Expected equation members.");
+      arrangeCalculation(session, edit.members.map(target), inspect?.());
+    } else if (operation === "setCalculationGroup") {
+      setCalculationGroup(
+        session,
+        target(edit.group),
+        edit.calculation,
+        edit.name,
+        edit.collapsed,
+      );
     } else if (operation === "groupObjects") {
       if (
         typeof edit.name !== "string" ||
@@ -3624,7 +3832,9 @@ export function editCanvas(
     } else if (operation === "deletePlot") {
       session.deletePlot(target(edit.plot));
     } else if (operation === "setEquationDisplay") {
-      const { mode, width, unit } = edit;
+      const { mode, width, unit, numberFormat, worksheetFormat } = edit;
+      validateFormatChange(numberFormat);
+      validateFormatChange(worksheetFormat);
       if (mode !== undefined && !isEquationDisplayMode(mode))
         throw Error("Choose a valid equation display mode.");
       if (width !== undefined && width !== null && !isEquationWidth(width))
@@ -3633,7 +3843,13 @@ export function editCanvas(
         throw Error(
           "Use a display unit string, or an empty string for Automatic.",
         );
-      session.setEquationDisplay(target(edit.region), { mode, width, unit });
+      session.setEquationDisplay(target(edit.region), {
+        mode,
+        width,
+        unit,
+        numberFormat,
+        worksheetFormat,
+      });
     } else if (operation === "setResultDisplayUnit") {
       if (typeof edit.unit !== "string" || edit.unit.length > 60)
         throw Error(

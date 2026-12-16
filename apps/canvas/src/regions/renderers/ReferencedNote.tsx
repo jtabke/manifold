@@ -1,12 +1,13 @@
 import { Fragment } from "react";
 import { ArrowUpRight } from "lucide-react";
-import type { Projection } from "../document";
+import type { Page, Projection } from "../document";
 import { noteReferences } from "../noteReferences";
 import { worksheetReadout, isPreviewReading } from "../worksheetReadout";
 
 export function ReferencedNote({
   text,
   links,
+  page,
   projection: p,
   labelFor,
   previewInput,
@@ -15,10 +16,11 @@ export function ReferencedNote({
 }: {
   text: string;
   links: Readonly<Record<string, string>>;
+  page: Page;
   projection: Projection;
   labelFor: (id: string) => string;
   previewInput?: string;
-  open: (id: string) => void;
+  open?: (id: string) => void;
   trace?: (id: string) => void;
 }) {
   if (!Object.keys(links).length) return <>{text}</>;
@@ -29,7 +31,7 @@ export function ReferencedNote({
     const preceding = text.slice(end, ref.start);
     end = ref.end;
     const live = ref.mode !== "name",
-      read = live ? worksheetReadout(p, ref.id) : undefined;
+      read = live ? worksheetReadout(p, ref.id, page) : undefined;
     const valid = read?.kind === ref.mode,
       statement = !live && p.statements.get(ref.id),
       label =

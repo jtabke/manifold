@@ -26,17 +26,18 @@ function SourceValue({
   useLayoutEffect(() => {
     cancel();
   }, [version]);
+  const reading = port.substitution ?? display(port.value);
   const value = (
     <>
       <i>{port.name}</i>
       <span> = </span>
-      <b>{display(port.value)}</b>
+      <b>{reading}</b>
     </>
   );
   return scrub ? (
     <button
       className="er-trace-value"
-      aria-label={`Vary ${port.name}: ${display(port.value)}`}
+      aria-label={`Vary ${port.name}: ${reading}`}
       title="Drag or use arrow keys to vary · Shift for fine steps"
       {...events}
     >
@@ -84,8 +85,9 @@ export function WorksheetTraceView({
       `[data-region-id="${CSS.escape(trace.root)}"]`,
     );
     (
-      row?.querySelector<HTMLButtonElement>("[data-result-for]") ??
-      row?.querySelector<HTMLButtonElement>(".er-link-handle")
+      row?.querySelector<HTMLButtonElement>(
+        "[data-result-for] button.er-result",
+      ) ?? row?.querySelector<HTMLButtonElement>(".er-link-handle")
     )?.focus({ preventScroll: true });
   }
   const svg = useRef<SVGSVGElement>(null),

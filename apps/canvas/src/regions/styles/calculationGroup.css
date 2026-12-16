@@ -1,0 +1,158 @@
+.er-region > .er-math-line {
+  padding-inline-start: var(--lhs-inset, 0);
+}
+.er-region[data-calculation-row] > .er-math-line > math {
+  margin-inline-end: var(--result-inset, 0);
+}
+.er-region[data-calculation-row] .er-quantity-number {
+  padding-inline-start: var(--number-inset, 0);
+}
+.er-region[data-calculation-row="labelled"]:not([data-equation-width]) {
+  padding-inline-start: 174px;
+}
+.er-calculation-description {
+  display: block;
+  color: var(--canvas-muted);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.er-region:not([data-equation-width]) > .er-calculation-description {
+  position: absolute;
+  width: 156px;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.er-region[data-equation-width] > .er-calculation-description {
+  margin-bottom: 4px;
+}
+.cs-group[data-calculation] .cs-group-head > b {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--canvas-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-group[data-calculation] .cs-group-head {
+  gap: 5px;
+}
+.cs-group[data-calculation] .cs-group-head > small {
+  white-space: nowrap;
+}
+.er-app .cs-group .cs-edit-sections {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--canvas-accent);
+}
+.er-app .cs-group button.cs-section {
+  position: absolute;
+  left: 10px;
+  width: calc(100% - 20px);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--canvas-text);
+  pointer-events: auto;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 5px;
+}
+.cs-section span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 72%;
+}
+.cs-section::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--canvas-border);
+}
+.cs-section small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--canvas-muted);
+}
+.er-app .cs-group button.cs-section:is(:hover, :focus-visible) {
+  background: var(--canvas-accent-tint);
+  color: var(--canvas-accent);
+}
+.cs-section[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+.cs-section svg {
+  color: var(--canvas-accent);
+}
+.cs-group[data-calculation].is-compact .cs-group-head {
+  height: 36px;
+}
+.cs-summary {
+  color: var(--canvas-text);
+  font-size: 13px;
+  padding: 0 12px;
+}
+.cs-summary-values {
+  max-height: 188px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-variant-numeric: tabular-nums;
+}
+.cs-summary-values strong {
+  display: block;
+  padding-block: 4px;
+  font-size: 11px;
+  color: var(--canvas-muted);
+}
+.cs-summary [data-summary-row],
+.cs-summary footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.cs-summary [data-summary-row] b {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cs-summary footer {
+  margin-top: 8px;
+  padding-block: 7px;
+  align-items: center;
+  border-top: 1px solid var(--canvas-border);
+  font-size: 12px;
+  color: var(--canvas-muted);
+}
+.cs-summary-pass {
+  color: var(--canvas-success);
+}
+.cs-summary-fail {
+  color: var(--canvas-warning);
+  font-weight: 600;
+}
+.er-app .cs-summary footer button {
+  white-space: nowrap;
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+  font-weight: 600;
+  padding: 5px 8px;
+}
+.cs-group[data-calculation] .cs-tool-menu {
+  z-index: 2;
+}

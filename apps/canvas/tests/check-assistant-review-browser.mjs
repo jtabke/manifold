@@ -239,7 +239,7 @@ await withCanvasBrowser(async (browser) => {
     expect((await readWorkspace(page)).page).toEqual(before.page);
     await button("Hide chat").click();
     await action("Review changes").click();
-    await expect(preview).toContainText("Passes · 21.125 W");
+    await expect(preview).toContainText("Passes · 21.13 W");
     await action("Apply edit").click();
     await expect(preview).toHaveCount(0);
     await expect(marks).toHaveCount(0);
@@ -274,7 +274,7 @@ await withCanvasBrowser(async (browser) => {
     await action("Save alternative").click();
     const designs = page.getByRole("region", { name: "Compare designs" });
     await expect(designs).toBeVisible();
-    await expect(designs).toContainText("21.125 W");
+    await expect(designs).toContainText("21.13 W");
     await expect(designs).toContainText("2.875 W margin");
     await expect(card).toContainText("18 W");
     const saved = (await readWorkspace(page)).page;
@@ -282,11 +282,11 @@ await withCanvasBrowser(async (browser) => {
     expect(saved.contexts.at(-1).label).toBe("Efficient heater");
     await page.reload();
     await button("Compare designs").click();
-    await expect(designs).toContainText("21.125 W");
+    await expect(designs).toContainText("21.13 W");
     await button("Promote to Original").click();
     await button("Confirm promotion").click();
     await expect(designs).toHaveCount(0);
-    await expect(card).toContainText("21.125 W");
+    await expect(card).toContainText("21.13 W");
     await button("Undo").click();
     await expect(card).toContainText("18 W");
     expect(errors).toEqual([]);

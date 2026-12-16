@@ -9,6 +9,7 @@ import {
   restoreScene,
   dockObjects,
   groupPlacements,
+  calculationLayout,
   detachMember,
   dockTarget,
   planDock,
@@ -19,6 +20,56 @@ const frames = [
   { id: "artifact-1", kind: "plot", x: 650, y: 120, width: 600, height: 410 },
   { id: "tool-1", kind: "plot", x: 650, y: 600, width: 480, height: 260 },
 ];
+// Named sections reflow from measured row heights. Hidden rows retain drag
+// origins but consume no stack height, including after a fully folded reload.
+const rows = ["a", "b", "c"].map((id, index) => ({
+  ...frames[0],
+  id,
+  width: 200,
+  height: 50 + index * 10,
+}));
+const calculation = (inputs, result) => ({
+  id: "stack",
+  name: "Stack",
+  layout: "stack",
+  auto: true,
+  members: ["a", "b", "c"],
+  calculation: {
+    descriptions: {},
+    sections: [
+      { id: "given", name: "Given", members: ["a", "b"], collapsed: inputs },
+      { id: "result", name: "Result", members: ["c"], collapsed: result },
+    ],
+  },
+});
+const expanded = calculationLayout(calculation(false, false), rows);
+assert.deepEqual(
+  expanded.headers.map((h) => h.y),
+  [60, 258],
+);
+assert.equal(expanded.placements.c.y, 298);
+const folded = calculationLayout(calculation(true, false), rows);
+assert.deepEqual([...folded.hidden], ["a", "b"]);
+assert.equal(folded.placements.c.y, 140);
+assert.equal(folded.bounds.height, 150);
+const allFolded = calculation(true, true);
+const saved = groupPlacements(allFolded, rows, { x: 600, y: 280 });
+const reload = rows.map((row) => ({ ...row, ...saved[row.id] }));
+const restored = restoreScene(
+  JSON.stringify({ ...emptyScene(), groups: [allFolded] }),
+);
+const compact = calculationLayout(restored.groups[0], reload);
+assert.deepEqual(compact.bounds, { x: 600, y: 280, width: 350, height: 72 });
+assert.deepEqual(compact.placements, saved);
+assert.equal(compact.hidden.size, 3);
+assert.equal(
+  calculationLayout(calculation(false, false), reload).placements.c.y,
+  518,
+);
+assert.equal(
+  calculationLayout({ ...allFolded, layout: "row" }, reload),
+  undefined,
+);
 let scene = emptyScene();
 scene.groups = dockObjects(scene.groups, "tool-1", "artifact-1", "stack");
 assert.deepEqual(scene.groups[0].members, ["artifact-1", "tool-1"]);

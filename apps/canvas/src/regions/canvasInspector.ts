@@ -1,4 +1,7 @@
 import type { Page, Projection } from "./document.ts";
+import { constraintMargin } from "./constraintMargin.ts";
+import { canVaryInput } from "./exploration.ts";
+import { ancestors, affectedRows } from "./worksheetProjection.ts";
 import { modelChecks } from "./models.ts";
 import { plotDetails } from "./plotMath.ts";
 import { plotOutputs } from "./responsePlot.ts";
@@ -11,7 +14,16 @@ const clipped = (text: string) =>
 
 /** Project one worksheet selection. Use actual bindings so duplicate or
  * unresolved names never pick up a similarly named row's value. */
-export function inspectSelection(page: Page, p: Projection, id: string) {
+export function inspectResult(page: Page, p: Projection, id: string) {
+  return inspectSelection(page, p, id, true);
+}
+
+export function inspectSelection(
+  page: Page,
+  p: Projection,
+  id: string,
+  expand = false,
+) {
   const plot = page.plots.find((item) => item.id === id);
   const model = page.models?.find((item) => item.id === id);
   const regions = new Map(page.regions.map((item) => [item.id, item]));
@@ -35,12 +47,17 @@ export function inspectSelection(page: Page, p: Projection, id: string) {
         ? p.solved.values.get(statement.name)
         : undefined;
     const diagnostic = p.errors.get(key);
+    const margin = row?.kind === "status" && constraintMargin(p, key);
+    const consumerPlot = !r && page.plots.find((plot) => plot.id === key);
     const label =
       row?.label ||
       r?.data?.name ||
       r?.label ||
       p.texts[key] ||
       page.models?.find((m) => m.id === key)?.name ||
+      (consumerPlot
+        ? `Plot · ${p.statements.get(consumerPlot.output)?.name} vs ${p.statements.get(consumerPlot.input)?.name}`
+        : undefined) ||
       (page.dataRelations?.some((item) => item.id === key)
         ? "Calculated data"
         : "Linked object");
@@ -48,9 +65,20 @@ export function inspectSelection(page: Page, p: Projection, id: string) {
       id: key,
       label: clipped(label),
       value: quantity
-        ? displayWorksheetValue(quantity, r?.displayUnit)
+        ? displayWorksheetValue(
+            quantity,
+            r?.displayUnit,
+            r?.numberFormat ?? page.numberFormat,
+          )
         : (row?.text ?? (diagnostic ? "Unavailable" : "")),
-      ...(row?.kind === "status" ? { pass: row.pass ?? null } : {}),
+      ...(row?.kind === "status"
+        ? {
+            pass: row.pass ?? null,
+            margin: margin || null,
+            provisional: !!r?.provisional,
+          }
+        : {}),
+      ...(expand && quantity ? { quantity } : {}),
       ...(diagnostic ? { error: clipped(diagnostic) } : {}),
       traceable: !!statement,
     };
@@ -81,6 +109,28 @@ export function inspectSelection(page: Page, p: Projection, id: string) {
       add(p.kinds[target] === "constraint" ? "check" : "consumer", [target]);
     }
   }
+  const equation = expand && p.kinds[id] === "equation";
+  const direct = new Set(links.map((link) => link.id));
+  if (equation) {
+    add(
+      "input",
+      ancestors(p, id).filter(
+        (key) => p.kinds[key] === "quantity" && !direct.has(key),
+      ),
+    );
+    add(
+      "check",
+      [...affectedRows(p, [id])].filter(
+        (key) => p.kinds[key] === "constraint" && !direct.has(key),
+      ),
+    );
+    add(
+      "consumer",
+      page.plots
+        .filter((item) => plotOutputs(item).includes(id))
+        .map((item) => item.id),
+    );
+  }
   const source = model ? undefined : (plot?.output ?? id);
   return {
     id,
@@ -100,6 +150,7 @@ export function inspectSelection(page: Page, p: Projection, id: string) {
       ? {
           source: {
             ...read(source),
+            ...(expand ? { text: p.texts[source] } : {}),
             editable: !!regions.has(source) && !regions.get(source)?.source,
           },
         }
@@ -107,6 +158,17 @@ export function inspectSelection(page: Page, p: Projection, id: string) {
     related: links.map((link) => ({
       ...read(link.id),
       relation: link.relation,
+      ...(equation && link.relation !== "consumer"
+        ? { direct: direct.has(link.id) }
+        : {}),
+      ...(equation &&
+      link.relation === "input" &&
+      p.kinds[link.id] === "quantity"
+        ? {
+            governing: true,
+            explorable: !p.errors.has(id) && canVaryInput(page, p, link.id),
+          }
+        : {}),
     })),
   };
 }

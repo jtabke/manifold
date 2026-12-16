@@ -259,7 +259,12 @@ function EquationEditor(props: EditorProps & { bound: Page; notes: boolean }) {
                 {p.kinds[r.id] === "equation" && q && !p.errors.has(r.id) && (
                   <span className="er-result-controls">
                     <button className="mw-result" onClick={() => select(r.id)}>
-                      = {displayWorksheetValue(q, unit)}
+                      ={" "}
+                      {displayWorksheetValue(
+                        q,
+                        unit,
+                        r.numberFormat ?? bound.numberFormat,
+                      )}
                     </button>
                     {!readonly && (
                       <ResultUnitControl
@@ -283,6 +288,7 @@ function EquationEditor(props: EditorProps & { bound: Page; notes: boolean }) {
               <p className="mw-note" onClick={() => start(r.id)}>
                 {p.texts[r.id] ? (
                   <ReferencedNote
+                    page={bound}
                     text={p.texts[r.id]}
                     links={bound.links?.[r.id] ?? {}}
                     projection={p}

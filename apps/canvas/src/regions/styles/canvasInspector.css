@@ -1,3 +1,63 @@
+.ci-floating {
+  position: fixed;
+  z-index: 24;
+  right: 16px;
+  top: min(90px, 12dvh);
+  width: min(380px, calc(100vw - 32px));
+  max-height: calc(88dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--canvas-text);
+  background: var(--canvas-surface);
+  border: 1px solid var(--canvas-border);
+  border-radius: 14px;
+  box-shadow: 0 8px 34px var(--canvas-shadow);
+}
+.ci-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--canvas-surface);
+  border-bottom: 1px solid var(--canvas-border);
+  padding: 8px 10px;
+}
+.ci-floating .canvas-inspector {
+  padding: 14px;
+}
+.ci-math {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--canvas-bg);
+  overflow-x: auto;
+  font-size: 18px;
+}
+.ci-math math + math {
+  color: var(--canvas-accent);
+}
+.canvas-inspector li:has(.ci-explore) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.canvas-inspector li button.ci-explore {
+  display: block;
+  flex: none;
+  width: auto;
+  white-space: nowrap;
+  color: var(--canvas-accent);
+  font-size: 12px;
+  padding-inline: 6px;
+}
+.canvas-inspector li small {
+  display: block;
+  margin: 0 2px 6px;
+}
 .ci-empty {
   padding: 24px 16px;
   color: var(--canvas-muted);

@@ -6,21 +6,22 @@ import {
   same,
   type Quantity,
 } from "../notebook/math.ts";
+import type { Page } from "./document.ts";
+import {
+  formatReading,
+  readingText,
+  type NumberFormat,
+} from "../notebook/numberFormat.ts";
+import { displayWorksheetValue } from "./worksheetDisplayUnit.ts";
 import { ancestors, type Projection } from "./worksheetProjection.ts";
 
-function summaryValue(q: Quantity) {
+function summaryValue(q: Quantity, format?: NumberFormat) {
   // Readout units only: don't reserve L or change how old worksheet source parses.
   if (same(q.dimension, [0, 3, -1, 0]) && Number.isFinite(q.value * 1000))
-    return `${Number((q.value * 1000).toPrecision(4))} L/s`;
-  if (
-    same(q.dimension, [1, -1, -2, 0]) &&
-    Math.abs(q.value) >= 1000 &&
-    Math.abs(q.value) < 1e6
-  )
-    return `${Number((q.value / 1000).toPrecision(6))} kPa`;
-  return display(q);
+    return readingText(formatReading(q.value * 1000, "L/s", format));
+  return display(q, format);
 }
-export function worksheetReadout(p: Projection, id: string) {
+export function worksheetReadout(p: Projection, id: string, page?: Page) {
   const s = p.statements.get(id);
   if (!s) return;
   const error = p.errors.get(id);
@@ -30,7 +31,7 @@ export function worksheetReadout(p: Projection, id: string) {
       kind: "status" as const,
       name: s.name,
       label: c
-        ? `${s.name} ${relationGlyph(s.relation)} ${summaryValue(c.bound)}`
+        ? `${s.name} ${relationGlyph(s.relation)} ${summaryValue(c.bound, page?.numberFormat)}`
         : p.texts[id],
       text: c ? (c.pass ? "met" : "not met") : "Unavailable",
       pass: c?.pass,
@@ -38,7 +39,9 @@ export function worksheetReadout(p: Projection, id: string) {
       detail: error ?? p.texts[id],
     };
   }
-  const sources = p.sources[s.name],
+  const region = page?.regions.find((r) => r.id === id),
+    format = region?.numberFormat ?? page?.numberFormat,
+    sources = p.sources[s.name],
     q =
       !error && sources?.length === 1 && sources[0] === id
         ? p.solved.values.get(s.name)
@@ -47,7 +50,11 @@ export function worksheetReadout(p: Projection, id: string) {
     kind: "value" as const,
     name: s.anonymous ? "expression" : s.name,
     label: s.anonymous ? p.texts[id] : s.name,
-    text: q ? summaryValue(q) : "Unavailable",
+    text: !q
+      ? "Unavailable"
+      : region?.displayUnit
+        ? displayWorksheetValue(q, region.displayUnit, format)
+        : summaryValue(q, format),
     available: !!q,
     detail: error ?? p.texts[id],
   };

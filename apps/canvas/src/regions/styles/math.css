@@ -18,6 +18,24 @@
   flex-shrink: 0;
 }
 
+/* Subscript components map to separate source ranges. Highlight only the
+   selected components, not the entire clickable symbol behind them. */
+.er-editable-math .er-term[data-source-selected="true"]:has(> msub) {
+  background: transparent;
+}
+
+.er-quantity {
+  font-family: "STIX Two Math", "Cambria Math", math;
+  font-weight: 400;
+  font-style: normal;
+  font-variant-numeric: lining-nums tabular-nums;
+  white-space: nowrap;
+}
+.er-quantity-unit {
+  color: inherit;
+  font-style: normal;
+}
+
 /* Native fallback remains available before measurement, in print and in forced colors. */
 @media screen and (forced-colors: none) {
   .er-typeset-math msqrt[data-radical-painted] {

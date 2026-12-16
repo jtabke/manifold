@@ -58,8 +58,35 @@
   display: block;
   margin-top: 12px;
 }
+.er-settings-format {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px;
+  gap: 8px;
+  margin-top: 12px;
+}
+.er-settings-format select {
+  display: block;
+  margin-top: 6px;
+}
+.er-settings-input-row:not(:has(input)) {
+  flex-wrap: wrap;
+}
 .er-settings-input-row > button {
   flex: none;
+}
+.er-settings-units {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+.er-app .er-display-settings .er-settings-units button {
+  padding: 3px 9px;
+  font-variant-numeric: tabular-nums;
+}
+.er-settings-units button[aria-pressed="true"] {
+  color: var(--canvas-accent);
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 .er-display-settings :is(input, select, button):focus-visible {
   outline: 2px solid var(--canvas-accent);

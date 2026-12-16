@@ -1,0 +1,40 @@
+/* Use the same mathematical baseline across the inspect and unit controls. */
+.er-app .er-result-controls .er-quantity {
+  font-size: 0.9em;
+}
+.er-app .er-math-line .er-quantity button.er-result,
+.er-app .er-math-line .er-quantity button.er-inline-unit {
+  font: inherit;
+  font-variant-numeric: inherit;
+  padding: 0;
+  vertical-align: baseline;
+  border-bottom: 1px dotted transparent;
+}
+.er-app .er-math-line .er-quantity button.er-inline-unit {
+  color: color-mix(in srgb, var(--canvas-text) 55%, var(--canvas-muted));
+}
+.er-app .er-math-line .er-quantity button:is(:hover, :focus-visible) {
+  color: var(--canvas-accent);
+  border-bottom-color: currentColor;
+  background: var(--canvas-accent-tint);
+}
+.er-region[data-equation-display="expanded"] > .er-math-line,
+.cc-equation[data-equation-display="expanded"] {
+  flex-flow: column nowrap;
+  align-items: flex-start;
+  gap: 0.18em;
+}
+.er-substitution {
+  display: inline-flex;
+  color: var(--canvas-muted);
+}
+.er-substitution mtext {
+  font-family: "STIX Two Math", math;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.er-region[data-equation-display="expanded"] .er-result-controls {
+  padding-top: 0.2em;
+  border-top: 1px solid var(--canvas-border);
+  align-self: stretch;
+}

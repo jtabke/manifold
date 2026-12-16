@@ -8,30 +8,40 @@ import { readWorkspace } from "./browser-workspace.mjs";
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
 const cases = [
   ["root", "sqrt(9 m^2)", "msqrt", "3 m"],
+  ["sigma_tau", "2+3", "msub", "5"],
+  ["Delta_T", "sigma_tau + 1", "msub", "6"],
+  ["delta", "Delta_T + 1", "mi", "7"],
+  ["sigmoid", "delta + 1", "mi", "8"],
+  ["tau_alpha_1", "sigmoid + 1", "msub", "9"],
+  ["sigma", "1+1", "mi", "2"],
+  ["tau", "sigma + 1", "mi", "3"],
+  ["Delta", "tau + 1", "mi", "4"],
   ["nested", "sqrt(1 + sqrt(16))/sqrt(5)", "mfrac > mrow > msqrt", "1"],
   ["absolute", "abs(-3)", "mo", "3"],
-  ["exponential", "exp(1 + 2)", "msup", "20.0855"],
+  ["exponential", "exp(1 + 2)", "msup", "20.09"],
   ["logarithm", "log10(100)", "msub", "2"],
   ["difference", "10-(3+2)", "mrow", "5"],
   ["negation", "-(3+2)", "mrow", "-5"],
   ["powerbase", "(2^3)^2", "msup > mrow msup", "64"],
   ["negativebase", "(-2)^2", "msup", "4"],
   ["negativepower", "-2^2", "msup", "-4"],
-  ["exponentialbase", "exp(1)^2", "msup > mrow msup", "7.38906"],
+  ["exponentialbase", "exp(1)^2", "msup > mrow msup", "7.389"],
   ["product", "(2+3)*4", "mrow", "20"],
   ["functions", "max(sin(30 deg),cos(60 deg))", "mi", "0.5"],
-  ["fraction", "(1+2)/(3+4)", "mfrac", "0.428571"],
+  ["fraction", "(1+2)/(3+4)", "mfrac", "0.4286"],
+  ["precision", "1.2000 m² + 2.30 m²", "msup", "3.5 m²"],
   ["autofit", "12345+12345+12345+12345+12345+12345+12345+12345", "mo", "98760"],
   [
     "longline",
     "sqrt(1+2+3+4+5+6+7+8+9+10+11+12+13+14+15+16+17+18+19+20)",
     "msqrt",
-    "14.4914",
+    "14.49",
   ],
 ];
+const regionId = (name) => `row-${cases.findIndex(([id]) => id === name)}`;
 const fixture = {
   regions: cases.map(([name, body]) => ({
-    id: name,
+    id: regionId(name),
     text: `${name} = ${body}`,
     mathVersion: 2,
   })),
@@ -61,7 +71,7 @@ try {
         mimeType: "application/json",
         buffer: Buffer.from(native),
       });
-    const region = (id) => page.locator(`[data-region-id="${id}"]`);
+    const region = (id) => page.locator(`[data-region-id="${regionId(id)}"]`);
     for (const [name, , selector, result] of cases) {
       await expect(
         region(name).locator(`math ${selector}`).first(),
@@ -85,6 +95,29 @@ try {
       (await region(id).locator("math").textContent())
         .replaceAll("⁡", "")
         .replace(":=", "=");
+    await expect(region("precision").locator("mn")).toHaveText([
+      "1.2000",
+      "2",
+      "2.30",
+      "2",
+    ]);
+    await expect(region("fraction").locator(".er-quantity")).toHaveAttribute(
+      "title",
+      `Full precision: ${3 / 7}`,
+    );
+    expect(await text("sigma_tau")).toBe("στ=2+3");
+    expect(await text("Delta_T")).toBe("ΔT=στ+1");
+    expect(await text("sigma")).toBe("σ=1+1");
+    expect(await text("tau")).toBe("τ=σ+1");
+    expect(await text("Delta")).toBe("Δ=τ+1");
+    expect(await text("delta")).toBe("δ=ΔT+1");
+    expect(await text("sigmoid")).toBe("sigmoid=δ+1");
+    expect(await text("tau_alpha_1")).toBe("τα_1=sigmoid+1");
+    const reference = region("Delta_T").locator('[data-symbol="sigma_tau"]');
+    await expect(reference).toHaveAccessibleName("Edit sigma_tau");
+    const sub = reference.locator("msub > mi:last-child");
+    await expect(sub).toHaveAttribute("data-source-start", "16");
+    await expect(sub).toHaveAttribute("data-source-end", "19");
     expect(await text("difference")).toBe("difference=10−(3+2)");
     expect(await text("negation")).toBe("negation=−(3+2)");
     expect(await text("powerbase")).toBe("powerbase=(23)2");
@@ -125,6 +158,12 @@ try {
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect(page.locator('[data-result-for="root"]')).toContainText("3 m");
     assert.deepEqual((await readWorkspace(page)).page, saved);
+
+    await sub.dblclick({ position: { x: 1, y: 5 } });
+    await expect(editor).toHaveValue("Delta_T = sigma_tau + 1");
+    expect(await editor.evaluate((e) => e.selectionStart)).toBe(16);
+    await editor.press("Escape");
+    await expect(reference).toHaveText("στ");
 
     // Check actual browser geometry at two zooms: tall notation fits its row,
     // following equations don't overlap, and the long-line result wraps below.
@@ -169,7 +208,7 @@ try {
   }
   expect(errors).toEqual([]);
   console.log(
-    "Math typesetting: radicals, functions, grouping, units, source editing/Undo, font loading, tall/long layout, zoom and reload pass at two viewport sizes.",
+    "Math typesetting: Greek names and subscripts, radicals, functions, grouping, units, source editing/Undo, font loading, tall/long layout, zoom and reload pass at two viewport sizes.",
   );
 } finally {
   await browser.close();

@@ -1,7 +1,20 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
-import { display, type Quantity } from "../../notebook/math";
-import { worksheetDisplayUnit } from "../worksheetDisplayUnit";
+import type { Quantity } from "../../notebook/math";
+import { scientificUnits } from "../../notebook/scientific";
+import { typesetUnit, type NumberFormat } from "../../notebook/numberFormat";
+import {
+  displayWorksheetValue,
+  preferredWorksheetUnit,
+  worksheetDisplayUnit,
+} from "../worksheetDisplayUnit";
 import "../styles/displaySettings.css";
 
 export function DisplaySettings({
@@ -131,22 +144,58 @@ export function ResultUnitFields({
   value,
   draft,
   setDraft,
+  format,
 }: {
+  format?: NumberFormat;
   value: Quantity;
   draft: string;
   setDraft: (unit: string) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const inputId = useId();
-  let preview = display(value);
-  if (draft.trim()) {
-    try {
-      const conversion = worksheetDisplayUnit(value, draft.trim());
-      preview = `${Number(conversion.fromBase(value.value).toPrecision(6))} ${conversion.label}`;
-    } catch {
-      preview = "—";
-    }
-  }
+  const choices = useMemo(
+    () =>
+      [
+        ...scientificUnits,
+        "µm",
+        "nm",
+        "km",
+        "kN",
+        "mN",
+        "kPa",
+        "psi",
+        "µs",
+        "mg",
+        "kJ",
+        "mW",
+        "MW",
+        "mA",
+        "mV",
+        "kΩ",
+        "kHz",
+        "MHz",
+        "degC",
+        "m^2",
+        "cm^2",
+        "mm^2",
+        "in^2",
+        "ft^2",
+        "m^3",
+        "cm^3",
+        "mm^3",
+        "m/s",
+        "ft/s",
+        "m/s^2",
+        "N*m",
+        "kg/m^3",
+      ].filter((label) => preferredWorksheetUnit(value, label)),
+    [value],
+  );
+  const label = draft.trim();
+  const preview =
+    label && !preferredWorksheetUnit(value, label)
+      ? "—"
+      : displayWorksheetValue(value, label, format);
   return (
     <>
       <label htmlFor={inputId}>Display unit</label>
@@ -175,10 +224,28 @@ export function ResultUnitFields({
           Reset unit
         </button>
       </div>
+      {choices.length > 0 && (
+        <div
+          className="er-settings-units"
+          role="group"
+          aria-label="Compatible units"
+        >
+          {choices.map((unit) => (
+            <button
+              type="reset"
+              key={unit}
+              aria-pressed={label === unit}
+              onClick={() => setDraft(unit)}
+            >
+              {typesetUnit(unit)}
+            </button>
+          ))}
+        </div>
+      )}
       <p id={`${inputId}-hint`} className="er-settings-hint">
         {value.dimension.every((power) => power === 0)
           ? "This result is unitless. To display a length unit such as mm, the formula must return a length."
-          : "Use a compatible unit, such as mm or mm²."}
+          : "Choose a compatible unit or enter one above."}
       </p>
       <div className="er-settings-preview">
         <span>Result preview</span>

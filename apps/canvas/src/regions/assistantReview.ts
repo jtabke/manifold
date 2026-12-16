@@ -1,4 +1,6 @@
-import { ownedRenderer } from "./canvasSchemas.ts";
+import { formatSummary } from "./equationDisplay.ts";
+import { DEFAULT_NUMBER_FORMAT } from "../notebook/numberFormat.ts";
+import { META, ownedRenderer } from "./canvasSchemas.ts";
 import type { AssistantProposal } from "./assistant.ts";
 import type { Point } from "./document.ts";
 import type { EngineeringProblem } from "./engineeringProblems.ts";
@@ -41,9 +43,10 @@ function worksheetValue(row: Region, other: Region | null) {
   if (row.text !== other?.text) return row.text;
   if (
     row.equationDisplay !== other.equationDisplay ||
-    row.equationWidth !== other.equationWidth
+    row.equationWidth !== other.equationWidth ||
+    !sameJson(row.numberFormat, other.numberFormat)
   )
-    return `${row.equationDisplay || "full"} · ${row.equationWidth ? row.equationWidth + " px" : "auto width"}`;
+    return `${row.equationDisplay || "full"} · ${row.equationWidth ? row.equationWidth + " px" : "auto width"} · ${formatSummary(row.numberFormat)}`;
   if (row.diagnostic) return row.diagnostic;
   if (row.constraint) {
     const outcome = row.constraint.pass ? "Passes" : "Fails";
@@ -290,6 +293,15 @@ export function assistantReviewChanges(
     return change;
   }
 
+  if (diff.worksheetFormat)
+    add(
+      META,
+      "display",
+      "Worksheet number format",
+      diff.worksheetFormat.before ?? DEFAULT_NUMBER_FORMAT,
+      diff.worksheetFormat.after ?? DEFAULT_NUMBER_FORMAT,
+      formatSummary,
+    );
   const symbols = new Map(
     diff.regions.map(({ id, before, after }) => [
       id,
@@ -912,14 +924,52 @@ export function assistantReviewChanges(
       const a = left.get(id) ?? null,
         b = right.get(id) ?? null;
       if (!sameJson(a, b))
-        add(
-          id,
-          "group",
-          (b ?? a!).name,
-          a,
-          b,
-          (g) => `${g.members.length} members · ${g.layout}`,
-        );
+        add(id, "group", (b ?? a!).name, a, b, (g, other) => {
+          const { calculation } = g;
+          if (!calculation) return `${g.members.length} members · ${g.layout}`;
+          const previous = other?.calculation;
+          const labels = g.members
+            .filter(
+              (member) =>
+                calculation.descriptions[member] !==
+                previous?.descriptions[member],
+            )
+            .map(
+              (member) =>
+                `${symbol(member) || `Row ${g.members.indexOf(member) + 1}`}: ${calculation.descriptions[member] ?? "no description"}`,
+            );
+          const sections = calculation.sections
+            .filter((section, i) => !sameJson(section, previous?.sections[i]))
+            .map(
+              ({ name, collapsed, members }) =>
+                `${collapsed ? "Collapsed" : "Expanded"} ${name} (${members.length})`,
+            );
+          return [
+            ...(other && g.name !== other.name ? [g.name] : []),
+            ...(!!other?.collapsed !== !!g.collapsed
+              ? [g.collapsed ? "Summary" : "Show work"]
+              : []),
+            ...(!sameJson(
+              calculation.important ?? [],
+              previous?.important ?? [],
+            )
+              ? [
+                  `Important: ${calculation.important?.map((id) => symbol(id) || id).join(", ") || "automatic"}`,
+                ]
+              : []),
+            ...sections,
+            ...labels,
+            ...(!sameJson(calculation.narrative, previous?.narrative)
+              ? calculation.narrative?.length
+                ? calculation.narrative.map(
+                    (b) =>
+                      `${b.kind} after ${symbol(b.row) || b.row}: ${b.text}${b.values?.length ? " · " + b.values.join(", ") : ""}${b.target ? " → " + b.target : ""}`,
+                  )
+                : ["No narrative"]
+              : []),
+            `${g.members.length} members · ${g.layout}`,
+          ].join(" · ");
+        });
     }
   }
   // Placement entries use representation IDs, including for a newly added

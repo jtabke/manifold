@@ -22,6 +22,7 @@ import {
   scaledResponsePlot,
 } from "../src/regions/responsePlot.ts";
 import { displayWorksheetValue } from "../src/regions/worksheetDisplayUnit.ts";
+import { validateWorkspaceData } from "../src/regions/workspaceValidation.ts";
 import { createCanvasAssistant } from "../src/regions/assistant.ts";
 
 const session = new RegionSession();
@@ -43,9 +44,29 @@ assert.throws(
   () => session.setEquationDisplay(unitless, { unit: "mm" }),
   /unitless/,
 );
+for (const invalid of [
+  null,
+  { mode: "fixed", digits: 16 },
+  { mode: "float", digits: 2 },
+]) {
+  const broken = structuredClone(session.state);
+  broken.numberFormat = invalid;
+  assert.throws(() => validateWorkspaceData(broken, []), /archive/);
+  delete broken.numberFormat;
+  broken.regions[0].numberFormat = invalid;
+  assert.throws(() => validateWorkspaceData(broken, []), /archive/);
+}
 const key = semanticKey(session.state);
 const value = project(session.state).solved.values.get("span");
-assert.equal(displayWorksheetValue(value), "0.04 m");
+assert.equal(displayWorksheetValue(value), "40 mm");
+assert.equal(displayWorksheetValue(value, "µm"), "40000 µm");
+const pressure = { value: 6894.757293168361, dimension: [1, -1, -2, 0] };
+assert.equal(displayWorksheetValue(pressure, "psi"), "1 psi");
+assert.equal(displayWorksheetValue(pressure, "kPa"), "6.895 kPa");
+assert.equal(
+  displayWorksheetValue({ value: 0.000001, dimension: [1, 0, 0, 0] }, "mg"),
+  "1 mg",
+);
 assert.throws(() => session.setResultDisplayUnit(first, "s"), /compatible/);
 assert.throws(
   () => session.setResultDisplayUnit(first, "length"),
@@ -55,7 +76,7 @@ session.setResultDisplayUnit(first, "mm");
 assert.equal(displayWorksheetValue(value, "mm"), "40 mm");
 assert.equal(
   displayWorksheetValue(value, "s"),
-  "0.04 m",
+  "40 mm",
   "an old incompatible preference falls back",
 );
 assert.equal(semanticKey(session.state), key);
@@ -272,7 +293,32 @@ try {
         ),
       message,
     );
+  const displaySchema = schema.find(
+    (edit) => edit.properties.operation.const === "setEquationDisplay",
+  ).properties;
+  assert.ok(displaySchema.numberFormat && displaySchema.worksheetFormat);
+  assert.ok(displaySchema.mode.enum.includes("expanded"));
+  assert.ok(displaySchema.mode.enum.includes("formula"));
+  const numberFormat = { mode: "fixed", digits: 0 };
+  const worksheetFormat = { mode: "engineering", digits: 6 };
   for (const [region, fields, message] of [
+    [first, { numberFormat: { mode: "fixed", digits: -1 } }, /number format/],
+    [first, { numberFormat: { mode: "fixed", digits: 1.5 } }, /number format/],
+    [
+      first,
+      { worksheetFormat: { mode: "scientific", digits: 0 } },
+      /number format/,
+    ],
+    [
+      first,
+      { worksheetFormat: { mode: "significant", digits: 16 } },
+      /number format/,
+    ],
+    [
+      first,
+      { numberFormat: { ...numberFormat, extra: true } },
+      /number format/,
+    ],
     [first, { width: 119 }, /width/],
     [first, { mode: "hidden" }, /display mode/],
     [unitless, { unit: "mm", width: 720 }, /unitless/],
@@ -296,9 +342,13 @@ try {
         operation: "setEquationDisplay",
         region: first,
         mode: "name-value",
+        numberFormat,
+        worksheetFormat,
         width: 720,
         unit: "mm",
       },
+      { operation: "setEquationDisplay", region: second, mode: "expanded" },
+      { operation: "setEquationDisplay", region: unitless, mode: "formula" },
       {
         operation: "setPlotLineColor",
         plot: plotId,
@@ -328,6 +378,20 @@ try {
   const inspected = call("inspect_workspace", {}).worksheet.regions.find(
     (r) => r.id === first,
   );
+  assert.deepEqual(proposal.diff.worksheetFormat, {
+    before: null,
+    after: worksheetFormat,
+  });
+  assert.deepEqual(
+    call("inspect_workspace", {}).worksheet.numberFormat,
+    worksheetFormat,
+  );
+  assert.deepEqual(inspected.numberFormat, numberFormat);
+  const viewOf = (id) =>
+    call("inspect_workspace", {}).worksheet.regions.find((r) => r.id === id)
+      .equationDisplay;
+  assert.equal(viewOf(second), "expanded");
+  assert.equal(viewOf(unitless), "formula");
   assert.equal(inspected.equationDisplay, "name-value");
   assert.equal(inspected.equationWidth, 720);
   assert.equal(inspected.displayUnit, "mm");
@@ -358,6 +422,11 @@ try {
   assert.equal(inspection.series[0].output.displayUnit, "mm");
   assert.equal(inspection.series[1].colorOverride, "#ea719e");
   const savedColor = await decodeWorkspace(archive(session.native()));
+  assert.deepEqual(savedColor.page.numberFormat, worksheetFormat);
+  assert.deepEqual(
+    savedColor.page.regions.find((r) => r.id === first).numberFormat,
+    numberFormat,
+  );
   assert.deepEqual(savedColor.page.plots[0].lineColors, {
     [second]: "#ea719e",
   });
@@ -386,6 +455,47 @@ try {
   );
   assert.equal(call("inspect_plot", { id: plotId }).input.quantity.value, 0.2);
   assistant.dismiss(trial.id);
+  const defaultOnly = call(
+    "prepare_edit",
+    batch([
+      {
+        operation: "setEquationDisplay",
+        region: first,
+        worksheetFormat: null,
+      },
+    ]),
+  );
+  assert.deepEqual(defaultOnly.diff.regions, []);
+  assert.deepEqual(defaultOnly.review.changedIds, ["canvas"]);
+  assert.deepEqual(defaultOnly.diff.worksheetFormat, {
+    before: worksheetFormat,
+    after: null,
+  });
+  assistant.dismiss(defaultOnly.id);
+  const reset = call(
+    "prepare_edit",
+    batch([
+      {
+        operation: "setEquationDisplay",
+        region: first,
+        numberFormat: null,
+        worksheetFormat: null,
+      },
+    ]),
+  );
+  assistant.apply(reset.id);
+  const restored = call("inspect_workspace", {}).worksheet;
+  assert.equal(restored.numberFormat, undefined);
+  assert.equal(
+    restored.regions.find((r) => r.id === first).numberFormat,
+    undefined,
+  );
+  session.undo();
+  assert.deepEqual(session.state.numberFormat, worksheetFormat);
+  assert.deepEqual(
+    session.state.regions.find((r) => r.id === first).numberFormat,
+    numberFormat,
+  );
   assistant.end("plot-review");
   session.undo();
   assert.deepEqual(session.state, before);

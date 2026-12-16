@@ -162,7 +162,7 @@ try {
   await page
     .getByRole("button", { name: "Connect & recalculate", exact: true })
     .click();
-  await expect(thermal).toContainText("91.6667 °C");
+  await expect(thermal).toContainText("91.67 °C");
   expect((await read()).links[heat].loss).toBe(loss);
   checks.push(
     "Independently authored model interfaces connect only after unit-checked review through the existing binding command",
@@ -216,7 +216,7 @@ try {
   await page
     .getByRole("button", { name: "Back through models", exact: true })
     .click();
-  await expect(thermal).toContainText("78.3333 °C");
+  await expect(thermal).toContainText("78.33 °C");
   await expect.poll(camera).toEqual(parentCamera);
   checks.push(
     "Internal edits and Enter-created content stay in scope, update the parent result, and Back restores the exact parent camera",

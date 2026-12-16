@@ -5,6 +5,7 @@ import {
   references,
   type Quantity,
 } from "../notebook/math.ts";
+import { displayWorksheetValue } from "./worksheetDisplayUnit.ts";
 import type { Page, Projection } from "./document.ts";
 
 export type TracePort = {
@@ -12,8 +13,11 @@ export type TracePort = {
   name: string;
   value: Quantity;
   editable: boolean;
+  /** Display text only. Never read back as an operand. */
+  substitution?: string;
 };
 export type TraceRow = {
+  substitutionLine?: boolean;
   definition?: TracePort;
   active?: string;
   terms: Record<string, TracePort>;
@@ -51,14 +55,25 @@ export function worksheetTrace(
       return;
     const value = p.solved.values.get(s.name);
     if (!value) return;
+    const region = page.regions.find((r) => r.id === id);
+    const format = region?.numberFormat ?? page.numberFormat;
     const result = {
+      ...(format || region?.displayUnit
+        ? {
+            substitution: displayWorksheetValue(
+              value,
+              region?.displayUnit,
+              format,
+            ),
+          }
+        : {}),
       id,
       name: s.name,
       value,
       editable:
         p.kinds[id] === "quantity" &&
         quantityLiteral(s.expression) &&
-        !page.regions.find((r) => r.id === id)?.source,
+        !region?.source,
     };
     ports.set(id, result);
     return result;

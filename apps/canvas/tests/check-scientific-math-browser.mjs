@@ -40,7 +40,7 @@ try {
     }
     await editor.press("Escape");
     const result = page.locator('[data-result-for="Fx"]');
-    await expect(result).toContainText("433.013 N");
+    await expect(result).toContainText("433 N");
     await expect(page.locator('[data-result-for="L"]')).toContainText("3 m");
     await expect(page.locator('[data-result-for="C"]')).toContainText("-2 m");
     await expect(page.locator('[data-result-for="R"]')).toContainText("-2");
@@ -78,7 +78,7 @@ try {
     await expect(result).toContainText("250 N");
     expect((await readWorkspace(page)).page).toEqual(saved.page);
     await controls.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect(result).toContainText("433.013 N");
+    await expect(result).toContainText("433 N");
     // Save/Open is an authored UI action, not a hydration shortcut.
     await page
       .getByRole("button", { name: "Search objects and commands", exact: true })
@@ -101,11 +101,11 @@ try {
       .setInputFiles(path);
     await recipient.waitForURL(/\?canvas=/);
     await expect(recipient.locator('[data-result-for="Fx"]')).toContainText(
-      "433.013 N",
+      "433 N",
     );
     await recipient.reload();
     await expect(recipient.locator('[data-result-for="Fx"]')).toContainText(
-      "433.013 N",
+      "433 N",
     );
     await context.close();
   }

@@ -96,16 +96,16 @@ try {
   expect(bounds.x).toBeGreaterThanOrEqual(0);
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
   await tabTo(textbox("Display unit"));
-  await type("mm");
-  await expect(units.locator("output")).toHaveText("40 mm");
+  await type("cm");
+  await expect(units.locator("output")).toHaveText("4 cm");
   await tabTo(units.getByRole("button", { name: "Apply" }));
   await press("Enter");
   await expect(units).toHaveCount(0);
   await expect(unitsButton).toBeFocused();
   const result = page.locator('[data-result-for="reach"]');
-  await expect(result).toHaveText("= 40 mm");
+  await expect(result).toHaveText("= 4 cm");
   await press("ControlOrMeta+z");
-  await expect(result).toHaveText("= 0.04 m");
+  await expect(result).toHaveText("= 40 mm");
   await expect(plot).toHaveCount(1);
   expect(errors).toEqual([]);
   console.log(

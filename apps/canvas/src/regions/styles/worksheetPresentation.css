@@ -1,0 +1,212 @@
+.er-app .wp-presentation {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: var(--canvas-bg);
+  color: var(--canvas-text);
+  overscroll-behavior: contain;
+  overflow: auto;
+}
+.wp-presentation > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  background: var(--canvas-surface);
+  padding: 10px clamp(8px, 3vw, 40px);
+  border-bottom: 1px solid var(--canvas-border);
+}
+.wp-presentation header b {
+  margin-right: auto;
+  color: var(--canvas-muted);
+}
+.wp-presentation header button[aria-pressed="true"] {
+  background: var(--canvas-accent-tint);
+  color: var(--canvas-accent);
+}
+.wp-presentation article {
+  margin: 34px auto 96px;
+  max-width: 900px;
+  background: var(--canvas-surface);
+  padding: clamp(16px, 5vw, 68px);
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  border-radius: 8px;
+  font-size: 16px;
+  line-height: 1.55;
+}
+.wp-presentation h1 {
+  font-size: clamp(25px, 4vw, 39px);
+  line-height: 1.17;
+  margin: 8px 0 0;
+  letter-spacing: -0.025em;
+}
+.wp-heading {
+  border-bottom: 2px solid var(--canvas-text);
+  padding-bottom: 24px;
+  margin-bottom: 24px;
+}
+.wp-presentation h2 {
+  margin: 32px 0 12px;
+  font-size: 24px;
+}
+.wp-presentation h3 {
+  color: var(--canvas-accent);
+  font-size: 15px;
+  margin: 20px 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--canvas-border);
+}
+.wp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px 22px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  font:
+    24px "STIX Two Math",
+    math;
+}
+.wp-row > strong {
+  font-weight: 400;
+  margin-left: auto;
+  max-width: 100%;
+  overflow: auto;
+}
+.wp-row[data-important] > strong {
+  font-weight: 600;
+  font-size: 1.17em;
+  color: var(--canvas-accent);
+}
+.wp-presentation .er-number {
+  border-bottom: none;
+}
+.wp-expression > div {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+}
+.wp-expression {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.wp-presentation .wp-label {
+  font:
+    500 15px/1.45 "DM Sans Variable",
+    sans-serif;
+  flex: 0 0 170px;
+  color: var(--canvas-muted);
+}
+.wp-note {
+  white-space: pre-wrap;
+}
+.wp-presentation .wp-status,
+.wp-presentation .wp-warning {
+  font:
+    500 14px/1.4 "DM Sans Variable",
+    sans-serif;
+  color: var(--canvas-danger);
+  margin-left: auto;
+}
+.wp-presentation .wp-status[data-pass="true"] {
+  color: var(--canvas-success);
+}
+.wp-presentation .er-narrative {
+  max-width: none;
+  width: auto;
+}
+.wp-table {
+  overflow: auto;
+}
+.wp-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.wp-table :is(td, th, caption) {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--canvas-border);
+  text-align: left;
+}
+.wp-drawing {
+  width: 100%;
+  max-height: 520px;
+}
+.wp-plot .cc-plot {
+  height: auto;
+}
+.wp-plot .cc-plot svg {
+  max-height: 320px;
+}
+@media (max-width: 620px) {
+  .wp-row .wp-label {
+    flex-basis: 100%;
+  }
+  .wp-presentation header {
+    font-size: 12px;
+    gap: 0;
+  }
+  .wp-presentation article {
+    margin-top: 0;
+  }
+  .wp-row {
+    font-size: 21px;
+  }
+}
+@media print {
+  html:has(.wp-presentation[open]),
+  body:has(.wp-presentation[open]),
+  #root:has(.wp-presentation[open]),
+  .er-app:has(.wp-presentation[open]),
+  .er-app .wp-presentation[open] {
+    position: static !important;
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: white !important;
+    color: black !important;
+    max-height: none !important;
+    contain: none !important;
+  }
+  .er-app:has(.wp-presentation[open]) > :not(.wp-presentation),
+  .wp-presentation > header,
+  .wp-presentation::backdrop {
+    display: none !important;
+  }
+  .wp-presentation article {
+    --canvas-muted: #4b5563;
+    --canvas-accent: #005764;
+    --canvas-border: #c4c9ce;
+    --canvas-text: #111;
+    --canvas-danger: #942a25;
+    --canvas-success: #165637;
+    margin: 0;
+    padding: 0;
+    max-width: none;
+    background: white;
+  }
+  .wp-presentation :is(h1, h2, h3) {
+    break-after: avoid;
+  }
+  .wp-presentation :is(.wp-item, .wp-plot, .wp-drawing) {
+    break-inside: avoid;
+  }
+  .wp-expression,
+  .wp-row > strong,
+  .wp-table {
+    overflow: visible;
+  }
+}

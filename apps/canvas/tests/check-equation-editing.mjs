@@ -158,9 +158,7 @@ try {
     await issue.locator("summary").press("Escape");
     await expect(issue.locator(".er-region-error-details")).toBeHidden();
     await page.keyboard.press("ControlOrMeta+z");
-    await expect(page.locator('[data-result-for="T"]')).toContainText(
-      "91.6667",
-    );
+    await expect(page.locator('[data-result-for="T"]')).toContainText("91.67");
     const moveHandle = equation.getByRole("button", {
       name: "Move T",
       exact: true,
@@ -252,13 +250,9 @@ try {
     expect(await selection()).toEqual([text.indexOf("Q"), text.indexOf("Q")]);
     await editor().pressSequentially("2*");
     await editor().press("Escape");
-    await expect(page.locator('[data-result-for="T"]')).toContainText(
-      "158.333",
-    );
+    await expect(page.locator('[data-result-for="T"]')).toContainText("158.3");
     await page.getByLabel("Undo", { exact: true }).click();
-    await expect(page.locator('[data-result-for="T"]')).toContainText(
-      "91.6667",
-    );
+    await expect(page.locator('[data-result-for="T"]')).toContainText("91.67");
     const plus = equation.locator("mo").filter({ hasText: "+" });
     await plus.dblclick({ position: { x: 1, y: 5 } });
     expect(await selection()).toEqual([text.indexOf("+"), text.indexOf("+")]);
@@ -320,9 +314,7 @@ try {
       page.getByRole("button", { name: "Write here", exact: true }),
     ).toHaveCount(0);
     await expect(artifact).toHaveAttribute("data-execution-key", execution);
-    await expect(page.locator('[data-result-for="T"]')).toContainText(
-      "91.6667",
-    );
+    await expect(page.locator('[data-result-for="T"]')).toContainText("91.67");
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     expect((await readWorkspace(page)).page).toEqual(beforeContinuation.page);
     expect(

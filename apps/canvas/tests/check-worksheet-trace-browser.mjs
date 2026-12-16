@@ -67,6 +67,10 @@ try {
   await page
     .getByRole("button", { name: "Inspect result P", exact: true })
     .click();
+  await page
+    .getByRole("complementary", { name: "Result inspector" })
+    .getByRole("button", { name: "Trace", exact: true })
+    .click();
   await expect(tray.getByRole("heading")).toBeFocused();
   // A derived quantity with indirect inputs can start a trial without a plot.
   const driver = tray.getByLabel("Try P by varying an input");
@@ -87,6 +91,10 @@ try {
   await expect(pull).toHaveCount(0);
   await page
     .getByRole("button", { name: "Inspect result P", exact: true })
+    .click();
+  await page
+    .getByRole("complementary", { name: "Result inspector" })
+    .getByRole("button", { name: "Trace", exact: true })
     .click();
   await expect(
     tray.getByRole("button", { name: "Symbols", exact: true }),
@@ -180,18 +188,19 @@ try {
     await page.mouse.down();
     await page.mouse.move(c.x + dx, c.y, { steps: 5 });
   };
+  const powerReading = row("P").locator("[data-result-for]");
   await drag(input, 90); // 18 ticks of 0.02 A: P = 6 × 2.36².
-  await expect(row("P").locator(".er-result")).toContainText("33.4176 W");
+  await expect(powerReading).toContainText("33.42 W");
   expect(await saved()).toEqual(baseline);
   await page.keyboard.press("Escape");
   await page.mouse.up();
-  await expect(row("P").locator(".er-result")).toContainText("24 W");
+  await expect(powerReading).toContainText("24 W");
   expect(await saved()).toEqual(baseline);
   await expect(tray).toBeVisible();
   // I contributes to P both directly and through U: P = 6 × 2.72².
   await drag(input, 180);
   await page.mouse.up();
-  await expect(row("P").locator(".er-result")).toContainText("44.3904 W");
+  await expect(powerReading).toContainText("44.39 W");
   const edited = await saved();
   expect(
     edited.regions
@@ -202,15 +211,15 @@ try {
   await undo.click();
   expect(await saved()).toEqual(baseline);
   await drag(chip, -90); // P = 6 × 1.64².
-  await expect(row("P").locator(".er-result")).toContainText("16.1376 W");
+  await expect(powerReading).toContainText("16.14 W");
   await page.keyboard.press("Escape");
   await page.mouse.up();
-  await expect(row("P").locator(".er-result")).toContainText("24 W");
+  await expect(powerReading).toContainText("24 W");
   await chip.focus();
   await page.keyboard.down("ArrowRight");
   await page.keyboard.down("ArrowRight");
   await page.keyboard.up("ArrowRight");
-  await expect(row("P").locator(".er-result")).not.toContainText("24 W");
+  await expect(powerReading).not.toContainText("24 W");
   expect(
     (await saved()).regions.find((r) => r.id === id("I")).text,
   ).not.toEqual(baseline.regions.find((r) => r.id === id("I")).text);
@@ -229,6 +238,10 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page
     .getByRole("button", { name: "Inspect result P", exact: true })
+    .click();
+  await page
+    .getByRole("complementary", { name: "Result inspector" })
+    .getByRole("button", { name: "Trace", exact: true })
     .click();
   await tray.getByRole("button", { name: "Follow definition of U" }).click();
   await expect(tray.locator("header")).toContainText("U");
@@ -475,7 +488,7 @@ async function nestedFlow(browser, errors) {
   });
   await expect.poll(approachFromAbove).toBe(true);
   await tray.getByRole("button", { name: "Values", exact: true }).click();
-  await expect(line.locator("[data-trace-use]")).toHaveText("7500 Pa");
+  await expect(line.locator("[data-trace-use]")).toHaveText("7.5 kPa");
   await expect
     .poll(() =>
       line.evaluate((el) => {
@@ -510,13 +523,13 @@ async function nestedFlow(browser, errors) {
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x - 280, y, { steps: 8 }); // 7500 Pa − 56 × 100 Pa.
-  await expect(badge).toContainText("0.00387402");
+  await expect(badge).toContainText("0.003874");
   await expect(page.locator(".er-condition")).toContainText("Not satisfied");
   await expect.poll(approachFromAbove).toBe(true);
   await expect.poll(() => inkCrossings(page)).toEqual([]);
   await page.keyboard.press("Escape");
   await page.mouse.up();
-  await expect(badge).toContainText("0.0076969");
+  await expect(badge).toContainText("0.007697");
   await expect(tray).toBeVisible();
   await page.close();
 }

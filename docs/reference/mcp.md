@@ -856,6 +856,20 @@ not traversed; dependency edges are not invented from visual proximity. Equation
 uses worksheet region IDs; model inspection uses model item IDs; placement uses representation
 IDs. Discover IDs rather than assuming labels are unique. Pixels are not numerical evidence.
 
+### Preview worksheet source
+
+Call `inspect_canvas` with `{"authoring":{"text":"span = leng"}}` to preview
+your own equation in the active scenario. Include `id` to preview replacing an
+editable worksheet region. The optional `caret` is a zero-based UTF-16 offset,
+defaulting to the end of the text (1–1200 characters). Read `result` or `pass`,
+or `error` and an optional half-open `location`. For variable and unit suggestions,
+replace the range `[completion.start, completion.end)` with one item's `insert`.
+Variable items include source IDs, descriptions and current readings.
+`completion.expectedUnit` indicates a known dimension for a simple sum or bound.
+This read neither accesses a user's uncommitted draft nor validates a proposed
+edit transaction. Submit `createEquation` or `updateEquation` through the usual
+reviewed workflow.
+
 ## Atomic edits and replay-safe recovery
 
 | Tool               | Contract                                                                                                                                            |
@@ -870,10 +884,27 @@ IDs. Discover IDs rather than assuming labels are unique. Pixels are not numeric
 Supported edits include worksheet/model authoring, drawings/connectors, grouping, placement,
 worksheet plots and scalar-model analysis setup. Use `capabilities` for exact payloads.
 For a scalar equation, `inspect_equation` and worksheet inspection report the stored
-`equationDisplay`, `equationWidth` and `displayUnit`, when set. Use `setEquationDisplay`
-with a region ID and at least one of `mode` (`full`, `name-value`, `value`), `width`
-(120–1100 canvas pixels, or `null` for Auto), or `unit` (a compatible unit, or `""`
-for Automatic). These settings do not change the source, dependencies, or quantities.
+`equationDisplay`, `equationWidth`, `displayUnit` and `numberFormat`, when set.
+Use `setEquationDisplay` with a region ID and one or more fields:
+
+- `mode`: `full`, `formula` (formula only), `expanded` (show substitution),
+  `name-value` (named results only) or `value`.
+- `width`: 120–1100 canvas pixels, or `null` for Auto.
+- `unit`: a compatible unit, or `""` for Automatic. Simple SI display units
+  accept engineering prefixes (e.g. `µm`, `kN`, `kPa`); `psi` displays pressure.
+  Display aliases do not extend the unit grammar for equation source.
+- `numberFormat`: override this equation's format, or `null` to inherit.
+- `worksheetFormat`: set the default for all inheriting equations, or `null`
+  to restore four significant digits. Read it in `inspect_workspace` at
+  `worksheet.numberFormat` (absent for the built-in default).
+
+Both format fields accept `{"mode":"fixed","digits":2}` for 0–15 decimal places,
+or modes `significant`, `engineering` and `scientific` for 1–15 significant digits.
+For example, to set a worksheet default and clear this equation's override in
+one reviewed edit, use
+`{"operation":"setEquationDisplay","region":"region-1","worksheetFormat":{"mode":"engineering","digits":5},"numberFormat":null}`.
+Review the default change in `diff.worksheetFormat` and overrides in `diff.regions`.
+These settings do not change the source, dependencies, or quantities.
 Plot and analysis creation never implicitly compute. Declared model input units govern
 numeric edits; worksheet projections may use different solver units.
 
@@ -911,17 +942,43 @@ Use this structured inspection while a dashboard is active. Canvas image
 capture requires a worksheet tab. Change the underlying quantities with
 `updateEquation` or the card content with `setWorksheetModelAppearance`.
 
+Read `inspect_canvas` → `attention.presentation.mode` (worksheet, explore,
+present), `density` (compact, comfortable, presentation), `inspector` and
+`relationshipLens` (floating inspector ID and lens `{id, direction}` respectively, or null). Reading and printing modes are personal;
+there is no operation for changing the user's view or starting a print job.
+Use `inspect_workspace` for values and `inspect_canvas.scene.groups` for
+section order, narrative and important results. Change the underlying content
+through reviewed worksheet and calculation edits.
+
 `attention.presentation` reports the worksheet camera's `zoomBand`
 (`overview` below 65%, `interface` through 120%, then `detail`) and
-`detailOverrides` by model ID. Personal zoom and detail choices leave the
-worksheet unchanged. Saved folds take precedence. Dashboard cards use the
+`detailOverrides` by model ID. Read `overlay` and `dependencyRoot` for a
+focused dependency layer. Pass the root ID (or another worksheet row ID)
+to `inspect_canvas` as `xray: {id}` to follow the chain even at overview
+zoom. For equations, input and equation rows are upstream; consumer and
+check rows are downstream. Page `xray.rows` using `offset` and `limit`.
+Hover, overlay, zoom and detail choices are personal, not worksheet edits. Saved folds take precedence. Dashboard cards use the
 model's saved presentation independently of worksheet zoom.
 
 For the **Inspector**, call `inspect_canvas` with
 `{"inspector":{"id":"worksheet-object-id"}}`. It accepts a worksheet input,
 equation, check, live plot or worksheet model and returns the accepted scenario,
 source ID where applicable, displayed value, and fold state where applicable.
-`inspector.related` includes inputs, outputs, checks and direct consumers.
+`inspector.related` includes inputs, outputs, checks and direct consumers
+(including response plots of a selected result). For a worksheet equation,
+read `source.text` and substitute the direct input rows by symbol using
+`value` for display, not calculation. Resolved `quantity` carries the
+unrounded base value and dimension. Inputs marked `governing` are upstream
+quantities, including indirect ones (`direct:false`). Use an `explorable`
+input ID with `inspect_canvas.exploration` and the equation as output, or
+propose `createPlot` with those IDs. Trace an input or consumer by its ID.
+The Relationship lens uses the X-ray read below.
+
+Checks on a result and downstream equations include `pass`, `provisional`
+and `margin`. Read `margin.text` for display or `margin.quantity` for signed
+slack (upper bound minus actual, or actual minus lower bound; temperature
+differences are in kelvins). Zero fails a strict inequality. Trust `pass`,
+not the rounded readings. A null margin is unavailable, not zero.
 Use `offset` and `limit` with `inspector.pagination.hasMore` to page through
 these links. Follow a traceable ID with another inspection. Labels and errors
 are abbreviated to 240 characters. Read full worksheet source with
@@ -929,6 +986,18 @@ are abbreviated to 240 characters. Read full worksheet source with
 `setWorksheetModelFolded` in a reviewed edit. Inspector visibility, navigation,
 pins and unaccepted local previews remain personal. Inspecting an ID leaves
 the user's selection and panels unchanged.
+
+For the **relationship lens**, pass `{"xray":{"id":"worksheet-row-id","direction":"both"}}`
+to `inspect_canvas`. Choose `upstream` for prerequisites or `downstream` for
+uses. The root and paged `xray.rows` give the optional `group` ID and name,
+signed `level` (negative upstream, positive downstream), and `sources`:
+direct source IDs within this view, possibly on another page. A `shared`
+node feeds multiple visible consumers but appears once. Repeat with another
+worksheet row ID to pivot across groups, even when folded. Plots are
+terminal; omit direction to inspect a plot or model. When the lens is open,
+pass `attention.presentation.relationshipLens` as `xray` to inspect the
+current focus and direction on the accepted worksheet. Navigation, animation
+and exit are local to the user; inspection never moves or edits the canvas.
 
 For **X-ray**, pass `{"xray":{"id":"worksheet-object-id"}}` to
 `inspect_canvas`. Use an input, equation, check, plot or worksheet model
@@ -968,6 +1037,100 @@ worksheet models to allow automatic layout. Finish the batch with
 `organizeWorkspace` so one Undo reverses the whole edit. Use `placeObjects`
 for deliberate positioning. Organizing leaves the source equations, bindings
 and values intact and runs no external computation.
+
+For a selected calculation, use `{"operation":"arrangeCalculation","members":["region-1","region-2"]}`.
+Provide 2–128 distinct worksheet inputs, equations or checks in one scope, by
+ID or creation alias. Use ungrouped rows or one complete group. This operation
+creates or updates an automatic stack in dependency order. It does not move
+unselected dependencies. Read `inspect_canvas.scene.groups` for the group ID
+and ordered members. The canvas adapts spacing to rendered equation heights.
+
+Read `inspect_canvas.calculationSummaries` for each calculation's group ID,
+live input and output rows (`id`, `label`, `text`, `detail`) and counts of
+passed, failed and unavailable checks. In `setCalculationGroup` send
+`collapsed: true` beside `group` to summarize, or `false` to show work.
+Within `calculation`, set `important` to distinct input or result member IDs
+to star them. Stars apply independently to each category: without stars
+the summary uses the first three inputs and last three terminal results
+in group order. Use `[]` to clear stars. Omit either optional field to
+preserve it. Section folds are independent of the group summary.
+
+Use `setCalculationGroup` with `calculation.narrative` to replace the
+ordered prose shown after group rows. Omit it to preserve, or pass `[]` to
+clear. Inspect the current blocks at
+`inspect_canvas.scene.groups[].calculation.narrative`. For example:
+
+```json
+[
+  {"row":"region-1","kind":"assumption","text":"Neglect friction."},
+  {"row":"region-3","kind":"conclusion","text":"Delivered power is {{1}}.","values":["region-3"]},
+  {"row":"region-3","kind":"citation","text":"See measured response, test 4.","target":"plot-1"}
+]
+```
+
+Use actual IDs from inspection. Each member can have up to eight blocks.
+Kinds: `explanation`, `assumption`, `conclusion`, `citation`. Text is plain
+(1–800 characters); tokens `{{1}}` to `{{8}}` index the optional `values`
+list of group quantity IDs. Use every index at least once. Inspect worksheet
+results for live readings, not saved prose. The optional `target` is the ID
+of a live worksheet region (including notes or tables), plot, or
+`drawings[].id` for a diagram element. Links navigate to existing objects;
+they do not grant access, copy data or create evaluation dependencies.
+
+To continue writing after a calculation member, submit both edits together:
+
+```json
+[
+  {"operation":"createEquation","text":"scale = 4","as":"factor"},
+  {"operation":"insertCalculationRow","after":"region-1","region":"$factor"}
+]
+```
+
+Use a member ID from `inspect_canvas.scene.groups` for `after`. The new
+row follows it in the same section without sorting or changing the other
+sections. You can also supply an ungrouped worksheet row ID in the same
+scope for `region`. A calculation can have up to 128 rows. For keyboard
+value navigation's equivalent, follow member order, read source from
+`inspect_workspace` and use `updateEquation` by region ID. Focus and
+uncommitted writers are personal and are not agent edits.
+
+An arranged stack also exposes `calculation.sections` and
+`calculation.descriptions` in the group. To rename, split, merge or fold
+sections or label individual rows, send `setCalculationGroup` with the
+**complete** calculation for that automatic stack. Keep all members in one
+worksheet scope. An existing calculation stays editable if a row becomes a
+note or draft. To add sections to a stack without a calculation, its rows
+must all be worksheet inputs, equations or checks. For example,
+if the inspected `members` are `["region-1","region-2","region-3"]`:
+
+```json
+{
+  "operation": "setCalculationGroup",
+  "group": "group-1",
+  "name": "Power estimate",
+  "calculation": {
+    "sections": [
+      {"id": "inputs", "name": "Given", "members": ["region-1", "region-2"], "collapsed": true},
+      {"id": "results", "name": "Output", "members": ["region-3"]}
+    ],
+    "descriptions": {"region-3": "Delivered power"}
+  }
+}
+```
+
+The optional top-level `name` sets the group title (trimmed, single line,
+1–80 characters). Omit it to keep the current title. For a title-only edit,
+copy `calculation` unchanged from the inspected group.
+
+Copy the group ID and preserve existing section IDs when editing. New IDs
+must be unique in the group and match `^[a-z][a-zA-Z0-9-]{0,100}$`, excluding
+`constructor` and `prototype`. Each section must contain at least one member.
+Concatenating the section lists must reproduce `members` exactly, in order.
+Use nonblank single-line names (up to 80 characters) and descriptions (up to
+240 characters). Only member IDs can have descriptions; use `{}` to clear
+all labels. Omit `collapsed` or set it to `false` to expand a section.
+Folding changes presentation only. Inspect and edit the original worksheet
+rows by ID even while hidden.
 
 For a live plot, `inspect_plot` exposes all four views together. Read `series`
 for Response and Data, `sourceIds` for Equations (inputs and source definitions

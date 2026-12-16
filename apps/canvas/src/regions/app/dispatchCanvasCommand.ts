@@ -7,6 +7,9 @@ import {
   type Projection,
   type RegionSession,
 } from "../document";
+import { arrangeCalculation } from "../calculationGroup";
+import { measureCanvasObjects } from "./canvasMeasurements";
+import { canvasObjectSelector } from "./useCanvasOverlaps";
 import { sourceSpans } from "../editing";
 import { insertModel } from "../modelCommands";
 import type { ModelSource } from "../authoredModels";
@@ -151,6 +154,27 @@ export function dispatchCanvasCommand(
               ? [id]
               : []),
       );
+    case "selection.arrange-calculation":
+      try {
+        const canvas = o.canvas.current;
+        arrangeCalculation(
+          session,
+          target.ids ?? [],
+          canvas
+            ? {
+                frames: measureCanvasObjects(
+                  canvas,
+                  o.zoom,
+                  canvas.querySelectorAll<HTMLElement>(canvasObjectSelector),
+                ),
+                viewport: { width: canvas.clientWidth, zoom: o.zoom },
+              }
+            : undefined,
+        );
+      } catch (error) {
+        o.message((error as Error).message);
+      }
+      return;
     case "selection.fit":
       return o.fitSelection(command.ids);
     case "selection.copy-png":

@@ -11,6 +11,7 @@ import {
   resolveArchitectureRoutes,
   resolveSystemSpec,
 } from "./regions/architectureQuery.ts";
+import { greekLetters } from "./notebook/nameNotation.ts";
 import { HeadlessError } from "./headlessErrors.ts";
 import { modelFamilies } from "./regions/modelFamilies.ts";
 import { sameJson } from "./regions/immutableJson.ts";
@@ -243,6 +244,11 @@ export function agentCapabilities() {
       historicalVersion: 1,
       functions: Object.keys(functionsForVersion(3)),
       constants: Object.keys(scientificConstants),
+      nameNotation: {
+        greekLetters,
+        source:
+          "Use case-sensitive ASCII names in equation text and references. Exact underscore-separated components render as Greek letters (sigma_tau, Delta_T); the first underscore starts a subscript. Bare pi remains a constant in v2/v3 and a literal name in v1. Formatting does not change identity or units.",
+      },
       units: [...scientificUnits],
       unitEntry:
         "In v3, type 220 lb (mass, distinct from lbf) or 8 nmi. New worksheet edits store [lb] and [nmi] explicitly. Use brackets directly when a variable shares that name. Compare unrounded quantity and bound in base units. A constraint.boundary explains apparent ties.",
@@ -675,6 +681,7 @@ export function summarizeWorksheet(workspace: HeadlessWorkspace) {
     view: "compact" as const,
     documentId: worksheet.documentId,
     context: worksheet.context,
+    ...(worksheet.numberFormat && { numberFormat: worksheet.numberFormat }),
     regions: worksheet.regions.map((region) => ({
       id: region.id,
       text: region.text,
@@ -683,6 +690,7 @@ export function summarizeWorksheet(workspace: HeadlessWorkspace) {
       name: region.name,
       editable: region.editable,
       ...(region.displayUnit ? { displayUnit: region.displayUnit } : {}),
+      ...(region.numberFormat && { numberFormat: region.numberFormat }),
       ...(region.equationDisplay
         ? { equationDisplay: region.equationDisplay }
         : {}),
@@ -889,6 +897,12 @@ export function compareWorkspaces(
     beforeDocumentId: a.documentId,
     afterDocumentId: b.documentId,
     sameDocument: a.document === b.document,
+    ...(!sameJson(a.worksheet.numberFormat, b.worksheet.numberFormat) && {
+      worksheetFormat: {
+        before: a.worksheet.numberFormat ?? null,
+        after: b.worksheet.numberFormat ?? null,
+      },
+    }),
     regions: changes(a.worksheet.regions, b.worksheet.regions),
     models: changes(semanticModels(a), semanticModels(b)),
     plots: changes(left.plots, right.plots),

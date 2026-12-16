@@ -33,6 +33,7 @@ import {
   planDetach,
   type GroupLayoutPlan,
   groupPlacements,
+  calculationLayout,
   dockTarget,
   type CanvasScene,
   type CanvasGroup,
@@ -41,6 +42,10 @@ import {
   type Viewpoint,
 } from "../canvasScene";
 import type { SpatialDrag } from "../renderers/CanvasObjects";
+import {
+  withCalculationRow,
+  type CalculationCursor,
+} from "../calculationEntry";
 import { sameJson } from "../immutableJson.ts";
 import { positionDrawings } from "../selectionOperations.ts";
 import { useFrameTask } from "../interaction/frameTask";
@@ -59,6 +64,7 @@ type Options = {
   drawing: ReturnType<typeof drawingGeometry>;
   setRegionHeights: Dispatch<SetStateAction<Record<string, number>>>;
   sceneError?: string;
+  calculationCursor?: CalculationCursor;
 };
 type SceneGesture = SpatialDrag & {
   document: RegionSession["document"];
@@ -69,7 +75,10 @@ type SceneGesture = SpatialDrag & {
   visibleIds: Set<string>;
   departure: ReturnType<typeof planDetach>;
   bounds: ReturnType<typeof frameBounds>;
-  automatic: Record<string, Point>;
+  automatic: {
+    positions: Record<string, Point>;
+    stacks: Map<string, NonNullable<ReturnType<typeof calculationLayout>>>;
+  };
   ownsPositions: boolean;
   presentation: ReturnType<typeof createScenePreview>;
 };
@@ -99,7 +108,9 @@ export function useCanvasScene(o: Options) {
     [dock, setDock] = useState<
       (DockTarget & { plan?: GroupLayoutPlan }) | undefined
     >(),
-    [focus, setFocus] = useState<{ id: string; camera: Camera } | undefined>(),
+    [focus, setFocus] = useState<
+      { id: string; camera: Camera; section?: string } | undefined
+    >(),
     [viewMenu, setViewMenu] = useState(false),
     [cancelVersion, setCancelVersion] = useState(0);
   const previewValue = useRef<Record<string, Point>>({});
@@ -257,22 +268,51 @@ export function useCanvasScene(o: Options) {
   }, [objectIndex]);
   const baseFrame = (id: string) =>
     objectIndex.get(id) ?? drawingFrame(o.drawing, id);
+  // Following a link is navigation, not permission to change saved folds.
+  // Project a single revealed section until the user leaves group focus.
+  const presentedGroups = useMemo(
+    () =>
+      !focus?.section
+        ? scene.groups
+        : scene.groups.map((g) => {
+            if (g.id !== focus.id || !g.calculation) return g;
+            return {
+              ...g,
+              calculation: {
+                ...g.calculation,
+                sections: g.calculation.sections.map((section) =>
+                  section.id === focus.section
+                    ? { ...section, collapsed: false }
+                    : section,
+                ),
+              },
+            };
+          }),
+    [scene.groups, focus?.id, focus?.section],
+  );
   const automatic = useMemo(() => {
     if (gesture.current) return gesture.current.automatic;
     const positions: Record<string, Point> = Object.create(null);
-    for (const g of scene.groups) {
-      if (!g.auto) continue;
-      Object.assign(
-        positions,
-        groupPlacements(
-          g,
-          g.members.flatMap((id) => baseFrame(id) ?? []),
-        ),
-      );
+    const stacks: SceneGesture["automatic"]["stacks"] = new Map();
+    for (const group of presentedGroups) {
+      if (!group.auto) continue;
+      const g = o.calculationCursor
+        ? withCalculationRow(group, o.calculationCursor)
+        : group;
+      const frames = g.members.flatMap((id) => baseFrame(id) ?? []);
+      const stack = calculationLayout(g, frames);
+      if (stack) stacks.set(g.id, stack);
+      Object.assign(positions, stack?.placements ?? groupPlacements(g, frames));
     }
-    return positions;
-  }, [scene.groups, objectIndex, o.drawing, gesture.current?.id]);
-  const displayed = automatic;
+    return { positions, stacks };
+  }, [
+    presentedGroups,
+    o.calculationCursor,
+    objectIndex,
+    o.drawing,
+    gesture.current?.id,
+  ]);
+  const displayed = automatic.positions;
   const lastPlacements = useRef<Record<string, Point>>({});
   const drawingPlacements = useMemo(() => {
     const next = Object.fromEntries(
@@ -301,10 +341,17 @@ export function useCanvasScene(o: Options) {
   ];
   const compact = (g: CanvasGroup) =>
     (!!g.collapsed || o.zoom < 0.65) && focus?.id !== g.id;
-  const hidden = useMemo(
-    () => new Set(scene.groups.filter(compact).flatMap((g) => g.members)),
-    [scene.groups, o.zoom < 0.65, focus?.id],
-  );
+  const sectionHeaders = (g: CanvasGroup) =>
+    compact(g) ? [] : (automatic.stacks.get(g.id)?.headers ?? []);
+  const groupBounds = (g: CanvasGroup) =>
+    automatic.stacks.get(g.id)?.bounds ??
+    frameBounds(g.members.flatMap((id) => frame(id) ?? []));
+  const hidden = useMemo(() => {
+    const ids = new Set(scene.groups.filter(compact).flatMap((g) => g.members));
+    for (const stack of automatic.stacks.values())
+      for (const id of stack.hidden) ids.add(id);
+    return ids;
+  }, [scene.groups, automatic.stacks, o.zoom < 0.65, focus?.id]);
   const closed = useMemo(() => new Set(scene.closed || []), [scene.closed]);
   const groupedViews = useMemo(
     () => new Set(scene.groups.flatMap((g) => g.members)),
@@ -388,11 +435,13 @@ export function useCanvasScene(o: Options) {
     if (focus) setCamera(focus.camera);
     setFocus(undefined);
   };
-  const focusObject = (id: string) => {
-    const members = groupMembers(scene.groups, id),
-      bounds = frameBounds(members.flatMap((id) => frame(id) ?? []));
+  const focusObject = (id: string, section?: string) => {
+    const group = scene.groups.find(
+      (g) => g.id === id || g.members.includes(id),
+    );
+    const bounds = group ? groupBounds(group) : frame(id);
     if (!bounds || !o.canvas.current) return;
-    setFocus({ id, camera: focus?.camera || camera() });
+    setFocus({ id, section, camera: focus?.camera || camera() });
     const viewport = o.canvas.current,
       z = Math.max(
         0.35,
@@ -407,6 +456,16 @@ export function useCanvasScene(o: Options) {
       x: bounds.x * z - (viewport.clientWidth - bounds.width * z) / 2,
       y: bounds.y * z - 95,
     });
+  };
+  const revealMember = (id: string) => {
+    if (!hidden.has(id)) return false;
+    const group = o.session.scene.groups.find((g) => g.members.includes(id));
+    if (!group) return false;
+    const section = group.calculation?.sections.find(
+      (s) => s.collapsed && s.members.includes(id),
+    );
+    focusObject(group.id, section?.id);
+    return true;
   };
   const detach = (id: string) =>
     setScene((s) => ({ ...s, groups: detachMember(s.groups, id) }));
@@ -524,7 +583,9 @@ export function useCanvasScene(o: Options) {
       frames: allFrames,
       visibleIds: new Set(measured.map((f) => f.id)),
       departure: planDetach(scene.groups, members, allFrames),
-      bounds: frameBounds(allFrames.filter((f) => members.includes(f.id))),
+      bounds:
+        (group && automatic.stacks.get(id)?.bounds) ||
+        frameBounds(allFrames.filter((f) => members.includes(f.id))),
       automatic,
       presentation: createScenePreview(
         o.canvas.current!,
@@ -959,6 +1020,12 @@ export function useCanvasScene(o: Options) {
     groupedViews,
     focus,
     focusObject,
+    groupBounds,
+    sectionHeaders,
+    presentedGroups,
+    clearSectionReveal: () =>
+      setFocus((current) => current && { ...current, section: undefined }),
+    revealMember,
     restoreFocus,
     compact,
     arrangeGroup,

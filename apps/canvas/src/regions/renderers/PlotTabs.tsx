@@ -101,6 +101,11 @@ export function PlotRows({
           const error = p.errors.get(id) ?? p.solved.errors.get(id);
           const q = responseQuantity(p, id);
           const constraint = p.solved.constraints.get(id);
+          const source = checks
+            ? page.regions.find(
+                (row) => row.id === p.bindings[id]?.[statement?.name ?? ""],
+              )
+            : undefined;
           const name =
             statement && !statement.anonymous ? statement.name : p.texts[id];
           return (
@@ -128,10 +133,8 @@ export function PlotRows({
                 <output aria-label={"Current " + name}>
                   {displayWorksheetValue(
                     q,
-                    page.regions.find(
-                      (row) =>
-                        row.id === p.bindings[id]?.[statement?.name ?? ""],
-                    )?.displayUnit,
+                    source?.displayUnit,
+                    source?.numberFormat ?? page.numberFormat,
                   )}
                 </output>
               )}
@@ -151,7 +154,15 @@ export function PlotRows({
                 </span>
               ) : (
                 p.kinds[id] === "equation" &&
-                q && <output>{displayWorksheetValue(q, r.displayUnit)}</output>
+                q && (
+                  <output>
+                    {displayWorksheetValue(
+                      q,
+                      r.displayUnit,
+                      r.numberFormat ?? page.numberFormat,
+                    )}
+                  </output>
+                )
               )}
               {!r.source && !r.data && !r.external && (
                 <button

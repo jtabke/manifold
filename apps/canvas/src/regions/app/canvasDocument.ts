@@ -16,10 +16,13 @@ import { sameJson as same } from "../immutableJson.ts";
 import * as f from "@manifold/foundation";
 import {
   SCENE_ITEM,
+  readScene,
+  sceneCommands,
   validateSceneDocument,
   prepareSceneLoaded,
 } from "../sceneRecords.ts";
 import type { Page, Region } from "../document.ts";
+import { removeSceneMembers } from "../canvasScene.ts";
 import type { Artifact } from "../artifactSampling.ts";
 import { validateWorkspaceData } from "../workspaceValidation.ts";
 import { validateArtifactRecords } from "../artifactRecords.ts";
@@ -1301,7 +1304,20 @@ export class CanvasDocument {
     artifacts: readonly Artifact[] = this.artifacts,
   ) {
     const doc = this.document,
-      edits = commands(doc, page, artifacts, canvasPage(doc));
+      before = canvasPage(doc),
+      edits = commands(doc, page, artifacts, before);
+    // Both explicit deletion and clearing the last authored text remove a row.
+    if (before.regions !== page.regions) {
+      const ids = new Set(page.regions.map((r) => r.id));
+      const removed = new Set(
+        before.regions.filter((r) => !ids.has(r.id)).map((r) => r.id),
+      );
+      if (removed.size) {
+        const scene = readScene(doc);
+        const next = removeSceneMembers(scene, removed);
+        if (!same(scene, next)) edits.push(...sceneCommands(doc, next));
+      }
+    }
     return this.applyCommands(edits, doc, checkpoint);
   }
   open(recovery: CanvasRecovery) {

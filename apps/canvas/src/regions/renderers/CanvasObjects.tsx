@@ -10,12 +10,16 @@ import {
   ArrowDown,
   ArrowRight,
   Ungroup,
+  ListTree,
 } from "lucide-react";
 import { AreaEditor, type EditorProps } from "./AreaEditors";
 import type { CanvasGroup, CanvasTool } from "../canvasScene";
 import type { CanvasRect } from "../selection";
-import type { Point } from "../document";
+import type { Page, Point } from "../document";
+import type { Projection } from "../worksheetProjection";
+import { calculationSummary } from "../calculationSummary";
 import "../styles/canvasObjects.css";
+import "../styles/calculationGroup.css";
 import { useLayoutGesture } from "../interaction/useLayoutGesture";
 export function CanvasToolView({
   tool,
@@ -231,6 +235,11 @@ export function CanvasToolView({
   );
 }
 export function CanvasGroupView({
+  page,
+  projection,
+  editCalculation,
+  sectionHeaders,
+  toggleSection,
   promote,
   group,
   bounds,
@@ -244,6 +253,11 @@ export function CanvasGroupView({
   move,
   end,
 }: {
+  page: Page;
+  projection: Projection;
+  editCalculation?: () => void;
+  sectionHeaders: readonly (CanvasRect & { id: string })[];
+  toggleSection: (sectionId: string) => void;
   promote?: () => void;
   group: CanvasGroup;
   bounds: CanvasRect;
@@ -258,16 +272,21 @@ export function CanvasGroupView({
   end: () => void;
 }) {
   const [menu, setMenu] = useState(false);
+  const summary =
+    compact && group.calculation
+      ? calculationSummary(group, projection, page)
+      : undefined;
   return (
     <div
       className={`cs-group ${compact ? "is-compact" : ""}`}
       data-group-id={group.id}
+      data-calculation={group.calculation ? "" : undefined}
       aria-label="Canvas analysis group"
       style={{
         left: bounds.x - 12,
         top: Math.max(4, bounds.y - 40),
-        width: `var(--gesture-width, ${compact ? 270 : bounds.width + 24}px)`,
-        height: `var(--gesture-height, ${compact ? 74 : bounds.height + 52}px)`,
+        width: `var(--gesture-width, ${summary ? 332 : compact ? 270 : bounds.width + 24}px)`,
+        height: `var(--gesture-height, ${summary ? "auto" : compact ? "74px" : `${bounds.height + 52}px`})`,
       }}
       onDoubleClick={(e) => {
         if (!(e.target as Element).closest("button")) focus();
@@ -288,8 +307,20 @@ export function CanvasGroupView({
           <GripVertical size={14} />
         </button>
         <b>{group.name}</b>
-        <small>{group.members.length} objects</small>
+        <small>
+          {group.members.length} {group.calculation ? "rows" : "objects"}
+        </small>
         <span className="cs-space" />
+        {!compact && editCalculation && (
+          <button
+            className="cs-edit-sections"
+            aria-label="Edit calculation sections"
+            title="Edit sections and row descriptions"
+            onClick={editCalculation}
+          >
+            <ListTree size={15} /> Sections
+          </button>
+        )}
         <button
           aria-label={compact ? "Expand canvas group" : "Collapse canvas group"}
           onClick={collapse}
@@ -344,6 +375,91 @@ export function CanvasGroupView({
           </div>
         )}
       </header>
+      {summary && (
+        <section
+          className="cs-summary"
+          aria-label="Calculation summary"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <div className="cs-summary-values">
+            {(["inputs", "outputs"] as const).map((key) =>
+              summary[key].length ? (
+                <div key={key}>
+                  <strong>{key === "inputs" ? "Inputs" : "Results"}</strong>
+                  {summary[key].map(({ id, label, text, detail }) => (
+                    <div key={id} title={detail} data-summary-row={id}>
+                      <span>{label}</span>
+                      <b>{text}</b>
+                    </div>
+                  ))}
+                </div>
+              ) : null,
+            )}
+          </div>
+          <footer>
+            <span>
+              Checks ·{" "}
+              {summary.checks.passed +
+                summary.checks.failed +
+                summary.checks.unavailable ===
+              0 ? (
+                "None"
+              ) : (
+                <>
+                  <span className="cs-summary-pass">
+                    {summary.checks.passed} passed
+                  </span>
+                  {" · "}
+                  <span
+                    className={
+                      summary.checks.failed ? "cs-summary-fail" : undefined
+                    }
+                  >
+                    {summary.checks.failed} failed
+                  </span>
+                  {!!summary.checks.unavailable && (
+                    <span className="cs-summary-fail">
+                      {" "}
+                      · {summary.checks.unavailable} unavailable
+                    </span>
+                  )}
+                </>
+              )}
+            </span>
+            <button type="button" onClick={collapse}>
+              Show work
+            </button>
+          </footer>
+        </section>
+      )}
+      {sectionHeaders.map((header, index) => {
+        const section = group.calculation?.sections[index];
+        if (!section || header.id !== section.id) return null;
+        return (
+          <button
+            type="button"
+            key={section.id}
+            className="cs-section"
+            data-section-id={section.id}
+            aria-expanded={!section.collapsed}
+            aria-label={`${section.collapsed ? "Expand" : "Collapse"} section ${section.name}`}
+            title={section.name}
+            style={{
+              top: header.y - Math.max(4, bounds.y - 40) - 1,
+              height: header.height,
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleSection(section.id);
+            }}
+          >
+            <ChevronDown size={15} />
+            <span>{section.name}</span>
+            <small>{section.members.length}</small>
+          </button>
+        );
+      })}
     </div>
   );
 }

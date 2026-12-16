@@ -53,9 +53,21 @@ try {
       [a, "input"],
       [x, "input"],
       [limit, "check"],
+      [plot, "consumer"],
     ],
   );
+  assert.match(
+    call("capabilities").canvas.inspector,
+    /governing inputs.*margin/,
+  );
   assert.equal(panel.source.value, "9 m");
+  assert.equal(panel.source.text, "b = a + x");
+  assert.equal(panel.source.quantity.value, 9);
+  assert.equal(panel.related[0].direct, true);
+  assert.equal(panel.related[1].governing, true);
+  assert.equal(panel.related[1].explorable, true);
+  assert.equal(panel.related[2].margin.quantity.value, 0);
+  assert.equal(inspect(a).related.find((r) => r.id === limit).direct, false);
   assert.equal(inspect(b, { limit: 1 }).pagination.hasMore, true);
   assert.deepEqual(
     inspect(b, { offset: 1, limit: 1 }).related,
@@ -110,6 +122,7 @@ try {
   assert.equal(folded.rows.find((row) => row.id === a).value, "8 m");
   assert.equal(folded.rows.find((row) => row.id === limit).pass, false);
   assert.equal(inspect(b).source.value, "12 m");
+  assert.equal(inspect(limit).source.margin.quantity.value, -3);
   assert.equal(
     inspect(plot).related.find((item) => item.id === limit).pass,
     false,
@@ -140,7 +153,25 @@ try {
   session.write(a, "a = missing*x");
   assert.equal(inspect(b).source.value, "Unavailable");
   assert.equal(inspect(limit).source.pass, null);
+  assert.equal(inspect(limit).source.margin, null);
   assert.equal(xray(limit).pass, null);
+  session.undo();
+  const y = add("y = b / 2");
+  const driver = inspect(y).related.find((r) => r.id === x);
+  assert.equal(driver.direct, false);
+  assert.equal(driver.governing, true);
+  assert.equal(
+    inspect(add("y > 4.5 m")).source.margin.text,
+    "At excluded boundary",
+  );
+  assert.equal(inspect(add("y >= 5 m")).source.margin.quantity.value, -0.5);
+  assert.equal(inspect(add("y < 4.50001 m")).source.pass, true);
+  add("temp = 35 degC");
+  assert.equal(
+    inspect(add("temp <= 40 degC")).source.margin.text,
+    "5 K margin",
+  );
+
   console.log(
     "Inspector and X-ray support agent discovery, paged links, live folded plots and models, unresolved checks, validation, preview and Undo.",
   );

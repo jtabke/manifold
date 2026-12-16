@@ -34,7 +34,7 @@ try {
   const saved = (await readWorkspace(page)).page;
   const result = region("span = 2*length");
   const displayed = result.locator('[data-result-for="span"]');
-  await expect(displayed).toHaveText("= 0.04 m");
+  await expect(displayed).toHaveText("= 40 mm");
   const display = result.getByRole("button", {
     name: "Display options for span",
   });
@@ -51,11 +51,54 @@ try {
   await units.getByRole("textbox", { name: "Display unit" }).fill("s");
   await units.getByRole("button", { name: "Apply" }).click();
   await expect(units.getByRole("alert")).toContainText("compatible");
-  await units.getByRole("textbox", { name: "Display unit" }).fill("mm");
+  await units.getByRole("button", { name: "mm", exact: true }).click();
+  const format = units.getByRole("combobox", { name: "Number format" });
+  await format.selectOption("fixed");
+  await units.getByRole("combobox", { name: "Decimals" }).selectOption("2");
+  await expect(units.locator("output")).toHaveText("40.00 mm");
+  await units.getByRole("button", { name: "Set as worksheet default" }).click();
+  await expect(format).toHaveValue("");
+  await units.getByRole("button", { name: "Apply" }).click();
+  await expect(displayed).toHaveText("= 40.00 mm");
+  await expect
+    .poll(async () => (await readWorkspace(page)).page.numberFormat)
+    .toEqual({ mode: "fixed", digits: 2 });
+  await result.getByRole("button", { name: "Change units for span" }).click();
+  await format.selectOption("fixed");
+  await units.getByRole("combobox", { name: "Decimals" }).selectOption("1");
+  await units.getByRole("button", { name: "Reset default" }).click();
+  await units.getByRole("button", { name: "Apply" }).click();
+  await expect(displayed).toHaveText("= 40.0 mm");
+  await display.click();
+  await expect(format).toHaveValue("fixed");
+  await format.selectOption("");
   await expect(units.locator("output")).toHaveText("40 mm");
   await units.getByRole("button", { name: "Apply" }).click();
   await expect(displayed).toHaveText("= 40 mm");
 
+  await displayed
+    .getByRole("button", { name: "Change units for span" })
+    .click();
+  const show = units.getByRole("combobox", { name: "Show" });
+  await show.selectOption("expanded");
+  await units.getByRole("button", { name: "Apply" }).click();
+  await expect(result.locator(".er-substitution")).toContainText("20 mm");
+  await expect(displayed).toHaveText(/span\s*= 40 mm/);
+  await expect
+    .poll(async () => {
+      const top = await result.boundingBox();
+      const next = await region("reach = 3*length").boundingBox();
+      return next.y >= top.y + top.height;
+    })
+    .toBe(true);
+  await display.click();
+  await show.selectOption("formula");
+  await units.getByRole("button", { name: "Apply" }).click();
+  await expect(result.locator("math")).toContainText("length");
+  await expect(displayed).toHaveCount(0);
+  await display.click();
+  await show.selectOption("full");
+  await units.getByRole("button", { name: "Apply" }).click();
   const selectResult = () => result.click({ position: { x: 2, y: 2 } });
   const onOneLine = () =>
     result.evaluate((node) => {
@@ -307,7 +350,7 @@ try {
     dx: fractional.quarter / 3,
   });
   await page.mouse.up();
-  await expect(displayed).toHaveText("= 44.3334 mm");
+  await expect(displayed).toHaveText("= 44.33 mm");
   expect((await readWorkspace(page)).page.regions[0].text).toBe(
     "length := 22.1667 mm",
   );
@@ -492,7 +535,7 @@ try {
     }
     await writer.press("Escape");
     const checks = unitPage.locator(".er-condition");
-    await expect(checks.nth(0)).toHaveText("Satisfied");
+    await expect(checks.nth(0)).toHaveText(/Satisfied\s*· 0 kg margin/);
     await expect(checks.nth(1)).toContainText("Equal to limit");
     await expect(checks.nth(2)).toContainText("Rounds to limit");
     await expect(checks.nth(2)).toHaveAttribute("title", /99.79032140000001/);
@@ -507,7 +550,7 @@ try {
     );
     await readWorkspace(unitPage);
     await unitPage.reload();
-    await expect(checks.nth(0)).toHaveText("Satisfied");
+    await expect(checks.nth(0)).toHaveText(/Satisfied\s*· 0 kg margin/);
     await expect(unitPage.locator('[data-result-for="route"]')).toHaveText(
       "= 10 nmi",
     );

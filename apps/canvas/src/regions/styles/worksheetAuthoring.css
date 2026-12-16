@@ -1,0 +1,61 @@
+.er-region:has(.er-authoring) {
+  z-index: 45;
+}
+.er-authoring {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  width: max-content;
+  max-width: min(540px, 86vw);
+  font:
+    13px/1.45 "DM Sans Variable",
+    sans-serif;
+  color: var(--canvas-text, #31313e);
+  border: 1px solid var(--canvas-border, #e0d9e8);
+  background: var(--canvas-surface, #fff);
+  border-radius: 9px;
+  box-shadow: 0 6px 20px var(--canvas-shadow, #28203616);
+  pointer-events: none;
+}
+.er-authoring[data-above] {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+#er-authoring-preview {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  overflow-wrap: anywhere;
+}
+#er-authoring-preview > strong {
+  font-size: 17px;
+  color: var(--canvas-accent, #735296);
+}
+.er-draft-math {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 18px;
+}
+.er-draft-error {
+  color: var(--canvas-danger, #b14533);
+}
+.er-authoring .er-completions {
+  pointer-events: auto;
+  position: static;
+  width: auto;
+  min-width: min(305px, 86vw);
+  box-shadow: none;
+  border: none;
+}
+.er-app .er-authoring .er-completions button {
+  padding: 5px 9px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.er-completions > small {
+  display: block;
+  margin: 4px 9px;
+  color: var(--canvas-muted, #68657a);
+}

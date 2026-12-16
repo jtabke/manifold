@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import type { Point } from "../document";
-import type { CanvasGroup } from "../canvasScene";
+import { calculationLayout, type CanvasGroup } from "../canvasScene.ts";
 import type { AlignmentGuide } from "../alignment";
 import { frameBounds, type CanvasFrame } from "../selection";
 
@@ -53,8 +53,10 @@ export function createScenePreview(
         const frame = byId.get(id);
         return frame ? [frame] : [];
       });
-      const before = frameBounds(members);
-      const after = frameBounds(
+      const bounds = (frames: CanvasFrame[]) =>
+        calculationLayout(group, frames)?.bounds ?? frameBounds(frames);
+      const before = bounds(members);
+      const after = bounds(
         members.map((frame) => ({ ...frame, ...positions[frame.id] })),
       );
       if (!before || !after) continue;

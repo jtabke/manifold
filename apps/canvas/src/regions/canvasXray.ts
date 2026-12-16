@@ -16,6 +16,15 @@ export type XrayRow = {
   direct: boolean;
 };
 
+export function xrayPlotSources(plot: Page["plots"][number]) {
+  return [
+    plot.input,
+    ...plotOutputs(plot),
+    ...(plot.study?.space?.requirements ?? []),
+    ...(plot.study?.surface?.requirements ?? []),
+  ];
+}
+
 const clipped = (s: string) => (s.length > 240 ? s.slice(0, 239) + "…" : s);
 
 /** One active worksheet projection, independent of what is folded or visible.
@@ -112,12 +121,7 @@ export function canvasXray(page: Page, p: Projection, id: string) {
       add(key, p.kinds[key] === "constraint" ? "check" : "consumer", false);
     const direct = new Set(roots);
     for (const target of page.plots) {
-      const sources = [
-        target.input,
-        ...plotOutputs(target),
-        ...(target.study?.space?.requirements ?? []),
-        ...(target.study?.surface?.requirements ?? []),
-      ];
+      const sources = xrayPlotSources(target);
       if (!sources.some((key) => affected.has(key))) continue;
       const output = read(target.output);
       rows.set(target.id, {
