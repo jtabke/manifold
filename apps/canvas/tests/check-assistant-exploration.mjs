@@ -80,6 +80,7 @@ try {
     .inputSchema.properties.jointTarget;
   assert.deepEqual(jointSchema.required, ["goals", "inputs"]);
   assert.equal(jointSchema.additionalProperties, false);
+  assert.equal(jointSchema.properties.tradeoffs.const, true);
   assert.deepEqual(
     jointSchema.properties.inputs,
     targetSchema.properties.inputs,
@@ -111,6 +112,7 @@ try {
   const sensitivitySchema = mcpTools.find((t) => t.name === "inspect_canvas")
     .inputSchema.properties.jointSensitivity;
   assert.deepEqual(sensitivitySchema.required, ["goals", "inputs", "groups"]);
+  assert.ok(!Object.hasOwn(sensitivitySchema.properties, "tradeoffs"));
   assert.equal(sensitivitySchema.additionalProperties, false);
   assert.equal(sensitivitySchema.properties.groups.minItems, 1);
   assert.equal(sensitivitySchema.properties.groups.uniqueItems, true);
@@ -126,6 +128,7 @@ try {
   const boundarySchema = mcpTools.find((t) => t.name === "inspect_canvas")
     .inputSchema.properties.jointBoundary;
   assert.deepEqual(boundarySchema.required, ["goals", "inputs", "axis"]);
+  assert.ok(!Object.hasOwn(boundarySchema.properties, "tradeoffs"));
   assert.equal(boundarySchema.additionalProperties, false);
   assert.equal(boundarySchema.properties.inputs.minItems, 2);
   assert.deepEqual(
@@ -639,6 +642,65 @@ try {
     false,
   );
   const joint = jointSolve(jointRequest, heldPoint);
+  assert.ok(!Object.hasOwn(joint, "tradeoffs"));
+  assert.deepEqual(
+    jointSolve({ ...jointRequest, tradeoffs: true }, heldPoint).tradeoffs.rows,
+    [],
+  );
+  // With 16 ohm held, the power goal needs at least 17 V. Meeting the
+  // current target instead needs about 14 V. Keep each change independent.
+  const conflictRequest = {
+    inputs: [volts],
+    goals: [
+      { output: power, target: 18.0625, mode: "atLeast", unit: "W" },
+      { output: current, target: 0.875, unit: "A", tolerance: 0.001 },
+    ],
+  };
+  const heldConflict = jointSolve(conflictRequest, heldPoint);
+  const { tradeoffs, ...originalSearch } = jointSolve(
+    { ...conflictRequest, tradeoffs: true },
+    heldPoint,
+  );
+  assert.deepEqual(originalSearch, heldConflict);
+  assert.equal(originalSearch.solutions[0].matched, false);
+  assert.ok(tradeoffs.evaluations > originalSearch.evaluations);
+  assert.equal(tradeoffs.rows.length, 2);
+  assert.deepEqual(
+    new Set(tradeoffs.rows.map((r) => r.output)),
+    new Set([power, current]),
+  );
+  for (const { output, goal, solution } of tradeoffs.rows) {
+    assert.equal(goal.output, output);
+    assert.ok(solution.matched);
+    if (output === power) {
+      assert.equal(goal.mode, "atLeast");
+      assert.ok(goal.target < 18.0625);
+      assert.ok(!Object.hasOwn(goal, "tolerance"));
+    } else {
+      assert.equal(goal.target, 0.875);
+      assert.ok(goal.tolerance > 0.001);
+    }
+    const replay = jointSolve(
+      {
+        ...conflictRequest,
+        goals: conflictRequest.goals.map((g) =>
+          g.output === output ? goal : g,
+        ),
+      },
+      heldPoint,
+    );
+    assert.deepEqual(replay.solutions[0], solution);
+    assert.deepEqual(
+      solution.values.map((v) => v.input),
+      [supply],
+    );
+    const trial = inspect({
+      ...heldPoint,
+      value: solution.values[0].value,
+    }).trial;
+    assert.deepEqual(trial.others, multi.trial.others);
+    assert.equal(trial.rows.find((r) => r.id === check).trial.pass, true);
+  }
   assert.deepEqual(
     joint.goals.map((g) => g.current),
     [16, 1],
@@ -920,6 +982,41 @@ try {
     );
     assert.deepEqual(attention.trialTarget, desired);
     assert.match(advertised.canvas.jointTarget, /attention.jointTarget/);
+    assert.match(
+      advertised.canvas.jointTarget,
+      /tradeoffs:true.*tradeoffs.rows.*row.goal/,
+    );
+    for (const offset of [0, 1, 2]) {
+      const { jointTarget } = await mcp.call("read", "inspect_canvas", {
+        jointTarget: { ...conflictRequest, tradeoffs: true },
+        exploration: live,
+        offset,
+        limit: 1,
+      });
+      assert.deepEqual(jointTarget.tradeoffs.pagination, {
+        offset,
+        limit: 1,
+        total: 2,
+        hasMore: offset === 0,
+      });
+      assert.deepEqual(
+        jointTarget.tradeoffs.rows,
+        tradeoffs.rows.slice(offset, offset + 1),
+      );
+    }
+    for (const invalid of [
+      { tradeoffs: false },
+      { tradeoffs: null },
+      { tradeoffs: "true" },
+      { tradeoffs: { apply: true } },
+      { tradeoffs: true, goals: [firstGoal] },
+    ]) {
+      await assert.rejects(
+        mcp.call("read", "inspect_canvas", {
+          jointTarget: { ...jointRequest, ...invalid },
+        }),
+      );
+    }
     assert.deepEqual(attention.jointTarget, jointRequest);
     assert.deepEqual(
       (
@@ -1909,6 +2006,23 @@ try {
   assert.equal(conflict.necessary.conflict, true);
   assert.equal(conflict.necessary.contradiction.caseIndex, 2);
   assert.ok(!conflict.solutions.some((s) => s.matched));
+  // Reaching 13 W at 12 ohm would violate the saved 24 W check at
+  // 6 ohm. Loosening the current goal cannot repair that requirement.
+  const caseTradeoffs = robustRead({
+    ...robust,
+    goals: [{ ...robust.goals[0], target: 13 }, robust.goals[1]],
+    tradeoffs: true,
+  }).tradeoffs;
+  assert.deepEqual(
+    caseTradeoffs.rows.map((r) => r.output),
+    [power],
+  );
+  const repaired = caseTradeoffs.rows[0].solution;
+  assert.deepEqual(
+    repaired.cases.map((c) => c.caseIndex),
+    [0, 1, 2],
+  );
+  assert.ok(repaired.cases.every((c) => c.pass && c.checks[0].pass));
   assert.equal(boundary.axis.current, 14);
   assert.equal(boundary.axis.input, supply);
   assert.equal(boundary.points[0].value, 11);

@@ -54,6 +54,7 @@ import {
   type SavedInvestigation,
 } from "./savedInvestigations.ts";
 import { jointBoundary } from "./jointBoundary.ts";
+import { jointTradeoffs } from "./jointTradeoffs.ts";
 import { necessaryBounds } from "./necessaryBounds.ts";
 import {
   jointTarget,
@@ -982,7 +983,7 @@ export function assistantCapabilities() {
       jointSensitivity:
         "Use inspect_canvas with jointSensitivity:{goals,inputs,study?,groups} to compare a jointTarget baseline with adding each group of extra inputs independently. Use jointTargetInputs to find editable axes and send groups:[[{input,low,high,unit?}],...]. Put multiple axes inside one group to test them together. Replay attention.jointSensitivity with attention.exploration omitting focus. Page groups in request order via offset and limit while pagination.hasMore. Each page ranks its own rows. Compare baseline to rows[].solution.matched, cases, results, checks and values. Read axes and movement, the combined distance moved as fractions of the added input ranges. Movement cannot establish cost or the smallest feasible change. Single-axis probes vary only that assumption by 5% of its range in either direction around the baseline design, clipped to bounds, and report the worst selected case per goal. Preview the complete solution via exploration before any reviewed edit.",
       jointTarget:
-        "Use inspect_canvas with jointTarget:{goals:[{output,target,mode?,unit?,tolerance?}],inputs:[{input,low,high,unit?}],study?:{plot,cases}}. Discover equation drivers and units with trialTarget. Use mode target (default) for an exact goal with optional positive absolute tolerance, or atLeast or atMost for an inclusive bound without tolerance. Targets use output display units and input ranges use authored units. For a robust search read candidates.studies via candidates:{ids:[activeScenarioID]}. Pass its plot and a nonempty list of distinct case indices in study.cases (0 nominal, 1..N named). Use jointTargetInputs to discover requirement drivers, study constants and case overrides. Only listed inputs move and case overrides take precedence. Replay attention.jointTarget with attention.exploration omitting focus. With study, solutions[].matched requires every selected case to meet all goals and saved requirements. Inspect cases[].results, checks and pass. Outside cases, results and checks describe the worksheet. Report numerical misses as inconclusive. Inspect optional necessary.bounds and steps for limits implied by the equations. A necessary.conflict describes a contradiction within this request. Use jointBoundary to retune across one input. Preview all proposed values with exploration preserving held inputs and references. Keep via exploration.trial.keepInputs and reviewed saveScenario or submit one reviewed assignment batch.",
+        "Use inspect_canvas with jointTarget:{goals:[{output,target,mode?,unit?,tolerance?}],inputs:[{input,low,high,unit?}],study?:{plot,cases},tradeoffs?}. Discover equation drivers and units with trialTarget. Use mode target (default) for an exact goal with optional positive absolute tolerance, or atLeast or atMost for an inclusive bound without tolerance. Targets use output display units and input ranges use authored units. For a robust search read candidates.studies via candidates:{ids:[activeScenarioID]}. Pass its plot and a nonempty list of distinct case indices in study.cases (0 nominal, 1..N named). Use jointTargetInputs to discover requirement drivers, study constants and case overrides. Only listed inputs move and case overrides take precedence. Replay attention.jointTarget with attention.exploration omitting focus. With study, solutions[].matched requires every selected case to meet all goals and saved requirements. Inspect cases[].results, checks and pass. Outside cases, results and checks describe the worksheet. Report numerical misses as inconclusive. With two or more goals, add tradeoffs:true to search for a match by relaxing one goal at a time after a miss. Page tradeoffs.rows with offset and limit. Replace only the goal identified by row.output with row.goal to replay row.solution. The revised goal is a proposal, never evidence of an original match or a minimum change. Inspect optional necessary.bounds and steps for limits implied by the equations. A necessary.conflict describes a contradiction within this request. Use jointBoundary to retune across one input. Preview all proposed values with exploration preserving held inputs and references. Keep via exploration.trial.keepInputs and reviewed saveScenario or submit one reviewed assignment batch.",
       trialTarget:
         "Use inspect_canvas with trialTarget:{output} to discover editable upstream inputs for a resolved worksheet equation, including equations without plots. Read unit, current and drivers. Supply target in the output display unit, optional matching unit and optional inputs:[{input,low,high,unit?}] in authored input units. Each driver varies alone and returns solutions with value, achieved output and worksheet checks. For an explicit target read drivers[].pull for the nearest verified match to the current input or, on a miss, a sampled alternative with matched:false. Pass an in-range near value in authored units with one explicit input to prefer another branch. Replay pull.value via exploration and inspect checks even on a match. Combine with an exact exploration to solve at a trial, including all held inputs. To mirror the open target use attention.trialTarget and attention.exploration without the focus flag. Preview a solution by passing its input, bounds, unit and value to exploration with the other trial values in others. Use exploration.trial.keepInputs for a reviewed saveScenario or apply the normal reviewed assignment edits. Add candidates.tradeSpace.scope separately to stress-test the exact preview.",
       exploration:
@@ -1733,9 +1734,20 @@ function jointRequest(raw: unknown): JointRequest {
 }
 
 function inspectJointTarget(page: Page, raw: unknown) {
-  const result = jointTarget(page, jointRequest(raw));
+  const { tradeoffs, ...base } = object(raw);
+  const request = jointRequest(base);
+  if (
+    tradeoffs !== undefined &&
+    (tradeoffs !== true || request.goals.length < 2)
+  )
+    throw Error("Use tradeoffs:true with at least two goals.");
+  const result = jointTarget(page, request);
   const necessary = necessaryBounds(page, result);
-  return necessary ? { ...result, necessary } : result;
+  return {
+    ...result,
+    ...(necessary ? { necessary } : {}),
+    ...(tradeoffs ? { tradeoffs: jointTradeoffs(page, request, result) } : {}),
+  };
 }
 
 function inspectBoundary(page: Page, raw: unknown) {
@@ -2738,7 +2750,13 @@ export function summarizeCanvas(
           },
         }
       : {}),
-    ...(joint ? { jointTarget: joint } : {}),
+    ...(joint
+      ? {
+          jointTarget: joint.tradeoffs
+            ? { ...joint, tradeoffs: pageRows(joint.tradeoffs) }
+            : joint,
+        }
+      : {}),
     ...(boundary ? { jointBoundary: boundary } : {}),
     ...(sensitivity ? { jointSensitivity: sensitivity } : {}),
     ...(choices ? { exteriorSources: choices } : {}),

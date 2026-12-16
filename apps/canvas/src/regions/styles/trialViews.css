@@ -193,3 +193,27 @@
   color: var(--canvas-muted);
   font-size: 12px;
 }
+.er-app .er-exploration-controls .tv-add-outcome {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  gap: 3px;
+  color: var(--canvas-accent);
+  font-size: 12px;
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 4px;
+  &:hover {
+    background: var(--canvas-accent-tint);
+  }
+  &:focus-within {
+    outline: 2px solid var(--canvas-accent);
+  }
+  & select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+}

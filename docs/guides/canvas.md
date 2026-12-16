@@ -866,6 +866,10 @@ and model controls keep their usual behavior.
   inputs outside the trial, which may include assumptions you intend to keep
   fixed. **Range** changes the search bounds for the selected input. A sampled
   search can miss solutions. Try a narrower range around a feature of interest.
+- From a trial plot, choose **Add outcome** to open **Together** with
+  both goals. A pull carries over the requested value even if the curve
+  could only show a nearby sample. The other result starts at its trial
+  value. Trial inputs that drive either goal start unlocked.
 - Choose **Together** to vary several inputs for one or more outcomes.
   **Add outcome** starts a second equation at its current value. Leave it
   there to hold the result steady, or type a new goal. For example, targeting
@@ -876,6 +880,12 @@ and model controls keep their usual behavior.
   its displayed unit. The automatic tolerance is one millionth of the larger
   absolute value of the target and current result, or one millionth of a
   display unit when both are zero.
+- Drag the ring under a goal to adjust it, or focus the ring and use
+  the arrow keys. Hold **Shift** for fine steps or press **Esc** during a
+  drag to restore the previous target. The tick marks the trial reading.
+  The dot shows the first option’s achieved result, using the limiting
+  case for that goal when searching across cases. The solver considers
+  all the goals together. The worksheet stays unchanged.
 - Trial inputs that drive the outcomes start unlocked. Click a padlock to
   hold an input at its trial value or choose **Unlock** to include another
   worksheet input. Click a range to change its bounds. The search refreshes
@@ -894,6 +904,14 @@ and model controls keep their usual behavior.
   open **Inputs behind missed goals and checks** and choose a shortfall.
   **Unlock** lets the solver vary an additional assumption. Check that the
   range is realistic before relying on the result.
+- If a search with multiple goals misses, choose **Find compromises**.
+  Each suggestion lowers one minimum, raises one maximum or widens one
+  equality tolerance. A fresh search verifies the revised goals within
+  the same input bounds and enforces saved study checks in every selected
+  case. Worksheet-only checks are reported separately. Review the proposed
+  inputs and margins. **Try** previews the inputs and **Back to trial**
+  returns to the original goals. A smaller change may work. An empty list
+  does not prove the goals are incompatible.
 - Choose **Compare assumptions** when at least one editable input is still
   locked. The original search is the baseline. Each row shows what changes
   when the solver can adjust one additional input and retune the free ones.

@@ -21,43 +21,22 @@ import { JointStudy, JointShortfall } from "./JointStudy";
 import { project } from "../worksheetProjection";
 import { responseQuantity } from "../responsePlot";
 import { worksheetInputUnit } from "../worksheetInputUnit";
-import { preferredWorksheetUnit } from "../worksheetDisplayUnit";
+import { metrics } from "./AddOutcome";
+import { GoalRail } from "./GoalRail";
+import { Tradeoffs } from "./Tradeoffs";
 import { validBounds } from "../plotView";
 import { previewValues } from "../exploration";
-import type { Page } from "../document";
+
 import type { TargetProps } from "./TargetPanel";
 import { BoundaryView, useBoundaryControls } from "./BoundaryView";
 import { LimitExplanation } from "./LimitExplanation";
-import { JointResults } from "./JointResults";
+import { JointResults, limiting } from "./JointResults";
 
 type Mode = NonNullable<JointRequest["goals"][number]["mode"]>;
 type Goal = { mode: Mode; output: string; target: string; tolerance: string };
 type Axis = { input: string; low: string; high: string; free: boolean };
 const number = (s: string) => (s.trim() ? Number(s) : NaN);
 const short = (v: number) => Number(v.toPrecision(7));
-
-function metrics(page: Page) {
-  const p = project(page);
-  return page.regions.flatMap(({ id, label, displayUnit }) => {
-    const q = p.kinds[id] === "equation" && responseQuantity(p, id);
-    if (!q) return [];
-    const unit =
-      preferredWorksheetUnit(q, displayUnit) ??
-      worksheetInputUnit(undefined, q);
-    const statement = p.statements.get(id);
-    return [
-      {
-        output: id,
-        label:
-          label ||
-          (statement?.anonymous ? p.texts[id] : statement?.name) ||
-          p.texts[id],
-        unit: unit.label,
-        current: unit.fromBase(q.value),
-      },
-    ];
-  });
-}
 
 type Props = TargetProps & {
   saved?: JointRequest;
@@ -332,79 +311,99 @@ export function JointTargetView({
       {goals.map((g, i) => {
         const metric = outputs.find((o) => o.output === g.output);
         const label = metric?.label ?? "Unavailable";
+        const best = answer?.result?.solutions[0];
+        const worst =
+          best && answer?.result && limiting(answer.result.goals[i], best, i);
         return (
-          <div key={g.output} className="jt-goal">
-            <label title={label} htmlFor={"joint-goal-" + i}>
-              <span>{label}</span>
-              <small>
-                {metric && short(metric.current)} {metric?.unit}
-              </small>
-            </label>
-            <div
-              className="jt-relation"
-              title={
-                g.mode === "target"
-                  ? "Target within tolerance"
-                  : g.mode === "atLeast"
-                    ? "At least"
-                    : "At most"
-              }
-            >
-              {g.mode === "target" ? "=" : g.mode === "atLeast" ? "≥" : "≤"}
-              <ChevronDown size={11} />
-              <select
-                aria-label={"Goal for " + label}
-                value={g.mode}
-                onChange={(e) =>
-                  updateGoal(g, { mode: e.target.value as Mode })
+          <div key={g.output}>
+            <div className="jt-goal">
+              <label title={label} htmlFor={"joint-goal-" + i}>
+                <span>{label}</span>
+                <small>
+                  {metric && short(metric.current)} {metric?.unit}
+                </small>
+              </label>
+              <div
+                className="jt-relation"
+                title={
+                  g.mode === "target"
+                    ? "Target within tolerance"
+                    : g.mode === "atLeast"
+                      ? "At least"
+                      : "At most"
                 }
               >
-                <option value="target">= Target</option>
-                <option value="atLeast">≥ At least</option>
-                <option value="atMost">≤ At most</option>
-              </select>
-            </div>
-            <input
-              id={"joint-goal-" + i}
-              aria-label={"Target " + label}
-              type="number"
-              step="any"
-              value={g.target}
-              onChange={(e) => updateGoal(g, { target: e.target.value })}
-            />
-            {tolerances && g.mode === "target" && (
-              <>
-                <span>±</span>
-                <input
-                  aria-label={"Tolerance for " + label}
-                  type="number"
-                  step="any"
-                  title="Absolute tolerance in the displayed unit. Leave blank for automatic."
-                  placeholder={
-                    answer?.result
-                      ? String(short(answer.result.goals[i].tolerance))
-                      : "Auto"
+                {g.mode === "target" ? "=" : g.mode === "atLeast" ? "≥" : "≤"}
+                <ChevronDown size={11} />
+                <select
+                  aria-label={"Goal for " + label}
+                  value={g.mode}
+                  onChange={(e) =>
+                    updateGoal(g, { mode: e.target.value as Mode })
                   }
-                  value={g.tolerance}
-                  onChange={(e) => updateGoal(g, { tolerance: e.target.value })}
-                />
-              </>
-            )}
-            <span className="jt-unit">
-              {!tolerances && g.mode === "target" && g.tolerance !== ""
-                ? "± " + g.tolerance + " "
-                : ""}
-              {metric?.unit}
-            </span>
-            {i > 0 ? (
-              <button
-                aria-label={"Remove outcome " + label}
-                onClick={() => editGoals(goals.filter((v) => v !== g))}
-              >
-                <X size={14} />
-              </button>
-            ) : (
-              <span className="jt-space" />
+                >
+                  <option value="target">= Target</option>
+                  <option value="atLeast">≥ At least</option>
+                  <option value="atMost">≤ At most</option>
+                </select>
+              </div>
+              <input
+                id={"joint-goal-" + i}
+                aria-label={"Target " + label}
+                type="number"
+                step="any"
+                value={g.target}
+                onChange={(e) => updateGoal(g, { target: e.target.value })}
+              />
+              {tolerances && g.mode === "target" && (
+                <>
+                  <span>±</span>
+                  <input
+                    aria-label={"Tolerance for " + label}
+                    type="number"
+                    step="any"
+                    title="Absolute tolerance in the displayed unit. Leave blank for automatic."
+                    placeholder={
+                      answer?.result
+                        ? String(short(answer.result.goals[i].tolerance))
+                        : "Auto"
+                    }
+                    value={g.tolerance}
+                    onChange={(e) =>
+                      updateGoal(g, { tolerance: e.target.value })
+                    }
+                  />
+                </>
+              )}
+              <span className="jt-unit">
+                {!tolerances && g.mode === "target" && g.tolerance !== ""
+                  ? "± " + g.tolerance + " "
+                  : ""}
+                {metric?.unit}
+              </span>
+              {i > 0 ? (
+                <button
+                  aria-label={"Remove outcome " + label}
+                  onClick={() => editGoals(goals.filter((v) => v !== g))}
+                >
+                  <X size={14} />
+                </button>
+              ) : (
+                <span className="jt-space" />
+              )}
+            </div>
+            {metric && Number.isFinite(number(g.target)) && (
+              <GoalRail
+                label={label}
+                unit={metric.unit}
+                current={metric.current}
+                mode={g.mode}
+                target={number(g.target)}
+                achieved={worst?.reading.achieved ?? undefined}
+                met={worst?.reading.met}
+                caseName={worst?.name}
+                onChange={(value) => updateGoal(g, { target: String(value) })}
+              />
             )}
           </div>
         );
@@ -568,6 +567,16 @@ export function JointTargetView({
       ) : (
         answer?.result && (
           <>
+            {draft &&
+              goals.length > 1 &&
+              !answer.result.solutions[0]?.matched && (
+                <Tradeoffs
+                  context={context}
+                  request={draft}
+                  baseline={answer.result}
+                  onTry={attempt}
+                />
+              )}
             {answer.necessary && (
               <LimitExplanation
                 page={working}

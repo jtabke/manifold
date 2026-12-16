@@ -1,0 +1,81 @@
+.er-app .focus-trial .jt-rail {
+  display: grid;
+  grid-template-columns: 55% 1fr;
+  gap: 6px;
+  align-items: center;
+  margin: -3px 0 7px;
+  --reading: var(--canvas-muted);
+  &[data-met="true"] {
+    --reading: var(--canvas-success);
+  }
+  &[data-met="false"] {
+    --reading: var(--canvas-warning);
+  }
+  & small {
+    min-width: 0;
+    color: var(--reading);
+    text-align: right;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+    & span {
+      display: block;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+      color: var(--canvas-muted);
+    }
+  }
+  & .jt-rail-slider {
+    display: grid;
+    align-items: center;
+    min-height: 28px;
+    margin-inline: 9px;
+    border-radius: 6px;
+    cursor: ew-resize;
+    touch-action: none;
+    user-select: none;
+    &:focus-visible {
+      outline-offset: 1px;
+    }
+    &:is(:hover, :focus-visible, :active) .jt-rail-thumb {
+      box-shadow: 0 0 0 4px
+        color-mix(in srgb, var(--canvas-accent) 20%, transparent);
+    }
+  }
+  & .jt-rail-track {
+    position: relative;
+    height: 3px;
+    background: var(--canvas-border);
+    border-radius: 3px;
+    & > span {
+      position: absolute;
+      top: 50%;
+      transform: translate(-50%, -50%);
+    }
+    & .jt-rail-path {
+      height: 100%;
+      transform: translateY(-50%);
+      background: var(--canvas-accent);
+    }
+    & .jt-rail-now {
+      width: 1px;
+      height: 20px;
+      background: var(--canvas-muted);
+    }
+    & .jt-rail-thumb {
+      width: 16px;
+      height: 16px;
+      box-sizing: border-box;
+      background: var(--canvas-surface);
+      border: 2px solid var(--canvas-accent);
+      border-radius: 50%;
+    }
+    & .jt-rail-dot {
+      width: 8px;
+      height: 8px;
+      background: var(--reading);
+      border-radius: 50%;
+      box-shadow: 0 0 0 1px var(--canvas-surface);
+    }
+  }
+}

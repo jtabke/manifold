@@ -494,6 +494,25 @@ await withCanvasBrowser(async (browser) => {
     await button("Together").click();
     await vary.getByLabel("Add outcome").selectOption(current);
     await vary.getByLabel("Target current", { exact: true }).fill("1.5");
+    const currentGoal = vary.getByLabel("Target current", { exact: true });
+    await currentGoal.fill("1.2");
+    await button("Find compromises").click();
+    await button("Ask about output target").click();
+    await expect(input).toHaveValue(/tradeoffs enabled/);
+    await send("Inspect live");
+    await expect
+      .poll(() => jointTarget)
+      .toMatchObject({
+        tradeoffs: true,
+        goals: [
+          { output: power, target: 18 },
+          { output: current, target: 1.2 },
+        ],
+        inputs: [{ input: supply }],
+      });
+    await button("Hide chat").click();
+    await button("Expand trial").click();
+    await currentGoal.fill("1.5");
     await vary.getByLabel("Unlock another input").selectOption(resistance);
     await button("Ask about output target").click();
     await expect(input).toHaveValue(
@@ -510,6 +529,7 @@ await withCanvasBrowser(async (browser) => {
         inputs: [{ input: supply }, { input: resistance }],
       });
     expect(target).toBeUndefined();
+    expect(jointTarget.tradeoffs).toBeUndefined();
     await button("Hide chat").click();
     await button("Expand trial").click();
     await button("Limits").click();

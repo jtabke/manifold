@@ -205,6 +205,7 @@ export function FocusLauncher({
 
 export function FocusTrial({
   context,
+  addOutcome,
   proposal,
   accepted,
   current,
@@ -218,6 +219,7 @@ export function FocusTrial({
   error,
 }: {
   context: FocusTrialContext;
+  addOutcome?: ReactNode;
   proposal: Exploration;
   accepted: Projection;
   current: Projection;
@@ -475,6 +477,7 @@ export function FocusTrial({
           </>
         )}
         <TrialViews
+          addOutcome={addOutcome}
           working={working}
           renderTarget={(id) => (
             <TargetPanel
@@ -634,9 +637,11 @@ export function FocusTrial({
                           ? " Start with " +
                             free +
                             ". Compare the selected assumptions using the live sensitivity groups. Separate changes with the design held fixed from changes after retuning it. Report the proposed values, limiting cases and assumptions to validate."
-                          : " Vary only " +
-                            free +
-                            " within the displayed ranges. Identify missed targets, worksheet margins and study failures.") +
+                          : context.shelf.findingTradeoffs.current
+                            ? " Inspect the live jointTarget with tradeoffs enabled. Compare relaxing one goal at a time, keeping the other goals and selected case requirements intact. Describe the new limits, proposed inputs and remaining worksheet check failures."
+                            : " Vary only " +
+                              free +
+                              " within the displayed ranges. Identify missed targets, worksheet margins and study failures.") +
                       " Leave the worksheet unchanged.",
                   );
                   return;

@@ -139,6 +139,7 @@ export function useCandidateShelf({
   // The continuously dragged target belongs to the local graph. Inspection
   // reads the latest committed frame without re-rendering the whole canvas.
   const target = useRef<TrialDisplay["target"]>(undefined);
+  const findingTradeoffs = useRef(false);
   const sensitivity = useRef<
     (JointRequest & { groups: JointRequest["inputs"][] }) | undefined
   >(undefined);
@@ -475,6 +476,7 @@ export function useCandidateShelf({
   return {
     open,
     target,
+    findingTradeoffs,
     sensitivity,
     boundary,
     tryTarget,

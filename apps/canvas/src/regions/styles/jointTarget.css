@@ -170,3 +170,39 @@
     color: var(--canvas-warning);
   }
 }
+.er-app .focus-trial .jt-tradeoffs {
+  margin-block: 8px;
+  & .jt-find {
+    background: var(--canvas-accent-tint);
+    color: var(--canvas-accent);
+    font-weight: 600;
+    width: 100%;
+  }
+  & p {
+    margin: 6px 0;
+    line-height: 1.45;
+  }
+  & .tt-line,
+  & .jt-proposal {
+    justify-content: space-between;
+    margin-block: 3px;
+  }
+  & .tt-line b {
+    color: var(--canvas-warning);
+  }
+  & .jt-proposal {
+    display: flex;
+    gap: 8px;
+  }
+  & .jt-proposal span:last-child {
+    text-align: right;
+    color: var(--canvas-text);
+  }
+  & .jt-changes {
+    border-top: 1px solid var(--canvas-border);
+    padding-block: 5px;
+    display: flex;
+    gap: 4px 12px;
+    flex-wrap: wrap;
+  }
+}

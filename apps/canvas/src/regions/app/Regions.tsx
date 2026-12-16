@@ -20,6 +20,7 @@ import { queryIndexedCsv } from "../indexedCsvStore";
 import { ShareLiveView } from "../renderers/ShareLiveView";
 import { applyGoal } from "../goalSeek";
 import { trialTargetInputs } from "../trialTarget";
+import { AddOutcome } from "../renderers/AddOutcome";
 import { PullAttention, type OutcomeTrial } from "../renderers/OutcomeGrip";
 import type { TrialTargetRequest } from "../assistantExploration";
 import type { AcceptGoal } from "../renderers/GoalSeek";
@@ -3663,7 +3664,11 @@ export default function Regions({
     inspect: () => ({
       ...(shelf.target.current
         ? "goals" in shelf.target.current
-          ? { jointTarget: shelf.target.current }
+          ? {
+              jointTarget: shelf.findingTradeoffs.current
+                ? { ...shelf.target.current, tradeoffs: true }
+                : shelf.target.current,
+            }
           : { trialTarget: shelf.target.current }
         : pullAttention.current && snapshot
           ? { trialTarget: pullAttention.current }
@@ -5080,6 +5085,28 @@ export default function Regions({
   const trialPanel = variation && exploration && trialPage !== page && (
     <ExplorationControls
       key={`${exploration.context}:${variation.input}:${shelf.revision}`}
+      addOutcome={
+        trialState?.output &&
+        !measurementTrial &&
+        (trialState.view ?? "Plot") === "Plot" ? (
+          <AddOutcome
+            page={trialPage}
+            output={trialState.output}
+            axis={variation}
+            others={variation.others}
+            open={(target) =>
+              setTrialDisplay({
+                ...trialState,
+                origin: "trace",
+                view: "Target",
+                target,
+                comparisons: undefined,
+                boundary: undefined,
+              })
+            }
+          />
+        ) : undefined
+      }
       focus={
         designPanel && trialState
           ? {

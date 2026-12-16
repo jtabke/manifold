@@ -96,6 +96,7 @@ function HoldBaseline({
 /** Temporary exploration controls; the accepted document remains untouched. */
 export function ExplorationControls({
   focus,
+  addOutcome,
   proposal,
   accepted,
   current,
@@ -110,6 +111,7 @@ export function ExplorationControls({
   cancel,
 }: {
   focus?: FocusTrialContext;
+  addOutcome?: React.ReactNode;
   proposal: Exploration;
   accepted: Projection;
   current: Projection;
@@ -355,6 +357,7 @@ export function ExplorationControls({
       {focus ? (
         <FocusTrial
           context={focus}
+          addOutcome={addOutcome}
           proposal={proposal}
           accepted={accepted}
           current={current}
@@ -375,6 +378,7 @@ export function ExplorationControls({
           </header>
           {controls}
           {rangeFields}
+          {addOutcome}
           <div className="er-explore-effects" aria-label="Exploration effects">
             {affected.length ? (
               affected.map(([id, statement]) => {

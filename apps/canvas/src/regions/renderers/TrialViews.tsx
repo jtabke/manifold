@@ -27,6 +27,7 @@ import { autoScale, linkedScale } from "./linkedScale";
 import "../styles/trialViews.css";
 
 type Props = {
+  addOutcome?: React.ReactNode;
   renderTarget: (output: string) => React.ReactNode;
   page: Page;
   working: Page;
@@ -460,6 +461,7 @@ function TrialMath({
 
 export function TrialViews({
   renderTarget,
+  addOutcome,
   page,
   working,
   slicePage = page,
@@ -637,6 +639,7 @@ export function TrialViews({
         <span>
           Trial <b>{show(trial.y)}</b>
         </span>
+        {addOutcome}
       </div>
       {held && view !== "Math" && view !== "Target" && (
         <div className="tv-held" title={held}>

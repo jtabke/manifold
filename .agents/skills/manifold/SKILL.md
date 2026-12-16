@@ -123,6 +123,13 @@ or recovering errors. For TypeScript integrations use the
    a verified target match. Replay the input value in `exploration` and
    review the trial checks separately. Compare `current` and `trial` rows
    even when the user is holding the baseline comparison.
+   For simultaneous goals, replay `attention.jointTarget` with the same
+   exploration. If two or more goals miss together, add `tradeoffs:true`
+   inside `jointTarget`. Page `jointTarget.tradeoffs.rows` with `offset`
+   and `limit`. Replay each proposal separately by replacing just the goal
+   identified by `row.output` with `row.goal`. Report the changed bound or
+   tolerance and verify all selected cases and checks. An empty search
+   cannot rule out alternatives. Keep original requirements intact.
    On the live canvas, use MCP `inspect_canvas` with `{"xray":{"id":"OBJECT_ID"}}`
    to follow dependencies and checks through folded math. Pass a returned row ID to
    continue. These values describe the active worksheet scenario, not a plot probe.

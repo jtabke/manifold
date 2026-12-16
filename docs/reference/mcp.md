@@ -1595,6 +1595,47 @@ leave the worksheet unchanged. Use `exploration.trial.keepInputs` with a
 reviewed `saveScenario` or submit the requested assignment changes together
 in one document-guarded edit batch for review and a single Undo.
 
+#### Explore one goal change at a time
+
+For two or more goals, add `"tradeoffs": true` inside `jointTarget`. Keep
+the same exploration, input ranges and case selection. The original
+`jointTarget.solutions` and `necessary` still describe the original goals.
+If those goals already match, `jointTarget.tradeoffs.rows` is empty.
+Otherwise the search tries changing one goal at a time. Each returned
+row has a verified match under the proposed change.
+
+For example, hold the heater at 16 ohm and vary only its supply.
+
+```json
+{
+  "exploration": {
+    "input": "resistance-id", "low": 4, "high": 18, "value": 16, "unit": "ohm"
+  },
+  "jointTarget": {
+    "goals": [
+      { "output": "power-id", "mode": "atLeast", "target": 18.0625, "unit": "W" },
+      { "output": "current-id", "target": 0.875, "tolerance": 0.001, "unit": "A" }
+    ],
+    "inputs": [{ "input": "supply-id", "low": 10, "high": 20, "unit": "V" }],
+    "tradeoffs": true
+  }
+}
+```
+
+The power goal needs at least 17 V, while the current goal needs about
+14 V. Each row identifies one `output` and a replacement `goal` in its
+display unit. A bound moves outward. An exact target keeps its value and
+gets a wider tolerance. To replay, replace the original goal with the same
+output ID, omit `tradeoffs` and repeat the read. Review the returned
+`solution.values`, `results`, `checks` and any `cases` before previewing the
+design. Report the changed goal explicitly. A proposed change can exceed
+the smallest necessary change, and a missing row is inconclusive.
+
+Use top-level `offset` and `limit` while `tradeoffs.pagination.hasMore` is
+true. The count in `tradeoffs.evaluations` includes the original search
+once and covers all proposals. This read leaves saved goals and inputs
+unchanged.
+
 #### Meet requirements across operating conditions
 
 Read `candidates.studies` with `{"candidates":{"ids":["<active scenario ID>"]}}`.

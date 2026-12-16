@@ -15,12 +15,14 @@ import {
   type JointRequest,
   type JointResult,
 } from "./jointTarget.ts";
+import { jointTradeoffs, type TradeoffResult } from "./jointTradeoffs.ts";
 import type { Page } from "./document.ts";
 
 // Transfer the effective rows, bindings and requested study only. No session,
 // datasets, saved alternatives or history cross the worker boundary.
 export type JointJob =
   | JointRequest
+  | (JointRequest & { tradeoffs: true })
   | BoundaryRequest
   | (JointRequest & { groups: JointRequest["inputs"][] });
 export type JointWork = Pick<
@@ -33,6 +35,7 @@ export type JointWork = Pick<
 export type JointReply = {
   result?: JointResult;
   necessary?: NecessaryBounds;
+  tradeoffs?: TradeoffResult;
   rows?: SensitivityRow[];
   boundary?: BoundaryResult;
   progress?: number;
@@ -54,6 +57,14 @@ self.onmessage = ({
       layout: {},
       origin: { x: 0, y: 0 },
     };
+    if ("tradeoffs" in request) {
+      send({
+        tradeoffs: jointTradeoffs(page, request, baseline, (progress, total) =>
+          send({ progress, total }),
+        ),
+      });
+      return;
+    }
     if ("axis" in request) {
       send({
         boundary: jointBoundary(
