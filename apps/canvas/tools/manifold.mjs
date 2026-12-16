@@ -17,6 +17,10 @@ Usage: manifold <command> [workspace.json] [options]
                                        Trace goals and requirements through worksheet equations
   architecture FILE --problem ID --probe FILE
                                        Preview one input change {input,value} in base units across cases
+  architecture FILE --problem ID --combination-options
+                                       List design variables, bounds and combination search budgets
+  architecture FILE --problem ID --combinations FILE
+                                       Search for joint input changes meeting requirements and goal limits
   architecture FILE --problem ID --synthesize FILE
                                        Generate component paths for the saved goals and requirements
   architecture FILE --problem ID --search FILE
@@ -69,6 +73,8 @@ function parse(args) {
       "synthesize",
       "understand",
       "probe",
+      "combination-options",
+      "combinations",
     ],
     "design-space": [
       "plot",
@@ -115,6 +121,7 @@ function parse(args) {
         "stress",
         "improvements",
         "understand",
+        "combination-options",
       ].includes(name)
     )
       options[name] = true;
@@ -141,9 +148,14 @@ function parse(args) {
   for (const name of required[command] ?? [])
     if (!options[name]) fail(`Missing --${name}`);
   if (command === "architecture") {
-    const reads = ["understand", "probe", "synthesize", "search"].filter(
-      (key) => options[key],
-    );
+    const reads = [
+      "understand",
+      "probe",
+      "synthesize",
+      "search",
+      "combination-options",
+      "combinations",
+    ].filter((key) => options[key]);
     if (
       reads.length > 1 ||
       (reads.length &&
@@ -383,8 +395,21 @@ async function main() {
           (!probe || typeof probe !== "object" || Array.isArray(probe))
         )
           fail("Use --probe with a JSON object containing input and value.");
+        const combinations = options.combinations
+          ? await readPlan(options.combinations)
+          : options["combination-options"];
+        if (
+          options.combinations &&
+          (!combinations ||
+            typeof combinations !== "object" ||
+            Array.isArray(combinations))
+        )
+          fail(
+            "Use --combinations with a JSON object containing a search budget.",
+          );
         data = workspace.architecture({
           problem,
+          ...(combinations !== undefined ? { combinations } : {}),
           ...(options.understand || options.probe
             ? { understanding: options.understand ?? probe }
             : {}),

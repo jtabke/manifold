@@ -108,6 +108,16 @@ or `understanding:{input:ID,value:NUMBER}` to test one input with an axis in
 base units. Compare case results, margins and controlling operands before
 proposing a worksheet change.
 
+To [find changes that work together](../reference/cli.md#find-combinations-of-input-changes),
+inspect `architecture FILE --problem ID --combination-options` or
+`architecture:{problem:ID,combinations:true}` in `inspect_canvas`. Choose a
+budget within capacity and pass the plan with `--combinations FILE` or as
+`architecture.combinations`. Check `baselineIssues` before interpreting an
+empty list. For a match, inspect each change's `without` field and report
+which checks or goals fail if the input returns to its original value.
+Propose `saveArchitecture` with `routes:[]`, all exact `point.inputs` and
+the same stress setting to keep a reviewed match.
+
 To test a different component against the same goals, inspect
 [`architecture FILE --problem ID`](../reference/cli.md#compare-architectures)
 or use `inspect_canvas` with `architecture:{problem:ID}`. Preview the proposed

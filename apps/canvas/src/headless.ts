@@ -23,6 +23,12 @@ export type {
   ArchitectureSearchResult,
 } from "./regions/architectureSearch.ts";
 export type {
+  CombinationPlan,
+  CombinationOptions,
+  Combination,
+  CombinationResult,
+} from "./regions/designCombinations.ts";
+export type {
   SynthesisPlan,
   SynthesisOptions,
   SynthesisCandidate,

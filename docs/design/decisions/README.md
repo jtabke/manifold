@@ -117,6 +117,7 @@ contexts require retained identity, and a reliable Keep/Undo requires one owner.
 | [0059: System graph](0059-system-graph.md) | Define typed interfaces, component dependencies and conditional design variables per problem. | Proposed. |
 | [0060: System synthesis](0060-system-synthesis.md) | Explore unwired component paths and optimize reviewed alternatives independently. | Proposed. |
 | [0061: Worksheet system map](0061-worksheet-system-map.md) | Trace branches and case-specific limits from saved problems without requiring model authoring. | Proposed. |
+| [0062: Combined input changes](0062-combined-input-changes.md) | Find small sets of changes to meet saved goals and explain each change with a reset test. | Proposed. |
 
 ## Record lifecycle and template
 

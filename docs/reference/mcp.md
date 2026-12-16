@@ -266,6 +266,19 @@ changes to controlling operands. Use `understanding` separately from other
 architecture options. A probe is read-only. Prepare any worksheet edits
 separately for approval.
 
+To [find combinations of input changes](cli.md#find-combinations-of-input-changes),
+call `inspect_canvas` with
+`{"architecture":{"problem":"problem-id","combinations":true}}`.
+Read `architecture.combinations.variables.items` and the available `capacity`
+or `stressCapacity`. Replace `true` with a plan such as `{"budget":128}`
+within that capacity. Add `inputs` to unlock only selected variable IDs or
+`stress:true` to include saved deviations. Page `variables.items` and
+`alternatives.items` with top-level `offset` and `limit`. Review
+`baselineIssues`, candidate `changes`, reset evidence in `without` and
+`point.cases`. For a matching alternative, propose `saveArchitecture` with
+the problem ID, a new name, `routes:[]`, its exact `point.inputs` and the
+same stress setting. This requires normal edit authority and approval.
+
 For model substitutions, call `inspect_canvas` with `{"architecture":{"problem":"problem-id"}}`.
 Use the top-level `offset` and `limit` to page `architecture.options.ports.items`,
 `swaps.items` and `scenarios.items`. Preview a set of connections by adding
@@ -294,7 +307,7 @@ with `{"architecture":{"problem":"problem-id","search":{"budget":64,"maxArchitec
 Choose a budget within capacity. With a saved stress plan, add `stress:true`
 inside `search` and use `stressCapacity`. To replace the discovered changes
 supply `search.moves` as an array of named route groups. Keep the query
-separate from `routes`, `scenario`, `index`, `synthesis` and `understanding`.
+separate from `routes`, `scenario`, `index`, `synthesis`, `combinations` and `understanding`.
 
 Review `architecture.search.truncated`, and page `search.runs.items` and
 `search.frontier.items` with the top-level `offset` and `limit`. The frontier

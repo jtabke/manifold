@@ -1,0 +1,149 @@
+.cf {
+  font-variant-numeric: tabular-nums;
+}
+.cf .sg-view {
+  display: block;
+}
+.cf .sg-view > * + * {
+  margin-top: 12px;
+}
+.cf aside h3:first-child {
+  margin-top: 0;
+}
+.cf summary {
+  padding-block: 6px;
+}
+.cf .cf-change,
+.cf-score {
+  border-top: 1px solid var(--canvas-border);
+  padding-block: 12px;
+}
+.cf aside .cf-score {
+  padding-block: 9px;
+}
+.cf .cf-score > div:last-child:not(:first-child) {
+  text-align: right;
+  margin-left: auto;
+}
+.cf label.cf-axis {
+  cursor: pointer;
+}
+.cf-axis {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.cf-axis > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cf-axis input {
+  margin: 0;
+  flex: none;
+}
+.cf-axis b,
+.cf-score b {
+  font-weight: 600;
+  color: var(--canvas-accent);
+}
+.cf .cf-range {
+  padding-top: 6px;
+  margin-inline: 6px;
+}
+.cf-range > div {
+  background: var(--canvas-border);
+  position: relative;
+  height: 4px;
+  border-radius: 4px;
+}
+.cf-range > div > * {
+  position: absolute;
+}
+.cf-range i {
+  background: var(--canvas-accent);
+  height: 100%;
+}
+.cf-range > div span,
+.cf-range b {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--canvas-bg);
+  border-radius: 50%;
+  background: var(--canvas-muted);
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.cf-range > div [data-out="true"] {
+  background: var(--canvas-warning);
+}
+.cf-range b {
+  background: var(--graphite-green, var(--canvas-success));
+}
+.cf .cf-range small {
+  margin-top: 8px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cf .ws-case summary > span {
+  float: right;
+  margin-left: 8px;
+}
+.cf-list {
+  display: grid;
+  gap: 6px;
+  max-height: 30dvh;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.er-app .ds .cf-list button {
+  display: grid;
+  grid-template-columns: minmax(20px, auto) minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid transparent;
+}
+.er-app .ds .cf-list button[aria-pressed="true"] {
+  border-color: var(--canvas-accent);
+}
+.cf-list strong {
+  text-align: center;
+  color: var(--canvas-accent);
+}
+.cf-change > small {
+  margin-top: 5px;
+}
+.cf-save {
+  max-width: 100%;
+}
+.cf-save input {
+  flex: 1;
+}
+.cf-save [role="alert"] {
+  flex-basis: 100%;
+}
+@container (max-width:740px) {
+  .sg .dw-header .sg-tabs {
+    order: 1;
+    flex-basis: 100%;
+    gap: 2px;
+  }
+  .er-app .sg .sg-tabs button {
+    padding: 6px;
+    margin: 0;
+  }
+  .cf-axis {
+    grid-template-columns: 1fr 1.2fr;
+  }
+  .cf-range {
+    grid-column: 1/-1;
+  }
+  .cf-save {
+    width: 100%;
+  }
+  .cf aside {
+    border-top: 1px solid var(--canvas-border);
+  }
+}

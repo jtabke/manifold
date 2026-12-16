@@ -77,19 +77,51 @@ const architectureSearchSchema = {
     },
   },
 };
-const separateReads = ["search", "synthesis", "understanding"];
+const separateReads = ["search", "synthesis", "understanding", "combinations"];
 export const architectureQuerySchema = {
   type: "object",
   additionalProperties: false,
   required: ["problem"],
   description:
-    "Discover options.system with models, ports, edges, current rules and issues, plus substitutes and scenario routes for a saved problem. Add routes to preview a proposal or scenario to compare an existing alternative against the active design. Optionally inspect a zero-based grid index. Use understanding to trace a study through worksheet equations, including those outside models. Use synthesis to generate systems or search to find the combined Pareto frontier. Each is a separate read.",
+    "Discover options.system with models, ports, edges, current rules and issues, plus substitutes and scenario routes for a saved problem. Add routes to preview a proposal or scenario to compare an existing alternative against the active design. Optionally inspect a zero-based grid index. Use understanding to trace a study through worksheet equations, including those outside models. Use combinations to find joint changes to design variables. Use synthesis to generate systems or search to find the combined Pareto frontier. Each is a separate read.",
   properties: {
     problem: id,
     routes: architectureRoutesSchema,
     scenario: id,
     search: architectureSearchSchema,
     synthesis: synthesisSchema,
+    combinations: {
+      description:
+        "Pass true to list variable IDs, bounds and capacities. Supply a plan to find changes meeting checks and goal limits across all cases, keeping the current system connections.",
+      anyOf: [
+        { type: "boolean", const: true },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["budget"],
+          properties: {
+            budget: {
+              type: "integer",
+              minimum: 1,
+              description:
+                "Use at most capacity, or stressCapacity when stress is true.",
+            },
+            inputs: {
+              type: "array",
+              items: id,
+              uniqueItems: true,
+              minItems: 1,
+              description:
+                "Variable IDs to unlock from combinations.variables. Omit to unlock all.",
+            },
+            stress: {
+              type: "boolean",
+              description: "Include the saved stress plan.",
+            },
+          },
+        },
+      ],
+    },
     understanding: {
       description:
         "Pass true to inspect the active worksheet dependencies of goals and requirements. To test one change, supply a node ID with an axis and a value in base units. Compare baseline and probe.after across cases without editing.",

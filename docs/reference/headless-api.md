@@ -63,7 +63,7 @@ to an open browser tab. Export returns the same native archive format used by th
 | `keepDesignPoint(plot, index, name, expectedDocumentId)` | Check a grid index, save its variable assignments in a named scenario and return the scenario ID. |
 | `models()` | Discover all current scalar model instances with public input/output metadata and computation requests. |
 | `worksheetComponents()` | Discover `documentId`, reusable `items` with revisions and compatible binding choices, `unavailable` reasons, and `placed` worksheet models with origin records. |
-| `architecture(query)` | Read `documentId`, `active` and model connection options for `{problem}`. Include `understanding` for dependency tracing or an input probe, `routes` or `scenario` for a comparison, `synthesis` to generate systems or `search` to optimize them without editing. |
+| `architecture(query)` | Read `documentId`, `active` and model connection options for `{problem}`. Include `understanding` for dependency tracing or an input probe, `combinations` for coordinated variable changes, `routes` or `scenario` for a comparison, `synthesis` to generate systems or `search` to optimize them without editing. |
 | `setSystemGraph(problem, spec, expectedDocumentId)` | Replace the saved problem’s port types, model relationships and conditional inputs. Returns the problem ID. |
 | `saveArchitecture(request, expectedDocumentId)` | Save and activate a named scenario with `{problem,name,routes,inputs?,stress?}`. Returns the new scenario ID. |
 | `selectScenario(scenario, expectedDocumentId)` | Activate an existing scenario by ID, including `original`. |
@@ -176,6 +176,14 @@ instead to compare `probe.after` and `probe.selectors` for one input in
 base units. Check each changed node's `preview` for its nominal reading.
 These are independent reads. The entry point exports
 `SystemUnderstandingRequest`, `SystemUnderstanding` and `SystemNode`.
+
+To [find combinations of input changes](cli.md#find-combinations-of-input-changes),
+read `workspace.architecture({problem, combinations: true}).combinations`
+for variable IDs, bounds and search capacities. Supply a `CombinationPlan`
+in place of `true` to get a `CombinationResult`. Review `baselineIssues` and
+the full `alternatives` array. Keep a matching `Combination` through
+`workspace.saveArchitecture({problem, name, routes: [], inputs: row.point.inputs, stress}, expectedDocumentId)`
+using the same stress setting. The entry point also exports `CombinationOptions`.
 
 Use `architecture({problem})` to discover candidate sources and substitutions
 before a transaction. The exported `ArchitectureQuery` also accepts either

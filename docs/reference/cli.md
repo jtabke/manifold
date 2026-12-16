@@ -54,6 +54,8 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `worksheet-components` | `FILE` | Reusable scalar instances with port choices, unavailable instances, and previously placed worksheet copies. |
 | `architecture` | `FILE --problem ID [--routes FILE \| --scenario ID] [--index N]` | Discover worksheet model connections or compare a trial or saved scenario against the active design. |
 | `architecture` | `FILE --problem ID --understand` | Trace worksheet equations behind saved goals and requirements. |
+| `architecture` | `FILE --problem ID --combination-options` | List eligible variables, current values, bounds and search capacities. |
+| `architecture` | `FILE --problem ID --combinations FILE` | Search for variable changes that meet all saved checks and goal limits. |
 | `architecture` | `FILE --problem ID --probe FILE` | Test one worksheet input in base units against nominal and saved cases. |
 | `architecture` | `FILE --problem ID --synthesize FILE` | Generate candidate connections between worksheet components. |
 | `architecture` | `FILE --problem ID --search FILE` | Optimize separate systems or combinations of component changes across shared goals. |
@@ -353,6 +355,57 @@ options. To change an editable quantity, submit a separate guarded
 `updateEquation` with the reviewed source in its authored unit and recheck
 the study.
 
+## Find combinations of input changes
+
+Run `architecture FILE --problem ID --combination-options`. The active scenario
+supplies the starting values and connections. Inspect `combinations.variables`
+for the saved variables and any active conditional variables. Each row has an
+`id`, `name`, current `value` and `low` and `high` bounds in base units.
+Use `(value - offset) / scale` for the displayed `unit`.
+
+Run `architecture FILE --problem ID --combinations plan.json` with a plan
+like the following, using a budget within the reported capacity.
+
+```json
+{ "budget": 128 }
+```
+
+- `budget` is a positive integer up to `combinations.capacity`. It counts
+  new designs tested, including checks that undo one change. The baseline
+  is evaluated separately.
+- To limit which variables may change, set `inputs` to a nonempty list of
+  distinct variable IDs. Omit it to unlock all. Unlock any variable whose
+  starting value falls outside its saved bounds.
+- For the saved deviations, add `"stress": true` and use
+  `combinations.stressCapacity` as the maximum.
+  Use these architecture commands separately from other architecture reads.
+
+Inspect `combinations.baseline` and `baselineIssues` first. If the current
+design meets the study, the search stops with zero additional tests.
+Otherwise, compare `tested`, `matched` and `unresolved`. All three counts exclude
+the original design. Every row in `combinations.alternatives` satisfies the saved requirements
+and goal limits across all cases and any requested deviations. The search
+retains one example per set of changed inputs, ordered by fewest changes
+then smallest `distance`. Distance sums each absolute change divided by the
+corresponding variable's range. This is a measure of movement, independent
+of engineering cost.
+
+For each entry, inspect `point.cases`, `point.scores` and `changes`. Each
+change reports an `input` ID, `before` and `after` values in base units.
+`without` lists issues when restoring that input while holding the others
+at the candidate values. If the original input is outside the saved bounds,
+the range itself blocks the reset and the reason is returned without another
+solve. An empty list means the reduced design still
+matches. An absent field means no result is available for that reset.
+The evidence is specific to those values. Other combinations may work.
+If no match was sampled, inspect `closest.issues` when available. A miss
+cannot establish infeasibility.
+
+To keep a reviewed match, use `saveArchitecture` with the same problem ID,
+a new name, `routes: []`, the complete `point.inputs` and the same `stress`
+setting. This rechecks and activates the design. The search itself leaves
+the worksheet unchanged.
+
 ## Compare architectures
 
 Use `design-space FILE` to find a saved engineering problem. Run
@@ -474,7 +527,8 @@ like this one, choosing a budget within `options.capacity`.
   `moves` as an array of `{name,routes}` objects in the discovery format.
   An empty array evaluates the active system only. Use the same region IDs as
   for route previews. Run `--search` separately from `--routes`, `--scenario`,
-  `--index`, `--synthesize`, `--understand` and `--probe`.
+  `--index`, `--synthesize`, `--understand`, `--probe`, `--combination-options`
+  and `--combinations`.
 - Set `"independent": true` to optimize each supplied or discovered move
   separately alongside the active system. The default also tries combinations.
 

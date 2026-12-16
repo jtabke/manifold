@@ -1,3 +1,8 @@
+import {
+  combinationOptions,
+  findCombinations,
+  type CombinationPlan,
+} from "./designCombinations.ts";
 import { understandSystem } from "./systemUnderstanding.ts";
 import { synthesizeSystems, type SynthesisPlan } from "./systemSynthesis.ts";
 import type { SystemSpec } from "./systemGraph.ts";
@@ -20,6 +25,7 @@ export type SystemUnderstandingRequest =
   | { input: string; value: number };
 export type ArchitectureQuery = { problem: string } & (
   | {
+      combinations?: never;
       understanding?: never;
       routes?: ArchitectureRoute[];
       scenario?: never;
@@ -28,6 +34,7 @@ export type ArchitectureQuery = { problem: string } & (
       synthesis?: never;
     }
   | {
+      combinations?: never;
       understanding?: never;
       scenario: string;
       routes?: never;
@@ -36,6 +43,7 @@ export type ArchitectureQuery = { problem: string } & (
       synthesis?: never;
     }
   | {
+      combinations?: never;
       understanding?: never;
       search: ArchitectureSearch;
       synthesis?: never;
@@ -44,6 +52,7 @@ export type ArchitectureQuery = { problem: string } & (
       index?: never;
     }
   | {
+      combinations?: never;
       understanding?: never;
       synthesis: SynthesisPlan;
       search?: never;
@@ -52,6 +61,16 @@ export type ArchitectureQuery = { problem: string } & (
       index?: never;
     }
   | {
+      combinations: true | CombinationPlan;
+      understanding?: never;
+      search?: never;
+      synthesis?: never;
+      scenario?: never;
+      routes?: never;
+      index?: never;
+    }
+  | {
+      combinations?: never;
       understanding: SystemUnderstandingRequest;
       search?: never;
       synthesis?: never;
@@ -139,6 +158,7 @@ export function inspectArchitecture(page: Page, raw: unknown) {
           "search",
           "synthesis",
           "understanding",
+          "combinations",
         ].includes(key),
     )
   )
@@ -146,14 +166,33 @@ export function inspectArchitecture(page: Page, raw: unknown) {
   const query = raw as Record<string, unknown>;
   const problem = id(query.problem),
     active = page.active;
-  const separate = ["understanding", "synthesis", "search"].find((key) =>
-    Object.hasOwn(query, key),
-  );
+  const separate = [
+    "combinations",
+    "understanding",
+    "synthesis",
+    "search",
+  ].find((key) => Object.hasOwn(query, key));
   if (
     separate &&
     Object.keys(query).some((key) => key !== "problem" && key !== separate)
   )
     throw Error(`Use ${separate} separately from other architecture queries.`);
+  if (separate === "combinations") {
+    return {
+      problem,
+      active,
+      options: null,
+      comparison: null,
+      combinations:
+        query.combinations === true
+          ? combinationOptions(page, problem)
+          : findCombinations(
+              page,
+              problem,
+              query.combinations as CombinationPlan,
+            ),
+    };
+  }
   if (separate === "understanding") {
     return {
       problem,

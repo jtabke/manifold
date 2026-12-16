@@ -190,6 +190,12 @@ test("read-only inspection discovers point and case previews for linked design v
     "target",
     "source",
   ]);
+  const [choices, combinations] = architecture.properties.combinations.anyOf;
+  assert.equal(choices.const, true);
+  assert.deepEqual(combinations.required, ["budget"]);
+  assert.equal(combinations.additionalProperties, false);
+  assert.equal(combinations.properties.inputs.uniqueItems, true);
+  assert.equal(combinations.properties.stress.type, "boolean");
   const [trace, probe] = architecture.properties.understanding.anyOf;
   assert.equal(trace.const, true);
   assert.deepEqual(probe.required, ["input", "value"]);

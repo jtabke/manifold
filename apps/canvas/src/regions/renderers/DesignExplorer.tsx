@@ -624,6 +624,7 @@ function Study({
         (architecture === "system" ? (
           <SystemGraphDialog
             {...architectureDialog}
+            saveDesign={saveArchitecture}
             save={(spec) => {
               commit({
                 kind: "system",

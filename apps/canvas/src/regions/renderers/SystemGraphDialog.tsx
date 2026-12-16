@@ -6,6 +6,8 @@ import { systemGraph, type SystemGraph, type SystemSpec } from "../systemGraph";
 import { designSpaceOptions } from "../designSpace";
 import { project } from "../worksheetProjection";
 import { shown, display } from "./designFormatting";
+import type { ArchitectureRequest } from "../designArchitecture";
+import { CombinationFinder } from "./CombinationFinder";
 import { WorksheetSystem } from "./WorksheetSystem";
 import { SystemMap, verbs } from "./SystemMap";
 import "../styles/systemGraph.css";
@@ -16,6 +18,7 @@ type Props = {
   stale: boolean;
   unsaved: boolean;
   save: (spec: SystemSpec) => void;
+  saveDesign: (request: ArchitectureRequest) => void;
   close: () => void;
 };
 type Relation = SystemSpec["relations"][number];
@@ -81,7 +84,8 @@ function Editor({
   unsaved,
   save,
   graph,
-}: { graph: SystemGraph } & Props) {
+  markEdited,
+}: { graph: SystemGraph; markEdited: () => void } & Props) {
   const [spec, update] = useState(graph.spec);
   const [selected, focus] = useState(
     graph.models.find((m) => m.active)?.id ?? graph.models[0]?.id,
@@ -112,6 +116,7 @@ function Editor({
   const edit = (patch: Partial<SystemSpec>) => {
     report("");
     update({ ...spec, ...patch });
+    markEdited();
   };
   const select = (id: string) => {
     focus(id);
@@ -397,7 +402,10 @@ function Editor({
 
 export function SystemGraphDialog(props: Props) {
   const hasModels = !!props.page.models?.length || !!props.problem.system;
-  const [worksheet, showWorksheet] = useState(!hasModels);
+  const [view, show] = useState<"models" | "worksheet" | "combinations">(
+    hasModels ? "models" : "worksheet",
+  );
+  const [edited, markEdited] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = dialog.current!;
@@ -425,26 +433,32 @@ export function SystemGraphDialog(props: Props) {
       <header className="dw-header">
         <Workflow size={18} />
         <strong>System graph</strong>
-        {hasModels && (
-          <div
-            className="ds-switch dw-actions"
-            role="group"
-            aria-label="System view"
-          >
+        <div
+          className="ds-switch dw-actions sg-tabs"
+          role="group"
+          aria-label="System view"
+        >
+          {hasModels && (
             <button
-              aria-pressed={!worksheet}
-              onClick={() => showWorksheet(false)}
+              aria-pressed={view === "models"}
+              onClick={() => show("models")}
             >
               Models
             </button>
-            <button
-              aria-pressed={worksheet}
-              onClick={() => showWorksheet(true)}
-            >
-              Worksheet
-            </button>
-          </div>
-        )}
+          )}
+          <button
+            aria-pressed={view === "worksheet"}
+            onClick={() => show("worksheet")}
+          >
+            Worksheet
+          </button>
+          <button
+            aria-pressed={view === "combinations"}
+            onClick={() => show("combinations")}
+          >
+            Find combinations
+          </button>
+        </div>
         <button aria-label="Close system graph" onClick={props.close}>
           <X size={16} />
         </button>
@@ -455,11 +469,23 @@ export function SystemGraphDialog(props: Props) {
         </p>
       ) : (
         <>
-          {worksheet && <WorksheetSystem {...props} />}
+          {view === "worksheet" && <WorksheetSystem {...props} />}
+          {view === "combinations" && (
+            <CombinationFinder
+              page={props.page}
+              problem={props.problem}
+              unsaved={props.unsaved || edited}
+              save={props.saveDesign}
+            />
+          )}
           {hasModels && (
-            <div style={{ display: worksheet ? "none" : "contents" }}>
+            <div style={{ display: view === "models" ? "contents" : "none" }}>
               {initial.graph ? (
-                <Editor {...props} graph={initial.graph} />
+                <Editor
+                  {...props}
+                  graph={initial.graph}
+                  markEdited={() => markEdited(true)}
+                />
               ) : (
                 <p role="alert" className="dw-notice">
                   {initial.error}

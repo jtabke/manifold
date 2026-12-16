@@ -1788,6 +1788,38 @@ filters. A passing case satisfies the worksheet checks and can still miss
 a design target. The inferred branches describe mathematical dependencies.
 Use **Models** to define physical interfaces and component rules.
 
+## Find combinations of input changes
+
+In **Design Explorer**, select a saved problem, then choose **System graph →
+Find combinations**. This works on a worksheet with or without models.
+Start from the scenario whose current values you want to keep where possible.
+
+1. Select the variables that may change together. Deselect an input to hold
+   its current value. Inputs outside their saved range must be allowed to move.
+   The search includes active component variables and respects system rules.
+2. Choose a sample budget. Enable **Include saved deviations** to test the
+   saved stress plan. Choose **Search combinations**. A match must pass every
+   check and every saved goal limit in all operating cases. A goal without a
+   limit is reported for comparison. Set a limit if it must reach a threshold.
+3. Review the current design's issues. If it already meets the targets, the
+   search stops. Otherwise, review one example per set of changed inputs.
+   Fewer changes come first. Ties favor less total movement, measured by
+   dividing each change by its variable's range and adding those fractions.
+   One span means a change equal to the full width of a range. This measure
+   does not estimate engineering effort or cost.
+4. Expand a reset to see what fails when one input returns to its original
+   value with all other changes held fixed. A reset outside the saved range
+   is blocked by the range itself. An untested reset means the budget ran
+   out before the search checked it. Open operating cases for check margins.
+5. Choose **Save and activate** to recheck all exact inputs and save a new
+   scenario in one undoable edit. The original design and problem are preserved.
+
+The budget covers new designs, including reset tests. The current design is
+evaluated separately. A miss describes the tested sample. It cannot prove
+that the problem is infeasible. Review the closest sample, unlock another
+variable or adjust the budget. Use **Find improvements** to investigate
+changes to the ranges or tolerances themselves.
+
 ## Define the system graph
 
 In **Design Explorer**, open a saved problem with worksheet models and choose

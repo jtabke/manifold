@@ -72,6 +72,14 @@ or recovering errors. For TypeScript integrations use the
    excludes, alternative) and `variables` in base units for adjustable ports.
    Three empty arrays clear the rules. Check each search run’s `variables`.
    Paired checks compare systems with matching variable sets.
+   To find input changes that work together, use `--combination-options` or
+   `architecture:{problem:ID,combinations:true}` for `combinations.variables`,
+   `capacity` and `stressCapacity`. Supply `{budget,inputs?,stress?}` with
+   `--combinations FILE` or as `architecture.combinations`. Omit `inputs` to
+   unlock all variables. Page `variables` and `alternatives` in live reads.
+   Check `baselineIssues` and `changes[].without` for reset evidence. Keep a
+   reviewed match with `saveArchitecture`, `routes:[]`, exact `point.inputs`
+   and the same stress setting.
    To generate systems, inspect `options.synthesis.targets` and `components`.
    Pass `{budget:256,targets?,required?,typedOnly?}` to `--synthesize FILE` or
    `architecture.synthesis`. By default explore wired or typed inputs and
