@@ -346,10 +346,17 @@ export function useCanvasScene(o: Options) {
   const groupBounds = (g: CanvasGroup) =>
     automatic.stacks.get(g.id)?.bounds ??
     frameBounds(g.members.flatMap((id) => frame(id) ?? []));
+  // Reflow rebuilds the calculation stacks on every worksheet edit. Keep
+  // visibility stable for the drawing layer until membership changes.
+  const lastHidden = useRef(new Set<string>());
   const hidden = useMemo(() => {
     const ids = new Set(scene.groups.filter(compact).flatMap((g) => g.members));
     for (const stack of automatic.stacks.values())
       for (const id of stack.hidden) ids.add(id);
+    const previous = lastHidden.current;
+    if (previous.size === ids.size && [...ids].every((id) => previous.has(id)))
+      return previous;
+    lastHidden.current = ids;
     return ids;
   }, [scene.groups, automatic.stacks, o.zoom < 0.65, focus?.id]);
   const closed = useMemo(() => new Set(scene.closed || []), [scene.closed]);
