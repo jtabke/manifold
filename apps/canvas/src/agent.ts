@@ -7,7 +7,10 @@ import {
   type ProjectionResult,
 } from "@manifold/foundation";
 import type { HeadlessWorkspace, ModelSource } from "./headless.ts";
-import { resolveArchitectureRoutes } from "./regions/architectureQuery.ts";
+import {
+  resolveArchitectureRoutes,
+  resolveSystemSpec,
+} from "./regions/architectureQuery.ts";
 import { HeadlessError } from "./headlessErrors.ts";
 import { modelFamilies } from "./regions/modelFamilies.ts";
 import { sameJson } from "./regions/immutableJson.ts";
@@ -15,6 +18,8 @@ import {
   adaptivePreviewSchema,
   architectureQuerySchema,
   architectureRoutesSchema,
+  systemSpecSchema,
+  systemGraphHelp,
   designLimitsSchema,
   designStressSchema,
   problemInputsSchema,
@@ -124,6 +129,7 @@ const operations = {
     index: { type: "integer", minimum: 0 },
     name: { ...string, maxLength: 80 },
   },
+  setSystemGraph: { problem: string, spec: systemSpecSchema },
   saveArchitecture: {
     problem: string,
     name: { ...string, maxLength: 80 },
@@ -168,6 +174,7 @@ const required = {
   pinDesignSpace: ["plot"],
   keepProblemDesign: ["problem", "inputs", "name"],
   keepDesignPoint: ["index", "name"],
+  setSystemGraph: ["problem", "spec"],
   saveArchitecture: ["problem", "name", "routes"],
   selectScenario: ["scenario"],
   createModel: ["family"],
@@ -204,7 +211,9 @@ export function agentCapabilities() {
         "Use createReusableModel {name,source,at,as?} to publish a new scalar definition with a pinned instance. The alias names the instance. Supply 1–32 named assignments in source.rows [{id,text,mathVersion?}]. Omit mathVersion for historical v1 or specify 2 or 3 per row. List literal row IDs in inputs and at least one row ID in outputs. Use model FILE --model ID for authored source. After acceptance, inspect worksheet-components FILE for the current revision before placing. No checked computation runs during creation.",
       architectureQuerySchema,
       architecture:
-        "Use architecture FILE --problem ID to discover options.ports, swaps and scenarios. Pass --routes FILE with a JSON array of {target,source} region IDs to preview changes or --scenario ID to compare a saved design. Check comparison.before, after and disconnected. For each grid index i, changes.states[i] encodes + gained, - lost, = passes both, . fails both, ? unresolved. Each changes.axes entry gives base values at floor(i/stride) % values.length. Add --index i to compare cases at that grid point in comparison.point. Grid counts consider saved requirements and cases without filters or stress sampling. For adaptive search inspect options.moves and options.capacity, or stressCapacity with a saved stress plan. Use --search FILE with {budget,maxArchitectures,stress?,moves?} instead of --routes, --scenario or --index. Inspect search.runs, truncated and frontier. Use saveArchitecture {problem,name,routes,inputs?,stress?,as?} to save and activate the new scenario. For a frontier candidate use runs[row.run].routes, row.point.inputs and the same stress setting. Empty routes require inputs. selectScenario {scenario} switches to any existing ID including original.",
+        "Use architecture FILE --problem ID to discover options.ports, swaps and scenarios. " +
+        systemGraphHelp +
+        " Pass --routes FILE with a JSON array of {target,source} region IDs to preview changes or --scenario ID to compare a saved design. Check comparison.before, after and disconnected. For each grid index i, changes.states[i] encodes + gained, - lost, = passes both, . fails both, ? unresolved. Each changes.axes entry gives base values at floor(i/stride) % values.length. Add --index i to compare cases at that grid point in comparison.point. Grid counts consider saved requirements and cases without filters or stress sampling. For adaptive search inspect options.moves and options.capacity, or stressCapacity with a saved stress plan. Use --search FILE with {budget,maxArchitectures,stress?,moves?} instead of --routes, --scenario or --index. Inspect search.runs, truncated and frontier. Use saveArchitecture {problem,name,routes,inputs?,stress?,as?} to save and activate the new scenario. For a frontier candidate use runs[row.run].routes, row.point.inputs and the same stress setting. Empty routes require inputs. selectScenario {scenario} switches to any existing ID including original.",
       worksheetComponents:
         "Use worksheet-components FILE for items with instance, revision, suggested prefix, outputs and per-input compatible worksheet choices. Inspect unavailable for exclusions and placed[].componentOrigin for historical revision and row IDs. insertWorksheetComponent {instance,revision,prefix,bindings?,at?,as?} creates a folded editable snapshot. Bindings map input port IDs to live worksheet IDs. Omitted ports keep current values, capture observations as values or bring linked models along. Later scalar model edits do not change the worksheet. With as:drive, use $drive.inputs.PORT and $drive.outputs.PORT in subsequent ID fields. Use design-space to explore the resulting worksheet.",
       problems:
@@ -307,7 +316,7 @@ export function agentCapabilities() {
       additionalProperties: false,
     },
     aliases:
-      "Optional 'as' names on creation. Refer to earlier creations with '$name' in region/model/plot/problem references, plot input and output IDs, design variable, objective and requirement IDs, and case or problem input keys. Component bindings, architecture route targets and sources, and selectScenario accept aliases. Use $name.inputs.PORT and $name.outputs.PORT for a placed component. Names match [A-Za-z][A-Za-z0-9_-]* and must be unique per batch.",
+      "Optional 'as' names on creation. Refer to earlier creations with '$name' in region/model/plot/problem references, plot input and output IDs, design variable, objective and requirement IDs, and case or problem input keys. Component bindings, system graph IDs, architecture route targets and sources, and selectScenario accept aliases. Use $name.inputs.PORT and $name.outputs.PORT for a placed component. Names match [A-Za-z][A-Za-z0-9_-]* and must be unique per batch.",
   });
 }
 
@@ -384,7 +393,7 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             value.some((v) => typeof v !== "string" || !v.length)
           )
             invalid("Expected worksheet output IDs");
-        } else if (field === "source") {
+        } else if (field === "source" || field === "spec") {
           record(value);
         } else if (field === "routes") {
           if (!Array.isArray(value)) invalid("Expected architecture routes.");
@@ -524,6 +533,12 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             edit.name as string,
             edit.source as ModelSource,
             at!,
+          );
+          break;
+        case "setSystemGraph":
+          editor.setSystemGraph(
+            target(edit.problem as string),
+            resolveSystemSpec(edit.spec, target),
           );
           break;
         case "saveArchitecture":

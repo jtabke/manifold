@@ -1,3 +1,9 @@
+import {
+  drivers,
+  systemGraph,
+  systemSpace,
+  fixedRoles,
+} from "./systemGraph.ts";
 /** Architecture trials reuse the worksheet graph and solver. A route replaces
  * a port's definition in one context, preserving every downstream region ID. */
 import type { Context, Page } from "./document.ts";
@@ -93,21 +99,13 @@ export function branchContext(page: Page, id: string, label: string): Context {
   return { id, label, base, overrides };
 }
 
-// These IDs must remain writable assumptions for the same study to replay.
-function protectedDrivers(problem: ReturnType<typeof selectedProblem>) {
-  const { space, stress } = problem;
-  return new Set([
-    ...space.variables.map((v) => v.id),
-    ...space.cases.flatMap((c) => Object.keys(c.inputs)),
-    ...(space.constants ?? []),
-    ...(space.uncertainty?.ranges.map((r) => r.id) ?? []),
-    ...(stress?.ranges.map((r) => r.input) ?? []),
-  ]);
-}
-
 function candidates(page: Page, problem: ReturnType<typeof selectedProblem>) {
   const p = project(page),
-    protectedIds = protectedDrivers(problem);
+    protectedIds = fixedRoles(problem);
+  for (const x of problem.system?.variables ?? []) protectedIds.add(x.input);
+  const types = new Map(problem.system?.portTypes.map((t) => [t.port, t.type]));
+  const alternatives =
+    problem.system?.relations.filter((r) => r.kind === "alternative") ?? [];
   const owners = new Map(
     (page.models ?? []).flatMap((m) => m.members.map((id) => [id, m] as const)),
   );
@@ -146,8 +144,22 @@ function candidates(page: Page, problem: ReturnType<typeof selectedProblem>) {
       )
         continue;
       const q = responseQuantity(p, id)!;
+      const allowed = model.outputs.includes(id)
+        ? alternatives.filter((r) => r.model === model.id)
+        : [];
       const choices = [...sources.values()].filter(
-        (c) => c.id !== id && sameResponseUnits(q, responseQuantity(p, c.id)),
+        (c) =>
+          c.id !== id &&
+          (!types.has(id) ||
+            !types.has(c.id) ||
+            types.get(c.id) === types.get(id)) &&
+          (!allowed.length ||
+            allowed.some(
+              (r) =>
+                r.other === owners.get(c.id)?.id &&
+                owners.get(c.id)?.outputs.includes(c.id),
+            )) &&
+          sameResponseUnits(q, responseQuantity(p, c.id)),
       );
       ports.push({
         id,
@@ -168,6 +180,7 @@ export function architectureOptions(page: Page, problem: string) {
   const ports = candidates(page, selectedProblem(page, problem));
   const swaps = suggestSwaps(page, ports);
   return {
+    system: systemGraph(page, problem),
     active: page.active,
     label: context(page, page.active).label,
     ports,
@@ -253,15 +266,6 @@ function gridChanges(
   return { axes, states, ...counts };
 }
 export type ArchitectureChanges = ReturnType<typeof gridChanges>;
-export function drivers(page: Page, space: DesignSpace) {
-  const p = project(page);
-  const ids = [
-    space.objective.id,
-    ...(space.objectives?.map((g) => g.id) ?? []),
-    ...space.requirements,
-  ];
-  return new Set(ids.flatMap((id) => [id, ...ancestors(p, id)]));
-}
 export function disconnectedDrivers(
   page: Page,
   trial: Page,
@@ -332,11 +336,9 @@ export function compareSavedArchitecture(
   scenario: string,
 ) {
   const { space } = selectedProblem(page, problem);
-  return comparison(
-    page,
-    { ...page, active: context(page, scenario).id },
-    space,
-  );
+  const trial = { ...page, active: context(page, scenario).id };
+  systemSpace(trial, selectedProblem(page, problem), false);
+  return comparison(page, trial, space);
 }
 export function compareArchitecture(
   page: Page,
@@ -378,6 +380,7 @@ export function planArchitecture(page: Page, request: ArchitectureRequest) {
     inputs,
     name,
     stress,
+    systemSpace(trial, selectedProblem(trial, problem)),
   );
   if (!withinGoalLimits(selectedProblem(trial, problem), point.scores))
     throw Error("Choose a design meeting the saved goal limits.");
@@ -486,6 +489,7 @@ export function trialPage(
         "Resolve the downstream calculation before connecting: " + error,
       );
   validateProblemDefinition(next, selected.space);
+  systemSpace(next, selected, false);
   return next;
 }
 

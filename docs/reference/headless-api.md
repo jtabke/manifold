@@ -64,6 +64,7 @@ to an open browser tab. Export returns the same native archive format used by th
 | `models()` | Discover all current scalar model instances with public input/output metadata and computation requests. |
 | `worksheetComponents()` | Discover `documentId`, reusable `items` with revisions and compatible binding choices, `unavailable` reasons, and `placed` worksheet models with origin records. |
 | `architecture(query)` | Read `documentId`, `active` and model connection options for `{problem}`. Include `routes` or `scenario` for a comparison, or `search` to optimize combinations without editing. |
+| `setSystemGraph(problem, spec, expectedDocumentId)` | Replace the saved problem’s port types, model relationships and conditional inputs. Returns the problem ID. |
 | `saveArchitecture(request, expectedDocumentId)` | Save and activate a named scenario with `{problem,name,routes,inputs?,stress?}`. Returns the new scenario ID. |
 | `selectScenario(scenario, expectedDocumentId)` | Activate an existing scenario by ID, including `original`. |
 | `insertWorksheetComponent(request, expectedDocumentId)` | Place an editable folded worksheet snapshot. Returns `id`, `instance`, `inputs`, `outputs` and an `upstream` array of included placements. Both port maps contain worksheet region IDs keyed by port ID. |
@@ -143,7 +144,7 @@ the same distinct `enableScientificMath` and `enableScientificMathV3` operations
 
 The transaction callback receives `createEquation`, `updateEquation`, `createNote`,
 `updateNote`, `enableScientificMath`, `enableScientificMathV3`, `createModel`, `createReusableModel`, `setModelInput`, `insertWorksheetComponent`,
-`saveArchitecture`, `selectScenario`, `createPlot`, `saveEngineeringProblem`, `removeEngineeringProblem`, `keepProblemDesign`, `keepProblemPoint`,
+`setSystemGraph`, `saveArchitecture`, `selectScenario`, `createPlot`, `saveEngineeringProblem`, `removeEngineeringProblem`, `keepProblemDesign`, `keepProblemPoint`,
 `setDesignSpace`, `pinDesignSpace` and `keepDesignPoint`. They use the staged document and need no
 individual document IDs. Do not call the live workspace, perform I/O, or start execution
 inside the callback. Calls to the live workspace (including nested transactions/disposal)
@@ -159,6 +160,13 @@ with `instance`, `revision`, `prefix` and optional `bindings` and `at`.
 See [component placement](cli.md#reuse-a-model-in-a-worksheet) for the binding
 and snapshot semantics. In TypeScript pass the actual IDs returned by earlier
 edits, such as `support.outputs.force`, directly to later operations.
+
+Inspect `workspace.architecture({problem}).options.system` for the
+[system graph](cli.md#define-a-system-graph). The exported `SystemGraph`
+includes `spec`, models, edges and issues. Pass the complete `SystemSpec`
+to `edits.setSystemGraph(problem, spec)` in a transaction. Three empty arrays
+clear the rules. For architecture search, `run.variables` lists each system's
+input IDs. Paired checks use systems with matching variable sets.
 
 Use `architecture({problem})` to discover candidate sources and substitutions
 before a transaction. The exported `ArchitectureQuery` also accepts either

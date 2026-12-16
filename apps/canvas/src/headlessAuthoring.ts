@@ -1,6 +1,7 @@
 import { bindingReading } from "./regions/indexedBindings.ts";
 /** Scoped synchronous domain operations. The caller supplies lifetime/conflict guards. */
 import * as f from "@manifold/foundation";
+import type { SystemSpec } from "./regions/systemGraph.ts";
 import type { RegionSession, Point } from "./regions/document.ts";
 import {
   effective,
@@ -403,6 +404,11 @@ export function createHeadlessEdits(
         if (at !== undefined) session.arrange({ [plot]: at });
         return plot;
       });
+    },
+    setSystemGraph(problem: string, spec: SystemSpec) {
+      return run("setSystemGraph", () =>
+        session.editEngineeringProblem({ system: { problem, spec } }),
+      );
     },
     saveArchitecture(request: ArchitectureRequest) {
       return run("saveArchitecture", () => session.saveArchitecture(request));

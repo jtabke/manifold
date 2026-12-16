@@ -1,3 +1,4 @@
+import type { SystemSpec } from "./systemGraph.ts";
 import type { Page } from "./document.ts";
 import {
   architectureOptions,
@@ -55,6 +56,38 @@ export function resolveArchitectureRoutes(
       source: resolve(id(route.source)),
     };
   });
+}
+
+/** Resolve only ID fields. Preserve all other keys for domain validation. */
+export function resolveSystemSpec(
+  raw: unknown,
+  resolve: (id: string) => string,
+): SystemSpec {
+  const spec = raw as SystemSpec;
+  if (
+    !spec ||
+    typeof spec !== "object" ||
+    Array.isArray(spec) ||
+    !Array.isArray(spec.portTypes) ||
+    !Array.isArray(spec.relations) ||
+    !Array.isArray(spec.variables)
+  )
+    throw Error("Supply portTypes, relations and variables arrays.");
+  const ref = (value: unknown) => resolve(id(value));
+  return {
+    ...spec,
+    portTypes: spec.portTypes.map((row) => ({ ...row, port: ref(row?.port) })),
+    relations: spec.relations.map((row) => ({
+      ...row,
+      model: ref(row?.model),
+      other: ref(row?.other),
+    })),
+    variables: spec.variables.map((row) => ({
+      ...row,
+      model: ref(row?.model),
+      input: ref(row?.input),
+    })),
+  };
 }
 
 /** Discovery and preview are distinct reads. The latter does not resend the

@@ -1,3 +1,4 @@
+import { systemSpace } from "./systemGraph.ts";
 import type { Page, RegionSession } from "./document.ts";
 import {
   type DesignSpace,
@@ -130,7 +131,12 @@ export function keepProblemPoint(
 ) {
   const saved = session.state.problems?.find((p) => p.id === problem);
   if (!saved) throw Error("Choose a saved engineering problem.");
-  return keepPoint(session, saved.space, index, name);
+  return keepPoint(
+    session,
+    systemSpace(session.state, saved, false),
+    index,
+    name,
+  );
 }
 
 function keepPoint(
@@ -194,9 +200,11 @@ export function problemDesignAssignments(
   inputs: Record<string, number>,
   name: string,
   stress = false,
+  effectiveSpace?: DesignSpace,
 ) {
   const saved = page.problems?.find((p) => p.id === problem);
-  const space = saved?.space;
+  const space =
+    effectiveSpace ?? (saved ? systemSpace(page, saved, false) : undefined);
   if (typeof stress !== "boolean" || (stress && !saved?.stress))
     throw Error(
       "Use a boolean stress flag and save stress settings before rechecking.",

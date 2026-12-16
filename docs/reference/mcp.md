@@ -245,6 +245,14 @@ relationships remain shared. Use `selectScenario` with a `scenario` ID to switch
 to Original and activate it. Each requires normal edit authority and revision checks.
 Reinspect to obtain newly saved IDs and active values.
 
+For [system graph rules](cli.md#define-a-system-graph), inspect
+`architecture.options.system` with `{"architecture":{"problem":"problem-id"}}`.
+Read `models` and their ports, `edges`, `spec` and `issues`. Propose
+`setSystemGraph` with the `problem` ID and a complete `spec` containing
+`portTypes`, `relations` and `variables`. Use base units for conditional
+input ranges. Three empty arrays clear the rules. Review `variables` on
+each search run. Paired checks use systems with matching variable sets.
+
 For model substitutions, call `inspect_canvas` with `{"architecture":{"problem":"problem-id"}}`.
 Use the top-level `offset` and `limit` to page `architecture.options.ports.items`,
 `swaps.items` and `scenarios.items`. Preview a set of connections by adding

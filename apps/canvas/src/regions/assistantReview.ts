@@ -121,6 +121,35 @@ function problemSummary(
       .join(", ");
   const parts: string[] = [];
   // Review text is short. Describe changed fields before unchanged context.
+  if (!sameJson(item.system, old?.system)) {
+    if (item.system) {
+      const { relations, portTypes, variables } = item.system;
+      parts.push(
+        "System graph",
+        ...relations
+          .filter((r, i) => !sameJson(r, old?.system?.relations[i]))
+          .map((r) =>
+            [
+              label(r.model),
+              r.kind === "alternative" ? "can be replaced by" : r.kind,
+              label(r.other),
+            ].join(" "),
+          ),
+        ...portTypes
+          .filter((t, i) => !sameJson(t, old?.system?.portTypes[i]))
+          .map((t) => label(t.port) + " type " + t.type),
+        ...variables
+          .filter((v, i) => !sameJson(v, old?.system?.variables[i]))
+          .map((v) => label(v.input) + " " + v.low + "–" + v.high),
+        relations.length +
+          " relations, " +
+          portTypes.length +
+          " types, " +
+          variables.length +
+          " conditional variables",
+      );
+    } else parts.push("No system rules");
+  }
   if (!sameJson(investigations, old?.investigations)) {
     const entries = investigations ?? [];
     for (const entry of entries) {

@@ -3,6 +3,7 @@ import {
   ChartNoAxesCombined,
   GitCompareArrows,
   Network,
+  Workflow,
   Copy,
   Pencil,
   Plus,
@@ -23,6 +24,8 @@ import { designPlotHost, suggestWorksheetSpace } from "../designExplorerSetup";
 import { designGridIssue } from "../designSpaceInputs";
 import { DesignArchitecture } from "./DesignArchitecture";
 import type { ArchitectureRequest } from "../designArchitecture";
+import { systemGraph, type SystemSpec } from "../systemGraph";
+import { SystemGraphDialog } from "./SystemGraphDialog";
 import { ArchitectureSearchDialog } from "./ArchitectureSearchDialog";
 import { ProblemBaseline } from "./ProblemBaseline";
 import { DesignImprovements } from "./DesignImprovements";
@@ -38,10 +41,12 @@ type Action =
   | {
       kind: "problem";
       settings: EngineeringProblemSettings;
+      copySystemFrom?: string;
       design?: string;
       stress?: boolean;
       inputs?: Record<string, number>;
     }
+  | { kind: "system"; problem: string; spec: SystemSpec }
   | ({ kind: "architecture" } & ArchitectureRequest)
   | { kind: "remove"; id: string }
   | {
@@ -185,13 +190,19 @@ function Study({
 }: Props & { options: Options; id: string; mark: () => void }) {
   const plot = page.plots.find((p) => p.id === id);
   const saved = page.problems?.find((p) => p.id === id);
+  const systemIssues = useMemo(
+    () => (saved?.system ? systemGraph(page, saved.id).issues : []),
+    [page, saved],
+  );
   const [space, setSpace] = useState(saved?.space ?? plot?.study?.space);
   const [limits, setLimits] = useState(saved?.limits ?? {});
   const [preview, setPreview] = useState<Preview>("grid");
   const [stress, setStress] = useState(saved?.stress);
   const [configuration, configure] = useState<DesignSpace>();
   const [editing, edit] = useState<DesignSpace>();
-  const [architecture, showArchitecture] = useState<"compare" | "search">();
+  const [architecture, showArchitecture] = useState<
+    "compare" | "search" | "system"
+  >();
   const [improving, improve] = useState<DesignSpace>();
   const active = typeof preview === "object" ? preview.stress : undefined;
   const budget = typeof preview === "object" ? preview.budget : undefined;
@@ -317,6 +328,7 @@ function Study({
     }
     submit({
       kind: "problem",
+      ...(saved?.system && mode === "copy" ? { copySystemFrom: saved.id } : {}),
       settings: {
         ...(saved && mode !== "copy" ? { id: saved.id } : {}),
         name: title,
@@ -389,6 +401,16 @@ function Study({
                 />
               </label>
             )}
+            {mode === "normal" &&
+              saved &&
+              (!!page.models?.length || saved.system) && (
+                <button
+                  disabled={disabled}
+                  onClick={() => showArchitecture("system")}
+                >
+                  <Workflow size={14} /> System graph
+                </button>
+              )}
             {mode === "normal" && saved && !form && !!page.models?.length && (
               <>
                 <button
@@ -472,6 +494,12 @@ function Study({
           </button>
         )}
       </div>
+      {!!systemIssues.length && (
+        <div className="dw-notice" role="status">
+          System graph · {systemIssues.join(" ")} Worksheet scores below still
+          describe the current equations.
+        </div>
+      )}
       {error && (
         <div className="dw-notice" role="alert">
           {error}
@@ -595,7 +623,19 @@ function Study({
         />
       )}
       {architectureDialog &&
-        (architecture === "search" ? (
+        (architecture === "system" ? (
+          <SystemGraphDialog
+            {...architectureDialog}
+            save={(spec) => {
+              commit({
+                kind: "system",
+                problem: architectureDialog.problem.id,
+                spec,
+              });
+              close();
+            }}
+          />
+        ) : architecture === "search" ? (
           <ArchitectureSearchDialog
             {...architectureDialog}
             save={saveArchitecture}
@@ -638,6 +678,7 @@ function Study({
               // save creates both records via the ordinary atomic command.
               commit({
                 kind: "problem",
+                ...(saved?.system ? { copySystemFrom: saved.id } : {}),
                 settings: {
                   name: copyName,
                   space: updated,

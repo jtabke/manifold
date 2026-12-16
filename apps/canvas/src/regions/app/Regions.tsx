@@ -8,6 +8,7 @@ import {
   saveEngineeringProblem,
   removeEngineeringProblem,
 } from "../engineeringProblems";
+import { systemGraph } from "../systemGraph";
 import {
   keepDesignPoint,
   keepProblemDesign,
@@ -5055,6 +5056,12 @@ export default function Regions({
               )
                 throw Error("The worksheet changed. Reopen Design Explorer.");
               const created = session.atomic((staged) => {
+                if (action.kind === "system") {
+                  staged.editEngineeringProblem({
+                    system: { problem: action.problem, spec: action.spec },
+                  });
+                  return;
+                }
                 if (action.kind === "architecture") {
                   const { kind: _kind, ...request } = action;
                   staged.saveArchitecture(request);
@@ -5069,6 +5076,14 @@ export default function Regions({
                     staged,
                     action.settings,
                   );
+                  if (action.copySystemFrom)
+                    staged.editEngineeringProblem({
+                      system: {
+                        problem,
+                        spec: systemGraph(staged.state, action.copySystemFrom)
+                          .spec,
+                      },
+                    });
                   if (action.design && action.inputs)
                     keepProblemDesign(
                       staged,

@@ -114,6 +114,7 @@ contexts require retained identity, and a reliable Keep/Undo requires one owner.
 | [0056: Worksheet components](0056-worksheet-components.md) | Bring connected scalar models into worksheet calculations and engineering studies. | Proposed. |
 | [0057: Architecture scenarios](0057-architecture-scenarios.md) | Compare model connections using the same problem, cases and worksheet identities. | Proposed. |
 | [0058: Architecture search](0058-architecture-search.md) | Optimize connected systems and replay candidate inputs across a shared Pareto frontier. | Proposed. |
+| [0059: System graph](0059-system-graph.md) | Define typed interfaces, component dependencies and conditional design variables per problem. | Proposed. |
 
 ## Record lifecycle and template
 

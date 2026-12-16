@@ -1,3 +1,9 @@
+import {
+  saveSystem,
+  validateSavedSystem,
+  type SystemSpec,
+  type SavedSystem,
+} from "./systemGraph.ts";
 import type { Page, RegionSession } from "./document.ts";
 import {
   designSpaceDimensions,
@@ -17,16 +23,18 @@ export type EngineeringProblem = {
   stress?: DesignStress;
   limits?: Record<string, number>;
   investigations?: SavedInvestigation[];
+  system?: SavedSystem;
 };
 
 export type EngineeringProblemSettings = Omit<
   EngineeringProblem,
-  "id" | "investigations"
+  "id" | "investigations" | "system"
 > & { id?: string };
 
 export type EngineeringProblemEdit =
   | { save: EngineeringProblemSettings }
-  | { remove: string };
+  | { remove: string }
+  | { system: { problem: string; spec: SystemSpec } };
 
 function validateSettings(
   page: Page,
@@ -40,7 +48,7 @@ function validateSettings(
     Object.keys(item).some(
       (k) =>
         !["id", "name", "space", "limits", "stress"].includes(k) &&
-        !(stored && k === "investigations"),
+        !(stored && (k === "investigations" || k === "system")),
     ) ||
     typeof item.name !== "string" ||
     !item.name.trim() ||
@@ -80,6 +88,7 @@ export function validateEngineeringProblems(
   const names = new Set<string>();
   for (const item of page.problems) {
     validateSettings(page, item, true);
+    if (item.system !== undefined) validateSavedSystem(page, item, item.system);
     const name = item.name.trim().toLowerCase();
     if (
       !validId(item.id) ||
@@ -106,6 +115,16 @@ export function planEngineeringProblemEdit(
       problems: all.filter((p) => p.id !== change.remove),
     };
   }
+  if ("system" in change) {
+    const { problem: id, spec } = change.system;
+    const previous = all.find((p) => p.id === id);
+    if (!previous) throw Error("Choose an existing engineering problem.");
+    const item = { ...previous };
+    const system = saveSystem(page, previous, spec);
+    if (system) item.system = system;
+    else delete item.system;
+    return { id, problems: all.map((p) => (p === previous ? item : p)) };
+  }
   const settings = change.save;
   const stress = validateSettings(page, settings, false);
   const previous = all.find((p) => p.id === settings.id);
@@ -130,10 +149,12 @@ export function planEngineeringProblemEdit(
     ...(settings.limits && Object.keys(settings.limits).length
       ? { limits: { ...settings.limits } }
       : {}),
+    ...(previous?.system ? { system: previous.system } : {}),
     ...(previous?.investigations
       ? { investigations: previous.investigations }
       : {}),
   };
+  if (item.system) validateSavedSystem(page, item, item.system);
   return {
     id,
     problems: previous

@@ -301,11 +301,16 @@ function Inspector({
             );
           })}
           <h3>Inputs</h3>
-          {problem.space.variables.map(({ id }) => {
+          {Object.keys(point.inputs).map((id) => {
             const axis = inputs.find((a) => a.id === id)!;
             return (
               <div className="dw-row" key={id}>
-                <span>{axis.name}</span>
+                <span>
+                  {axis.name}
+                  {!problem.space.variables.some((v) => v.id === id) && (
+                    <small>System variable</small>
+                  )}
+                </span>
                 <b>{display(point.inputs[id], axis)}</b>
               </div>
             );
@@ -449,8 +454,8 @@ export function ArchitectureFrontier(props: Props) {
             </button>
           ))}
           <small>
-            Search samples include paired checks of promising inputs across
-            systems. Counts describe the evaluated designs only.
+            Paired checks replay promising inputs across systems with matching
+            variables. Counts describe the evaluated designs only.
           </small>
         </div>
         <Inspector

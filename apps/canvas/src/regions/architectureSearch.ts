@@ -2,12 +2,16 @@ import { adaptiveCapacity, evaluateAdaptiveDesign } from "./adaptiveDesign.ts";
 import {
   architectureOptions,
   selectedProblem,
-  drivers,
   trialPage,
   disconnectedDrivers,
   withinGoalLimits,
 } from "./designArchitecture.ts";
-import { designPointEvaluator, rankDesigns } from "./designSpace.ts";
+import { drivers, systemSpace } from "./systemGraph.ts";
+import {
+  designPointEvaluator,
+  rankDesigns,
+  type DesignSpace,
+} from "./designSpace.ts";
 import { stressPointEvaluator } from "./designStress.ts";
 import { ancestors, project } from "./worksheetProjection.ts";
 import { baseUnit } from "./designSpaceInputs.ts";
@@ -30,6 +34,7 @@ export type ArchitectureSearchOptions = {
   stressCapacity?: number;
 };
 export type ArchitectureRun = {
+  variables: string[];
   name: string;
   routes: ArchitectureRoute[];
   disconnected: { id: string; name: string }[];
@@ -125,12 +130,33 @@ function discover(page: Page, problem: string, options: Options) {
   return [...moves.values()];
 }
 
+// One budget applies to every run. Reserve capacity for the widest
+// possible variable set before any particular route group is selected.
+function capacitySpace(saved: ReturnType<typeof selectedProblem>) {
+  const { space, system } = saved;
+  if (!system?.variables.length) return space;
+  return {
+    ...space,
+    variables: [
+      ...space.variables,
+      ...system.variables.map(({ input, low, high }) => ({
+        id: input,
+        low,
+        high,
+        steps: 2,
+      })),
+    ],
+  };
+}
+
 export function architectureSearchOptions(
   page: Page,
   problem: string,
   options = architectureOptions(page, problem),
 ): ArchitectureSearchOptions {
-  const { space, stress } = selectedProblem(page, problem);
+  const saved = selectedProblem(page, problem),
+    space = capacitySpace(saved),
+    stress = saved.stress;
   return {
     moves: discover(page, problem, options),
     capacity: adaptiveCapacity(space),
@@ -233,7 +259,7 @@ export function searchArchitectures(
       "Use a boolean stress flag and save stress settings before searching.",
     );
   const stress = search.stress ? saved.stress : undefined;
-  const maximum = adaptiveCapacity(space, stress);
+  const maximum = adaptiveCapacity(capacitySpace(saved), stress);
   if (
     !Number.isSafeInteger(search.budget) ||
     search.budget < 1 ||
@@ -258,11 +284,11 @@ export function searchArchitectures(
   }));
   const runs: ArchitectureRun[] = [];
   type Entry = ArchitectureSearchResult["frontier"][number];
-  const key = (point: DesignPoint) =>
-    JSON.stringify(space.variables.map((v) => point.inputs[v.id]));
+  const key = (point: DesignPoint) => JSON.stringify(point.inputs);
   const studies: {
     run: number;
     trial: Page;
+    scope: DesignSpace;
     seen: Set<string>;
     local: DesignPoint[];
   }[] = [];
@@ -285,6 +311,7 @@ export function searchArchitectures(
       name,
       routes,
       disconnected: [],
+      variables: [],
       evaluated: 0,
       replayed: 0,
       passed: 0,
@@ -298,9 +325,11 @@ export function searchArchitectures(
       const trial = routes.length ? trialPage(page, problem, routes) : page;
       if (routes.length)
         row.disconnected = disconnectedDrivers(page, trial, space);
+      const scope = systemSpace(trial, saved);
+      row.variables = scope.variables.map((v) => v.id);
       const result = evaluateAdaptiveDesign(
         trial,
-        space,
+        scope,
         search.budget,
         stress,
       );
@@ -322,47 +351,57 @@ export function searchArchitectures(
       studies.push({
         run,
         trial,
+        scope,
         seen: new Set(result.points.map(key)),
         local,
       });
     } catch (error) {
-      if (!routes.length) throw error;
+      if (!routes.length && !options.system.issues.length) throw error;
       row.error = (error as Error).message;
     }
     runs.push(row);
     progress?.(runs.length);
   }
-  // Different systems refine around different boundaries. A sample can look
-  // globally competitive just because the better system never tried those
-  // inputs. Replay each provisional winner everywhere, once per coordinate.
-  // Every final winner is either one of these or a replay at those same inputs.
-  const preliminary = frontierOf(
-    studies.flatMap(({ run, local }) => local.map((point) => ({ run, point }))),
-  );
-  const coordinates = new Map(
-    preliminary.map(({ point }) => [key(point), point.inputs]),
-  );
+  // A point may look competitive simply because another optimizer
+  // never tried those inputs. Replay provisional winners on every system
+  // sharing the same variables. A model-specific setting has no coordinate
+  // in a system where that model is absent.
+  const groups = new Map<string, typeof studies>();
+  for (const study of studies) {
+    const signature = JSON.stringify(runs[study.run].variables);
+    const group = groups.get(signature) ?? [];
+    group.push(study);
+    groups.set(signature, group);
+  }
   const pool: Entry[] = [];
-  for (const { run, trial, seen, local } of studies) {
-    const row = runs[run];
-    const evaluate = stress
-      ? stressPointEvaluator(trial, space, stress)
-      : designPointEvaluator(trial, space);
-    for (const [k, inputs] of coordinates) {
-      if (seen.has(k)) continue;
-      const point = evaluate(inputs, row.evaluated++);
-      row.replayed++;
-      if (point.pass === null) row.unresolved++;
-      if (!point.pass) continue;
-      row.passed++;
-      if (!withinGoalLimits(saved, point.scores)) continue;
-      row.eligible++;
-      local.push(point);
+  for (const group of groups.values()) {
+    const preliminary = frontierOf(
+      group.flatMap(({ run, local }) => local.map((point) => ({ run, point }))),
+    );
+    const coordinates = new Map(
+      preliminary.map(({ point }) => [key(point), point.inputs]),
+    );
+    for (const { run, trial, seen, local, scope } of group) {
+      const row = runs[run];
+      const evaluate = stress
+        ? stressPointEvaluator(trial, scope, stress)
+        : designPointEvaluator(trial, scope);
+      for (const [k, inputs] of coordinates) {
+        if (seen.has(k)) continue;
+        const point = evaluate(inputs, row.evaluated++);
+        row.replayed++;
+        if (point.pass === null) row.unresolved++;
+        if (!point.pass) continue;
+        row.passed++;
+        if (!withinGoalLimits(saved, point.scores)) continue;
+        row.eligible++;
+        local.push(point);
+      }
+      const winners = frontierOf(local.map((point) => ({ run, point })));
+      row.best = winners[0]?.point ?? null;
+      row.localCount = winners.length;
+      for (const entry of winners) pool.push(entry);
     }
-    const winners = frontierOf(local.map((point) => ({ run, point })));
-    row.best = winners[0]?.point ?? null;
-    row.localCount = winners.length;
-    for (const entry of winners) pool.push(entry);
   }
   const frontier = frontierOf(pool);
   for (const { run } of frontier) runs[run].frontierCount++;

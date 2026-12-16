@@ -107,6 +107,13 @@ connections, check for disconnected assumptions and compare each case before
 recommending a change. `saveArchitecture` keeps the trial as a new active
 scenario. `selectScenario` restores the prior design by ID.
 
+Before searching, inspect `options.system` in the architecture result.
+Use [system graph rules](../reference/cli.md#define-a-system-graph) to
+distinguish signals, require dependencies, exclude incompatible pairs, name
+allowed substitutes or vary inputs specific to a component. Propose
+`setSystemGraph` with `problem` and the complete `spec`. Review `issues`
+and the variables used for each architecture.
+
 To [search combinations](../reference/cli.md#search-architectures), inspect
 `options.moves` first. Pass a JSON file with `budget` and `maxArchitectures`
 to `--search` or use `architecture.search` in `inspect_canvas`. Review failed

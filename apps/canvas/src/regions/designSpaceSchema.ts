@@ -42,7 +42,7 @@ export const architectureQuerySchema = {
   additionalProperties: false,
   required: ["problem"],
   description:
-    "Discover model ports, substitutes and scenario routes for a saved problem. Add routes to preview a proposal or scenario to compare an existing alternative against the active design. Optionally inspect a zero-based grid index. Use search separately to find the combined Pareto frontier.",
+    "Discover options.system with models, ports, edges, current rules and issues, plus substitutes and scenario routes for a saved problem. Add routes to preview a proposal or scenario to compare an existing alternative against the active design. Optionally inspect a zero-based grid index. Use search separately to find the combined Pareto frontier.",
   properties: {
     problem: id,
     routes: architectureRoutesSchema,
@@ -76,6 +76,50 @@ export const architectureQuerySchema = {
   ],
 };
 const number = { type: "number" };
+export const systemGraphHelp =
+  "Inspect options.system for models, edges, issues and spec. Use setSystemGraph {problem,spec} to replace portTypes, relations and variables together. Use worksheet model IDs for model and other, region IDs for port and input. Two typed ports must match. The requires relation needs the other model active, excludes forbids both and alternative lists allowed replacements for model. Only use adjustable ports for conditional variables with base-unit bounds. Three empty arrays clear rules. Check variables on each search run. Replay compares matching variable sets.";
+export const systemSpecSchema = {
+  type: "object",
+  description:
+    "Replace all port types, model relationships and conditional inputs in a saved problem. Three empty arrays clear the rules.",
+  additionalProperties: false,
+  required: ["portTypes", "relations", "variables"],
+  properties: {
+    portTypes: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["port", "type"],
+        additionalProperties: false,
+        properties: { port: id, type: id },
+      },
+    },
+    relations: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["model", "kind", "other"],
+        additionalProperties: false,
+        properties: {
+          model: id,
+          kind: { enum: ["requires", "excludes", "alternative"] },
+          other: id,
+        },
+      },
+    },
+    variables: {
+      type: "array",
+      description:
+        "Model-specific input ranges for architecture search, in base units.",
+      items: {
+        type: "object",
+        required: ["model", "input", "low", "high"],
+        additionalProperties: false,
+        properties: { model: id, input: id, low: number, high: number },
+      },
+    },
+  },
+};
 const objective = {
   type: "object",
   additionalProperties: false,

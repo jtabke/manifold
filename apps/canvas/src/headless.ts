@@ -5,6 +5,8 @@ import { archive, decodeWorkspace } from "./regions/artifacts.ts";
 import { canvasSchemas } from "./regions/app/canvasDocument.ts";
 import { exportJsonCanvas } from "./regions/app/jsonCanvasExport.ts";
 import { modelReference } from "./regions/modelCommands.ts";
+import type { SystemSpec } from "./regions/systemGraph.ts";
+export type { SystemSpec, SystemGraph } from "./regions/systemGraph.ts";
 import type { ArchitectureRequest } from "./regions/designArchitecture.ts";
 import {
   inspectArchitecture,
@@ -347,6 +349,15 @@ function host(session: RegionSession, ownsSession = true) {
           documentId: session.document.id,
           ...inspectArchitecture(session.state, query),
         }),
+      );
+    },
+    setSystemGraph(
+      problem: string,
+      spec: SystemSpec,
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.setSystemGraph(problem, spec),
       );
     },
     saveArchitecture(request: ArchitectureRequest, expectedDocumentId: string) {

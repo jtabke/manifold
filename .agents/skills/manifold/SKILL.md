@@ -57,6 +57,12 @@ or recovering errors. For TypeScript integrations use the
    Grid counts exclude score filters and stress sampling. Use `saveArchitecture`
    with `problem`, `name` and reviewed `routes` to create and activate a scenario.
    Use `selectScenario` with its `scenario` ID to switch back to a prior design.
+   Inspect `options.system` for model and port IDs, connections, rules and
+   issues. To change the rules use `setSystemGraph` with `problem` and the full
+   `spec` copied from that response. Include `portTypes`, `relations` (requires,
+   excludes, alternative) and `variables` in base units for adjustable ports.
+   Three empty arrays clear the rules. Check each search run’s `variables`.
+   Paired checks compare systems with matching variable sets.
    For combinations, review `options.moves`. Pass `--search FILE` with
    `{budget,maxArchitectures,stress?,moves?}` or use `architecture.search`.
    Use a per-system budget within `options.capacity` or `stressCapacity` with

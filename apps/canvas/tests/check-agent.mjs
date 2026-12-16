@@ -61,6 +61,7 @@ try {
       "createModel",
       "createReusableModel",
       "insertWorksheetComponent",
+      "setSystemGraph",
       "saveArchitecture",
       "selectScenario",
       "setModelInput",

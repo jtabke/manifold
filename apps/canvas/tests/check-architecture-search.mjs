@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { placeDrivePair } from "./architecture-fixture.mjs";
+import { placePowerSystem } from "./architecture-fixture.mjs";
 import { RegionSession } from "../src/regions/document.ts";
 import { bindLiveWorkspace } from "../src/headless.ts";
 import {
@@ -19,38 +19,9 @@ import { archive } from "../src/regions/artifacts.ts";
 
 const s = new RegionSession(),
   w = bindLiveWorkspace(s);
-const { original, backup } = placeDrivePair(w);
+const { original, backup, battery, controller } = placePowerSystem(w);
 const { power } = original.outputs;
 const { speed, force } = original.inputs;
-function attach(prefix, expression) {
-  const instance = w.transaction(w.read().id, (e) =>
-    e.createReusableModel(
-      prefix,
-      {
-        rows: [
-          { id: "load", text: "load = 10 W" },
-          { id: "output", mathVersion: 3, text: "result = " + expression },
-        ],
-        inputs: ["load"],
-        outputs: ["output"],
-      },
-      { x: 100, y: 700 },
-    ),
-  );
-  const revision = w
-    .worksheetComponents()
-    .items.find((m) => m.instance === instance).revision;
-  return w.transaction(w.read().id, (e) =>
-    e.insertWorksheetComponent({
-      instance,
-      revision,
-      prefix,
-      bindings: { load: power },
-    }),
-  );
-}
-const battery = attach("battery", "load * (10 s)");
-const controller = attach("controller", "load * 0.9");
 const energy = battery.outputs.output;
 const check = w.transaction(w.read().id, (e) =>
   e.createEquation("main_power >= 8 W"),

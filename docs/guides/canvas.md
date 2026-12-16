@@ -1754,6 +1754,42 @@ uncertainty sampling are separate. Run the saved study under each scenario for
 those checks. When the grid exceeds the evaluation budget you can still compare
 worksheet values. The equations behind both designs remain shared and editable.
 
+## Define the system graph
+
+In **Design Explorer**, open a saved problem with worksheet models and choose
+**System graph**. Select a model to inspect the connections between its
+worksheet rows and other models. Solid links follow worksheet calculations.
+Dashed links show the relationships you declare for this problem.
+
+For a pump study, you might define these rules.
+
+1. Select the variable pump and add **Requires** with the drive controller.
+   The controller must contribute to an objective or requirement when the
+   variable pump is used. Placing its card on the worksheet is insufficient.
+   Use **Excludes** for components that cannot operate together.
+2. Select the original pump and choose **Allow replacement** for each valid
+   alternative. Once you list replacements, only those models can supply
+   substitute outputs for this model. The rule is directional.
+3. Give the motor's electrical output and battery's load input the same port
+   type, such as `Electrical power`. Give the shaft output and pump input a
+   different type, such as `Shaft power`. Both signals use watts. The type
+   labels distinguish their meanings. Two labeled ports must match exactly
+   on a direct connection. Leave a type blank for ordinary dimension checks.
+4. Choose **Optimize when active** on an adjustable input and set its range
+   in the displayed units. For example, a low-flow pump can have its own
+   efficiency-peak setting. Architecture search varies it only when that
+   model and input contribute to the study.
+5. Choose **Save system**. The rules belong to the saved problem. They
+   apply when testing routes, searching and saving designs. A conflict in
+   an existing scenario remains visible so you can repair the design.
+   **Clear all** and **Save system** remove the rules. Undo restores them.
+
+A requirement for another component establishes its participation. Use the
+worksheet's equations and checks to specify the actual interface, performance
+and operating limits. Current worksheet scores can still be inspected when
+the graph reports a conflict. Standard parameter studies vary their existing
+axes. Use architecture search for the additional component-specific ranges.
+
 ## Search across architectures
 
 Open a saved problem with worksheet models in **Design Explorer** and choose
@@ -1773,8 +1809,9 @@ to use throughout the search.
    changes come before combinations. Increase the attempt count if more
    combinations remain. Enable saved deviations for a common stress test.
 4. Run the search. Each system gets its own adaptive search over the saved
-   bounds. Manifold then tries promising inputs on the other systems, so
-   different sampling patterns cannot hide a better result at those inputs.
+   bounds. Manifold then tries promising inputs on the other systems with the same
+   variable set. Systems with different variables still compete on all
+   objectives. Their coordinates cannot be replayed one for one.
    These extra checks count toward the totals shown in the results.
 5. Select a point on the combined Pareto frontier. A point survives if no
    eligible sample is at least as good on every objective and strictly better

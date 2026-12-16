@@ -42,9 +42,16 @@ export type PlotStudy = {
   instruments?: Instruments;
 };
 export type Study = CsvStudy | PlotStudy;
-export function studyReferences(study?: PlotStudy & { stress?: DesignStress }) {
+export function studyReferences(
+  study?: PlotStudy & {
+    stress?: DesignStress;
+    system?: import("./systemGraph.ts").SystemSpec;
+  },
+) {
   return [
     ...new Set([
+      ...(study?.system?.portTypes.map((r) => r.port) ?? []),
+      ...(study?.system?.variables.map((r) => r.input) ?? []),
       ...(study?.stress?.ranges.map((r) => r.input) ?? []),
       ...(study?.investigations ?? []).flatMap(({ request: r }) => [
         r.output!,

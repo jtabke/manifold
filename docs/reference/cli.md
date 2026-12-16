@@ -138,6 +138,7 @@ for an example. Each edit has an `operation` and its fields:
 | `createModel` | `family` | `as` |
 | `createReusableModel` | `name`, `source`, `at` | `as` |
 | `insertWorksheetComponent` | `instance`, `revision`, `prefix` | `bindings`, `at`, `as` |
+| `setSystemGraph` | `problem`, `spec` | None |
 | `saveArchitecture` | `problem`, `name`, `routes` | `inputs`, `stress`, `as` |
 | `selectScenario` | `scenario` | None |
 | `setModelInput` | `model`, `input`, `value` | None |
@@ -252,6 +253,58 @@ The accepted `aliases` map omits the leading dollar sign. Reinspect
 and source-row-to-region mapping record the original placement. Inspect
 `worksheet FILE` for current equations and values after local edits.
 
+## Define a system graph
+
+Inspect `architecture FILE --problem ID` and read `options.system`. Each entry
+in `models` identifies a worksheet model, whether it is active in the current
+design, and its public ports. Each port includes a worksheet region ID, role,
+base unit, optional type and whether it is `adjustable`. Edges use worksheet
+model IDs in `from` and `to`, and region IDs in `source` and `target`. Check
+`issues` for conflicts in the current system.
+
+To change the rules, copy `options.system.spec` and preserve the entries you
+want to keep. Submit all three arrays in a guarded `edit` batch. Replace the
+illustrative IDs below with IDs from discovery. The problem and nested IDs
+can also reference creations earlier in the batch, including `$pump` for a
+placed worksheet model and `$pump.inputs.speed` for one of its ports.
+
+```json
+{
+  "operation": "setSystemGraph",
+  "problem": "problem-id",
+  "spec": {
+    "portTypes": [
+      { "port": "shaft-output-id", "type": "mechanical power" },
+      { "port": "shaft-input-id", "type": "mechanical power" }
+    ],
+    "relations": [
+      { "model": "pump-id", "kind": "alternative", "other": "variable-pump-id" },
+      { "model": "variable-pump-id", "kind": "requires", "other": "controller-id" }
+    ],
+    "variables": [
+      { "model": "variable-pump-id", "input": "speed-id", "low": 100, "high": 150 }
+    ]
+  }
+}
+```
+
+- Type names distinguish compatible signals with the same dimensions. Two
+  typed ports must agree on a direct connection. Unspecified types leave
+  the usual dimension checks in place.
+- `requires` means that when `model` contributes to a goal or requirement,
+  `other` must also contribute. `excludes` forbids simultaneous use. Once
+  a model lists any `alternative` entries, its output substitutions must
+  come from the listed models. The direction matters.
+- Assign conditional variables only to `adjustable` inputs of the indicated
+  model. Supply increasing finite bounds in the port's base unit. Architecture
+  search varies that input when its component and input contribute to the
+  study. Keep the entire returned set of inputs when saving a design.
+
+Three empty arrays clear the rules. After an edit, inspect `issues` again.
+New rules may expose a conflict in an existing design. Use route previews
+or search to test a compatible replacement. Rules belong to the saved
+problem and leave the shared equations unchanged.
+
 ## Compare architectures
 
 Use `design-space FILE` to find a saved engineering problem. Run
@@ -340,8 +393,10 @@ like this one, choosing a budget within `options.capacity`.
 Inspect `search.goals` for score directions, targets and saved limits. In
 `search.runs`, the active design comes first. Review each run's `error` and
 `disconnected` drivers. The search also tests preliminary frontier inputs on
-the other architectures. The total `evaluated` includes these `replayed`
-designs. `passed` counts designs satisfying the requirements across all cases.
+architectures with matching variable sets. Inspect each run's `variables`
+for the exact input IDs, including any active conditional inputs. Systems with
+different variable sets still compete on the same objectives. The total
+`evaluated` includes these `replayed` designs. `passed` counts designs satisfying the requirements across all cases.
 `eligible` counts those also meeting saved goal limits. `best` is the
 highest-ranked eligible design or null. `localCount` counts locally
 nondominated designs and `frontierCount` counts survivors across systems.
