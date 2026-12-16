@@ -71,14 +71,20 @@ export function fixedRoles(problem: EngineeringProblem) {
   ]);
 }
 
-export function drivers(page: Page, space: DesignSpace) {
+export function studyPaths(page: Page, space: DesignSpace) {
   const p = project(page);
   const ids = [
     space.objective.id,
     ...(space.objectives?.map((g) => g.id) ?? []),
     ...space.requirements,
   ];
-  return new Set(ids.flatMap((id) => [id, ...ancestors(p, id)]));
+  return ids.map((id) => ({ id, upstream: ancestors(p, id) }));
+}
+
+export function drivers(page: Page, space: DesignSpace) {
+  return new Set(
+    studyPaths(page, space).flatMap(({ id, upstream }) => [id, ...upstream]),
+  );
 }
 
 function validateSpec(

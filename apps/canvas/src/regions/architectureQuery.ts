@@ -1,3 +1,4 @@
+import { understandSystem } from "./systemUnderstanding.ts";
 import { synthesizeSystems, type SynthesisPlan } from "./systemSynthesis.ts";
 import type { SystemSpec } from "./systemGraph.ts";
 import type { Page } from "./document.ts";
@@ -14,8 +15,12 @@ import {
   type ArchitectureSearch,
 } from "./architectureSearch.ts";
 
+export type SystemUnderstandingRequest =
+  | true
+  | { input: string; value: number };
 export type ArchitectureQuery = { problem: string } & (
   | {
+      understanding?: never;
       routes?: ArchitectureRoute[];
       scenario?: never;
       index?: number;
@@ -23,6 +28,7 @@ export type ArchitectureQuery = { problem: string } & (
       synthesis?: never;
     }
   | {
+      understanding?: never;
       scenario: string;
       routes?: never;
       index?: number;
@@ -30,6 +36,7 @@ export type ArchitectureQuery = { problem: string } & (
       synthesis?: never;
     }
   | {
+      understanding?: never;
       search: ArchitectureSearch;
       synthesis?: never;
       scenario?: never;
@@ -37,8 +44,17 @@ export type ArchitectureQuery = { problem: string } & (
       index?: never;
     }
   | {
+      understanding?: never;
       synthesis: SynthesisPlan;
       search?: never;
+      scenario?: never;
+      routes?: never;
+      index?: never;
+    }
+  | {
+      understanding: SystemUnderstandingRequest;
+      search?: never;
+      synthesis?: never;
       scenario?: never;
       routes?: never;
       index?: never;
@@ -122,6 +138,7 @@ export function inspectArchitecture(page: Page, raw: unknown) {
           "index",
           "search",
           "synthesis",
+          "understanding",
         ].includes(key),
     )
   )
@@ -129,15 +146,24 @@ export function inspectArchitecture(page: Page, raw: unknown) {
   const query = raw as Record<string, unknown>;
   const problem = id(query.problem),
     active = page.active;
-  if (Object.hasOwn(query, "synthesis")) {
-    if (
-      ["routes", "scenario", "index", "search"].some((k) =>
-        Object.hasOwn(query, k),
-      )
-    )
-      throw Error(
-        "Run system synthesis separately from architecture previews and searches.",
-      );
+  const separate = ["understanding", "synthesis", "search"].find((key) =>
+    Object.hasOwn(query, key),
+  );
+  if (
+    separate &&
+    Object.keys(query).some((key) => key !== "problem" && key !== separate)
+  )
+    throw Error(`Use ${separate} separately from other architecture queries.`);
+  if (separate === "understanding") {
+    return {
+      problem,
+      active,
+      options: null,
+      comparison: null,
+      understanding: understandSystem(page, problem, query.understanding),
+    };
+  }
+  if (separate === "synthesis") {
     return {
       problem,
       active,
@@ -150,11 +176,7 @@ export function inspectArchitecture(page: Page, raw: unknown) {
       ),
     };
   }
-  if (Object.hasOwn(query, "search")) {
-    if (["routes", "scenario", "index"].some((k) => Object.hasOwn(query, k)))
-      throw Error(
-        "Run an architecture search separately from route or scenario previews.",
-      );
+  if (separate === "search") {
     return {
       problem,
       active,

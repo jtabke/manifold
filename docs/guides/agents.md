@@ -100,6 +100,14 @@ to connect the selected ports to worksheet quantities. Explain which inputs
 are live and which values were captured. Recheck the resulting worksheet
 before using its inputs and objectives in a study.
 
+To [trace a study](../reference/cli.md#trace-worksheet-dependencies) without
+organizing equations into models first, use `architecture FILE --problem ID
+--understand` or `inspect_canvas` with `architecture:{problem:ID,understanding:true}`.
+Read `understanding.nodes` and `groups` for shared inputs. Use `--probe FILE`
+or `understanding:{input:ID,value:NUMBER}` to test one input with an axis in
+base units. Compare case results, margins and controlling operands before
+proposing a worksheet change.
+
 To test a different component against the same goals, inspect
 [`architecture FILE --problem ID`](../reference/cli.md#compare-architectures)
 or use `inspect_canvas` with `architecture:{problem:ID}`. Preview the proposed

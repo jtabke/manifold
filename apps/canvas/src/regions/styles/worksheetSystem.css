@@ -1,0 +1,210 @@
+.ws {
+  font-variant-numeric: tabular-nums;
+}
+.ws .sg-view {
+  display: block;
+}
+.ws .sg-view > * + * {
+  margin-top: 12px;
+}
+.ws .ws-nav {
+  flex-wrap: nowrap;
+  max-width: 100%;
+}
+.ws-nav select {
+  width: min(260px, 65cqi);
+}
+.ws .ws-flow {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  align-items: center;
+  padding: 18px;
+  min-height: 200px;
+  overflow: visible;
+}
+.ws-flow > svg,
+.ws-branch button svg,
+.ws-reading svg {
+  flex: none;
+  color: var(--canvas-accent);
+}
+.ws-side,
+.ws-focus {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 280px;
+}
+.ws-side > div {
+  display: grid;
+  gap: 5px;
+  max-height: 260px;
+  overflow: auto;
+  scrollbar-width: thin;
+  margin-top: 6px;
+}
+.er-app .ds .ws-side button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  border: 1px solid var(--canvas-border);
+  padding: 8px 11px;
+}
+.er-app .ws-side button:hover {
+  border-color: var(--canvas-accent);
+  background: var(--canvas-surface);
+}
+.ws-focus {
+  border: 1px solid var(--canvas-accent);
+  background: var(--canvas-surface);
+  box-shadow: 0 0 0 3px var(--canvas-accent-tint);
+  border-radius: 10px;
+  padding: 14px;
+  max-height: 274px;
+  overflow: auto;
+}
+.ws-focus > small {
+  text-transform: capitalize;
+}
+.ws-focus strong {
+  display: block;
+  font-size: 16px;
+  margin: 4px 0;
+}
+.ws-focus b,
+.ws-reading b,
+.ws-case b {
+  color: var(--canvas-accent);
+  font-weight: 500;
+}
+.ws-focus code {
+  display: block;
+  padding-top: 9px;
+  margin-top: 10px;
+  border-top: 1px solid var(--canvas-border);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.er-app .ws-focus button {
+  margin-top: 6px;
+  background: var(--canvas-accent-tint);
+  color: var(--canvas-accent);
+}
+.ws-impact {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.er-app .ws-impact button {
+  padding: 4px 8px;
+}
+.ws summary {
+  padding: 10px 0;
+  color: var(--canvas-text);
+  font-size: 13px;
+}
+.ws summary > span {
+  float: right;
+  color: var(--canvas-muted);
+  font-size: 12px;
+  margin-left: 8px;
+}
+.ws-case,
+.ws-branch,
+.er-app .ws button.ws-driver {
+  border-top: 1px solid var(--canvas-border);
+}
+.ws-branch[data-current="true"] summary {
+  color: var(--canvas-accent);
+}
+.er-app .ws-branch > button,
+.er-app .ws button.ws-driver {
+  width: 100%;
+  background: transparent;
+  margin-bottom: 4px;
+}
+.er-app .ws-branch > button small {
+  margin-left: auto;
+}
+.er-app .ws button.ws-driver {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.6fr) 68px;
+  border-radius: 0;
+}
+.ws-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-top: 12px;
+}
+.ws-form label {
+  color: var(--canvas-muted);
+  font-size: 12px;
+}
+.ws-form input {
+  margin-top: 5px;
+}
+.ws-reading {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-left: auto;
+}
+.sg .ws .ws-case[open] summary {
+  margin-bottom: 0;
+}
+.ws-case [data-result="Pass"] {
+  color: var(--graphite-green, var(--canvas-success));
+}
+.ws-case [data-result="Fail"] {
+  color: var(--canvas-warning);
+}
+.ws-case summary small {
+  clear: both;
+  margin-top: 5px;
+}
+.ws-case .ds-row {
+  font-size: 12px;
+}
+@container (max-width:740px) {
+  .ws .ws-flow {
+    flex-direction: column;
+    max-height: none;
+    padding: 12px;
+    gap: 6px;
+  }
+  .ws-flow > svg {
+    transform: rotate(90deg);
+  }
+  .ws-side,
+  .ws-focus {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    flex: none;
+  }
+  .ws-side > div {
+    max-height: 144px;
+    grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr));
+  }
+  .sg .ws .sg-view {
+    max-height: 62dvh;
+    overflow: auto;
+  }
+  .ws aside {
+    border-top: 1px solid var(--canvas-border);
+  }
+}
+.ws-changed {
+  color: var(--canvas-accent);
+  font-weight: 600;
+}
+.ws-branch summary::after,
+.ws-case summary::after {
+  content: "";
+  display: block;
+  clear: both;
+}

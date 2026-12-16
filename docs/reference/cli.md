@@ -53,6 +53,8 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `worksheet-components` | `FILE` | Reusable scalar instances with port choices, unavailable instances, and previously placed worksheet copies. |
 | `architecture` | `FILE --problem ID [--routes FILE \| --scenario ID] [--index N]` | Discover worksheet model connections or compare a trial or saved scenario against the active design. |
+| `architecture` | `FILE --problem ID --understand` | Trace worksheet equations behind saved goals and requirements. |
+| `architecture` | `FILE --problem ID --probe FILE` | Test one worksheet input in base units against nominal and saved cases. |
 | `architecture` | `FILE --problem ID --synthesize FILE` | Generate candidate connections between worksheet components. |
 | `architecture` | `FILE --problem ID --search FILE` | Optimize separate systems or combinations of component changes across shared goals. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
@@ -306,6 +308,51 @@ New rules may expose a conflict in an existing design. Use route previews
 or search to test a compatible replacement. Rules belong to the saved
 problem and leave the shared equations unchanged.
 
+## Trace worksheet dependencies
+
+Discover a saved problem with `design-space FILE`. Run
+`architecture FILE --problem ID --understand` to trace the active worksheet
+from the problem's objectives and requirements, even without worksheet models.
+Record `documentId` and the `active` scenario. Read `understanding` as follows.
+
+- Start with the region IDs in `goals` and `requirements`. Look them up by
+  `id` in `nodes`. Follow `inputs` upstream or `consumers` downstream.
+  `impact` identifies reachable goals and requirements. A dependency alone
+  does not establish how much a result changes. Use `roles`, `text` and
+  `reading` to distinguish inputs, calculations and checks. `model` identifies
+  the owning worksheet model where one exists.
+- Use `groups` for a shorter view of the calculation. Inspect each group's
+  `output`, `members` and `inputs`. These are inferred from dependencies.
+  They do not create editable model boundaries or physical port types.
+- Inspect `baseline.cases` for nominal and named case goals and requirement
+  margins. For supported `min` and `max` expressions with named operands,
+  `selectors` gives the calculation ID and controlling operand IDs for each
+  case in order. Multiple IDs indicate a tie. An empty list means the
+  controller could not be determined.
+
+To try a change, choose a node with an `axis`. Saved constants are excluded.
+Use its region ID as `input` and supply a finite `value` in base units.
+For a study variable, `axis.range` gives its saved low and high bounds in base units.
+Convert a value in the authored unit with `value = authored * axis.scale + axis.offset`. For example, a
+250 mm trial uses the following file, substituting the discovered ID.
+
+```json
+{ "input": "length-region-id", "value": 0.25 }
+```
+
+Run `architecture FILE --problem ID --probe trial.json`. For each changed
+nominal reading, compare the node's original `reading` and its `preview`.
+Use the case results for numerical comparisons. Compare
+`understanding.probe.after` with `understanding.baseline` and compare
+`probe.selectors` with `selectors`. Check `probe.overriddenCases` for
+operating cases with a fixed value for that input. `outsideBounds` lists
+study variables outside the saved ranges for each design. These reads test the
+worksheet and saved cases without optimizing, drawing stress samples or
+applying score filters. Use either flag separately from other architecture
+options. To change an editable quantity, submit a separate guarded
+`updateEquation` with the reviewed source in its authored unit and recheck
+the study.
+
 ## Compare architectures
 
 Use `design-space FILE` to find a saved engineering problem. Run
@@ -427,7 +474,7 @@ like this one, choosing a budget within `options.capacity`.
   `moves` as an array of `{name,routes}` objects in the discovery format.
   An empty array evaluates the active system only. Use the same region IDs as
   for route previews. Run `--search` separately from `--routes`, `--scenario`,
-  `--index` and `--synthesize`.
+  `--index`, `--synthesize`, `--understand` and `--probe`.
 - Set `"independent": true` to optimize each supplied or discovered move
   separately alongside the active system. The default also tries combinations.
 

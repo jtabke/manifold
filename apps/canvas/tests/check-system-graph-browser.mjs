@@ -101,6 +101,12 @@ await withCanvasBrowser(async (browser) => {
   await click("Remove rule 1");
   await add("alternative", b.id);
   await dialog.getByLabel("Port type spring_F").fill("Axial load");
+  await click("Worksheet");
+  await expect(dialog.getByLabel("Trace worksheet row")).toBeVisible();
+  await click("Models");
+  await expect(dialog.getByLabel("Port type spring_F")).toHaveValue(
+    "Axial load",
+  );
   await click("Inspect Parallel");
   await add("excludes", a.id);
   await dialog.getByLabel("Port type parallel_F").fill("Axial load");

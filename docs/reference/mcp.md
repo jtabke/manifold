@@ -253,6 +253,19 @@ Read `models` and their ports, `edges`, `spec` and `issues`. Propose
 input ranges. Three empty arrays clear the rules. Review `variables` on
 each search run. Paired checks use systems with matching variable sets.
 
+To [trace worksheet dependencies](cli.md#trace-worksheet-dependencies)
+even without models, call `inspect_canvas` with
+`{"architecture":{"problem":"problem-id","understanding":true}}`.
+Under `architecture.understanding`, page `nodes.items`, `groups.items`
+and `selectors.items` using top-level `offset` and `limit`. For a node
+with an axis, replace `true` with `{"input":"region-id","value":0.25}`
+in base units. Inspect node `preview` fields for changed nominal readings.
+Compare `baseline` and `probe.after`, check
+`probe.overriddenCases`, and page `probe.selectors.items` to identify
+changes to controlling operands. Use `understanding` separately from other
+architecture options. A probe is read-only. Prepare any worksheet edits
+separately for approval.
+
 For model substitutions, call `inspect_canvas` with `{"architecture":{"problem":"problem-id"}}`.
 Use the top-level `offset` and `limit` to page `architecture.options.ports.items`,
 `swaps.items` and `scenarios.items`. Preview a set of connections by adding
@@ -281,7 +294,7 @@ with `{"architecture":{"problem":"problem-id","search":{"budget":64,"maxArchitec
 Choose a budget within capacity. With a saved stress plan, add `stress:true`
 inside `search` and use `stressCapacity`. To replace the discovered changes
 supply `search.moves` as an array of named route groups. Keep the query
-separate from `routes`, `scenario`, `index` and `synthesis`.
+separate from `routes`, `scenario`, `index`, `synthesis` and `understanding`.
 
 Review `architecture.search.truncated`, and page `search.runs.items` and
 `search.frontier.items` with the top-level `offset` and `limit`. The frontier

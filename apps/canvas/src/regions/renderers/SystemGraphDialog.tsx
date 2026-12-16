@@ -6,6 +6,7 @@ import { systemGraph, type SystemGraph, type SystemSpec } from "../systemGraph";
 import { designSpaceOptions } from "../designSpace";
 import { project } from "../worksheetProjection";
 import { shown, display } from "./designFormatting";
+import { WorksheetSystem } from "./WorksheetSystem";
 import { SystemMap, verbs } from "./SystemMap";
 import "../styles/systemGraph.css";
 
@@ -395,6 +396,8 @@ function Editor({
 }
 
 export function SystemGraphDialog(props: Props) {
+  const hasModels = !!props.page.models?.length || !!props.problem.system;
+  const [worksheet, showWorksheet] = useState(!hasModels);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = dialog.current!;
@@ -422,18 +425,49 @@ export function SystemGraphDialog(props: Props) {
       <header className="dw-header">
         <Workflow size={18} />
         <strong>System graph</strong>
+        {hasModels && (
+          <div
+            className="ds-switch dw-actions"
+            role="group"
+            aria-label="System view"
+          >
+            <button
+              aria-pressed={!worksheet}
+              onClick={() => showWorksheet(false)}
+            >
+              Models
+            </button>
+            <button
+              aria-pressed={worksheet}
+              onClick={() => showWorksheet(true)}
+            >
+              Worksheet
+            </button>
+          </div>
+        )}
         <button aria-label="Close system graph" onClick={props.close}>
           <X size={16} />
         </button>
       </header>
-      {!initial.graph || props.stale ? (
+      {props.stale ? (
         <p role="alert" className="dw-notice">
-          {props.stale
-            ? "The worksheet changed. Reopen Design Explorer."
-            : initial.error}
+          The worksheet changed. Reopen Design Explorer.
         </p>
       ) : (
-        <Editor {...props} graph={initial.graph} />
+        <>
+          {worksheet && <WorksheetSystem {...props} />}
+          {hasModels && (
+            <div style={{ display: worksheet ? "none" : "contents" }}>
+              {initial.graph ? (
+                <Editor {...props} graph={initial.graph} />
+              ) : (
+                <p role="alert" className="dw-notice">
+                  {initial.error}
+                </p>
+              )}
+            </div>
+          )}
+        </>
       )}
     </dialog>
   );

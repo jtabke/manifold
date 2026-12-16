@@ -28,7 +28,14 @@ export type {
   SynthesisCandidate,
   SynthesisResult,
 } from "./regions/systemSynthesis.ts";
-export type { ArchitectureQuery } from "./regions/architectureQuery.ts";
+export type {
+  ArchitectureQuery,
+  SystemUnderstandingRequest,
+} from "./regions/architectureQuery.ts";
+export type {
+  SystemUnderstanding,
+  SystemNode,
+} from "./regions/systemUnderstanding.ts";
 import type { ModelSource } from "./regions/authoredModels.ts";
 export type { ModelSource } from "./regions/authoredModels.ts";
 import {

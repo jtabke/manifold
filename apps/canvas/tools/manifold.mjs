@@ -13,6 +13,10 @@ Usage: manifold <command> [workspace.json] [options]
   worksheet FILE [--region ID] [--compact]  Inspect worksheet source and derived values
   architecture FILE --problem ID [--routes FILE|--scenario ID] [--index N]
                                        Inspect ports and swaps, preview a route array or compare a scenario
+  architecture FILE --problem ID --understand
+                                       Trace goals and requirements through worksheet equations
+  architecture FILE --problem ID --probe FILE
+                                       Preview one input change {input,value} in base units across cases
   architecture FILE --problem ID --synthesize FILE
                                        Generate component paths for the saved goals and requirements
   architecture FILE --problem ID --search FILE
@@ -63,6 +67,8 @@ function parse(args) {
       "index",
       "search",
       "synthesize",
+      "understand",
+      "probe",
     ],
     "design-space": [
       "plot",
@@ -101,7 +107,16 @@ function parse(args) {
       Object.hasOwn(options, name)
     )
       fail(`Unknown or duplicate option: ${value}`);
-    if (["json", "strict", "compact", "stress", "improvements"].includes(name))
+    if (
+      [
+        "json",
+        "strict",
+        "compact",
+        "stress",
+        "improvements",
+        "understand",
+      ].includes(name)
+    )
       options[name] = true;
     else {
       if (!rest[i + 1] || rest[i + 1].startsWith("--"))
@@ -125,21 +140,17 @@ function parse(args) {
   };
   for (const name of required[command] ?? [])
     if (!options[name]) fail(`Missing --${name}`);
-  if (
-    options.synthesize &&
-    (options.routes ||
-      options.scenario ||
-      options.index !== undefined ||
-      options.search)
-  )
-    fail(
-      "Use --synthesize separately from --routes, --scenario, --index and --search.",
+  if (command === "architecture") {
+    const reads = ["understand", "probe", "synthesize", "search"].filter(
+      (key) => options[key],
     );
-  if (
-    options.search &&
-    (options.routes || options.scenario || options.index !== undefined)
-  )
-    fail("Use --search separately from --routes, --scenario and --index.");
+    if (
+      reads.length > 1 ||
+      (reads.length &&
+        (options.routes || options.scenario || options.index !== undefined))
+    )
+      fail(`Use --${reads[0]} separately from other architecture queries.`);
+  }
   if (options.routes && options.scenario)
     fail("Choose --routes or --scenario.");
   if (options.plot && options.problem) fail("Choose --plot or --problem.");
@@ -366,8 +377,17 @@ async function main() {
             await readBoundedText(resolve(path), MAX_CANVAS_FILE_BYTES),
             path,
           );
+        const probe = options.probe ? await readPlan(options.probe) : undefined;
+        if (
+          options.probe &&
+          (!probe || typeof probe !== "object" || Array.isArray(probe))
+        )
+          fail("Use --probe with a JSON object containing input and value.");
         data = workspace.architecture({
           problem,
+          ...(options.understand || options.probe
+            ? { understanding: options.understand ?? probe }
+            : {}),
           ...(synthesize ? { synthesis: await readPlan(synthesize) } : {}),
           ...(search ? { search: await readPlan(search) } : {}),
           ...(options.index !== undefined ? { index: options.index } : {}),

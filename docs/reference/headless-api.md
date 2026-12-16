@@ -63,7 +63,7 @@ to an open browser tab. Export returns the same native archive format used by th
 | `keepDesignPoint(plot, index, name, expectedDocumentId)` | Check a grid index, save its variable assignments in a named scenario and return the scenario ID. |
 | `models()` | Discover all current scalar model instances with public input/output metadata and computation requests. |
 | `worksheetComponents()` | Discover `documentId`, reusable `items` with revisions and compatible binding choices, `unavailable` reasons, and `placed` worksheet models with origin records. |
-| `architecture(query)` | Read `documentId`, `active` and model connection options for `{problem}`. Include `routes` or `scenario` for a comparison, `synthesis` to generate systems or `search` to optimize them without editing. |
+| `architecture(query)` | Read `documentId`, `active` and model connection options for `{problem}`. Include `understanding` for dependency tracing or an input probe, `routes` or `scenario` for a comparison, `synthesis` to generate systems or `search` to optimize them without editing. |
 | `setSystemGraph(problem, spec, expectedDocumentId)` | Replace the saved problem’s port types, model relationships and conditional inputs. Returns the problem ID. |
 | `saveArchitecture(request, expectedDocumentId)` | Save and activate a named scenario with `{problem,name,routes,inputs?,stress?}`. Returns the new scenario ID. |
 | `selectScenario(scenario, expectedDocumentId)` | Activate an existing scenario by ID, including `original`. |
@@ -167,6 +167,15 @@ includes `spec`, models, edges and issues. Pass the complete `SystemSpec`
 to `edits.setSystemGraph(problem, spec)` in a transaction. Three empty arrays
 clear the rules. For architecture search, `run.variables` lists each system's
 input IDs. Paired checks use systems with matching variable sets.
+
+Call `workspace.architecture({problem, understanding: true})` to
+[trace worksheet dependencies](cli.md#trace-worksheet-dependencies).
+The result's `understanding` contains nodes, groups, selectors and the case
+baseline. For a node with an axis, pass `understanding: {input, value}`
+instead to compare `probe.after` and `probe.selectors` for one input in
+base units. Check each changed node's `preview` for its nominal reading.
+These are independent reads. The entry point exports
+`SystemUnderstandingRequest`, `SystemUnderstanding` and `SystemNode`.
 
 Use `architecture({problem})` to discover candidate sources and substitutions
 before a transaction. The exported `ArchitectureQuery` also accepts either

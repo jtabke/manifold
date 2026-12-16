@@ -116,6 +116,7 @@ contexts require retained identity, and a reliable Keep/Undo requires one owner.
 | [0058: Architecture search](0058-architecture-search.md) | Optimize connected systems and replay candidate inputs across a shared Pareto frontier. | Proposed. |
 | [0059: System graph](0059-system-graph.md) | Define typed interfaces, component dependencies and conditional design variables per problem. | Proposed. |
 | [0060: System synthesis](0060-system-synthesis.md) | Explore unwired component paths and optimize reviewed alternatives independently. | Proposed. |
+| [0061: Worksheet system map](0061-worksheet-system-map.md) | Trace branches and case-specific limits from saved problems without requiring model authoring. | Proposed. |
 
 ## Record lifecycle and template
 

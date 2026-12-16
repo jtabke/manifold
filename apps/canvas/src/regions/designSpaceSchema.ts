@@ -77,18 +77,38 @@ const architectureSearchSchema = {
     },
   },
 };
+const separateReads = ["search", "synthesis", "understanding"];
 export const architectureQuerySchema = {
   type: "object",
   additionalProperties: false,
   required: ["problem"],
   description:
-    "Discover options.system with models, ports, edges, current rules and issues, plus substitutes and scenario routes for a saved problem. Add routes to preview a proposal or scenario to compare an existing alternative against the active design. Optionally inspect a zero-based grid index. Use synthesis to generate systems or search to find the combined Pareto frontier. Each is a separate read.",
+    "Discover options.system with models, ports, edges, current rules and issues, plus substitutes and scenario routes for a saved problem. Add routes to preview a proposal or scenario to compare an existing alternative against the active design. Optionally inspect a zero-based grid index. Use understanding to trace a study through worksheet equations, including those outside models. Use synthesis to generate systems or search to find the combined Pareto frontier. Each is a separate read.",
   properties: {
     problem: id,
     routes: architectureRoutesSchema,
     scenario: id,
     search: architectureSearchSchema,
     synthesis: synthesisSchema,
+    understanding: {
+      description:
+        "Pass true to inspect the active worksheet dependencies of goals and requirements. To test one change, supply a node ID with an axis and a value in base units. Compare baseline and probe.after across cases without editing.",
+      anyOf: [
+        { type: "boolean", const: true },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["input", "value"],
+          properties: {
+            input: id,
+            value: {
+              type: "number",
+              description: "Input value in base units.",
+            },
+          },
+        },
+      ],
+    },
     index: { type: "integer", minimum: 0 },
   },
   not: { required: ["routes", "scenario"] },
@@ -100,7 +120,7 @@ export const architectureQuerySchema = {
         { required: ["scenario"] },
       ],
     },
-    ...["search", "synthesis"].map((key) => ({
+    ...separateReads.map((key) => ({
       anyOf: [
         { not: { required: [key] } },
         {
@@ -109,7 +129,7 @@ export const architectureQuerySchema = {
               "routes",
               "scenario",
               "index",
-              key === "search" ? "synthesis" : "search",
+              ...separateReads.filter((other) => other !== key),
             ].map((other) => ({ required: [other] })),
           },
         },

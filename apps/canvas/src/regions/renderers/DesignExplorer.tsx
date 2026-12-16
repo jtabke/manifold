@@ -401,16 +401,14 @@ function Study({
                 />
               </label>
             )}
-            {mode === "normal" &&
-              saved &&
-              (!!page.models?.length || saved.system) && (
-                <button
-                  disabled={disabled}
-                  onClick={() => showArchitecture("system")}
-                >
-                  <Workflow size={14} /> System graph
-                </button>
-              )}
+            {mode === "normal" && saved && (
+              <button
+                disabled={disabled}
+                onClick={() => showArchitecture("system")}
+              >
+                <Workflow size={14} /> System graph
+              </button>
+            )}
             {mode === "normal" && saved && !form && !!page.models?.length && (
               <>
                 <button

@@ -47,6 +47,15 @@ or recovering errors. For TypeScript integrations use the
    quantities, objectives and checks. Use `design-space FILE --plot ID` to get
    suggested settings. Use `design-space FILE --problem ID` for the saved Explorer
    scope and exact `explorer.baseline`. A `gridIssue` means the grid was skipped.
+   To trace the active worksheet without defining models, run
+   `architecture FILE --problem ID --understand` or use `inspect_canvas`
+   with `architecture:{problem:ID,understanding:true}`. Inspect
+   `understanding.nodes`, `groups` and `selectors` (live lists use `items`).
+   Test a node with an axis using `--probe FILE` containing `{input,value}`
+   in base units or `understanding:{input:ID,value:NUMBER}`. Inspect node
+   `preview` fields for changed nominal readings. Compare `baseline`
+   and `probe.after` across cases. Check `probe.overriddenCases` and
+   `probe.selectors`. A probe is read-only.
    To compare model connections run `architecture FILE --problem ID` or pass
    `architecture:{problem:ID}` to `inspect_canvas`. Review `options.ports`,
    `swaps` and `scenarios`. Add `--routes FILE` (an array of `{target,source}`

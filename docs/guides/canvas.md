@@ -1754,6 +1754,40 @@ uncertainty sampling are separate. Run the saved study under each scenario for
 those checks. When the grid exceeds the evaluation budget you can still compare
 worksheet values. The equations behind both designs remain shared and editable.
 
+## Trace a system from its equations
+
+Open a saved problem in **Design Explorer** and choose **System graph**.
+If the worksheet already has models, choose **Worksheet**. Otherwise the
+worksheet view opens directly. It follows the equations in the active scenario
+from the saved goals and requirements. You can leave the canvas layout intact.
+
+1. Choose a result, check or intermediate calculation in the top menu.
+   Select an input to trace it upstream or follow **Used by** downstream.
+   The back arrow retraces your path. **Drives** lists the goals and checks
+   that depend on the selected row, even through other equations.
+2. Expand **Branches** to see calculations grouped by their output and
+   the inputs shared with other branches. **Drivers** lists the upstream
+   inputs and how many results each feeds. A widely used input may have
+   little numerical effect. Test a change before treating it as important.
+3. Select an editable driver, enter a value in the displayed unit and choose
+   **Preview**. The map shows changes to nominal readings. The right side
+   compares worst scores across operating cases. You can explore beyond a
+   study variable's saved range. Review any range warnings before relying
+   on the result. Saved constants and data readings stay fixed.
+4. Expand an operating case to inspect each goal and requirement margin.
+   A fixed case input takes precedence over the preview for that case.
+   For an expression such as `reserve = min(massPct,min(energyPct,powerPct))`,
+   each case identifies which term sets the minimum and shows when it changes.
+   Ties include every controlling term. The same applies to named maxima.
+5. Choose **Reset preview** or close the graph to discard the trial. To keep
+   a change, edit its source in the worksheet and rerun the study.
+
+Previews test one driver at a time against the current worksheet and saved
+operating cases. They exclude random variation, stress sampling and score
+filters. A passing case satisfies the worksheet checks and can still miss
+a design target. The inferred branches describe mathematical dependencies.
+Use **Models** to define physical interfaces and component rules.
+
 ## Define the system graph
 
 In **Design Explorer**, open a saved problem with worksheet models and choose

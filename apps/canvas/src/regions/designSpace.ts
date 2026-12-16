@@ -208,7 +208,11 @@ export function createDesignSolver(
     ...outputs.map((o) => o.id),
     ...space.requirements,
   ]);
-  return (inputs: Record<string, number>, name: string): DesignCaseResult => {
+  return (
+    inputs: Record<string, number>,
+    name: string,
+    observe?: CaseObserver,
+  ): DesignCaseResult => {
     const params: Overrides = Object.create(null);
     for (const [id, value] of Object.entries(inputs)) {
       params[p.statements.get(id)!.name] = {
@@ -217,6 +221,13 @@ export function createDesignSolver(
       };
     }
     const result = solve(params);
+    // Inspect the actual solved case, including overrides absent from values.
+    observe?.((id) => {
+      const s = p.statements.get(id);
+      return s && !result.errors.has(id)
+        ? read(params, result, s.name)
+        : undefined;
+    }, name);
     let error: string | undefined;
     const values = outputs.map((o) => {
       const raw = read(params, result, o.name);
@@ -288,18 +299,39 @@ export function evaluateScores(
 // The active worksheet is a physical point, even if it is off the chosen
 // grid or outside the search bounds. Never round it to a sampled coordinate.
 export function evaluateProblemBaseline(page: Page, space: DesignSpace) {
+  return evaluateProblemPoint(page, space, {});
+}
+
+type CaseObserver = (
+  value: (id: string) => Quantity | undefined,
+  name: string,
+) => void;
+
+/** Callers supply checked literal assignments in base units. Operating case
+ * overrides always take precedence over hypothetical worksheet inputs. */
+export function evaluateProblemPoint(
+  page: Page,
+  space: DesignSpace,
+  overrides: Record<string, number>,
+  observe?: CaseObserver,
+) {
   validateProblemDefinition(page, space);
   const p = project(page);
-  const inputs = Object.fromEntries(
-    space.variables.map(({ id }) => [id, responseQuantity(p, id)!.value]),
-  );
+  const inputs = {
+    ...Object.fromEntries(
+      space.variables.map(({ id }) => [id, responseQuantity(p, id)!.value]),
+    ),
+    ...overrides,
+  };
   const outsideBounds = space.variables
     .filter(({ id, low, high }) => inputs[id] < low || inputs[id] > high)
     .map((v) => v.id);
   const solve = createDesignSolver(page, space);
   const cases = [
-    solve(inputs, "Nominal"),
-    ...space.cases.map((c) => solve({ ...inputs, ...c.inputs }, c.name)),
+    solve(inputs, "Nominal", observe),
+    ...space.cases.map((c) =>
+      solve({ ...inputs, ...c.inputs }, c.name, observe),
+    ),
   ];
   return {
     inputs,
