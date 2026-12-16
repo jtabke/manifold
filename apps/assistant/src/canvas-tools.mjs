@@ -12,6 +12,7 @@ import {
 import {
   adaptivePreviewSchema,
   liveRequestSchema,
+  liveSourceOptionsSchema,
   architectureQuerySchema,
   designLimitsSchema,
   designSpaceSchema,
@@ -153,7 +154,7 @@ export function canvasTools(
           designExplorer: {
             type: "object",
             description:
-              "Use options:true to discover worksheet inputs, outputs and checks. Supply a saved problem ID, plot ID or proposed space to explore shared dependencies, possible relief and paged matching designs, frontier and near misses. Read baseline to check the current design across all cases. If gridIssue prevents a grid preview, use adaptive with a problem or space. Add adaptive.stress:true to evaluate the saved stress plan or supply a preview plan. Add adaptive.improvements:true to test changes to one bound or deviation range at a time when there are no all-case matches. Use problem and live:true for liveRequest or replay attention.liveDesign with its problem and live. Supply a live request to hold inputs and rebalance selected variables. Inspect live.point.pass and live.match before keeping. Add adaptive.levers:true to screen additional worksheet variables against active goal limits. Check passesAll before keeping a design.",
+              "Use options:true to discover worksheet inputs, outputs and checks. Supply a saved problem ID, plot ID or proposed space to explore shared dependencies, possible relief and paged matching designs, frontier and near misses. Read baseline to check the current design across all cases. If gridIssue prevents a grid preview, use adaptive with a problem or space. Add adaptive.stress:true to evaluate the saved stress plan or supply a preview plan. Add adaptive.improvements:true to test changes to one bound or deviation range at a time when there are no all-case matches. Use problem and live:true for liveRequest, or source and live:true for inferredProblem and liveRequest without saving. Replay attention.liveDesign with live and either problem or source with its sourceOptions. Supply a live request to hold inputs and rebalance selected variables. Inspect live.point.pass and live.match before keeping. Add adaptive.levers:true to screen additional worksheet variables against active goal limits. Check passesAll before keeping a design.",
             properties: {
               options: {
                 description:
@@ -172,6 +173,14 @@ export function canvasTools(
               problem: { type: "string", minLength: 1, maxLength: 160 },
               plot: { type: "string", minLength: 1, maxLength: 160 },
               space: designSpaceSchema,
+              source: {
+                type: "string",
+                minLength: 1,
+                maxLength: 160,
+                description:
+                  "Input, equation, plot or worksheet model ID for an inferred live design.",
+              },
+              sourceOptions: liveSourceOptionsSchema,
               live: { anyOf: [{ const: true }, liveRequestSchema] },
               adaptive: adaptivePreviewSchema,
               limits: {
@@ -192,10 +201,26 @@ export function canvasTools(
               { required: ["problem"], not: { required: ["options"] } },
               { required: ["plot"], not: { required: ["options"] } },
               { required: ["space"], not: { required: ["options"] } },
+              { required: ["source", "live"] },
             ],
             not: { required: ["plot", "adaptive"] },
             if: { required: ["live"] },
-            then: { required: ["problem"], maxProperties: 2 },
+            then: {
+              if: { required: ["sourceOptions"] },
+              then: { required: ["source"], maxProperties: 3 },
+              else: {
+                anyOf: [{ required: ["problem"] }, { required: ["source"] }],
+                maxProperties: 2,
+              },
+            },
+            else: {
+              not: {
+                anyOf: [
+                  { required: ["source"] },
+                  { required: ["sourceOptions"] },
+                ],
+              },
+            },
             additionalProperties: false,
           },
           designSpace: {

@@ -55,7 +55,7 @@
     filter: brightness(1.07);
   }
   & select,
-  & input:not([type="range"]) {
+  & input:not([type="range"], [type="checkbox"]) {
     border: 1px solid var(--canvas-border);
     background: var(--canvas-bg);
     color: var(--canvas-text);
@@ -396,4 +396,46 @@
   .ld-scale > small {
     display: none;
   }
+}
+.ld-top select[aria-label="Objective direction"] {
+  flex: 0 1 106px;
+}
+.ld-ranges {
+  & summary {
+    color: var(--canvas-accent);
+  }
+  & form {
+    padding-block: 5px;
+  }
+  & .ld-row small {
+    flex: 1;
+  }
+}
+.ld-bounds {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) repeat(2, minmax(0, 1fr)) minmax(
+      32px,
+      0.45fr
+    );
+  gap: 6px;
+  margin-block: 5px;
+  align-items: center;
+  & span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.ld-range-list {
+  max-height: 32vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.ld-bounds input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--canvas-accent);
+}
+.ld-bounds:has(input:not(:checked)[type="checkbox"]) input[type="number"] {
+  opacity: 0.6;
 }

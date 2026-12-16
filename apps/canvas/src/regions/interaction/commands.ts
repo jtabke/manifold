@@ -40,6 +40,7 @@ export type CommandTarget = {
   ids?: string[];
 };
 type SimpleOperation =
+  | "design.live"
   | "selection.copy-png"
   | "selection.save-png"
   | "definition.edit"
@@ -781,6 +782,22 @@ export function resolveCommands(
         ],
       });
   }
+  if (
+    (t.kind === "plot" && t.view) ||
+    (t.kind === "model" && t.id) ||
+    (resolved && ["equation", "quantity", "term", "result"].includes(t.kind))
+  )
+    add("design.live", "Live design", "plot", undefined, {
+      keywords: ["optimize", "map", "tradeoffs", "study"],
+      preview: "Explore driving inputs and limits in a temporary study.",
+      unavailable: c.previewActive
+        ? "Finish the active preview first."
+        : undefined,
+      undo: undoEffect(
+        "navigation",
+        "Close Live design to discard the preview.",
+      ),
+    });
   if (t.kind !== "canvas")
     add("canvas.write", "Write below", "edit", undefined, { undo: editUndo });
   return commands;

@@ -2073,7 +2073,15 @@ changes to the ranges or tolerances themselves.
 
 ## Explore a design while the canvas stays open
 
-Save a named problem in **Design Explorer**. Open **Live design** in the canvas tab bar or the View menu. You can also launch it from a saved study in Design Explorer. Select the study and objective, then edit its limit in the displayed score units. Drag the sampled range slider to see which existing samples still meet the limit without waiting for a new search. For a target objective the limit is the maximum absolute error. Other goals retain their limits. The scan checks every named case and the nominal case. **Stress on** includes the study's saved deviations, draws and optional corners. Grid uncertainty settings are separate.
+Select an equation or input and choose **Live design**. The same action is in the right-click menu, on response plots and on worksheet model cards. A draft follows the selected equation upstream to its editable inputs. Starting on an input picks a downstream result when available. A model uses its exposed outputs. A plot with a saved design study reuses that definition.
+
+Review the suggested objective, direction and **Input ranges** before searching. A new draft starts with maximization and holds every adjustable value where it is, clamped to the displayed ranges. The default range extends half the distance from the displayed zero on each side, or one displayed unit on each side at zero. Existing plot ranges take precedence. Uncheck a driver to keep its worksheet value even during **Solve all**. Inferred studies start with common conversion factors and gravity fixed by name when possible. You can include them again. Changing the variable list clears the pin.
+
+Drag a held worksheet number or its response curve to move the trial. Escape cancels a drag. Closing the panel discards the draft. **Save study** keeps the ranges, objectives, fixed inputs, checks and limits. **Keep design** followed by **Save both** also saves a passing point as a scenario. One Undo removes both.
+
+Zoom out for compact results and check status. Zoom in and hover or select an equation to see its direct input values, or an input to see the results it drives. These readings appear where the row has spare room. Agents can read the same direct links with `inspect_canvas` and `xray: {id}`.
+
+For an existing problem, open **Live design** in the canvas tab bar, the View menu or **Design Explorer**. Select the study and objective, then edit its limit in the displayed score units. Drag the sampled range slider to see which existing samples still meet the limit without waiting for a new search. For a target objective the limit is the maximum absolute error. Other goals retain their limits. The scan checks every named case and the nominal case. **Stress on** includes the study's saved deviations, draws and optional corners. Grid uncertainty settings are separate.
 
 - **Held** inputs stay where you place them. Drag the map, use arrow keys, enter a value or move a slider. Hold Shift for smaller keyboard steps or to bypass snapping. Change X and Y to look along different dimensions. **Zoom in** narrows the sampled area around the cursor.
 - Switch an input to **Auto** to let the solver adjust it within its saved bounds at every point. With one held input you get a response curve. **Solve all** releases all design variables. **Hold all** freezes the result. When a search is slow, the cursor is evaluated separately from the surrounding samples.
@@ -2081,7 +2089,7 @@ Save a named problem in **Design Explorer**. Open **Live design** in the canvas 
 - **Pin design** keeps an exact reference for comparison under the same cases and stress settings. **Restore** locks the pinned inputs. **Load inputs** copies only the study variables from a scenario. Other assumptions continue to come from the active worksheet.
 - Trial labels and supported plot overlays compare the nominal candidate with the worksheet. The pane shows worst scores. **Try on canvas** sends the nominal inputs to the existing editable trial. **Keep design** rechecks requirements and saves the exact inputs in a new scenario, leaving the original active. A design can pass all requirements while missing a goal preference. Use Undo to remove the scenario.
 
-The pin, zoom, temporary limits and choice of free inputs are local to the open preview. Switching studies resets them. After a worksheet edit reload the study before keeping a candidate. Agents can [inspect and reproduce live design trials](../reference/mcp.md#live-design-trials).
+The pin, zoom and choice of free inputs are local to the open preview. Changing a limit in a saved study also stays local. Switching studies resets them. After a worksheet edit reload the study before keeping a candidate. Agents can [inspect and reproduce live design trials](../reference/mcp.md#live-design-trials).
 
 ## Test an input outside the current search
 

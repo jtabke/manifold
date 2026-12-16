@@ -150,7 +150,7 @@ test("read-only inspection discovers point and case previews for linked design v
   const explorer = inspect.parameters.properties.designExplorer;
   assert.deepEqual(
     explorer.oneOf.map((branch) => branch.required),
-    [["options"], ["problem"], ["plot"], ["space"]],
+    [["options"], ["problem"], ["plot"], ["space"], ["source", "live"]],
   );
   assert.equal(inspect.parameters.properties.problems.const, true);
   assert.equal(explorer.properties.problem.type, "string");
@@ -175,7 +175,25 @@ test("read-only inspection discovers point and case previews for linked design v
   ]);
   assert.equal(live.properties.free.uniqueItems, true);
   assert.equal(live.properties.budget.minimum, 1);
-  assert.deepEqual(explorer.then, { required: ["problem"], maxProperties: 2 });
+  assert.deepEqual(explorer.then.then, {
+    required: ["source"],
+    maxProperties: 3,
+  });
+  assert.equal(explorer.then.else.maxProperties, 2);
+  assert.equal(explorer.properties.source.type, "string");
+  const overrides = explorer.properties.sourceOptions;
+  assert.equal(overrides.additionalProperties, false);
+  assert.equal(overrides.properties.fixed.uniqueItems, true);
+  assert.equal(overrides.properties.fixed.items.type, "string");
+  assert.deepEqual(overrides.properties.ranges.items.required, [
+    "id",
+    "low",
+    "high",
+  ]);
+  assert.deepEqual(overrides.properties.modes.items.properties.mode.enum, [
+    "min",
+    "max",
+  ]);
   const adaptive = explorer.properties.adaptive;
   assert.deepEqual(explorer.not, { required: ["plot", "adaptive"] });
   assert.deepEqual(adaptive.required, ["budget"]);

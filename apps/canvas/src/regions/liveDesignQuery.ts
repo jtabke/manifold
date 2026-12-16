@@ -1,3 +1,8 @@
+import { adaptiveBudgets } from "./adaptiveQuery.ts";
+import {
+  liveDesignSource,
+  type LiveSourceOptions,
+} from "./liveDesignSource.ts";
 import type { Page } from "./document.ts";
 import type { EngineeringProblem } from "./engineeringProblems.ts";
 import { solveLiveDesign, type LiveRequest } from "./liveDesign.ts";
@@ -11,8 +16,32 @@ export function inspectLiveDesign(
   live: true | LiveRequest,
 ) {
   const savedProblem = { id: problem.id, name: problem.name };
-  if (live === true)
-    return { savedProblem, liveRequest: initialLiveRequest(page, problem) };
+  return { savedProblem, ...previewLive(page, problem, live) };
+}
+
+export function inspectLiveSource(
+  page: Page,
+  source: string,
+  sourceOptions: LiveSourceOptions | undefined,
+  live: true | LiveRequest,
+) {
+  const problem = liveDesignSource(page, source, sourceOptions);
+  // The source ID identifies a worksheet object, never a saved problem.
+  const { id, ...inferredProblem } = problem;
+  return {
+    source: id,
+    inferredProblem,
+    ...adaptiveBudgets(problem),
+    ...previewLive(page, problem, live),
+  };
+}
+
+function previewLive(
+  page: Page,
+  problem: EngineeringProblem,
+  live: true | LiveRequest,
+) {
+  if (live === true) return { liveRequest: initialLiveRequest(page, problem) };
   systemSpace(page, problem, false);
-  return { savedProblem, live: solveLiveDesign(page, problem, live) };
+  return { live: solveLiveDesign(page, problem, live) };
 }

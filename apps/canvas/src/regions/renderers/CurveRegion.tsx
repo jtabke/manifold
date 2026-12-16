@@ -1,3 +1,4 @@
+import type { Scrub } from "../interaction/useNumberScrub";
 import { OutcomeGrip, type OutcomeTrial } from "./OutcomeGrip";
 import { linkedScale } from "./linkedScale";
 import { useCandidateLink } from "./CandidateLink";
@@ -18,6 +19,7 @@ import {
   type CSSProperties,
 } from "react";
 import {
+  Activity,
   ChartNetwork,
   Target,
   Maximize2,
@@ -87,6 +89,8 @@ export function CurveRegion({
   finishInput,
   commands,
   askAgent,
+  liveDesign,
+  liveInput,
   quiet,
   revert,
   plot,
@@ -124,6 +128,8 @@ export function CurveRegion({
   configure: (settings: PlotSettings, units: Record<string, string>) => void;
   finishInput: () => void;
   commands: () => void;
+  liveDesign: () => void;
+  liveInput?: Scrub | null;
   askAgent: (at: Point) => void;
   quiet: boolean;
   revert: () => void;
@@ -173,14 +179,17 @@ export function CurveRegion({
     preview: ({ domain }, sample, target, final) => {
       const value = dragValue(sample.clientX, target, domain);
       if (!final) setPreview(value);
-      if (final || previewOnMove) setInput(plot.input, value, target);
+      if (liveInput !== undefined) liveInput?.explore(value);
+      else if (final || previewOnMove) setInput(plot.input, value, target);
     },
     finish: () => {
-      if (previewOnMove) finishInput();
+      if (liveInput !== undefined) liveInput?.finish();
+      else if (previewOnMove) finishInput();
     },
     revert: () => {
       setPreview(undefined);
-      revert();
+      if (liveInput !== undefined) liveInput?.revert();
+      else revert();
     },
     cancelKey: (event) => {
       const action = matchShortcut(event);
@@ -188,7 +197,10 @@ export function CurveRegion({
     },
   });
   const sourceDocument = session.document;
-  useLayoutEffect(() => scrub.cancel(), [sourceDocument, previewOnMove]);
+  useLayoutEffect(
+    () => scrub.cancel(),
+    [sourceDocument, previewOnMove, liveInput?.version],
+  );
   const ids: [string] | [string, string] =
     compare && comparisonContext
       ? ["original", comparisonContext]
@@ -358,7 +370,7 @@ export function CurveRegion({
   useLayoutEffect(() => {
     if (!hasValues) scrub.cancel();
   }, [hasValues]);
-  const guide = preview ?? q?.value;
+  const guide = liveInput?.quantity.value ?? preview ?? q?.value;
   const pullScale =
     !linked &&
     outcomeTrial &&
@@ -490,6 +502,13 @@ export function CurveRegion({
             onClick={investigate}
           >
             <ChartNetwork size={15} />
+          </button>
+          <button
+            aria-label="Live design from plot"
+            title="Live design from plot"
+            onClick={liveDesign}
+          >
+            <Activity size={15} />
           </button>
           <AskAgentButton
             name={`${outputs.map(outputName).join(", ")} vs ${input?.name || "input"}`}
@@ -714,9 +733,16 @@ export function CurveRegion({
                 contexts={ids}
                 proposed={proposed}
                 onValue={
-                  previewOnMove && page === session.state
-                    ? (x, anchor) => vary(plot.input, anchor, x)
-                    : undefined
+                  liveInput !== undefined
+                    ? liveInput
+                      ? (x) => {
+                          liveInput.explore(x);
+                          liveInput.finish();
+                        }
+                      : undefined
+                    : previewOnMove && page === session.state
+                      ? (x, anchor) => vary(plot.input, anchor, x)
+                      : undefined
                 }
               />
             </div>
@@ -732,7 +758,7 @@ export function CurveRegion({
               }
               onPointerDown={(e) => {
                 // Shift-click toggles membership in the canvas selection, not the input.
-                if (e.shiftKey) return;
+                if (e.shiftKey || liveInput === null) return;
                 if (
                   !scrub.startPointer(e, { x: e.clientX, y: e.clientY, domain })
                 )
@@ -1020,6 +1046,7 @@ export function CurveRegion({
       {response &&
         hasValues &&
         input &&
+        liveInput === undefined &&
         previewOnMove &&
         p.kinds[plot.input] === "quantity" && (
           <button
@@ -1071,9 +1098,13 @@ export function CurveRegion({
       {response && !linked && (
         <div className="er-plot-readout">
           {hasValues &&
-            (previewOnRelease
-              ? "Drag to preview only"
-              : "Drag to edit · Release applies")}
+            (liveInput !== undefined
+              ? liveInput
+                ? "Drag to explore live design"
+                : "Input outside live controls"
+              : previewOnRelease
+                ? "Drag to preview only"
+                : "Drag to edit · Release applies")}
           {(!quiet || scrub.moving) &&
             guide !== undefined &&
             ` · ${input?.name} = ${inputUnit?.format(guide) ?? format(guide)}`}{" "}

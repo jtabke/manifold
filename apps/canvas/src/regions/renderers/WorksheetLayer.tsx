@@ -9,7 +9,16 @@ import { LiveViewCard } from "./LiveViewCard";
 import type { LiveView } from "../liveView";
 import { zoomBand } from "../semanticZoom";
 import { affectedRows } from "../worksheetProjection";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { worksheetZoomLinks, worksheetZoomLimit } from "../worksheetZoom";
+import "../styles/worksheetZoom.css";
 import {
   ArrowLeftRight,
   Check,
@@ -185,6 +194,7 @@ type SheetProps = {
   projection: Projection;
   original?: Projection;
   live?: Projection;
+  liveGoal?: string;
   sources: Projection["sources"];
   version: unknown;
   zoom: number;
@@ -258,6 +268,63 @@ const measurementCaption = (
   }
 };
 
+/** Only the active row measures its spare space. This is a read-only
+ * annotation outside the math flow and the stack alignment measurements. */
+function ZoomDetail({
+  id,
+  page,
+  projection,
+  places,
+  visible,
+}: Pick<SheetProps, "page" | "projection" | "places" | "visible"> & {
+  id: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const detail = useMemo(
+    () => worksheetZoomLinks(page, projection, id),
+    [id, page, projection],
+  );
+  const limit = detail && worksheetZoomLimit(page, places, visible, id);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    const line = node?.previousElementSibling;
+    const row = node?.parentElement;
+    if (!node || !(line instanceof HTMLElement) || !row || limit === undefined)
+      return;
+    const measure = () => {
+      const left = line.offsetLeft + line.offsetWidth + 20;
+      const right = Math.min(row.clientWidth - 24, limit);
+      node.style.left = left + "px";
+      node.style.top = line.offsetTop + line.offsetHeight / 2 + "px";
+      node.style.width = (right - left >= 90 ? right - left : 0) + "px";
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(line);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [limit, detail]);
+  if (!detail) return null;
+  return (
+    <div
+      ref={ref}
+      className="er-zoom-detail"
+      role="group"
+      aria-label={detail.direction}
+    >
+      <span>
+        {detail.direction} · {detail.links.length}
+      </span>
+      {detail.links.map(({ id, label, value, pass }) => (
+        <span key={id} data-zoom-link={id} data-pass={pass ?? undefined}>
+          {label}
+          <strong>{value}</strong>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 /** Render worksheet records and transient attention. Only the application intents below can edit work. */
 export function WorksheetLayer({
   pinned,
@@ -267,6 +334,7 @@ export function WorksheetLayer({
   projection: p,
   original,
   live,
+  liveGoal,
   sources,
   version,
   zoom,
@@ -386,6 +454,7 @@ export function WorksheetLayer({
       if (!index.has(r.dataset)) index.set(r.dataset, r);
     return index;
   }, [page.dataRelations]);
+  const band = zoomBand(zoom);
   return page.regions.map((region) => {
     const id = region.id,
       reading = region.indexedBinding ? bindingReading(page, id) : undefined,
@@ -424,10 +493,10 @@ export function WorksheetLayer({
         dataRelation?.output !== id &&
         editing !== id &&
         !traceRow,
-      overview =
-        zoomBand(zoom) === "overview" &&
-        kind === "equation" &&
-        hasDisplay &&
+      distant =
+        band === "overview" &&
+        !traceRow &&
+        editing !== id &&
         !region.equationDisplay &&
         !region.equationWidth &&
         !!q &&
@@ -440,6 +509,13 @@ export function WorksheetLayer({
           (overlay === "dependencies" && root && !dependency)) &&
         !math.highlight &&
         !attention.inspected.includes(id),
+      overview = distant && kind === "equation" && hasDisplay,
+      distantInput =
+        distant &&
+        kind === "quantity" &&
+        hasDisplay &&
+        quantityLiteral(s.expression),
+      distantCheck = distant && !!condition && !condition.boundary,
       displayMode = hasDisplay
         ? (region.equationDisplay ?? (overview ? "name-value" : "full"))
         : "full",
@@ -475,6 +551,8 @@ export function WorksheetLayer({
         key={id}
         data-region-id={id}
         data-zoom-summary={overview || undefined}
+        data-zoom-input={distantInput || undefined}
+        data-zoom-check={distantCheck || undefined}
         data-dependency={dependency}
         data-trace-row={traceRow ? "" : undefined}
         data-kind={region.liveView ? "live-view" : kind}
@@ -931,14 +1009,24 @@ export function WorksheetLayer({
                 role="status"
                 title={
                   condition.boundary ??
+                  (distantCheck ? margin?.text : undefined) ??
                   "This check evaluates only the authored mathematical condition."
                 }
-                aria-description={condition.boundary}
+                aria-description={
+                  condition.boundary ??
+                  (distantCheck ? margin?.text : undefined)
+                }
               >
                 {condition.pass ? <Check size={14} /> : <X size={14} />}{" "}
                 {previewDependent ? "Preview · " : ""}
-                {condition.pass ? "Satisfied" : "Not satisfied"}
-                {margin && !condition.boundary && (
+                {distantCheck
+                  ? condition.pass
+                    ? "Met"
+                    : "Unmet"
+                  : condition.pass
+                    ? "Satisfied"
+                    : "Not satisfied"}
+                {margin && !condition.boundary && !distantCheck && (
                   <span className="er-check-distance">· {margin.text}</span>
                 )}
                 {condition.boundary && (
@@ -989,6 +1077,25 @@ export function WorksheetLayer({
             )}
           </div>
         )}
+        {band === "detail" &&
+          preview &&
+          root === id &&
+          !expansionId &&
+          hasDisplay &&
+          !region.indexedBinding &&
+          displayMode === "full" &&
+          !error &&
+          !!q &&
+          !s.anonymous &&
+          (kind === "equation" || kind === "quantity") && (
+            <ZoomDetail
+              id={id}
+              page={page}
+              projection={p}
+              places={places}
+              visible={visible}
+            />
+          )}
         {calculation?.narrative && editing !== id && (
           <CalculationNarrative
             blocks={calculation.narrative}
@@ -1078,7 +1185,7 @@ export function WorksheetLayer({
               Informal thought · not executable
             </small>
           )}
-        {kind === "quantity" &&
+        {(kind === "quantity" || liveGoal === id) &&
           hasDisplay &&
           trialValue &&
           q &&

@@ -1,5 +1,6 @@
 import {
   useState,
+  useRef,
   useMemo,
   useLayoutEffect,
   type MutableRefObject,
@@ -17,7 +18,12 @@ import {
 } from "lucide-react";
 import { adaptiveCapacity } from "../adaptiveSampling";
 import { designSpaceOptions } from "../designSpaceInputs";
-import type { EngineeringProblem } from "../engineeringProblems";
+import type { Scrub } from "../interaction/useNumberScrub";
+import { liveDesignSource, type LiveSourceOptions } from "../liveDesignSource";
+import type {
+  EngineeringProblem,
+  EngineeringProblemSettings,
+} from "../engineeringProblems";
 import type { Page } from "../document";
 import { initialLiveRequest } from "../liveDesignInitial";
 import type { LiveRequest } from "../liveDesign";
@@ -30,8 +36,14 @@ import { studyWorkerPage } from "./studyWorkerPage";
 import "../styles/liveDesign.css";
 
 type Values = LiveRequest["inputs"];
+export type LiveControls = {
+  objective: string;
+  scrub: (id: string, base: Scrub) => Scrub | undefined;
+};
 export type LiveAttention = {
-  problem: string;
+  problem?: string;
+  source?: string;
+  sourceOptions?: LiveSourceOptions;
   live: LiveRequest;
   axes: string[];
   pin?: Values;
@@ -44,6 +56,8 @@ export type LiveAttention = {
 type Props = {
   page: Page;
   initial: string;
+  draft?: EngineeringProblem;
+  connect: (controls: LiveControls | undefined) => void;
   close: () => void;
   stale: boolean;
   refresh: (id: string) => void;
@@ -51,10 +65,8 @@ type Props = {
   attention: MutableRefObject<LiveAttention | undefined>;
   tryDesign: (inputs: Values, goal: string) => void;
   keep: (
-    problem: string,
-    inputs: Values,
-    name: string,
-    stress: boolean,
+    study: string | EngineeringProblemSettings,
+    design?: { inputs: Values; name: string; stress: boolean },
   ) => void;
 };
 function initialize(page: Page, problem: EngineeringProblem) {
@@ -84,9 +96,14 @@ export function LiveDesign(props: Props) {
   const { page, close, stale, refresh } = props;
   const [id, choose] = useState(props.initial);
   const [full, expand] = useState(false);
-  const problem =
-    page.problems!.find((p) => p.id === id) ??
-    page.problems!.find((p) => p.id === props.initial)!;
+  const [draft, configure] = useState({
+    problem: props.draft,
+    options: {} as LiveSourceOptions,
+  });
+  const temporary = draft.problem?.id === id;
+  const problem = temporary
+    ? draft.problem!
+    : page.problems!.find((p) => p.id === id)!;
   const setup = useMemo(() => initialize(page, problem), [page, problem]);
   return (
     <section
@@ -107,7 +124,12 @@ export function LiveDesign(props: Props) {
           value={id}
           onChange={(e) => choose(e.target.value)}
         >
-          {page.problems!.map((p) => (
+          {draft.problem && (
+            <option value={draft.problem.id}>
+              Draft · {draft.problem.name}
+            </option>
+          )}
+          {page.problems?.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
             </option>
@@ -133,7 +155,14 @@ export function LiveDesign(props: Props) {
           {setup}
         </div>
       ) : (
-        <Study key={id} {...props} setup={setup} problem={problem} />
+        <Study
+          key={id}
+          {...props}
+          setup={setup}
+          problem={problem}
+          sourceOptions={temporary ? draft.options : undefined}
+          configure={configure}
+        />
       )}
     </section>
   );
@@ -144,10 +173,21 @@ function Study({
   showInputs,
   problem,
   attention,
+  connect,
+  sourceOptions,
+  configure,
   tryDesign,
   keep,
   page,
-}: Props & { setup: Setup; problem: EngineeringProblem }) {
+}: Props & {
+  setup: Setup;
+  problem: EngineeringProblem;
+  sourceOptions?: LiveSourceOptions;
+  configure: (draft: {
+    problem: EngineeringProblem;
+    options: LiveSourceOptions;
+  }) => void;
+}) {
   const { request: initial, variables, goals, workerPage } = setup;
   const [request, set] = useState(initial);
   const [order, reorder] = useState(() => variables.map((v) => v.id));
@@ -155,7 +195,8 @@ function Study({
   const [focus, zoom] = useState<Record<string, { low: number; high: number }>>(
     {},
   );
-  const [saving, save] = useState(false),
+  const [studyName, renameStudy] = useState(problem.name);
+  const [saving, save] = useState<false | "study" | "design">(false),
     [name, rename] = useState("");
   const [error, report] = useState("");
   const { inputs, limits, objective, free, stress } = request;
@@ -224,7 +265,9 @@ function Study({
   );
   useLayoutEffect(() => {
     attention.current = {
-      problem: problem.id,
+      ...(sourceOptions
+        ? { source: problem.id, sourceOptions }
+        : { problem: problem.id }),
       live: request,
       axes: held.slice(0, 2),
       pin,
@@ -233,7 +276,7 @@ function Study({
     return () => {
       attention.current = undefined;
     };
-  }, [attention, problem, request, order, pin, field]);
+  }, [attention, problem, request, order, pin, field, sourceOptions]);
   const map = useLiveField(field);
   const match = result?.match && meets(result.point.scores[i]);
   const cells = useMemo(
@@ -261,6 +304,77 @@ function Study({
   }
   function move(values: Values) {
     update({ inputs: { ...inputs, ...values } });
+  }
+  function setAxis(a: Axis, n: number) {
+    const value = bound(n, a);
+    const visible = focus[a.id];
+    if (visible && (value < visible.low || value > visible.high)) zoom({});
+    move({ [a.id]: value });
+  }
+  // Keep the gesture in this study, even as the solver publishes new points.
+  // A cancelled drag restores its start, including any map magnification.
+  const gesture = useRef<
+    { request: LiveRequest; focus: typeof focus } | undefined
+  >(undefined);
+  useLayoutEffect(() => {
+    connect({
+      objective,
+      scrub(id, base) {
+        const a = variables.find((v) => v.id === id);
+        if (!a || free.includes(id)) return;
+        return {
+          version: problem,
+          quantity: { ...base.quantity, value: inputs[id] },
+          range: { low: a.low, high: a.high, step: (a.high - a.low) / 180 },
+          explore(value) {
+            gesture.current ??= { request, focus };
+            setAxis(a, value);
+          },
+          finish() {
+            gesture.current = undefined;
+          },
+          revert() {
+            if (gesture.current) {
+              set(gesture.current.request);
+              zoom(gesture.current.focus);
+              gesture.current = undefined;
+            }
+          },
+        };
+      },
+    });
+    return () => connect(undefined);
+  }, [connect, problem, request, focus, variables]);
+
+  function applyOptions(options: LiveSourceOptions) {
+    const next = liveDesignSource(page, problem.id, options);
+    const seed = initialLiveRequest(page, next);
+    const ids = next.space.variables.map((a) => a.id);
+    const bounded = Object.fromEntries(
+      next.space.variables.map((a) => [
+        a.id,
+        Math.max(a.low, Math.min(a.high, inputs[a.id] ?? seed.inputs[a.id])),
+      ]),
+    );
+    configure({ problem: next, options });
+    if (
+      pin &&
+      (order.length !== ids.length ||
+        next.space.variables.some(
+          (a) => !(a.id in pin) || pin[a.id] < a.low || pin[a.id] > a.high,
+        ))
+    )
+      pinAt(undefined);
+    reorder([
+      ...order.filter((id) => ids.includes(id)),
+      ...ids.filter((id) => !order.includes(id)),
+    ]);
+    zoom({});
+    update({
+      inputs: bounded,
+      free: free.filter((id) => ids.includes(id)),
+      budget: Math.min(request.budget, adaptiveCapacity(next.space)),
+    });
   }
   function toggle(id: string) {
     const auto = free.includes(id);
@@ -331,7 +445,31 @@ function Study({
       <div className="ld-scroll">
         <div className="ld-row ld-top">
           <label>
-            {scoreName}
+            {sourceOptions && goal.mode !== "target" ? (
+              <select
+                aria-label="Objective direction"
+                value={goal.mode}
+                onChange={(e) => {
+                  const mode = e.target.value === "min" ? "min" : "max";
+                  act(() =>
+                    applyOptions({
+                      ...sourceOptions,
+                      modes: [
+                        ...(sourceOptions.modes ?? []).filter(
+                          (m) => m.id !== objective,
+                        ),
+                        { id: objective, mode },
+                      ],
+                    }),
+                  );
+                }}
+              >
+                <option value="max">Maximize</option>
+                <option value="min">Minimize</option>
+              </select>
+            ) : (
+              scoreName
+            )}
             <select
               aria-label="Live objective"
               value={objective}
@@ -392,6 +530,16 @@ function Study({
             <RotateCcw size={14} />
           </button>
         </div>
+        {sourceOptions && (
+          <LiveRanges
+            page={page}
+            source={problem.id}
+            variables={variables}
+            apply={(ranges, fixed) =>
+              applyOptions({ ...sourceOptions, ranges, fixed })
+            }
+          />
+        )}
         {info && (
           <div className="ld-alert" role="alert">
             {info}
@@ -685,15 +833,7 @@ function Study({
         {variables.map((a) => {
           const auto = free.includes(a.id),
             v = auto ? point?.inputs[a.id] : inputs[a.id];
-          const setValue = (n: number) => {
-            const value = bound(n, a);
-            if (
-              focus[a.id] &&
-              (value < focus[a.id].low || value > focus[a.id].high)
-            )
-              zoom({});
-            move({ [a.id]: value });
-          };
+          const setValue = (n: number) => setAxis(a, n);
           return (
             <div className="ld-input" key={a.id}>
               <span title={a.name}>{a.name}</span>
@@ -785,28 +925,69 @@ function Study({
             className="ld-row"
             onSubmit={(e) => {
               e.preventDefault();
-              if (point?.pass && name.trim())
-                act(() => keep(problem.id, point.inputs, name.trim(), stress));
+              if (saving === "design" && (!point?.pass || !name.trim())) return;
+              const study = sourceOptions
+                ? { name: studyName.trim(), space: problem.space, limits }
+                : problem.id;
+              act(() =>
+                keep(
+                  study,
+                  saving === "design"
+                    ? { inputs: point!.inputs, name: name.trim(), stress }
+                    : undefined,
+                ),
+              );
             }}
           >
-            <input
-              autoFocus
-              aria-label="Design name"
-              value={name}
-              placeholder="Design name"
-              maxLength={160}
-              onChange={(e) => rename(e.target.value)}
-            />
+            {sourceOptions && (
+              <input
+                autoFocus={saving === "study"}
+                aria-label="Study name"
+                value={studyName}
+                placeholder="Study name"
+                maxLength={160}
+                onChange={(e) => renameStudy(e.target.value)}
+              />
+            )}
+            {saving === "design" && (
+              <input
+                autoFocus
+                aria-label="Design name"
+                value={name}
+                placeholder="Design name"
+                maxLength={160}
+                onChange={(e) => rename(e.target.value)}
+              />
+            )}
             <button type="button" onClick={() => save(false)}>
               Cancel
             </button>
-            <button className="ld-save" disabled={!point?.pass || !name.trim()}>
-              Save design
+            <button
+              className="ld-save"
+              disabled={
+                (!!sourceOptions && !studyName.trim()) ||
+                (saving === "design" && (!point?.pass || !name.trim()))
+              }
+            >
+              {saving === "study"
+                ? "Save study"
+                : sourceOptions
+                  ? "Save both"
+                  : "Save design"}
             </button>
           </form>
         ) : (
           <div className="ld-row">
-            <small>Preview only · limits stay local</small>
+            {sourceOptions ? (
+              <button
+                title="Save bounds, goals and limits without saving a scenario"
+                onClick={() => save("study")}
+              >
+                Save study
+              </button>
+            ) : (
+              <small>Preview only · limits stay local</small>
+            )}
             <button
               disabled={!point}
               onClick={() => act(() => tryDesign(point!.inputs, objective))}
@@ -817,7 +998,7 @@ function Study({
               disabled={!point?.pass}
               title="Keep the exact inputs as a scenario. Goal limits are preferences."
               className="ld-save"
-              onClick={() => save(true)}
+              onClick={() => save("design")}
             >
               Keep design
             </button>
@@ -936,5 +1117,128 @@ function Curve({
         <small>{fmt(axisValue(axis, axis.high))}</small>
       </div>
     </div>
+  );
+}
+
+// Recover the full set of editable drivers so an inferred constant can
+// be released. Authored plot constants remain outside this list.
+function LiveRanges({
+  variables,
+  page,
+  source,
+  apply,
+}: {
+  page: Page;
+  source: string;
+  variables: Axis[];
+  apply: (
+    ranges: NonNullable<LiveSourceOptions["ranges"]>,
+    fixed: string[],
+  ) => void;
+}) {
+  const [error, report] = useState("");
+  const candidates = useMemo(() => {
+    const axes = liveDesignSource(page, source, { fixed: [] }).space.variables;
+    const inputs = new Map(
+      designSpaceOptions(page).inputs.map((a) => [a.id, a]),
+    );
+    return axes.map((a) => ({ ...inputs.get(a.id)!, ...a }));
+  }, [page, source]);
+  const active = new Map(variables.map((a) => [a.id, a]));
+  const fixed = candidates.filter((a) => !active.has(a.id));
+  return (
+    <details
+      className="ld-details ld-ranges"
+      onToggle={(e) => {
+        report("");
+        if (!e.currentTarget.open)
+          e.currentTarget.querySelector("form")?.reset();
+      }}
+    >
+      <summary>
+        Input ranges · {variables.length} adjustable
+        {fixed.length > 0 && " · " + fixed.length + " fixed"}
+      </summary>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const form = new FormData(e.currentTarget);
+          try {
+            const excluded: string[] = [];
+            const ranges = candidates.flatMap((candidate, i) => {
+              const a = active.get(candidate.id) ?? candidate;
+              if (!form.has("vary" + i)) {
+                excluded.push(a.id);
+                return [];
+              }
+              const value = (edge: "low" | "high") => {
+                const shown = Number(form.get(edge + i));
+                return shown === axisValue(a, a[edge])
+                  ? a[edge]
+                  : scaleUnitValue(shown, a.scale) + a.offset;
+              };
+              return [{ id: a.id, low: value("low"), high: value("high") }];
+            });
+            apply(ranges, excluded);
+            e.currentTarget.closest("details")!.open = false;
+          } catch (e) {
+            report((e as Error).message);
+          }
+        }}
+      >
+        <small>
+          Uncheck inputs to fix them at their worksheet values, including during
+          Solve all.
+        </small>
+        <div className="ld-bounds">
+          <span>Adjustable</span>
+          <span>Minimum</span>
+          <span>Maximum</span>
+        </div>
+        <div className="ld-range-list">
+          {candidates.map((candidate, i) => {
+            const a = active.get(candidate.id) ?? candidate;
+            return (
+              <div className="ld-bounds" key={a.id + active.has(a.id)}>
+                <label title={a.name}>
+                  <input
+                    aria-label={"Include " + a.name}
+                    type="checkbox"
+                    name={"vary" + i}
+                    defaultChecked={active.has(a.id)}
+                  />
+                  <span>{a.name}</span>
+                </label>
+                {(["low", "high"] as const).map((edge) => (
+                  <input
+                    key={edge + a[edge]}
+                    type="number"
+                    step="any"
+                    required
+                    name={edge + i}
+                    aria-label={
+                      (edge === "low" ? "Minimum " : "Maximum ") + a.name
+                    }
+                    defaultValue={axisValue(a, a[edge])}
+                  />
+                ))}
+                <small>{a.unit}</small>
+              </div>
+            );
+          })}
+        </div>
+        {error && (
+          <div className="ld-alert" role="alert">
+            {error}
+          </div>
+        )}
+        <div className="ld-row">
+          <small>
+            Values move inside new bounds. Changing inputs clears the pin.
+          </small>
+          <button>Apply ranges</button>
+        </div>
+      </form>
+    </details>
   );
 }

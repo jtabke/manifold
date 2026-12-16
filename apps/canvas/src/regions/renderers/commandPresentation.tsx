@@ -61,6 +61,7 @@ export function compactContextActions(actions: CanvasAction[]): CanvasAction[] {
         !first.includes(a) &&
         (a.id === (live ? "response.create-model" : "response.plot") ||
           a.id === "ask-agent" ||
+          a.id === "design.live" ||
           a.id === "selection.arrange-calculation" ||
           a.id === "selection.group" ||
           a.id === "selection.model" ||

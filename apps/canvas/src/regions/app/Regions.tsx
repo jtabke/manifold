@@ -3,7 +3,12 @@ import { useCandidateShelf } from "./useCandidateShelf";
 import { CandidateShelf } from "../renderers/CandidateShelf";
 import { FocusLauncher, type TrialDisplay } from "../renderers/FocusTrial";
 import "../styles/focusWorkspace.css";
-import { LiveDesign, type LiveAttention } from "../renderers/LiveDesign";
+import { liveDesignSource } from "../liveDesignSource";
+import {
+  LiveDesign,
+  type LiveAttention,
+  type LiveControls,
+} from "../renderers/LiveDesign";
 import { DesignExplorer } from "../renderers/DesignExplorer";
 import {
   saveEngineeringProblem,
@@ -522,8 +527,10 @@ export default function Regions({
     page: Page;
     version: typeof acceptedDocument;
     initial: string;
+    draft?: ReturnType<typeof liveDesignSource>;
   }>();
-  function openLiveDesign(id?: string) {
+  const [liveControls, connectLive] = useState<LiveControls>();
+  function openLiveDesign(id?: string, source?: string) {
     if (
       exploration ||
       !beforeModelAction() ||
@@ -532,6 +539,15 @@ export default function Regions({
       setMessage(
         "Finish the current edit or trial before opening live design.",
       );
+      return;
+    }
+    if (source) {
+      try {
+        const draft = liveDesignSource(page, source);
+        setLive({ page, version: acceptedDocument, initial: source, draft });
+      } catch (e) {
+        setMessage((e as Error).message);
+      }
       return;
     }
     const initial =
@@ -698,7 +714,7 @@ export default function Regions({
     revertExploration,
     exploreValue,
     startVariation,
-    scrubFor,
+    scrubFor: worksheetScrubFor,
     finishValue,
     finishAsTrial,
     acceptExploration,
@@ -729,6 +745,11 @@ export default function Regions({
     !exploration &&
     agentPreview === undefined &&
     !pair;
+  const scrubFor = (id: string) => {
+    const base = worksheetScrubFor(id);
+    if (!live || !base) return base;
+    return canOverlay ? liveControls?.scrub(id, base) : undefined;
+  };
   const livePage = useMemo(() => {
     if (!canOverlay || !liveInputs) return;
     return previewValues(
@@ -1076,6 +1097,21 @@ export default function Regions({
     selectedId =
       selectedPlot?.output ||
       (selected && p.statements.has(selected) ? selected : undefined);
+  const liveSelection =
+    selectedPlot?.id ??
+    (selected &&
+    (page.models?.some((m) => m.id === selected) ||
+      (["quantity", "equation"].includes(p.kinds[selected]) &&
+        !p.errors.has(selected)))
+      ? selected
+      : undefined);
+  const toggleLive = () =>
+    live
+      ? setLive(undefined)
+      : openLiveDesign(
+          undefined,
+          page.problems?.length ? undefined : liveSelection,
+        );
   const [comparison, setComparison] = useState<{
     context: string;
     output: string;
@@ -4165,6 +4201,18 @@ export default function Regions({
       { block: "nearest", inline: "nearest" },
     );
   };
+  // Docking reduces the visible worksheet. Keep the initiating object in
+  // view without changing zoom, unfolding a model or leaving a dashboard.
+  useLayoutEffect(() => {
+    if (!live?.draft || dashboard) return;
+    const id = CSS.escape(live.draft.id);
+    revealCanvasElement(
+      canvas.current?.querySelector(
+        `[data-region-id="${id}"],[data-plot-id="${id}"],[data-model-id="${id}"]`,
+      ),
+      { block: "nearest", inline: "nearest" },
+    );
+  }, [live]);
   const revealCanvasObject = async (
     id: string,
     input?: string,
@@ -4535,6 +4583,7 @@ export default function Regions({
   };
   const dispatchCommand = (command: CommandRequest) =>
     dispatchCanvasCommand(command, {
+      liveDesign: (source) => openLiveDesign(undefined, source),
       createLiveView,
       session,
       accepted,
@@ -5023,6 +5072,7 @@ export default function Regions({
       scrub={scrubFor}
       askAgent={(at) => askAboutObject(model.id, at)}
       toggleFold={() => toggleModelFold(model.id)}
+      liveDesign={() => openLiveDesign(undefined, model.id)}
       openTab={() => tabViews.add(model.id)}
       datasets={datasetStates}
       model={model}
@@ -5541,11 +5591,8 @@ export default function Regions({
                 Relationship lens
               </button>
             )}
-            {!!page.problems?.length && (
-              <button
-                aria-pressed={!!live}
-                onClick={() => (live ? setLive(undefined) : openLiveDesign())}
-              >
+            {(!!page.problems?.length || liveSelection || live) && (
+              <button aria-pressed={!!live} onClick={toggleLive}>
                 <ChartNoAxesCombined size={16} />
                 <span>Live design</span>
               </button>
@@ -5899,12 +5946,14 @@ export default function Regions({
             >
               <CanvasPanes
                 live={
-                  page.problems?.length || live
+                  page.problems?.length || live || liveSelection
                     ? {
-                        toggle: () =>
-                          live ? setLive(undefined) : openLiveDesign(),
+                        toggle: toggleLive,
                         panel: live && (
                           <LiveDesign
+                            key={live.version.id + ":" + live.initial}
+                            draft={live.draft}
+                            connect={connectLive}
                             page={live.page}
                             initial={live.initial}
                             attention={liveAttention}
@@ -5914,7 +5963,12 @@ export default function Regions({
                               live.version !== acceptedDocument ||
                               live.page !== page
                             }
-                            refresh={openLiveDesign}
+                            refresh={(id) =>
+                              openLiveDesign(
+                                id,
+                                live.draft?.id === id ? id : undefined,
+                              )
+                            }
                             tryDesign={(inputs, goal) => {
                               guardLiveDesign();
                               const points = Object.entries(inputs).map(
@@ -5928,19 +5982,28 @@ export default function Regions({
                               setSelectionDetail(undefined);
                               setLive(undefined);
                             }}
-                            keep={(problem, inputs, name, stress) => {
+                            keep={(study, design) => {
                               guardLiveDesign();
-                              session.atomic((staged) =>
-                                keepProblemDesign(
-                                  staged,
-                                  problem,
-                                  inputs,
-                                  name,
-                                  stress,
-                                ),
-                              );
+                              session.atomic((staged) => {
+                                const problem =
+                                  typeof study === "string"
+                                    ? study
+                                    : saveEngineeringProblem(staged, study);
+                                if (design)
+                                  keepProblemDesign(
+                                    staged,
+                                    problem,
+                                    design.inputs,
+                                    design.name,
+                                    design.stress,
+                                  );
+                              });
                               setLive(undefined);
-                              setMessage("Saved " + name + " as a design.");
+                              setMessage(
+                                design
+                                  ? "Saved " + design.name + " as a design."
+                                  : "Saved study.",
+                              );
                             }}
                           />
                         ),
@@ -7785,6 +7848,7 @@ export default function Regions({
                       projection={p}
                       original={original}
                       live={livePage ? project(livePage) : undefined}
+                      liveGoal={liveControls?.objective}
                       sources={accepted.sources}
                       version={acceptedDocument}
                       zoom={zoom}
@@ -8199,6 +8263,10 @@ export default function Regions({
                       .filter((plot) => hierarchy.visible(plot.id))
                       .map((plot) => (
                         <CurveRegion
+                          liveDesign={() => openLiveDesign(undefined, plot.id)}
+                          liveInput={
+                            live ? (scrubFor(plot.input) ?? null) : undefined
+                          }
                           investigate={() => investigate(plot.id)}
                           applyGoal={acceptGoal}
                           key={plot.id}
@@ -8210,7 +8278,9 @@ export default function Regions({
                           cancelLayout={spatial.cancel}
                           comparisonContext={comparisonContext}
                           previewOnMove={trials.scrub}
-                          outcomeTrial={outcomeTrial(plot.input)}
+                          outcomeTrial={
+                            live ? undefined : outcomeTrial(plot.input)
+                          }
                           previewOnRelease={
                             trials.scrub &&
                             (focusWorkspace || explicit || !!variation)
@@ -8773,6 +8843,19 @@ export default function Regions({
                       </button>
                     ))
                   : selectionEdits}
+                {quickContext &&
+                  single &&
+                  !quickPlot &&
+                  ["quantity", "equation"].includes(quickContext.target.kind) &&
+                  !accepted.errors.has(single) && (
+                    <button
+                      aria-label="Live design for selection"
+                      title="Explore driving inputs"
+                      onClick={() => openLiveDesign(undefined, single)}
+                    >
+                      Live design
+                    </button>
+                  )}
                 {quickPlot && selectionDelete}
                 {canvasSelection.length > 1 &&
                   canvasSelection.every(

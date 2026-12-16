@@ -57,6 +57,7 @@ import {
   modelInfo,
   worksheetSnapshot,
   type DesignQuery,
+  type DesignTarget,
   type HeadlessEdits,
   type WorksheetPosition,
 } from "./headlessAuthoring.ts";
@@ -67,6 +68,7 @@ export type {
 } from "./regions/engineeringProblems.ts";
 import type { DesignSpace } from "./regions/designSpaceInputs.ts";
 export type { DesignStress } from "./regions/designStress.ts";
+export type { LiveSourceOptions } from "./regions/liveDesignSource.ts";
 export type { LiveRequest } from "./regions/liveDesign.ts";
 export type { AdaptiveQuery } from "./regions/adaptiveQuery.ts";
 export type { AdaptivePreview } from "./regions/adaptiveDesign.ts";
@@ -81,6 +83,7 @@ export type { DesignPreview } from "./regions/designSpaceStudy.ts";
 export type { DesignSpace } from "./regions/designSpaceInputs.ts";
 export type {
   DesignQuery,
+  DesignTarget,
   HeadlessEdits,
   WorksheetPosition,
   WorksheetSnapshot,
@@ -429,7 +432,7 @@ function host(session: RegionSession, ownsSession = true) {
       return headlessOperation("designs", () => designSnapshot(session));
     },
     designSpace(
-      target?: string | { problem: string },
+      target?: DesignTarget,
       offset?: number,
       limit?: number,
       preview?: DesignQuery,

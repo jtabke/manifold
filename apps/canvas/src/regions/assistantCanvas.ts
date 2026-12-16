@@ -99,7 +99,8 @@ import {
   setDesignSpace,
   keepDesignPoint,
 } from "./designSpaceEdits.ts";
-import { inspectLiveDesign } from "./liveDesignQuery.ts";
+import type { LiveSourceOptions } from "./liveDesignSource.ts";
+import { inspectLiveDesign, inspectLiveSource } from "./liveDesignQuery.ts";
 import type { LiveRequest } from "./liveDesign.ts";
 import { inspectAdaptiveDesign } from "./adaptiveDesign.ts";
 import {
@@ -115,6 +116,7 @@ import {
 import {
   liveDesignHelp,
   liveRequestSchema,
+  liveSourceOptionsSchema,
   systemGraphHelp,
   designLimitsSchema,
   designStressSchema,
@@ -1057,6 +1059,7 @@ export function assistantCapabilities() {
         designSpace: designSpaceHelp,
         designExplorer: designExplorerHelp + " " + liveDesignHelp,
         liveRequestSchema,
+        liveSourceOptionsSchema,
         problems:
           "Use inspect_canvas with problems:true to page problems.items by offset and limit for id, name, space, limits, adaptiveMaximum, optional stress and stressMaximum, investigationIds and status. Inspect designExplorer:{problem:id} to evaluate without a plot, using the saved case focus and limits unless overridden (caseIndex:-1 for all, limits:{} to clear). baseline evaluates the active worksheet across all cases. When gridIssue is present the grid was not run, so there are no sampled results. Review baseline.outsideBounds separately. Save an independent problem via saveEngineeringProblem with name, full space and optional limits keyed by objective ID in base units. Copy space from designExplorer.problem.space for a plot or another problem, omitting id on creation. Optional as on creation allows later $alias references. Supply an existing id to replace the settings, omitting limits or stress clears each omitted setting. Optional stress:{ranges:[{input,low,high,unit?}],samples,seed,corners?} uses additive deviations in each input’s authored units. For a grid use keepDesignPoint with problem, index and name. For adaptive previews use keepProblemDesign with problem, inputs (complete base-unit values) and name. Both recheck all cases. For a stressed design add stress:true to keepProblemDesign to recheck the saved plan too. removeEngineeringProblem takes id. Use the problem ID in place of plot in candidates.studies scopes, robustness and joint target requests, and saveInvestigation. Manage investigations separately with saveInvestigation and removeInvestigation. Removing a problem removes its attached investigations.",
         workflow:
@@ -1660,15 +1663,22 @@ function inspectExplorerQuery(
     };
   }
   if (Object.hasOwn(request, "live")) {
+    const live =
+      request.live === true ? true : (object(request.live) as LiveRequest);
+    if (Object.hasOwn(request, "source")) {
+      fields(request, ["source", "sourceOptions", "live"]);
+      return inspectLiveSource(
+        page,
+        text(request.source),
+        request.sourceOptions as LiveSourceOptions | undefined,
+        live,
+      );
+    }
     fields(request, ["problem", "live"]);
     const problem = text(request.problem);
     const saved = page.problems?.find((item) => item.id === problem);
     if (!saved) throw Error("Choose a saved engineering problem.");
-    return inspectLiveDesign(
-      page,
-      saved,
-      request.live === true ? true : (object(request.live) as LiveRequest),
-    );
+    return inspectLiveDesign(page, saved, live);
   }
   fields(request, [
     "plot",

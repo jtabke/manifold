@@ -51,6 +51,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `design-space` | `FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J] [--case N or all] [--offset N --limit N]` | Sample the continuous bounds of a named problem without evaluating its grid. |
 | `design-space` | `FILE --problem ID --adaptive N [--stress] --improvements [--expansion FRACTION] [--improvement-inputs ID,ID]` | Screen one change at a time when no sampled design meets every check and goal limit across all cases. |
 | `design-space` | `FILE --problem ID --live-options` or `FILE --problem ID --live FILE` | Discover or evaluate a live design, holding inputs or rebalancing selected variables. |
+| `design-space` | `FILE --source ID [--source-options FILE]` with `--live-options` or `--live FILE` | Infer a trial from an input, equation, response plot or worksheet model. |
 | `design-space` | `FILE --problem ID --adaptive N [--stress] --levers [--lever-options FILE]` | Test additional worksheet inputs as design variables under the existing checks, cases and goal limits. |
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `worksheet-components` | `FILE` | Reusable scalar instances with port choices, unavailable instances, and previously placed worksheet copies. |
@@ -699,9 +700,42 @@ and may follow a different sequence of samples.
 
 ### Probe a live design
 
-Use a named problem to compare fixed inputs against a design where selected
-variables can move within their saved ranges. These queries work without a
-grid and leave all saved studies and scenarios unchanged.
+Start directly from a worksheet input, equation, response plot or worksheet
+model. Use its ID from `inspect` as the source. These queries work without
+a grid and leave all saved studies and scenarios unchanged.
+
+```sh
+manifold design-space study.manifold --source "$source" --live-options
+manifold design-space study.manifold --source "$source" --source-options bounds.json --live-options
+manifold design-space study.manifold --source "$source" --source-options bounds.json --live trial.json
+```
+
+Inspect `explorer.inferredProblem.space` for variables, objectives, checks
+and cases. The source ID belongs to the worksheet object. A plot with a
+design space starts from that definition. Review `space.constants` for
+inputs such as gravity or conversion factors that stay at worksheet values.
+The optional `bounds.json` can change which inputs stay fixed, the bounds
+of the remaining variables in base units and goal directions.
+
+```json
+{
+  "fixed": ["<conversion factor ID>"],
+  "ranges": [{ "id": "<input ID>", "low": 0.1, "high": 0.6 }],
+  "modes": [{ "id": "<goal ID>", "mode": "min" }]
+}
+```
+
+Omit `fixed` to keep inferred defaults. Supply a replacement list of
+distinct driver IDs or `[]` to release every inferred constant. For an
+authored plot study, `fixed` can only add to its saved constants. Leave at
+least one variable and omit fixed IDs from `ranges`, `inputs` and `free`.
+Choose `min` or `max` per goal. Use the same overrides during discovery
+and evaluation. Copy the resulting `explorer.liveRequest` into `trial.json`.
+Inferred trials have no saved stress plan. Use `stress: false` and a budget
+up to `explorer.adaptiveMaximum`. To keep a result, use the
+[atomic save and keep batch](mcp.md#live-design-trials) with `edit`.
+
+For a saved problem, supply its own ID instead.
 
 ```sh
 manifold design-space study.manifold --problem "$id" --live-options
@@ -726,7 +760,7 @@ this request holds the first variable and resizes the second.
 
 - Supply every variable in base units. Listed `free` variables use their
   values as seeds. Set `free: []` to check a fixed design.
-- Pick a saved objective ID and provide the complete trial `limits`. Use
+- Pick an objective ID and provide the complete trial `limits`. Use
   a floor for max, a ceiling for min and maximum absolute error for target.
   An empty object clears limits only for this trial.
 - All named cases and the nominal case participate. Set `stress: true` for
@@ -734,7 +768,7 @@ this request holds the first variable and resizes the second.
   problem’s `stressMaximum` with stress or `adaptiveMaximum` otherwise.
   Use these commands separately from grid, case and adaptive flags.
 
-Inspect `explorer.live.point.inputs`, `scores` in saved goal order, `cases`
+Inspect `explorer.live.point.inputs`, `scores` in goal order, `cases`
 and `pass` for the checks. `explorer.live.match` requires checks and trial
 limits to pass. `evaluations` counts tested designs. An unsuccessful search
 can miss feasible settings. For a comparison, pin the exact returned inputs

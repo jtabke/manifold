@@ -95,12 +95,23 @@ or recovering errors. For TypeScript integrations use the
    use `saveArchitecture` with routes from the run at absolute index `row.run`,
    exact `row.point.inputs` and the same stress setting. Live results page
    `search.runs.items` and `search.frontier.items` with offset and limit.
-   For a live trial use `design-space FILE --problem ID --live-options`
-   or `designExplorer: {problem, live: true}`. Copy `liveRequest`, set
-   held inputs and `free` variable IDs, then pass `--live FILE` or
-   `designExplorer: {problem, live: request}`. Inspect `live.match` and
-   `live.point.pass`. Compare pinned inputs with `free: []` before keeping
-   a reviewed passing design with its exact inputs and stress flag.
+   Start a trial with `design-space FILE --source ID --live-options`
+   or `designExplorer: {source, live: true}` using an input, equation,
+   response plot or worksheet model ID. Review `inferredProblem.space`.
+   Check `space.constants` for conversion factors. `fixed` replaces inferred
+   constant IDs (`[]` releases them) or adds to authored plot constants.
+   Omit fixed IDs from ranges and live inputs. Override assumptions via
+   `--source-options FILE` or
+   `sourceOptions` with `ranges: [{id, low, high}]` in base units and
+   `modes: [{id, mode}]` using `min` or `max`. For a saved problem use
+   `--problem ID` or `problem` instead. Copy `liveRequest`, set held inputs
+   and `free` variable IDs, then replace `--live-options` with `--live FILE`
+   or `live: true` with `live: request`. Preserve source options on replay.
+   Inspect `live.match` and `live.point.pass`. Compare pinned inputs with
+   `free: []`. For a reviewed inferred design use `saveEngineeringProblem`
+   with `inferredProblem.space`, reviewed limits and an alias, then
+   `keepProblemDesign` with that alias and the exact point inputs and stress
+   flag in the same guarded batch.
    Use `design-space FILE --problem ID --adaptive 128` to sample continuous bounds.
    Inspect `explorer.adaptive`, `explorer.samples.items`, `matches` and `frontier`.
    `results` stays null in this mode. Adaptive indices are temporary. Pass

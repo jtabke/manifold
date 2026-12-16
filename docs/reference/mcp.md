@@ -2021,12 +2021,46 @@ axes to capture their dimensions. Use `space: null` to remove the search.
 
 ### Live design trials
 
-Inspect `problems: true` and then `designExplorer: {problem: "<ID>", live: true}`
-to obtain `designExplorer.liveRequest` with the active worksheet values clamped
-to bounds. If a trial is open, inspect `attention.liveDesign` for its problem,
-live request, map axes and optional pinned inputs. Copy just `problem` and
-`live` into `designExplorer` to replay it. These controls belong to the
-viewer. Agent previews evaluate the same trial without moving the user's
+Use `inspect_canvas` with `designExplorer: {source: "<ID>", live: true}`
+to start from an input, equation, response plot or worksheet model. Read
+`designExplorer.inferredProblem.space` and check the inferred variables,
+objectives, requirements and cases. To change the preview, repeat discovery
+with optional `sourceOptions` using IDs from that definition.
+
+```json
+{
+  "designExplorer": {
+    "source": "<equation ID>",
+    "sourceOptions": {
+      "fixed": ["<conversion factor ID>"],
+      "ranges": [{ "id": "<length ID>", "low": 0.1, "high": 0.6 }],
+      "modes": [{ "id": "<area ID>", "mode": "max" }]
+    },
+    "live": true
+  }
+}
+```
+
+Review `inferredProblem.space.constants` for inputs held at their worksheet
+values, such as gravity and conversion factors. Omit `fixed` to accept the
+inferred list, replace it with distinct driver IDs or use `[]` to release
+all inferred constants. On a plot with an authored design space, `fixed`
+only adds constants. Keep at least one variable. Omit fixed IDs from
+`ranges`, `live.inputs` and `live.free`. To hold a variable at a trial value,
+include it in `live.inputs` and leave it out of `live.free`.
+
+Use distinct variable IDs with increasing bounds in base units and distinct
+goal IDs with `min` or `max`. See
+`capabilities.canvas.investigations.liveSourceOptionsSchema`. Use
+`stress: false` and a budget up to `designExplorer.adaptiveMaximum`.
+
+For an existing problem, inspect `problems: true` and then
+`designExplorer: {problem: "<ID>", live: true}`. Both forms return
+`designExplorer.liveRequest` seeded from the active worksheet and clamped
+to bounds. Replace `true` with the edited request, keeping the same source
+and overrides or problem. To replay `attention.liveDesign`, copy `live`
+and either `source` with any `sourceOptions` or `problem`. These controls
+belong to the viewer. Agent previews evaluate the same trial without moving the user's
 cursor, changing their pin or mutating the document.
 
 ```json
@@ -2055,20 +2089,49 @@ Keep the same free-variable seeds throughout. The point query can use a
 larger budget than the field, so recheck the selected point before saving.
 
 Use all variable IDs in base units. Only the listed variables may move
-within saved bounds. Set `free: []` and use the pinned inputs to evaluate
+within the trial bounds. Set `free: []` and use the pinned inputs to evaluate
 the reference. Change held coordinates to probe another point on the map.
-Supply a saved goal ID and the complete temporary limits, including `{}`
+Supply a goal ID and the complete temporary limits, including `{}`
 to clear them. All cases participate regardless of case focus. Optional
 stress testing uses the saved plan when `stress` is true. Keep the design
 budget within `stressMaximum` for stress or `adaptiveMaximum` otherwise.
 
-Read `designExplorer.live.point` for exact inputs, scores in saved goal
+Read `designExplorer.live.point` for exact inputs, scores in goal
 order, checks and cases. `live.match` includes the trial limits and
 `live.evaluations` counts sampled designs. A miss cannot prove infeasibility.
 Use `prepare_edit` with `keepProblemDesign`, the saved problem ID, exact
 `point.inputs`, a new name and the same stress flag for a reviewed design
 with `point.pass: true`. This rechecks requirements and leaves the saved
 limits untouched. See `capabilities.canvas.investigations.liveRequestSchema`.
+
+For a source trial, `source` identifies an existing worksheet object.
+Create a problem and keep the reviewed point in a single `prepare_edit`
+batch using an alias. This example builds the batch from the inspection
+response and the request used for the passing trial. Check both
+`live.match` and `live.point.pass` before proposing it.
+
+```js
+const { inferredProblem, live } = response.designExplorer;
+const batch = {
+  expectedDocumentId: response.documentId,
+  edits: [
+    {
+      operation: "saveEngineeringProblem",
+      as: "trial",
+      name: inferredProblem.name,
+      space: inferredProblem.space,
+      limits: request.limits,
+    },
+    {
+      operation: "keepProblemDesign",
+      problem: "$trial",
+      name: "Reviewed design",
+      inputs: live.point.inputs,
+      stress: request.stress,
+    },
+  ],
+};
+```
 
 ### Adaptive search
 

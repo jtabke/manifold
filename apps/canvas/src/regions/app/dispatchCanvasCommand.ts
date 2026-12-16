@@ -42,6 +42,7 @@ type ShellAction =
   | "system.explore"
   | "marking.open";
 type CommandPorts = {
+  liveDesign: (source: string) => void;
   session: RegionSession;
   accepted: Projection;
   canvas: { readonly current: HTMLElement | null };
@@ -145,6 +146,11 @@ export function dispatchCanvasCommand(
     { id } = target;
   const { session, accepted, worksheet, plots, datasets, models } = o;
   switch (command.operation) {
+    case "design.live": {
+      const source = target.kind === "plot" ? target.view : id;
+      if (source) o.liveDesign(source);
+      return;
+    }
     case "view.create":
       return o.createLiveView(
         target.ids ??

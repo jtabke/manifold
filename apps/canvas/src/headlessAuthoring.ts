@@ -46,7 +46,11 @@ import {
   keepDesignPoint,
   pinDesignSpace,
 } from "./regions/designSpaceEdits.ts";
-import { inspectLiveDesign } from "./regions/liveDesignQuery.ts";
+import type { LiveSourceOptions } from "./regions/liveDesignSource.ts";
+import {
+  inspectLiveDesign,
+  inspectLiveSource,
+} from "./regions/liveDesignQuery.ts";
 import type { LiveRequest } from "./regions/liveDesign.ts";
 import { inspectAdaptiveDesign } from "./regions/adaptiveDesign.ts";
 import {
@@ -163,9 +167,14 @@ export type DesignQuery =
       caseIndex?: DesignPreview["caseIndex"];
     }>;
 
+export type DesignTarget =
+  | string
+  | { problem: string }
+  | { source: string; sourceOptions?: LiveSourceOptions };
+
 export function inspectDesign(
   session: RegionSession,
-  target?: string | { problem: string },
+  target?: DesignTarget,
   offset = 0,
   limit = 25,
   preview?: DesignQuery,
@@ -182,6 +191,44 @@ export function inspectDesign(
       "Use a nonnegative offset and a limit of 1–100.",
     );
   const page = session.state;
+  const discovery = {
+    ...designSnapshot(session),
+    problems: (page.problems ?? []).map((problem) => ({
+      ...problem,
+      ...adaptiveBudgets(problem),
+    })),
+  };
+  if (target && typeof target === "object" && "source" in target) {
+    if (
+      typeof target.source !== "string" ||
+      Array.isArray(target) ||
+      Object.keys(target).some(
+        (key) => !["source", "sourceOptions"].includes(key),
+      ) ||
+      !preview ||
+      typeof preview !== "object" ||
+      Array.isArray(preview) ||
+      !("live" in preview) ||
+      Object.keys(preview).some((key) => key !== "live")
+    )
+      throw new HeadlessError(
+        "INVALID_INPUT",
+        "Use a source ID and optional sourceOptions with live only.",
+      );
+    return f.freeze({
+      ...discovery,
+      explorer: inspectLiveSource(
+        page,
+        target.source,
+        target.sourceOptions,
+        preview.live,
+      ),
+      options: designSpaceOptions(page),
+      plot: null,
+      suggested: null,
+      results: null,
+    });
+  }
   const plot = typeof target === "string" ? target : undefined;
   const named = target !== undefined && typeof target !== "string";
   if (
@@ -220,13 +267,6 @@ export function inspectDesign(
       "INVALID_INPUT",
       "Provide a design preview object.",
     );
-  const discovery = {
-    ...designSnapshot(session),
-    problems: (page.problems ?? []).map((problem) => ({
-      ...problem,
-      ...adaptiveBudgets(problem),
-    })),
-  };
   if (preview && "live" in preview) {
     if (!problem || Object.keys(preview).some((key) => key !== "live"))
       throw new HeadlessError(

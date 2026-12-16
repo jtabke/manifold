@@ -29,6 +29,7 @@ Usage: manifold <command> [workspace.json] [options]
   design-space FILE [--plot ID|--problem ID [--offset N --limit N] [--index N] [--case N|all]]
                                        Discover settings or query a saved design grid
   design-space FILE --problem ID --live-options | --live FILE
+  design-space FILE --source ID [--source-options FILE] --live-options | --live FILE
   design-space FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J]
                                        Explore up to N designs, with optional --case, --offset and --limit
   design-space FILE --problem ID --adaptive N [--stress] --improvements [--expansion FRACTION] [--improvement-inputs ID,ID]
@@ -88,6 +89,8 @@ function parse(args) {
       "case",
       "adaptive",
       "live",
+      "source",
+      "source-options",
       "live-options",
       "stress",
       "improvements",
@@ -174,15 +177,24 @@ function parse(args) {
   }
   if (options.routes && options.scenario)
     fail("Choose --routes or --scenario.");
-  if (options.live || options["live-options"]) {
+  if (
+    options.live ||
+    options["live-options"] ||
+    options.source ||
+    options["source-options"]
+  ) {
     const flag = options.live ? "live" : "live-options";
+    const allowed = options.source
+      ? ["source", "source-options", flag, "json"]
+      : ["problem", flag, "json"];
     if (
-      !options.problem ||
-      Object.keys(options).some(
-        (key) => !["problem", flag, "json"].includes(key),
-      )
+      !options[flag] ||
+      !(options.source || options.problem) ||
+      Object.keys(options).some((key) => !allowed.includes(key))
     )
-      fail("Use --live FILE or --live-options alone with --problem.");
+      fail(
+        "Use --live FILE or --live-options alone with --problem or --source [--source-options FILE].",
+      );
   }
   if (options.plot && options.problem) fail("Choose --plot or --problem.");
   if (options.stress && !options.adaptive) fail("--stress requires --adaptive");
@@ -466,7 +478,16 @@ async function main() {
           options.levers = plan;
         }
         data = workspace.designSpace(
-          options.problem ? { problem: options.problem } : options.plot,
+          options.source
+            ? {
+                source: options.source,
+                ...(options["source-options"]
+                  ? { sourceOptions: await readPlan(options["source-options"]) }
+                  : {}),
+              }
+            : options.problem
+              ? { problem: options.problem }
+              : options.plot,
           options.offset,
           options.limit,
           designPreview(options),

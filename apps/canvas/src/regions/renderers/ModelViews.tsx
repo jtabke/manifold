@@ -11,6 +11,7 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  Activity,
   ArrowLeft,
   CircleCheck,
   TriangleAlert,
@@ -338,6 +339,7 @@ export function ModelObject({
   enter,
   openTab,
   askAgent,
+  liveDesign,
   inspect,
   openSource,
   connect,
@@ -366,6 +368,7 @@ export function ModelObject({
   select: () => void;
   enter: () => void;
   openTab?: () => void;
+  liveDesign?: () => void;
   askAgent?: (at: Point) => void;
   inspect: (id: string) => void;
   openSource: (id: string) => void;
@@ -568,6 +571,15 @@ export function ModelObject({
         )}
         <ModelGlyph model={model} />
         <h2>{system ? shortName(model.name) : model.name}</h2>
+        {liveDesign && (
+          <button
+            aria-label={`Live design for ${model.name}`}
+            title="Live design from model outputs"
+            onClick={liveDesign}
+          >
+            <Activity size={15} />
+          </button>
+        )}
         {askAgent && <AskAgentButton name={model.name} ask={askAgent} />}
         <ModelAppearance page={page} model={model} change={changeAppearance} />
         {openTab && (

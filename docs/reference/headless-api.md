@@ -254,6 +254,18 @@ For a live design trial, pass `{ live: true }` as the fourth argument to
 `explorer.live.point` and `explorer.live.match`. See
 [trial settings and replay](cli.md#probe-a-live-design).
 
+To start from a worksheet input, equation, response plot or worksheet model,
+use `workspace.designSpace({ source: id }, 0, 25, { live: true })`.
+Read `explorer.inferredProblem.space` and `explorer.liveRequest`, then use
+the same target with `{ live: request }`. The exported `DesignTarget` type
+accepts optional `sourceOptions` of type `LiveSourceOptions` alongside
+`source`. Use `fixed` to replace the inferred constant IDs (`[]` releases
+them) or to add constants to an authored plot study. Use `ranges` for
+remaining variables and `modes` for goal directions. Apply the same options
+to both calls. Persist the result with an
+[atomic edit batch](mcp.md#live-design-trials) that saves the problem before
+referring to its alias.
+
 For an adaptive search, pass `{ adaptive: { budget: 128 }, caseIndex: "all" }`
 as the fourth argument to `workspace.designSpace({ problem: id }, 0, 25, preview)`.
 The optional `caseIndex` defaults to the saved scope. Put optional `selected`,

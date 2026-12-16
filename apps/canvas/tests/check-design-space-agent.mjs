@@ -827,6 +827,133 @@ console.log(
       caps.canvas.investigations.liveRequestSchema.additionalProperties,
       false,
     );
+    // Fixed drivers still participate in the equations, without becoming
+    // trial inputs. Replacing the inferred list can release gravity.
+    const conversion = prepare(
+      create("gravity", "gravity = 9.81 m/s^2"),
+      create("speedSquared", "speedSquared = 2*gravity*width"),
+    );
+    assistant.apply(conversion.id);
+    const { designOptions } = explore({ options: true });
+    const gravity = designOptions.inputs.find(
+      (item) => item.name === "gravity",
+    ).id;
+    const speed = designOptions.outputs.find(
+      (item) => item.name === "speedSquared",
+    ).id;
+    const probe = (sourceOptions) =>
+      explore({
+        source: speed,
+        live: true,
+        ...(sourceOptions === undefined ? {} : { sourceOptions }),
+      });
+    const automatic = probe();
+    assert.deepEqual(automatic.inferredProblem.space.constants, [gravity]);
+    assert.deepEqual(automatic.liveRequest.inputs, { [width]: 1 });
+    assert.deepEqual(probe({ fixed: [] }).liveRequest.inputs, {
+      [width]: 1,
+      [gravity]: 9.81,
+    });
+    assert.deepEqual(probe({ fixed: [width] }).liveRequest.inputs, {
+      [gravity]: 9.81,
+    });
+    for (const bad of [
+      { fixed: null },
+      { fixed: [gravity, gravity] },
+      { fixed: [gravity, width] },
+      { fixed: [area] },
+      { fixed: [gravity], ranges: [{ id: gravity, low: 9, high: 10 }] },
+    ])
+      assert.throws(() => probe(bad));
+    session.undo();
+    const beforeSource = session.state;
+    assert.match(caps.canvas.investigations.designExplorer, /inferredProblem/);
+    assert.equal(
+      caps.canvas.investigations.liveSourceOptionsSchema.additionalProperties,
+      false,
+    );
+    const sourceQuery = {
+      source: area,
+      sourceOptions: {
+        modes: [{ id: area, mode: "min" }],
+        ranges: [{ id: width, low: 0.5, high: 2 }],
+      },
+    };
+    const inferred = explore({ ...sourceQuery, live: true });
+    assert.equal(inferred.source, area);
+    assert.equal(inferred.savedProblem, undefined);
+    assert.equal(inferred.inferredProblem.id, undefined);
+    assert.deepEqual(inferred.inferredProblem.space.objective, {
+      id: area,
+      mode: "min",
+    });
+    assert.deepEqual(inferred.inferredProblem.space.requirements, [check]);
+    assert.equal(inferred.liveRequest.stress, false);
+    assert.equal(inferred.liveRequest.objective, area);
+    assert(inferred.adaptiveMaximum >= inferred.liveRequest.budget);
+    assert.equal(
+      explore({ source: width, live: true }).liveRequest.objective,
+      area,
+    );
+    const sourceRequest = {
+      ...inferred.liveRequest,
+      free: [width],
+      limits: { [area]: 0.5 },
+    };
+    const result = explore({ ...sourceQuery, live: sourceRequest }).live;
+    assert.equal(result.match, true);
+    assert.deepEqual(result.point.inputs, { [width]: 0.5 });
+    assert.deepEqual(result.point.scores, [0.25]);
+    for (const bad of [
+      { source: area },
+      { source: "missing", live: true },
+      { source: area, problem, live: true },
+      { source: area, live: true, caseIndex: 0 },
+      { problem, sourceOptions: {}, live: true },
+      { source: area, sourceOptions: { mode: "max" }, live: true },
+      {
+        source: area,
+        sourceOptions: { ranges: [{ id: width, low: 1, high: 1 }] },
+        live: true,
+      },
+      {
+        source: area,
+        sourceOptions: { modes: [{ id: width, mode: "min" }] },
+        live: true,
+      },
+      { ...sourceQuery, live: { ...sourceRequest, free: [area] } },
+      { ...sourceQuery, live: { ...sourceRequest, stress: true } },
+    ])
+      assert.throws(() => explore(bad));
+    const saveTrial = (inputs) =>
+      prepare(
+        {
+          operation: "saveEngineeringProblem",
+          name: "Smallest",
+          as: "trial",
+          space: inferred.inferredProblem.space,
+          limits: sourceRequest.limits,
+        },
+        {
+          operation: "keepProblemDesign",
+          name: "Narrow",
+          problem: "$trial",
+          inputs,
+          stress: sourceRequest.stress,
+        },
+      );
+    assert.throws(() => saveTrial({ [width]: 4 }));
+    const proposalTrial = saveTrial(result.point.inputs);
+    assert.equal(session.state, beforeSource);
+    assistant.apply(proposalTrial.id);
+    const trialProblem = session.state.problems.at(-1);
+    assert.notEqual(trialProblem.id, area);
+    assert.deepEqual(trialProblem.limits, sourceRequest.limits);
+    assert.equal(trialProblem.space.variables[0].low, 0.5);
+    assert.equal(session.state.contexts.at(-1).label, "Narrow");
+    assert.match(session.state.contexts.at(-1).overrides[width], /0\.5 m/);
+    session.undo();
+    assert.deepEqual(session.state, beforeSource);
     const beforeLive = session.state;
     const { liveRequest } = explore({ problem, live: true });
     assert.deepEqual(liveRequest, {

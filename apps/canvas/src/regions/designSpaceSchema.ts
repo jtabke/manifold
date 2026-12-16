@@ -264,10 +264,43 @@ export const problemInputsSchema = {
   minProperties: 1,
   additionalProperties: number,
 };
+export const liveSourceOptionsSchema = {
+  type: "object",
+  description:
+    "Override inferred constants, input ranges in base units and goal directions. Use IDs in inferredProblem.space.",
+  additionalProperties: false,
+  properties: {
+    fixed: {
+      type: "array",
+      items: id,
+      uniqueItems: true,
+      description:
+        "Replace the inferred list of fixed input IDs. Use [] to release inferred constants. Authored plot constants remain fixed. Leave at least one variable and omit fixed IDs from ranges, inputs and free.",
+    },
+    ranges: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["id", "low", "high"],
+        additionalProperties: false,
+        properties: { id, low: number, high: number },
+      },
+    },
+    modes: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["id", "mode"],
+        additionalProperties: false,
+        properties: { id, mode: { enum: ["min", "max"] } },
+      },
+    },
+  },
+};
 export const liveRequestSchema = {
   type: "object",
   description:
-    "Probe a named problem across all cases. Keep every input fixed except those listed in free. Budgets count candidate designs.",
+    "Probe a saved or inferred problem across all cases. Keep every input fixed except those listed in free. Budgets count candidate designs.",
   required: ["inputs", "free", "objective", "limits", "stress", "budget"],
   additionalProperties: false,
   properties: {
@@ -277,11 +310,11 @@ export const liveRequestSchema = {
       items: id,
       uniqueItems: true,
       description:
-        "Variable IDs allowed to move within their saved bounds. Use [] to replay exact inputs.",
+        "Variable IDs allowed to move within their bounds. Use [] to replay exact inputs.",
     },
     objective: {
       ...id,
-      description: "Saved goal ID to optimize in its declared direction.",
+      description: "Goal ID to optimize in its declared direction.",
     },
     limits: {
       ...designLimitsSchema,
@@ -302,7 +335,7 @@ export const liveRequestSchema = {
   },
 };
 export const liveDesignHelp =
-  "Inspect designExplorer:{problem,live:true} for liveRequest seeded from the worksheet, clamped to bounds. To replay attention.liveDesign use its problem and live fields only. Send designExplorer:{problem,live:liveRequest} separately from adaptive and grid queries. Set inputs in base units and free to IDs allowed to rebalance, or [] to hold every input. Supply objective, limits (replace all preview limits), stress and budget. Replay each map cell using attention.liveDesign.field axes, size and budget. Read live.match, live.point.scores in saved goal order, live.point.pass and cases. Use pin as inputs with free:[] to compare. Trial controls are personal. Keep a reviewed passing point via keepProblemDesign with problem, live.point.inputs, name and the same stress flag. Results are sampled.";
+  "Inspect designExplorer:{problem,live:true} for liveRequest seeded from the worksheet, clamped to bounds. Or use designExplorer:{source,sourceOptions?,live:true} with an input, equation, plot or worksheet model ID to get inferredProblem and liveRequest without saving. Review inferredProblem.space.constants. Use sourceOptions.fixed to replace inferred constants or [] to release them. Override variable ranges and goal modes using liveSourceOptionsSchema. Replace true with liveRequest to run. Replay attention.liveDesign using live and either problem or source with its sourceOptions. Keep live separate from adaptive and grid queries. Set inputs in base units and free to IDs allowed to rebalance, or [] to hold every input. Supply objective, limits (replace all preview limits), stress and budget. Replay each map cell using attention.liveDesign.field axes, size and budget. Read live.match, live.point.scores in goal order, live.point.pass and cases. Use pin as inputs with free:[] to compare. Trial controls are personal. Keep a reviewed passing point via keepProblemDesign with problem, live.point.inputs, name and the same stress flag. For an inferred trial, first saveEngineeringProblem with inferredProblem.space, reviewed limits, name and as:trial in the same batch, then keepProblemDesign with problem:$trial. Results are sampled.";
 const sampleIndex = { type: "integer", minimum: 0 };
 export const adaptivePreviewSchema = {
   type: "object",

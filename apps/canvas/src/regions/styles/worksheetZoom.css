@@ -1,0 +1,66 @@
+@media screen {
+  .er-app .er-region[data-zoom-input] .er-typeset-math {
+    color: var(--canvas-text);
+  }
+  .er-app .er-region[data-zoom-input] .er-typeset-math mn[data-number-input] {
+    color: var(--canvas-accent);
+    font-weight: 600;
+  }
+  .er-app .er-region[data-zoom-check] .er-condition {
+    font-size: 18px;
+    font-weight: 600;
+    gap: 6px;
+    padding: 4px 9px;
+  }
+  .er-region[data-zoom-check] .er-condition svg {
+    width: 1em;
+    height: 1em;
+  }
+}
+
+/* Whole readings wrap out of view. Never crop a number or separate it from
+   its units. The count remains visible when only some links fit. */
+.er-zoom-detail {
+  position: absolute;
+  transform: translateY(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 16px;
+  height: 32px;
+  width: 0;
+  overflow: clip;
+  pointer-events: none;
+  color: var(--canvas-muted);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.er-zoom-detail > span {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  justify-content: center;
+  height: 32px;
+}
+.er-zoom-detail > span:first-child {
+  border-inline-start: 1px solid var(--canvas-border);
+  padding-inline-start: 14px;
+}
+.er-zoom-detail strong {
+  color: var(--canvas-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.er-zoom-detail [data-pass="true"] strong {
+  color: var(--canvas-success);
+}
+.er-zoom-detail [data-pass="false"] strong {
+  color: var(--canvas-danger);
+}
+@media print {
+  .er-zoom-detail {
+    display: none;
+  }
+}

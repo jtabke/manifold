@@ -143,6 +143,47 @@ try {
   const space = catalog.plots[0].study.space;
   assert(space.dimensions[gap]);
   assert.deepEqual(space.cases[0].inputs, { [gap]: 0.01 });
+  assert.match(caps.discovery.liveDesign, /--source-options/);
+  assert.equal(
+    caps.discovery.liveSourceOptionsSchema.additionalProperties,
+    false,
+  );
+  assert.equal(
+    caps.discovery.liveSourceOptionsSchema.properties.fixed.uniqueItems,
+    true,
+  );
+  const fromSource = ["design-space", "study.manifold", "--source"];
+  const inferredPlot = run([...fromSource, plot, "--live-options"]).explorer;
+  assert.deepEqual(inferredPlot.inferredProblem.space, space);
+  assert.equal(inferredPlot.liveRequest.objective, area);
+  await writeFile(
+    file("source.json"),
+    JSON.stringify({
+      fixed: [y],
+      ranges: [{ id: x, low: 0.01, high: 0.02 }],
+      modes: [{ id: area, mode: "min" }],
+    }),
+  );
+  const fromArea = [...fromSource, area, "--source-options", "source.json"];
+  const inferred = run([...fromArea, "--live-options"]).explorer;
+  assert.equal(inferred.source, area);
+  assert.equal(inferred.inferredProblem.space.objective.mode, "min");
+  assert.deepEqual(inferred.inferredProblem.space.constants, [y]);
+  assert.deepEqual(inferred.liveRequest.inputs, { [x]: 0.02 });
+  await writeFile(
+    file("trial.json"),
+    JSON.stringify({ ...inferred.liveRequest, free: [x] }),
+  );
+  const trial = run([...fromArea, "--live", "trial.json"]);
+  assert.equal(trial.explorer.live.match, true);
+  assert.deepEqual(trial.explorer.live.point.inputs, { [x]: 0.01 });
+  assert.equal(trial.explorer.live.point.scores[0], 0.0002);
+  await writeFile(file("source.json"), JSON.stringify({ fixed: [x, y] }));
+  run([...fromArea, "--live-options"], 2);
+  assert.equal(trial.problems.length, 0);
+  run([...fromArea], 2);
+  run([...fromArea, "--live-options", "--problem", area], 2);
+  run([...fromSource, "unknown", "--live-options"], 2);
   const named = await edit(
     "base.manifold",
     "problems.manifold",
@@ -780,6 +821,14 @@ try {
     }
     assert.throws(() => w.keepDesignPoint(plot, 9, "Past end", id));
     assert.throws(() => w.designSpace(plot, 0, 101));
+    for (const [target, preview] of [
+      [{ source: plot }, undefined],
+      [{ source: plot, problem: area }, { live: true }],
+      [{ source: area, sourceOptions: null }, { live: true }],
+      [{ source: plot }, { live: true, adaptive: { budget: 5 } }],
+    ])
+      assert.throws(() => w.designSpace(target, 0, 25, preview));
+    assert.equal(w.read().id, id);
     const read = (preview) => w.designSpace(plot, 0, 1, preview).results;
     for (const invalid of [
       null,
