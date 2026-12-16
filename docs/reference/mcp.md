@@ -264,13 +264,24 @@ Use the zero-based position of a gain or loss in `comparison.changes.states`
 as `architecture.index` with the same routes or scenario to inspect the
 paired cases in `comparison.point`.
 
+To [generate systems](cli.md#generate-systems), page
+`architecture.options.synthesis.targets.items` and `components.items` with
+the top-level `offset` and `limit`. Call `inspect_canvas` with
+`{"architecture":{"problem":"problem-id","synthesis":{"budget":256}}}`.
+Optionally set `targets`, `required` and `typedOnly` inside `synthesis`.
+Check `architecture.synthesis.truncated` and page `synthesis.candidates.items`
+and `synthesis.rejected.items` with the same pagination controls. Review
+the paths and untyped connections. To test feasibility, pass each reviewed
+candidate's `name` and `routes` alone in `search.moves` with
+`search.independent` set to true.
+
 For [automatic architecture search](cli.md#search-architectures), inspect
 `architecture.options.moves.items` and `capacity`. Then call `inspect_canvas`
 with `{"architecture":{"problem":"problem-id","search":{"budget":64,"maxArchitectures":12}}}`.
 Choose a budget within capacity. With a saved stress plan, add `stress:true`
 inside `search` and use `stressCapacity`. To replace the discovered changes
 supply `search.moves` as an array of named route groups. Keep the query
-separate from `routes`, `scenario` and `index`.
+separate from `routes`, `scenario`, `index` and `synthesis`.
 
 Review `architecture.search.truncated`, and page `search.runs.items` and
 `search.frontier.items` with the top-level `offset` and `limit`. The frontier

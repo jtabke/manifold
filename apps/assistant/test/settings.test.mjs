@@ -190,6 +190,15 @@ test("read-only inspection discovers point and case previews for linked design v
     "target",
     "source",
   ]);
+  assert.deepEqual(architecture.properties.synthesis.required, ["budget"]);
+  assert.equal(
+    architecture.properties.synthesis.properties.targets.items.type,
+    "string",
+  );
+  assert.equal(
+    architecture.properties.search.properties.independent.type,
+    "boolean",
+  );
   assert.deepEqual(architecture.properties.search.required, [
     "budget",
     "maxArchitectures",

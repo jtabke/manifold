@@ -1,0 +1,136 @@
+.ax .ax-modes {
+  margin-bottom: 16px;
+  gap: 4px;
+}
+.ax .ax-modes button {
+  padding: 6px 10px;
+}
+.iv-dialog.ax:has(.ax-generate) {
+  width: min(1070px, calc(100vw - 26px));
+}
+.ax-generate {
+  grid-template-columns: minmax(0, 1.7fr) minmax(310px, 1fr);
+}
+.ax-ports {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ax-port {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.ax-port input {
+  flex: none;
+  margin: 3px 0;
+}
+.ax-ports .ax-port {
+  background: var(--canvas-bg);
+  border: 1px solid var(--canvas-border);
+  border-radius: 9px;
+  padding: 10px;
+}
+.ax-ports label:has(:checked) {
+  border-color: color-mix(in srgb, var(--canvas-accent) 55%, transparent);
+}
+.ax .ax-port-row,
+.ax .ax-path,
+.ax-path > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.ax-port-row b {
+  color: var(--canvas-accent);
+  font-weight: 500;
+}
+.ax .ax-port small {
+  margin-top: 3px;
+}
+.ax-required,
+.ax-reasons {
+  padding: 10px 0;
+  margin: 10px 0;
+  border-block: 1px solid var(--canvas-border);
+}
+.ax .ax-required summary {
+  color: var(--canvas-text);
+}
+.ax-required > small {
+  margin-top: 6px;
+}
+.ax-required > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 6px;
+}
+.ax .ax-required label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.ax-build {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 14px;
+}
+.ax-build label {
+  max-width: 150px;
+}
+.ax-build small {
+  flex: 1 1 150px;
+}
+.ax-ready {
+  margin-block: 14px;
+  color: var(--canvas-accent);
+}
+.ax-proposals > small {
+  margin-block: 8px;
+}
+.ax-proposal {
+  padding: 12px 0;
+  margin-top: 6px;
+  border-top: 1px solid var(--canvas-border);
+}
+.ax-proposal details {
+  margin: 6px 0 0 21px;
+}
+.ax .ax-path {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--canvas-text);
+}
+.ax-path b {
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-weight: 500;
+}
+.ax-path svg,
+.ax-port-row svg {
+  flex: none;
+}
+.ax-generate [role="alert"] {
+  color: var(--canvas-warning);
+}
+@container (max-width:740px) {
+  .ax .ax-modes button {
+    flex: 1;
+    font-size: 12px;
+    padding: 6px;
+  }
+  .ax-build {
+    gap: 4px;
+  }
+  .ax-build label {
+    max-width: 115px;
+  }
+}

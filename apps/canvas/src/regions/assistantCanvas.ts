@@ -884,7 +884,8 @@ export function assistantCapabilities() {
       architecture:
         "Pass architecture:{problem:ID} to inspect_canvas. " +
         systemGraphHelp +
-        " Page architecture.options.ports, swaps and scenarios with offset and limit. Each port includes compatible worksheet sources. Add routes:[{target,source}] using region IDs for a preview or scenario:ID to compare a saved scenario. Check comparison.before, after and disconnected. For each grid index i, changes.states[i] encodes + gained, - lost, = passes both, . fails both, ? unresolved. Each changes.axes entry gives base values at floor(i/stride) % values.length. Add index:i to compare cases at that grid point in comparison.point. Grid results use the saved checks and cases, excluding score filters and stress sampling. For adaptive search page options.moves and check capacity or stressCapacity. Add search:{budget,maxArchitectures,stress?,moves?} to architecture, without routes, scenario or index. Inspect search.truncated. Page search.runs and search.frontier using offset and limit. Use saveArchitecture {problem,name,routes,inputs?,stress?,as?} to save and activate a scenario. For a frontier row use routes from the run at absolute index row.run, exact row.point.inputs and the same stress setting. Empty routes require inputs. Return to the previous design with selectScenario {scenario}.",
+        " Page options.synthesis.targets and components with offset and limit. Add synthesis:{budget:256,targets?,required?,typedOnly?} to architecture alone. Defaults include wired or typed targets and require typed connections if any eligible target has a type. Page synthesis.candidates and rejected. Check truncated. Supply reviewed name and routes pairs as search.moves with independent:true to optimize each candidate separately." +
+        " Page architecture.options.ports, swaps and scenarios with offset and limit. Each port includes compatible worksheet sources. Add routes:[{target,source}] using region IDs for a preview or scenario:ID to compare a saved scenario. Check comparison.before, after and disconnected. For each grid index i, changes.states[i] encodes + gained, - lost, = passes both, . fails both, ? unresolved. Each changes.axes entry gives base values at floor(i/stride) % values.length. Add index:i to compare cases at that grid point in comparison.point. Grid results use the saved checks and cases, excluding score filters and stress sampling. For adaptive search page options.moves and check capacity or stressCapacity. Add search:{budget,maxArchitectures,stress?,moves?,independent?} to architecture, without routes, scenario, index or synthesis. Inspect search.truncated. Page search.runs and search.frontier using offset and limit. Use saveArchitecture {problem,name,routes,inputs?,stress?,as?} to save and activate a scenario. For a frontier row use routes from the run at absolute index row.run, exact row.point.inputs and the same stress setting. Empty routes require inputs. Return to the previous design with selectScenario {scenario}.",
       worksheetComponents:
         "Pass worksheetComponents:true to inspect_canvas. Page worksheetComponents.items and worksheetComponents.unavailable.items using offset and limit. Use the discovered instance, revision and a unique prefix with insertWorksheetComponent. Map input port IDs to live worksheet IDs in bindings. Omit an input to use its current value, capture its observation as a value or copy its upstream model. This creates a folded worksheet model independent of later scalar model changes. With as:drive, use $drive.inputs.PORT and $drive.outputs.PORT as IDs in subsequent edits. Read worksheetModels[].componentOrigin for historical revision and row IDs. Inspect current worksheet source and use updateEquation by region ID.",
       worksheetModels:
@@ -1882,22 +1883,35 @@ export function summarizeCanvas(
           ...result,
           options: {
             ...setup,
+            synthesis: {
+              targets: portion(setup.synthesis.targets),
+              components: portion(setup.synthesis.components),
+            },
             moves: portion(setup.moves),
             ports: portion(setup.ports),
             swaps: portion(setup.swaps),
             scenarios: portion(setup.scenarios),
           },
         }
-      : result.search
+      : result.synthesis
         ? {
             ...result,
-            search: {
-              ...result.search,
-              runs: portion(result.search.runs),
-              frontier: portion(result.search.frontier),
+            synthesis: {
+              ...result.synthesis,
+              candidates: portion(result.synthesis.candidates),
+              rejected: portion(result.synthesis.rejected),
             },
           }
-        : result;
+        : result.search
+          ? {
+              ...result,
+              search: {
+                ...result.search,
+                runs: portion(result.search.runs),
+                frontier: portion(result.search.frontier),
+              },
+            }
+          : result;
   }
   let components;
   if (Object.hasOwn(options, "worksheetComponents")) {

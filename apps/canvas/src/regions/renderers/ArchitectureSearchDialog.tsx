@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Network, X } from "lucide-react";
+import { ArrowRight, Network, Workflow, X } from "lucide-react";
 import type { Page } from "../document";
 import type { EngineeringProblem } from "../engineeringProblems";
 import {
@@ -13,7 +13,18 @@ import {
   type ArchitectureSearch,
   type ArchitectureSearchOptions,
 } from "../architectureSearch";
-import type { SearchPlan, SearchReply } from "../architectureSearch.worker";
+import { defaultSynthesisPlan } from "../systemSynthesis";
+import { SystemSynthesis } from "./SystemSynthesis";
+import type {
+  SynthesisPlan,
+  SynthesisResult,
+  SynthesisCandidate,
+} from "../systemSynthesis";
+import type {
+  SearchPlan,
+  SearchReply,
+  SearchTask,
+} from "../architectureSearch.worker";
 import { project } from "../worksheetProjection";
 import { studyWorkerPage } from "./studyWorkerPage";
 import { RouteEditor } from "./DesignArchitecture";
@@ -82,18 +93,33 @@ function Search({
   const capacity = stress ? (options.stressCapacity ?? 0) : options.capacity;
   const [budget, setBudget] = useState(String(Math.min(capacity, 128)));
   const [max, setMax] = useState("16");
-  const [search, start] = useState<ArchitectureSearch>();
+  const [search, start] = useState<{
+    request: ArchitectureSearch;
+    systemNumbers?: number[];
+  }>();
   const [reply, answer] = useState<SearchReply>();
+  const [task, launch] = useState<SearchTask>();
+  const [generating, mode] = useState(false);
+  const [plan, configure] = useState<SynthesisPlan>(() =>
+    defaultSynthesisPlan(options.synthesis),
+  );
+  const [generated, show] = useState<SynthesisResult>();
+  const [choices, choose] = useState<SynthesisCandidate[]>([]);
+  const [generationError, report] = useState("");
   const projection = project(page);
   const selected = moves.filter((m) => !excluded.has(m));
   const settings = useRef<HTMLFormElement>(null);
   const [panel, setPanel] = useState<"settings" | "results">("settings");
   useEffect(() => {
-    if (!search) return;
+    if (!task) return;
     let worker: Worker | undefined;
     let current = true;
     const fail = (error: string) => {
-      if (current) answer({ error });
+      if (current) {
+        if ("synthesis" in task) report(error);
+        else answer({ error });
+        launch(undefined);
+      }
       worker?.terminate();
     };
     try {
@@ -102,8 +128,13 @@ function Search({
         { type: "module" },
       );
       worker.onmessage = ({ data }: MessageEvent<SearchReply>) => {
-        if (current) answer(data);
-        if (!("completed" in data)) worker?.terminate();
+        if (!current) return;
+        if ("error" in data) return fail(data.error);
+        if ("synthesis" in data) {
+          show(data.synthesis);
+          choose(data.synthesis.candidates);
+        } else answer(data);
+        if (!("completed" in data)) launch(undefined);
       };
       worker.onerror = worker.onmessageerror = () =>
         fail(
@@ -117,7 +148,7 @@ function Search({
           problems: [problem],
         },
         problem: problem.id,
-        search,
+        ...task,
       } satisfies SearchPlan);
     } catch (e) {
       fail((e as Error).message);
@@ -126,15 +157,17 @@ function Search({
       current = false;
       worker?.terminate();
     };
-  }, [page, problem, search]);
-  const pending = search && (!reply || "completed" in reply);
+  }, [page, problem, task]);
+  const pending = task && "search" in task;
+  const preparing = !!task && "synthesis" in task;
   const result = reply && "result" in reply ? reply.result : undefined;
   if (search && result && panel === "results")
     return (
       <ArchitectureFrontier
         page={page}
         problem={problem}
-        search={search}
+        search={search.request}
+        systemNumbers={search.systemNumbers}
         result={result}
         save={save}
         edit={() => setPanel("settings")}
@@ -142,82 +175,138 @@ function Search({
     );
   return (
     <>
-      <div className="ax-config">
+      <div className={"ax-config" + (generating ? " ax-generate" : "")}>
         <div>
-          <h3>
-            Changes to explore{" "}
-            <span>
-              {selected.length} of {moves.length}
-            </span>
-          </h3>
-          <small>
-            Test these changes separately and in combination. Check their
-            physical meaning. Group connections that must change together.
-          </small>
-          <fieldset disabled={!!pending}>
-            {!!moves.length && (
-              <div className="dw-actions">
-                <button onClick={() => exclude(new Set())}>All</button>
-                <button onClick={() => exclude(new Set(moves))}>None</button>
-              </div>
-            )}
-            {moves.map((m, i) => (
-              <div key={i} className="ax-move">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={!excluded.has(m)}
-                    onChange={(e) => {
-                      const next = new Set(excluded);
-                      if (e.target.checked) next.delete(m);
-                      else next.add(m);
-                      exclude(next);
+          <div
+            className="dw-actions ds-switch ax-modes"
+            role="group"
+            aria-label="Architecture source"
+          >
+            <button
+              aria-pressed={!generating}
+              disabled={!!task}
+              onClick={() => mode(false)}
+            >
+              Explore changes
+            </button>
+            <button
+              aria-pressed={generating}
+              disabled={!!task}
+              onClick={() => mode(true)}
+            >
+              <Workflow size={15} /> Generate systems
+            </button>
+          </div>
+          {generating ? (
+            <SystemSynthesis
+              page={page}
+              options={options.synthesis}
+              plan={plan}
+              change={(next) => {
+                configure(next);
+                report("");
+              }}
+              pending={preparing}
+              disabled={!!pending}
+              error={generationError}
+              result={generated}
+              selected={choices}
+              select={choose}
+              edit={() => {
+                show(undefined);
+                choose([]);
+              }}
+              generate={() => {
+                report("");
+                launch({ synthesis: plan });
+              }}
+            />
+          ) : (
+            <>
+              <h3>
+                Changes to explore{" "}
+                <span>
+                  {selected.length} of {moves.length}
+                </span>
+              </h3>
+              <small>
+                Test these changes separately and in combination. Check their
+                physical meaning. Group connections that must change together.
+              </small>
+              <fieldset disabled={!!pending}>
+                {!!moves.length && (
+                  <div className="dw-actions">
+                    <button onClick={() => exclude(new Set())}>All</button>
+                    <button onClick={() => exclude(new Set(moves))}>
+                      None
+                    </button>
+                  </div>
+                )}
+                {moves.map((m, i) => (
+                  <div key={i} className="ax-move">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={!excluded.has(m)}
+                        onChange={(e) => {
+                          const next = new Set(excluded);
+                          if (e.target.checked) next.delete(m);
+                          else next.add(m);
+                          exclude(next);
+                        }}
+                      />
+                      {m.name}
+                    </label>
+                    <details>
+                      <summary>
+                        {m.routes.length}{" "}
+                        {m.routes.length === 1 ? "connection" : "connections"}
+                      </summary>
+                      {m.routes.map(({ source, target }) => (
+                        <div key={target}>
+                          {projection.statements.get(target)?.name ?? target} ←{" "}
+                          {projection.statements.get(source)?.name ?? source}
+                        </div>
+                      ))}
+                    </details>
+                  </div>
+                ))}
+                {!moves.length && (
+                  <p>
+                    No automatic matches. Place another component or connect an
+                    existing worksheet quantity below.
+                  </p>
+                )}
+                <button onClick={() => edit(!editing)}>
+                  {editing ? "Cancel change" : "Add custom change"}
+                </button>
+                {editing && (
+                  <CustomMove
+                    page={page}
+                    problem={problem.id}
+                    add={(m) => {
+                      update([...moves, m]);
+                      edit(false);
                     }}
                   />
-                  {m.name}
-                </label>
-                <details>
-                  <summary>
-                    {m.routes.length}{" "}
-                    {m.routes.length === 1 ? "connection" : "connections"}
-                  </summary>
-                  {m.routes.map(({ source, target }) => (
-                    <div key={target}>
-                      {projection.statements.get(target)?.name ?? target} ←{" "}
-                      {projection.statements.get(source)?.name ?? source}
-                    </div>
-                  ))}
-                </details>
-              </div>
-            ))}
-            {!moves.length && (
-              <p>
-                No automatic matches. Place another component or connect an
-                existing worksheet quantity below.
-              </p>
-            )}
-            <button onClick={() => edit(!editing)}>
-              {editing ? "Cancel change" : "Add custom change"}
-            </button>
-            {editing && (
-              <CustomMove
-                page={page}
-                problem={problem.id}
-                add={(m) => {
-                  update([...moves, m]);
-                  edit(false);
-                }}
-              />
-            )}
-          </fieldset>
+                )}
+              </fieldset>
+            </>
+          )}
         </div>
         <section>
           <h3>{problem.name}</h3>
           <small>
             Start from {page.contexts.find((c) => c.id === page.active)?.label}.
-            Use the saved goals, limits and all {problem.space.cases.length + 1}{" "}
-            operating cases, including nominal. Scenario routes use the active
-            inputs.
+            Use the saved goals and limits{" "}
+            {problem.space.cases.length
+              ? "across all " +
+                (problem.space.cases.length + 1) +
+                " operating cases, including nominal."
+              : "at nominal conditions."}{" "}
+            {generating
+              ? "Optimize each proposal independently."
+              : "Scenario routes use the active inputs."}
           </small>
           {unsaved && (
             <p className="ax-warning">
@@ -229,30 +318,65 @@ function Search({
             ref={settings}
             onSubmit={(e) => {
               e.preventDefault();
+              if (generating && (!choices.length || preparing)) return;
               answer(undefined);
               setPanel("results");
-              start({
+              const request: ArchitectureSearch = {
                 budget: Number(budget),
-                maxArchitectures: Number(max),
-                moves: selected,
+                maxArchitectures: generating ? choices.length + 1 : Number(max),
+                moves: generating
+                  ? choices.map(({ name, routes }) => ({ name, routes }))
+                  : selected,
+                ...(generating ? { independent: true } : {}),
                 ...(stress ? { stress: true } : {}),
-              });
+              };
+              // Snapshot the reviewed numbers. Editing the next generation
+              // must not relabel the previous results.
+              const selectedSystems = new Set(choices);
+              const systemNumbers =
+                generating && generated
+                  ? [
+                      0,
+                      ...generated.candidates.flatMap((c, i) =>
+                        selectedSystems.has(c) ? [i + 1] : [],
+                      ),
+                    ]
+                  : undefined;
+              start({ request, systemNumbers });
+              launch({ search: request });
             }}
           >
             <fieldset disabled={!!pending}>
-              <label>
-                Architecture attempts
-                <input
-                  type="number"
-                  min={1}
-                  required
-                  value={max}
-                  onChange={(e) => setMax(e.target.value)}
-                />
-              </label>
-              <small>
-                Includes the active design and rejected combinations.
-              </small>
+              {generating ? (
+                <div className="ax-ready">
+                  <strong>
+                    {generated
+                      ? choices.length + " selected"
+                      : "Optimization settings"}
+                  </strong>
+                  <small>
+                    {choices.length
+                      ? "Plus the active design for comparison."
+                      : "Select proposals to compare with the active design."}
+                  </small>
+                </div>
+              ) : (
+                <>
+                  <label>
+                    Architecture attempts
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={max}
+                      onChange={(e) => setMax(e.target.value)}
+                    />
+                  </label>
+                  <small>
+                    Includes the active design and rejected combinations.
+                  </small>
+                </>
+              )}
               <label>
                 Adaptive samples per architecture
                 <input
@@ -288,7 +412,7 @@ function Search({
               )}
             </fieldset>
           </form>
-          {(!selected.length || Number(max) === 1) && (
+          {!generating && (!selected.length || Number(max) === 1) && (
             <small className="ax-warning">
               Only the active architecture will be optimized.
             </small>
@@ -303,16 +427,33 @@ function Search({
         </section>
       </div>
       <footer className="dw-row">
-        <small>Search leaves the worksheet unchanged.</small>
+        {preparing ? (
+          <small role="status">Generating systems…</small>
+        ) : (
+          <small>Search leaves the worksheet unchanged.</small>
+        )}
         <div className="dw-actions">
-          {result && (
+          {result && !preparing && (
             <button onClick={() => setPanel("results")}>
               Previous results
             </button>
           )}
-          {pending ? (
+          {preparing ? (
+            <button onClick={() => launch(undefined)}>Cancel generation</button>
+          ) : generating && !generated ? (
+            <button
+              className="ds-primary"
+              type="submit"
+              key="build"
+              form="ax-synthesis"
+              disabled={!plan.targets?.length}
+            >
+              <Workflow size={15} /> Build proposals
+            </button>
+          ) : pending ? (
             <button
               onClick={() => {
+                launch(undefined);
                 start(undefined);
                 answer(undefined);
               }}
@@ -322,10 +463,11 @@ function Search({
           ) : (
             <button
               className="ds-primary"
-              disabled={editing}
+              disabled={generating ? !choices.length : editing}
               onClick={() => settings.current?.requestSubmit()}
             >
-              Run search <ArrowRight size={15} />
+              {generating ? "Optimize selected" : "Run search"}{" "}
+              <ArrowRight size={15} />
             </button>
           )}
         </div>

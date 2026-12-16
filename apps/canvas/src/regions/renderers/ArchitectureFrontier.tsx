@@ -19,6 +19,7 @@ type Props = {
   problem: EngineeringProblem;
   result: Result;
   search: ArchitectureSearch;
+  systemNumbers?: number[];
   edit: () => void;
   save: (request: ArchitectureRequest) => void;
 };
@@ -49,13 +50,19 @@ function scale(values: number[]) {
         : (v / 2 - low / 2) / (high / 2 - low / 2);
   return { pos, low, high };
 }
+function runLabel(index: number, numbers?: number[]) {
+  if (!numbers) return String(index + 1);
+  return index === 0 ? "Baseline" : "System " + numbers[index];
+}
 function Chart({
   result,
+  systemNumbers,
   current,
   index,
   pick,
 }: {
   result: Result;
+  systemNumbers?: number[];
   current: Entry;
   index: number;
   pick: (entry: Entry) => void;
@@ -70,13 +77,13 @@ function Chart({
       if (r.best && !winners.has(r.best))
         entries.push({ run, point: r.best, front: false });
     const horiz = scale(entries.map((e) => e.point.scores[x]!));
-    const vertical = scale(
-      entries.map((e) => (y < 0 ? e.run + 1 : e.point.scores[y]!)),
-    );
+    const ordinate = (e: (typeof entries)[number]) =>
+      y < 0 ? (systemNumbers?.[e.run] ?? e.run + 1) : e.point.scores[y]!;
+    const vertical = scale(entries.map(ordinate));
     const points = entries.map((e) => ({
       ...e,
       left: 3 + horiz.pos(e.point.scores[x]!) * 94,
-      top: 96 - vertical.pos(y < 0 ? e.run + 1 : e.point.scores[y]!) * 92,
+      top: 96 - vertical.pos(ordinate(e)) * 92,
     }));
     const paths = new Map<number, string>();
     for (const p of points) {
@@ -85,7 +92,7 @@ function Chart({
       paths.set(key, (paths.get(key) ?? "") + d);
     }
     return { points, paths, horiz, vertical };
-  }, [frontier, runs, x, y]);
+  }, [frontier, runs, x, y, systemNumbers]);
   if (!frontier.length)
     return (
       <p>
@@ -127,7 +134,11 @@ function Chart({
             }}
           >
             {goals.length === 1 ? (
-              <option value={-1}>Architecture number</option>
+              <option value={-1}>
+                {systemNumbers
+                  ? "System number (0 = baseline)"
+                  : "Architecture number"}
+              </option>
             ) : (
               choices
             )}
@@ -237,6 +248,7 @@ function Inspector({
   problem,
   result,
   search,
+  systemNumbers,
   save,
   current,
   index,
@@ -251,7 +263,7 @@ function Inspector({
     <aside>
       <h3>
         <span>
-          {current.run + 1} · {run.name}
+          {runLabel(current.run, systemNumbers)} · {run.name}
         </span>
       </h3>
       <small>
@@ -434,7 +446,13 @@ export function ArchitectureFrontier(props: Props) {
               explore further.
             </p>
           )}
-          <Chart result={result} current={current} pick={pick} index={index} />
+          <Chart
+            systemNumbers={props.systemNumbers}
+            result={result}
+            current={current}
+            pick={pick}
+            index={index}
+          />
           <h3>
             Architectures <small>Combined frontier</small>
           </h3>
@@ -447,7 +465,7 @@ export function ArchitectureFrontier(props: Props) {
             >
               <i style={{ background: color(i) }} />
               <span>
-                {i + 1} · {run.name}
+                {runLabel(i, props.systemNumbers)} · {run.name}
                 <Coverage run={run} />
               </span>
               <b>{run.frontierCount}</b>

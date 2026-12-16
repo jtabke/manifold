@@ -11,6 +11,41 @@ export const architectureRoutesSchema = {
     properties: { target: id, source: id },
   },
 };
+const synthesisSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["budget"],
+  description:
+    "Generate new paths through worksheet components. Review synthesis.candidates before optimizing. This preview checks connections and system rules. Optimize candidates separately to test feasibility.",
+  properties: {
+    budget: {
+      type: "integer",
+      minimum: 1,
+      description:
+        "Topology exploration steps. Start with 256 and check truncated.",
+    },
+    targets: {
+      type: "array",
+      items: id,
+      minItems: 1,
+      uniqueItems: true,
+      description:
+        "Eligible input region IDs from options.synthesis.targets. Defaults to wired or explicitly typed inputs. Each candidate uses one or more selected inputs.",
+    },
+    required: {
+      type: "array",
+      items: id,
+      uniqueItems: true,
+      description:
+        "Worksheet model IDs from options.synthesis.components which must all contribute to each candidate.",
+    },
+    typedOnly: {
+      type: "boolean",
+      description:
+        "Require an explicit matching type at both ends of every new connection. Defaults to true when any eligible target has an explicit type.",
+    },
+  },
+};
 const architectureSearchSchema = {
   type: "object",
   description:
@@ -20,6 +55,11 @@ const architectureSearchSchema = {
   properties: {
     budget: { type: "integer", minimum: 1 },
     maxArchitectures: { type: "integer", minimum: 1 },
+    independent: {
+      type: "boolean",
+      description:
+        "Evaluate each move separately alongside the active system. For synthesized candidates supply only name and routes in each move. The default also explores combinations.",
+    },
     stress: {
       type: "boolean",
       description: "Include the saved problem stress plan.",
@@ -42,12 +82,13 @@ export const architectureQuerySchema = {
   additionalProperties: false,
   required: ["problem"],
   description:
-    "Discover options.system with models, ports, edges, current rules and issues, plus substitutes and scenario routes for a saved problem. Add routes to preview a proposal or scenario to compare an existing alternative against the active design. Optionally inspect a zero-based grid index. Use search separately to find the combined Pareto frontier.",
+    "Discover options.system with models, ports, edges, current rules and issues, plus substitutes and scenario routes for a saved problem. Add routes to preview a proposal or scenario to compare an existing alternative against the active design. Optionally inspect a zero-based grid index. Use synthesis to generate systems or search to find the combined Pareto frontier. Each is a separate read.",
   properties: {
     problem: id,
     routes: architectureRoutesSchema,
     scenario: id,
     search: architectureSearchSchema,
+    synthesis: synthesisSchema,
     index: { type: "integer", minimum: 0 },
   },
   not: { required: ["routes", "scenario"] },
@@ -59,20 +100,21 @@ export const architectureQuerySchema = {
         { required: ["scenario"] },
       ],
     },
-    {
+    ...["search", "synthesis"].map((key) => ({
       anyOf: [
-        { not: { required: ["search"] } },
+        { not: { required: [key] } },
         {
           not: {
             anyOf: [
-              { required: ["routes"] },
-              { required: ["scenario"] },
-              { required: ["index"] },
-            ],
+              "routes",
+              "scenario",
+              "index",
+              key === "search" ? "synthesis" : "search",
+            ].map((other) => ({ required: [other] })),
           },
         },
       ],
-    },
+    })),
   ],
 };
 const number = { type: "number" };

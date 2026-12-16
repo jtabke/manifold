@@ -22,6 +22,12 @@ export type {
   ArchitectureSearchOptions,
   ArchitectureSearchResult,
 } from "./regions/architectureSearch.ts";
+export type {
+  SynthesisPlan,
+  SynthesisOptions,
+  SynthesisCandidate,
+  SynthesisResult,
+} from "./regions/systemSynthesis.ts";
 export type { ArchitectureQuery } from "./regions/architectureQuery.ts";
 import type { ModelSource } from "./regions/authoredModels.ts";
 export type { ModelSource } from "./regions/authoredModels.ts";

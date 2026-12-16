@@ -1,3 +1,4 @@
+import { synthesizeSystems, type SynthesisPlan } from "./systemSynthesis.ts";
 import type { SystemSpec } from "./systemGraph.ts";
 import type { Page } from "./document.ts";
 import {
@@ -19,10 +20,25 @@ export type ArchitectureQuery = { problem: string } & (
       scenario?: never;
       index?: number;
       search?: never;
+      synthesis?: never;
     }
-  | { scenario: string; routes?: never; index?: number; search?: never }
+  | {
+      scenario: string;
+      routes?: never;
+      index?: number;
+      search?: never;
+      synthesis?: never;
+    }
   | {
       search: ArchitectureSearch;
+      synthesis?: never;
+      scenario?: never;
+      routes?: never;
+      index?: never;
+    }
+  | {
+      synthesis: SynthesisPlan;
+      search?: never;
       scenario?: never;
       routes?: never;
       index?: never;
@@ -99,13 +115,41 @@ export function inspectArchitecture(page: Page, raw: unknown) {
     Array.isArray(raw) ||
     Object.keys(raw).some(
       (key) =>
-        !["problem", "routes", "scenario", "index", "search"].includes(key),
+        ![
+          "problem",
+          "routes",
+          "scenario",
+          "index",
+          "search",
+          "synthesis",
+        ].includes(key),
     )
   )
     throw Error("Choose a saved problem with optional routes or scenario.");
   const query = raw as Record<string, unknown>;
   const problem = id(query.problem),
     active = page.active;
+  if (Object.hasOwn(query, "synthesis")) {
+    if (
+      ["routes", "scenario", "index", "search"].some((k) =>
+        Object.hasOwn(query, k),
+      )
+    )
+      throw Error(
+        "Run system synthesis separately from architecture previews and searches.",
+      );
+    return {
+      problem,
+      active,
+      options: null,
+      comparison: null,
+      synthesis: synthesizeSystems(
+        page,
+        problem,
+        query.synthesis as SynthesisPlan,
+      ),
+    };
+  }
   if (Object.hasOwn(query, "search")) {
     if (["routes", "scenario", "index"].some((k) => Object.hasOwn(query, k)))
       throw Error(

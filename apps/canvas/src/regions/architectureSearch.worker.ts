@@ -5,12 +5,21 @@ import {
   type ArchitectureSearchResult,
 } from "./architectureSearch.ts";
 
-export type SearchPlan = {
+import {
+  synthesizeSystems,
+  type SynthesisPlan,
+  type SynthesisResult,
+} from "./systemSynthesis.ts";
+
+export type SearchTask =
+  | { search: ArchitectureSearch }
+  | { synthesis: SynthesisPlan };
+export type SearchPlan = SearchTask & {
   page: Page;
   problem: string;
-  search: ArchitectureSearch;
 };
 export type SearchReply =
+  | { synthesis: SynthesisResult }
   | { completed: number }
   | { result: ArchitectureSearchResult }
   | { error: string };
@@ -18,6 +27,12 @@ export type SearchReply =
 self.onmessage = ({ data }: MessageEvent<SearchPlan>) => {
   const send = (reply: SearchReply) => self.postMessage(reply);
   try {
+    if ("synthesis" in data) {
+      send({
+        synthesis: synthesizeSystems(data.page, data.problem, data.synthesis),
+      });
+      return;
+    }
     const result = searchArchitectures(
       data.page,
       data.problem,

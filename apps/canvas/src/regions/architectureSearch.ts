@@ -1,6 +1,8 @@
+import { synthesisOptions, type SynthesisOptions } from "./systemSynthesis.ts";
 import { adaptiveCapacity, evaluateAdaptiveDesign } from "./adaptiveDesign.ts";
 import {
   architectureOptions,
+  routeKey,
   selectedProblem,
   trialPage,
   disconnectedDrivers,
@@ -27,8 +29,10 @@ export type ArchitectureSearch = {
   maxArchitectures: number;
   stress?: boolean;
   moves?: ArchitectureMove[];
+  independent?: boolean;
 };
 export type ArchitectureSearchOptions = {
+  synthesis: SynthesisOptions;
   moves: ArchitectureMove[];
   capacity: number;
   stressCapacity?: number;
@@ -61,14 +65,6 @@ export type ArchitectureSearchResult = {
   frontier: { run: number; point: DesignPoint }[];
   truncated: boolean;
 };
-function fingerprint(routes: ArchitectureRoute[]) {
-  return JSON.stringify(
-    routes
-      .map((r) => [r.target, r.source])
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-  );
-}
-
 type Options = ReturnType<typeof architectureOptions>;
 
 // Only change components on the path to an objective or a requirement.
@@ -86,7 +82,7 @@ function discover(page: Page, problem: string, options: Options) {
   function add(name: string, edges: ArchitectureRoute[]) {
     const routes = edges.filter((r) => direct(r.target) !== r.source);
     if (!routes.length) return;
-    const key = fingerprint(routes);
+    const key = routeKey(routes);
     if (!moves.has(key)) moves.set(key, { name, routes });
   }
   for (const swap of options.swaps) {
@@ -158,6 +154,7 @@ export function architectureSearchOptions(
     space = capacitySpace(saved),
     stress = saved.stress;
   return {
+    synthesis: synthesisOptions(page, problem, options),
     moves: discover(page, problem, options),
     capacity: adaptiveCapacity(space),
     ...(stress ? { stressCapacity: adaptiveCapacity(space, stress) } : {}),
@@ -206,7 +203,11 @@ function checkedMoves(moves: ArchitectureMove[], options: Options) {
 // Breadth first over unique sets of edges. Expanding with *every* move
 // keeps combinations reachable even if two different bundles coincide.
 // Generate only through the requested prefix and one lookahead for coverage.
-function* proposals(options: Options, moves: ArchitectureMove[]) {
+function* proposals(
+  options: Options,
+  moves: ArchitectureMove[],
+  independent = false,
+) {
   const queue: ArchitectureMove[] = [{ name: options.label, routes: [] }];
   const seen = new Set<string>();
   yield queue[0];
@@ -222,7 +223,7 @@ function* proposals(options: Options, moves: ArchitectureMove[]) {
       const extra = move.routes.filter((r) => !sources.has(r.target));
       if (!extra.length) continue;
       const routes = [...base.routes, ...extra],
-        key = fingerprint(routes);
+        key = routeKey(routes);
       if (seen.has(key)) continue;
       seen.add(key);
       const candidate = {
@@ -230,7 +231,7 @@ function* proposals(options: Options, moves: ArchitectureMove[]) {
         routes,
       };
       yield candidate;
-      queue.push(candidate);
+      if (!independent) queue.push(candidate);
     }
   }
 }
@@ -244,13 +245,24 @@ export function searchArchitectures(
   const saved = selectedProblem(page, problem),
     { space } = saved;
   if (
-    !fields(search, ["budget", "maxArchitectures", "stress", "moves"]) ||
+    !fields(search, [
+      "budget",
+      "maxArchitectures",
+      "stress",
+      "moves",
+      "independent",
+    ]) ||
     !Number.isSafeInteger(search.maxArchitectures) ||
     search.maxArchitectures < 1
   )
     throw Error(
       "Choose a positive integer architecture count and a budget per architecture.",
     );
+  if (
+    search.independent !== undefined &&
+    typeof search.independent !== "boolean"
+  )
+    throw Error("Use a boolean independent flag for complete alternatives.");
   if (
     search.stress !== undefined &&
     (typeof search.stress !== "boolean" || (search.stress && !saved.stress))
@@ -301,7 +313,11 @@ export function searchArchitectures(
     return frontier.map((i) => entries[i]);
   }
   let truncated = false;
-  for (const { name, routes } of proposals(options, moves)) {
+  for (const { name, routes } of proposals(
+    options,
+    moves,
+    search.independent,
+  )) {
     if (runs.length >= search.maxArchitectures) {
       truncated = true;
       break;

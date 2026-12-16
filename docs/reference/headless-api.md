@@ -63,7 +63,7 @@ to an open browser tab. Export returns the same native archive format used by th
 | `keepDesignPoint(plot, index, name, expectedDocumentId)` | Check a grid index, save its variable assignments in a named scenario and return the scenario ID. |
 | `models()` | Discover all current scalar model instances with public input/output metadata and computation requests. |
 | `worksheetComponents()` | Discover `documentId`, reusable `items` with revisions and compatible binding choices, `unavailable` reasons, and `placed` worksheet models with origin records. |
-| `architecture(query)` | Read `documentId`, `active` and model connection options for `{problem}`. Include `routes` or `scenario` for a comparison, or `search` to optimize combinations without editing. |
+| `architecture(query)` | Read `documentId`, `active` and model connection options for `{problem}`. Include `routes` or `scenario` for a comparison, `synthesis` to generate systems or `search` to optimize them without editing. |
 | `setSystemGraph(problem, spec, expectedDocumentId)` | Replace the saved problem’s port types, model relationships and conditional inputs. Returns the problem ID. |
 | `saveArchitecture(request, expectedDocumentId)` | Save and activate a named scenario with `{problem,name,routes,inputs?,stress?}`. Returns the new scenario ID. |
 | `selectScenario(scenario, expectedDocumentId)` | Activate an existing scenario by ID, including `original`. |
@@ -177,9 +177,18 @@ read the paired results for a zero-based grid point. Pass the reviewed
 scenario with `edits.selectScenario(previousId)` if the new design should
 remain inactive.
 
+To [generate systems](cli.md#generate-systems), inspect `options.synthesis`
+for targets and components. Call
+`workspace.architecture({problem, synthesis: {budget: 256}})` and review
+`synthesis.candidates`, `rejected` and `truncated`. The headless entry point
+exports `SynthesisOptions`, `SynthesisPlan`, `SynthesisCandidate` and
+`SynthesisResult`. To test feasibility, pass the reviewed candidates as
+`moves` with only `name` and `routes` and set `independent: true` in a search.
+
 To [search architectures](cli.md#search-architectures), call
 `workspace.architecture({problem, search: {budget, maxArchitectures}})`.
-The exported `ArchitectureSearch` accepts optional `stress` and `moves`.
+The exported `ArchitectureSearch` accepts optional `stress`, `moves` and
+`independent`. Set `independent` to true to skip combinations of moves.
 Read `search.runs` and `search.frontier`. For a reviewed frontier row, use
 `search.runs[row.run].routes`, `row.point.inputs` and the same stress flag
 in the request to `saveArchitecture`. Empty routes keep exact input values

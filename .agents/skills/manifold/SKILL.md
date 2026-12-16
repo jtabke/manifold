@@ -63,8 +63,15 @@ or recovering errors. For TypeScript integrations use the
    excludes, alternative) and `variables` in base units for adjustable ports.
    Three empty arrays clear the rules. Check each search run’s `variables`.
    Paired checks compare systems with matching variable sets.
+   To generate systems, inspect `options.synthesis.targets` and `components`.
+   Pass `{budget:256,targets?,required?,typedOnly?}` to `--synthesize FILE` or
+   `architecture.synthesis`. By default explore wired or typed inputs and
+   require typed connections if any eligible target has a type. Check
+   `synthesis.truncated`, `rejected` and `candidates` (live lists use `items`).
+   Review paths and untyped connections. To test feasibility, search with
+   `independent:true` and only each reviewed `name` and `routes` in `moves`.
    For combinations, review `options.moves`. Pass `--search FILE` with
-   `{budget,maxArchitectures,stress?,moves?}` or use `architecture.search`.
+   `{budget,maxArchitectures,stress?,moves?,independent?}` or use `architecture.search`.
    Use a per-system budget within `options.capacity` or `stressCapacity` with
    a saved stress plan. Supplying moves replaces discovery. Check truncation,
    failed runs and disconnected inputs. For a reviewed `search.frontier` row

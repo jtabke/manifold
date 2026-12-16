@@ -33,6 +33,14 @@ import {
 } from "./designSpace.ts";
 
 export type ArchitectureRoute = { target: string; source: string };
+export function routeKey(routes: ArchitectureRoute[]) {
+  return JSON.stringify(
+    routes
+      .map((r) => [r.target, r.source])
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
+}
+
 export type ArchitectureRequest = {
   problem: string;
   name: string;

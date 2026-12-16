@@ -114,6 +114,13 @@ allowed substitutes or vary inputs specific to a component. Propose
 `setSystemGraph` with `problem` and the complete `spec`. Review `issues`
 and the variables used for each architecture.
 
+To [generate systems](../reference/cli.md#generate-systems), inspect
+`options.synthesis` for eligible inputs and models. Pass `{"budget":256}` in
+a file to `--synthesize` or as `architecture.synthesis` in `inspect_canvas`.
+Review candidate paths, untyped connections, rejection reasons and coverage.
+Test feasibility with a separate search using `independent: true` and only
+the `name` and `routes` of each reviewed candidate in `moves`.
+
 To [search combinations](../reference/cli.md#search-architectures), inspect
 `options.moves` first. Pass a JSON file with `budget` and `maxArchitectures`
 to `--search` or use `architecture.search` in `inspect_canvas`. Review failed

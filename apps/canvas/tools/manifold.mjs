@@ -13,6 +13,8 @@ Usage: manifold <command> [workspace.json] [options]
   worksheet FILE [--region ID] [--compact]  Inspect worksheet source and derived values
   architecture FILE --problem ID [--routes FILE|--scenario ID] [--index N]
                                        Inspect ports and swaps, preview a route array or compare a scenario
+  architecture FILE --problem ID --synthesize FILE
+                                       Generate component paths for the saved goals and requirements
   architecture FILE --problem ID --search FILE
                                        Optimize across component combinations and report a shared Pareto frontier
   worksheet-components FILE            List reusable models, ports and compatible worksheet sources
@@ -54,7 +56,14 @@ function parse(args) {
     inspect: ["compact"],
     worksheet: ["region", "compact"],
     "worksheet-components": [],
-    architecture: ["problem", "routes", "scenario", "index", "search"],
+    architecture: [
+      "problem",
+      "routes",
+      "scenario",
+      "index",
+      "search",
+      "synthesize",
+    ],
     "design-space": [
       "plot",
       "problem",
@@ -116,6 +125,16 @@ function parse(args) {
   };
   for (const name of required[command] ?? [])
     if (!options[name]) fail(`Missing --${name}`);
+  if (
+    options.synthesize &&
+    (options.routes ||
+      options.scenario ||
+      options.index !== undefined ||
+      options.search)
+  )
+    fail(
+      "Use --synthesize separately from --routes, --scenario, --index and --search.",
+    );
   if (
     options.search &&
     (options.routes || options.scenario || options.index !== undefined)
@@ -341,27 +360,19 @@ async function main() {
         break;
       }
       case "architecture": {
-        const { problem, scenario, routes, search } = options;
+        const { problem, scenario, routes, search, synthesize } = options;
+        const readPlan = async (path) =>
+          jsonFile(
+            await readBoundedText(resolve(path), MAX_CANVAS_FILE_BYTES),
+            path,
+          );
         data = workspace.architecture({
-          ...(search
-            ? {
-                search: jsonFile(
-                  await readBoundedText(resolve(search), MAX_CANVAS_FILE_BYTES),
-                  search,
-                ),
-              }
-            : {}),
-          ...(options.index !== undefined ? { index: options.index } : {}),
           problem,
+          ...(synthesize ? { synthesis: await readPlan(synthesize) } : {}),
+          ...(search ? { search: await readPlan(search) } : {}),
+          ...(options.index !== undefined ? { index: options.index } : {}),
           ...(scenario ? { scenario } : {}),
-          ...(routes
-            ? {
-                routes: jsonFile(
-                  await readBoundedText(resolve(routes), MAX_CANVAS_FILE_BYTES),
-                  routes,
-                ),
-              }
-            : {}),
+          ...(routes ? { routes: await readPlan(routes) } : {}),
         });
         break;
       }

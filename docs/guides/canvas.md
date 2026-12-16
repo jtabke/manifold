@@ -1790,6 +1790,44 @@ and operating limits. Current worksheet scores can still be inspected when
 the graph reports a conflict. Standard parameter studies vary their existing
 axes. Use architecture search for the additional component-specific ranges.
 
+## Generate systems
+
+Suppose a pump upgrade needs a controller and the battery must supply both
+the controller and a line loss. Place those components on the worksheet.
+Leave the new inputs at representative values so their equations resolve.
+In the saved problem, label the ports by signal and record that the upgrade
+requires the controller. For example, classify the motor output and controller
+input as electrical power, the controller output and line input as controlled
+load, and the line output and battery input as electrical power.
+
+1. Start from the original scenario. In **Design Explorer** choose
+   **Search architectures → Generate systems**.
+2. Select the battery load input. For a connected input, the generator keeps
+   its upstream signal and looks for intermediate components. For a literal
+   input, it looks for compatible sources. With several inputs selected,
+   proposals can address one or more. Choose **Required components** to insist
+   that specific models contribute to a goal or requirement.
+3. Choose **Build proposals**. Review each path, any accompanying substitutions
+   and the exact connections. A motor → controller → line → battery path can
+   now appear even when none of the new components were wired in advance.
+   Other inputs retain their worksheet settings unless a proposal changes them.
+4. Select the systems worth testing. **Optimize selected** evaluates the active
+   system and each selected design independently. Review the combined Pareto
+   frontier and **Save and activate** a result to keep its wiring and inputs
+   in one undoable scenario.
+
+Connected inputs and inputs with explicit types start selected. Select
+unlabeled literals deliberately. Matching type labels are required by default
+when any eligible input has a type. Turning this off allows missing labels
+while still enforcing units and rejecting conflicting types. Review the
+physical meaning of every connection, especially unlabeled ones.
+
+Generation steps count partial paths and proposed systems. Increase this
+budget if exploration stopped early. The adaptive sample budget separately
+controls how thoroughly each system is tuned. The generator uses placed
+worksheet models and follows their existing equations. It cannot discover a
+component absent from the worksheet or establish physical validity.
+
 ## Search across architectures
 
 Open a saved problem with worksheet models in **Design Explorer** and choose

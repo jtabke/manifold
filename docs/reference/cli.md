@@ -53,7 +53,8 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `worksheet-components` | `FILE` | Reusable scalar instances with port choices, unavailable instances, and previously placed worksheet copies. |
 | `architecture` | `FILE --problem ID [--routes FILE \| --scenario ID] [--index N]` | Discover worksheet model connections or compare a trial or saved scenario against the active design. |
-| `architecture` | `FILE --problem ID --search FILE` | Optimize combinations of component changes across a shared set of goals. |
+| `architecture` | `FILE --problem ID --synthesize FILE` | Generate candidate connections between worksheet components. |
+| `architecture` | `FILE --problem ID --search FILE` | Optimize separate systems or combinations of component changes across shared goals. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. |
 | `validate` | `FILE [--strict]` | Admission/content report; strict mode exits 3 when issues exist. |
@@ -362,6 +363,44 @@ assumptions and connections. Use `{"operation":"selectScenario","scenario":"orig
 to switch back to Original. Either operation accepts earlier creation aliases
 for IDs, including component ports in routes and `$drive` as a scenario ID.
 
+## Generate systems
+
+Use `architecture FILE --problem ID` to find eligible input IDs under
+`options.synthesis.targets` and model IDs under `options.synthesis.components`.
+Run `architecture FILE --problem ID --synthesize plan.json` to preview new
+connections. Start with `{"budget":256}`. To explore paths through a specific
+component, substitute IDs from discovery into the following plan.
+
+```json
+{
+  "budget": 256,
+  "targets": ["battery-load-input"],
+  "required": ["recovery-model"],
+  "typedOnly": true
+}
+```
+
+- `budget` is a positive integer. Exploring a partial path, a complete system
+  or a combination can each consume a step. Check `synthesis.examined` and
+  increase the budget if `synthesis.truncated` is true.
+- `targets` selects one or more eligible inputs. Each candidate uses at least
+  one selected input. Omitting this list explores wired and explicitly typed
+  inputs. Include a literal input without a type explicitly to explore it.
+- `required` lists models that must all contribute to each candidate. Omit it
+  or pass an empty list to allow any combination.
+- `typedOnly` requires explicit matching signal types at both ends of each new
+  connection. It defaults to true when any eligible target has a type. Set
+  it to false to also explore connections missing labels.
+
+Review `synthesis.candidates` and the counts by reason in `synthesis.rejected`.
+Each path runs from the original upstream region, or a compatible model output
+for a literal input, through the model IDs in `via` to the target input.
+Check `active` model IDs, `untyped` connection counts and the full `routes`
+for additional substitutions. A valid connection can still fail a design
+requirement. Test feasibility in a separate [search](#search-architectures).
+Copy just the `name` and `routes` of each reviewed candidate into `moves`, set
+`independent` to true and allow one extra architecture for the active design.
+
 ## Search architectures
 
 Use `architecture FILE --problem ID` and inspect `options.moves`. Each move
@@ -387,8 +426,10 @@ like this one, choosing a budget within `options.capacity`.
 - Omit `moves` for discovery. To specify which changes can be combined, pass
   `moves` as an array of `{name,routes}` objects in the discovery format.
   An empty array evaluates the active system only. Use the same region IDs as
-  for route previews. Run `--search` separately from `--routes`, `--scenario`
-  and `--index`.
+  for route previews. Run `--search` separately from `--routes`, `--scenario`,
+  `--index` and `--synthesize`.
+- Set `"independent": true` to optimize each supplied or discovered move
+  separately alongside the active system. The default also tries combinations.
 
 Inspect `search.goals` for score directions, targets and saved limits. In
 `search.runs`, the active design comes first. Review each run's `error` and
