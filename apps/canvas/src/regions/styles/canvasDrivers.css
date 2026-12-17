@@ -1,0 +1,87 @@
+.er-app .ld.canvas-drivers {
+  position: static;
+  flex: none;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  & button,
+  & .cd-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  & button {
+    justify-content: center;
+    gap: 4px;
+  }
+  & strong {
+    font-size: 13px;
+    font-weight: 600;
+  }
+  & .cd-title button {
+    margin-left: auto;
+    color: var(--canvas-muted);
+  }
+  & .cd-find {
+    margin: 6px 0;
+  }
+  & .cd-find input {
+    flex: 1;
+  }
+  & .cd-axis,
+  & .cd-other {
+    border-top: 1px solid var(--canvas-border);
+    padding-block: 8px 4px;
+  }
+  & .cd-line :is(strong, small, span) {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  & .cd-line strong {
+    flex: 1;
+    text-align: left;
+    color: var(--canvas-text);
+  }
+  & .cd-axis small {
+    max-width: 22%;
+  }
+  & .cd-axis input[type="number"] {
+    width: 28%;
+  }
+  & .cd-axis button {
+    flex: 0 0 64px;
+    padding-inline: 2px;
+    color: var(--canvas-muted);
+  }
+  & .cd-axis button:is(:hover, [aria-pressed="true"]) {
+    color: var(--canvas-accent);
+  }
+  & .cd-bounds input {
+    flex: 1;
+  }
+  & .cd-bounds [data-edge] {
+    color: var(--canvas-warning);
+    font-weight: 600;
+  }
+  & .cd-bounds button {
+    font-size: 11.5px;
+  }
+  & .cd-review {
+    padding-inline: 0;
+    gap: 8px;
+    color: var(--canvas-muted);
+  }
+  & .cd-review strong {
+    font-size: 12px;
+  }
+  & .cd-review span {
+    color: var(--canvas-text);
+    max-width: 35%;
+  }
+  & .ld-branch-assumptions {
+    margin-block: 4px 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
