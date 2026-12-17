@@ -29,6 +29,7 @@ type Props = Field & {
   cursor: Position;
   pin?: Position;
   finding?: Position;
+  overlay?: Position[];
   move: (x: number, y: number) => void;
 };
 
@@ -152,6 +153,7 @@ export function LiveDesignMap({
   cursor,
   pin,
   finding,
+  overlay,
   move,
 }: Props) {
   const horizontal = linkedScale(x.low, x.high, false)!;
@@ -280,6 +282,21 @@ export function LiveDesignMap({
         }}
       >
         <Samples size={size} cells={cells} better={better} />
+        {overlay && (
+          <svg
+            className="ldm-matches ldm-overlay"
+            aria-hidden="true"
+            fill="none"
+            stroke="var(--canvas-accent)"
+            opacity=".8"
+          >
+            {overlay.map(([u, v], i) => {
+              if (!horizontal.contains(u) || !vertical.contains(v)) return null;
+              const { left, top } = position([u, v]);
+              return <circle key={i} cx={left} cy={top} r="4" />;
+            })}
+          </svg>
+        )}
         <svg aria-hidden="true" className="ldm-guides">
           <line x1={here.left} x2={here.left} y2="100%" />
           <line y1={here.top} y2={here.top} x2="100%" />
