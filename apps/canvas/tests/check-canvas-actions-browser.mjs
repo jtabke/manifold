@@ -167,13 +167,25 @@ try {
       name: "Original",
       exact: true,
     });
-    const scenarioBounds = await originalButton.boundingBox();
+    const scenarioBounds = await page
+      .getByRole("group", { name: "Design scenarios", exact: true })
+      .boundingBox();
     const drawingBounds = await page
       .locator(".drawing-toolbar-host")
       .boundingBox();
-    expect(scenarioBounds.y + scenarioBounds.height).toBeLessThanOrEqual(
-      drawingBounds.y,
-    );
+    if (width === 1440) {
+      expect(scenarioBounds.x + scenarioBounds.width).toBeLessThanOrEqual(
+        drawingBounds.x,
+      );
+      expect(scenarioBounds.y + scenarioBounds.height / 2).toBeCloseTo(
+        drawingBounds.y + drawingBounds.height / 2,
+        0,
+      );
+    } else {
+      expect(scenarioBounds.y + scenarioBounds.height).toBeLessThanOrEqual(
+        drawingBounds.y,
+      );
+    }
     await originalButton.click();
 
     await power.click({ button: "right", position: { x: 400, y: 25 } });
