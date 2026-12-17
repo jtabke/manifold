@@ -44,6 +44,7 @@ const names = [
   "check-json-canvas-export.mjs",
   "check-agent-cli.mjs",
   "check-design-space-cli.mjs",
+  "check-design-problem-cli.mjs",
   "check-design-space.mjs",
   "check-design-pareto.mjs",
   "check-design-explorer.mjs",
@@ -321,7 +322,9 @@ export const checks = names.map((name) => {
   // These acceptance checks launch dozens of real CLI processes. Keep each
   // process timeout and give the whole sequence a shared two-minute budget.
   const cliSequence =
-    name === "check-agent-cli.mjs" || name === "check-design-space-cli.mjs";
+    name === "check-agent-cli.mjs" ||
+    name === "check-design-space-cli.mjs" ||
+    name === "check-design-problem-cli.mjs";
   return {
     name,
     mode,

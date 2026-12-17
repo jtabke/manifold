@@ -207,7 +207,11 @@ try {
         (check) => check.diagnostic,
       ),
     );
-    for (const name of ["check-agent-cli.mjs", "check-design-space-cli.mjs"])
+    for (const name of [
+      "check-agent-cli.mjs",
+      "check-design-space-cli.mjs",
+      "check-design-problem-cli.mjs",
+    ])
       assert.equal(checks.find((c) => c.name === name).timeoutMs, 120000);
     assert.equal(
       checks.find((c) => c.name === "check-math.mjs").timeoutMs,
