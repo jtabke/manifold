@@ -44,8 +44,11 @@ await withCanvasBrowser(async (browser) => {
   const result = button("Inspect model output b");
   await expect(result).toContainText("8 m");
   const reading = await result.boundingBox();
-  await card.hover();
+  const heading = card.getByRole("heading", { name: "Span" });
+  const titleBounds = await heading.boundingBox();
+  await heading.hover();
   await expect(tools).toHaveCSS("opacity", "1");
+  expect(await heading.boundingBox()).toEqual(titleBounds);
   expect(await result.boundingBox()).toEqual(reading);
   await page.mouse.move(5, 5);
   await expect(tools).toHaveCSS("opacity", "0");

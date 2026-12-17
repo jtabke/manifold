@@ -128,7 +128,8 @@ export function canvasTools(
             type: "string",
             minLength: 1,
             maxLength: 160,
-            description: "Worksheet, plot, model or live view ID. Read relations.items to trace sources, dependents, shared output views, and containing models.",
+            description:
+              "Worksheet, plot, model or live view ID. Read relations.items to trace sources, dependents, shared output views, and containing models.",
           },
           liveView: {
             description:
