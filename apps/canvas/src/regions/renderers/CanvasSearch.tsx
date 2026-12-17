@@ -579,6 +579,7 @@ function Experiment({
             key={drivers}
             {...{ page, problem, request, change }}
             solved={point?.inputs}
+            pin={view.pin}
             initial={drivers}
             close={() => open(undefined)}
             branch={(settings, live) => commit("fork", { settings, live })}

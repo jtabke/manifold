@@ -42,6 +42,7 @@ await withCanvasBrowser(async (browser) => {
   await waitFor(field("Drag goal"));
   const snapshot = await read();
   const base = await score.innerText();
+  await click("Pin design");
   await field("Horizontal variable").selectOption(height);
   await expect(field("Vertical variable")).toHaveValue(width);
   await field("Horizontal variable").selectOption(width);
@@ -55,6 +56,14 @@ await withCanvasBrowser(async (browser) => {
   await click("Auto-size height");
   await waitFor(field("Probe curve"));
   await click("Auto-size height");
+  await click("Edit range for width");
+  await field("Max width").fill("1");
+  await click("Create branch");
+  await expect(first.getByRole("alert")).toContainText("increasing bounds");
+  await field("Max width").fill("40");
+  await field("Min width").fill("31");
+  await click("Create branch");
+  await expect(first.getByRole("alert")).toContainText("pinned value");
   await click("Close drivers");
   await waitFor(field("Design field"));
   await expect.poll(read).toEqual(snapshot);

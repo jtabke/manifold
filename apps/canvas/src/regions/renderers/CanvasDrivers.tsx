@@ -27,6 +27,7 @@ type Props = {
   page: Page;
   problem: EngineeringProblem;
   request: LiveRequest;
+  pin?: LiveRequest["inputs"];
   solved?: LiveRequest["inputs"];
   change: (live: LiveRequest) => void;
   branch: (settings: EngineeringProblemSettings, live: LiveRequest) => void;
@@ -47,6 +48,7 @@ export function CanvasDrivers({
   problem,
   request,
   solved,
+  pin,
   change,
   branch,
   initial,
@@ -99,6 +101,7 @@ export function CanvasDrivers({
           problem={problem}
           request={request}
           solved={solved}
+          pin={pin}
           initialFilter={review}
           branch={branch}
           close={() => open(undefined)}

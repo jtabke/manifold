@@ -80,6 +80,13 @@
     color: var(--canvas-text);
     max-width: 35%;
   }
+  & .ld-branch-fields .ld-row label {
+    overflow-wrap: normal;
+    flex-wrap: wrap;
+    & input[type="number"] {
+      flex: 1 1 72px;
+    }
+  }
   & .ld-branch-assumptions {
     margin-block: 4px 0;
     grid-template-columns: minmax(0, 1fr);
