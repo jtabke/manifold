@@ -25,9 +25,10 @@
 @media (hover: hover) and (pointer: fine) {
   .nm-object:not([data-dashboard], .is-system-exterior) {
     & > header {
+      position: relative;
       display: grid;
-      grid-template-columns: auto auto minmax(0, 1fr) auto;
-      gap: 5px;
+      grid-template-columns: auto auto minmax(0, 1fr);
+      gap: 6px;
     }
     & > header h2 {
       grid-area: 1 / 3;
@@ -36,16 +37,31 @@
       text-overflow: ellipsis;
     }
     & .nm-header-actions {
-      grid-area: 1 / 4;
+      position: absolute;
+      right: -6px;
+      top: 50%;
+      transform: translateY(-50%);
       display: flex;
       align-items: center;
       gap: 2px;
+      padding: 2px 4px;
+      border-radius: 6px;
+      background: color-mix(
+        in srgb,
+        var(--canvas-surface, #161b26) 92%,
+        transparent
+      );
+      border: 1px solid
+        color-mix(in srgb, var(--canvas-border, #2b3447) 75%, transparent);
+      backdrop-filter: blur(6px);
+      z-index: 3;
     }
     &:not(:hover, :focus-within, .is-selected) {
       & .nm-header-actions,
       & .nm-fold-toggle,
       & .nm-outputs > div > button:last-child {
         opacity: 0;
+        pointer-events: none;
       }
     }
     &:is(.is-selected, :focus-within)
@@ -65,11 +81,95 @@
   }
 }
 .nm-object h2 {
-  font-size: 18px;
+  font-size: 16.5px;
   font-weight: 600;
   margin: 0;
   flex: 1;
   overflow-wrap: anywhere;
+}
+
+/* Tactile Blender-style input/output wire sockets on subsystem blocks */
+.nm-wire-socket {
+  width: 11px;
+  height: 11px;
+  min-width: 11px;
+  padding: 0 !important;
+  border-radius: 50%;
+  border: 2px solid
+    color-mix(in srgb, var(--canvas-accent, #38bdf8) 72%, transparent);
+  background: var(--canvas-bg, #0d1117);
+  cursor: crosshair;
+  flex: none;
+  transition:
+    transform 0.12s ease,
+    background 0.12s ease,
+    box-shadow 0.12s ease,
+    border-color 0.12s ease;
+  &:hover {
+    transform: scale(1.32);
+    background: var(--canvas-accent, #38bdf8);
+    box-shadow: 0 0 0 3px
+      color-mix(in srgb, var(--canvas-accent, #38bdf8) 28%, transparent);
+  }
+}
+.nm-wire-in {
+  margin-right: 4px;
+  border-color: color-mix(in srgb, #34d399 75%, transparent);
+  &[data-wire-compat="ok"] {
+    background: #34d399;
+    border-color: #34d399;
+    transform: scale(1.35);
+    box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.35);
+  }
+  &[data-wire-compat="bad"] {
+    border-color: #fb7185;
+    opacity: 0.45;
+  }
+}
+.nm-wire-out {
+  margin-left: 6px;
+  border-color: color-mix(in srgb, #38bdf8 80%, transparent);
+  background: color-mix(in srgb, #38bdf8 25%, var(--canvas-bg, #0d1117));
+}
+.nm-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.nm-wire-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 60;
+}
+.nm-wire-tooltip {
+  position: fixed;
+  pointer-events: none;
+  z-index: 61;
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: color-mix(
+    in srgb,
+    var(--canvas-surface, #111827) 95%,
+    transparent
+  );
+  border: 1px solid
+    color-mix(in srgb, var(--canvas-accent, #38bdf8) 55%, transparent);
+  color: var(--canvas-text, #e2e8f0);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  &[data-compat="ok"] {
+    border-color: #34d399;
+    color: #34d399;
+  }
+  &[data-compat="bad"] {
+    border-color: #fb7185;
+    color: #fb7185;
+  }
 }
 .er-app .nm-object button {
   font-size: 12px;

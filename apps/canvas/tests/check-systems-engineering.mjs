@@ -633,6 +633,162 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   assistant.end("arch");
 }
 
+// ============================================================================
+// 6. Scoped Physics Block Library, Side-by-Side Duplication, Auto-Tidy & Monte Carlo Yield
+// ============================================================================
+{
+  const session = new RegionSession();
+  const assistant = createCanvasAssistant(session);
+  assistant.begin("mc");
+  const call = (tool, args = {}) => assistant.tool("mc", tool, args);
+  const apply = (explanation, edits) => {
+    const prep = call("prepare_edit", {
+      explanation,
+      batch: { expectedDocumentId: session.document.id, edits },
+    });
+    assert.equal(prep.status, "pending");
+    assistant.apply(prep.id);
+    return prep;
+  };
+
+  // Discover starter physics block library via inspect_canvas
+  const lib = call("inspect_canvas", { physicsLibrary: true }).physicsLibrary;
+  assert(lib.items.length >= 6, "Expected >= 6 starter physics blocks");
+  assert(lib.items.some((b) => b.id === "rotor-hover"));
+  assert(lib.items.some((b) => b.id === "energy-store"));
+
+  // Instantiate Hover Physics + wire its live p_hover output directly into Energy Store in ONE atomic batch!
+  apply("Instantiate and wire two scoped physics blocks", [
+    {
+      operation: "instantiatePhysicsBlock",
+      templateId: "rotor-hover",
+      prefix: "tilt",
+      name: "Tiltrotor Hover",
+      at: { x: 40, y: 60 },
+      as: "hoverBlk",
+    },
+    {
+      operation: "instantiatePhysicsBlock",
+      templateId: "energy-store",
+      prefix: "batt",
+      name: "Battery Pack A",
+      bindings: { p_peak: "$hoverBlk.outputs.p_hover" },
+      at: { x: 480, y: 60 },
+      as: "energyA",
+    },
+  ]);
+
+  // Duplicate Energy Store into a live side-by-side Jet-A instance with ZERO variable collisions!
+  const modelsBefore = call("inspect_canvas", {}).worksheetModels;
+  const energyAModel = modelsBefore.find((m) => m.name === "Battery Pack A");
+  assert(energyAModel, "Expected Battery Pack A model");
+
+  apply("Duplicate Energy Store as live Jet-A peer & switch its variant", [
+    {
+      operation: "duplicateScopedModel",
+      model: energyAModel.id,
+      prefix: "jeta",
+      name: "Jet-A Store B",
+      at: { x: 920, y: 60 },
+      as: "energyB",
+    },
+    {
+      operation: "switchModelVariant",
+      model: "$energyB",
+      variant: "var-jeta",
+    },
+    {
+      operation: "tidyCanvas",
+    },
+  ]);
+
+  const projNow = project(session.state);
+  const battMass = projNow.solved.values.get("batt_m_energy")?.value;
+  const jetaMass = projNow.solved.values.get("jeta_m_energy")?.value;
+  assert(
+    Number.isFinite(battMass) && Number.isFinite(jetaMass),
+    "Both side-by-side scoped energy stores must evaluate live simultaneously",
+  );
+  assert(
+    jetaMass < battMass,
+    `Expected side-by-side Jet-A (${jetaMass.toFixed(2)} kg) < Li-Ion Battery (${battMass.toFixed(2)} kg)`,
+  );
+
+  // Reject invalid physics block template ID
+  assert.throws(() =>
+    call("prepare_edit", {
+      explanation: "Invalid physics block",
+      batch: {
+        expectedDocumentId: session.document.id,
+        edits: [
+          { operation: "instantiatePhysicsBlock", templateId: "warp-drive" },
+        ],
+      },
+    }),
+  );
+
+  // Real-time Compiled Monte Carlo Yield + Cpk + Variance Drivers + 3-Sigma Robust Opt via inspect_canvas!
+  const massReg = session.state.regions.find((r) =>
+    r.text.startsWith("tilt_gross_mass"),
+  ).id;
+  const diskReg = session.state.regions.find((r) =>
+    r.text.startsWith("tilt_disk_area"),
+  ).id;
+  const pHoverReg = session.state.regions.find((r) =>
+    r.text.startsWith("tilt_p_hover"),
+  ).id;
+  const limId = session.create({ x: 40, y: 500 });
+  session.write(limId, "tilt_p_hover <= 20 kW");
+
+  apply("Save problem + live search card for Monte Carlo yield", [
+    {
+      operation: "saveEngineeringProblem",
+      as: "mcProb",
+      name: "Hover Power Robust Study",
+      space: {
+        variables: [
+          { id: diskReg, low: 5, high: 14, steps: 7 },
+          { id: massReg, low: 90, high: 150, steps: 7 },
+        ],
+        objective: { id: pHoverReg, mode: "min" },
+        requirements: [limId],
+        cases: [],
+      },
+      limits: { [pHoverReg]: 20000 },
+    },
+    {
+      operation: "createLiveView",
+      as: "mcView",
+      view: {
+        title: "Monte Carlo Hover Study",
+        width: 580,
+        height: 440,
+        columns: 1,
+        panels: [{ id: "p-mc", kind: "search", source: "$mcProb" }],
+      },
+      at: { x: 40, y: 620 },
+    },
+  ]);
+  const mcViewId = call("inspect_canvas", {}).liveViews[0].id;
+  const mcInspected = call("inspect_canvas", {
+    liveView: {
+      id: mcViewId,
+      panel: "p-mc",
+      monteCarlo: { samples: 1500, sigmaPct: 5, seed: 7, robustOptimize: true },
+    },
+  }).liveView.search.monteCarlo;
+
+  assert.equal(mcInspected.samples, 1500);
+  assert.equal(mcInspected.compiled, true);
+  assert(mcInspected.yieldPct >= 0 && mcInspected.yieldPct <= 100);
+  assert(mcInspected.histogram.length === 20);
+  assert(mcInspected.varianceDrivers.length >= 2);
+  assert(mcInspected.mean > 0 && mcInspected.stdDev > 0);
+  assert(mcInspected.cpk !== null);
+
+  assistant.end("mc");
+}
+
 console.log(
-  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, and full agent parity).",
+  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, scoped physics block library, side-by-side duplication, auto-tidy, compiled Monte Carlo yield, and full agent parity).",
 );

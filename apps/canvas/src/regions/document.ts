@@ -9,6 +9,13 @@ import {
   type WorksheetComponentRequest,
 } from "./worksheetComponents.ts";
 import {
+  planAutoTidyCanvas,
+  planDuplicateScopedModel,
+  planInstantiatePhysicsBlock,
+  type DuplicateScopedModelRequest,
+  type InstantiatePhysicsBlockRequest,
+} from "./physicsLibrary.ts";
+import {
   planEngineeringProblemEdit,
   type EngineeringProblemEdit,
   type EngineeringProblem,
@@ -2824,6 +2831,37 @@ export class RegionSession {
       validateModels(next, []);
       staged.apply(next);
     });
+  }
+  instantiatePhysicsBlock(request: InstantiatePhysicsBlockRequest) {
+    const planned = planInstantiatePhysicsBlock(this.state, request);
+    validateModels(planned.page, []);
+    this.apply(planned.page);
+    return {
+      modelId: planned.modelId,
+      prefix: planned.prefix,
+      name: planned.name,
+      inputs: planned.inputs,
+      outputs: planned.outputs,
+      members: planned.members,
+    };
+  }
+  duplicateScopedModel(request: DuplicateScopedModelRequest) {
+    const planned = planDuplicateScopedModel(this.state, request);
+    validateModels(planned.page, []);
+    this.apply(planned.page);
+    return {
+      modelId: planned.modelId,
+      prefix: planned.prefix,
+      name: planned.name,
+      inputs: planned.inputs,
+      outputs: planned.outputs,
+      members: planned.members,
+    };
+  }
+  tidyCanvas() {
+    const planned = planAutoTidyCanvas(this.state);
+    if (planned.movedCount > 0) this.apply(planned.page);
+    return { movedCount: planned.movedCount };
   }
   makeModel(
     model: NestedModel,

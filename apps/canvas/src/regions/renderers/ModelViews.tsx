@@ -14,6 +14,7 @@ import {
   Activity,
   ArrowLeft,
   CircleCheck,
+  Copy,
   TriangleAlert,
   SquareFunction,
   ArrowUpRight,
@@ -356,6 +357,10 @@ export function ModelObject({
   followModel,
   switchVariant,
   addVariant,
+  duplicate,
+  onStartWire,
+  wireSource,
+  wireCompat,
   tone,
 }: {
   changeAppearance: AppearanceChange;
@@ -388,6 +393,10 @@ export function ModelObject({
   followModel?: (id: string) => void;
   switchVariant?: (variantId: string) => void;
   addVariant?: (name: string) => void;
+  duplicate?: () => void;
+  onStartWire?: (sourceId: string, origin: { x: number; y: number }) => void;
+  wireSource?: string;
+  wireCompat?: (targetId: string) => "ok" | "bad" | undefined;
   tone?: "available" | "required" | "both" | "condition";
 }) {
   const [addingVariant, setAddingVariant] = useState(false);
@@ -441,19 +450,38 @@ export function ModelObject({
       <small className="nm-result-label">
         {result ? portTitle(result) : "Model"}
       </small>
-      <button
-        className="nm-key-result"
-        data-quantity-id={result}
-        aria-label={
-          result
-            ? `Inspect model output ${modelLabel(page, result)}`
-            : "Enter model"
-        }
-        aria-pressed={!!result && result === highlight}
-        onClick={() => (result ? inspect(result) : enter())}
-      >
-        {result ? portValue(result) : `${model.members.length} objects`}
-      </button>
+      <div className="nm-result-row">
+        <button
+          className="nm-key-result"
+          data-quantity-id={result}
+          aria-label={
+            result
+              ? `Inspect model output ${modelLabel(page, result)}`
+              : "Enter model"
+          }
+          aria-pressed={!!result && result === highlight}
+          onClick={() => (result ? inspect(result) : enter())}
+        >
+          {result ? portValue(result) : `${model.members.length} objects`}
+        </button>
+        {result && onStartWire && !dashboard && (
+          <button
+            type="button"
+            className="nm-wire-socket nm-wire-out"
+            data-wire-source={result}
+            aria-label={`Drag wire from ${modelLabel(page, result)}`}
+            title={`Drag to wire ${modelLabel(page, result)} into another block's input`}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              onStartWire(result, {
+                x: rect.left + rect.width / 2,
+                y: rect.top + rect.height / 2,
+              });
+            }}
+          />
+        )}
+      </div>
     </>
   );
   const inputRows = (ids: string[]) =>
@@ -461,12 +489,22 @@ export function ModelObject({
       <div className="nm-brief-inputs" aria-label="Model inputs">
         {ids.map((id) => {
           const control = scrub?.(id);
+          const compat = wireSource ? wireCompat?.(id) : undefined;
           return (
             <div
               key={id}
               data-quantity-id={id}
+              data-wire-target={id}
               className={id === highlight ? "is-highlighted" : ""}
             >
+              {!dashboard && (
+                <span
+                  className="nm-wire-socket nm-wire-in"
+                  data-wire-target={id}
+                  data-wire-compat={compat}
+                  title={`Input port: ${modelLabel(page, id)} (drop a wire here to connect)`}
+                />
+              )}
               <button
                 aria-label={`Inspect model input ${modelLabel(page, id)}`}
                 onClick={() => inspect(id)}
@@ -610,6 +648,16 @@ export function ModelObject({
               onClick={openTab}
             >
               <PanelTopOpen size={15} />
+            </button>
+          )}
+          {duplicate && !dashboard && (
+            <button
+              type="button"
+              aria-label={`Duplicate scoped block ${model.name}`}
+              title="Duplicate as an independent scoped subsystem instance (no variable collisions)"
+              onClick={duplicate}
+            >
+              <Copy size={14} />
             </button>
           )}
           <button

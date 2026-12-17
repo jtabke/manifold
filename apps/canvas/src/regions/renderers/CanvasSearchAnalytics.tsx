@@ -24,6 +24,7 @@ import {
   solveParetoFrontier,
   type MultiVarFrontierResult,
 } from "../frontierSolver";
+import { runMonteCarloYield } from "../monteCarlo";
 import type { LiveRequest, LiveResult } from "../liveDesign";
 import type { Cell } from "../liveDesign.worker";
 import {
@@ -37,7 +38,7 @@ import {
 import { fmt } from "./designFormatting";
 import "../styles/searchAnalytics.css";
 
-export type SearchCardMode = "map" | "tornado" | "pareto" | "swaps";
+export type SearchCardMode = "map" | "tornado" | "pareto" | "swaps" | "yield";
 
 type Props = {
   mode: Exclude<SearchCardMode, "map">;
@@ -72,6 +73,8 @@ export function CanvasSearchAnalytics({
   onPlotAxes,
 }: Props) {
   const [tolerancePct, setTolerancePct] = useState<number>(0);
+  const [mcSigmaPct, setMcSigmaPct] = useState<number>(3);
+  const [mcSamples, setMcSamples] = useState<number>(2000);
   const [pickedAxes, setPickedAxes] = useState<string[]>([]);
   const [paretoX, setParetoX] = useState<string>();
   const [frontierRun, setFrontierRun] = useState<{
@@ -111,6 +114,18 @@ export function CanvasSearchAnalytics({
   const frontierKey = `${problem.id}:${request.objective}:${request.stress}:${paretoX ?? ""}`;
   const activeFrontier =
     frontierRun?.key === frontierKey ? frontierRun.result : undefined;
+
+  const monteCarlo = useMemo(
+    () =>
+      mode === "yield"
+        ? runMonteCarloYield(page, problem, request, {
+            samples: mcSamples,
+            sigmaPct: mcSigmaPct,
+            robustOptimize: true,
+          })
+        : undefined,
+    [mode, page, problem, request, mcSamples, mcSigmaPct],
+  );
 
   const slicePareto = useMemo(
     () =>
@@ -158,6 +173,231 @@ export function CanvasSearchAnalytics({
       return [];
     }
   }, [mode, page, problem, request, csvCatalogOptions, customOptions]);
+
+  if (mode === "yield" && monteCarlo) {
+    const mc = monteCarlo;
+    const yieldGrade =
+      mc.yieldPct >= 95 ? "high" : mc.yieldPct >= 70 ? "mid" : "low";
+    const cpkGrade =
+      mc.cpk === null
+        ? undefined
+        : mc.cpk >= 1.33
+          ? "high"
+          : mc.cpk >= 1.0
+            ? "mid"
+            : "low";
+    const maxBin = Math.max(1, ...mc.histogram.map((b) => b.count));
+    const W = 440;
+    const H = 92;
+    const padL = 10;
+    const padR = 10;
+    const padT = 13;
+    const padB = 18;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const lo = mc.min ?? 0;
+    const hi = mc.max ?? 1;
+    const span = hi - lo > 1e-12 ? hi - lo : 1;
+    const xOf = (v: number) =>
+      padL + Math.max(0, Math.min(1, (v - lo) / span)) * plotW;
+
+    return (
+      <div className="csa-panel" data-analytics-mode="yield" data-mc-panel="">
+        <div className="csa-head">
+          <span className="csa-title">
+            <Sparkles size={13} /> Monte Carlo Yield ·{" "}
+            {mc.samples.toLocaleString()} draws
+            <small>
+              ⚡ {mc.elapsedMs.toFixed(1)} ms
+              {mc.closedLoop ? " · Closed-loop" : ""}
+            </small>
+          </span>
+          <div
+            className="csa-tol"
+            role="group"
+            aria-label="1-sigma uncertainty"
+          >
+            {[2, 3, 5, 8].map((sig) => (
+              <button
+                key={sig}
+                type="button"
+                aria-pressed={mcSigmaPct === sig}
+                onClick={() => setMcSigmaPct(sig)}
+              >
+                ±{sig}% 1σ
+              </button>
+            ))}
+            {[2000, 10000].map((n) => (
+              <button
+                key={n}
+                type="button"
+                aria-pressed={mcSamples === n}
+                onClick={() => setMcSamples(n)}
+              >
+                {n / 1000}k
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="csa-mc-kpis">
+          <div className="csa-mc-kpi" data-grade={yieldGrade}>
+            <small>Pass Yield</small>
+            <strong>{mc.yieldPct.toFixed(1)}%</strong>
+          </div>
+          <div className="csa-mc-kpi" data-grade={cpkGrade}>
+            <small>Process Cpk</small>
+            <strong>{mc.cpk !== null ? mc.cpk.toFixed(2) : "—"}</strong>
+          </div>
+          <div className="csa-mc-kpi">
+            <small>Mean ± 1σ</small>
+            <strong>
+              {mc.mean !== null ? mc.mean.toFixed(2) : "—"}
+              {mc.stdDev !== null ? ` ± ${mc.stdDev.toFixed(2)}` : ""}
+            </strong>
+          </div>
+          <div className="csa-mc-kpi">
+            <small>P5 – P95</small>
+            <strong>
+              {mc.p05 !== null && mc.p95 !== null
+                ? `${mc.p05.toFixed(2)}–${mc.p95.toFixed(2)}`
+                : "—"}
+            </strong>
+          </div>
+        </div>
+
+        {mc.histogram.length > 0 && (
+          <svg
+            className="csa-mc-svg"
+            viewBox={`0 0 ${W} ${H}`}
+            aria-label={`Monte Carlo distribution of ${mc.metricName}`}
+          >
+            {mc.histogram.map((bin, i) => {
+              const bw = plotW / mc.histogram.length;
+              const bx = padL + i * bw;
+              const totalH = (bin.count / maxBin) * plotH;
+              const passH = (bin.passCount / maxBin) * plotH;
+              const failH = totalH - passH;
+              return (
+                <g key={i}>
+                  {failH > 0 && (
+                    <rect
+                      x={bx + 1}
+                      y={padT + plotH - totalH}
+                      width={Math.max(1, bw - 2)}
+                      height={failH}
+                      rx="1.5"
+                      fill="rgba(251, 113, 133, 0.72)"
+                    />
+                  )}
+                  {passH > 0 && (
+                    <rect
+                      x={bx + 1}
+                      y={padT + plotH - passH}
+                      width={Math.max(1, bw - 2)}
+                      height={passH}
+                      rx="1.5"
+                      fill="rgba(52, 211, 153, 0.85)"
+                    />
+                  )}
+                </g>
+              );
+            })}
+            {mc.goalTarget !== null && (
+              <g>
+                <line
+                  x1={xOf(mc.goalTarget)}
+                  y1={padT}
+                  x2={xOf(mc.goalTarget)}
+                  y2={padT + plotH}
+                  stroke="#f59e0b"
+                  strokeWidth="1.5"
+                  strokeDasharray="4 3"
+                />
+                <text
+                  x={Math.min(W - 44, xOf(mc.goalTarget) + 4)}
+                  y={padT + 9}
+                  fill="#fbbf24"
+                  fontSize="9"
+                  fontWeight="700"
+                >
+                  Limit {fmt(mc.goalTarget)}
+                </text>
+              </g>
+            )}
+            {mc.nominal !== null && (
+              <line
+                x1={xOf(mc.nominal)}
+                y1={padT}
+                x2={xOf(mc.nominal)}
+                y2={padT + plotH}
+                stroke="#38bdf8"
+                strokeWidth="1.5"
+              />
+            )}
+            <text x={padL} y={H - 5} fill="var(--canvas-muted)" fontSize="9">
+              {fmt(lo)} {mc.metricUnit}
+            </text>
+            <text
+              x={W - padR}
+              y={H - 5}
+              textAnchor="end"
+              fill="var(--canvas-muted)"
+              fontSize="9"
+            >
+              {fmt(hi)} {mc.metricUnit}
+            </text>
+          </svg>
+        )}
+
+        {mc.varianceDrivers.length > 0 && (
+          <div className="csa-mc-drivers">
+            <span className="csa-sub">
+              Variance Drivers (R² sensitivity to ±{mcSigmaPct}% 1σ)
+            </span>
+            {mc.varianceDrivers.slice(0, 4).map((d) => (
+              <div key={d.id} className="csa-mc-driver-row">
+                <b title={d.name}>{d.name}</b>
+                <div className="csa-mc-bar-track">
+                  <div
+                    className="csa-mc-bar-fill"
+                    style={{ width: `${Math.max(2, d.sharePct).toFixed(1)}%` }}
+                  />
+                </div>
+                <span>{d.sharePct.toFixed(0)}%</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {mc.robustCandidate && (
+          <div className="csa-mc-robust">
+            <div>
+              <strong>
+                Robust 3σ Optimum: {mc.robustCandidate.yieldPct.toFixed(1)}%
+                yield
+                {mc.robustCandidate.cpk !== null
+                  ? ` (Cpk ${mc.robustCandidate.cpk.toFixed(2)})`
+                  : ""}
+              </strong>
+              <small>
+                +{mc.robustCandidate.deltaYieldPct.toFixed(1)}% yield vs current
+                operating point · μ = {fmt(mc.robustCandidate.mean)}{" "}
+                {mc.metricUnit}
+              </small>
+            </div>
+            <button
+              type="button"
+              className="csa-act csa-act-frontier"
+              onClick={() => onApplyInputs(mc.robustCandidate!.inputs)}
+            >
+              <Zap size={11} /> Apply 3σ
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (mode === "tornado") {
     const maxSpan = Math.max(

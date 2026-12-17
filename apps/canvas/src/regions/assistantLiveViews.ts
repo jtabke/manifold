@@ -20,6 +20,7 @@ import {
 import { solveParetoFrontier } from "./frontierSolver.ts";
 import { findInverseLevers } from "./inverseLevers.ts";
 import { createLiveSolver } from "./liveDesign.ts";
+import { runMonteCarloYield, type MonteCarloOptions } from "./monteCarlo.ts";
 import {
   analyzeCaseMargins,
   computeCanvasPareto,
@@ -168,6 +169,7 @@ export function inspectLiveView(
   tolerancePct?: number,
   frontier?: true | { xAxis?: string; budget?: number },
   catalog?: true | { options?: HardwareOption[]; optimizeContinuous?: boolean },
+  monteCarlo?: true | MonteCarloOptions,
 ) {
   const saved = storedView(page, id);
   const { selection = [], ...view } = saved;
@@ -194,7 +196,8 @@ export function inspectLiveView(
     analysis === undefined &&
     tolerancePct === undefined &&
     frontier === undefined &&
-    catalog === undefined
+    catalog === undefined &&
+    monteCarlo === undefined
   )
     return base;
   const panel = view.panels.find((p) => p.id === panelId);
@@ -208,11 +211,12 @@ export function inspectLiveView(
       analysis ||
       tolerancePct !== undefined ||
       frontier !== undefined ||
-      catalog !== undefined) &&
+      catalog !== undefined ||
+      monteCarlo !== undefined) &&
     panel.kind !== "search"
   )
     throw Error(
-      "Choose a search panel to probe coordinates, shared inputs, levers, analysis, frontier or catalog.",
+      "Choose a search panel to probe coordinates, shared inputs, levers, analysis, frontier, catalog or monteCarlo.",
     );
   if (!("query" in panel)) {
     if (row !== undefined) throw Error("Choose a data panel to inspect a row.");
@@ -334,6 +338,17 @@ export function inspectLiveView(
             ).map(({ branchEdit: _edit, ...rest }) => rest)
           : [];
       }
+      let monteCarloResult;
+      if (monteCarlo !== undefined) {
+        if (!problem || !live)
+          throw Error(issue ?? "This search is unavailable.");
+        monteCarloResult = runMonteCarloYield(
+          page,
+          problem,
+          live,
+          monteCarlo === true ? {} : monteCarlo,
+        );
+      }
       return {
         ...base,
         panel: panel.id,
@@ -351,6 +366,9 @@ export function inspectLiveView(
           ...(searchAnalysis !== undefined && { analysis: searchAnalysis }),
           ...(frontierResult !== undefined && { frontier: frontierResult }),
           ...(catalogResult !== undefined && { catalog: catalogResult }),
+          ...(monteCarloResult !== undefined && {
+            monteCarlo: monteCarloResult,
+          }),
           ...(issue && { issue }),
           ...(entry && { entry }),
         },

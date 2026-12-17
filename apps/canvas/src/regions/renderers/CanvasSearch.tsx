@@ -1106,6 +1106,7 @@ function Experiment({
                 ["tornado", "Tornado"],
                 ["pareto", "Pareto"],
                 ["swaps", "Swaps"],
+                ["yield", "Yield"],
               ] as const
             ).map(([id, text]) => (
               <button

@@ -33,6 +33,7 @@ import {
   summarizeLiveView,
 } from "./assistantLiveViews.ts";
 import { solveSizingClosure } from "./sizingClosure.ts";
+import { listPhysicsBlocks } from "./physicsLibrary.ts";
 import {
   branchSearch,
   branchSearchFields,
@@ -625,6 +626,31 @@ const definitions = {
   switchModelVariant: {
     properties: { model: string, variant: string },
     required: ["model", "variant"],
+  },
+  instantiatePhysicsBlock: {
+    properties: {
+      templateId: string,
+      prefix: string,
+      name: string,
+      at: point,
+      bindings: { type: "object", additionalProperties: string },
+      as: string,
+    },
+    required: ["templateId"],
+  },
+  duplicateScopedModel: {
+    properties: {
+      model: string,
+      prefix: string,
+      name: string,
+      at: point,
+      as: string,
+    },
+    required: ["model"],
+  },
+  tidyCanvas: {
+    properties: {},
+    required: [],
   },
   setSizingClosure: {
     properties: {
@@ -2129,6 +2155,7 @@ export function summarizeCanvas(
     "liveView",
     "sizingClosure",
     "closures",
+    "physicsLibrary",
     "relatedTo",
     "goal",
     "investigation",
@@ -2253,6 +2280,7 @@ export function summarizeCanvas(
       "tolerancePct",
       "frontier",
       "catalog",
+      "monteCarlo",
     ]);
     if (request.levers !== undefined && typeof request.levers !== "boolean")
       throw Error("Use true or false for liveView.levers.");
@@ -2328,6 +2356,42 @@ export function summarizeCanvas(
         };
       }
     }
+    let monteCarloArg:
+      | true
+      | {
+          samples?: number;
+          sigmaPct?: number;
+          seed?: number;
+          robustOptimize?: boolean;
+        }
+      | undefined;
+    if (request.monteCarlo !== undefined) {
+      if (request.monteCarlo === true) monteCarloArg = true;
+      else if (request.monteCarlo === false) monteCarloArg = undefined;
+      else {
+        const mc = object(request.monteCarlo);
+        fields(mc, ["samples", "sigmaPct", "seed", "robustOptimize"]);
+        if (mc.samples !== undefined && typeof mc.samples !== "number")
+          throw Error("Use an integer for liveView.monteCarlo.samples.");
+        if (mc.sigmaPct !== undefined && typeof mc.sigmaPct !== "number")
+          throw Error("Use a finite number for liveView.monteCarlo.sigmaPct.");
+        if (mc.seed !== undefined && typeof mc.seed !== "number")
+          throw Error("Use an integer for liveView.monteCarlo.seed.");
+        if (
+          mc.robustOptimize !== undefined &&
+          typeof mc.robustOptimize !== "boolean"
+        )
+          throw Error(
+            "Use true or false for liveView.monteCarlo.robustOptimize.",
+          );
+        monteCarloArg = {
+          samples: mc.samples,
+          sigmaPct: mc.sigmaPct,
+          seed: mc.seed,
+          robustOptimize: mc.robustOptimize,
+        };
+      }
+    }
     liveView = inspectLiveView(
       session.state,
       text(request.id),
@@ -2342,6 +2406,7 @@ export function summarizeCanvas(
       request.tolerancePct,
       frontierArg,
       catalogArg,
+      monteCarloArg,
     );
   }
   let sizingClosure;
@@ -2373,6 +2438,14 @@ export function summarizeCanvas(
       maxIterations: request.maxIterations,
       damping: request.damping,
     });
+  }
+  let physicsLibrary;
+  if (Object.hasOwn(options, "physicsLibrary")) {
+    if (options.physicsLibrary !== true)
+      throw Error(
+        "Pass physicsLibrary: true to list starter scoped physics blocks.",
+      );
+    physicsLibrary = { items: listPhysicsBlocks() };
   }
   let closures;
   if (Object.hasOwn(options, "closures")) {
@@ -3129,6 +3202,7 @@ export function summarizeCanvas(
     ...(liveView ? { liveView } : {}),
     ...(sizingClosure ? { sizingClosure } : {}),
     ...(closures ? { closures } : {}),
+    ...(physicsLibrary ? { physicsLibrary } : {}),
     ...(relations ? { relations } : {}),
     ...(goal ? { goal } : {}),
     ...(investigation
@@ -4096,6 +4170,52 @@ export function editCanvas(
       );
     } else if (operation === "switchModelVariant") {
       session.switchModelVariant(target(edit.model), text(edit.variant));
+    } else if (operation === "instantiatePhysicsBlock") {
+      const bindings =
+        edit.bindings !== undefined
+          ? Object.fromEntries(
+              Object.entries(object(edit.bindings)).map(([port, id]) => [
+                port,
+                target(id),
+              ]),
+            )
+          : undefined;
+      const res = session.instantiatePhysicsBlock({
+        templateId: text(edit.templateId),
+        ...(edit.prefix !== undefined ? { prefix: text(edit.prefix) } : {}),
+        ...(edit.name !== undefined ? { name: text(edit.name) } : {}),
+        ...(edit.at !== undefined ? { at: at(edit.at) } : {}),
+        ...(bindings ? { bindings } : {}),
+      });
+      created = res.modelId;
+      if (typeof edit.as === "string" && edit.as.trim()) {
+        const prefixAlias = edit.as.trim();
+        for (const [sym, rid] of Object.entries(res.inputs)) {
+          aliases.set(`${prefixAlias}.inputs.${sym}`, rid);
+        }
+        for (const [sym, rid] of Object.entries(res.outputs)) {
+          aliases.set(`${prefixAlias}.outputs.${sym}`, rid);
+        }
+      }
+    } else if (operation === "duplicateScopedModel") {
+      const res = session.duplicateScopedModel({
+        modelId: target(edit.model),
+        ...(edit.prefix !== undefined ? { prefix: text(edit.prefix) } : {}),
+        ...(edit.name !== undefined ? { name: text(edit.name) } : {}),
+        ...(edit.at !== undefined ? { at: at(edit.at) } : {}),
+      });
+      created = res.modelId;
+      if (typeof edit.as === "string" && edit.as.trim()) {
+        const prefixAlias = edit.as.trim();
+        for (const [sym, rid] of Object.entries(res.inputs)) {
+          aliases.set(`${prefixAlias}.inputs.${sym}`, rid);
+        }
+        for (const [sym, rid] of Object.entries(res.outputs)) {
+          aliases.set(`${prefixAlias}.outputs.${sym}`, rid);
+        }
+      }
+    } else if (operation === "tidyCanvas") {
+      session.tidyCanvas();
     } else if (operation === "setSizingClosure") {
       created = session.setSizingClosure({
         ...(edit.id !== undefined ? { id: target(edit.id) } : {}),

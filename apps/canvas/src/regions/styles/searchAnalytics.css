@@ -94,7 +94,7 @@
   box-sizing: border-box;
   overflow: auto;
   scrollbar-width: thin;
-  & svg:not(.csa-pareto-svg) {
+  & svg:not(.csa-pareto-svg, .csa-mc-svg) {
     width: 13px !important;
     height: 13px !important;
     flex: none !important;
@@ -1225,4 +1225,97 @@
 }
 .cs-mission-alert-row strong {
   font-weight: 750;
+}
+
+/* Real-Time Monte Carlo Yield & 3-Sigma Robust Optimization */
+.csa-mc-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.csa-mc-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--canvas-bg) 60%, var(--canvas-surface));
+  border: 1px solid color-mix(in srgb, var(--canvas-border) 75%, transparent);
+  font-variant-numeric: tabular-nums;
+  & small {
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--canvas-muted);
+  }
+  & strong {
+    font-size: 12px;
+    color: var(--canvas-text);
+    white-space: nowrap;
+  }
+  &[data-grade="high"] strong {
+    color: var(--canvas-success);
+  }
+  &[data-grade="mid"] strong {
+    color: #fbbf24;
+  }
+  &[data-grade="low"] strong {
+    color: var(--canvas-danger);
+  }
+}
+.csa-mc-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--canvas-bg) 56%, transparent);
+  border: 1px solid color-mix(in srgb, var(--canvas-border) 68%, transparent);
+}
+.csa-mc-drivers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.csa-mc-driver-row {
+  display: grid;
+  grid-template-columns: minmax(76px, 110px) 1fr 44px;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--canvas-muted);
+  font-variant-numeric: tabular-nums;
+  & b {
+    color: var(--canvas-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+.csa-mc-bar-track {
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--canvas-border) 45%, transparent);
+}
+.csa-mc-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #a78bfa);
+}
+.csa-mc-robust {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--canvas-success) 11%, var(--canvas-bg));
+  border: 1px solid color-mix(in srgb, var(--canvas-success) 44%, transparent);
+  font-size: 11px;
+  color: var(--canvas-text);
+  & small {
+    color: var(--canvas-muted);
+    display: block;
+    font-size: 10px;
+  }
 }

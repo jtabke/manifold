@@ -227,6 +227,31 @@ export function canvasTools(
                   },
                 ],
               },
+              monteCarlo: {
+                description:
+                  "Search only. True or {samples?, sigmaPct?, seed?, robustOptimize?} to run real-time compiled Float64 Monte Carlo yield, Process Cpk, variance drivers (R^2), and 3-sigma Robust Optimization across all stress cases.",
+                anyOf: [
+                  { type: "boolean" },
+                  {
+                    type: "object",
+                    properties: {
+                      samples: {
+                        type: "integer",
+                        minimum: 100,
+                        maximum: 20000,
+                      },
+                      sigmaPct: {
+                        type: "number",
+                        exclusiveMinimum: 0,
+                        maximum: 40,
+                      },
+                      seed: { type: "integer" },
+                      robustOptimize: { type: "boolean" },
+                    },
+                    additionalProperties: false,
+                  },
+                ],
+              },
             },
             required: ["id"],
             anyOf: [
@@ -276,6 +301,12 @@ export function canvasTools(
               },
               {
                 anyOf: [
+                  { not: { required: ["monteCarlo"] } },
+                  { required: ["panel"], not: { required: ["row"] } },
+                ],
+              },
+              {
+                anyOf: [
                   { not: { required: ["frontier"] } },
                   { required: ["panel"], not: { required: ["row"] } },
                 ],
@@ -307,6 +338,11 @@ export function canvasTools(
             const: true,
             description:
               "List persistent sizing closure loops saved on the page (active/paused fixed-point solver loops evaluated across search maps, tornados, frontiers, swaps, and crossover plots).",
+          },
+          physicsLibrary: {
+            const: true,
+            description:
+              "List built-in starter scoped physics block templates available for instantiatePhysicsBlock.",
           },
           architecture: architectureQuerySchema,
           worksheetComponents: {

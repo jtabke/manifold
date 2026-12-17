@@ -193,6 +193,7 @@ import { display, quantityLiteral, same } from "../../notebook/math";
 import { buildDefaultCrossoverSpec } from "../architectureTrade";
 import { buildDesignBriefHtml } from "../designBriefExport";
 import { buildDefaultMissionSpec } from "../missionProfile";
+import { PHYSICS_BLOCK_LIBRARY } from "../physicsLibrary";
 import { solveSizingClosure, type SizingClosureResult } from "../sizingClosure";
 import { responseQuantity, sameResponseUnits } from "../responsePlot";
 import {
@@ -5563,9 +5564,102 @@ export default function Regions({
   );
   const showSource = (id: string) =>
     tabViews.openWorksheet(hierarchy.owner(id), id);
+  const [wireDrag, setWireDrag] = useState<{
+    sourceId: string;
+    origin: { x: number; y: number };
+    cursor: { x: number; y: number };
+    hoverTarget?: string;
+    compat?: "ok" | "bad";
+    note?: string;
+  } | null>(null);
+  const wireCompatFor = (targetId: string): "ok" | "bad" | undefined => {
+    if (!wireDrag || targetId === wireDrag.sourceId) return undefined;
+    try {
+      planConnection(working, wireDrag.sourceId, targetId);
+      return "ok";
+    } catch {
+      return "bad";
+    }
+  };
+  useEffect(() => {
+    if (!wireDrag) return;
+    const onMove = (e: globalThis.PointerEvent) => {
+      const hit = document
+        .elementFromPoint(e.clientX, e.clientY)
+        ?.closest<HTMLElement>("[data-wire-target]");
+      const targetId = hit?.dataset.wireTarget;
+      let compat: "ok" | "bad" | undefined;
+      let note: string | undefined;
+      if (targetId && targetId !== wireDrag.sourceId) {
+        try {
+          const plan = planConnection(working, wireDrag.sourceId, targetId);
+          compat = "ok";
+          note = plan.label;
+        } catch (err) {
+          compat = "bad";
+          note = (err as Error).message;
+        }
+      }
+      setWireDrag((cur) =>
+        cur
+          ? {
+              ...cur,
+              cursor: { x: e.clientX, y: e.clientY },
+              hoverTarget: targetId,
+              compat,
+              note,
+            }
+          : null,
+      );
+    };
+    const onUp = (e: globalThis.PointerEvent) => {
+      const hit = document
+        .elementFromPoint(e.clientX, e.clientY)
+        ?.closest<HTMLElement>("[data-wire-target]");
+      const targetId = hit?.dataset.wireTarget;
+      if (targetId && targetId !== wireDrag.sourceId) {
+        try {
+          const plan = planConnection(working, wireDrag.sourceId, targetId);
+          const res = session.connect(plan);
+          if (res.ok) setMessage(`Wired: ${plan.label}`);
+          else setMessage(res.error || "Could not connect ports.");
+        } catch (err) {
+          setMessage((err as Error).message);
+        }
+      }
+      setWireDrag(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setWireDrag(null);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [wireDrag?.sourceId, working, session]);
   const renderCard = (model: NestedModel, inDashboard: boolean) => (
     <ModelObject
       changeAppearance={(id, patch) => session.styleModel(id, patch)}
+      duplicate={() => {
+        try {
+          const res = session.duplicateScopedModel({ modelId: model.id });
+          setSelected(res.modelId);
+          setMessage(
+            `Duplicated "${res.name}" with scoped prefix "${res.prefix}_*" (live & collision-free).`,
+          );
+        } catch (e) {
+          setMessage((e as Error).message);
+        }
+      }}
+      onStartWire={(sourceId, origin) =>
+        setWireDrag({ sourceId, origin, cursor: origin })
+      }
+      wireSource={wireDrag?.sourceId}
+      wireCompat={wireCompatFor}
       switchVariant={(variantId) => {
         try {
           session.switchModelVariant(model.id, variantId);
@@ -6141,6 +6235,30 @@ export default function Regions({
               <span>Link CSV</span>
               <ArrowUpRight size={15} />
             </button>
+            <span className="er-command-heading">Physics Blocks (Scoped)</span>
+            {PHYSICS_BLOCK_LIBRARY.map((block) => (
+              <button
+                key={block.id}
+                type="button"
+                title={block.summary}
+                onClick={() => {
+                  try {
+                    const res = session.instantiatePhysicsBlock({
+                      templateId: block.id,
+                    });
+                    setSelected(res.modelId);
+                    setMessage(
+                      `Placed scoped block "${res.name}" (${res.prefix}_*). Drag output pin ● to wire.`,
+                    );
+                  } catch (err) {
+                    setMessage((err as Error).message);
+                  }
+                }}
+              >
+                <span>+ {block.name}</span>
+                <small>{block.category}</small>
+              </button>
+            ))}
           </CanvasCommandMenu>
           <CanvasCommandMenu label="View">
             <WorkspaceModes
@@ -6203,6 +6321,24 @@ export default function Regions({
             >
               <LayoutGrid size={16} />
               <span>Organize workspace</span>
+            </button>
+            <button
+              type="button"
+              title="Arrange equations, subsystem blocks, and live trade cards into clean non-overlapping spatial zones"
+              disabled={
+                !!dashboard || (!page.regions.length && !page.models?.length)
+              }
+              onClick={() => {
+                const res = session.tidyCanvas();
+                setMessage(
+                  res.movedCount > 0
+                    ? `Tidied ${res.movedCount} canvas items into non-overlapping zones.`
+                    : "Canvas zones are already tidy.",
+                );
+              }}
+            >
+              <LayoutGrid size={16} />
+              <span>Tidy canvas zones</span>
             </button>
             <label className="er-zoom-preference">
               <span>Zoom speed</span>
@@ -10292,6 +10428,59 @@ export default function Regions({
             </button>
           </aside>
         )}
+        {wireDrag && (
+          <>
+            <svg className="nm-wire-overlay" aria-hidden="true">
+              {(() => {
+                const { origin, cursor, compat } = wireDrag;
+                const dx = Math.max(48, Math.abs(cursor.x - origin.x) * 0.45);
+                const d = `M ${origin.x} ${origin.y} C ${origin.x + dx} ${origin.y}, ${cursor.x - dx} ${cursor.y}, ${cursor.x} ${cursor.y}`;
+                const stroke =
+                  compat === "ok"
+                    ? "#34d399"
+                    : compat === "bad"
+                      ? "#fb7185"
+                      : "#38bdf8";
+                return (
+                  <>
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke={stroke}
+                      strokeWidth="6"
+                      opacity="0.18"
+                    />
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke={stroke}
+                      strokeWidth="2.4"
+                      strokeDasharray={compat === "bad" ? "6 4" : undefined}
+                    />
+                    <circle cx={origin.x} cy={origin.y} r="4.5" fill={stroke} />
+                    <circle cx={cursor.x} cy={cursor.y} r="5" fill={stroke} />
+                  </>
+                );
+              })()}
+            </svg>
+            {wireDrag.note && (
+              <div
+                className="nm-wire-tooltip"
+                data-compat={wireDrag.compat}
+                style={{
+                  left: Math.min(
+                    window.innerWidth - 260,
+                    wireDrag.cursor.x + 14,
+                  ),
+                  top: Math.max(12, wireDrag.cursor.y - 28),
+                }}
+              >
+                {wireDrag.compat === "ok" ? "✓ " : "✕ "}
+                {wireDrag.note}
+              </div>
+            )}
+          </>
+        )}
         {(message || visibleFileNotice) && (
           <div
             className={`er-message${feedback.transient ? " er-message-transient" : ""}`}
@@ -10299,7 +10488,7 @@ export default function Regions({
             aria-label={deletion ? "Deletion references" : undefined}
             role={deletion ? "region" : "status"}
             style={
-              message && feedback.at
+              deletion && message && feedback.at
                 ? {
                     left: `clamp(12px, ${feedback.at.x}px, calc(100vw - 352px))`,
                     top: `clamp(12px, ${feedback.at.y + 8}px, calc(100vh - 132px))`,
