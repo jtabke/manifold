@@ -317,3 +317,13 @@
   min-height: 26px;
   padding-inline: 6px;
 }
+@media (min-width: 501px) {
+  .er-selection-design > svg {
+    display: none;
+  }
+}
+@media (max-width: 500px) {
+  .er-selection-design > span {
+    display: none;
+  }
+}

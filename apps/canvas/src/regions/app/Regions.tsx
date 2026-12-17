@@ -157,6 +157,7 @@ import {
   Sparkles,
   Layers,
   ChartNoAxesCombined,
+  SlidersHorizontal,
   LayoutGrid,
   Link2,
   MoreHorizontal,
@@ -9034,10 +9035,13 @@ export default function Regions({
                       ) &&
                       !accepted.errors.has(single))) && (
                     <button
+                      aria-label="Plot search"
+                      className="er-selection-design"
                       title="Place a live optimization plot here"
                       onClick={() => placeSearch(single)}
                     >
-                      Plot search
+                      <ChartNoAxesCombined size={15} />
+                      <span>Plot search</span>
                     </button>
                   )}
                 {quickContext &&
@@ -9047,10 +9051,12 @@ export default function Regions({
                   !accepted.errors.has(single) && (
                     <button
                       aria-label="Live design for selection"
+                      className="er-selection-design"
                       title="Explore driving inputs"
                       onClick={() => openLiveDesign(undefined, single)}
                     >
-                      Live design
+                      <SlidersHorizontal size={15} />
+                      <span>Live design</span>
                     </button>
                   )}
                 {quickPlot && selectionDelete}
