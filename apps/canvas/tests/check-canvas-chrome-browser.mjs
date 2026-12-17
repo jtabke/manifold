@@ -265,6 +265,54 @@ try {
   await page.keyboard.press("Escape");
   await expect(page.getByLabel("Reference name")).toHaveCount(0);
 
+  // Keep document, scenarios, tools and navigation on one desktop row.
+  // A narrow viewport can reflow them without moving commands off screen.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const study = new RegionSession();
+  const mass = study.create();
+  study.write(mass, "mass = 2 kg");
+  for (let i = 1; i <= 3; i++)
+    study.saveScenario("Wide tolerance prototype " + i, [
+      { region: mass, text: "mass = " + (i + 2) + " kg" },
+    ]);
+  const prior = page.url();
+  await page.getByLabel("Open workspace file", { exact: true }).setInputFiles({
+    name: "Wing loading study.manifold",
+    mimeType: "application/json",
+    buffer: Buffer.from(archive(study.native())),
+  });
+  await page.waitForURL((url) => url.href !== prior);
+  const header = page.locator('header[aria-label="Document"]');
+  const scenario = header.getByLabel("Design scenario", { exact: true });
+  await expect(scenario).toHaveValue(study.state.active);
+  for (const width of [1440, 1280, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const box = await header.boundingBox();
+    if (width >= 1280) expect(box.height).toBeLessThanOrEqual(60);
+    for (const control of [
+      title,
+      scenario,
+      button("Compare designs"),
+      button("Insert"),
+      button("Download file"),
+      button("Ask assistant"),
+    ]) {
+      await expect(control).toBeInViewport({ ratio: 0.99 });
+    }
+  }
+  await scenario.selectOption(study.state.contexts[1].id);
+  await expect
+    .poll(async () => (await current()).page.active)
+    .toBe(study.state.contexts[1].id);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("Overlay original").click();
+  await expect(button("Overlay original")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await button("Overlay original").click();
+  study.dispose();
+
   // A legacy browser-only title is migrated into the portable document once.
   const migrated = await browser.newContext();
   const older = await migrated.newPage();

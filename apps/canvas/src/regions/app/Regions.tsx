@@ -6,6 +6,7 @@ import { useCandidateShelf } from "./useCandidateShelf";
 import { CandidateShelf } from "../renderers/CandidateShelf";
 import { FocusLauncher, type TrialDisplay } from "../renderers/FocusTrial";
 import "../styles/focusWorkspace.css";
+import "../styles/documentBar.css";
 import { saveDiscovery, removeDiscovery } from "../savedDiscovery";
 import { ArchitectureSearchDialog } from "../renderers/ArchitectureSearchDialog";
 import { lastStudy } from "../renderers/liveBranchMemory";
@@ -145,6 +146,8 @@ import { OrganizeWorkspaceDialog } from "../renderers/OrganizeWorkspaceDialog";
 import { planWorkspace, type WorkspacePlan } from "../workspaceLayout";
 import CanvasCleanupDialog from "../renderers/CanvasCleanupDialog";
 import {
+  GitCompareArrows,
+  GitBranch,
   PanelRightOpen,
   Check,
   ArrowUpRight,
@@ -3657,6 +3660,7 @@ export default function Regions({
   const workspaceFile = useRef<HTMLInputElement>(null);
   const openGuard = useRef(editing);
   const [editBuffers] = useState(createEditBuffers);
+  const topToolbar = useRef<HTMLDivElement>(null);
   const [drawingToolbar, setDrawingToolbar] = useState<HTMLDivElement | null>(
     null,
   );
@@ -5836,17 +5840,105 @@ export default function Regions({
               <span
                 className="er-save-status"
                 data-saved={session.isSaved && !storageError}
+                data-error={!!storageError}
                 aria-label="Workspace save status"
                 title={
-                  localCsv
+                  browserSaveStatus +
+                  " · " +
+                  (localCsv
                     ? csvBackupNote
-                    : "Autosaved in this browser on this device only. Save a portable file for backup; it is not updated automatically."
+                    : "Autosaved in this browser on this device only. Save a portable file for backup; it is not updated automatically.")
                 }
               >
                 <span>{browserSaveStatus}</span>
               </span>
             )}
           </div>
+          {contexts.length > 1 && (
+            <div
+              className="er-scenario-bar"
+              role="group"
+              aria-label="Design scenarios"
+            >
+              <div className="er-contexts">
+                {contexts.length > 3 ? (
+                  <label className="er-scenario-choice">
+                    <GitBranch size={14} aria-hidden="true" />
+                    <select
+                      title={
+                        "Scenario · " +
+                        contexts.find((c) => c.id === page.active)?.label
+                      }
+                      aria-label="Design scenario"
+                      value={page.active}
+                      onChange={(e) => switchScenario(e.target.value)}
+                    >
+                      {contexts.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown size={12} aria-hidden="true" />
+                  </label>
+                ) : (
+                  contexts.map((c) => (
+                    <button
+                      key={c.id}
+                      title={c.label}
+                      aria-pressed={page.active === c.id}
+                      className={c.id !== "original" ? "er-alternative" : ""}
+                      onClick={() => switchScenario(c.id)}
+                    >
+                      <span>{c.label}</span>
+                    </button>
+                  ))
+                )}
+                <button
+                  aria-label="Compare designs"
+                  title="Compare designs"
+                  aria-pressed={!!pair}
+                  onClick={() =>
+                    setDesigns(
+                      pair
+                        ? undefined
+                        : {
+                            left: "original",
+                            right:
+                              page.active === "original"
+                                ? contexts.at(-1)!.id
+                                : page.active,
+                          },
+                    )
+                  }
+                >
+                  <GitCompareArrows size={16} />
+                </button>
+                {(!artifactMode ||
+                  !artifacts.length ||
+                  page.plots.length > 0) && (
+                  <button
+                    aria-label="Overlay original"
+                    title="Overlay original"
+                    aria-pressed={compare}
+                    onClick={() => {
+                      setCompare(!compare);
+                      setTerm(undefined);
+                      if (!comparison && selectedId && comparisonContext)
+                        setComparison({
+                          context: comparisonContext,
+                          output:
+                            responseFor(page, selectedId)?.output || selectedId,
+                        });
+                    }}
+                  >
+                    <Layers size={16} />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          <div className="wc-toolbar-slot wc-toolbar-top" ref={topToolbar} />
           <div
             className="er-document-actions"
             role="group"
@@ -5865,7 +5957,6 @@ export default function Regions({
               onClick={toggleWorkspace}
             >
               <PanelRightOpen size={15} />
-              <span>Focus</span>
             </button>
             <button
               aria-label="Search objects and commands"
@@ -5879,6 +5970,15 @@ export default function Regions({
                   /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl",
                 ) || "—"}
               </kbd>
+            </button>
+            <button
+              aria-label={savePicker ? "Save file" : "Download file"}
+              className="er-download-button"
+              title={`${savePicker ? "Choose where to save" : "Download"} a .manifold file · Ctrl/Cmd+S · separate from browser autosave`}
+              aria-keyshortcuts="Control+S Meta+S"
+              onClick={() => void saveWorkspaceFile()}
+            >
+              {savePicker ? <Save size={16} /> : <Download size={16} />}
             </button>
             <button
               ref={assistantButton}
@@ -5908,94 +6008,9 @@ export default function Regions({
               }}
             >
               <Sparkles size={16} aria-hidden="true" />
-              <span>Ask assistant</span>
-            </button>
-            <button
-              aria-label={savePicker ? "Save file" : "Download file"}
-              className="er-download-button"
-              title={`${savePicker ? "Choose where to save" : "Download"} a .manifold file · Ctrl/Cmd+S · separate from browser autosave`}
-              aria-keyshortcuts="Control+S Meta+S"
-              onClick={() => void saveWorkspaceFile()}
-            >
-              {savePicker ? <Save size={16} /> : <Download size={16} />}
-              <span>{savePicker ? "Save file…" : "Download"}</span>
+              <span>Ask</span>
             </button>
           </div>
-          {contexts.length > 1 && (
-            <div
-              className="er-scenario-bar"
-              role="group"
-              aria-label="Design scenarios"
-            >
-              <span>Scenario</span>
-              {contexts.length > 1 && (
-                <div className="er-contexts">
-                  {contexts.length > 3 ? (
-                    <select
-                      aria-label="Design scenario"
-                      value={page.active}
-                      onChange={(e) => switchScenario(e.target.value)}
-                    >
-                      {contexts.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    contexts.map((c) => (
-                      <button
-                        key={c.id}
-                        aria-pressed={page.active === c.id}
-                        className={c.id !== "original" ? "er-alternative" : ""}
-                        onClick={() => switchScenario(c.id)}
-                      >
-                        {c.label}
-                      </button>
-                    ))
-                  )}
-                  <button
-                    aria-pressed={!!pair}
-                    onClick={() =>
-                      setDesigns(
-                        pair
-                          ? undefined
-                          : {
-                              left: "original",
-                              right:
-                                page.active === "original"
-                                  ? contexts.at(-1)!.id
-                                  : page.active,
-                            },
-                      )
-                    }
-                  >
-                    Compare designs
-                  </button>
-                  {(!artifactMode ||
-                    !artifacts.length ||
-                    page.plots.length > 0) && (
-                    <button
-                      aria-pressed={compare}
-                      onClick={() => {
-                        setCompare(!compare);
-                        setTerm(undefined);
-                        if (!comparison && selectedId && comparisonContext)
-                          setComparison({
-                            context: comparisonContext,
-                            output:
-                              responseFor(page, selectedId)?.output ||
-                              selectedId,
-                          });
-                      }}
-                    >
-                      Overlay original
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
         </header>
         {spatial.focus && (
           <button className="cs-focus-return" onClick={spatial.restoreFocus}>
@@ -6058,6 +6073,7 @@ export default function Regions({
         )}
 
         <WorkspaceDock
+          topToolbar={topToolbar}
           canvasShell={(children) => (
             <CandidateLinks
               link={shelf.view.library ? shelf.preview.link : shelf.trade.link}

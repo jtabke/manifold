@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -202,6 +203,7 @@ function AgentDockMenu({
 type DragItem = PanelId | "toolbar";
 const transferType = "application/x-manifold-chrome";
 export function WorkspaceDock({
+  topToolbar,
   workspace,
   toolbar,
   panels,
@@ -212,6 +214,7 @@ export function WorkspaceDock({
   detachedPanels?: readonly PanelId[];
   canvasShell?: (children: ReactNode) => ReactNode;
   workspace: WorkspaceChromeState;
+  topToolbar: RefObject<HTMLDivElement | null>;
   toolbar: ReactNode;
   panels: Record<PanelId, ReactNode>;
   children: ReactNode;
@@ -284,7 +287,9 @@ export function WorkspaceDock({
     };
     place(
       hosts.toolbar,
-      toolbarSlots.current.get(layout.toolbar) || parking.current,
+      layout.toolbar === "top"
+        ? topToolbar.current
+        : toolbarSlots.current.get(layout.toolbar) || parking.current,
     );
     for (const id of Object.keys(panelNames) as PanelId[]) {
       const side = dockSides.find(
@@ -297,7 +302,7 @@ export function WorkspaceDock({
           : parking.current;
       place(hosts.panels[id], slot);
     }
-  }, [layout, hosts, detachedPanels]);
+  }, [layout, hosts, detachedPanels, topToolbar]);
   const cancel = () => {
     resize.current = undefined;
     setPreview(undefined);
@@ -630,7 +635,6 @@ export function WorkspaceDock({
           {workspace.error}
         </div>
       )}
-      {toolbarSlot("top")}
       <div className="wc-body">
         {toolbarSlot("left")}
         <div className="wc-layout">

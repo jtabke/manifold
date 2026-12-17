@@ -1617,17 +1617,21 @@ See [the MCP guide](../reference/mcp.md) for agent payloads.
 
 ## Save, open and share
 
-The document header groups **File**, the editable document name, local-save status,
-Search, **Ask assistant** and **Save file…**. The row beneath groups Undo/Redo and canvas actions,
-selection/ink/shape tools, and View/Pan/Zoom/Help. **View** contains Theme, Zoom speed,
-Reveal, named viewpoints and System overview. Scenario controls appear in a separate labelled
-strip when alternatives exist. The compact authoring toolbar keeps **Select**, **Pen**,
-**Shapes** and **Diagram label** prominent. Shape variants live in the Shapes picker; highlighter,
-eraser and lasso are in **More drawing tools**, which shows the active tool’s name and icon. **Drawing style** appears for drawing
-creation and affects new drawings, not the selected worksheet content. Drawing selection
-actions appear only with selected drawings. Controls wrap on narrow screens without
-hiding the document name. File, View and tool disclosures support Tab, Escape and
-outside-click dismissal; closing a picker preserves the active tool and selection.
+The top bar keeps **File**, **View** and the editable document name together.
+The dot beside the name shows browser save status. Hover over it for details.
+When alternatives exist, switch scenarios next to the title. The adjacent
+icons open **Compare designs** and toggle **Overlay original**.
+
+The center tools cover Undo, Redo, **Actions**, **Insert**, selection and
+drawing. Open **Shapes** for shape variants or **More drawing tools** for
+highlighter, eraser and lasso. **Drawing style** sets the style of future
+drawings. Selecting a drawing reveals its editing actions. Use Tab to move
+through controls and Escape to dismiss a menu without losing the selection.
+
+The right side has navigation, Focus, search, the file save or download
+icon and **Ask**. Hover over an icon for its name. Narrow windows move the
+tools below the title. You can still move the toolbar to another edge or
+hide it from **View**.
 
 Accepted work and navigation state save in this browser on this device.
 **File → New document** creates an independent URL. Keep that URL to reopen it.

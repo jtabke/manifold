@@ -1,6 +1,3 @@
-.er-app {
-  grid-template-rows: minmax(54px, auto) minmax(0, 1fr);
-}
 .wc-shell {
   isolation: isolate;
   position: relative;

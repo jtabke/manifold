@@ -1,0 +1,343 @@
+/* The top toolbar shares the document row. Other dock positions keep their
+   own layout. Keep menus out of clipping containers and the canvas in flow. */
+.er-header {
+  display: flex;
+  flex-wrap: nowrap;
+  &:has(.er-save-status[data-error="true"]) {
+    flex-wrap: wrap;
+    & .wc-toolbar-top {
+      order: 2;
+      flex-basis: 100%;
+    }
+    & .er-document-identity {
+      min-width: min(100%, 255px);
+    }
+  }
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  min-width: 0;
+  min-height: 48px;
+  box-sizing: border-box;
+  background: var(--canvas-surface);
+  border-bottom: 1px solid var(--canvas-border);
+  z-index: 50;
+  & > .er-command-menu > button {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  & > .er-command-menu > button:not(:hover, [aria-expanded="true"]) {
+    color: var(--canvas-muted);
+  }
+  & button:focus-visible {
+    outline-offset: -1px;
+  }
+}
+.er-brand {
+  display: flex;
+  margin-right: 4px;
+  border-radius: 6px;
+  & .manifold-logo {
+    width: 28px;
+    height: 28px;
+    object-fit: contain;
+  }
+}
+.er-document-identity {
+  display: flex;
+  align-items: center;
+  min-width: 76px;
+  border-left: 1px solid var(--canvas-border);
+  padding: 0 6px;
+  gap: 3px;
+  & > input {
+    width: 12vw;
+    min-width: 0;
+    max-width: clamp(120px, 14vw, 275px);
+    field-sizing: content;
+    padding: 5px 6px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    font:
+      600 13px "DM Sans Variable",
+      sans-serif;
+    text-overflow: ellipsis;
+    @supports (field-sizing: content) {
+      width: auto;
+    }
+  }
+}
+.er-save-status:not([data-error="true"]) > span {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.er-save-status[data-error="true"] {
+  color: var(--canvas-danger);
+}
+.er-scenario-bar {
+  min-width: 185px;
+  & .er-contexts {
+    gap: 2px;
+    & > button {
+      min-width: 0;
+      padding-inline: 6px;
+      & > span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 110px;
+      }
+      &:has(svg) {
+        flex: none;
+      }
+    }
+  }
+}
+.er-header .er-scenario-choice {
+  position: relative;
+  min-width: 0;
+  color: var(--canvas-accent);
+  & > svg {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+    &:first-child {
+      left: 8px;
+    }
+    &:last-child {
+      right: 8px;
+    }
+  }
+  & > select {
+    display: block;
+    appearance: none;
+    cursor: pointer;
+    width: clamp(210px, 15vw, 260px);
+    max-width: 100%;
+    padding: 6px 26px 6px 28px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: var(--canvas-bg);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    &:hover {
+      border-color: var(--canvas-border);
+    }
+  }
+}
+.er-header .er-document-actions {
+  gap: 2px;
+  margin-left: auto;
+  & > button {
+    padding-inline: 7px;
+    color: var(--canvas-muted);
+    &:hover {
+      color: var(--canvas-text);
+    }
+  }
+  & .er-agent-button,
+  & .focus-toggle[aria-pressed="true"] {
+    color: var(--canvas-accent);
+    background: var(--canvas-accent-tint);
+    border-color: color-mix(in srgb, var(--canvas-accent) 24%, transparent);
+  }
+  & .er-agent-button {
+    margin-left: 4px;
+    padding-inline: 11px;
+    font-weight: 600;
+    &:hover {
+      background: var(--canvas-accent-strong);
+      color: var(--canvas-on-accent);
+    }
+  }
+}
+.er-header .wc-toolbar-top {
+  flex: 1 0 max-content;
+  min-width: 0;
+  & .wc-toolbar-host {
+    align-items: center;
+    background: transparent;
+  }
+  & .wc-toolbar-grip {
+    height: 32px;
+    color: var(--canvas-muted);
+  }
+  & .er-authoring-bar {
+    padding: 0;
+    gap: 6px;
+    background: transparent;
+    border: none;
+  }
+  & .er-history-tools {
+    padding-right: 0;
+    border: none;
+    & > button {
+      color: var(--canvas-muted);
+    }
+  }
+  & .drawing-toolbar-host:not([hidden]) {
+    order: 0;
+    flex: 0 1 auto;
+    margin-inline: auto;
+    padding: 3px;
+    gap: 4px;
+    background: var(--canvas-bg);
+    border-radius: 10px;
+    & > .er-command-menu {
+      border-right: 1px solid var(--canvas-border);
+      padding-right: 4px;
+    }
+  }
+  & .drawing-primary-tools,
+  & .drawing-toolbar {
+    gap: 1px;
+  }
+  & .drawing-toolbar-host button:not(.er-command-panel button) {
+    padding-inline: 5px;
+  }
+  & .drawing-primary-tools > button:first-child {
+    margin: 0;
+  }
+  & .drawing-selection-actions > button > span,
+  & .drawing-primary-tools > button > span,
+  & .drawing-primary-tools .er-command-menu > button > span {
+    display: none;
+  }
+  & .er-view-tools {
+    margin-left: 0;
+  }
+  & .er-zoom {
+    background: transparent;
+    border: none;
+    padding-right: 5px;
+    border-right: 1px solid var(--canvas-border);
+    border-radius: 0;
+    & > button,
+    & > .er-command-menu > button {
+      padding-inline: 4px;
+    }
+  }
+}
+
+@media (max-width: 1500px) {
+  .er-header > .er-command-menu > button > svg,
+  .er-header .er-document-actions kbd,
+  .er-header .er-mcp-indicator-label,
+  .er-header .er-mcp-badge > span {
+    display: none;
+  }
+}
+@media (min-width: 1251px) and (max-width: 1500px) {
+  .er-header:has(.er-scenario-bar)
+    .er-history-tools
+    > .er-command-menu
+    > button
+    > span {
+    display: none;
+  }
+}
+@media (max-width: 1399px) {
+  .er-header {
+    gap: 3px;
+    padding-inline: 7px;
+    & .drawing-toolbar-host > .er-command-menu > button > svg:last-child,
+    & .er-agent-button > span {
+      display: none;
+    }
+    & .er-document-actions > button {
+      padding-inline: 6px;
+    }
+  }
+}
+@media (max-width: 1250px) {
+  .er-header {
+    flex-wrap: wrap;
+  }
+  .er-header .wc-toolbar-top {
+    order: 2;
+    flex-basis: 100%;
+    & .er-zoom {
+      border: none;
+      padding: 0;
+    }
+  }
+  .er-header .er-scenario-choice > select {
+    width: min(32vw, 265px);
+  }
+  .er-document-identity > input {
+    max-width: 21vw;
+  }
+}
+@media (max-width: 800px) {
+  .er-header .wc-toolbar-top {
+    & .er-history-tools > .er-command-menu > button > span,
+    & .drawing-toolbar-host > .er-command-menu > button > span {
+      display: none;
+    }
+  }
+}
+@media (max-width: 680px) {
+  .er-header .er-scenario-bar {
+    order: 1;
+    flex-basis: 100%;
+    & .er-contexts {
+      justify-content: center;
+    }
+    & select {
+      width: 65vw;
+    }
+  }
+  .er-header .wc-toolbar-top {
+    & .er-authoring-bar {
+      justify-content: space-between;
+      gap: 3px;
+    }
+    & .drawing-toolbar-host:not([hidden]) {
+      order: 1;
+      flex-basis: 100%;
+      justify-content: center;
+    }
+  }
+}
+@media (max-width: 480px) {
+  .er-header {
+    & .er-document-identity {
+      min-width: 56px;
+      flex: 1;
+      padding: 0 2px;
+    }
+    & .er-document-identity > input {
+      max-width: 100%;
+      padding: 4px;
+    }
+    & .er-document-actions {
+      gap: 0;
+    }
+    & .er-document-actions > button,
+    & > .er-command-menu > button {
+      padding-inline: 4px;
+    }
+
+    & .wc-toolbar-top .er-history-tools > button {
+      padding-inline: 3px;
+    }
+  }
+}
+
+/* An expanded drawing selection or an agent connection can need more
+   space than the whole row. Keep navigation and document controls reachable. */
+@media (min-width: 1251px) {
+  .er-header .wc-toolbar-top {
+    max-width: calc(100% - 390px);
+  }
+  .er-header:has(.er-scenario-bar) .wc-toolbar-top {
+    max-width: calc(100% - 575px);
+  }
+  .er-header:has(.er-mcp-indicator) .wc-toolbar-top {
+    flex-shrink: 1;
+  }
+}

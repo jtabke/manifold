@@ -2,114 +2,6 @@
    dropping a toolbar, and placing a menu all use the actual canvas bounds. */
 .er-app[data-workspace="focus"] {
   --focus-rule: color-mix(in srgb, var(--canvas-border) 65%, transparent);
-  grid-template-rows: auto minmax(0, 1fr);
-
-  .er-header {
-    gap: 4px;
-    padding: 6px 12px;
-    border-color: var(--focus-rule);
-    background: var(--canvas-bg);
-  }
-  .er-brand .manifold-logo {
-    width: 26px;
-    height: 26px;
-    margin-right: 5px;
-  }
-  .er-document-identity {
-    padding-left: 6px;
-    gap: 5px;
-    border-left: 1px solid var(--focus-rule);
-  }
-  .er-document-identity > input {
-    field-sizing: content;
-    max-width: min(30vw, 280px);
-    width: auto;
-    padding: 5px 7px;
-    font-size: 13px;
-  }
-  .er-header > .er-command-menu > button,
-  .er-document-actions > button {
-    padding: 4px 7px;
-    min-height: 30px;
-    border-radius: 8px;
-  }
-  .er-header > .er-command-menu > button:not(:hover, [aria-expanded="true"]),
-  .er-document-actions .er-download-button:not(:hover) {
-    color: var(--canvas-muted);
-    background: transparent;
-    border-color: transparent;
-  }
-  .er-document-actions .focus-toggle {
-    color: var(--canvas-accent);
-    background: var(--canvas-accent-tint);
-    border-color: color-mix(in srgb, var(--canvas-accent) 25%, transparent);
-  }
-  .er-document-actions .focus-toggle:hover {
-    border-color: var(--canvas-accent);
-  }
-  .er-scenario-bar {
-    flex: 1 1 355px;
-    min-width: 0;
-    gap: 5px;
-    padding-top: 0;
-    border: 0;
-  }
-  .er-scenario-bar .er-contexts {
-    flex-wrap: nowrap;
-    margin: 0;
-    gap: 2px;
-    overflow-x: auto;
-    scrollbar-width: thin;
-  }
-  .er-scenario-bar :is(select, button) {
-    max-width: 150px;
-    min-height: 28px;
-    padding: 4px 6px;
-    flex: none;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    overflow: hidden;
-    border: 0;
-    border-radius: 7px;
-  }
-  .er-scenario-bar :is(select, button):focus-visible {
-    outline-offset: -2px;
-  }
-  .er-scenario-bar select {
-    color: var(--canvas-accent);
-    background: var(--canvas-surface-soft);
-  }
-  @media (min-width: 1100px) {
-    .er-scenario-bar {
-      margin-inline: 12px;
-    }
-    .er-document-actions {
-      order: 1;
-    }
-    .er-document-identity {
-      flex: 1 1 115px;
-    }
-  }
-  @media (max-width: 1350px) {
-    .er-save-status[data-saved="true"] > span {
-      display: none;
-    }
-  }
-  @media (max-width: 1240px) {
-    .er-document-actions:has(.er-mcp-indicator)
-      :is(.er-download-button > span, kbd) {
-      display: none;
-    }
-  }
-  @media (max-width: 1099px) {
-    .er-scenario-bar {
-      flex-basis: 100%;
-    }
-    .er-document-identity > input {
-      max-width: min(100%, 230px);
-    }
-  }
-
   .wc-toolbar-host {
     color: var(--canvas-muted);
     background: var(--canvas-bg);
@@ -139,7 +31,7 @@
 
   /* The center group stays visually distinct without putting an overlay
      on the first row of equations or capturing their pointer events. */
-  :is(.wc-toolbar-top, .wc-toolbar-bottom) {
+  .wc-toolbar-bottom {
     .er-authoring-bar {
       padding: 5px 12px 5px 0;
       border: none;
@@ -209,26 +101,7 @@
     background: var(--canvas-accent-tint);
   }
   @media (max-width: 900px) {
-    .er-header {
-      padding: 4px 7px;
-      gap: 2px;
-    }
-    .er-document-actions {
-      gap: 0;
-    }
-    .er-header > .er-command-menu > button,
-    .er-document-actions > button {
-      padding: 3px 6px;
-      gap: 3px;
-    }
-    .er-document-identity {
-      padding-left: 1px;
-      gap: 1px;
-    }
-    .er-scenario-bar .er-contexts {
-      flex: 1;
-    }
-    :is(.wc-toolbar-top, .wc-toolbar-bottom) {
+    .wc-toolbar-bottom {
       .er-authoring-bar {
         padding-right: 5px;
         grid-template-columns: auto 1fr auto;
@@ -250,11 +123,7 @@
     }
   }
   @media (max-width: 745px) {
-    .er-header > .er-command-menu > button > svg,
-    .er-scenario-bar > span {
-      display: none;
-    }
-    :is(.wc-toolbar-top, .wc-toolbar-bottom) {
+    .wc-toolbar-bottom {
       .er-authoring-bar {
         padding-block: 3px;
         gap: 2px;
@@ -272,18 +141,7 @@
     }
   }
   @media (max-width: 380px) {
-    .er-header > .er-command-menu > button,
-    .er-document-actions > button,
-    .er-document-actions .er-mcp-indicator {
-      padding-inline: 3px;
-    }
-    .er-document-identity > input {
-      padding-inline: 2px;
-    }
-    .er-scenario-bar select {
-      max-width: 105px;
-    }
-    :is(.wc-toolbar-top, .wc-toolbar-bottom) {
+    .wc-toolbar-bottom {
       .er-history-tools > .er-canvas-actions-trigger {
         padding-inline: 4px;
       }
@@ -298,12 +156,6 @@
     }
   }
 }
-@media (max-width: 700px) {
-  .er-document-actions > .focus-toggle > span {
-    display: none;
-  }
-}
-
 /* A selected input can have a wide equation box overlapping a nearby map.
    Keep its layout controls off the map while reviewing the trial. */
 .er-app[data-workspace="focus"] .er-region.er-preview-region.is-selected {
