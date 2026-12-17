@@ -1,0 +1,568 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  GitBranch,
+  ChevronDown,
+  Pin,
+  RotateCcw,
+  SlidersHorizontal,
+  ScanSearch,
+  Save,
+  Pause,
+  Play,
+} from "lucide-react";
+import type { Page } from "../document";
+import { resolveSearchPanel, type SearchPanel } from "../searchPanel";
+import type { SearchEdit } from "../canvasSearchEdits";
+import type { LiveRequest } from "../liveDesign";
+import type { EngineeringProblem } from "../engineeringProblems";
+import type { DiscoveryView } from "../savedDiscovery";
+import { sameJson } from "../immutableJson";
+import { branchContext, inheritView } from "../liveBranches";
+import { useLiveDiscovery } from "./useLiveDiscovery";
+import { CanvasDrivers } from "./CanvasDrivers";
+import { CanvasSearchField } from "./CanvasSearchField";
+import {
+  Curve,
+  initializeLiveStudy,
+  useLiveSlice,
+  type LiveAttention,
+} from "./LiveDesign";
+import { fmt, display } from "./designFormatting";
+import "../styles/canvasSearch.css";
+
+export const SearchActions = createContext<
+  | {
+      compact: boolean;
+      commit: (edit: SearchEdit) => void;
+      inspect: (
+        region: string,
+        panel: string,
+        attention: LiveAttention | undefined,
+        active?: boolean,
+      ) => void;
+    }
+  | undefined
+>(undefined);
+
+type Props = { page: Page; panel: SearchPanel; region?: string };
+// Defer off-screen studies until the user approaches them. After the first
+// visit, panning away must not clear a draft or restart a costly field.
+export function CanvasSearch(props: Props) {
+  const [seen, show] = useState(false);
+  const placeholder = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (seen || !placeholder.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) show(true);
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(placeholder.current);
+    return () => observer.disconnect();
+  }, [seen]);
+  return seen ? (
+    <ReadySearch {...props} />
+  ) : (
+    <div className="cs-search" ref={placeholder}>
+      Preparing plot…
+    </div>
+  );
+}
+function ReadySearch({ page, panel, region }: Props) {
+  const { problem, live, entry, issue, status } = useMemo(
+    () => resolveSearchPanel(page, panel),
+    [page, panel],
+  );
+  const previous = useRef<Page | undefined>(undefined);
+  const setup = useMemo(() => {
+    if (!problem || !live) return;
+    const next = initializeLiveStudy(page, problem);
+    // Moving another plot changes page identity but leaves solver inputs intact.
+    if (
+      typeof next !== "string" &&
+      previous.current &&
+      sameJson(previous.current, next.workerPage)
+    )
+      next.workerPage = previous.current;
+    return next;
+  }, [page, problem, live]);
+  useEffect(() => {
+    previous.current =
+      setup && typeof setup !== "string" ? setup.workerPage : undefined;
+  }, [setup]);
+  if (!problem || !live || !setup || typeof setup === "string")
+    return (
+      <p>
+        {issue || (typeof setup === "string" ? setup : "Search unavailable")}
+      </p>
+    );
+  const view = entry?.view ?? {
+    order: problem.space.variables.map((v) => v.id),
+    focus: {},
+  };
+  return (
+    <Experiment
+      key={JSON.stringify([
+        problem.id,
+        panel.entry,
+        live,
+        view,
+        problem.space,
+        page.active,
+      ])}
+      {...{ page, panel, region, problem, live, view, setup }}
+      stale={status === "stale"}
+    />
+  );
+}
+
+function Experiment({
+  page,
+  panel,
+  region,
+  problem,
+  live,
+  view: initial,
+  setup,
+  stale,
+}: Props & {
+  problem: EngineeringProblem;
+  live: LiveRequest;
+  view: DiscoveryView;
+  setup: Exclude<ReturnType<typeof initializeLiveStudy>, string>;
+  stale: boolean;
+}) {
+  const actions = useContext(SearchActions);
+  const [request, set] = useState(live);
+  const [view, frame] = useState(initial);
+  const [drivers, open] = useState<string>();
+  const [error, report] = useState("");
+  const { inputs, objective } = request;
+  const { variables, goals, workerPage } = setup;
+  const {
+    held,
+    axes,
+    x,
+    y,
+    goal,
+    limit,
+    direction,
+    probe,
+    point,
+    score,
+    ci,
+    side,
+    field,
+    comparison,
+    map,
+    match,
+    cells,
+    samples,
+    passing,
+    perCell,
+  } = useLiveSlice(page, problem, setup, request, view);
+  const job = useMemo(
+    () => ({ page: workerPage, problem, request }),
+    [workerPage, problem, request],
+  );
+  const reply = useLiveDiscovery(point && !view.paused ? job : undefined);
+  const data = reply && "result" in reply ? reply.result : undefined;
+  const better = data?.improvements[0];
+  const risk = data?.risks[0];
+  const finding = better ?? risk?.outside;
+  const context = useMemo(
+    () => branchContext(page, problem, request, point?.inputs, ci),
+    [page, problem, request, point, ci],
+  );
+  const edge = context.bounds[0];
+  const worst = context.cases.find((c) => c.limiting);
+  const warning =
+    error ||
+    probe?.error ||
+    map?.error ||
+    (reply && "error" in reply && reply.error);
+  const dirty = !sameJson(request, live) || !sameJson(initial, view);
+  const vals = samples.flatMap((c) => (c.score == null ? [] : [c.score]));
+  const low = Math.min(...vals),
+    high = Math.max(...vals);
+  const origin = region ? { region, panel: panel.id } : undefined;
+  const change = (next: LiveRequest) => {
+    set(next);
+    frame(inheritView(view, problem.space, next, view.parent));
+    report("");
+  };
+  const reset = () => {
+    set(live);
+    frame(initial);
+    report("");
+    open(undefined);
+  };
+  function commit(
+    kind: "save" | "fork",
+    alternative?: Extract<SearchEdit, { kind: "fork" }>["alternative"],
+  ) {
+    if (!actions || !origin) return;
+    try {
+      const edit = { origin, problem, trial: { live: request, view } };
+      actions.commit(
+        kind === "save" ? { ...edit, kind } : { ...edit, kind, alternative },
+      );
+      open(undefined);
+      report("");
+    } catch (e) {
+      report((e as Error).message);
+    }
+  }
+  function target(value?: number) {
+    if (
+      value !== undefined &&
+      (!Number.isFinite(value) || (goal.mode === "target" && value < 0))
+    )
+      return;
+    const limits = { ...request.limits };
+    if (value === undefined) delete limits[objective];
+    else limits[objective] = value;
+    set({ ...request, limits });
+  }
+  function axis(slot: number, id: string) {
+    const order = [...view.order];
+    const from = order.indexOf(id),
+      to = order.indexOf(axes[slot].id);
+    [order[from], order[to]] = [order[to], order[from]];
+    frame({ ...view, order, focus: {} });
+  }
+  function axisControl(i: number) {
+    const a = axes[i];
+    const value = display(inputs[a.id], a);
+    const caption = (
+      <>
+        {a.name} <b>{value}</b>
+      </>
+    );
+    if (held.length < 2) return caption;
+    return (
+      <label className="cs-axis" title={"Change " + a.name + " · " + value}>
+        {caption}
+        <ChevronDown size={12} />
+        <select
+          aria-label={i ? "Vertical variable" : "Horizontal variable"}
+          value={a.id}
+          onChange={(e) => axis(i, e.target.value)}
+        >
+          {variables
+            .filter((v) => held.includes(v.id))
+            .map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name}
+              </option>
+            ))}
+        </select>
+      </label>
+    );
+  }
+  const position = (v?: LiveRequest["inputs"]): [number, number] | undefined =>
+    v && x && y ? [v[x.id], v[y.id]] : undefined;
+  const attention: LiveAttention = {
+    problem: problem.id,
+    entry: panel.entry,
+    live: request,
+    view,
+    scope: "Design",
+    axes: held.slice(0, 2),
+    pin: view.pin,
+    ...(!view.paused && { discovery: true }),
+    ...(field?.field && { field: { ...field.field, budget: perCell } }),
+  };
+
+  const inspect = () => {
+    if (region) actions?.inspect(region, panel.id, attention, true);
+  };
+  useEffect(() => {
+    if (!region || !actions) return;
+    actions.inspect(region, panel.id, attention);
+    return () => {
+      actions.inspect(region, panel.id, undefined);
+    };
+  }, [request, view, page, region, actions]);
+  return (
+    <div
+      className="cs-search"
+      data-compact={actions?.compact || undefined}
+      onPointerDownCapture={inspect}
+      onFocusCapture={inspect}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && drivers !== undefined) {
+          open(undefined);
+          e.preventDefault();
+        }
+      }}
+    >
+      <div className="cs-readout">
+        {goals.length === 1 ? (
+          <b title={goal.name}>{goal.name}</b>
+        ) : (
+          <select
+            aria-label="Optimize for"
+            value={objective}
+            onChange={(e) => set({ ...request, objective: e.target.value })}
+          >
+            {goals.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+          </select>
+        )}
+        {goal.mode === "target" && <span>error</span>}
+        <button
+          aria-label="Inspect score drivers"
+          className="cs-score"
+          title="Inspect the inputs behind this score"
+          onClick={() => open(edge?.id ?? "")}
+        >
+          <strong
+            data-match={match}
+            title={
+              point?.pass === false
+                ? "Check failed"
+                : match
+                  ? "Meets limits and checks"
+                  : "Current score"
+            }
+          >
+            {score == null ? "—" : fmt(score)} {goal.unit}
+          </strong>
+        </button>
+        <label title="Set a goal or clear for no limit">
+          {direction === 1 ? "≥" : "≤"}
+          <input
+            aria-label="Score limit"
+            type="number"
+            step="any"
+            min={goal.mode === "target" ? 0 : undefined}
+            placeholder="Goal"
+            value={limit ?? ""}
+            onChange={(e) => {
+              if (e.target.validity.valid)
+                target(
+                  e.target.value === "" ? undefined : e.target.valueAsNumber,
+                );
+            }}
+          />
+        </label>
+        {high > low && (
+          <input
+            type="range"
+            className="cs-goal"
+            aria-label="Drag goal"
+            title="Highlight samples meeting this goal"
+            min={low}
+            max={high}
+            step="any"
+            value={limit ?? score ?? low}
+            onChange={(e) => target(e.target.valueAsNumber)}
+          />
+        )}
+        <span
+          className="cs-count"
+          title={
+            perCell +
+            " trials at most per sample. Sampled matches are not a guarantee."
+          }
+        >
+          {x ? passing.length + " / " + samples.length + " pass" : "Auto"}
+          {x && samples.length < side ** axes.length && " …"}
+        </span>
+      </div>
+      <div className="cs-plot" onPointerDown={() => open(undefined)}>
+        {y ? (
+          <CanvasSearchField
+            axisControl={axisControl}
+            {...{ x, y, limit, cells }}
+            size={side}
+            compact={!!actions?.compact}
+            cursor={position(inputs)!}
+            pin={position(view.pin)}
+            finding={position(finding?.inputs)}
+            overlay={comparison.overlay}
+            better={direction === 1 ? "higher" : "lower"}
+            scoreUnit={goal.unit}
+            move={(a, b) =>
+              set({ ...request, inputs: { ...inputs, [x.id]: a, [y.id]: b } })
+            }
+          />
+        ) : x ? (
+          <Curve
+            cells={cells}
+            size={side}
+            axis={x}
+            current={inputs[x.id]}
+            move={(v) => set({ ...request, inputs: { ...inputs, [x.id]: v } })}
+            goal={goal.name}
+          />
+        ) : (
+          <button onClick={() => open("")}>
+            All inputs on Auto · Hold a driver to plot it
+          </button>
+        )}
+      </div>
+      {comparison.panel}
+      <div className="cs-line">
+        <button
+          aria-label={view.paused ? "Resume discovery" : "Pause discovery"}
+          title={view.paused ? "Resume discovery" : "Pause discovery"}
+          onClick={() => {
+            const next = { ...view };
+            if (next.paused) delete next.paused;
+            else next.paused = true;
+            frame(next);
+          }}
+        >
+          {view.paused ? <Play size={13} /> : <Pause size={13} />}
+        </button>
+        {stale && (
+          <span title="The worksheet changed since this point was saved">
+            Recomputed
+          </span>
+        )}
+        {warning ? (
+          <span role="alert" title={warning}>
+            {warning}
+          </span>
+        ) : (
+          <>
+            {edge && (
+              <button onClick={() => open(edge.id)}>
+                {variables.find((a) => a.id === edge.id)?.name} at {edge.edge}{" "}
+                bound
+              </button>
+            )}
+            {worst && (
+              <button onClick={() => open(worst.inputs[0])}>
+                {worst.name} limits
+              </button>
+            )}
+            {!worst && !edge && (
+              <span>
+                {point
+                  ? point.pass === false
+                    ? "Check failed"
+                    : match
+                      ? "Meets checks and limits"
+                      : "Outside limits"
+                  : "Solving…"}
+              </span>
+            )}
+            {finding ? (
+              <button
+                className="cs-find"
+                data-risk={!better || undefined}
+                aria-label="Inspect finding"
+                title="Move to this tested design and hold its inputs"
+                onClick={() =>
+                  change({ ...request, inputs: finding.inputs, free: [] })
+                }
+              >
+                <ScanSearch size={14} />
+                {better
+                  ? "Try " + fmt(better.score) + " " + goal.unit
+                  : "Inspect nearby failure"}
+              </button>
+            ) : (
+              !view.paused && (
+                <span className="cs-find">
+                  {data ? "No improvement sampled" : "Exploring…"}
+                </span>
+              )
+            )}
+          </>
+        )}
+      </div>
+      <div className="cs-tools">
+        <button
+          aria-label="Drivers"
+          aria-pressed={drivers !== undefined}
+          onClick={() => open(drivers === undefined ? "" : undefined)}
+        >
+          <SlidersHorizontal size={14} />
+          Drivers
+        </button>
+        {!y && x && axisControl(0)}
+        {request.free.length > 0 && (
+          <button
+            className="cs-auto"
+            title="Adjust automatically solved inputs"
+            onClick={() => open(request.free[0])}
+          >
+            {request.free.length} Auto
+          </button>
+        )}
+        <span className="cs-space" />
+        <button
+          aria-label="Reset search"
+          title="Return to saved search"
+          disabled={!dirty}
+          onClick={reset}
+        >
+          <RotateCcw size={14} />
+        </button>
+        <button
+          aria-label="Pin design"
+          title="Pin solved position"
+          aria-pressed={!!view.pin}
+          disabled={!point && !view.pin}
+          onClick={() => {
+            const next = { ...view };
+            if (next.pin) delete next.pin;
+            else next.pin = point!.inputs;
+            frame(next);
+          }}
+        >
+          <Pin size={14} />
+        </button>
+        {origin && actions && (
+          <>
+            <button
+              aria-label="Save search"
+              title="Save a new snapshot on this plot"
+              disabled={!dirty && !stale}
+              onClick={() => commit("save")}
+            >
+              <Save size={14} />
+              {dirty ? "Save" : "Saved"}
+            </button>
+            <button
+              className="cs-branch"
+              title="Create an independent search beside this one"
+              onClick={() => commit("fork")}
+            >
+              <GitBranch size={14} />
+              Branch
+            </button>
+          </>
+        )}
+      </div>
+      {drivers !== undefined && (
+        <div className="cs-pop" role="group" aria-label="Search drivers">
+          <CanvasDrivers
+            key={drivers}
+            {...{ page, problem, request, change }}
+            solved={point?.inputs}
+            initial={drivers}
+            close={() => open(undefined)}
+            branch={(settings, live) => commit("fork", { settings, live })}
+          />
+          {error && <span role="alert">{error}</span>}
+        </div>
+      )}
+    </div>
+  );
+}

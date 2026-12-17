@@ -701,6 +701,7 @@ export function WorksheetLayer({
           </button>
         ) : region.liveView ? (
           <LiveViewCard
+            region={id}
             page={attention.trialPage ?? page}
             trialBase={attention.trialPage ? page : undefined}
             trialSlice={attention.trialSlice}

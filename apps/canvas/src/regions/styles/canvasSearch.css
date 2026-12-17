@@ -1,0 +1,309 @@
+.lv-card[data-search] {
+  & .lv-grid {
+    grid-template-rows: minmax(350px, 1fr);
+    align-items: stretch;
+    padding: 0;
+    gap: 0;
+  }
+  & .lv-panel {
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    border-radius: 0;
+    background: transparent;
+  }
+  & .lv-tools {
+    order: 1;
+    position: absolute;
+    right: 8px;
+    top: 0;
+    z-index: 1;
+    margin: 0;
+  }
+  & .lv-tools :is(.lv-name, small) {
+    display: none;
+  }
+  & .lv-arrange {
+    order: 2;
+  }
+  & .lv-head {
+    padding: 5px 12px;
+    border-bottom: none;
+  }
+  & .lv-head button:first-of-type {
+    background: none;
+    color: var(--canvas-muted);
+  }
+  & .lv-head button:first-of-type span {
+    display: none;
+  }
+  & .lv-panel:has(.cs-search) .lv-tools {
+    top: auto;
+    bottom: 5px;
+    right: 13px;
+  }
+  & .cs-search {
+    height: auto;
+    flex: 1;
+  }
+  & .cs-tools {
+    padding-right: 64px;
+  }
+}
+.lv-card .cs-search {
+  position: relative;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 396px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px 12px 7px;
+  color: var(--canvas-muted);
+  font-size: 12px;
+  & :is(.cs-readout, .cs-line, .cs-tools, .ld-compare .ld-row) {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  & :is(.cs-tools, .cs-line, .cs-readout) button,
+  .ld-compare button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    white-space: nowrap;
+    padding: 4px 6px;
+    color: var(--canvas-muted);
+  }
+  & button:disabled {
+    opacity: 0.48;
+    cursor: default;
+  }
+  & button:not(:disabled):hover,
+  & button[aria-pressed="true"],
+  & .cs-tools button.cs-branch {
+    color: var(--canvas-accent);
+    background: var(--canvas-accent-tint);
+  }
+  & .cs-readout {
+    color: var(--canvas-text);
+    padding-inline: 4px;
+  }
+  & .cs-readout b,
+  & select {
+    min-width: 0;
+    max-width: 24%;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  & .cs-readout strong {
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    font-size: 20px;
+  }
+  & strong[data-match="true"],
+  & b[data-match="true"] {
+    color: var(--canvas-success);
+  }
+  & strong[data-match="false"],
+  & b[data-match="false"] {
+    color: var(--canvas-warning);
+  }
+  & .cs-readout label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--canvas-muted);
+  }
+  & .cs-readout input[type="number"],
+  & select {
+    padding: 4px 5px;
+    font-size: 12px;
+    background: var(--canvas-bg);
+    color: var(--canvas-text);
+    border: 1px solid transparent;
+    border-radius: 5px;
+  }
+  & .cs-readout input[type="number"] {
+    width: 86px;
+    font-variant-numeric: tabular-nums;
+  }
+  & .cs-readout :is(select, input):hover,
+  & .cs-tools select:hover {
+    border-color: var(--canvas-border);
+  }
+  & input[type="range"] {
+    accent-color: var(--canvas-accent);
+    cursor: ew-resize;
+  }
+  & .cs-goal {
+    flex: 1;
+    min-width: 55px;
+    max-width: 155px;
+    height: 4px;
+  }
+  & .cs-count {
+    margin-left: auto;
+    color: var(--canvas-muted);
+  }
+  & .cs-plot {
+    flex: 1;
+    min-height: 146px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+  & .cs-line {
+    min-height: 24px;
+    gap: 3px;
+  }
+  & .cs-line > * {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & .cs-line .cs-find {
+    margin-left: auto;
+  }
+  & .cs-line button.cs-find {
+    color: var(--canvas-success);
+  }
+  & .cs-tools {
+    border-top: 1px solid var(--canvas-border);
+    padding-top: 6px;
+    gap: 4px;
+  }
+  & .cs-tools select {
+    max-width: 19%;
+    width: auto;
+  }
+  & .cs-space {
+    flex: 1;
+  }
+  & .cs-pop {
+    position: absolute;
+    inset: 3px auto auto 5px;
+    width: min(380px, calc(100% - 10px));
+    max-height: calc(100% - 8px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    box-sizing: border-box;
+    padding: 10px;
+    z-index: 3;
+    background: var(--canvas-surface);
+    border: 1px solid var(--canvas-border);
+    border-radius: 10px;
+    box-shadow: 0 8px 25px #0003;
+    scrollbar-width: thin;
+  }
+  & .ld-compare {
+    font-size: 11px;
+    padding-left: 6px;
+  }
+  & .ld-compare summary {
+    cursor: pointer;
+  }
+  & .ld-compare details[open] {
+    width: 100%;
+  }
+  & .ld-compare button {
+    margin-left: auto;
+  }
+  & .ld-curve {
+    height: 100%;
+  }
+  & .ld-bars {
+    flex: 1;
+  }
+  &[data-compact]:not(:hover, :focus-within) {
+    & :is(.cs-line, .cs-tools, .ld-compare, .cs-goal) {
+      display: none;
+    }
+    & .cs-readout {
+      font-size: 16px;
+    }
+    & .cs-readout strong {
+      font-size: 25px;
+    }
+  }
+}
+@container livepanel (width < 510px) {
+  .lv-card .cs-search {
+    min-height: 425px;
+  }
+  .lv-card .cs-search .cs-tools select {
+    max-width: 27%;
+  }
+}
+.er-app .ld button.ld-place {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 12px;
+}
+.lv-card .cs-search {
+  & .cs-axis {
+    position: relative;
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    cursor: pointer;
+    max-width: 100%;
+    font-weight: 500;
+    color: var(--canvas-text);
+  }
+  & .cs-axis :is(b, svg) {
+    color: var(--canvas-accent);
+  }
+  & .cs-axis:focus-within,
+  & .cs-axis:hover {
+    color: var(--canvas-accent);
+    text-decoration: underline;
+  }
+  & .cs-axis select {
+    position: absolute;
+    inset: 0;
+    cursor: pointer;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    opacity: 0;
+  }
+  & .cs-line .cs-find[data-risk] {
+    color: var(--canvas-warning);
+  }
+  & .cs-readout .cs-score {
+    padding: 0 2px;
+    line-height: 1.25;
+  }
+  & .cs-readout .cs-score:hover {
+    cursor: pointer;
+  }
+  & .cs-tools .cs-auto {
+    color: var(--canvas-accent);
+  }
+}
+.lv-card[data-search] .lv-panel {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+@media (hover: hover) {
+  .lv-card[data-search]:not(:hover, :focus-within)
+    :is(
+      .lv-head button,
+      .lv-grip,
+      .lv-tools,
+      .cs-goal,
+      .cs-tools button:disabled,
+      .cs-line button:first-child
+    ) {
+    opacity: 0;
+  }
+}

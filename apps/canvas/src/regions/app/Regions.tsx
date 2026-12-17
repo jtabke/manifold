@@ -1,3 +1,5 @@
+import { SearchActions } from "../renderers/CanvasSearch";
+import { editCanvasSearch, type SearchEdit } from "../canvasSearchEdits";
 import { CandidateLinks } from "../renderers/CandidateLink";
 import { useCandidateShelf } from "./useCandidateShelf";
 import { CandidateShelf } from "../renderers/CandidateShelf";
@@ -527,6 +529,18 @@ export default function Regions({
     source?: string;
     selection: string[];
   }>();
+  const searches = useRef(new Map<string, Map<string, LiveAttention>>());
+  const activePanel = useRef(new Map<string, string>());
+  const searchAttention = () => {
+    const id = searchFocus.current;
+    if (!id) return;
+    const all = searches.current.get(id);
+    return (
+      all?.get(activePanel.current.get(id) ?? "") ??
+      (all?.size === 1 ? all.values().next().value : undefined)
+    );
+  };
+  const searchFocus = useRef<string | undefined>(undefined);
   const liveAttention = useRef<LiveAttention | undefined>(undefined);
   const [live, setLive] = useState<{
     page: Page;
@@ -3787,7 +3801,9 @@ export default function Regions({
         : {}),
       ...(liveAttention.current && live?.version === acceptedDocument
         ? { liveDesign: liveAttention.current }
-        : {}),
+        : searchAttention()
+          ? { liveDesign: searchAttention() }
+          : {}),
       ...(shelf.attention
         ? {
             candidateShelf: {
@@ -3918,6 +3934,7 @@ export default function Regions({
   };
   const openAssistant = (at: Point, focus?: string[], question?: string) => {
     if (!workspaceEdits.finish() || !setAssistantOpen(true)) return false;
+    searchFocus.current = undefined;
     setAssistantAnchor({ x: at.x, y: at.y, focus, question });
     setAssistantPoint(canvasPoint(at.x, at.y));
     setAssistantPresentation((value) => ({ ...value, minimized: false }));
@@ -4549,12 +4566,16 @@ export default function Regions({
       setMessage((error as Error).message);
     }
   }
-  const placeLiveView = (view: LiveView) => {
-    const at = {
-      x: viewportScroll(canvas.current).x / zoom + 80,
-      y: viewportScroll(canvas.current).y / zoom + 110,
-    };
-    for (const f of readCanvasFrames().sort((a, b) => a.y - b.y)) {
+  const placeLiveView = (view: LiveView, beside?: string) => {
+    const frames = readCanvasFrames();
+    const source = beside && frames.find((f) => f.id === beside);
+    const at = source
+      ? { x: source.x + source.width + 40, y: source.y }
+      : {
+          x: viewportScroll(canvas.current).x / zoom + 80,
+          y: viewportScroll(canvas.current).y / zoom + 110,
+        };
+    for (const f of frames.sort((a, b) => a.y - b.y)) {
       if (
         at.x < f.x + f.width + 24 &&
         at.x + view.width + 24 > f.x &&
@@ -4571,6 +4592,36 @@ export default function Regions({
     setAreaSelection(id);
     revealAreaCanvas.current?.();
     requestAnimationFrame(() => void revealCanvasObject(id, undefined, true));
+  };
+  const commitSearch = (edit: SearchEdit) => {
+    if (
+      exploration ||
+      !beforeModelAction() ||
+      session.document !== acceptedDocument ||
+      page !== session.state
+    )
+      throw Error("Finish the active edit or trial before saving this search.");
+    const id = editCanvasSearch(session, edit, placeLiveView, hierarchy.scope);
+    if (edit.kind !== "save") {
+      setLive(undefined);
+      if (dashboard) tabViews.openWorksheet(hierarchy.scope);
+      focusCreatedObject(id);
+    }
+  };
+  const placeSearch = (
+    source: string | EngineeringProblem,
+    trial?: Extract<SearchEdit, { kind: "place" }>["trial"],
+  ) => {
+    try {
+      commitSearch({
+        kind: "place",
+        problem:
+          typeof source === "string" ? liveDesignSource(page, source) : source,
+        trial,
+      });
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
   };
   const createLiveView = (ids: readonly string[]) => {
     if (exploration || !beforeModelAction()) {
@@ -5982,6 +6033,9 @@ export default function Regions({
                           <LiveDesign
                             key={live.version.id + ":" + live.initial}
                             draft={live.draft}
+                            placeSearch={(problem, live, view) =>
+                              placeSearch(problem, { live, view })
+                            }
                             connect={connectLive}
                             page={live.page}
                             initial={live.initial}
@@ -6171,7 +6225,24 @@ export default function Regions({
                   )
                 }
               >
-                {children}
+                <SearchActions.Provider
+                  value={{
+                    compact: zoomBand(zoom) === "overview",
+                    commit: commitSearch,
+                    inspect: (id, panel, attention, active) => {
+                      const panels =
+                        searches.current.get(id) ??
+                        new Map<string, LiveAttention>();
+                      if (active) activePanel.current.set(id, panel);
+                      if (attention) panels.set(panel, attention);
+                      else panels.delete(panel);
+                      if (panels.size) searches.current.set(id, panels);
+                      else searches.current.delete(id);
+                    },
+                  }}
+                >
+                  {children}
+                </SearchActions.Provider>
               </CanvasPanes>
             </CandidateLinks>
           )}
@@ -8243,6 +8314,7 @@ export default function Regions({
                             x: rect?.left ?? 90,
                             y: rect?.top ?? 90,
                           });
+                          searchFocus.current = id;
                         },
                         indexed: {
                           applyFit: (preview) => {
@@ -8936,6 +9008,20 @@ export default function Regions({
                       </button>
                     ))
                   : selectionEdits}
+                {single &&
+                  (quickPlot ||
+                    (quickContext &&
+                      ["quantity", "equation"].includes(
+                        quickContext.target.kind,
+                      ) &&
+                      !accepted.errors.has(single))) && (
+                    <button
+                      title="Place a live optimization plot here"
+                      onClick={() => placeSearch(single)}
+                    >
+                      Plot search
+                    </button>
+                  )}
                 {quickContext &&
                   single &&
                   !quickPlot &&

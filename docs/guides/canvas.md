@@ -2091,6 +2091,18 @@ For an existing problem, open **Live design** in the canvas tab bar, the View me
 
 The tab remembers working controls for each saved study and branch, including unsaved changes to limits, while session storage is available. Closing the tab can discard these local changes. Use Branch or Update to save them with the worksheet. After a worksheet edit reload the study before keeping a candidate. Agents can [inspect and reproduce live design trials](../reference/mcp.md#live-design-trials).
 
+### Search directly on the canvas
+
+Select a worksheet equation, input or plot and choose **Plot search**. Manifold traces the editable inputs and places a live plot on the worksheet. For a study already open in **Live design**, choose **Place on canvas** to carry over the current limits, axes, zoom, pin, Auto inputs and branch reference. The plot can move and resize like any other live view.
+
+- Drag the probe, click a sample or use the arrow keys. Shift makes the steps finer and bypasses snapping. Escape cancels a drag. The axis labels show current values. Choose another held input from either label to change the slice.
+- Choose a score and type a limit or drag the goal slider. Green samples meet the checks and limits for that search. The shaded cells summarize individual samples. A boundary between them is approximate. Auto can spend more trials on the probe than on a field sample, so inspect the point before drawing a conclusion.
+- Click the score, a limiting case, a bound or **Drivers**. Adjust a value or switch it between held and Auto. For ranges and case overrides, use **Assumptions** to create a separate study. A variable held by every case can be released with **Vary … instead**.
+- **Pin** marks the solved position. A suggested improvement or nearby failure moves the probe to the tested inputs and holds them. **Reset search** returns to the saved state. Probing, setting limits and pinning stay local to the open plot until saved.
+- **Save** binds this plot to a snapshot. **Branch** puts an independent study beside it using the current trial as the reference. Reference rings show sampled matches under the original assumptions where ranges overlap. Expand **Reference** to inspect the differences. Each save or branch is one Undo. None of these actions writes the trial values into worksheet equations.
+
+Use the plot’s **Ask agent** action to include the working search in context. Agents inspect the saved panel with `inspect_canvas` and `liveView: {id, panel}`, replay its request with `designExplorer`, and use `saveDiscovery` with `createLiveView` or `setLiveView` for durable changes. An independent branch adds `saveEngineeringProblem` and the source request in `view.parent`. Share the native workspace for these plots. Standalone HTML reports omit the problem definitions required to solve them.
+
 ### Branch from a live search
 
 Choose **Branch** to save your current request, map axes, zoom, pin, Auto

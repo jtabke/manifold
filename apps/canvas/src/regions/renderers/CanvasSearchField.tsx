@@ -34,6 +34,7 @@ type Props = Field & {
   move: (x: number, y: number) => void;
   compact: boolean;
   scoreUnit?: string;
+  axisControl: (i: number) => React.ReactNode;
 };
 
 const title = (a: Axis) => (a.unit ? a.name + " (" + a.unit + ")" : a.name);
@@ -265,7 +266,7 @@ export function CanvasSearchField(props: Props) {
   return (
     <div className="csf" data-compact={compact} data-canvas-controls="">
       <span className="csf-axis csf-y" title={title(y)}>
-        {title(y)}
+        {props.axisControl(1)}
       </span>
       <div className="csf-y-ticks" aria-hidden="true">
         {ticks(y)
@@ -411,7 +412,7 @@ export function CanvasSearchField(props: Props) {
         ))}
       </div>
       <span className="csf-axis csf-x" title={title(x)}>
-        {title(x)}
+        {props.axisControl(0)}
       </span>
     </div>
   );

@@ -61,6 +61,7 @@ const names = [
   "check-branch-assumptions.mjs",
   "check-live-discovery-browser.mjs",
   "check-live-branches-browser.mjs",
+  "check-canvas-search-browser.mjs",
   "check-saved-discovery.mjs",
   "check-live-design-source.mjs",
   "check-live-source-browser.mjs",

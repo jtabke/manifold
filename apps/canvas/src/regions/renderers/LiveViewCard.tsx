@@ -1,3 +1,4 @@
+import { CanvasSearch } from "./CanvasSearch";
 import "../styles/canvasComparison.css";
 import { useLayoutEffect, useRef, useState, useMemo } from "react";
 import {
@@ -50,6 +51,7 @@ import { GoalSeek, type GoalDraft, type AcceptGoal } from "./GoalSeek";
 import "../styles/liveView.css";
 
 type Props = {
+  region?: string;
   trialBase?: Page;
   trialSlice?: Page;
   trialInput?: string;
@@ -200,6 +202,7 @@ type Preview =
   | { plot: Plot; study: PlotStudy; spaceTab: boolean; page: Page }
   | { panel: string; source: string; goal: GoalDraft };
 export function LiveViewCard({
+  region,
   trialBase,
   trialSlice,
   trialInput,
@@ -405,6 +408,14 @@ export function LiveViewCard({
           select={select}
         />
       );
+    if (panel.kind === "search")
+      return (
+        <CanvasSearch
+          region={trialBase || readOnly ? undefined : region}
+          page={trialBase ?? page}
+          panel={panel}
+        />
+      );
     const id = panel.source;
     if (panel.kind === "value")
       return (
@@ -514,6 +525,9 @@ export function LiveViewCard({
       role="group"
       aria-label={view.title}
       className="lv-card"
+      data-search={
+        (panels.length === 1 && panels[0].kind === "search") || undefined
+      }
       data-canvas-controls=""
       style={
         readOnly
@@ -571,7 +585,7 @@ export function LiveViewCard({
               >
                 <SlidersHorizontal size={15} />
               </button>
-              {onShare && (
+              {onShare && !panels.some((p) => p.kind === "search") && (
                 <button
                   aria-label="Share"
                   title="Share live view"
@@ -713,7 +727,7 @@ export function LiveViewCard({
                     key={panel.id}
                   >
                     <div className="lv-tools">
-                      {readOnly ? (
+                      {readOnly || panel.kind === "search" ? (
                         <strong className="lv-name">{title}</strong>
                       ) : (
                         <button

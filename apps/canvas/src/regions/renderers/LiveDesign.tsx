@@ -77,6 +77,11 @@ type Props = {
   initial: string;
   resume?: LiveRequest;
   branchId?: string;
+  placeSearch: (
+    problem: EngineeringProblem,
+    live: LiveRequest,
+    view: DiscoveryView,
+  ) => void;
   editDiscovery: DiscoveryEditPort;
   askBranches: (objective: string) => void;
   architectures: (problem: EngineeringProblem, stress: boolean) => void;
@@ -93,7 +98,7 @@ type Props = {
     design?: { inputs: Values; name: string; stress: boolean },
   ) => void;
 };
-function initialize(page: Page, problem: EngineeringProblem) {
+export function initializeLiveStudy(page: Page, problem: EngineeringProblem) {
   try {
     const request = initialLiveRequest(page, problem);
     const options = designSpaceOptions(page);
@@ -110,7 +115,7 @@ function initialize(page: Page, problem: EngineeringProblem) {
     return (e as Error).message;
   }
 }
-type Setup = Exclude<ReturnType<typeof initialize>, string>;
+type Setup = Exclude<ReturnType<typeof initializeLiveStudy>, string>;
 type Axis = Setup["variables"][number];
 const axisValue = (a: Axis, v: number) =>
   unscaleUnitValue(v - a.offset, a.scale);
@@ -155,7 +160,10 @@ export function LiveDesign(props: Props) {
   const problem = temporary
     ? draft.problem!
     : page.problems!.find((p) => p.id === id)!;
-  const setup = useMemo(() => initialize(page, problem), [page, problem]);
+  const setup = useMemo(
+    () => initializeLiveStudy(page, problem),
+    [page, problem],
+  );
   const entry = useMemo(() => {
     if (temporary) return;
     const saved =
@@ -235,6 +243,126 @@ export function LiveDesign(props: Props) {
   );
 }
 
+export function useLiveSlice(
+  page: Page,
+  problem: EngineeringProblem,
+  setup: Setup,
+  request: LiveRequest,
+  view: DiscoveryView,
+) {
+  const { variables, goals, workerPage } = setup;
+  const { order, focus, pin } = view;
+  const { inputs, limits, objective, free, stress } = request;
+  const held = order.filter((id) => !free.includes(id));
+  const axes = held
+    .slice(0, 2)
+    .map((id) => ({ ...variables.find((v) => v.id === id)!, ...focus[id] }));
+  const [x, y] = axes;
+  const i = goals.findIndex((g) => g.id === objective),
+    goal = goals[i];
+  const limit = limits[objective];
+  // The selected score is always optimized in its declared direction.
+  // Its own limit only classifies the optimum. Other limits affect ranking.
+  const direction = goal.mode === "max" ? 1 : -1;
+  const otherLimits = { ...limits };
+  delete otherLimits[objective];
+  const searchKey = JSON.stringify({ ...request, limits: otherLimits });
+  const job = useMemo<LiveJob>(
+    () => ({ page: workerPage, problem, request: JSON.parse(searchKey), pin }),
+    [workerPage, problem, searchKey, pin],
+  );
+  const meets = (s: number | null) =>
+    limit === undefined || (s !== null && direction * (s - limit) >= 0);
+  const probe = useLiveProbe(job);
+  const reading = probe?.reading,
+    result = reading?.result,
+    point = result?.point;
+  const score = point?.scores[i],
+    reference = reading?.pin?.point.scores[i];
+  const ci = point?.worstCases[i],
+    event = point?.stress?.limiting[i];
+  const cases = 1 + problem.space.cases.length;
+  const stressPlan = stress ? problem.stress : undefined;
+  const capacity = adaptiveCapacity(problem.space, stressPlan);
+  const perCell = free.length ? Math.min(request.budget, stress ? 12 : 32) : 1;
+  const side = y
+    ? capacity / perCell >= 289
+      ? 17
+      : capacity / perCell >= 81
+        ? 9
+        : 5
+    : Math.min(65, Math.max(9, Math.floor(capacity / perCell)));
+  // An axis move never invalidates its own field. Hold all other inputs,
+  // including free-variable seeds, fixed across the entire slice.
+  const slice = JSON.stringify({
+    request: {
+      ...job.request,
+      budget: perCell,
+      inputs: {
+        ...inputs,
+        ...Object.fromEntries(axes.map((a) => [a.id, a.low])),
+      },
+    },
+    field: {
+      axes: axes.map(({ id, low, high }) => ({ id, low, high })),
+      size: side,
+    },
+  });
+  const field = useMemo<LiveJob | undefined>(
+    () => (x ? { page: workerPage, problem, ...JSON.parse(slice) } : undefined),
+    [workerPage, problem, slice],
+  );
+  const comparison = useBranchComparison({
+    page,
+    workerPage,
+    problem,
+    request,
+    parent: view.parent,
+    score,
+    field,
+    unit: goal.unit,
+  });
+  const map = useLiveField(field);
+  const match = result?.match && meets(result.point.scores[i]);
+  const cells = useMemo(
+    () =>
+      (map?.cells ?? []).map((c) =>
+        c && c.match && !meets(c.score) ? { ...c, match: false } : c,
+      ),
+    [map, limit, direction],
+  );
+  const samples = cells.filter((c): c is Cell => !!c);
+  const passing = samples.filter((c) => c.match);
+  return {
+    held,
+    axes,
+    x,
+    y,
+    goal,
+    limit,
+    direction,
+    probe,
+    result,
+    point,
+    score,
+    reference,
+    ci,
+    event,
+    cases,
+    stressPlan,
+    capacity,
+    perCell,
+    side,
+    field,
+    comparison,
+    map,
+    match,
+    cells,
+    samples,
+    passing,
+  };
+}
+
 function Study({
   setup,
   open,
@@ -242,6 +370,7 @@ function Study({
   entry,
   navigate,
   editDiscovery,
+  placeSearch,
   askBranches,
   architectures,
   showInputs,
@@ -321,30 +450,34 @@ function Study({
     [name, rename] = useState("");
   const [error, report] = useState("");
   const { inputs, limits, objective, free, stress } = request;
-  const held = order.filter((id) => !free.includes(id));
-  const axes = held
-    .slice(0, 2)
-    .map((id) => ({ ...variables.find((v) => v.id === id)!, ...focus[id] }));
-  const [x, y] = axes;
-  const i = goals.findIndex((g) => g.id === objective),
-    goal = goals[i];
-  const limit = limits[objective];
-  // The selected score is always optimized in its declared direction.
-  // Its own limit only classifies the optimum. Other limits affect ranking.
-  const direction = goal.mode === "max" ? 1 : -1;
-  const otherLimits = { ...limits };
-  delete otherLimits[objective];
-  const searchKey = JSON.stringify({ ...request, limits: otherLimits });
-  const job = useMemo<LiveJob>(
-    () => ({ page: workerPage, problem, request: JSON.parse(searchKey), pin }),
-    [workerPage, problem, searchKey, pin],
-  );
-  const meets = (s: number | null) =>
-    limit === undefined || (s !== null && direction * (s - limit) >= 0);
-  const probe = useLiveProbe(job);
-  const reading = probe?.reading,
-    result = reading?.result,
-    point = result?.point;
+  const {
+    held,
+    axes,
+    x,
+    y,
+    goal,
+    limit,
+    direction,
+    probe,
+    result,
+    point,
+    score,
+    reference,
+    ci,
+    event,
+    cases,
+    stressPlan,
+    capacity,
+    perCell,
+    side,
+    field,
+    comparison,
+    map,
+    match,
+    cells,
+    samples,
+    passing,
+  } = useLiveSlice(page, problem, setup, request, view);
   useLayoutEffect(() => {
     showInputs(preview?.inputs ?? point?.inputs);
     return () => showInputs(undefined);
@@ -352,51 +485,6 @@ function Study({
   const findings = useLiveDiscovery(
     discovering && point ? discoveryJob : undefined,
   );
-  const score = point?.scores[i],
-    reference = reading?.pin?.point.scores[i];
-  const ci = point?.worstCases[i],
-    event = point?.stress?.limiting[i];
-  const cases = 1 + problem.space.cases.length;
-  const stressPlan = stress ? problem.stress : undefined;
-  const capacity = adaptiveCapacity(problem.space, stressPlan);
-  const perCell = free.length ? Math.min(request.budget, stress ? 12 : 32) : 1;
-  const side = y
-    ? capacity / perCell >= 289
-      ? 17
-      : capacity / perCell >= 81
-        ? 9
-        : 5
-    : Math.min(65, Math.max(9, Math.floor(capacity / perCell)));
-  // An axis move never invalidates its own field. Hold all other inputs,
-  // including free-variable seeds, fixed across the entire slice.
-  const slice = JSON.stringify({
-    request: {
-      ...job.request,
-      budget: perCell,
-      inputs: {
-        ...inputs,
-        ...Object.fromEntries(axes.map((a) => [a.id, a.low])),
-      },
-    },
-    field: {
-      axes: axes.map(({ id, low, high }) => ({ id, low, high })),
-      size: side,
-    },
-  });
-  const field = useMemo<LiveJob | undefined>(
-    () => (x ? { page: workerPage, problem, ...JSON.parse(slice) } : undefined),
-    [workerPage, problem, slice],
-  );
-  const comparison = useBranchComparison({
-    page,
-    workerPage,
-    problem,
-    request,
-    parent: view.parent,
-    score,
-    field,
-    unit: goal.unit,
-  });
   useLayoutEffect(() => {
     attention.current = {
       view,
@@ -429,17 +517,6 @@ function Study({
     discovering,
     preview,
   ]);
-  const map = useLiveField(field);
-  const match = result?.match && meets(result.point.scores[i]);
-  const cells = useMemo(
-    () =>
-      (map?.cells ?? []).map((c) =>
-        c && c.match && !meets(c.score) ? { ...c, match: false } : c,
-      ),
-    [map, limit, direction],
-  );
-  const samples = cells.filter((c): c is Cell => !!c);
-  const passing = samples.filter((c) => c.match);
   const distance = (c: Cell) =>
     axes.reduce(
       (s, a) => s + ((inputs[a.id] - c.inputs[a.id]) / (a.high - a.low)) ** 2,
@@ -648,6 +725,14 @@ function Study({
 
   return (
     <>
+      <button
+        type="button"
+        className="ld-place"
+        onClick={() => placeSearch(problem, request, view)}
+      >
+        <Pin size={14} />
+        Place on canvas
+      </button>
       <BranchBar
         {...{
           page,
@@ -1442,7 +1527,7 @@ function NumberEdit({
     />
   );
 }
-function Curve({
+export function Curve({
   cells,
   axis,
   current,
