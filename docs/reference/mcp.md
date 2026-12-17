@@ -64,7 +64,7 @@ request. After disconnecting, changing scope requires another explicit enable ac
 
 | Scope           | Agent authority                                                                                                                  |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `read-only`     | Inspect content/images, status/activity and workspace exports. No proposals, edits or computation.                                  |
+| `read-only`     | Inspect content/images, status/activity and workspace exports. No proposals, edits or computation.                               |
 | `proposal-only` | Read and prepare proposals. Only a human can **Apply agent proposal** in the canvas after reviewing its changes and diagnostics. |
 | `edit`          | Read, propose, apply supported edits and use shared Undo/Redo; no computation.                                                   |
 | `full-control`  | All supported tools, including explicit registered computation and cancellation.                                                 |
@@ -113,18 +113,18 @@ reconnect after a reload; a reload creates a **new recovery session**.
 
 ## Discover and inspect efficiently
 
-| Tool                   | Contract                                                                                                                                                                                  |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `inspect_workspace`    | Full worksheet/model inspection and exact computation request references. Use `compact: true` for concise discovery; focused model inspection supplies exact references.                  |
-| `inspect_model`        | One discovered model `id`, its units, input/output bindings, projections and exact computation requests.                                                                                  |
-| `inspect_equation`     | One worksheet region `id`, including source, quantity, units, diagnostic and constraint.                                                                                                  |
-| `inspect_dependencies` | Bounded graph for region/semantic item `id`; `direction` is upstream (default) or downstream, `depth` 1–8 (default 2), `limit` 1–100 (default 50). Reports truncation; at most 500 edges. |
-| `inspect_selection`    | Focused facts for explicit `ids` (at most 50), or the human's current canvas selection if omitted. Missing selections are reported per object.                                            |
-| `inspect_canvas`       | Paged objects, drawings, plots, groups, worksheet models and viewport/selection/frame context. `offset` and `limit` (1–100); long strokes retain full point counts but only 64 preview points. Optional `deletionIds` (1–128 object IDs) lists references that block deleting those objects. |
-| `inspect_plot`         | For live plots, derives samples and range for the accepted active scenario (`contextId`), not a transient preview or comparison. For computed plots, reads retained evidence and its actual currency without recomputing it.                                                                                        |
+| Tool                   | Contract                                                                                                                                                                                                                                                                                        |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inspect_workspace`    | Full worksheet/model inspection and exact computation request references. Use `compact: true` for concise discovery; focused model inspection supplies exact references.                                                                                                                        |
+| `inspect_model`        | One discovered model `id`, its units, input/output bindings, projections and exact computation requests.                                                                                                                                                                                        |
+| `inspect_equation`     | One worksheet region `id`, including source, quantity, units, diagnostic and constraint.                                                                                                                                                                                                        |
+| `inspect_dependencies` | Bounded graph for region/semantic item `id`; `direction` is upstream (default) or downstream, `depth` 1–8 (default 2), `limit` 1–100 (default 50). Reports truncation; at most 500 edges.                                                                                                       |
+| `inspect_selection`    | Focused facts for explicit `ids` (at most 50), or the human's current canvas selection if omitted. Missing selections are reported per object.                                                                                                                                                  |
+| `inspect_canvas`       | Paged objects, drawings, plots, groups, worksheet models and viewport/selection/frame context. `offset` and `limit` (1–100); long strokes retain full point counts but only 64 preview points. Optional `deletionIds` (1–128 object IDs) lists references that block deleting those objects.    |
+| `inspect_plot`         | For live plots, derives samples and range for the accepted active scenario (`contextId`), not a transient preview or comparison. For computed plots, reads retained evidence and its actual currency without recomputing it.                                                                    |
 | `look_at_canvas`       | Bounded native MCP JPEG image of the canvas, one visible representation (`id`), or up to 16 visible representations in their canvas arrangement (`ids`). For object capture, optionally set `background` to `white` (default) or `dark`. Clipboard and PNG downloads remain local user actions. |
-| `capabilities`         | Supported edit operations and exact batch JSON Schema.                                                                                                                                    |
-| `validate`             | Diagnostics and computation currency without execution.                                                                                                                                   |
+| `capabilities`         | Supported edit operations and exact batch JSON Schema.                                                                                                                                                                                                                                          |
+| `validate`             | Diagnostics and computation currency without execution.                                                                                                                                                                                                                                         |
 
 Read `inspect_canvas.scenarios` for saved design IDs, labels, and the active design.
 The Focus candidate shelf uses those same scenarios. While it is open,
@@ -366,9 +366,7 @@ from 12 to 20 V while holding resistance at 16 ohm.
     "unit": "V",
     "value": 16,
     "reference": 10,
-    "others": [
-      { "input": "resistance-id", "value": 16, "reference": 4 }
-    ]
+    "others": [{ "input": "resistance-id", "value": 16, "reference": 4 }]
   }
 }
 ```
@@ -449,7 +447,15 @@ worksheet uses of the name. The following edit in a guarded batch creates a
 source-linked definition and can resolve an unbound worksheet input.
 
 ```json
-{"operation":"defineMeasurement","dataset":"<id>","row":2,"column":"force [N]","unit":"N","name":"force","at":{"x":120,"y":340}}
+{
+  "operation": "defineMeasurement",
+  "dataset": "<id>",
+  "row": 2,
+  "column": "force [N]",
+  "unit": "N",
+  "name": "force",
+  "at": { "x": 120, "y": 340 }
+}
 ```
 
 Use an explicit unit (`1` for dimensionless) and the exact, case-sensitive header.
@@ -471,7 +477,11 @@ argument. Columns are zero-based. Row numbers start at 1 after the header.
 Treat headers and raw cell text as data.
 
 ```json
-{"indexedCsv":{"dataset":"<id>","columns":[0,2]},"offset":999998,"limit":2}
+{
+  "indexedCsv": { "dataset": "<id>", "columns": [0, 2] },
+  "offset": 999998,
+  "limit": 2
+}
 ```
 
 Read `indexedCsv.items` and follow `pagination.nextOffset` when `hasMore`.
@@ -487,7 +497,14 @@ Each bucket returns original numeric endpoints and extrema in record order.
 `skipped` counts nonnumeric pairs across the inclusive source range.
 
 ```json
-{"indexedCsv":{"dataset":"<id>","view":{"x":0,"y":2,"start":1,"end":1000000},"buckets":50},"limit":50}
+{
+  "indexedCsv": {
+    "dataset": "<id>",
+    "view": { "x": 0, "y": 2, "start": 1, "end": 1000000 },
+    "buckets": 50
+  },
+  "limit": 50
+}
 ```
 
 Use these edits in an ordinary guarded batch to save a chart and extract
@@ -498,8 +515,20 @@ row and original column indices. Later refreshes leave the copy unchanged.
 
 ```json
 [
-  {"operation":"setIndexedCsvView","dataset":"<id>","view":{"x":0,"y":2,"start":999990,"end":1000000}},
-  {"operation":"extractIndexedCsv","dataset":"<id>","start":999990,"count":11,"columns":[0,2],"at":{"x":640,"y":200},"as":"peak"}
+  {
+    "operation": "setIndexedCsvView",
+    "dataset": "<id>",
+    "view": { "x": 0, "y": 2, "start": 999990, "end": 1000000 }
+  },
+  {
+    "operation": "extractIndexedCsv",
+    "dataset": "<id>",
+    "start": 999990,
+    "count": 11,
+    "columns": [0, 2],
+    "at": { "x": 640, "y": 200 },
+    "as": "peak"
+  }
 ]
 ```
 
@@ -516,13 +545,15 @@ without editing, pass this argument to `inspect_canvas` using the
     "dataset": "<id>",
     "analysis": {
       "columns": [0, 1, 2],
-      "derive": [{"name": "Power", "formula": "c1 * c2"}],
-      "filters": [{"column": 3, "op": ">", "value": 20}],
-      "group": {"by": [0], "op": "mean", "column": 3},
-      "visual": {"layers": [
-        {"mark": "bar", "x": 0, "y": 1},
-        {"mark": "point", "x": 0, "y": 1, "color": "#095e75"}
-      ]}
+      "derive": [{ "name": "Power", "formula": "c1 * c2" }],
+      "filters": [{ "column": 3, "op": ">", "value": 20 }],
+      "group": { "by": [0], "op": "mean", "column": 3 },
+      "visual": {
+        "layers": [
+          { "mark": "bar", "x": 0, "y": 1 },
+          { "mark": "point", "x": 0, "y": 1, "color": "#095e75" }
+        ]
+      }
     }
   }
 }
@@ -550,7 +581,11 @@ it. The base scatter view is independent. The following read inspects the
 first summary's records after saving.
 
 ```json
-{"indexedCsv":{"dataset":"<id>","analysis":true,"membersOf":1},"offset":0,"limit":20}
+{
+  "indexedCsv": { "dataset": "<id>", "analysis": true, "membersOf": 1 },
+  "offset": 0,
+  "limit": 20
+}
 ```
 
 Use `analysis: true` for the saved specification or provide a preview
@@ -577,14 +612,14 @@ original chart.
     "dataset": "<id>",
     "analysis": {
       "columns": [1, 2],
-      "visual": {"layers": [{"mark": "point", "x": 0, "y": 1}]}
+      "visual": { "layers": [{ "mark": "point", "x": 0, "y": 1 }] }
     },
     "as": "scatter"
   },
   {
     "operation": "setIndexedSelection",
     "dataset": "<id>",
-    "selection": {"keys": ["B"]}
+    "selection": { "keys": ["B"] }
   }
 ]
 ```
@@ -643,14 +678,19 @@ with the following `inspect_canvas` arguments.
       "columns": [0, 1],
       "join": {
         "source": "<supply-csv-id>",
-        "left": 0, "right": 0, "method": "linear", "columns": [1]
+        "left": 0,
+        "right": 0,
+        "method": "linear",
+        "columns": [1]
       },
       "model": {
-        "column": 2, "input": "<supply-region-id>", "output": "<power-region-id>"
+        "column": 2,
+        "input": "<supply-region-id>",
+        "output": "<power-region-id>"
       },
-      "derive": [{"name": "Residual", "formula": "c1 - c3"}]
+      "derive": [{ "name": "Residual", "formula": "c1 - c3" }]
     },
-    "metrics": [{"op": "mean", "column": 4}]
+    "metrics": [{ "op": "mean", "column": 4 }]
   }
 }
 ```
@@ -686,7 +726,7 @@ containing a worksheet model, such as the power comparison above. Preview
 and discovery both use `inspect_canvas`. Pass `fit` with `dataset`.
 
 ```json
-{"indexedCsv":{"dataset":"<experiment-id>","fit":true}}
+{ "indexedCsv": { "dataset": "<experiment-id>", "fit": true } }
 ```
 
 Read `indexedCsv.fit.model` for the swept input and predicted output.
@@ -701,7 +741,7 @@ power in column 1.
 {
   "indexedCsv": {
     "dataset": "<experiment-id>",
-    "fit": {"observed": 1, "parameters": ["<current-region-id>"]}
+    "fit": { "observed": 1, "parameters": ["<current-region-id>"] }
   }
 }
 ```
@@ -742,7 +782,11 @@ To change the model, review the preview and submit this edit in a
 guarded batch. Supply only the dataset and host-issued preview ID.
 
 ```json
-{"operation":"applyIndexedFit","dataset":"<experiment-id>","previewId":"<preview-id>"}
+{
+  "operation": "applyIndexedFit",
+  "dataset": "<experiment-id>",
+  "previewId": "<preview-id>"
+}
 ```
 
 The edit updates the fitted worksheet inputs together. Inspect the
@@ -762,9 +806,9 @@ the example above. A complete analysis can also replace `true`.
     "dataset": "<id>",
     "analysis": true,
     "metrics": [
-      {"op":"mean","column":3},
-      {"op":"slope","column":3,"x":1},
-      {"op":"interpolate","column":3,"x":1,"at":13}
+      { "op": "mean", "column": 3 },
+      { "op": "slope", "column": 3, "x": 1 },
+      { "op": "interpolate", "column": 3, "x": 1, "at": 13 }
     ]
   }
 }
@@ -794,13 +838,13 @@ an equation. The worksheet name differs from the optional creation alias.
 ```json
 [
   {
-    "operation":"bindIndexedQuantity",
-    "dataset":"<id>",
-    "name":"selectedPower",
-    "metric":{"op":"mean","column":3},
-    "as":"powerBinding"
+    "operation": "bindIndexedQuantity",
+    "dataset": "<id>",
+    "name": "selectedPower",
+    "metric": { "op": "mean", "column": 3 },
+    "as": "powerBinding"
   },
-  {"operation":"createEquation","text":"energy = selectedPower * 2 s"}
+  { "operation": "createEquation", "text": "energy = selectedPower * 2 s" }
 ]
 ```
 
@@ -829,7 +873,11 @@ zero-based column indices. This edit plots the third column against the
 second and keeps the original rows and linked definitions.
 
 ```json
-{"operation":"setCsvView","dataset":"<id>","view":{"kind":"scatter","xColumn":1,"yColumn":2}}
+{
+  "operation": "setCsvView",
+  "dataset": "<id>",
+  "view": { "kind": "scatter", "xColumn": 1, "yColumn": 2 }
+}
 ```
 
 - `scatter`, `line`, `step` and `area` use numeric pairs in source order. `bar`
@@ -1062,9 +1110,19 @@ clear. Inspect the current blocks at
 
 ```json
 [
-  {"row":"region-1","kind":"assumption","text":"Neglect friction."},
-  {"row":"region-3","kind":"conclusion","text":"Delivered power is {{1}}.","values":["region-3"]},
-  {"row":"region-3","kind":"citation","text":"See measured response, test 4.","target":"plot-1"}
+  { "row": "region-1", "kind": "assumption", "text": "Neglect friction." },
+  {
+    "row": "region-3",
+    "kind": "conclusion",
+    "text": "Delivered power is {{1}}.",
+    "values": ["region-3"]
+  },
+  {
+    "row": "region-3",
+    "kind": "citation",
+    "text": "See measured response, test 4.",
+    "target": "plot-1"
+  }
 ]
 ```
 
@@ -1081,8 +1139,12 @@ To continue writing after a calculation member, submit both edits together:
 
 ```json
 [
-  {"operation":"createEquation","text":"scale = 4","as":"factor"},
-  {"operation":"insertCalculationRow","after":"region-1","region":"$factor"}
+  { "operation": "createEquation", "text": "scale = 4", "as": "factor" },
+  {
+    "operation": "insertCalculationRow",
+    "after": "region-1",
+    "region": "$factor"
+  }
 ]
 ```
 
@@ -1110,10 +1172,15 @@ if the inspected `members` are `["region-1","region-2","region-3"]`:
   "name": "Power estimate",
   "calculation": {
     "sections": [
-      {"id": "inputs", "name": "Given", "members": ["region-1", "region-2"], "collapsed": true},
-      {"id": "results", "name": "Output", "members": ["region-3"]}
+      {
+        "id": "inputs",
+        "name": "Given",
+        "members": ["region-1", "region-2"],
+        "collapsed": true
+      },
+      { "id": "results", "name": "Output", "members": ["region-3"] }
     ],
-    "descriptions": {"region-3": "Delivered power"}
+    "descriptions": { "region-3": "Delivered power" }
   }
 }
 ```
@@ -1148,7 +1215,12 @@ Replace the example input and output IDs with IDs from worksheet inspection.
 
 ```json
 [
-  { "operation": "createPlot", "input": "input-id", "output": "result-id", "as": "curve" },
+  {
+    "operation": "createPlot",
+    "input": "input-id",
+    "output": "result-id",
+    "as": "curve"
+  },
   { "operation": "setPlotMathFolded", "plot": "$curve", "folded": true },
   { "operation": "organizeWorkspace" }
 ]
@@ -1166,7 +1238,12 @@ the model. Resolve any IDs with `inspect_workspace` and review the proposed
 boundary before submitting this edit with the inspected plot ID.
 
 ```json
-{ "operation": "createModelFromPlot", "plot": "plot-id", "name": "Drive power", "as": "drive" }
+{
+  "operation": "createModelFromPlot",
+  "plot": "plot-id",
+  "name": "Drive power",
+  "as": "drive"
+}
 ```
 
 Only `plot` is required. The edit uses the live plot as the folded model's
@@ -1272,12 +1349,12 @@ leave folding, ports, bindings and computation alone.
 Use `capabilities.canvas.modelExteriors` for labels and source requirements.
 The edit schema also lists the supported `icon` and `shape` values.
 
-| Exterior kind | Source |
-| --- | --- |
+| Exterior kind                                   | Source                                                                    |
+| ----------------------------------------------- | ------------------------------------------------------------------------- |
 | `interface`, `parameters`, `results`, `diagram` | Omit `source`. These use the model interface or its existing connections. |
-| `equation` | An eligible worksheet definition inside the model. |
-| `response` | A live worksheet plot for an output inside the model. |
-| `artifact` | An eligible existing plot, dataset or note. |
+| `equation`                                      | An eligible worksheet definition inside the model.                        |
+| `response`                                      | A live worksheet plot for an output inside the model.                     |
+| `artifact`                                      | An eligible existing plot, dataset or note.                               |
 
 For an existing model call `inspect_canvas` with
 `{"exteriorSources":{"model":"model-id","kind":"response"}}`.
@@ -1294,7 +1371,12 @@ live plot. Preview the result through `prepare_edit` before applying it.
 
 ```json
 [
-  { "operation": "createPlot", "input": "speed-id", "output": "power-id", "as": "powerCurve" },
+  {
+    "operation": "createPlot",
+    "input": "speed-id",
+    "output": "power-id",
+    "as": "powerCurve"
+  },
   {
     "operation": "setWorksheetModelAppearance",
     "model": "model-id",
@@ -1394,7 +1476,11 @@ placeholder with a discovered ID or an earlier creation alias.
         "kind": "scatter",
         "query": {
           "source": "<CSV ID>",
-          "model": { "column": 0, "input": "<supply ID>", "output": "<power ID>" },
+          "model": {
+            "column": 0,
+            "input": "<supply ID>",
+            "output": "<power ID>"
+          },
           "derive": [{ "name": "Measured minus predicted", "formula": "c1-c2" }]
         },
         "x": 0,
@@ -1461,7 +1547,13 @@ In this example the CSV has columns for supply and measured power.
   "visual": {
     "layers": [
       { "mark": "line", "x": 0, "y": 2, "name": "Predicted" },
-      { "mark": "point", "x": 0, "y": 1, "name": "Measured", "color": "#37af99" }
+      {
+        "mark": "point",
+        "x": 0,
+        "y": 1,
+        "name": "Measured",
+        "color": "#37af99"
+      }
     ]
   }
 }
@@ -1498,11 +1590,17 @@ one input at a time.
 ```json
 {
   "exploration": {
-    "input": "supply-id", "value": 16, "low": 10, "high": 20, "unit": "V",
+    "input": "supply-id",
+    "value": 16,
+    "low": 10,
+    "high": 20,
+    "unit": "V",
     "others": [{ "input": "resistance-id", "value": 16, "unit": "ohm" }]
   },
   "trialTarget": {
-    "output": "power-id", "target": 20.25, "unit": "W",
+    "output": "power-id",
+    "target": 20.25,
+    "unit": "W",
     "inputs": [
       { "input": "supply-id", "low": 10, "high": 20, "unit": "V" },
       { "input": "resistance-id", "low": 4, "high": 18, "unit": "ohm" }
@@ -1611,12 +1709,26 @@ For example, hold the heater at 16 ohm and vary only its supply.
 ```json
 {
   "exploration": {
-    "input": "resistance-id", "low": 4, "high": 18, "value": 16, "unit": "ohm"
+    "input": "resistance-id",
+    "low": 4,
+    "high": 18,
+    "value": 16,
+    "unit": "ohm"
   },
   "jointTarget": {
     "goals": [
-      { "output": "power-id", "mode": "atLeast", "target": 18.0625, "unit": "W" },
-      { "output": "current-id", "target": 0.875, "tolerance": 0.001, "unit": "A" }
+      {
+        "output": "power-id",
+        "mode": "atLeast",
+        "target": 18.0625,
+        "unit": "W"
+      },
+      {
+        "output": "current-id",
+        "target": 0.875,
+        "tolerance": 0.001,
+        "unit": "A"
+      }
     ],
     "inputs": [{ "input": "supply-id", "low": 10, "high": 20, "unit": "V" }],
     "tradeoffs": true
@@ -2077,7 +2189,12 @@ saved discoveries. This example uses aliases from a preceding
     "height": 454,
     "columns": 1,
     "panels": [
-      { "id": "trial", "kind": "search", "source": "$sizing", "entry": "$branch" }
+      {
+        "id": "trial",
+        "kind": "search",
+        "source": "$sizing",
+        "entry": "$branch"
+      }
     ]
   }
 }
@@ -2131,7 +2248,7 @@ To link plots that display **different axes** of the same model, pass `sharedInp
 
 To solve an implicit fixed-point sizing loop (for example `MTOW_guess = MTOW_calc`) without creating raw cyclic equations, pass `sizingClosure: { inputId, targetId, tolerance?, maxIterations?, damping? }` to `inspect_canvas`. The solver verifies dimensional compatibility and dependency, converges `target(x) = x` using bounded secant/damped iterations, and returns the exact iteration history and `nextText` ready for a reviewed `updateEquation` edit. To persist a closed-loop rule across every search map, tornado, Pareto frontier, catalog swap, and crossover sweep (with automatic divergence/snowball detection), use `setSizingClosure` / `removeSizingClosure` and inspect saved loops via `inspect_canvas({ closures: true })`. On the canvas, dragging an output socket onto a compatible guess input surfaces **`Close loop`** with 1-click Apply and **`⟲ Pin loop`**.
 
-For polymorphic multi-architecture subsystems, attach up to 12 interchangeable physics implementations (member equation maps) to a nested worksheet model using `setModelVariants` and swap them atomically via `switchModelVariant` (discoverable via `inspect_canvas.worksheetModels[].variants` and `activeVariant`). For cross-architecture sweep curves and exact crossover intersections, place a `liveView` panel with `kind: "crossover"` and inspect its evaluated curves and crossover pins via `inspect_canvas({ liveView: { id, panel } })`. For an executive ranked trade-study scoreboard across saved studies, subsystem variants, and CSV hardware catalogs (evaluated with the compiled `Float64` closed-loop kernel), place a `liveView` panel with `kind: "matrix"` (`matrix: { problemId, includeStudies?, includeVariants?, includeCatalog? }`) and inspect its ranked rows via `inspect_canvas({ liveView: { id, panel } })`. Search panel `analysis: true` also includes `budgetBreakdown` (additive component shares and active `max`/`min` regime tags such as `PWR-LIM` vs `ENG-LIM`).
+For polymorphic multi-architecture subsystems, attach up to 12 interchangeable physics implementations (member equation maps) to a nested worksheet model using `setModelVariants` and swap them atomically via `switchModelVariant` (discoverable via `inspect_canvas.worksheetModels[].variants` and `activeVariant`). For cross-architecture sweep curves and exact crossover intersections, place a `liveView` panel with `kind: "crossover"` and inspect its evaluated curves and crossover pins via `inspect_canvas({ liveView: { id, panel } })`. For an executive ranked trade-study scoreboard across saved studies, subsystem variants, and CSV hardware catalogs (evaluated with the compiled `Float64` closed-loop kernel), place a `liveView` panel with `kind: "matrix"` (`matrix: { problemId, includeStudies?, includeVariants?, includeCatalog? }`) and inspect its ranked rows via `inspect_canvas({ liveView: { id, panel } })`. For sequential multi-segment mission simulations tracking live mass fuel burn / payload drop, battery state-of-charge, terminal voltage sag (`V_oc - I*R_int`), `I²R` pack heating, and lumped motor thermal rise across hover/cruise/drop/return segments, place a `liveView` panel with `kind: "mission"` (`mission: { energyStore: "battery"|"fuel"|"hybrid", segments: [...], ...bindings }`) and inspect its per-segment telemetry and limit violations via `inspect_canvas({ liveView: { id, panel } })`. The canvas file menu's **Export HTML design brief…** action triggers a human-owned browser file download and intentionally has no MCP file-write tool; agents inspect all underlying data (decision matrices, crossovers, mission profiles, subsystems, closures, and constraints) directly through `inspect_canvas`. Search panel `analysis: true` also includes `budgetBreakdown` (additive component shares and active `max`/`min` regime tags such as `PWR-LIM` vs `ENG-LIM`).
 
 For high-dimensional trade studies on a search panel, pass `frontier: true` or `frontier: { xAxis?, budget? }` (`12..400`) to run the deterministic multi-variable Pareto frontier solver and extract up to 3 contrasting knee concepts (`search.frontier.knees`). Pass `catalog: true` (auto-discovering matching CSV hardware tables on the canvas) or `catalog: { options: [{ name, overrides }], optimizeContinuous? }` to evaluate discrete coupled hardware/architecture options across all stress cases with reference-case cross-checks (`search.catalog`).
 
@@ -2472,7 +2589,9 @@ inside `designExplorer` with a length authored in millimetres.
   "adaptive": {
     "budget": 64,
     "stress": {
-      "ranges": [{ "input": "<length ID>", "low": -0.2, "high": 0.2, "unit": "mm" }],
+      "ranges": [
+        { "input": "<length ID>", "low": -0.2, "high": 0.2, "unit": "mm" }
+      ],
       "samples": 32,
       "seed": 17,
       "corners": true

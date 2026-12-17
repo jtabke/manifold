@@ -1,6 +1,7 @@
 import { CanvasSearch } from "./CanvasSearch";
 import { CanvasCrossoverCard } from "./CanvasCrossoverCard";
 import { CanvasMatrixCard } from "./CanvasMatrixCard";
+import { CanvasMissionCard } from "./CanvasMissionCard";
 import "../styles/canvasComparison.css";
 import { useLayoutEffect, useRef, useState, useMemo } from "react";
 import {
@@ -464,6 +465,26 @@ export function LiveViewCard({
           }
         />
       );
+    if (panel.kind === "mission")
+      return (
+        <CanvasMissionCard
+          page={trialBase ?? page}
+          spec={panel.mission}
+          onChangeSpec={
+            readOnly
+              ? undefined
+              : (nextMission) =>
+                  commit({
+                    ...view,
+                    panels: view.panels.map((p) =>
+                      p.id === panel.id
+                        ? { ...panel, mission: nextMission }
+                        : p,
+                    ),
+                  })
+          }
+        />
+      );
     const id = panel.source;
     if (panel.kind === "value")
       return (
@@ -809,7 +830,8 @@ export function LiveViewCard({
                       {readOnly ||
                       panel.kind === "search" ||
                       panel.kind === "crossover" ||
-                      panel.kind === "matrix" ? (
+                      panel.kind === "matrix" ||
+                      panel.kind === "mission" ? (
                         <strong className="lv-name">{title}</strong>
                       ) : (
                         <button

@@ -11,6 +11,7 @@ import {
   evaluateArchitectureMatrix,
   evaluateCrossoverSweep,
 } from "./architectureTrade.ts";
+import { evaluateMissionProfile } from "./missionProfile.ts";
 import {
   discoverCsvHardwareCatalogs,
   evaluateHardwareCatalog,
@@ -385,6 +386,25 @@ export function inspectLiveView(
           ...base,
           panel: panel.id,
           matrix: evaluateArchitectureMatrix(page, panel.matrix),
+        };
+      } catch (error) {
+        return {
+          ...base,
+          panel: panel.id,
+          unavailable: (error as Error).message,
+        };
+      }
+    }
+    if (panel.kind === "mission") {
+      try {
+        const { samples: _samples, ...missionSummary } = evaluateMissionProfile(
+          page,
+          panel.mission,
+        );
+        return {
+          ...base,
+          panel: panel.id,
+          mission: missionSummary,
         };
       } catch (error) {
         return {

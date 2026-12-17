@@ -4,6 +4,8 @@ import {
   evaluateArchitectureMatrix,
   evaluateCrossoverSweep,
 } from "../src/regions/architectureTrade.ts";
+import { buildDesignBriefHtml } from "../src/regions/designBriefExport.ts";
+import { evaluateMissionProfile } from "../src/regions/missionProfile.ts";
 import { compileDagKernel } from "../src/regions/compiledKernel.ts";
 import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
 import { createCanvasAssistant } from "../src/regions/assistant.ts";
@@ -454,7 +456,171 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   });
   assert.equal(directMat.rows.length, inspectedMatrix.matrix.rows.length);
 
-  // Round-trip .manifold persistence preserves variants, crossover & matrix panels!
+  // 4. Chained Mission Timeline Strip (fuel burn, payload drop, battery voltage sag, thermal ODE)
+  const missionSpec = {
+    problemId: probId,
+    energyStore: "battery",
+    initialMassKg: 180,
+    capacityWh: 4200,
+    nominalVoltageV: 400,
+    internalResistanceOhm: 0.14,
+    minVoltageV: 335,
+    minSocPct: 15,
+    ambientTempC: 25,
+    maxTempC: 105,
+    motorEta: 0.9,
+    motorThermalMassJPerK: 20000,
+    motorCoolingWPerK: 42,
+    segments: [
+      {
+        id: "s1",
+        name: "Takeoff Hover",
+        kind: "hover",
+        durationS: 60,
+        powerW: 32000,
+      },
+      {
+        id: "s2",
+        name: "Outbound Cruise",
+        kind: "cruise",
+        distanceM: 7408,
+        speedMps: 30,
+        powerW: 16000,
+      },
+      {
+        id: "s3",
+        name: "Payload Drop",
+        kind: "drop",
+        durationS: 20,
+        payloadDropKg: 80,
+        powerW: 32000,
+      },
+      {
+        id: "s4",
+        name: "Unloaded Return",
+        kind: "return",
+        distanceM: 1852,
+        speedMps: 32,
+        powerW: 16000,
+      },
+      {
+        id: "s5",
+        name: "Landing Hover",
+        kind: "hover",
+        durationS: 60,
+        powerW: 32000,
+      },
+    ],
+  };
+
+  // Battery transient: verifies payload drop reduces landing hover power, and detects real voltage sag / thermal limit
+  const battEval = evaluateMissionProfile(session.state, missionSpec);
+  assert.equal(battEval.segments.length, 5);
+  assert(
+    battEval.segments[4].peakPowerKw < battEval.segments[0].peakPowerKw,
+    "Landing hover after 80 kg payload drop must require less power than loaded takeoff hover",
+  );
+  assert(
+    battEval.minVoltageV < 400 && battEval.peakPackLossW > 0,
+    "Expected real I*R voltage sag and I^2*R pack loss",
+  );
+  assert(
+    battEval.peakMotorTempC > 25,
+    "Expected lumped thermal ODE temperature rise",
+  );
+
+  // Fuel mode: verifies continuous fuel burn reduces aircraft mass beyond payload drop!
+  const fuelEval = evaluateMissionProfile(session.state, {
+    ...missionSpec,
+    energyStore: "fuel",
+    fuelMassKg: 10,
+  });
+  assert(
+    fuelEval.fuelBurnedKg > 0.2,
+    `Expected measurable fuel burn, got ${fuelEval.fuelBurnedKg}`,
+  );
+  assert(
+    fuelEval.finalMassKg < 180 - 80,
+    "Expected final mass < initialMass - payloadDrop due to continuous fuel burn",
+  );
+
+  // Agent parity: place mission live view, inspect through inspect_canvas, reject invalid mission
+  prepareApply("Place chained mission timeline", {
+    operation: "createLiveView",
+    as: "missionCard",
+    view: {
+      title: "DARPA LIFT Mission Profile",
+      width: 720,
+      height: 360,
+      columns: 1,
+      panels: [
+        {
+          id: "panel-mission",
+          title: "5-Segment Mission",
+          kind: "mission",
+          mission: missionSpec,
+        },
+      ],
+    },
+    at: { x: 40, y: 780 },
+  });
+
+  const missionLv = call("inspect_canvas", {}).liveViews.find(
+    (v) => v.title === "DARPA LIFT Mission Profile",
+  );
+  assert(missionLv, "Expected mission live view");
+  const inspectedMission = call("inspect_canvas", {
+    liveView: { id: missionLv.id, panel: "panel-mission" },
+  }).liveView;
+  assert.equal(inspectedMission.mission.segments.length, 5);
+  assert.equal(inspectedMission.mission.energyStore, "battery");
+  assert(inspectedMission.mission.totalEnergyWh > 0);
+
+  // Reject invalid mission (empty segments)
+  assert.throws(() =>
+    call("prepare_edit", {
+      explanation: "Invalid mission with zero segments",
+      batch: {
+        expectedDocumentId: session.document.id,
+        edits: [
+          {
+            operation: "createLiveView",
+            view: {
+              title: "Bad Mission",
+              width: 500,
+              height: 300,
+              columns: 1,
+              panels: [
+                {
+                  id: "bad-m",
+                  kind: "mission",
+                  mission: { energyStore: "battery", segments: [] },
+                },
+              ],
+            },
+            at: { x: 0, y: 0 },
+          },
+        ],
+      },
+    }),
+  );
+
+  // 5. Standalone HTML Design Brief Export + XSS safety check
+  const briefHtml = buildDesignBriefHtml(
+    session.state,
+    'LIFT <script>alert("xss")</script> Brief',
+  );
+  assert(briefHtml.includes("<!doctype html>"));
+  assert(
+    !briefHtml.includes('<script>alert("xss")</script>'),
+    "HTML title must be escaped",
+  );
+  assert(briefHtml.includes("Decision Matrix"));
+  assert(briefHtml.includes("Range Crossover"));
+  assert(briefHtml.includes("5-Segment Mission"));
+  assert(briefHtml.includes("<svg"));
+
+  // Round-trip .manifold persistence preserves variants, crossover, matrix & mission panels!
   const decoded = await decodeWorkspace(archive(session.native()));
   assert.equal(decoded.page.models[0].variants.length, 2);
   const liveKinds = decoded.page.regions
@@ -462,10 +628,11 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
     .flatMap((r) => r.liveView.panels.map((p) => p.kind));
   assert(liveKinds.includes("crossover"));
   assert(liveKinds.includes("matrix"));
+  assert(liveKinds.includes("mission"));
 
   assistant.end("arch");
 }
 
 console.log(
-  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, and full agent parity).",
+  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, and full agent parity).",
 );

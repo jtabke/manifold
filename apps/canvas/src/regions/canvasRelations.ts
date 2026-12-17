@@ -49,6 +49,20 @@ export function canvasRelations(page: Page) {
       } else if (panel.kind === "matrix") {
         const space = problems.get(panel.matrix.problemId);
         if (space) observe(r.id, space.objective.id);
+      } else if (panel.kind === "mission") {
+        const m = panel.mission;
+        for (const id of [
+          m.massId,
+          m.payloadId,
+          m.capacityWhId,
+          m.fuelMassId,
+          m.hoverPowerId,
+          m.cruisePowerId,
+          m.cruiseSpeedId,
+          ...m.segments.map((s) => s.powerId),
+        ]) {
+          if (id) bind(r.id, id);
+        }
       } else observe(r.id, panel.source);
     }
   }

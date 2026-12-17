@@ -21,6 +21,7 @@ export const viewKinds = {
   search: "Live search",
   crossover: "Crossover",
   matrix: "Decision matrix",
+  mission: "Mission profile",
   instruments: "Components",
   goal: "Goal seek",
   custom: "Custom visual",
@@ -67,7 +68,12 @@ export const binding = (panel: LivePanel) =>
       ? panel.crossover.metricId
       : panel.kind === "matrix"
         ? panel.matrix.problemId
-        : panel.source;
+        : panel.kind === "mission"
+          ? (panel.mission.massId ??
+            panel.mission.problemId ??
+            panel.mission.segments[0]?.id ??
+            "mission")
+          : panel.source;
 export function sourceLabel(page: Page, id: string) {
   const problem = page.problems?.find((p) => p.id === id);
   if (problem) return problem.name;

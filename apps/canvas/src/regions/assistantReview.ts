@@ -535,6 +535,12 @@ export function assistantReviewChanges(
             return ["matrix", symbol(p.matrix.problemId) || p.matrix.problemId]
               .filter(Boolean)
               .join(" ");
+          if (p.kind === "mission")
+            return [
+              "mission",
+              p.mission.energyStore,
+              `(${p.mission.segments.length} segments)`,
+            ].join(" ");
           const q = p.query;
           return [
             p.kind,

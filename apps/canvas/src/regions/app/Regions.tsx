@@ -191,6 +191,8 @@ import {
 } from "lucide-react";
 import { display, quantityLiteral, same } from "../../notebook/math";
 import { buildDefaultCrossoverSpec } from "../architectureTrade";
+import { buildDesignBriefHtml } from "../designBriefExport";
+import { buildDefaultMissionSpec } from "../missionProfile";
 import { solveSizingClosure, type SizingClosureResult } from "../sizingClosure";
 import { responseQuantity, sameResponseUnits } from "../responsePlot";
 import {
@@ -3368,6 +3370,27 @@ export default function Regions({
       );
     }
   };
+  const downloadDesignBrief = () => {
+    try {
+      const name =
+        session.state.title ?? linkedTitle ?? "Manifold Design Brief";
+      const html = buildDesignBriefHtml(page, name);
+      const slug =
+        name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || "manifold-design-brief";
+      downloadJson(
+        new Blob([html], { type: "text/html;charset=utf-8" }),
+        `${slug}-brief.html`,
+      );
+      setMessage(`Exported standalone HTML design brief (${slug}-brief.html).`);
+    } catch (error) {
+      setMessage(
+        `Could not export HTML design brief: ${(error as Error).message}`,
+      );
+    }
+  };
   const targetAt = (x: number, y: number): LinkTarget | undefined => {
     const hit = document.elementFromPoint(x, y),
       object = hit?.closest<HTMLElement>(
@@ -6072,6 +6095,14 @@ export default function Regions({
             >
               <Download size={16} />
               <span>Export JSON Canvas map…</span>
+            </button>
+            <button
+              type="button"
+              title="Export a self-contained HTML engineering design review report with live decision matrix, crossover curves, mission timeline, and constraints"
+              onClick={downloadDesignBrief}
+            >
+              <Download size={16} />
+              <span>Export HTML design brief…</span>
             </button>
             {artifactMode && <small>{browserSaveStatus}</small>}
             {localCsv && <small>{csvBackupNote}</small>}
@@ -9712,6 +9743,100 @@ export default function Regions({
                       }}
                     >
                       <Layers size={14} /> Overlay curve
+                    </button>
+                    <button
+                      aria-label="Place executive decision matrix"
+                      title="Rank all saved studies, subsystem variants, and CSV catalogs together on the canvas"
+                      onClick={() => {
+                        const firstProb =
+                          canvasSelection
+                            .map(
+                              (rid) =>
+                                page.regions
+                                  .find((r) => r.id === rid)
+                                  ?.liveView?.panels.find(
+                                    (p) => p.kind === "search",
+                                  )?.source,
+                            )
+                            .find(Boolean) ?? page.problems?.[0]?.id;
+                        if (!firstProb) {
+                          setMessage("Save a study first to build a matrix.");
+                          return;
+                        }
+                        try {
+                          const pos = positions(page);
+                          const anchor = pos[canvasSelection[0]] ?? {
+                            x: 80,
+                            y: 80,
+                          };
+                          const id = session.createLiveView(
+                            {
+                              title: "Executive Decision Matrix",
+                              width: 720,
+                              height: 430,
+                              columns: 1,
+                              panels: [
+                                {
+                                  id: `panel-${crypto.randomUUID()}`,
+                                  title: "Executive Decision Matrix",
+                                  kind: "matrix",
+                                  matrix: {
+                                    problemId: firstProb,
+                                    includeStudies: true,
+                                    includeVariants: true,
+                                    includeCatalog: true,
+                                  },
+                                },
+                              ],
+                            },
+                            { x: anchor.x + 660, y: anchor.y },
+                            hierarchy.scope,
+                          );
+                          setSelected(id);
+                          setMessage("Placed live Executive Decision Matrix.");
+                        } catch (e) {
+                          setMessage((e as Error).message);
+                        }
+                      }}
+                    >
+                      Matrix
+                    </button>
+                    <button
+                      aria-label="Place chained mission timeline"
+                      title="Add a chained multi-segment mission profile tracking fuel burn, battery SoC, voltage sag, and motor thermal rise"
+                      onClick={() => {
+                        try {
+                          const pos = positions(page);
+                          const anchor = pos[canvasSelection[0]] ?? {
+                            x: 80,
+                            y: 80,
+                          };
+                          const id = session.createLiveView(
+                            {
+                              title: "Mission Timeline",
+                              width: 840,
+                              height: 455,
+                              columns: 1,
+                              panels: [
+                                {
+                                  id: `panel-${crypto.randomUUID()}`,
+                                  title: "Chained Mission Profile",
+                                  kind: "mission",
+                                  mission: buildDefaultMissionSpec(page),
+                                },
+                              ],
+                            },
+                            { x: anchor.x, y: anchor.y + 540 },
+                            hierarchy.scope,
+                          );
+                          setSelected(id);
+                          setMessage("Placed live Chained Mission Timeline.");
+                        } catch (e) {
+                          setMessage((e as Error).message);
+                        }
+                      }}
+                    >
+                      Mission
                     </button>
                   </>
                 )}

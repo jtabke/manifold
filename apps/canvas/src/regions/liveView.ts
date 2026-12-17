@@ -4,6 +4,10 @@ import {
   validateCrossoverSpec,
   validateMatrixSpec,
 } from "./architectureTrade.ts";
+import {
+  type MissionProfileSpec,
+  validateMissionSpec,
+} from "./missionProfile.ts";
 import { sameJson } from "./immutableJson.ts";
 import type { Page } from "./document.ts";
 import { readCsv } from "./dataSources.ts";
@@ -28,6 +32,7 @@ export type LivePanel = { id: string; title?: string; span?: number } & (
   | { kind: "search"; source: string; entry?: string }
   | { kind: "crossover"; crossover: CrossoverSpec }
   | { kind: "matrix"; matrix: ArchitectureMatrixSpec }
+  | { kind: "mission"; mission: MissionProfileSpec }
   | { kind: "custom"; query: LiveQuery; visual: CustomVisualSpec }
   | {
       kind: "table" | "scatter" | "line" | "bar";
@@ -123,6 +128,61 @@ const matrixSchema = {
     includeCatalog: { type: "boolean" },
   },
 };
+const missionSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["energyStore", "segments"],
+  properties: {
+    problemId: idSchema,
+    energyStore: { enum: ["battery", "fuel", "hybrid"] },
+    massId: idSchema,
+    payloadId: idSchema,
+    capacityWhId: idSchema,
+    fuelMassId: idSchema,
+    hoverPowerId: idSchema,
+    cruisePowerId: idSchema,
+    cruiseSpeedId: idSchema,
+    initialMassKg: { type: "number" },
+    capacityWh: { type: "number" },
+    fuelMassKg: { type: "number" },
+    fuelLhvWhPerKg: { type: "number" },
+    fuelEta: { type: "number" },
+    nominalVoltageV: { type: "number" },
+    internalResistanceOhm: { type: "number" },
+    minVoltageV: { type: "number" },
+    minSocPct: { type: "number" },
+    ambientTempC: { type: "number" },
+    maxTempC: { type: "number" },
+    motorEta: { type: "number" },
+    motorThermalMassJPerK: { type: "number" },
+    motorCoolingWPerK: { type: "number" },
+    segments: {
+      type: "array",
+      minItems: 1,
+      maxItems: 16,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "name", "kind"],
+        properties: {
+          id: idSchema,
+          name: { ...idSchema, maxLength: 80 },
+          kind: {
+            enum: ["hover", "climb", "cruise", "drop", "return", "loiter"],
+          },
+          durationS: { type: "number" },
+          distanceM: { type: "number" },
+          speedMps: { type: "number" },
+          powerId: idSchema,
+          powerW: { type: "number" },
+          powerScale: { type: "number" },
+          payloadDropKg: { type: "number" },
+          coolingFactor: { type: "number" },
+        },
+      },
+    },
+  },
+};
 export const liveViewSchema = {
   type: "object",
   additionalProperties: false,
@@ -150,6 +210,7 @@ export const liveViewSchema = {
             "crossover",
           ),
           panelSchema(["matrix"], { matrix: matrixSchema }, "matrix"),
+          panelSchema(["mission"], { mission: missionSchema }, "mission"),
           panelSchema(["table"], { query: liveQuerySchema }, "query"),
           {
             ...panelSchema(
@@ -262,6 +323,20 @@ export function liveViewReferences(view: LiveView) {
             ]),
           ];
         if (p.kind === "matrix") return [p.matrix.problemId];
+        if (p.kind === "mission") {
+          const m = p.mission;
+          return [
+            m.problemId,
+            m.massId,
+            m.payloadId,
+            m.capacityWhId,
+            m.fuelMassId,
+            m.hoverPowerId,
+            m.cruisePowerId,
+            m.cruiseSpeedId,
+            ...m.segments.map((s) => s.powerId),
+          ].filter((x): x is string => !!x);
+        }
         return [p.source];
       }),
     ),
@@ -308,6 +383,7 @@ export function validateLiveView(
       "entry",
       "crossover",
       "matrix",
+      "mission",
       "query",
       "x",
       "y",
@@ -356,6 +432,9 @@ export function validateLiveView(
     } else if (panel.kind === "matrix") {
       fields(panel, [...common, "matrix"]);
       validateMatrixSpec(page, panel.matrix, structuralOnly);
+    } else if (panel.kind === "mission") {
+      fields(panel, [...common, "mission"]);
+      validateMissionSpec(page, panel.mission, structuralOnly);
     } else if ("query" in panel) {
       const table = panel.kind === "table";
       const custom = panel.kind === "custom";
@@ -480,6 +559,20 @@ export function remapLiveView(
     } else if (panel.kind === "matrix") {
       if (typeof mapping === "function")
         panel.matrix.problemId = next(panel.matrix.problemId);
+    } else if (panel.kind === "mission") {
+      const m = panel.mission;
+      if (m.problemId !== undefined && typeof mapping === "function")
+        m.problemId = next(m.problemId);
+      if (m.massId) m.massId = next(m.massId);
+      if (m.payloadId) m.payloadId = next(m.payloadId);
+      if (m.capacityWhId) m.capacityWhId = next(m.capacityWhId);
+      if (m.fuelMassId) m.fuelMassId = next(m.fuelMassId);
+      if (m.hoverPowerId) m.hoverPowerId = next(m.hoverPowerId);
+      if (m.cruisePowerId) m.cruisePowerId = next(m.cruisePowerId);
+      if (m.cruiseSpeedId) m.cruiseSpeedId = next(m.cruiseSpeedId);
+      for (const s of m.segments) {
+        if (s.powerId) s.powerId = next(s.powerId);
+      }
     } else if ("source" in panel) panel.source = next(panel.source);
     else {
       const q = panel.query;

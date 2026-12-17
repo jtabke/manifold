@@ -1008,3 +1008,221 @@
   color: var(--canvas-muted);
   text-align: center;
 }
+
+/* Chained Mission Timeline Strip (kind: "mission") */
+.cs-mission {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 4px 4px;
+  font-variant-numeric: tabular-nums;
+}
+.cs-mission-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.cs-mission-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 11px;
+  color: var(--canvas-muted);
+}
+.cs-mission-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  &[data-pass="true"] {
+    color: var(--canvas-success);
+    background: color-mix(in srgb, var(--canvas-success) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--canvas-success) 42%, transparent);
+  }
+  &[data-pass="false"] {
+    color: var(--canvas-danger);
+    background: color-mix(in srgb, var(--canvas-danger) 15%, transparent);
+    border: 1px solid color-mix(in srgb, var(--canvas-danger) 48%, transparent);
+  }
+}
+.cs-mission-kpi b {
+  color: var(--canvas-text);
+  font-weight: 650;
+}
+.cs-mission-store {
+  display: inline-flex;
+  gap: 3px;
+}
+.cs-mission-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.cs-mission-chain-item {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1 1 0;
+  min-width: 108px;
+}
+.cs-mission-seg {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 7px;
+  border-radius: 7px;
+  text-align: left;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--canvas-bg) 62%, var(--canvas-surface));
+  border: 1px solid color-mix(in srgb, var(--canvas-border) 80%, transparent);
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    transform 0.12s ease;
+  &:hover {
+    border-color: var(--canvas-accent);
+  }
+  &[data-selected="true"] {
+    border-color: var(--canvas-accent);
+    background: color-mix(in srgb, var(--canvas-accent) 12%, var(--canvas-bg));
+  }
+  &[data-pass="false"] {
+    border-color: color-mix(in srgb, var(--canvas-danger) 75%, transparent);
+    background: color-mix(in srgb, var(--canvas-danger) 10%, var(--canvas-bg));
+  }
+}
+.cs-mission-seg-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--canvas-muted);
+}
+.cs-mission-seg-kind {
+  color: var(--canvas-accent);
+}
+.cs-mission-seg-name {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--canvas-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cs-mission-seg-metrics {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--canvas-muted);
+  white-space: nowrap;
+}
+.cs-mission-seg-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  padding-top: 3px;
+  margin-top: 1px;
+  border-top: 1px dashed
+    color-mix(in srgb, var(--canvas-border) 55%, transparent);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--canvas-text);
+  & [data-warn="true"] {
+    color: var(--canvas-danger);
+    font-weight: 750;
+  }
+}
+.cs-mission-arrow {
+  font-size: 12px;
+  color: var(--canvas-muted);
+  opacity: 0.7;
+  user-select: none;
+}
+.cs-mission-chart-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px 4px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--canvas-bg) 56%, transparent);
+  border: 1px solid color-mix(in srgb, var(--canvas-border) 68%, transparent);
+}
+.cs-mission-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.cs-mission-trace-pill {
+  font-size: 10px;
+  font-weight: 650;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0.45;
+  &[aria-pressed="true"] {
+    opacity: 1;
+    border-color: color-mix(in srgb, currentColor 35%, transparent);
+    background: color-mix(in srgb, currentColor 11%, transparent);
+  }
+  &[data-trace="soc"] {
+    color: #10b981;
+  }
+  &[data-trace="voltage"] {
+    color: #38bdf8;
+  }
+  &[data-trace="temp"] {
+    color: #f59e0b;
+  }
+  &[data-trace="mass"] {
+    color: #a78bfa;
+  }
+}
+.cs-mission-readout {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--canvas-muted);
+  & b {
+    color: var(--canvas-text);
+  }
+}
+.cs-mission-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+.cs-mission-axis-lbl {
+  font-size: 9px;
+  fill: var(--canvas-muted);
+}
+.cs-mission-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--canvas-danger) 11%, var(--canvas-bg));
+  border: 1px solid color-mix(in srgb, var(--canvas-danger) 45%, transparent);
+  font-size: 10.5px;
+  color: var(--canvas-danger);
+}
+.cs-mission-alert-row strong {
+  font-weight: 750;
+}
