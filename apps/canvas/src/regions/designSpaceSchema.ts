@@ -334,6 +334,35 @@ export const liveRequestSchema = {
     },
   },
 };
+export const discoveryViewSchema = {
+  type: "object",
+  description:
+    "Restore this branch with the live request. Use every input ID once in order, optional zoom ranges keyed by input ID and a complete optional pin in base units.",
+  required: ["order", "focus"],
+  additionalProperties: false,
+  properties: {
+    order: { type: "array", items: id, uniqueItems: true, minItems: 1 },
+    focus: {
+      type: "object",
+      additionalProperties: {
+        type: "object",
+        additionalProperties: false,
+        required: ["low", "high"],
+        properties: { low: number, high: number },
+      },
+    },
+    pin: problemInputsSchema,
+    paused: { type: "boolean" },
+    parent: {
+      type: "object",
+      additionalProperties: false,
+      required: ["problem", "live"],
+      description:
+        "Source study, its request at branching time and optional source discovery ID. Recompute on the current worksheet.",
+      properties: { problem: id, entry: id, live: liveRequestSchema },
+    },
+  },
+};
 export const liveDesignHelp =
   "Inspect designExplorer:{problem,live:true} for liveRequest seeded from the worksheet, clamped to bounds. Review omittedInputs with suggested bounds in base units. To branch, add selected IDs to space.variables with reviewed bounds and steps, clear old dimensions, focus and grid selections, copy limits, cases, stress and system settings, and saveEngineeringProblem under a new name. Or use designExplorer:{source,sourceOptions?,live:true} with an input, equation, plot or worksheet model ID to get inferredProblem and liveRequest without saving. Review inferredProblem.space.constants. Use sourceOptions.fixed to replace inferred constants or [] to release them. Override variable ranges and goal modes using liveSourceOptionsSchema. Replace true with liveRequest to run. On source queries read relatedStudies. Replay relatedPreview:{problem,live} as designExplorer to test the same inputs under a saved plan. Check relatedPreview.issue if incompatible. Add discovery:true alongside a complete live request to inspect discovery.current, improvements, risks and untested axes. Replay exact findings via live.inputs with free:[] using the same objective, limits and stress. Compare risks[].inside, outside and optional rebalanced. Distance is a fraction of the input range, not probability. Review evaluations, budget and unresolved. attention.liveDesign.discovery is true when scanning. Replay attention.liveDesign using live and either problem or source with its sourceOptions. Keep live separate from adaptive and grid queries. Set inputs in base units and free to IDs allowed to rebalance, or [] to hold every input. Supply objective, limits (replace all preview limits), stress and budget. Replay each map cell using attention.liveDesign.field axes, size and budget. Read live.match, live.point.scores in goal order, live.point.pass and cases. Use pin as inputs with free:[] to compare. Trial controls are personal. Keep a reviewed passing point via keepProblemDesign with problem, live.point.inputs, name and the same stress flag. For an inferred trial, first saveEngineeringProblem with inferredProblem.space, reviewed limits, name and as:trial in the same batch, then keepProblemDesign with problem:$trial. Results are sampled.";
 const sampleIndex = { type: "integer", minimum: 0 };

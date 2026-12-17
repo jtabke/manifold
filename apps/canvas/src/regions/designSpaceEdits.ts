@@ -1,4 +1,5 @@
 import type { LiveRequest } from "./liveDesign.ts";
+import type { DiscoveryView } from "./savedDiscovery.ts";
 import { systemSpace } from "./systemGraph.ts";
 import type { Page, RegionSession } from "./document.ts";
 import {
@@ -188,6 +189,34 @@ export function resolveLiveRequest(
     objective: target(request.objective),
   };
 }
+export function resolveDiscoveryView(
+  value: unknown,
+  target: (id: string) => string,
+): DiscoveryView {
+  const view = value as DiscoveryView;
+  if (
+    !Array.isArray(view?.order) ||
+    view.order.some((id) => typeof id !== "string")
+  )
+    throw Error("Provide an axis order using variable IDs.");
+  const { parent } = view;
+  if (parent !== undefined && typeof parent?.problem !== "string")
+    throw Error("Choose a source problem ID.");
+  return {
+    ...view,
+    order: view.order.map((id) => target(id)),
+    focus: keyed(view.focus, target),
+    ...(view.pin !== undefined && { pin: keyed(view.pin, target) }),
+    ...(parent !== undefined && {
+      parent: {
+        ...parent,
+        problem: target(parent.problem),
+        live: resolveLiveRequest(parent.live, target),
+      },
+    }),
+  };
+}
+
 export function resolveProblemInputs(
   inputs: unknown,
   target: (id: string) => string,

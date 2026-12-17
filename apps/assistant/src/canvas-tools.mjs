@@ -143,7 +143,7 @@ export function canvasTools(
           problems: {
             const: true,
             description:
-              "Page named engineering problems, saved goals, limits, stress plans, availability, adaptiveMaximum, stressMaximum and investigation IDs.",
+              "Page named engineering problems, saved goals, limits, stress plans, availability, adaptiveMaximum, stressMaximum, investigation IDs and discoveries. Read discovery.view for axis order, focus, pin, pause state and parent reference. See capabilities.canvas.investigations.discoveryViewSchema to save a branch through saveDiscovery.",
           },
           investigations: {
             const: true,

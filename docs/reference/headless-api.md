@@ -249,7 +249,9 @@ if (point) {
 
 Use `workspace.saveDiscovery({problem, name, live}, expectedDocumentId)`
 to remember a request on a saved problem. Include the discovery `id`
-to update it. Inspect `workspace.designSpace().problems[].discoveries`
+to update it. To restore a branch supply `view` using the exported
+`DiscoveryView` type. Omitting it on replacement clears the saved view.
+Inspect `workspace.designSpace().problems[].discoveries`
 for each [saved request and its status](mcp.md#saved-discoveries).
 Use `workspace.removeDiscovery(problem, id, expectedDocumentId)` to
 remove it. Transaction editors expose the same methods without the

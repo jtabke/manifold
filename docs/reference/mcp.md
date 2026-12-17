@@ -2009,6 +2009,26 @@ creation alias as `problem` in the same batch. Updating a problem
 preserves saved discoveries. Deleting the problem removes them with it.
 Use Undo to restore the previous settings.
 
+The optional `view` field on `saveDiscovery` keeps the map and source
+reference with the live request. See
+`capabilities.canvas.investigations.discoveryViewSchema`. On replacement,
+copy `view` to retain it or omit it to clear it.
+
+- `order` lists every variable ID exactly once. The first two held inputs
+  define the map axes.
+- `focus` maps any subset of those IDs to increasing `{low, high}` ranges.
+  Use `{}` for full ranges. An optional `pin` contains inputs for every variable.
+  Both use base units within study bounds. To check the pin, replace
+  `live.inputs` with `view.pin` and use `free: []`.
+- Optional `paused: true` suspends automatic discovery in the restored view.
+- Optional `parent: {problem, live, entry?}` identifies a source study,
+  its request at the branch point and an optional source discovery ID owned
+  by that study. Recompute with `designExplorer: {problem, live}` from the
+  parent. This uses today's worksheet and source study. Check cases,
+  bounds and objectives before comparing results. Changes to the source
+  can make the branch stale. If the source disappears, a compatible child
+  can still run. Remove or replace the reference to retarget it.
+
 ### Plot studies
 
 Read `capabilities.canvas.investigations.designSpace`. Call `inspect_canvas`

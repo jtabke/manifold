@@ -281,3 +281,179 @@ console.log(
     s.dispose();
   }
 }
+
+// A saved view is part of its discovery. Personal session state is optional.
+{
+  const s = new RegionSession();
+  const agent = createCanvasAssistant(s);
+  agent.begin("view");
+  const call = (name, args = {}) => agent.tool("view", name, args);
+  const prepare = (...edits) =>
+    call("prepare_edit", {
+      explanation: "Branch from the current width study.",
+      batch: { expectedDocumentId: s.document.id, edits },
+    });
+  const problems = () =>
+    call("inspect_canvas", { problems: true }).problems.items;
+  try {
+    const caps = call("capabilities");
+    const schema = caps.canvas.investigations.discoveryViewSchema;
+    assert.deepEqual(schema.required, ["order", "focus"]);
+    assert.deepEqual(
+      caps.editSchema.properties.edits.items.oneOf.find(
+        (d) => d.properties.operation.const === "saveDiscovery",
+      ).properties.view,
+      schema,
+    );
+    agent.apply(prepare(...batch).id);
+    const source = problems()[0];
+    const prior = source.discoveries[0];
+    const width = source.space.variables[0].id;
+    const parent = { problem: source.id, entry: prior.id, live: prior.live };
+    const view = {
+      order: [width],
+      focus: { [width]: { low: 1.4, high: 2 } },
+      pin: { [width]: 2.4 },
+      parent,
+      paused: true,
+    };
+    const live = { ...prior.live, free: [] };
+    const op = {
+      operation: "saveDiscovery",
+      problem: "$branch",
+      name: "Variant",
+      live,
+      view,
+    };
+    const proposal = prepare(
+      {
+        operation: "saveEngineeringProblem",
+        name: "Width fork",
+        space: source.space,
+        as: "branch",
+      },
+      op,
+    );
+    assert.match(
+      assistantReviewChanges(proposal).find(
+        (c) => c.kind === "engineering problem",
+      ).after,
+      /Scan paused/,
+    );
+    agent.apply(proposal.id);
+    const child = () => problems()[1].discoveries[0];
+    assert.equal(child().status, "ready");
+    assert.deepEqual(child().view, view);
+    const loaded = (await decodeWorkspace(archive(s.native()))).page;
+    assert.deepEqual(loaded.problems[1].discoveries[0].view, view);
+    const bad = structuredClone(loaded);
+    bad.problems[1].discoveries[0].view.order = [];
+    assert.throws(() => validateWorkspaceData(bad, []));
+    const update = { ...op, problem: problems()[1].id, id: child().id };
+    const unchanged = s.state;
+    for (const change of [
+      { extra: true },
+      { paused: 1 },
+      { order: [] },
+      { order: [width, width] },
+      { order: ["unknown"] },
+      { focus: null },
+      { focus: { [width]: { low: 1, high: 1 } } },
+      { focus: { [width]: { low: 0, high: 2 } } },
+      { focus: { unknown: { low: 1, high: 2 } } },
+      { pin: {} },
+      { pin: { [width]: 4 } },
+      { pin: { unknown: 2 } },
+      { parent: { ...parent, problem: "problem-missing" } },
+      { parent: { ...parent, entry: child().id } },
+      { parent: { ...parent, problem: update.problem, entry: update.id } },
+      { parent: { ...parent, live: { ...live, inputs: { [width]: 4 } } } },
+    ])
+      assert.throws(() => prepare({ ...update, view: { ...view, ...change } }));
+    assert.equal(s.state, unchanged);
+
+    // Source edits change the comparison. Removing it does not strand the child.
+    agent.apply(
+      prepare({
+        operation: "saveDiscovery",
+        id: prior.id,
+        problem: source.id,
+        name: prior.name,
+        live,
+      }).id,
+    );
+    assert.equal(child().status, "stale");
+    s.undo();
+    assert.equal(child().status, "ready");
+    agent.apply(
+      prepare({
+        operation: "removeDiscovery",
+        problem: source.id,
+        id: prior.id,
+      }).id,
+    );
+    assert.equal(child().status, "stale");
+    agent.apply(prepare({ ...update, name: "Retained" }).id);
+    assert.equal(child().status, "stale");
+    const restored = (await decodeWorkspace(archive(s.native()))).page;
+    assert.deepEqual(restored.problems[1].discoveries[0].view.parent, parent);
+    assert.throws(() =>
+      prepare({ ...update, view: { ...view, parent: { ...parent, live } } }),
+    );
+    const { view: ignored, ...cleared } = update;
+    agent.apply(prepare(cleared).id);
+    assert.equal(child().view, undefined);
+    assert.equal(child().status, "ready");
+    s.undo();
+    assert.deepEqual(child().view, view);
+  } finally {
+    agent.end("view");
+    s.dispose();
+  }
+}
+
+{
+  const w = createHeadlessWorkspace();
+  try {
+    const save = batch.at(-1);
+    const view = {
+      order: ["$width"],
+      focus: { $width: { low: 1.3, high: 2.5 } },
+      pin: { $width: 1.4 },
+      parent: { problem: "$sizing", live: save.live },
+    };
+    const edit = (edits) =>
+      editWorkspace(w, { edits, expectedDocumentId: w.read().id });
+    const before = w.read().id;
+    assert.throws(() =>
+      edit([
+        ...batch.slice(0, -1),
+        { ...save, view: { ...view, pin: { $width: 7 } } },
+      ]),
+    );
+    assert.equal(w.read().id, before);
+    edit([...batch.slice(0, -1), { ...save, view }]);
+    const problem = w.designSpace().problems[0],
+      saved = problem.discoveries[0];
+    const width = problem.space.variables[0].id;
+    assert.deepEqual(saved.view, {
+      order: [width],
+      focus: { [width]: { low: 1.3, high: 2.5 } },
+      pin: { [width]: 1.4 },
+      parent: { problem: problem.id, live: saved.live },
+    });
+    w.saveDiscovery(
+      {
+        problem: problem.id,
+        id: saved.id,
+        name: saved.name,
+        live: saved.live,
+        view: { ...saved.view, paused: true },
+      },
+      w.read().id,
+    );
+    assert(w.designSpace().problems[0].discoveries[0].view.paused);
+  } finally {
+    w.dispose();
+  }
+}

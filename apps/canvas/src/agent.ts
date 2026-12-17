@@ -18,6 +18,7 @@ import { sameJson } from "./regions/immutableJson.ts";
 import {
   adaptivePreviewSchema,
   liveRequestSchema,
+  discoveryViewSchema,
   liveSourceOptionsSchema,
   architectureQuerySchema,
   architectureRoutesSchema,
@@ -34,6 +35,7 @@ import {
   resolveDesignStress,
   resolveProblemInputs,
   resolveLiveRequest,
+  resolveDiscoveryView,
   resolveProblemLimits,
 } from "./regions/designSpaceEdits.ts";
 import {
@@ -115,6 +117,7 @@ const operations = {
     problem: string,
     name: { ...string, maxLength: 160 },
     live: liveRequestSchema,
+    view: discoveryViewSchema,
   },
   removeDiscovery: { problem: string, id: string },
   removeEngineeringProblem: { id: string },
@@ -235,8 +238,9 @@ export function agentCapabilities() {
       problems:
         "Use design-space FILE to discover problems and worksheet options. saveEngineeringProblem {name,space,limits?,stress?,id?,as?} creates a named problem without a plot or replaces one by id. Omit id for creation, as only on create. Omitting stress or limits clears each omitted setting. Stress uses {ranges:[{input,low,high,unit?}],samples,seed,corners?} with additive deviations in authored input units. Limits use objective IDs and base-unit scores, minimum for max, maximum for min or absolute target error. Inspect with design-space FILE --problem ID for explorer matches under the saved limits and case, plus all-case results. keepDesignPoint {problem,index,name} rechecks all cases, independently of filters. removeEngineeringProblem {id} removes that definition and its investigations.",
       discoveries:
-        "Inspect design-space FILE problems[].discoveries for saved requests, scenario, fingerprint and status. Use saveDiscovery {problem,name,live,id?} to save or replace a request and removeDiscovery {problem,id} to delete it. Rerun a compatible request with --problem ID --live FILE --discovery. Review changes on stale entries and repair unavailable requests.",
+        "Inspect design-space FILE problems[].discoveries for saved requests, scenario, fingerprint and status. Use saveDiscovery {problem,name,live,view?,id?} to save or replace a request. Copy view for order, focus, pin, paused and parent {problem,entry?,live}. Omit view to clear it on replacement. Use removeDiscovery {problem,id} to delete it. Rerun a compatible request with --problem ID --live FILE --discovery. Review changes on stale entries and repair unavailable requests.",
       liveRequestSchema,
+      discoveryViewSchema,
       liveSourceOptionsSchema,
       liveDesign:
         "Use design-space FILE --problem ID --live-options for explorer.liveRequest seeded from clamped worksheet values. Or use --source ID [--source-options FILE] --live-options with an input, equation, plot or worksheet model for explorer.inferredProblem and explorer.liveRequest. Review space.constants. In --source-options use fixed to replace inferred constants ([] releases them), ranges for variable bounds and modes for goal directions. Repeat those options with --live FILE for the edited request. Inspect explorer.relatedStudies on inferred trials. Use explorer.relatedPreview.problem and its live request to check a compatible point under a saved plan. Add --discovery to --live FILE to inspect explorer.discovery.current, improvements, risks and untested axes. Replay exact findings using their inputs and free:[] with unchanged limits and stress. Compare risks[].inside, outside and optional rebalanced results. Review evaluations and unresolved probes before drawing conclusions. Probe a point with free:[] or allow variable IDs to move within bounds. Each request replaces preview limits. Inspect explorer.live.match, point.pass, point.scores and point.cases. Use keepProblemDesign with exact point.inputs, problem, name and matching stress flag after review. For a source, saveEngineeringProblem with inferredProblem.space and reviewed limits first, then use its alias in the same batch.",
@@ -441,6 +445,7 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
         } else if (
           field === "stress" ||
           field === "live" ||
+          field === "view" ||
           field === "limits" ||
           field === "inputs"
         ) {
@@ -522,6 +527,9 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             ...(edit.id !== undefined ? { id: target(edit.id as string) } : {}),
             name: edit.name as string,
             live: resolveLiveRequest(edit.live, target),
+            ...(edit.view !== undefined && {
+              view: resolveDiscoveryView(edit.view, target),
+            }),
           });
           break;
         case "removeDiscovery":

@@ -64,6 +64,7 @@ import {
 import type { DiscoverySettings } from "./regions/savedDiscovery.ts";
 export type {
   SavedDiscovery,
+  DiscoveryView,
   DiscoverySettings,
 } from "./regions/savedDiscovery.ts";
 import type { EngineeringProblemSettings } from "./regions/engineeringProblems.ts";

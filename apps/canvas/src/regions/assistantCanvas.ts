@@ -92,6 +92,7 @@ import {
   resolveDesignSpace,
   resolveDesignStress,
   resolveLiveRequest,
+  resolveDiscoveryView,
   resolveProblemInputs,
   resolveProblemLimits,
   keepProblemDesign,
@@ -117,6 +118,7 @@ import {
 import {
   liveDesignHelp,
   liveRequestSchema,
+  discoveryViewSchema,
   liveSourceOptionsSchema,
   systemGraphHelp,
   designLimitsSchema,
@@ -670,6 +672,7 @@ const definitions = {
       problem: string,
       name: string,
       live: liveRequestSchema,
+      view: discoveryViewSchema,
     },
     required: ["problem", "name", "live"],
   },
@@ -1078,9 +1081,10 @@ export function assistantCapabilities() {
         designSpace: designSpaceHelp,
         designExplorer: designExplorerHelp + " " + liveDesignHelp,
         liveRequestSchema,
+        discoveryViewSchema,
         liveSourceOptionsSchema,
         problems:
-          "Use inspect_canvas with problems:true to page problems.items by offset and limit for id, name, space, limits, adaptiveMaximum, optional stress and stressMaximum, investigationIds and status. Inspect designExplorer:{problem:id} to evaluate without a plot, using the saved case focus and limits unless overridden (caseIndex:-1 for all, limits:{} to clear). baseline evaluates the active worksheet across all cases. When gridIssue is present the grid was not run, so there are no sampled results. Review baseline.outsideBounds separately. Save an independent problem via saveEngineeringProblem with name, full space and optional limits keyed by objective ID in base units. Copy space from designExplorer.problem.space for a plot or another problem, omitting id on creation. Optional as on creation allows later $alias references. Supply an existing id to replace the settings, omitting limits or stress clears each omitted setting. Optional stress:{ranges:[{input,low,high,unit?}],samples,seed,corners?} uses additive deviations in each input’s authored units. For a grid use keepDesignPoint with problem, index and name. For adaptive previews use keepProblemDesign with problem, inputs (complete base-unit values) and name. Both recheck all cases. For a stressed design add stress:true to keepProblemDesign to recheck the saved plan too. removeEngineeringProblem takes id. Use the problem ID in place of plot in candidates.studies scopes, robustness and joint target requests, and saveInvestigation. Manage investigations separately with saveInvestigation and removeInvestigation. Removing a problem removes its investigations and discoveries. Inspect problems.items[].discoveries for saved requests, scenario, fingerprint, status and issue. Use saveDiscovery {problem,name,live,id?} to save or replace a request and removeDiscovery {problem,id} to delete it. Rerun with designExplorer {problem,live,discovery:true}. Stale replays use current assumptions. Repair unavailable requests before replay.",
+          "Use inspect_canvas with problems:true to page problems.items by offset and limit for id, name, space, limits, adaptiveMaximum, optional stress and stressMaximum, investigationIds and status. Inspect designExplorer:{problem:id} to evaluate without a plot, using the saved case focus and limits unless overridden (caseIndex:-1 for all, limits:{} to clear). baseline evaluates the active worksheet across all cases. When gridIssue is present the grid was not run, so there are no sampled results. Review baseline.outsideBounds separately. Save an independent problem via saveEngineeringProblem with name, full space and optional limits keyed by objective ID in base units. Copy space from designExplorer.problem.space for a plot or another problem, omitting id on creation. Optional as on creation allows later $alias references. Supply an existing id to replace the settings, omitting limits or stress clears each omitted setting. Optional stress:{ranges:[{input,low,high,unit?}],samples,seed,corners?} uses additive deviations in each input’s authored units. For a grid use keepDesignPoint with problem, index and name. For adaptive previews use keepProblemDesign with problem, inputs (complete base-unit values) and name. Both recheck all cases. For a stressed design add stress:true to keepProblemDesign to recheck the saved plan too. removeEngineeringProblem takes id. Use the problem ID in place of plot in candidates.studies scopes, robustness and joint target requests, and saveInvestigation. Manage investigations separately with saveInvestigation and removeInvestigation. Removing a problem removes its investigations and discoveries. Inspect problems.items[].discoveries for saved requests, scenario, fingerprint, status and issue. Use saveDiscovery {problem,name,live,view?,id?} to save or replace a request. Copy view for order, focus, pin, paused and parent {problem,entry?,live}. Omit view to clear it on replacement. Use removeDiscovery {problem,id} to delete it. Rerun with designExplorer {problem,live,discovery:true}. Stale replays use current assumptions. Repair unavailable requests before replay.",
         workflow:
           "Pass investigation:sourceID to inspect_canvas for the current study, suggested settings, column or input options and computed values. Follow offset and limit for pages of rows, cells and marks. setInvestigation replaces the study on a live plot or dataset using the original source ID. Use study:null to remove it. Managed saveInvestigation entries are separate and survive setup replacement. A plot study can combine surface, instruments and space. Design Space searches from active worksheet inputs independently of surface and instrument previews. When combined, surface.point owns both axes. Keep only other IDs in instruments.inputs. Preview and saved probes do not change worksheet inputs. Use keepInputs with saveScenario to keep a selected point. The user controls presentation, downloading files and sharing.",
         csv: csvStudyHelp,
@@ -3922,6 +3926,9 @@ export function editCanvas(
         ...(edit.id !== undefined ? { id: target(edit.id) } : {}),
         name: text(edit.name),
         live: resolveLiveRequest(edit.live, target),
+        ...(edit.view !== undefined && {
+          view: resolveDiscoveryView(edit.view, target),
+        }),
       });
     } else if (operation === "removeDiscovery") {
       removeDiscovery(session, target(edit.problem), target(edit.id));

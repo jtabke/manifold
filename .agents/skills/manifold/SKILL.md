@@ -116,7 +116,12 @@ or recovering errors. For TypeScript integrations use the
    `untested` inputs and `unresolved` probes. Verify findings with their
    exact inputs and `free: []` under the same stress and limits.
    Inspect `live.match` and `live.point.pass`. Compare pinned inputs with
-   `free: []`. For a reviewed inferred design use `saveEngineeringProblem`
+   `free: []`. Inspect `problems[].discoveries` for saved requests. Use
+   `saveDiscovery` with `problem`, `name`, `live` and optional `view` per
+   `discovery.discoveryViewSchema`. Preserve `view` on replacement to keep
+   the axis order, focus, pin and source. Replay `view.parent` via its
+   `problem` and `live`, reviewing changed cases before comparing.
+   For a reviewed inferred design use `saveEngineeringProblem`
    with `inferredProblem.space`, reviewed limits and an alias, then
    `keepProblemDesign` with that alias and the exact point inputs and stress
    flag in the same guarded batch.

@@ -139,7 +139,7 @@ for an example. Each edit has an `operation` and its fields:
 | `createPlot` | `output`, `input` | `extraOutputs`, `at`, `as` |
 | `saveEngineeringProblem` | `name`, `space` | `id` to replace, `limits`, `stress`, `as` on creation |
 | `removeEngineeringProblem` | `id` | None |
-| `saveDiscovery` | `problem`, `name`, `live` | Discovery `id` to replace |
+| `saveDiscovery` | `problem`, `name`, `live` | Discovery `id` to replace, [`view` for a branch](mcp.md#saved-discoveries) |
 | `removeDiscovery` | `problem`, `id` | None |
 | `setDesignSpace` | `plot`, `space` | None |
 | `pinDesignSpace` | `plot` | `readings`, `at`, `as` |
@@ -706,6 +706,10 @@ The `problems[].discoveries` list in `design-space FILE` holds
 [named discovery requests](mcp.md#saved-discoveries). To rerun one,
 write its `live` object to a file and pass `--problem ID --live FILE --discovery`.
 Review the entry's status before replaying it on the active scenario.
+To retain a discovery's map, pin or source, copy its optional `view` field
+when editing. See `capabilities` → `discovery.discoveryViewSchema`. To replay
+the source request, use `view.parent.problem` and `view.parent.live`.
+The source study's current settings apply.
 
 Start directly from a worksheet input, equation, response plot or worksheet
 model. Use its ID from `inspect` as the source. These queries work without

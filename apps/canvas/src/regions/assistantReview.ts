@@ -158,14 +158,28 @@ function problemSummary(
   // Review text is short. Describe changed fields before unchanged context.
   if (!sameJson(item.discoveries, old?.discoveries)) {
     for (const d of item.discoveries ?? []) {
-      if (
-        !sameJson(
-          d,
-          old?.discoveries?.find((e) => e.id === d.id),
-        )
-      )
+      const before = old?.discoveries?.find((e) => e.id === d.id);
+      if (!sameJson(d, before)) {
+        const v = d.view;
+        const changes: string[] = [];
+        if (!sameJson(v, before?.view)) {
+          if (v) {
+            changes.push("Axes " + v.order.map(label).join(", "));
+            if (v.paused) changes.push("Scan paused");
+            if (v.parent)
+              changes.push(
+                "From " +
+                  v.parent.problem +
+                  (v.parent.entry ? " / " + v.parent.entry : ""),
+              );
+            if (v.pin) changes.push("Pin " + values(v.pin));
+            for (const [id, r] of Object.entries(v.focus))
+              changes.push("Zoom " + label(id) + " " + r.low + " to " + r.high);
+          } else changes.push("Remove saved view");
+        }
         parts.push(
           "Discovery " + d.name,
+          ...changes,
           label(d.live.objective),
           d.live.stress ? "Stress on" : "Stress off",
           "Inputs " + values(d.live.inputs),
@@ -175,6 +189,7 @@ function problemSummary(
           "Limits " + (values(d.live.limits) || "none"),
           "Budget " + d.live.budget,
         );
+      }
     }
     for (const d of old?.discoveries ?? [])
       if (!item.discoveries?.some((e) => e.id === d.id))
