@@ -139,7 +139,9 @@ for an example. Each edit has an `operation` and its fields:
 | `createPlot` | `output`, `input` | `extraOutputs`, `at`, `as` |
 | `saveEngineeringProblem` | `name`, `space` | `id` to replace, `limits`, `stress`, `as` on creation |
 | `removeEngineeringProblem` | `id` | None |
-| `saveDiscovery` | `problem`, `name`, `live` | Discovery `id` to replace, [`view` for a branch](mcp.md#saved-discoveries) |
+| `saveDiscovery` | `problem`, `name`, `live` | Discovery `id` to replace or `as` on creation, [`view` for a branch](mcp.md#saved-discoveries) |
+| `createLiveView` | `view` | `at`, worksheet model `scope`, `as` |
+| `setLiveView` | `id`, complete `view` | `preserveSelection: true` without `view.selection` to retain selected rows |
 | `removeDiscovery` | `problem`, `id` | None |
 | `setDesignSpace` | `plot`, `space` | None |
 | `pinDesignSpace` | `plot` | `readings`, `at`, `as` |
@@ -996,6 +998,17 @@ case overrides and variables. Use `pinDesignSpace` with a plot ID or
 creation alias and optional `readings` array of worksheet IDs for a linked
 view. The new view accepts a position and creation alias. Discover these
 panels in `designViews` and review them in `diff`.
+
+To place a saved problem directly on the worksheet, use
+[`createLiveView` with a search panel](mcp.md#canvas-search-panels).
+Use `source` for the problem ID and `entry` for a discovery in that
+problem. Each accepts a creation alias from earlier in the same batch.
+Omit `entry` to follow worksheet inputs. Read `design-space FILE` for
+`designViews` and `problems[].discoveries`. Use `--problem ID --live-options`
+to get the current seed, or put the discovery’s `live` in a file and use
+`--problem ID --live FILE --discovery` to recompute it. Review stale
+entries first. Use `worksheet FILE` for all `liveViews`, including the
+selection, and `setLiveView` to replace the complete configuration.
 
 A search is a live worksheet projection. Reopen and inspect the saved file to see the
 current results. Grid coverage cannot establish global optimality, continuous feasibility

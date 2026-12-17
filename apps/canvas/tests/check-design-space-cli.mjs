@@ -154,6 +154,55 @@ try {
   );
   const fromSource = ["design-space", "study.manifold", "--source"];
   const inferredPlot = run([...fromSource, plot, "--live-options"]).explorer;
+  assert.match(caps.discovery.liveViews, /search/);
+  const linked = await edit(
+    "study.manifold",
+    "linked.manifold",
+    catalog.documentId,
+    [
+      {
+        operation: "saveEngineeringProblem",
+        name: "Sizing",
+        as: "study",
+        space,
+      },
+      {
+        operation: "saveDiscovery",
+        name: "Initial",
+        problem: "$study",
+        live: inferredPlot.liveRequest,
+        as: "start",
+      },
+      {
+        operation: "createLiveView",
+        as: "comparison",
+        view: {
+          title: "Sizing",
+          width: 674,
+          height: 454,
+          columns: 1,
+          panels: [
+            { id: "start", kind: "search", source: "$study", entry: "$start" },
+          ],
+        },
+      },
+    ],
+  );
+  const comparison = run([
+    "worksheet",
+    "linked.manifold",
+    "--region",
+    linked.aliases.comparison,
+  ]);
+  assert.equal(comparison.liveViews.length, 1);
+  assert.equal(
+    comparison.liveViews[0].view.panels[0].entry,
+    linked.aliases.start,
+  );
+  assert.deepEqual(
+    run(["design-space", "linked.manifold"]).designViews.at(-1),
+    comparison.liveViews[0],
+  );
   assert.deepEqual(inferredPlot.inferredProblem.space, space);
   assert.equal(inferredPlot.liveRequest.objective, area);
   await writeFile(

@@ -139,6 +139,10 @@ export function liveReport(page: Page, view: LiveView) {
   return { page: reportPage(page, ids, plots, compare), view };
 }
 export function downloadLiveReport(report: ReturnType<typeof liveReport>) {
+  if (report.view.panels.some((p) => p.kind === "search"))
+    throw Error(
+      "Save the full .manifold workspace to share search panels. They need the study and worksheet.",
+    );
   return downloadReport(report.view.title, report);
 }
 async function downloadReport(

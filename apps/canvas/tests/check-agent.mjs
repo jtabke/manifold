@@ -52,6 +52,8 @@ try {
       "createNote",
       "updateNote",
       "createPlot",
+      "createLiveView",
+      "setLiveView",
       "saveEngineeringProblem",
       "removeEngineeringProblem",
       "saveDiscovery",

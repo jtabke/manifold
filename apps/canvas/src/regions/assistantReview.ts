@@ -502,6 +502,16 @@ export function assistantReviewChanges(
               .join(" · ")
           : "Selection cleared";
         const panels = view.panels.map((p, index) => {
+          if (p.kind === "search") {
+            const change = canvas.problems?.find((c) => c.id === p.source);
+            const problem = change?.after ?? change?.before;
+            const entry = problem?.discoveries?.find((e) => e.id === p.entry);
+            return [
+              "Search",
+              problem?.name ?? symbol(p.source) ?? p.source,
+              entry?.name ?? p.entry ?? "worksheet",
+            ].join(" · ");
+          }
           if (
             (!prior && p.kind !== "custom") ||
             sameJson(p, prior?.panels[index])

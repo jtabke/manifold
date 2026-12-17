@@ -200,7 +200,11 @@ export function resolveDiscoveryView(
   )
     throw Error("Provide an axis order using variable IDs.");
   const { parent } = view;
-  if (parent !== undefined && typeof parent?.problem !== "string")
+  if (
+    parent !== undefined &&
+    (typeof parent?.problem !== "string" ||
+      (parent.entry !== undefined && typeof parent.entry !== "string"))
+  )
     throw Error("Choose a source problem ID.");
   return {
     ...view,
@@ -211,6 +215,7 @@ export function resolveDiscoveryView(
       parent: {
         ...parent,
         problem: target(parent.problem),
+        ...(parent.entry !== undefined && { entry: target(parent.entry) }),
         live: resolveLiveRequest(parent.live, target),
       },
     }),

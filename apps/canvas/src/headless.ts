@@ -5,6 +5,8 @@ import { archive, decodeWorkspace } from "./regions/artifacts.ts";
 import { canvasSchemas } from "./regions/app/canvasDocument.ts";
 import { exportJsonCanvas } from "./regions/app/jsonCanvasExport.ts";
 import { modelReference } from "./regions/modelCommands.ts";
+import type { LiveView } from "./regions/liveView.ts";
+export type { LiveView, LivePanel } from "./regions/liveView.ts";
 import type { SystemSpec } from "./regions/systemGraph.ts";
 export type { SystemSpec, SystemGraph } from "./regions/systemGraph.ts";
 import type { ArchitectureRequest } from "./regions/designArchitecture.ts";
@@ -497,6 +499,26 @@ function host(session: RegionSession, ownsSession = true) {
     ) {
       return transaction(expectedDocumentId, (edits) =>
         edits.createPlot(output, input, extraOutputs, at),
+      );
+    },
+    createLiveView(
+      view: LiveView,
+      expectedDocumentId: string,
+      at?: WorksheetPosition,
+      scope?: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.createLiveView(view, at, scope),
+      );
+    },
+    setLiveView(
+      id: string,
+      view: LiveView,
+      expectedDocumentId: string,
+      preserveSelection?: boolean,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.setLiveView(id, view, preserveSelection),
       );
     },
     saveEngineeringProblem(

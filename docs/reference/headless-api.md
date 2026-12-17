@@ -59,7 +59,9 @@ to an open browser tab. Export returns the same native archive format used by th
 | `designSpace(target?, offset?, limit?, preview?)` | Discover problems and worksheet options. Use `{ problem: id }` for saved filters, case, current worksheet baseline and grid status under `explorer`. A plot ID requests suggestions and its current saved grid results. Pass a `DesignQuery` to preview a grid point, case or adaptive search without editing. |
 | `createPlot(output, input, expectedDocumentId, extraOutputs?, at?)` | Create a worksheet response plot and return its ID. |
 | `setDesignSpace(plot, space, expectedDocumentId)` | Save a validated `DesignSpace`, or pass null to remove just the search. |
-| `pinDesignSpace(plot, expectedDocumentId, readings?, at?)` | Create a live search panel and optional linked worksheet readings. Returns its region ID. |
+| `pinDesignSpace(plot, expectedDocumentId, readings?, at?)` | Create a plot-backed design space panel and optional linked worksheet readings. Returns its region ID. |
+| `createLiveView(view, expectedDocumentId, at?, scope?)` | Create a `LiveView` and return the region ID. Optional `scope` is a worksheet model ID. |
+| `setLiveView(id, view, expectedDocumentId, preserveSelection?)` | Replace a live view using its region ID. Pass `true` and omit `view.selection` to retain selected rows. |
 | `keepDesignPoint(plot, index, name, expectedDocumentId)` | Check a grid index, save its variable assignments in a named scenario and return the scenario ID. |
 | `models()` | Discover all current scalar model instances with public input/output metadata and computation requests. |
 | `worksheetComponents()` | Discover `documentId`, reusable `items` with revisions and compatible binding choices, `unavailable` reasons, and `placed` worksheet models with origin records. |
@@ -145,6 +147,7 @@ the same distinct `enableScientificMath` and `enableScientificMathV3` operations
 The transaction callback receives `createEquation`, `updateEquation`, `createNote`,
 `updateNote`, `enableScientificMath`, `enableScientificMathV3`, `createModel`, `createReusableModel`, `setModelInput`, `insertWorksheetComponent`,
 `setSystemGraph`, `saveArchitecture`, `selectScenario`, `createPlot`, `saveEngineeringProblem`, `removeEngineeringProblem`, `keepProblemDesign`, `keepProblemPoint`,
+`saveDiscovery`, `removeDiscovery`, `createLiveView`, `setLiveView`,
 `setDesignSpace`, `pinDesignSpace` and `keepDesignPoint`. They use the staged document and need no
 individual document IDs. Do not call the live workspace, perform I/O, or start execution
 inside the callback. Calls to the live workspace (including nested transactions/disposal)
@@ -256,6 +259,14 @@ for each [saved request and its status](mcp.md#saved-discoveries).
 Use `workspace.removeDiscovery(problem, id, expectedDocumentId)` to
 remove it. Transaction editors expose the same methods without the
 document argument.
+
+To place a [search on the canvas](mcp.md#canvas-search-panels), add a
+`LivePanel` with `{id, kind: "search", source: problemId, entry: discoveryId}`
+to a `LiveView`. Pass the ID returned by `edits.saveDiscovery` as `entry`
+in the same transaction, or omit it to follow worksheet values. Read
+`workspace.worksheet().liveViews` for full configurations when present.
+`workspace.designSpace().designViews` lists views containing search or
+design space panels without running a search.
 
 For a live design trial, pass `{ live: true }` as the fourth argument to
 `workspace.designSpace({ problem: id }, 0, 25, preview)` to discover

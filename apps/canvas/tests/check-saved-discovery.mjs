@@ -469,3 +469,182 @@ console.log(
     w.dispose();
   }
 }
+
+// An on-canvas search follows a problem or one of its branches without storing results.
+{
+  const s = new RegionSession();
+  const a = createCanvasAssistant(s);
+  a.begin("card");
+  const call = (tool, args = {}) => a.tool("card", tool, args);
+  const prepare = (...edits) =>
+    call("prepare_edit", {
+      explanation: "Compare a saved search with worksheet values.",
+      batch: { expectedDocumentId: s.document.id, edits },
+    });
+  const view = {
+    title: "Sizing",
+    width: 940,
+    height: 480,
+    columns: 2,
+    panels: [
+      { id: "current", kind: "search", source: "$sizing" },
+      { id: "branch", kind: "search", source: "$sizing", entry: "$found" },
+    ],
+  };
+  const edits = [
+    ...batch.slice(0, -1),
+    { ...batch.at(-1), as: "found" },
+    { operation: "createLiveView", view, as: "card" },
+  ];
+  try {
+    const caps = call("capabilities");
+    assert.match(caps.canvas.liveViews.search, /designExplorer/);
+    const schema = caps.editSchema.properties.edits.items.oneOf.find(
+      (rule) => rule.properties.operation.const === "createLiveView",
+    );
+    assert(
+      schema.properties.view.properties.panels.items.oneOf.some(
+        (p) => p.properties.kind.enum.includes("search") && p.properties.entry,
+      ),
+    );
+    assert.throws(() =>
+      prepare(...edits.slice(0, -1), {
+        operation: "createLiveView",
+        view: { ...view, panels: [{ ...view.panels[1], entry: "$unknown" }] },
+      }),
+    );
+    assert.equal(s.state.problems, undefined);
+    const proposal = prepare(...edits);
+    assert.match(
+      assistantReviewChanges(proposal).find((c) => c.kind === "live view")
+        .after,
+      /Explore width/,
+    );
+    a.apply(proposal.id);
+    const problem = s.state.problems[0];
+    const entry = problem.discoveries[0];
+    const card = call("inspect_canvas").liveViews.find(
+      (card) => card.title === view.title,
+    );
+    assert.deepEqual(card.sourceIds, [problem.id]);
+    const inspect = (panel = "branch") =>
+      call("inspect_canvas", { liveView: { id: card.id, panel } }).liveView;
+    const branch = inspect();
+    assert.equal(branch.search.status, "ready");
+    assert.deepEqual(branch.search.entry, entry);
+    assert.deepEqual(branch.inspect.args.designExplorer, {
+      problem: problem.id,
+      live: entry.live,
+      discovery: true,
+    });
+    assert.equal(
+      call(branch.inspect.tool, branch.inspect.args).designExplorer.discovery
+        .tested.length,
+      1,
+    );
+    const width = problem.space.variables[0].id;
+    assert.equal(
+      inspect("current").inspect.args.designExplorer.live.inputs[width],
+      2,
+    );
+    const stored = branch.view;
+    const panel = stored.panels[1];
+    const replace = (panels) => ({
+      operation: "setLiveView",
+      id: card.id,
+      view: { ...stored, panels },
+    });
+    for (const change of [
+      { entry: "discovery-absent" },
+      { entry: 1 },
+      { source: "problem-absent" },
+      { kind: "value" },
+      { live: entry.live },
+    ])
+      assert.throws(() => prepare(replace([{ ...panel, ...change }])));
+    assert.throws(() =>
+      prepare({
+        ...batch.at(-1),
+        problem: problem.id,
+        live: entry.live,
+        id: entry.id,
+        as: "invalid",
+      }),
+    );
+    const [copy] = s.duplicateRegions([card.id], {});
+    assert.deepEqual(
+      s.state.regions.find((r) => r.id === copy).liveView,
+      stored,
+    );
+    s.undo();
+    s.write(problem.space.objective.id, "area = 2*width^2");
+    assert.equal(inspect().search.status, "stale");
+    s.undo();
+    a.apply(
+      prepare({
+        operation: "removeDiscovery",
+        problem: problem.id,
+        id: entry.id,
+      }).id,
+    );
+    assert.equal(inspect().search.status, "unavailable");
+    assert.equal(inspect().inspect, undefined);
+    const recovered = (await decodeWorkspace(archive(s.native()))).page;
+    assert.deepEqual(
+      recovered.regions.find((r) => r.id === card.id).liveView,
+      stored,
+    );
+    s.undo();
+    assert.equal(inspect().search.status, "ready");
+    a.apply(
+      prepare({ operation: "removeEngineeringProblem", id: problem.id }).id,
+    );
+    assert.equal(inspect("current").search.status, "unavailable");
+    s.setLiveView(card.id, { ...stored, width: 960 });
+    await decodeWorkspace(archive(s.native()));
+    s.undo();
+    s.undo();
+    a.apply(prepare(replace([{ ...stored.panels[0], id: "branch" }])).id);
+    assert.equal(inspect().search.entry, undefined);
+  } finally {
+    a.end("card");
+    s.dispose();
+  }
+  const w = createHeadlessWorkspace();
+  const edit = (edits) =>
+    editWorkspace(w, { expectedDocumentId: w.read().id, edits });
+  try {
+    const { aliases } = edit(edits);
+    const saved = w.designSpace().designViews[0];
+    assert.equal(saved.id, aliases.card);
+    assert.equal(saved.view.panels[1].source, aliases.sizing);
+    assert.equal(saved.view.panels[1].entry, aliases.found);
+    assert.deepEqual(
+      w.worksheet().liveViews.find((r) => r.id === aliases.card).view,
+      saved.view,
+    );
+    const change = {
+      operation: "setLiveView",
+      id: aliases.card,
+      view: { ...saved.view, panels: [saved.view.panels[0]] },
+    };
+    const before = w.read().id;
+    assert.throws(() => edit([change, { ...change, view }]));
+    assert.equal(w.read().id, before);
+    assert.throws(() =>
+      edit([
+        {
+          ...change,
+          preserveSelection: true,
+          view: { ...change.view, selection: [] },
+        },
+      ]),
+    );
+    edit([{ ...change, preserveSelection: true }]);
+    assert.deepEqual(w.designSpace().designViews[0].view, change.view);
+    w.undo(w.read().id);
+    assert.deepEqual(w.designSpace().designViews[0], saved);
+  } finally {
+    w.dispose();
+  }
+}

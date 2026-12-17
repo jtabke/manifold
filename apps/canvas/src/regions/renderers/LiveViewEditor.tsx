@@ -18,6 +18,7 @@ export const viewKinds = {
   plot: "Response",
   map: "Design map",
   space: "Design space",
+  search: "Live search",
   instruments: "Components",
   goal: "Goal seek",
   custom: "Custom visual",
@@ -60,7 +61,10 @@ function VisualPreview({
 export const binding = (panel: LivePanel) =>
   "query" in panel ? panel.query.source : panel.source;
 export function sourceLabel(page: Page, id: string) {
+  const problem = page.problems?.find((p) => p.id === id);
+  if (problem) return problem.name;
   const region = page.regions.find((r) => r.id === id);
+  if (!region && !page.plots.some((p) => p.id === id)) return "Study removed";
   if (!region || region.data) return studyTitle(page, sourceOf(page, id));
   const p = project(page);
   return (
@@ -87,7 +91,11 @@ export function LiveViewEditor({
   cancel,
   error,
 }: Props) {
-  const sources = [...page.regions.filter((r) => !r.liveView), ...page.plots];
+  const sources = [
+    ...page.regions.filter((r) => !r.liveView),
+    ...page.plots,
+    ...(page.problems ?? []),
+  ];
   const [layout, setLayout] = useState(view);
   const [panel, setPanel] = useState<LivePanel | undefined>(() =>
     edit === null
@@ -98,6 +106,7 @@ export function LiveViewEditor({
   const [span, setSpan] = useState(panel?.span?.toString() ?? "");
   const id = panel && binding(panel);
   const plot = page.plots.find((p) => p.id === id);
+  const problem = page.problems?.find((p) => p.id === id);
   const kinds: LivePanel["kind"][] =
     panel && "query" in panel
       ? ["table", "scatter", "line", "bar", "custom"]
@@ -223,62 +232,101 @@ export function LiveViewEditor({
                     });
                   }}
                 >
+                  {panel.kind === "search" && !problem && (
+                    <option value={id} disabled>
+                      Study removed
+                    </option>
+                  )}
                   {sources.map((s) => (
                     <option key={s.id} value={s.id}>
+                      {"space" in s ? "Study · " : ""}
                       {sourceLabel(page, s.id)}
                     </option>
                   ))}
                 </select>
               </label>
-              <label>
-                Display
-                <select
-                  value={panel.kind}
-                  onChange={(e) => {
-                    const kind = e.target.value;
-                    if ("query" in panel) {
-                      const base = {
-                        query: panel.query,
-                        id: panel.id,
-                        title: panel.title,
-                      };
-                      if (kind === "custom") {
-                        const visual = defaultCustomVisual(columns.length);
-                        if (chart && visual.layers[0]) {
-                          const first = visual.layers[0];
-                          first.x = chart.x ?? 0;
-                          first.y = chart.y ?? 1;
-                          first.mark =
-                            chart.kind === "bar" || chart.kind === "line"
-                              ? chart.kind
-                              : "point";
+              {panel.kind === "search" ? (
+                <label>
+                  Start from
+                  <select
+                    value={panel.entry ?? ""}
+                    disabled={!problem}
+                    onChange={(e) => {
+                      const { entry: _entry, ...base } = panel;
+                      setPanel(
+                        e.target.value
+                          ? { ...base, entry: e.target.value }
+                          : base,
+                      );
+                    }}
+                  >
+                    <option value="">Worksheet</option>
+                    {panel.entry &&
+                      !problem?.discoveries?.some(
+                        (entry) => entry.id === panel.entry,
+                      ) && (
+                        <option value={panel.entry} disabled>
+                          Discovery removed
+                        </option>
+                      )}
+                    {problem?.discoveries?.map((entry) => (
+                      <option key={entry.id} value={entry.id}>
+                        {entry.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <label>
+                  Display
+                  <select
+                    value={panel.kind}
+                    onChange={(e) => {
+                      const kind = e.target.value;
+                      if ("query" in panel) {
+                        const base = {
+                          query: panel.query,
+                          id: panel.id,
+                          title: panel.title,
+                        };
+                        if (kind === "custom") {
+                          const visual = defaultCustomVisual(columns.length);
+                          if (chart && visual.layers[0]) {
+                            const first = visual.layers[0];
+                            first.x = chart.x ?? 0;
+                            first.y = chart.y ?? 1;
+                            first.mark =
+                              chart.kind === "bar" || chart.kind === "line"
+                                ? chart.kind
+                                : "point";
+                          }
+                          setPanel({ ...base, kind, visual });
                         }
-                        setPanel({ ...base, kind, visual });
-                      }
-                      if (kind === "table") setPanel({ ...base, kind });
-                      if (
-                        kind === "line" ||
-                        kind === "bar" ||
-                        kind === "scatter"
+                        if (kind === "table") setPanel({ ...base, kind });
+                        if (
+                          kind === "line" ||
+                          kind === "bar" ||
+                          kind === "scatter"
+                        )
+                          setPanel({ ...(chart ?? base), kind });
+                      } else if (
+                        kind === "plot" ||
+                        kind === "goal" ||
+                        kind === "map" ||
+                        kind === "space" ||
+                        kind === "instruments"
                       )
-                        setPanel({ ...(chart ?? base), kind });
-                    } else if (
-                      kind === "plot" ||
-                      kind === "goal" ||
-                      kind === "map" ||
-                      kind === "space" ||
-                      kind === "instruments"
-                    )
-                      setPanel({ ...panel, kind });
-                  }}
-                >
-                  {kinds.map((k) => (
-                    <option disabled={!available(k)} value={k} key={k}>
-                      {viewKinds[k]}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                        setPanel({ ...panel, kind });
+                    }}
+                  >
+                    {kinds.map((k) => (
+                      <option disabled={!available(k)} value={k} key={k}>
+                        {viewKinds[k]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
                 Panel span
                 <input

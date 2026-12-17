@@ -109,6 +109,74 @@ try {
   const panels =
     operation("createLiveView").properties.view.properties.panels.items.oneOf;
   assert.ok(panels.some((p) => p.properties.kind.enum.includes("goal")));
+  assert.match(cap.canvas.liveViews.search, /designExplorer/);
+  assert(
+    panels.some(
+      (p) => p.properties.kind.enum.includes("search") && p.properties.entry,
+    ),
+  );
+  const live = {
+    inputs: { [supply]: 12 },
+    free: [],
+    objective: power,
+    limits: {},
+    stress: false,
+    budget: 16,
+  };
+  const created = await apply(
+    {
+      operation: "saveEngineeringProblem",
+      as: "study",
+      name: "Heater",
+      space: {
+        variables: [{ id: supply, low: 8, high: 20, steps: 4 }],
+        objective: { id: power, mode: "max" },
+        requirements: [],
+        cases: [],
+      },
+    },
+    {
+      operation: "saveDiscovery",
+      as: "origin",
+      name: "12 V",
+      problem: "$study",
+      live,
+    },
+    {
+      operation: "saveDiscovery",
+      as: "trial",
+      name: "10 V",
+      problem: "$study",
+      live: { ...live, inputs: { [supply]: 10 } },
+      view: {
+        order: [supply],
+        focus: {},
+        parent: { problem: "$study", entry: "$origin", live },
+      },
+    },
+    {
+      ...create,
+      view: {
+        title: "Compare",
+        width: 674,
+        height: 454,
+        columns: 1,
+        panels: [
+          { id: "trial", kind: "search", source: "$study", entry: "$trial" },
+        ],
+      },
+    },
+  );
+  const ids = created.result.aliases;
+  const savedSearch = await inspect({ id: ids.card, panel: "trial" });
+  assert.equal(savedSearch.search.entry.view.parent.entry, ids.origin);
+  assert.equal(savedSearch.search.entry.id, ids.trial);
+  const replay = await request(
+    savedSearch.inspect.tool,
+    savedSearch.inspect.args,
+  );
+  assert.equal(replay.designExplorer.live.point.scores[0], 12.5);
+  s.undo();
   const customPanel = panels.find((p) =>
     p.properties.kind.enum.includes("custom"),
   );

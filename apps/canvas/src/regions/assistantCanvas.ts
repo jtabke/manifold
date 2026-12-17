@@ -673,8 +673,10 @@ const definitions = {
       name: string,
       live: liveRequestSchema,
       view: discoveryViewSchema,
+      as: string,
     },
     required: ["problem", "name", "live"],
+    anyOf: [{ not: { required: ["as"] } }, { not: { required: ["id"] } }],
   },
   removeDiscovery: {
     properties: { problem: string, id: string },
@@ -1069,6 +1071,8 @@ export function assistantCapabilities() {
         workflow:
           "Read inspect_canvas.liveViews for paged IDs and sources. Pass liveView:{id} for the view configuration and separately paged selection.items. Include panel (local panel ID) for values, follow-up tools or paged table items and units. Each result row has a one-based row number, selected flag, sourceCount and first limit source references. Add row to liveView:{id,panel,row} to page all contributing sources. Use top-level offset and limit. Inspect source data independently. Use createLiveView with view, optional at, worksheet model scope and as, then setLiveView with id and the complete view to change panels, layout or selection. Pass preserveSelection:true without view.selection to keep the current selection. Otherwise view.selection replaces it and omission clears it. Use selectLiveRow with id, panel and one-based result row to select all contributing source rows, or id and row:null to clear. Source IDs accept $aliases from earlier creations. Use placeObjects to move or deleteObjects to remove the view. Preserve the original source objects.",
         view: liveViewHelp,
+        search:
+          "Use problems:true for problem and discovery IDs. Inspect liveView:{id,panel} for search.status, issue, saved entry, and inspect.args.designExplorer to run explicitly. Review stale requests first. An unavailable source needs repair. Use saveDiscovery to update a linked entry or save a new branch with as, then createLiveView or setLiveView with a search panel and entry:$alias. Omit entry to follow worksheet inputs. The panel stores references, never computed results.",
         query: liveQueryHelp,
         custom:
           customVisualHelp +
@@ -1084,7 +1088,7 @@ export function assistantCapabilities() {
         discoveryViewSchema,
         liveSourceOptionsSchema,
         problems:
-          "Use inspect_canvas with problems:true to page problems.items by offset and limit for id, name, space, limits, adaptiveMaximum, optional stress and stressMaximum, investigationIds and status. Inspect designExplorer:{problem:id} to evaluate without a plot, using the saved case focus and limits unless overridden (caseIndex:-1 for all, limits:{} to clear). baseline evaluates the active worksheet across all cases. When gridIssue is present the grid was not run, so there are no sampled results. Review baseline.outsideBounds separately. Save an independent problem via saveEngineeringProblem with name, full space and optional limits keyed by objective ID in base units. Copy space from designExplorer.problem.space for a plot or another problem, omitting id on creation. Optional as on creation allows later $alias references. Supply an existing id to replace the settings, omitting limits or stress clears each omitted setting. Optional stress:{ranges:[{input,low,high,unit?}],samples,seed,corners?} uses additive deviations in each input’s authored units. For a grid use keepDesignPoint with problem, index and name. For adaptive previews use keepProblemDesign with problem, inputs (complete base-unit values) and name. Both recheck all cases. For a stressed design add stress:true to keepProblemDesign to recheck the saved plan too. removeEngineeringProblem takes id. Use the problem ID in place of plot in candidates.studies scopes, robustness and joint target requests, and saveInvestigation. Manage investigations separately with saveInvestigation and removeInvestigation. Removing a problem removes its investigations and discoveries. Inspect problems.items[].discoveries for saved requests, scenario, fingerprint, status and issue. Use saveDiscovery {problem,name,live,view?,id?} to save or replace a request. Copy view for order, focus, pin, paused and parent {problem,entry?,live}. Omit view to clear it on replacement. Use removeDiscovery {problem,id} to delete it. Rerun with designExplorer {problem,live,discovery:true}. Stale replays use current assumptions. Repair unavailable requests before replay.",
+          "Use inspect_canvas with problems:true to page problems.items by offset and limit for id, name, space, limits, adaptiveMaximum, optional stress and stressMaximum, investigationIds and status. Inspect designExplorer:{problem:id} to evaluate without a plot, using the saved case focus and limits unless overridden (caseIndex:-1 for all, limits:{} to clear). baseline evaluates the active worksheet across all cases. When gridIssue is present the grid was not run, so there are no sampled results. Review baseline.outsideBounds separately. Save an independent problem via saveEngineeringProblem with name, full space and optional limits keyed by objective ID in base units. Copy space from designExplorer.problem.space for a plot or another problem, omitting id on creation. Optional as on creation allows later $alias references. Supply an existing id to replace the settings, omitting limits or stress clears each omitted setting. Optional stress:{ranges:[{input,low,high,unit?}],samples,seed,corners?} uses additive deviations in each input’s authored units. For a grid use keepDesignPoint with problem, index and name. For adaptive previews use keepProblemDesign with problem, inputs (complete base-unit values) and name. Both recheck all cases. For a stressed design add stress:true to keepProblemDesign to recheck the saved plan too. removeEngineeringProblem takes id. Use the problem ID in place of plot in candidates.studies scopes, robustness and joint target requests, and saveInvestigation. Manage investigations separately with saveInvestigation and removeInvestigation. Removing a problem removes its investigations and discoveries. Inspect problems.items[].discoveries for saved requests, scenario, fingerprint, status and issue. Use saveDiscovery {problem,name,live,view?,id?,as?} (as only on creation) to save or replace a request. Copy view for order, focus, pin, paused and parent {problem,entry?,live}. Omit view to clear it on replacement. Use removeDiscovery {problem,id} to delete it. Rerun with designExplorer {problem,live,discovery:true}. Stale replays use current assumptions. Repair unavailable requests before replay.",
         workflow:
           "Pass investigation:sourceID to inspect_canvas for the current study, suggested settings, column or input options and computed values. Follow offset and limit for pages of rows, cells and marks. setInvestigation replaces the study on a live plot or dataset using the original source ID. Use study:null to remove it. Managed saveInvestigation entries are separate and survive setup replacement. A plot study can combine surface, instruments and space. Design Space searches from active worksheet inputs independently of surface and instrument previews. When combined, surface.point owns both axes. Keep only other IDs in instruments.inputs. Preview and saved probes do not change worksheet inputs. Use keepInputs with saveScenario to keep a selected point. The user controls presentation, downloading files and sharing.",
         csv: csvStudyHelp,
@@ -3921,7 +3925,9 @@ export function editCanvas(
           : {}),
       });
     } else if (operation === "saveDiscovery") {
-      saveDiscovery(session, {
+      if (edit.id !== undefined && edit.as !== undefined)
+        throw Error("Only new discoveries can declare a creation alias.");
+      created = saveDiscovery(session, {
         problem: target(edit.problem),
         ...(edit.id !== undefined ? { id: target(edit.id) } : {}),
         name: text(edit.name),

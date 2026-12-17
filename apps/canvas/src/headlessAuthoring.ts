@@ -19,6 +19,8 @@ import {
   setModelInput,
 } from "./regions/modelCommands.ts";
 import type { ArchitectureRequest } from "./regions/designArchitecture.ts";
+import type { LiveView } from "./regions/liveView.ts";
+import { liveViews, replaceLiveView } from "./regions/assistantLiveViews.ts";
 import type { ModelSource } from "./regions/authoredModels.ts";
 import { modelFamilies, type ModelFamily } from "./regions/modelFamilies.ts";
 import {
@@ -91,6 +93,9 @@ export function worksheetSnapshot(session: RegionSession) {
     documentId: session.document.id,
     context: page.active,
     ...(page.numberFormat && { numberFormat: page.numberFormat }),
+    ...(page.regions.some((r) => r.liveView) && {
+      liveViews: liveViews(page),
+    }),
     regions: effective(page).map((region) => {
       const statement = projection.statements.get(region.id);
       const reading = region.indexedBinding && bindingReading(page, region.id);
@@ -143,7 +148,7 @@ export function designSnapshot(session: RegionSession) {
     documentId: session.document.id,
     problems: session.state.problems ?? [],
     designViews: session.state.regions.flatMap((r) =>
-      r.liveView?.panels.some((p) => p.kind === "space")
+      r.liveView?.panels.some((p) => p.kind === "space" || p.kind === "search")
         ? [{ id: r.id, view: r.liveView }]
         : [],
     ),
@@ -482,6 +487,24 @@ export function createHeadlessEdits(
         if (at !== undefined) session.arrange({ [plot]: at });
         return plot;
       });
+    },
+    createLiveView(view: LiveView, at?: WorksheetPosition, scope?: string) {
+      return run("createLiveView", () => {
+        if (
+          scope !== undefined &&
+          !session.state.models?.some((model) => model.id === scope)
+        )
+          throw Error("Choose an existing worksheet model scope.");
+        return session.createLiveView(view, at, scope);
+      });
+    },
+    setLiveView(id: string, view: LiveView, preserveSelection?: boolean) {
+      return run("setLiveView", () =>
+        session.setLiveView(
+          id,
+          replaceLiveView(session.state, id, view, preserveSelection),
+        ),
+      );
     },
     setSystemGraph(problem: string, spec: SystemSpec) {
       return run("setSystemGraph", () =>

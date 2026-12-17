@@ -429,6 +429,10 @@ async function main() {
               { item: options.region },
             );
           data = { ...data, regions: [region] };
+          if (data.liveViews)
+            data.liveViews = data.liveViews.filter(
+              (card) => card.id === region.id,
+            );
         }
         break;
       }

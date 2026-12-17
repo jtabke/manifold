@@ -1,3 +1,4 @@
+import { resolveSearchPanel } from "./searchPanel.ts";
 import type { Page } from "./document.ts";
 import { inspectSelection } from "./canvasInspector.ts";
 import { project } from "./worksheetProjection.ts";
@@ -12,7 +13,7 @@ import {
 /** Resolve references only. Panel IDs, labels, filter literals and formulas are data. */
 export function resolveLiveView(
   raw: unknown,
-  target: (id: unknown) => string,
+  target: (id: string) => string,
 ): LiveView {
   // The document checks the complete schema after resolving the IDs.
   try {
@@ -153,6 +154,31 @@ export function inspectLiveView(
   if (!panel) throw Error("Choose a panel ID from the live view.");
   if (!("query" in panel)) {
     if (row !== undefined) throw Error("Choose a data panel to inspect a row.");
+    if (panel.kind === "search") {
+      const { problem, entry, status, issue, live } = resolveSearchPanel(
+        page,
+        panel,
+      );
+      return {
+        ...base,
+        panel: panel.id,
+        search: {
+          problem: panel.source,
+          status,
+          ...(issue && { issue }),
+          ...(entry && { entry }),
+        },
+        ...(live &&
+          problem && {
+            inspect: {
+              tool: "inspect_canvas",
+              args: {
+                designExplorer: { problem: problem.id, live, discovery: true },
+              },
+            },
+          }),
+      };
+    }
     if (panel.kind === "value") {
       const projection = project(page);
       const source = inspectSelection(page, projection, panel.source)?.source;

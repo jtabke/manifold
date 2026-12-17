@@ -125,6 +125,8 @@ export function canvasTools(
             additionalProperties: false,
           },
           liveView: {
+            description:
+              "Use id and panel for a search panel’s saved request and status. Replay inspect.args.designExplorer to evaluate it.",
             type: "object",
             properties: {
               id: { type: "string", minLength: 1, maxLength: 160 },

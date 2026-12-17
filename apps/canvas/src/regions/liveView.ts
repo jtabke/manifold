@@ -19,6 +19,7 @@ export type LivePanel = { id: string; title?: string; span?: number } & (
       kind: "value" | "plot" | "map" | "space" | "instruments" | "goal";
       source: string;
     }
+  | { kind: "search"; source: string; entry?: string }
   | { kind: "custom"; query: LiveQuery; visual: CustomVisualSpec }
   | {
       kind: "table" | "scatter" | "line" | "bar";
@@ -80,6 +81,11 @@ export const liveViewSchema = {
             { source: idSchema },
             "source",
           ),
+          panelSchema(
+            ["search"],
+            { source: idSchema, entry: idSchema },
+            "source",
+          ),
           panelSchema(["table"], { query: liveQuerySchema }, "query"),
           {
             ...panelSchema(
@@ -110,10 +116,12 @@ export const liveViewSchema = {
   },
 };
 export const liveViewHelp =
-  "A movable live view combines panels on the worksheet. Use region IDs for value (quantity, equation, check or note), plot IDs for plot, map, space (saved Design Space), instruments or goal, and CSV IDs in queries. A goal panel solves for the plot input to reach a primary output target. A custom panel combines a query and a layered visual using zero-based columns of the query result. Map and instruments reference the plot's saved investigation. Tables and charts share a selection of original {id: CSV ID,row: one-based row number} records. Basic charts use distinct zero-based x and y columns of the final query result (defaults 0 and 1). Optional integer span sets a panel width in columns. Panel IDs are unique within the view. An empty panel list is valid. Reordering panels changes only presentation.";
+  "A movable live view combines panels on the worksheet. Use region IDs for value (quantity, equation, check or note), plot IDs for plot, map, space (saved Design Space), instruments or goal, and CSV IDs in queries. A search panel takes a saved problem ID as source. Omit entry to start from current worksheet values or set entry to a saved discovery ID in that problem. Use $aliases from earlier saveEngineeringProblem and saveDiscovery creations for either ID. A goal panel solves for the plot input to reach a primary output target. A custom panel combines a query and a layered visual using zero-based columns of the query result. Map and instruments reference the plot's saved investigation. Tables and charts share a selection of original {id: CSV ID,row: one-based row number} records. Basic charts use distinct zero-based x and y columns of the final query result (defaults 0 and 1). Optional integer span sets a panel width in columns. Panel IDs are unique within the view. An empty panel list is valid. Reordering panels changes only presentation.";
 
 export function panelFor(page: Page, source: string): LivePanel {
   const id = crypto.randomUUID();
+  if (page.problems?.some((p) => p.id === source))
+    return { id, kind: "search", source };
   if (page.plots.some((p) => p.id === source))
     return { id, kind: "plot", source };
   const region = page.regions.find((r) => r.id === source);
@@ -218,7 +226,7 @@ export function validateLiveView(
     sources = new Set<string>();
   for (const panel of view.panels) {
     const common = ["id", "title", "kind", "span"];
-    fields(panel, [...common, "source", "query", "x", "y", "visual"]);
+    fields(panel, [...common, "source", "entry", "query", "x", "y", "visual"]);
     if (
       !validName(panel.id) ||
       used.has(panel.id) ||
@@ -232,7 +240,31 @@ export function validateLiveView(
       throw Error("Choose a positive whole number of columns for the panel.");
     used.add(panel.id);
     const priorPanel = prior.get(panel.id);
-    if ("query" in panel) {
+    if (panel.kind === "search") {
+      fields(panel, [...common, "source", "entry"]);
+      if (
+        !validName(panel.source) ||
+        !panel.source.startsWith("problem-") ||
+        (panel.entry !== undefined &&
+          (!validName(panel.entry) || !panel.entry.startsWith("discovery-")))
+      )
+        throw Error("Use a saved problem ID and optional discovery ID.");
+      // A deleted source must not prevent reopening, resizing or repairing the card.
+      if (
+        structuralOnly ||
+        (priorPanel?.kind === "search" &&
+          priorPanel.source === panel.source &&
+          priorPanel.entry === panel.entry)
+      )
+        continue;
+      const problem = page.problems?.find((p) => p.id === panel.source);
+      if (!problem) throw Error("Choose an existing problem for this search.");
+      if (
+        panel.entry !== undefined &&
+        !problem.discoveries?.some((e) => e.id === panel.entry)
+      )
+        throw Error("Choose an existing discovery in this problem.");
+    } else if ("query" in panel) {
       const table = panel.kind === "table";
       const custom = panel.kind === "custom";
       if (!table && !custom && !["line", "scatter", "bar"].includes(panel.kind))
@@ -334,7 +366,13 @@ export function remapLiveView(
   const next = (id: string) =>
     typeof mapping === "function" ? mapping(id) : (mapping.get(id) ?? id);
   for (const panel of view.panels) {
-    if ("source" in panel) panel.source = next(panel.source);
+    if (panel.kind === "search") {
+      // Worksheet copies keep their study. Agent aliases also resolve discovery IDs.
+      if (typeof mapping === "function") {
+        panel.source = next(panel.source);
+        if (panel.entry !== undefined) panel.entry = next(panel.entry);
+      }
+    } else if ("source" in panel) panel.source = next(panel.source);
     else {
       const q = panel.query;
       q.source = next(q.source);

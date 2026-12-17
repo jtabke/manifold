@@ -11,6 +11,8 @@ import {
   resolveArchitectureRoutes,
   resolveSystemSpec,
 } from "./regions/architectureQuery.ts";
+import { liveViewSchema, liveViewHelp } from "./regions/liveView.ts";
+import { resolveLiveView } from "./regions/assistantLiveViews.ts";
 import { greekLetters } from "./notebook/nameNotation.ts";
 import { HeadlessError } from "./headlessErrors.ts";
 import { modelFamilies } from "./regions/modelFamilies.ts";
@@ -104,6 +106,17 @@ const operations = {
     as: alias,
     at: position,
   },
+  createLiveView: {
+    view: liveViewSchema,
+    as: alias,
+    at: position,
+    scope: string,
+  },
+  setLiveView: {
+    id: string,
+    view: liveViewSchema,
+    preserveSelection: { type: "boolean" },
+  },
   saveEngineeringProblem: {
     id: string,
     name: { ...string, maxLength: 160 },
@@ -118,6 +131,7 @@ const operations = {
     name: { ...string, maxLength: 160 },
     live: liveRequestSchema,
     view: discoveryViewSchema,
+    as: alias,
   },
   removeDiscovery: { problem: string, id: string },
   removeEngineeringProblem: { id: string },
@@ -182,6 +196,8 @@ const required = {
   createNote: ["text"],
   updateNote: ["region", "text"],
   createPlot: ["output", "input"],
+  createLiveView: ["view"],
+  setLiveView: ["id", "view"],
   saveEngineeringProblem: ["name", "space"],
   saveDiscovery: ["problem", "name", "live"],
   removeDiscovery: ["problem", "id"],
@@ -219,6 +235,9 @@ export function agentCapabilities() {
       "compute",
     ],
     discovery: {
+      liveViews:
+        liveViewHelp +
+        " Inspect design-space FILE designViews for space and search panels, and worksheet FILE liveViews for all views. Use createLiveView {view,at?,scope?,as?} or replace the complete view including selection with setLiveView {id,view}. Use preserveSelection:true and omit view.selection to retain the current selection. Read problems[].discoveries for status, view and live. Replay a saved entry with --problem ID --live FILE --discovery or use --live-options for a worksheet seed. Repair missing or unavailable sources before replay.",
       views: ["full", "compact"],
       default: "full",
       compactCommands: ["inspect", "worksheet", "models", "model"],
@@ -238,7 +257,7 @@ export function agentCapabilities() {
       problems:
         "Use design-space FILE to discover problems and worksheet options. saveEngineeringProblem {name,space,limits?,stress?,id?,as?} creates a named problem without a plot or replaces one by id. Omit id for creation, as only on create. Omitting stress or limits clears each omitted setting. Stress uses {ranges:[{input,low,high,unit?}],samples,seed,corners?} with additive deviations in authored input units. Limits use objective IDs and base-unit scores, minimum for max, maximum for min or absolute target error. Inspect with design-space FILE --problem ID for explorer matches under the saved limits and case, plus all-case results. keepDesignPoint {problem,index,name} rechecks all cases, independently of filters. removeEngineeringProblem {id} removes that definition and its investigations.",
       discoveries:
-        "Inspect design-space FILE problems[].discoveries for saved requests, scenario, fingerprint and status. Use saveDiscovery {problem,name,live,view?,id?} to save or replace a request. Copy view for order, focus, pin, paused and parent {problem,entry?,live}. Omit view to clear it on replacement. Use removeDiscovery {problem,id} to delete it. Rerun a compatible request with --problem ID --live FILE --discovery. Review changes on stale entries and repair unavailable requests.",
+        "Inspect design-space FILE problems[].discoveries for saved requests, scenario, fingerprint and status. Use saveDiscovery {problem,name,live,view?,id?,as?} (as only on creation) to save or replace a request. Copy view for order, focus, pin, paused and parent {problem,entry?,live}. Omit view to clear it on replacement. Use removeDiscovery {problem,id} to delete it. Rerun a compatible request with --problem ID --live FILE --discovery. Review changes on stale entries and repair unavailable requests.",
       liveRequestSchema,
       discoveryViewSchema,
       liveSourceOptionsSchema,
@@ -334,7 +353,8 @@ export function agentCapabilities() {
                           },
                         ],
                       }
-                    : operation === "saveEngineeringProblem"
+                    : operation === "saveEngineeringProblem" ||
+                        operation === "saveDiscovery"
                       ? { not: { required: ["id", "as"] } }
                       : {}),
                 additionalProperties: false,
@@ -411,6 +431,9 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             Math.abs(value) > 1e12
           )
             invalid("Expected a finite input within ±1e12");
+        } else if (field === "preserveSelection") {
+          if (typeof value !== "boolean")
+            invalid("Expected a boolean preserveSelection flag.");
         } else if (field === "index") {
           if (
             typeof value !== "number" ||
@@ -503,6 +526,20 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             at,
           );
           break;
+        case "createLiveView":
+          created = editor.createLiveView(
+            resolveLiveView(edit.view, target),
+            at,
+            edit.scope === undefined ? undefined : target(edit.scope as string),
+          );
+          break;
+        case "setLiveView":
+          editor.setLiveView(
+            target(edit.id as string),
+            resolveLiveView(edit.view, target),
+            edit.preserveSelection as boolean | undefined,
+          );
+          break;
         case "saveEngineeringProblem": {
           if (edit.id && edit.as)
             invalid("Only a new problem can define an alias");
@@ -522,7 +559,9 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
           break;
         }
         case "saveDiscovery":
-          editor.saveDiscovery({
+          if (edit.id && edit.as)
+            invalid("Only a new discovery can define an alias");
+          created = editor.saveDiscovery({
             problem: target(edit.problem as string),
             ...(edit.id !== undefined ? { id: target(edit.id as string) } : {}),
             name: edit.name as string,

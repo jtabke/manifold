@@ -1363,6 +1363,8 @@ the card's values. Use the investigation API to read or change a saved
 probe. Use [goal inspection](#solve-for-a-worksheet-input) to try a target.
 Sharing and downloading an HTML copy remain user actions.
 
+See [canvas search panels](#canvas-search-panels) to compare live problem searches.
+
 A live view is a movable worksheet region containing panels that refer to existing
 sources. Read `capabilities.canvas.liveViews` and the `createLiveView`,
 `setLiveView` and `selectLiveRow` schemas. Discover cards in `inspect_canvas.liveViews` on each
@@ -2031,7 +2033,8 @@ Replay a compatible entry with
 `designExplorer: {problem: problemId, live: entry.live, discovery: true}`.
 Save one in a reviewed edit batch with `operation: "saveDiscovery"`,
 `problem`, a unique `name` within that study and a complete `live` request.
-Supply the discovery `id` to replace an entry. Use
+Supply the discovery `id` to replace an entry or `as` on creation to refer
+to it later in the batch. Use
 `operation: "removeDiscovery"` with `problem` and `id` to remove one.
 For an inferred study, save the engineering problem first and pass its
 creation alias as `problem` in the same batch. Updating a problem
@@ -2057,6 +2060,51 @@ copy `view` to retain it or omit it to clear it.
   bounds and objectives before comparing results. Changes to the source
   can make the branch stale. If the source disappears, a compatible child
   can still run. Remove or replace the reference to retarget it.
+
+### Canvas search panels
+
+Use `inspect_canvas` with `problems: true` to find the study and its
+saved discoveries. This example uses aliases from a preceding
+`saveEngineeringProblem` with `as: "sizing"` and `saveDiscovery` with
+`problem: "$sizing"` and `as: "branch"` in the same batch.
+
+```json
+{
+  "operation": "createLiveView",
+  "view": {
+    "title": "Sizing",
+    "width": 674,
+    "height": 454,
+    "columns": 1,
+    "panels": [
+      { "id": "trial", "kind": "search", "source": "$sizing", "entry": "$branch" }
+    ]
+  }
+}
+```
+
+Omit `entry` to start from current worksheet inputs clamped to the study’s
+bounds. With `entry`, the panel follows that saved request and its view.
+A duplicate keeps the same links. With `liveView: {id, panel: "trial"}`,
+read `liveView.search.status`, optional `issue` and saved `entry`.
+Pass `liveView.inspect.args` to `inspect_canvas` to explicitly rerun the
+search on the current model. Review stale settings first. An unavailable
+panel has no replay link. Rebind a missing source or discovery using
+`setLiveView`, or use Undo to restore it.
+
+For unsaved changes on the active search, inspect `attention.liveDesign`.
+Replay the trial with `designExplorer` before saving. To keep changes local
+to one panel, create a new discovery with the reviewed `live` and `view`,
+then use its alias as the panel’s `entry` in `setLiveView`. Copy the other
+panels, preserve the panel ID and pass `preserveSelection: true` without
+`view.selection`. Replacing a discovery by ID updates every linked panel.
+To fork a study, save a new problem, copy applicable system settings with
+`setSystemGraph`, then save the new discovery and create the second view.
+Use `view.parent` for the original problem, optional discovery and exact
+trial request. Both `parent.problem` and `parent.entry` accept prior aliases.
+The workspace retains the configuration. Search results are recomputed.
+Share the full workspace to include the study, since offline HTML reports
+do not include search panels.
 
 ### Plot studies
 
