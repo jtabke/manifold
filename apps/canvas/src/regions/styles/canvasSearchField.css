@@ -1,0 +1,203 @@
+.csf {
+  display: grid;
+  grid-template-columns: 16px fit-content(19%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) 17px 16px;
+  column-gap: 8px;
+  row-gap: 5px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 9px 11px 0 0;
+  color: var(--canvas-muted);
+  font-size: 11px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.csf-axis,
+.csf-y-ticks > span,
+.csf-x-ticks > span,
+.csf-tooltip > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csf-axis {
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  color: var(--canvas-text);
+}
+
+.csf-y {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+.csf-y-ticks {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+  margin-block: -7.5px;
+  min-width: 0;
+}
+
+.csf-x-ticks,
+.csf-x {
+  grid-column: 3;
+}
+
+.csf-x-ticks {
+  position: relative;
+  margin-top: 2px;
+}
+.csf-x-ticks > span {
+  position: absolute;
+  transform: translateX(-50%);
+  max-width: 22%;
+}
+.csf-x-ticks > span:first-child {
+  transform: none;
+}
+.csf-x-ticks > span:last-child {
+  transform: translateX(-100%);
+}
+.csf-x-ticks[data-long="true"] > span:nth-child(even),
+.csf[data-compact="true"]
+  :is(.csf-x-ticks, .csf-y-ticks)
+  > span:nth-child(even) {
+  display: none;
+}
+.csf-x-ticks[data-long="true"] > span,
+.csf[data-compact="true"] .csf-x-ticks > span {
+  max-width: 32%;
+}
+
+.csf-field {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  touch-action: none;
+  cursor: crosshair;
+  border-radius: 4px;
+  background-color: color-mix(in srgb, var(--canvas-bg) 84%, black);
+  box-shadow: 0 0 0 1px var(--canvas-border);
+}
+.csf-field:focus-visible {
+  outline: 2px solid var(--canvas-accent);
+  outline-offset: 3px;
+}
+.csf-field > * {
+  position: absolute;
+  pointer-events: none;
+}
+.csf-field > svg {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.csf-field > .csf-samples {
+  --csf-grid: color-mix(in srgb, var(--canvas-text) 9%, transparent);
+  --csf-minor: color-mix(in srgb, var(--canvas-text) 3%, transparent);
+  overflow: hidden;
+  border-radius: inherit;
+  background:
+    linear-gradient(to right, var(--csf-grid) 1px, transparent 1px) 0 0 / 25%
+      25%,
+    linear-gradient(to bottom, var(--csf-grid) 1px, transparent 1px) 0 0 / 25%
+      25%,
+    linear-gradient(to right, var(--csf-minor) 1px, transparent 1px) 0 0 / 6.25%
+      12.5%,
+    linear-gradient(to bottom, var(--csf-minor) 1px, transparent 1px) 0 0 /
+      6.25% 12.5%;
+}
+
+.csf-cursor,
+.csf-pin,
+.csf-finding,
+.csf-probe::before {
+  box-sizing: border-box;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--canvas-text);
+  box-shadow: 0 0 0 1px var(--canvas-bg);
+}
+
+.csf-pin {
+  border-radius: 2px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: var(--canvas-bg);
+}
+.csf-finding {
+  width: 23px;
+  height: 23px;
+  border: 2px dashed var(--canvas-warning);
+}
+.csf-cursor {
+  width: 14px;
+  height: 14px;
+  background: var(--canvas-accent);
+  border-color: var(--canvas-bg);
+  box-shadow:
+    0 0 0 1px var(--canvas-accent),
+    0 0 0 6px color-mix(in srgb, var(--canvas-accent) 22%, transparent),
+    0 0 18px color-mix(in srgb, var(--canvas-accent) 45%, transparent);
+}
+
+.csf-probe::before {
+  position: absolute;
+  content: "";
+  border-width: 1px;
+}
+.csf-tooltip {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 9px;
+  width: max-content;
+  max-width: 230px;
+  padding: 6px 9px;
+  background: var(--canvas-bg);
+  border: 1px solid var(--canvas-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px var(--canvas-shadow);
+}
+.csf-tooltip[data-left="true"] {
+  right: 10px;
+  left: auto;
+}
+.csf-tooltip[data-above="true"] {
+  bottom: 10px;
+  top: auto;
+}
+.csf-tooltip strong {
+  text-align: right;
+  color: var(--canvas-text);
+  font-weight: 600;
+}
+.csf-tooltip [data-state="Match"] {
+  color: var(--canvas-success);
+}
+.csf-tooltip [data-state="Unresolved"] {
+  color: var(--canvas-warning);
+}
+.csf-tooltip > :last-child {
+  grid-column: 1 / -1;
+}
+.csf[data-compact="true"] {
+  column-gap: 5px;
+  row-gap: 3px;
+}
+.csf[data-compact="true"] .csf-tooltip {
+  max-width: 148px;
+}
