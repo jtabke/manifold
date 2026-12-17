@@ -5,6 +5,7 @@ import { FocusLauncher, type TrialDisplay } from "../renderers/FocusTrial";
 import "../styles/focusWorkspace.css";
 import { saveDiscovery, removeDiscovery } from "../savedDiscovery";
 import { ArchitectureSearchDialog } from "../renderers/ArchitectureSearchDialog";
+import { lastStudy } from "../renderers/liveBranchMemory";
 import type { LiveRequest } from "../liveDesign";
 import type { EngineeringProblem } from "../engineeringProblems";
 import { liveDesignSource } from "../liveDesignSource";
@@ -533,6 +534,7 @@ export default function Regions({
     initial: string;
     draft?: ReturnType<typeof liveDesignSource>;
     resume?: LiveRequest;
+    branchId?: string;
   }>();
   const [liveArchitecture, compareArchitecture] = useState<{
     problem: EngineeringProblem;
@@ -560,7 +562,9 @@ export default function Regions({
       return;
     }
     const initial =
-      page.problems?.find((p) => p.id === id)?.id ?? page.problems?.at(-1)?.id;
+      page.problems?.find((p) => p.id === id)?.id ??
+      lastStudy(page) ??
+      page.problems?.at(-1)?.id;
     if (initial) setLive({ page, version: acceptedDocument, initial });
     else setLive(undefined);
   }
@@ -5982,8 +5986,22 @@ export default function Regions({
                             page={live.page}
                             initial={live.initial}
                             resume={live.resume}
+                            branchId={live.branchId}
                             architectures={(problem, stress) =>
                               compareArchitecture({ problem, stress })
+                            }
+                            askBranches={(objective) =>
+                              openAssistant(
+                                actionPointer.current ?? {
+                                  x: window.innerWidth / 2,
+                                  y: window.innerHeight / 2,
+                                },
+                                [
+                                  session.document.views.get(objective)
+                                    ?.reference.item ?? objective,
+                                ],
+                                "Which assumptions are limiting this Live design? Inspect the current trial, case overrides and search bounds. Propose independent branches that challenge different assumptions. Keep the source intact, preserve the requirements, and compare each trial under its own and the original cases. Flag any missing evidence.",
+                              )
                             }
                             editDiscovery={(
                               study,
@@ -5992,6 +6010,7 @@ export default function Regions({
                               copySystemFrom,
                             ) => {
                               guardLiveDesign();
+                              let branchId: string | undefined;
                               const initial = session.atomic((staged) => {
                                 const problem =
                                   typeof study === "string"
@@ -6010,7 +6029,7 @@ export default function Regions({
                                 if ("remove" in edit)
                                   removeDiscovery(staged, problem, edit.remove);
                                 else
-                                  saveDiscovery(staged, {
+                                  branchId = saveDiscovery(staged, {
                                     problem,
                                     live: request,
                                     ...edit,
@@ -6022,6 +6041,7 @@ export default function Regions({
                                 version: session.document,
                                 initial,
                                 resume: request,
+                                branchId,
                               });
                               setMessage(
                                 "remove" in edit

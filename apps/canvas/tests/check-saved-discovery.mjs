@@ -344,6 +344,18 @@ console.log(
     const child = () => problems()[1].discoveries[0];
     assert.equal(child().status, "ready");
     assert.deepEqual(child().view, view);
+    const look = call("inspect_canvas", {
+      designExplorer: { problem: problems()[1].id, live, discovery: true },
+    }).designExplorer.exploration;
+    assert.equal(look.branches.length, 2);
+    const replay = look.branches.find((d) => d.entry === child().id).replay;
+    assert.equal(replay.problem, source.id);
+    assert.deepEqual(replay.live.inputs, live.inputs);
+    assert.equal(
+      call("inspect_canvas", { designExplorer: replay }).designExplorer.live
+        .evaluations,
+      1,
+    );
     const loaded = (await decodeWorkspace(archive(s.native()))).page;
     assert.deepEqual(loaded.problems[1].discoveries[0].view, view);
     const bad = structuredClone(loaded);

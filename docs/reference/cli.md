@@ -702,6 +702,10 @@ and may follow a different sequence of samples.
 
 ### Probe a live design
 
+With a saved problem, inspect `explorer.exploration` for bounds and cases.
+Use `--live-options` or `--live FILE --discovery` to include override values,
+related branches and source replay requests. See [branch operations](mcp.md#saved-discoveries).
+
 The `problems[].discoveries` list in `design-space FILE` holds
 [named discovery requests](mcp.md#saved-discoveries). To rerun one,
 write its `live` object to a file and pass `--problem ID --live FILE --discovery`.

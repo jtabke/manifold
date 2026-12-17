@@ -69,7 +69,7 @@ function Reading({
   );
 }
 
-function changes(
+export function changes(
   page: Page,
   original: EngineeringProblem,
   problem: EngineeringProblem,

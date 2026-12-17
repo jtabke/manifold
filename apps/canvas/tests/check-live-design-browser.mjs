@@ -116,6 +116,12 @@ await withCanvasBrowser(async (browser) => {
   await click("Open Design Explorer");
   await click("Live design");
   await expect(pane).toBeVisible();
+  // Returning via Explorer retains the previous solver state.
+  await expect(button("Auto-size trim")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await click("Auto-size trim");
   await click("Auto-size width");
   await click("Auto-size height");
   await expect(field("Probe curve")).toBeVisible();

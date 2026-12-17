@@ -22,6 +22,7 @@ type Props = {
   problem: EngineeringProblem;
   request: LiveRequest;
   initialFilter?: string;
+  expansion?: { id: string; value: number };
   solved?: LiveRequest["inputs"];
   pin?: LiveRequest["inputs"];
   branch: (settings: EngineeringProblemSettings, live: LiveRequest) => void;
@@ -33,13 +34,25 @@ export function BranchAssumptions({
   problem,
   request,
   initialFilter = "",
+  expansion,
   solved,
   pin,
   branch,
   close,
 }: Props) {
   const inputs = useMemo(() => branchInputs(page, problem), [page, problem]);
-  const [edits, change] = useState<Record<string, AssumptionEdit>>({});
+  const [edits, change] = useState<Record<string, AssumptionEdit>>(() => {
+    const edits: Record<string, AssumptionEdit> = {};
+    const a = inputs.find((i) => i.id === expansion?.id);
+    if (expansion && a?.axis)
+      edits[a.id] = {
+        [expansion.value < a.axis.low ? "low" : "high"]: branchValue(
+          a,
+          expansion.value,
+        ),
+      };
+    return edits;
+  });
   const [names, rename] = useState<Record<number, string>>({});
   const [name, setName] = useState(() => branchName(page, problem));
   const [filter, find] = useState(initialFilter);
@@ -76,6 +89,7 @@ export function BranchAssumptions({
         : undefined;
   }
   function role(a: BranchInput, edit: AssumptionEdit) {
+    if (edit.release) return "New variable";
     if (a.cases.length)
       return a.cases.length === 1
         ? "1 override"
@@ -112,6 +126,13 @@ export function BranchAssumptions({
             names,
             pin,
           );
+          if (expansion) {
+            const a = next.settings.space.variables.find(
+              (v) => v.id === expansion.id,
+            );
+            if (a && expansion.value >= a.low && expansion.value <= a.high)
+              next.live.inputs[a.id] = expansion.value;
+          }
           branch(next.settings, next.live);
         } catch (e) {
           report((e as Error).message);
@@ -135,6 +156,12 @@ export function BranchAssumptions({
         Review case values or change search ranges. The new study keeps the
         original checks and deviation plan.
       </small>
+      {expansion && (
+        <small>
+          Dragged beyond the search range. The branch starts at the dragged
+          value if it fits the new bounds.
+        </small>
+      )}
       <div className="ld-range-list">
         {!rows.length && <small>No matching assumptions.</small>}
         {rows
@@ -142,7 +169,9 @@ export function BranchAssumptions({
           .map((a) => {
             const { id, axis, proposal } = a;
             const edit = edits[id] ?? {};
-            const range = axis ?? (edit.include ? proposal : undefined);
+            const range =
+              axis ??
+              (edit.release ? a.release : edit.include ? proposal : undefined);
             const current = position(a) ?? a.value;
             const show = (v: number) => branchValue(a, v);
             const override = (i: number) =>
@@ -186,7 +215,30 @@ export function BranchAssumptions({
                       </button>
                     )}
                   </div>
-                  {a.cases.length > 0 && (
+                  {a.release && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={!!edit.release}
+                        onChange={(e) =>
+                          update(
+                            id,
+                            e.target.checked ? { release: true } : undefined,
+                          )
+                        }
+                      />
+                      Vary {a.name} instead
+                    </label>
+                  )}
+                  {edit.release && (
+                    <small>
+                      Starts held at the worksheet value. Removes {a.name} from{" "}
+                      {a.cases.length} case overrides
+                      {a.grid ? " and grid uncertainty" : ""} in this branch.
+                      The source stays unchanged.
+                    </small>
+                  )}
+                  {!edit.release && a.cases.length > 0 && (
                     <>
                       <small>
                         Only these cases override the worksheet. Their values
@@ -286,7 +338,7 @@ export function BranchAssumptions({
                       worksheet value.
                     </small>
                   )}
-                  {a.grid && (
+                  {a.grid && !edit.release && (
                     <small>
                       Grid uncertainty uses {display(a.grid.low, a)} to{" "}
                       {display(a.grid.high, a)}. Live design ignores grid draws
@@ -345,6 +397,20 @@ export function BranchAssumptions({
           </button>
         )}
       {error && <div role="alert">{error}</div>}
+      {cases.some((c) =>
+        Object.keys(c.inputs).every((id) => edits[id]?.release),
+      ) && (
+        <small role="status">
+          Cases that become identical to nominal will be removed from this
+          branch ·{" "}
+          {cases
+            .filter((c) =>
+              Object.keys(c.inputs).every((id) => edits[id]?.release),
+            )
+            .map((c) => c.name)
+            .join(", ")}
+        </small>
+      )}
       <div className="ld-row">
         <input
           type="text"

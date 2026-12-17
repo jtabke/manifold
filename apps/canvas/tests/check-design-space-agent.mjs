@@ -1017,6 +1017,16 @@ console.log(
     assert.equal(held.point.cases.length, 2);
     assert.equal(held.point.stress.corners.passed, 2);
     const scan = explore({ problem, live: liveRequest, discovery: true });
+    assert.match(
+      caps.canvas.investigations.designExplorer,
+      /exploration.overrides/,
+    );
+    assert.equal(scan.exploration.bounds[0].id, width);
+    assert.equal(scan.exploration.bounds[0].edge, "low");
+    assert.equal(scan.exploration.overrides[0].name, "cap");
+    assert.deepEqual(scan.exploration.overrides[0].cases, [
+      { index: 1, value: 4 },
+    ]);
     assert.deepEqual(scan.live, held);
     assert.equal(scan.discovery.current.match, false);
     assert.deepEqual(scan.discovery.current.scores, held.point.scores);

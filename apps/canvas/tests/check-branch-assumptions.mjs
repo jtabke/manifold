@@ -120,6 +120,17 @@ assert.equal(
   ],
   1800,
 );
+const released = build({ [draw]: { release: true }, [speed]: { high: "80" } });
+assert.equal(released.settings.space.cases.length, 0);
+assert.equal(released.settings.space.uncertainty, undefined);
+assert.equal(released.live.inputs[draw], 1000);
+assert.equal(released.settings.space.variables.at(-1).high, 1900);
+assert.deepEqual(released.settings.stress, problem.stress);
+assert.deepEqual({ problem, request }, before);
+assert.throws(() => build({ [limit]: { release: true } }));
+assert.throws(() =>
+  build({ [draw]: { release: true, overrides: { 0: "2" } } }),
+);
 assert.throws(() => build({ [draw]: { include: true } }), /cannot be changed/);
 assert.throws(() => build({ [limit]: { include: true } }), /cannot be changed/);
 assert.throws(

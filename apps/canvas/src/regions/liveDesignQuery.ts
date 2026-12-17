@@ -1,3 +1,7 @@
+import { branchContext, branchFamily } from "./liveBranches.ts";
+import { branchReplay } from "./branchComparison.ts";
+import { branchInputs } from "./branchAssumptions.ts";
+import { discoveryStatus } from "./savedDiscovery.ts";
 import { liveAssumptions } from "./liveAssumptions.ts";
 import { solveAndDiscoverLive } from "./liveDiscovery.ts";
 import { relatedLiveStudies, sameDesignRequest } from "./relatedLiveStudies.ts";
@@ -20,9 +24,69 @@ export function inspectLiveDesign(
   discovery?: unknown,
 ) {
   const savedProblem = { id: problem.id, name: problem.name };
+  const preview = previewLive(page, problem, live, discovery);
+  const request =
+    "liveRequest" in preview && preview.liveRequest
+      ? preview.liveRequest
+      : (live as LiveRequest);
+  const point = preview.live?.point;
+  const i = [
+    problem.space.objective,
+    ...(problem.space.objectives ?? []),
+  ].findIndex((g) => g.id === request.objective);
   return {
     savedProblem,
-    ...previewLive(page, problem, live, discovery),
+    ...preview,
+    exploration: {
+      ...branchContext(
+        page,
+        problem,
+        request,
+        point?.inputs,
+        point?.worstCases[i],
+      ),
+      ...((live === true || discovery === true) && {
+        overrides: branchInputs(page, problem).flatMap((a) =>
+          a.cases.length || a.release
+            ? [
+                {
+                  id: a.id,
+                  name: a.name,
+                  release: a.release,
+                  grid: a.grid,
+                  unit: a.unit,
+                  scale: a.scale,
+                  offset: a.offset,
+                  cases: a.cases.map((index) => ({
+                    index: index + 1,
+                    value: problem.space.cases[index].inputs[a.id],
+                  })),
+                },
+              ]
+            : [],
+        ),
+        branches: branchFamily(page, problem).map(({ study, entry }) => {
+          const parent = entry.view?.parent;
+          const status = discoveryStatus(page, study, entry);
+          const replay =
+            parent && study.id === problem.id && status.status === "ready"
+              ? branchReplay(page, problem, request, parent)
+              : undefined;
+          return {
+            problem: study.id,
+            entry: entry.id,
+            name: entry.name,
+            ...status,
+            ...(replay && {
+              replay:
+                "issue" in replay
+                  ? replay
+                  : { problem: replay.original.id, live: replay.request },
+            }),
+          };
+        }),
+      }),
+    },
     ...((live === true || discovery === true) && {
       omittedInputs: liveAssumptions(page, problem),
     }),

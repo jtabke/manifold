@@ -2089,7 +2089,56 @@ For an existing problem, open **Live design** in the canvas tab bar, the View me
 - **Pin design** keeps an exact reference for comparison under the same cases and stress settings. **Restore** locks the pinned inputs. **Load inputs** copies only the study variables from a scenario. Other assumptions continue to come from the active worksheet.
 - Trial labels and supported plot overlays compare the nominal candidate with the worksheet. The pane shows worst scores. **Try on canvas** sends the nominal inputs to the existing editable trial. **Keep design** rechecks requirements and saves the exact inputs in a new scenario, leaving the original active. A design can pass all requirements while missing a goal preference. Use Undo to remove the scenario.
 
-The pin, zoom and choice of free inputs are local to the open preview. Changing a limit in a saved study also stays local. Switching studies resets them. After a worksheet edit reload the study before keeping a candidate. Agents can [inspect and reproduce live design trials](../reference/mcp.md#live-design-trials).
+The tab remembers working controls for each saved study and branch, including unsaved changes to limits, while session storage is available. Closing the tab can discard these local changes. Use Branch or Update to save them with the worksheet. After a worksheet edit reload the study before keeping a candidate. Agents can [inspect and reproduce live design trials](../reference/mcp.md#live-design-trials).
+
+### Branch from a live search
+
+Choose **Branch** to save your current request, map axes, zoom, pin, Auto
+inputs, limits and pause state in one Undo step. A draft becomes a study.
+In an existing study a branch adds a discovery with a source reference.
+Switch branches with the selector. **Source** returns to the source study
+or branch. Choose the pencil to rename a branch and **Update** to commit
+the current settings. The Discovery notebook also provides explicit Rerun,
+replacement and removal. Rerun starts from the saved settings and calculates
+fresh results. It replaces local adjustments.
+
+In a saved study, **Assumptions** shows the search ranges, upstream drivers
+and named cases. The hint above the map flags inputs at a bound and overrides
+on the worst case for the current goal. These are leads for investigation,
+not proof that changing a bound improves the result.
+
+- Change an override across cases or edit a single case. Rename cases when
+  their labels include the old values. Use **Create branch** for a separate
+  study that keeps the source checks and deviation plan.
+- To vary a case input directly, select **Vary … instead**. Review the
+  proposed range. This removes that input's overrides and grid uncertainty
+  from the new study. Cases with no remaining overrides disappear. The
+  original study is unchanged. The new variable starts held at the worksheet
+  value. Switch it to Auto to let the solver vary it.
+- Release a drag beyond the two-dimensional map to review a wider range.
+  If the drag is still inside the full study range, it fits the view first.
+  No study is created until you choose **Create branch**.
+
+Expand **Reference** to inspect what changed. Its score uses the request
+saved at the fork, recalculated on today's worksheet. **Trial in reference**
+uses the new held inputs and solves Auto inputs again under the source cases,
+stress and limits. Rings locate passing reference samples within the shared
+map bounds. The two maps can use different sample grids. An incompatible
+point or changed fixed input produces an explanation instead of a substituted
+value. A changed worksheet or source may make a branch stale.
+
+Use the level selector to move between **Design**, **System**, **Mission**
+and **Compare**. System traces worksheet calculations, groups and upstream
+drivers in saved studies. Select a driver to put it on the map or open its
+assumptions. For worksheet models, **Compare architectures** opens the
+connection search. Mission shows the trial's goals, cases and checks.
+Compare runs the related saved branches in parallel, including a replay in
+each compatible source. Open a branch to continue its local trial. Changing
+a test condition can improve the score without improving the design.
+
+**Ask agent to explore branches** opens a draft question about the current
+trial. Review and send it to request alternatives. Review proposed edits
+before applying them. See [agent branch operations](../reference/mcp.md#saved-discoveries).
 
 ### Discover improvements and test assumptions
 

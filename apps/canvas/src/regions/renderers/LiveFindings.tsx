@@ -21,6 +21,7 @@ import type {
   EngineeringProblem,
   EngineeringProblemSettings,
 } from "../engineeringProblems";
+import type { DiscoveryView, SavedDiscovery } from "../savedDiscovery";
 import { discoveryStatus } from "../savedDiscovery";
 import { designSpaceOptions } from "../designSpaceInputs";
 import { architectureSearchOptions } from "../architectureSearch";
@@ -32,7 +33,9 @@ import "../styles/liveFindings.css";
 export type DiscoveryEditPort = (
   study: string | EngineeringProblemSettings,
   live: LiveRequest,
-  edit: { name: string; id?: string } | { remove: string },
+  edit:
+    | { name: string; id?: string; view?: DiscoveryView }
+    | { remove: string },
   copySystemFrom?: string,
 ) => void;
 type Props = {
@@ -45,7 +48,7 @@ type Props = {
   reply?: DiscoveryReply;
   preview: (p?: DiscoveryPoint) => void;
   load: (p: DiscoveryPoint) => void;
-  replay: (request: LiveRequest) => void;
+  replay: (entry: SavedDiscovery) => void;
   edit: DiscoveryEditPort;
   architectures: () => void;
 };
@@ -228,7 +231,7 @@ function Memory({
           <button
             disabled={item.status === "unavailable"}
             onClick={() => {
-              replay(structuredClone(item.live));
+              replay(item);
               close();
             }}
           >

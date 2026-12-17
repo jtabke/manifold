@@ -31,7 +31,21 @@ export function branchInputs(page: Page, problem: EngineeringProblem) {
     const cases = "cases" in a ? a.cases.map((i) => i - 1) : [];
     const grid = "uncertainty" in a ? a.uncertainty : undefined;
     const fixed = "constant" in a && a.constant;
+    const canRelease =
+      !fixed &&
+      !axis &&
+      (grid || cases.length > 0) &&
+      !problem.system?.variables.some((v) => v.input === a.id);
+    const radius = 0.1 * (Math.abs(a.value - a.offset) || a.scale);
+    const values = cases.map((i) => problem.space.cases[i].inputs[a.id]);
+    const release = canRelease
+      ? {
+          low: Math.min(a.value - radius, grid?.low ?? a.value, ...values),
+          high: Math.max(a.value + radius, grid?.high ?? a.value, ...values),
+        }
+      : undefined;
     return {
+      release,
       id: a.id,
       name: a.name,
       unit: a.unit,
@@ -57,6 +71,7 @@ export type AssumptionEdit = {
   low?: string;
   high?: string;
   include?: boolean;
+  release?: boolean;
   overrides?: Record<number, string>;
 };
 export const branchValue = (a: BranchInput, base: number) =>
@@ -92,6 +107,19 @@ export function branchStudy(
   for (const [id, edit] of Object.entries(edits)) {
     const a = rows.get(id);
     if (!a) throw Error("Choose a study input.");
+    if (edit.release) {
+      if (!a.release || edit.include || edit.overrides)
+        throw Error(
+          "Choose a case or grid input to release instead of editing its overrides.",
+        );
+      for (const c of space.cases) delete c.inputs[id];
+      if (space.uncertainty) {
+        space.uncertainty.ranges = space.uncertainty.ranges.filter(
+          (r) => r.id !== id,
+        );
+        if (!space.uncertainty.ranges.length) delete space.uncertainty;
+      }
+    }
     for (const [key, text] of Object.entries(edit.overrides ?? {})) {
       const i = Number(key);
       if (!a.cases.includes(i))
@@ -99,14 +127,14 @@ export function branchStudy(
       const row = space.cases[i];
       row.inputs[id] = read(a, text, row.inputs[id]);
     }
-    if (!edit.include && edit.low === undefined && edit.high === undefined)
-      continue;
-    const range = edit.include ? a.proposal : a.axis;
+    const adding = edit.include || edit.release;
+    if (!adding && edit.low === undefined && edit.high === undefined) continue;
+    const range = edit.release ? a.release : edit.include ? a.proposal : a.axis;
     if (!range)
       throw Error("This input cannot be changed into a search variable here.");
     const low = read(a, edit.low, range.low),
       high = read(a, edit.high, range.high);
-    const seed = edit.include ? a.value : inputs[id];
+    const seed = adding ? a.value : inputs[id];
     if (!(low < high && seed >= low && seed <= high))
       throw Error(
         "Use increasing bounds for " +
@@ -119,7 +147,7 @@ export function branchStudy(
       );
     if (pin && Object.hasOwn(pin, id) && (pin[id] < low || pin[id] > high))
       throw Error("Include the pinned value for " + a.name + " in its range.");
-    if (edit.include) {
+    if (adding) {
       space = expandLever(space, { input: id, low, high });
       inputs[id] = a.value;
     } else if (low !== range.low || high !== range.high) {
@@ -132,6 +160,8 @@ export function branchStudy(
       delete space.reference;
     }
   }
+  // Keep case indices stable until all overrides have been processed.
+  space.cases = space.cases.filter((c) => Object.keys(c.inputs).length);
   validateProblemDefinition(page, space);
   const capacity = adaptiveCapacity(
     space,

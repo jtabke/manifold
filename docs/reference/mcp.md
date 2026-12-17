@@ -1985,6 +1985,35 @@ including `setDesignSpace` and `pinDesignSpace`, still require a plot ID.
 
 ### Saved discoveries
 
+For a saved problem, Live design returns `exploration.bounds` for upstream
+inputs at an endpoint and `exploration.cases` for case overrides affecting
+the selected goal. `limiting` identifies the reported worst case on a solved
+request. `live:true` or a full live request with `discovery:true` also gives
+`exploration.overrides` and `exploration.branches`. Override values and
+suggested release bounds use base units. Index 1 means `space.cases[0]`.
+In the assistant, `attention.liveDesign` includes the current `scope`,
+`view` and optional discovery `entry`. Personal navigation and unsaved
+controls are local to the person with the canvas open.
+
+Use a reviewed batch of `saveDiscovery` edits for alternatives within one
+study. To change the search definition, create a new `saveEngineeringProblem`
+for each variant, preserving the checks, stress, limits and applicable system
+rules. Change the selected case inputs or variable ranges. To release an
+eligible override as a variable, remove its case overrides and grid
+uncertainty in the copy, drop empty cases and empty uncertainty, then add
+the variable with reviewed bounds. Clear obsolete selection, focus and
+dimension fields. Keep stress deviations. Include each new ID in `live.inputs`,
+`view.order` and any pin. Copy the source request into `view.parent` and
+use the new study's alias for `saveDiscovery`. Review the changed cases.
+
+For comparison, evaluate each ready entry with its own saved request.
+With that request and discovery enabled, find the matching entry in
+`exploration.branches`. Run its `replay.problem` and `replay.live` for a
+source comparison or report `replay.issue`. This re-solves Auto inputs
+under the source settings. Replays on other trials use the supplied trial
+values. The reference overlay uses the same replay over the shared axis
+ranges. Read the source request separately for the original score.
+
 Use `inspect_canvas` with `problems: true` to find
 `problems.items[].discoveries`. Each entry contains its `id`, `name`, exact
 `live` request, original scenario ID, dimensions, a change fingerprint and

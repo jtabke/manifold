@@ -30,6 +30,7 @@ type Props = Field & {
   pin?: Position;
   finding?: Position;
   overlay?: Position[];
+  extend?: (axis: 0 | 1, value: number) => void;
   move: (x: number, y: number) => void;
 };
 
@@ -154,13 +155,29 @@ export function LiveDesignMap({
   pin,
   finding,
   overlay,
+  extend,
   move,
 }: Props) {
   const horizontal = linkedScale(x.low, x.high, false)!;
   const vertical = linkedScale(y.low, y.high, false)!;
   const initial = useRef(cursor);
   const drag = useValueGesture<DOMRect>({
-    preview: (bounds, input) => {
+    preview: (bounds, input, _target, final) => {
+      if (final && extend) {
+        const dx = input.clientX - bounds.left,
+          dy = bounds.bottom - input.clientY;
+        const extraX = Math.max(-dx, dx - bounds.width),
+          extraY = Math.max(-dy, dy - bounds.height);
+        if (Math.max(extraX, extraY) > 12) {
+          const horizontal = extraX >= extraY;
+          const a = horizontal ? x : y;
+          const value =
+            a.low +
+            (a.high - a.low) *
+              (horizontal ? dx / bounds.width : dy / bounds.height);
+          if (Number.isFinite(value)) extend(horizontal ? 0 : 1, value);
+        }
+      }
       const u = Math.max(
         0,
         Math.min(1, (input.clientX - bounds.left) / bounds.width),

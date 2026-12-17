@@ -1,0 +1,132 @@
+.er-app .ld .lb {
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--canvas-border);
+  max-height: 36%;
+  overflow: auto;
+  flex: none;
+  & .ld-row {
+    gap: 4px;
+  }
+  & button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  & .lb-hint {
+    display: flex;
+    max-width: 100%;
+    font-size: 11px;
+    gap: 6px;
+    min-height: 22px;
+    padding-block: 2px;
+    overflow: hidden;
+    & span,
+    & small {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    & span {
+      flex-shrink: 0;
+      max-width: 72%;
+    }
+  }
+  & select {
+    max-width: 100%;
+    height: 27px;
+    padding-block: 2px;
+  }
+  & select:first-child {
+    flex: 1 1 125px;
+    max-width: 250px;
+  }
+  & select:last-child {
+    margin-left: auto;
+  }
+  & .lb-current {
+    margin-top: 4px;
+  }
+  & .lb-current input {
+    flex: 1;
+    background: none;
+    border-color: transparent;
+    padding-block: 0;
+    height: 24px;
+  }
+  & input:hover,
+  & input:focus {
+    border-color: var(--canvas-border);
+  }
+}
+.lb-scope {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  & .ld-row {
+    gap: 5px;
+  }
+  & .ld-row > span {
+    flex: 1;
+  }
+  & button {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & details {
+    border-top: 1px solid var(--canvas-border);
+    padding-block: 8px;
+  }
+  & summary {
+    cursor: pointer;
+    margin-bottom: 6px;
+  }
+  & code {
+    padding: 12px;
+    background: var(--canvas-bg);
+    border-radius: 8px;
+    white-space: pre-wrap;
+  }
+}
+.lb-table {
+  & .lb-head,
+  & .lb-result {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) 47px;
+    gap: 6px;
+    align-items: start;
+    border-bottom: 1px solid var(--canvas-border);
+    padding-block: 12px;
+  }
+  & .lb-head {
+    font-size: 11px;
+    color: var(--canvas-muted);
+    padding-top: 0;
+  }
+  & small {
+    display: block;
+  }
+  & small[data-pass="true"] {
+    color: var(--canvas-success);
+  }
+  & small[data-pass="false"] {
+    color: var(--canvas-warning);
+  }
+  & .lb-result details {
+    grid-column: 1/-1;
+    border: 0;
+    padding: 0;
+    color: var(--canvas-muted);
+    font-size: 11.5px;
+  }
+  & .lb-result summary {
+    margin: 0;
+  }
+  & .lb-result details span {
+    display: inline-block;
+    padding: 3px 7px;
+    background: var(--canvas-bg);
+    margin: 3px 5px 0 0;
+    border-radius: 4px;
+  }
+}
