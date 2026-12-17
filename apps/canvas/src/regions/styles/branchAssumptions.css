@@ -1,0 +1,81 @@
+.er-app .ld-branch-assumptions {
+  display: grid;
+  gap: 8px;
+  margin-block: 10px;
+  & > .ld-row > input {
+    flex: 1 1 150px;
+  }
+  & > .ld-range-list {
+    border-block: 1px solid var(--canvas-border);
+    padding-block: 3px;
+    overscroll-behavior: contain;
+  }
+  & summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    padding: 7px 8px;
+    border-radius: 6px;
+    & svg {
+      flex: none;
+      color: var(--canvas-muted);
+    }
+    & b {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 550;
+    }
+    & span:last-child {
+      color: var(--canvas-text);
+      text-align: right;
+      min-width: min(17%, 96px);
+      overflow-wrap: anywhere;
+      max-width: 35%;
+    }
+  }
+  & details[open] summary,
+  & summary:hover {
+    background: var(--canvas-bg);
+  }
+  & details[open] summary svg {
+    transform: rotate(90deg);
+  }
+  & details[data-edited] summary {
+    background: var(--canvas-accent-tint);
+    color: var(--canvas-accent);
+  }
+  & .ld-at-edge,
+  & [role="alert"] {
+    color: var(--canvas-warning);
+  }
+}
+.er-app .ld .ld-branch-fields {
+  padding: 7px 8px 10px 28px;
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  & .ld-row small {
+    flex: 1;
+  }
+  & label input:not([type="checkbox"]) {
+    margin-left: auto;
+    flex: 0 1 118px;
+  }
+  & .ld-row label {
+    flex: 1 1 136px;
+  }
+  & input[type="checkbox"] {
+    margin: 0;
+    accent-color: var(--canvas-accent);
+  }
+  & label span {
+    flex: 1;
+  }
+  & label input[type="text"] {
+    flex-basis: 57%;
+  }
+}
