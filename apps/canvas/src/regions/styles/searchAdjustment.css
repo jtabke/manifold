@@ -1,0 +1,33 @@
+.lv-card .cs-search .cs-adjust {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--canvas-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  & > select {
+    flex: 1 0 90px;
+    max-width: 32%;
+  }
+  & > input {
+    flex: 1 0 54px;
+    min-width: 0;
+  }
+  & > button {
+    padding: 3px 5px;
+    font-size: 11px;
+  }
+  & > button:last-child {
+    margin-left: auto;
+  }
+  /* Keep the track still when a re-solve temporarily clears the readout. */
+
+  & .cs-sampled {
+    flex: 0 0 88px;
+  }
+  & .cs-measured {
+    flex: 0 0 122px;
+    color: var(--canvas-text);
+  }
+}

@@ -60,6 +60,7 @@ to an open browser tab. Export returns the same native archive format used by th
 | `createPlot(output, input, expectedDocumentId, extraOutputs?, at?)` | Create a worksheet response plot and return its ID. |
 | `setDesignSpace(plot, space, expectedDocumentId)` | Save a validated `DesignSpace`, or pass null to remove just the search. |
 | `pinDesignSpace(plot, expectedDocumentId, readings?, at?)` | Create a plot-backed design space panel and optional linked worksheet readings. Returns its region ID. |
+| `branchSearch(request, expectedDocumentId)` | Place a separate [search branch](mcp.md#canvas-search-panels) and return its live view region ID. `SearchBranch` takes `id`, `panel`, `name` and optional `live`, `space`, `limits`, `stress`. |
 | `createLiveView(view, expectedDocumentId, at?, scope?)` | Create a `LiveView` and return the region ID. Optional `scope` is a worksheet model ID. |
 | `setLiveView(id, view, expectedDocumentId, preserveSelection?)` | Replace a live view using its region ID. Pass `true` and omit `view.selection` to retain selected rows. |
 | `keepDesignPoint(plot, index, name, expectedDocumentId)` | Check a grid index, save its variable assignments in a named scenario and return the scenario ID. |
@@ -147,7 +148,7 @@ the same distinct `enableScientificMath` and `enableScientificMathV3` operations
 The transaction callback receives `createEquation`, `updateEquation`, `createNote`,
 `updateNote`, `enableScientificMath`, `enableScientificMathV3`, `createModel`, `createReusableModel`, `setModelInput`, `insertWorksheetComponent`,
 `setSystemGraph`, `saveArchitecture`, `selectScenario`, `createPlot`, `saveEngineeringProblem`, `removeEngineeringProblem`, `keepProblemDesign`, `keepProblemPoint`,
-`saveDiscovery`, `removeDiscovery`, `createLiveView`, `setLiveView`,
+`saveDiscovery`, `removeDiscovery`, `branchSearch`, `createLiveView`, `setLiveView`,
 `setDesignSpace`, `pinDesignSpace` and `keepDesignPoint`. They use the staged document and need no
 individual document IDs. Do not call the live workspace, perform I/O, or start execution
 inside the callback. Calls to the live workspace (including nested transactions/disposal)

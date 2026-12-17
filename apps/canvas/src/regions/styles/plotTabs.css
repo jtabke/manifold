@@ -37,9 +37,32 @@
   right: 20px;
   gap: 2px;
 }
-@media (hover: hover) {
-  .er-plot:not(:hover, :focus-within, .is-selected) .er-live-plot-controls {
-    opacity: 0;
+/* Leave the axes and hit targets in place while revealing commands. Keep
+   comparisons and open source/data/check tabs readable after pointer exit. */
+.er-plot[data-plot-tab="Response"] > header {
+  pointer-events: auto;
+  user-select: none;
+}
+.er-plot-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--canvas-accent);
+}
+.er-plot-readout > .er-plot-instructions {
+  margin: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .er-plot[data-plot-tab="Response"]:not(:hover, :focus-within, .is-selected) {
+    &
+      > :is(
+        .er-live-plot-controls,
+        .er-plot-tabs,
+        .er-plot-vary,
+        .er-plot-math,
+        .er-plot-probe
+      ),
+    & > .er-plot-readout .er-plot-instructions {
+      opacity: 0;
+    }
   }
 }
 .er-plot.is-narrow .er-plot-tabs {

@@ -7,6 +7,7 @@ import {
 } from "./browser-harness.mjs";
 import { readWorkspace } from "./browser-workspace.mjs";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
+import { saveEngineeringProblem } from "../src/regions/engineeringProblems.ts";
 import { RegionSession } from "../src/regions/document.ts";
 
 await withCanvasBrowser(async (browser) => {
@@ -42,6 +43,39 @@ await withCanvasBrowser(async (browser) => {
       dispose() {},
       async prompt(text) {
         const state = await call("inspect_workspace", {}, undefined);
+        if (text.startsWith("Branch")) {
+          const { liveViews } = await call("inspect_canvas", {}, undefined);
+          const id = liveViews[0].id;
+          const { liveView } = await call(
+            "inspect_canvas",
+            { liveView: { id, panel: "study" } },
+            undefined,
+          );
+          const { live } = liveView.inspect.args.designExplorer;
+          const width = state.worksheet.regions.find(
+            (r) => r.name === "width",
+          ).id;
+          await call(
+            "prepare_edit",
+            {
+              explanation: "Compare a wider section beside the reference.",
+              batch: {
+                expectedDocumentId: state.documentId,
+                edits: [
+                  {
+                    operation: "branchSearch",
+                    id,
+                    panel: "study",
+                    name: "Wider section",
+                    live: { ...live, inputs: { ...live.inputs, [width]: 3 } },
+                  },
+                ],
+              },
+            },
+            undefined,
+          );
+          return;
+        }
         const volts = text.startsWith("Try 13") ? 13 : 16;
         await call(
           "prepare_edit",
@@ -66,12 +100,7 @@ await withCanvasBrowser(async (browser) => {
       },
     }),
   });
-  try {
-    const { page, errors } = await openCanvasPage(browser, {
-      url: null,
-      storage,
-      viewport: { width: 1280, height: 900 },
-    });
+  async function connect(page) {
     await page.route("**/api/assistant/configuration", (route) =>
       route.fulfill({
         json: {
@@ -92,6 +121,14 @@ await withCanvasBrowser(async (browser) => {
       route.fulfill({ json: { url: companion.url } }),
     );
     await page.goto(baseUrl());
+  }
+  try {
+    const { page, errors } = await openCanvasPage(browser, {
+      url: null,
+      storage,
+      viewport: { width: 1280, height: 900 },
+    });
+    await connect(page);
     const button = (name) => page.getByRole("button", { name, exact: true });
     const panel = page.locator(".canvas-assistant");
     const preview = page.getByRole("region", { name: "Agent edit preview" });
@@ -290,6 +327,7 @@ await withCanvasBrowser(async (browser) => {
     await button("Undo").click();
     await expect(card).toContainText("18 W");
     expect(errors).toEqual([]);
+    await reviewBranch(browser, connect);
   } finally {
     await companion.close();
   }
@@ -297,3 +335,87 @@ await withCanvasBrowser(async (browser) => {
 console.log(
   "Agent review follows input edits, calculated values, checks and plots across model scopes, compares pending edits, and applies only the chosen batch.",
 );
+
+async function reviewBranch(browser, connect) {
+  const session = new RegionSession();
+  const [width, height, area] = [
+    "width = 2",
+    "height = 4",
+    "area = width * height",
+  ].map((text, i) => {
+    const id = session.create({ x: 40, y: 560 + i * 70 });
+    expect(session.write(id, text).ok).toBe(true);
+    return id;
+  });
+  const source = saveEngineeringProblem(session, {
+    name: "Reference",
+    space: {
+      variables: [width, height].map((id) => ({
+        id,
+        low: 1,
+        high: 5,
+        steps: 3,
+      })),
+      objective: { id: area, mode: "max" },
+      requirements: [],
+      cases: [],
+    },
+  });
+  const origin = session.createLiveView(
+    {
+      title: "Reference",
+      width: 590,
+      height: 454,
+      columns: 1,
+      panels: [{ id: "study", kind: "search", source }],
+    },
+    { x: 30, y: 36 },
+  );
+  const { page, errors } = await openCanvasPage(browser, {
+    url: null,
+    storage: legacyWorkspace(session.state, []),
+    viewport: { width: 1536, height: 960 },
+  });
+  session.dispose();
+  await connect(page);
+  const read = async () => (await readWorkspace(page)).page;
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const review = page.getByRole("region", { name: "Agent edit preview" });
+  const action = (name) => review.getByRole("button", { name, exact: true });
+  await expect(page.locator(".cs-score")).toContainText("8");
+  const before = await read();
+  await button("Ask assistant").click();
+  const input = page.getByRole("textbox", {
+    name: "Ask about or edit the canvas",
+  });
+  await input.fill("Branch to a wider section");
+  await input.press("Enter");
+  await expect(action("Apply edit")).toBeEnabled();
+  await button("Hide chat").click();
+  const draft = page.locator(".cs-proposed-search[data-proposed-id]");
+  await expect(draft.locator(".cs-score")).toContainText("12");
+  await expect(draft).toBeInViewport();
+  const proposed = await draft.getAttribute("data-proposed-id");
+  await expect(draft.getByLabel("Save search")).toHaveCount(0);
+  await draft.getByLabel("Design field").press("ArrowRight");
+  await expect(draft.locator(".cs-score")).toHaveText(/^(?!12)\d+/);
+  expect(await read()).toEqual(before);
+  await action("Current").click();
+  await expect(draft).toHaveCount(0);
+  await action("Proposed").click();
+  await expect(draft.locator(".cs-score")).toContainText("12");
+  await action("Apply edit").click();
+  await expect(draft).toHaveCount(0);
+  await expect(page.locator(".cs-search")).toHaveCount(2);
+  await expect.poll(async () => (await read()).problems.length).toBe(2);
+  const saved = await read();
+  expect(saved.regions.at(-1).id).toBe(proposed);
+  expect(saved.layout[proposed].x).toBeGreaterThan(
+    saved.layout[origin].x + 590,
+  );
+  expect(saved.problems[1].discoveries[0].live.inputs[width]).toBe(3);
+  expect(saved.problems[1].discoveries[0].view.parent.problem).toBe(source);
+  await button("Undo").click();
+  await expect.poll(read).toEqual(before);
+  expect(errors).toEqual([]);
+}

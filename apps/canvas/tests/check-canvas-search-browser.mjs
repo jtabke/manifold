@@ -6,10 +6,11 @@ import { readWorkspace } from "./browser-workspace.mjs";
 
 await withCanvasBrowser(async (browser) => {
   const session = new RegionSession();
-  const [width, height, area] = [
+  const [width, height, area, check] = [
     "width = 30 cm",
     "height = 4 m",
     "area = width*height",
+    "area <= 1.5 m^2",
   ].map((text, i) => {
     const id = session.create({ x: 40, y: 60 + 86 * i });
     expect(session.write(id, text).ok).toBe(true);
@@ -42,6 +43,27 @@ await withCanvasBrowser(async (browser) => {
   await waitFor(field("Drag goal"));
   const snapshot = await read();
   const base = await score.innerText();
+  await region(check).click({ position: { x: 3, y: 3 } });
+  await click("Seek margin");
+  await expect(field("Seek sample by")).toHaveValue(check);
+  await click("Close goals and checks");
+  await click("Goals and checks");
+  await expect(field("Seek sample by")).toHaveValue(check);
+  const margin = field("Seek by sampled margin");
+  await margin.press("Home");
+  await expect(first.locator(".cs-measured")).toContainText("failed");
+  await margin.press("End");
+  await expect(first.locator(".cs-measured")).toContainText("margin");
+  await field("Seek sample by").selectOption(area);
+  await field("Seek by sampled score").press("End");
+  await expect(score).toHaveAttribute("data-match", "false");
+  await click("Set limit");
+  await expect(field("Score limit")).not.toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(field("Seek sample by")).toHaveCount(0);
+  await click("Reset search");
+  await expect(score).toHaveText(base);
+  await expect.poll(read).toEqual(snapshot);
   await click("Pin design");
   await field("Horizontal variable").selectOption(height);
   await expect(field("Vertical variable")).toHaveValue(width);
@@ -112,8 +134,20 @@ await withCanvasBrowser(async (browser) => {
   await expect(plots.last()).toBeInViewport({ ratio: 0.98 });
   const other = plots.last();
   await other.getByLabel("Horizontal variable").selectOption(height);
-  await first.getByLabel("Link canvas").click();
-  await first.getByLabel("Design field").press("ArrowRight");
+  const titles = page.locator(".lv-head strong[role=button]");
+  const secondView = region(fork.regions.filter((r) => r.liveView).at(-1).id);
+  await field("Document title").focus();
+  await page.mouse.move(4, 4);
+  await expect(first.locator(".cs-branch")).toHaveCSS("opacity", "0");
+  await titles.first().hover();
+  await expect(first.locator(".cs-branch")).toHaveCSS("opacity", "1");
+  await expect(secondView).toHaveAttribute("data-study-role", "peer");
+  await expect(region(width)).toHaveAttribute("data-study-role", "source");
+  await titles.first().click();
+  await titles.last().click({ modifiers: ["Shift"] });
+  await click("Compare probes");
+  await expect(first).toHaveAttribute("data-linked", "source");
+  await first.getByLabel("Design field").press("ArrowLeft");
   const reading = other.locator(".cs-linked-reading strong");
   await expect(reading).toContainText("Miss");
   await expect(other.locator(".csf-linked")).toBeVisible();
@@ -132,6 +166,11 @@ await withCanvasBrowser(async (browser) => {
   await waitFor(other.locator(".cs-curve-linked"));
   await page.keyboard.press("Escape");
   await expect(reading).toHaveCount(0);
+  await titles.first().dblclick();
+  await waitFor(field("View title"));
+  await field("View title").press("Escape");
+  await expect(field("View title")).toHaveCount(0);
+  await waitFor(first.getByLabel("Probe curve"));
   await expect.poll(read).toEqual(fork);
   await click("Undo");
   await expect.poll(read).toEqual(saved);

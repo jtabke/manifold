@@ -2092,6 +2092,16 @@ search on the current model. Review stale settings first. An unavailable
 panel has no replay link. Rebind a missing source or discovery using
 `setLiveView`, or use Undo to restore it.
 
+**Trace canvas relationships.** Pass `relatedTo` with one worksheet region,
+live view, response plot or worksheet model ID to `inspect_canvas`. Start
+with `attention.selection`. Page through `relations.items` with `offset`
+and `limit`. A row has `id`, `kind` and a `role` of `source`, `dependent`,
+`model` (container) or `peer` (observes the same source or objective).
+Check rows include nominal `pass`, or null if unresolved. The graph traces
+the saved bindings and study definitions. Use `designExplorer` to evaluate
+actual responses. Hover, selection highlights and editor visibility are
+personal display state. Use the IDs to inspect or edit underlying objects.
+
 **Compare plots at the same coordinates.** Read `liveView.search.coordinates`
 for the displayed held inputs of a search panel. The keys are worksheet
 input IDs, and the numbers are in base units. An empty object indicates
@@ -2127,7 +2137,43 @@ to one panel, create a new discovery with the reviewed `live` and `view`,
 then use its alias as the panel’s `entry` in `setLiveView`. Copy the other
 panels, preserve the panel ID and pass `preserveSelection: true` without
 `view.selection`. Replacing a discovery by ID updates every linked panel.
-To fork a study, save a new problem, copy applicable system settings with
+
+**Branch a search beside its source.** After inspection, send an edit like
+this through `prepare_edit` with the reviewed document ID.
+
+```json
+{
+  "operation": "branchSearch",
+  "id": "<live view region ID>",
+  "panel": "trial",
+  "name": "Lighter frame",
+  "as": "lighter"
+}
+```
+
+The source must resolve to an available search panel. A new problem,
+discovery and single-panel view are created together in the source’s
+worksheet scope. Placement tries the right, left and below the source,
+then the open corner of a matching grid or a clear row. Names receive a numeric suffix when needed. The alias
+identifies the new region. Inspect its panel for problem and discovery IDs.
+The parent records the saved source request, including an optional
+discovery ID. The original view and worksheet inputs stay unchanged.
+
+- To change the child’s probe, copy `liveView.inspect.args.designExplorer.live`
+  into `live` and edit its complete base-unit settings. This can also be
+  the replayed request from a linked point.
+- To change assumptions, supply a complete `space` with revised bounds,
+  cases or requirements. Send a matching `live` if the previous inputs or
+  objective no longer fit. Omitted study settings inherit the source’s
+  space, limits, stress plan and system rules. `limits` and `stress` replace
+  the corresponding problem defaults. Explicit `limits` also sets trial
+  limits when `live` is omitted. An explicit `live` always sets its own
+  limits and stress switch.
+- With review enabled, the user can probe the proposed map locally.
+  Applying keeps the exact proposal. Probing during review never revises
+  the batch. One Undo reverses the applied batch.
+
+For a manually assembled branch, save a new problem, copy applicable system settings with
 `setSystemGraph`, then save the new discovery and create the second view.
 Use `view.parent` for the original problem, optional discovery and exact
 trial request. Both `parent.problem` and `parent.entry` accept prior aliases.
@@ -2310,6 +2356,18 @@ the last position. Start each axis at zero and use `field.size` positions.
 The first axis runs left to right and the second runs from low to high.
 Keep the same free-variable seeds throughout. The point query can use a
 larger budget than the field, so recheck the selected point before saving.
+
+When the canvas **Goals and checks** control is open, `attention.liveDesign.adjusting`
+is the selected objective or worksheet check ID. To seek by score, use the
+goal’s index in `live.point.scores`. To seek by margin, take the smallest
+`margin` for that check ID across `live.point.cases[].checks`. Skip cells
+with an unresolved score or an unresolved selected check in any case.
+Sort the resolved cells by the chosen value, breaking ties by row and then
+column, both ascending. Move only the displayed axes in the trial request
+to the chosen cell’s coordinates, then run `designExplorer` with the original
+probe budget. Auto inputs can change at that budget. Check `pass` explicitly
+at strict boundaries. To set a goal limit to the probe score, copy that
+score into `live.limits[goalID]` and replay. Requirement formulas stay intact.
 
 Use all variable IDs in base units. Only the listed variables may move
 within the trial bounds. Set `free: []` and use the pinned inputs to evaluate

@@ -60,6 +60,7 @@ type Props = {
   onChange: (view: LiveView) => void;
   onTrace?: (id: string) => void;
   onAsk?: () => void;
+  onSelectView?: () => void;
   readOnly?: boolean;
   onShare?: () => void;
   onTrial?: (
@@ -211,6 +212,7 @@ export function LiveViewCard({
   onChange,
   onTrace,
   onAsk,
+  onSelectView,
   readOnly,
   onShare,
   onGoal,
@@ -541,6 +543,9 @@ export function LiveViewCard({
         if (e.key === "Escape" && (draft || tools)) {
           open();
           e.preventDefault();
+        } else if (e.key === "Escape" && !e.defaultPrevented && onSelectView) {
+          (e.target as HTMLElement).blur();
+          return;
         }
         e.stopPropagation();
       }}
@@ -548,7 +553,33 @@ export function LiveViewCard({
       {!readOnly && (
         <div className="lv-head">
           <LayoutDashboard size={16} />
-          <strong title={view.title}>
+          <strong
+            role={onSelectView && !draft ? "button" : undefined}
+            tabIndex={onSelectView && !draft ? 0 : undefined}
+            aria-label={
+              onSelectView && !draft ? "Select view " + view.title : undefined
+            }
+            title={
+              onSelectView && !draft
+                ? view.title +
+                  " · Select · Shift-click to combine · Double-click to edit"
+                : view.title
+            }
+            onClick={draft ? undefined : onSelectView}
+            onDoubleClick={() => {
+              if (!draft && onSelectView) open(null);
+            }}
+            onKeyDown={(e) => {
+              if (
+                !draft &&
+                onSelectView &&
+                (e.key === "Enter" || e.key === " ")
+              ) {
+                e.preventDefault();
+                onSelectView();
+              }
+            }}
+          >
             {draft
               ? draft.edit === null
                 ? "Edit layout"
@@ -605,7 +636,7 @@ export function LiveViewCard({
           )}
         </div>
       )}
-      {draft ? (
+      {draft && (
         <LiveViewEditor
           page={draft.page}
           view={draft.view}
@@ -614,7 +645,9 @@ export function LiveViewCard({
           save={(next) => commit(next, draft.view)}
           cancel={() => open()}
         />
-      ) : (
+      )}
+      {/* Keep in-progress probes mounted while editing a view's layout. */}
+      {(!draft || panels.some((p) => p.kind === "search")) && (
         <>
           {error && <span role="alert">{error}</span>}
           {active?.page && !active.goal && (

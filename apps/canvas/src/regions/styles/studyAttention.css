@@ -1,0 +1,153 @@
+/* Use the object frame rather than routing more lines through the worksheet. */
+.er-paper [data-study-role] {
+  --study-signal: var(--canvas-accent);
+  outline: 1px solid color-mix(in srgb, var(--study-signal) 72%, transparent);
+  outline-offset: 3px;
+  &[data-study-role="dependent"] {
+    outline-style: dashed;
+  }
+  &[data-study-check="false"] {
+    --study-signal: var(--canvas-danger);
+  }
+  &[data-study-check="true"] {
+    --study-signal: var(--canvas-success);
+  }
+  &[data-study-check="null"] {
+    --study-signal: var(--canvas-muted);
+  }
+}
+.er-paper .er-region[data-study-role]:has(> :is(.lv-card, .er-math-line)) {
+  outline: none;
+  & > .lv-card {
+    border-color: color-mix(
+      in srgb,
+      var(--study-signal) 70%,
+      var(--canvas-border)
+    );
+    box-shadow: 0 0 0 3px var(--canvas-accent-tint);
+  }
+  & > .er-math-line {
+    border-radius: 5px;
+    box-shadow: -3px 0 0 var(--study-signal);
+    background: linear-gradient(
+      to right,
+      color-mix(in srgb, var(--study-signal) 9%, transparent),
+      transparent
+    );
+  }
+  &[data-study-role="dependent"] > .lv-card {
+    border-style: dashed;
+  }
+}
+.er-paper
+  [data-study-role="peer"]:not(.is-selected)
+  > .lv-card:not(
+    :hover,
+    :focus-within,
+    :has(.lv-submit, .cs-adjust, .cs-pop, .lv-arrange, details[open])
+  )
+  .lv-head::after {
+  content: "Shared source";
+  font-size: 11px;
+  color: var(--canvas-accent);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.lv-card:has(> .lv-form) > :is(.lv-grid, .lv-selection, .lv-grip) {
+  display: none;
+}
+.er-selection-tools .cs-seek {
+  background: var(--canvas-bg);
+  max-width: 150px;
+  padding: 5px;
+  color: var(--canvas-accent);
+  border: 1px solid var(--canvas-border);
+  border-radius: 5px;
+}
+.er-region .lv-head strong[role="button"] {
+  cursor: pointer;
+  border-radius: 4px;
+  padding-inline: 2px;
+  &:hover {
+    color: var(--canvas-accent);
+  }
+}
+.er-region.is-selected > .lv-card {
+  border-color: var(--canvas-accent);
+}
+.er-app .cs-proposed-search {
+  z-index: 6;
+  border: 2px dashed var(--canvas-accent);
+  box-shadow: 0 8px 26px var(--canvas-shadow);
+  & > .lv-head {
+    color: var(--canvas-accent);
+    min-height: 29px;
+  }
+  & > .lv-panel {
+    flex: 1;
+  }
+  & .cs-tools {
+    padding-right: 0;
+  }
+}
+.lv-card .cs-tools {
+  position: relative;
+}
+.lv-card .cs-rest {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  padding-inline: 6px;
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--canvas-muted);
+  & span {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  & span + span {
+    color: var(--canvas-accent);
+  }
+  & span:first-child {
+    margin-right: auto;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .er-region:not(.is-selected)
+    > .lv-card:not(
+      :hover,
+      :focus-within,
+      :has(.cs-pop, .cs-adjust, .lv-submit, .lv-arrange, details[open])
+    ) {
+    & .lv-head button,
+    & .lv-grip,
+    & .lv-tools button:not(.lv-name),
+    & .cs-tools button,
+    & .cs-goal,
+    & .cs-line button:first-child,
+    & .cs-axis svg,
+    & .cs-count svg {
+      opacity: 0;
+    }
+    & .cs-rest {
+      display: flex;
+    }
+    & .cs-readout :is(select, input[type="number"]) {
+      appearance: none;
+      background: transparent;
+      color: var(--canvas-muted);
+    }
+    & .cs-readout input[type="number"]::-webkit-inner-spin-button {
+      appearance: none;
+    }
+    & .cs-line span.cs-find {
+      opacity: 0;
+    }
+    & .cs-tools {
+      border-color: transparent;
+    }
+  }
+}

@@ -17,6 +17,56 @@
   gap: 8px;
   align-items: center;
 }
+.nm-header-actions {
+  display: contents;
+}
+/* Keep the title, values and warnings visible. The actions share the title
+   row, so revealing tools never moves a slider or changes the card bounds. */
+@media (hover: hover) and (pointer: fine) {
+  .nm-object:not([data-dashboard], .is-system-exterior) {
+    & > header {
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr) auto;
+      gap: 5px;
+    }
+    & > header h2 {
+      grid-area: 1 / 3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    & .nm-header-actions {
+      grid-area: 1 / 4;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+    &:not(:hover, :focus-within, .is-selected) {
+      & > header h2 {
+        grid-column-end: -1;
+      }
+      & .nm-header-actions,
+      & .nm-fold-toggle,
+      & .nm-outputs > div > button:last-child {
+        opacity: 0;
+      }
+    }
+    &:is(.is-selected, :focus-within)
+      > header
+      :is(button:first-child, .model-appearance-trigger) {
+      opacity: 1;
+    }
+  }
+}
+@media (hover: none), (pointer: coarse) {
+  .nm-object:not([data-dashboard], .is-system-exterior) {
+    & > header > button:first-child,
+    & .nm-header-actions .model-appearance-trigger,
+    & > footer {
+      opacity: 1;
+    }
+  }
+}
 .nm-object h2 {
   font-size: 18px;
   font-weight: 600;

@@ -1,3 +1,4 @@
+import { canvasRelations } from "./canvasRelations.ts";
 import {
   indexedAnalysisSchema,
   indexedAnalysisHelp,
@@ -31,6 +32,13 @@ import {
   selectLiveRow,
   summarizeLiveView,
 } from "./assistantLiveViews.ts";
+import {
+  branchSearch,
+  branchSearchFields,
+  branchSearchRequired,
+  branchSearchHelp,
+  resolveBranchSearch,
+} from "./searchBranch.ts";
 import { liveViewHelp, liveViewSchema } from "./liveView.ts";
 import { liveQueryHelp } from "./liveTable.ts";
 import { customVisualHelp } from "./customVisual.ts";
@@ -619,6 +627,10 @@ const definitions = {
     },
     required: ["plot", "target", "near"],
   },
+  branchSearch: {
+    properties: { ...branchSearchFields, as: string },
+    required: branchSearchRequired,
+  },
   createLiveView: {
     properties: { view: liveViewSchema, scope: string, at: point, as: string },
     required: ["view"],
@@ -1067,12 +1079,15 @@ export function assistantCapabilities() {
         })),
         csv: CSV_KINDS.map((kind) => ({ kind, ...VISUALIZATIONS[kind] })),
       },
+      relatedTo:
+        "Pass relatedTo:objectId to inspect_canvas for the paged sources, dependents, model owners and views observing the same output or study objective. For a selected object use attention.selection. These are worksheet connections, not numerical sensitivities.",
       liveViews: {
         workflow:
           "Read inspect_canvas.liveViews for paged IDs and sources. Pass liveView:{id} for the view configuration and separately paged selection.items. Include panel (local panel ID) for values, follow-up tools or paged table items and units. Each result row has a one-based row number, selected flag, sourceCount and first limit source references. Add row to liveView:{id,panel,row} to page all contributing sources. Use top-level offset and limit. Inspect source data independently. Use createLiveView with view, optional at, worksheet model scope and as, then setLiveView with id and the complete view to change panels, layout or selection. Pass preserveSelection:true without view.selection to keep the current selection. Otherwise view.selection replaces it and omission clears it. Use selectLiveRow with id, panel and one-based result row to select all contributing source rows, or id and row:null to clear. Source IDs accept $aliases from earlier creations. Use placeObjects to move or deleteObjects to remove the view. Preserve the original source objects.",
         view: liveViewHelp,
         search:
-          "Use problems:true for problem and discovery IDs. Inspect liveView:{id,panel} for search.status, issue, saved entry, search.coordinates and inspect.args.designExplorer to run explicitly. Link canvas exposes the working probe as attention.liveDesign.linked. Pass its coordinates to liveView:{id,panel,coordinates} on a compatible saved search. Supply all displayed held axis IDs in base units within the focused bounds. A probe preserves the target’s other inputs and Auto choices. Review stale requests first. An unavailable source needs repair. Use saveDiscovery to update a linked entry or save a new branch with as, then createLiveView or setLiveView with a search panel and entry:$alias. Omit entry to follow worksheet inputs. The panel stores references, never computed results.",
+          "Use problems:true for problem and discovery IDs. Inspect liveView:{id,panel} for search.status, issue, saved entry, search.coordinates and inspect.args.designExplorer to run explicitly. Link canvas exposes the working probe as attention.liveDesign.linked. Pass its coordinates to liveView:{id,panel,coordinates} on a compatible saved search. Supply all displayed held axis IDs in base units within the focused bounds. A probe preserves the target’s other inputs and Auto choices. Review stale requests first. An unavailable source needs repair. Use saveDiscovery to update a linked entry or save a new branch with as, then createLiveView or setLiveView with a search panel and entry:$alias. Omit entry to follow worksheet inputs. The panel stores references, never computed results. " +
+          branchSearchHelp,
         query: liveQueryHelp,
         custom:
           customVisualHelp +
@@ -2050,6 +2065,7 @@ export function summarizeCanvas(
     "compareScenarios",
     "candidates",
     "liveView",
+    "relatedTo",
     "goal",
     "investigation",
     "investigations",
@@ -2141,6 +2157,24 @@ export function summarizeCanvas(
   const goal = Object.hasOwn(options, "goal")
     ? inspectGoal(session.state, options.goal, Number(offset), Number(limit))
     : undefined;
+  let relations;
+  if (Object.hasOwn(options, "relatedTo")) {
+    const id = text(options.relatedTo);
+    const rows = canvasRelations(session.state)(id);
+    if (!rows)
+      throw Error("Choose an existing worksheet, plot, live view or model ID.");
+    const end = Number(offset) + Number(limit);
+    relations = {
+      id,
+      items: rows.slice(Number(offset), end),
+      pagination: {
+        offset,
+        limit,
+        total: rows.length,
+        hasMore: end < rows.length,
+      },
+    };
+  }
   let liveView;
   if (Object.hasOwn(options, "liveView")) {
     const request = object(options.liveView);
@@ -2894,6 +2928,7 @@ export function summarizeCanvas(
       .filter(({ id }) => ids.has(id))
       .map(({ id, view }) => summarizeLiveView(id, view)),
     ...(liveView ? { liveView } : {}),
+    ...(relations ? { relations } : {}),
     ...(goal ? { goal } : {}),
     ...(investigation
       ? {
@@ -3863,6 +3898,12 @@ export function editCanvas(
         target(edit.plot),
         goalCoordinate(edit.target),
         goalCoordinate(edit.near),
+      );
+    } else if (operation === "branchSearch") {
+      created = branchSearch(
+        session,
+        resolveBranchSearch(edit, target),
+        inspect?.(),
       );
     } else if (operation === "createLiveView") {
       const scope = edit.scope === undefined ? undefined : target(edit.scope);

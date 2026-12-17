@@ -724,6 +724,7 @@ export function WorksheetLayer({
             onGoal={attention.trialPage ? undefined : data.applyGoal}
             onTrace={data.traceLive}
             onShare={attention.trialPage ? undefined : () => data.shareLive(id)}
+            onSelectView={() => actions.select(id, false, true)}
             onAsk={() => data.askLive(id)}
           />
         ) : region.indexedCsv ? (

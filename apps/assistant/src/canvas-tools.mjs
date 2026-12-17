@@ -124,9 +124,15 @@ export function canvasTools(
             anyOf: [{ required: ["target"] }, { not: { required: ["near"] } }],
             additionalProperties: false,
           },
+          relatedTo: {
+            type: "string",
+            minLength: 1,
+            maxLength: 160,
+            description: "Worksheet, plot, model or live view ID. Read relations.items to trace sources, dependents, shared output views, and containing models.",
+          },
           liveView: {
             description:
-              "Use id and panel for a search panel’s saved request, status and search.coordinates. Supply coordinates to probe the same axes in a compatible panel. Replay inspect.args.designExplorer to evaluate it.",
+              "Use id and panel for a search panel’s saved request, status and search.coordinates. Supply coordinates to probe the same axes in a compatible panel. Replay inspect.args.designExplorer to evaluate it. Propose branchSearch with the source id and panel to place an independent alternative beside it.",
             type: "object",
             properties: {
               id: { type: "string", minLength: 1, maxLength: 160 },

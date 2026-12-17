@@ -30,7 +30,7 @@ type Props = {
   pin?: LiveRequest["inputs"];
   solved?: LiveRequest["inputs"];
   change: (live: LiveRequest) => void;
-  branch: (settings: EngineeringProblemSettings, live: LiveRequest) => void;
+  branch?: (settings: EngineeringProblemSettings, live: LiveRequest) => void;
   initial?: string;
   close: () => void;
 };
@@ -60,7 +60,7 @@ export function CanvasDrivers({
     inputs.find((a) => a.name === initial);
   const [filter, find] = useState("");
   const [review, open] = useState<string | undefined>(
-    selected && !selected.axis ? selected.name : undefined,
+    branch && selected && !selected.axis ? selected.name : undefined,
   );
   const query = filter.trim().toLowerCase();
   const rows = inputs.filter(
@@ -95,7 +95,7 @@ export function CanvasDrivers({
           <X size={15} />
         </button>
       </div>
-      {review !== undefined ? (
+      {branch && review !== undefined ? (
         <BranchAssumptions
           page={page}
           problem={problem}
@@ -116,12 +116,14 @@ export function CanvasDrivers({
               value={filter}
               onChange={(e) => find(e.target.value)}
             />
-            <button
-              onClick={() => open("")}
-              title="Review ranges and case overrides in a new branch"
-            >
-              <GitBranch size={13} /> Assumptions
-            </button>
+            {branch && (
+              <button
+                onClick={() => open("")}
+                title="Review ranges and case overrides in a new branch"
+              >
+                <GitBranch size={13} /> Assumptions
+              </button>
+            )}
           </div>
           {!rows.length && <small>No matching drivers.</small>}
           {axes.map((a) => {
@@ -224,13 +226,15 @@ export function CanvasDrivers({
                   <small data-edge={value === high || undefined} title={max}>
                     {fmt(Number(max))}
                   </small>
-                  <button
-                    aria-label={"Edit range for " + name}
-                    title="Change the search range in a new branch"
-                    onClick={() => open(name)}
-                  >
-                    Range <ChevronRight size={12} />
-                  </button>
+                  {branch && (
+                    <button
+                      aria-label={"Edit range for " + name}
+                      title="Change the search range in a new branch"
+                      onClick={() => open(name)}
+                    >
+                      Range <ChevronRight size={12} />
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -250,6 +254,7 @@ export function CanvasDrivers({
               <button
                 key={a.id}
                 className="cd-line cd-review"
+                disabled={!branch}
                 aria-label={"Review " + a.name}
                 onClick={() => open(a.name)}
               >

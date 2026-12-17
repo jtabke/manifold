@@ -11,6 +11,12 @@ import {
   resolveArchitectureRoutes,
   resolveSystemSpec,
 } from "./regions/architectureQuery.ts";
+import {
+  branchSearchFields,
+  branchSearchRequired,
+  branchSearchHelp,
+  resolveBranchSearch,
+} from "./regions/searchBranch.ts";
 import { liveViewSchema, liveViewHelp } from "./regions/liveView.ts";
 import { resolveLiveView } from "./regions/assistantLiveViews.ts";
 import { greekLetters } from "./notebook/nameNotation.ts";
@@ -106,6 +112,7 @@ const operations = {
     as: alias,
     at: position,
   },
+  branchSearch: { ...branchSearchFields, as: alias },
   createLiveView: {
     view: liveViewSchema,
     as: alias,
@@ -196,6 +203,7 @@ const required = {
   createNote: ["text"],
   updateNote: ["region", "text"],
   createPlot: ["output", "input"],
+  branchSearch: branchSearchRequired,
   createLiveView: ["view"],
   setLiveView: ["id", "view"],
   saveEngineeringProblem: ["name", "space"],
@@ -237,7 +245,8 @@ export function agentCapabilities() {
     discovery: {
       liveViews:
         liveViewHelp +
-        " Inspect design-space FILE designViews for space and search panels, and worksheet FILE liveViews for all views. Use createLiveView {view,at?,scope?,as?} or replace the complete view including selection with setLiveView {id,view}. Use preserveSelection:true and omit view.selection to retain the current selection. Read problems[].discoveries for status, view and live. Replay a saved entry with --problem ID --live FILE --discovery or use --live-options for a worksheet seed. Repair missing or unavailable sources before replay.",
+        " Inspect design-space FILE designViews for space and search panels, and worksheet FILE liveViews for all views. Use createLiveView {view,at?,scope?,as?} or replace the complete view including selection with setLiveView {id,view}. Use preserveSelection:true and omit view.selection to retain the current selection. Read problems[].discoveries for status, view and live. Replay a saved entry with --problem ID --live FILE --discovery or use --live-options for a worksheet seed. Repair missing or unavailable sources before replay. " +
+        branchSearchHelp,
       views: ["full", "compact"],
       default: "full",
       compactCommands: ["inspect", "worksheet", "models", "model"],
@@ -525,6 +534,9 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             (edit.extraOutputs as string[] | undefined)?.map(target),
             at,
           );
+          break;
+        case "branchSearch":
+          created = editor.branchSearch(resolveBranchSearch(edit, target));
           break;
         case "createLiveView":
           created = editor.createLiveView(

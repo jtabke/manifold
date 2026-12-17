@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { placeCanvasView } from "../src/regions/canvasSearchEdits.ts";
 import { RegionSession } from "../src/regions/document.ts";
 import { createCanvasAssistant } from "../src/regions/assistant.ts";
 import { assistantReviewChanges } from "../src/regions/assistantReview.ts";
@@ -470,6 +471,28 @@ console.log(
   }
 }
 
+// Complete a hand-arranged grid without overwriting an occupied slot.
+{
+  const size = { width: 642, height: 475 };
+  const source = { id: "a", x: 36, y: 30, ...size };
+  const frames = [
+    source,
+    { ...source, id: "b", x: 702 },
+    { ...source, id: "c", y: 530 },
+  ];
+  const corner = { x: 702, y: 530 };
+  assert.deepEqual(placeCanvasView(frames, size, "a", source), corner);
+  assert.deepEqual(
+    placeCanvasView(
+      [...frames, { ...source, id: "d", ...corner }],
+      size,
+      "a",
+      source,
+    ),
+    { x: 718, y: 1045 },
+  );
+}
+
 // An on-canvas search follows a problem or one of its branches without storing results.
 {
   const s = new RegionSession();
@@ -558,6 +581,65 @@ console.log(
       inspect("current").inspect.args.designExplorer.live.inputs[width],
       2,
     );
+    assert.match(caps.canvas.liveViews.search, /branchSearch/);
+    const branchRule = caps.editSchema.properties.edits.items.oneOf.find(
+      (r) => r.properties.operation.const === "branchSearch",
+    );
+    assert(branchRule.properties.live && branchRule.properties.space);
+    const alternative = {
+      operation: "branchSearch",
+      id: card.id,
+      panel: "branch",
+      name: "Relax width",
+      space: {
+        ...problem.space,
+        variables: [{ ...problem.space.variables[0], high: 4 }],
+      },
+      live: { ...entry.live, inputs: { [width]: 3.5 }, free: [] },
+      as: "next",
+    };
+    const before = s.state;
+    for (const invalid of [
+      { panel: "missing" },
+      { id: width },
+      { space: null },
+      { space: problem.space },
+      { live: { ...entry.live, free: ["bad"] } },
+      { limits: { [width]: 4 } },
+      { name: "" },
+      { parent: {} },
+    ])
+      assert.throws(() => prepare({ ...alternative, ...invalid }));
+    const proposed = prepare(alternative);
+    assert.deepEqual(s.state, before);
+    const review = assistantReviewChanges(proposed);
+    assert(
+      review.some(
+        (c) => c.kind === "live view" && c.after.includes("Relax width"),
+      ),
+    );
+    a.apply(proposed.id);
+    const child = s.state.problems[1];
+    const created = s.state.regions.at(-1);
+    assert.equal(created.liveView.panels[0].source, child.id);
+    assert.deepEqual(child.discoveries[0].view.parent, {
+      problem: problem.id,
+      entry: entry.id,
+      live: entry.live,
+    });
+    assert.deepEqual(child.discoveries[0].live, alternative.live);
+    assert.deepEqual(s.state.problems[0], problem);
+    assert.deepEqual(s.state.layout[created.id], {
+      x: s.state.layout[card.id].x + view.width + 40,
+      y: s.state.layout[card.id].y,
+    });
+    const placed = call("inspect_canvas", {
+      liveView: { id: created.id, panel: created.liveView.panels[0].id },
+    }).liveView;
+    assert.equal(placed.search.status, "ready");
+    assert.deepEqual(placed.search.coordinates, alternative.live.inputs);
+    s.undo();
+    assert.deepEqual(s.state, before);
     const stored = branch.view;
     const panel = stored.panels[1];
     const replace = (panels) => ({
@@ -635,6 +717,27 @@ console.log(
       w.worksheet().liveViews.find((r) => r.id === aliases.card).view,
       saved.view,
     );
+    const fork = {
+      operation: "branchSearch",
+      id: aliases.card,
+      panel: "current",
+      name: "Sibling",
+      limits: { [aliases.area]: 5 },
+      as: "second",
+    };
+    const start = w.read().id;
+    assert.throws(() =>
+      edit([fork, { ...fork, as: "third", panel: "missing" }]),
+    );
+    assert.equal(w.read().id, start);
+    const placed = edit([fork]).aliases.second;
+    assert.equal(w.designSpace().designViews[1].id, placed);
+    assert.deepEqual(
+      w.designSpace().problems[1].discoveries[0].live.limits,
+      fork.limits,
+    );
+    w.undo(w.read().id);
+    assert.deepEqual(w.designSpace().designViews, [saved]);
     const change = {
       operation: "setLiveView",
       id: aliases.card,

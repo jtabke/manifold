@@ -37,6 +37,25 @@ await withCanvasBrowser(async (browser) => {
   const field = (name) => editor.getByLabel(name, { exact: true });
   const tab = (name) => plot.getByRole("tab", { name, exact: true });
   const read = async () => (await readWorkspace(page)).page.plots[0];
+  // On a resting response keep the result, then reveal tabs and actions
+  // together without changing the chart or invalidating pointer positions.
+  const tabs = plot.getByRole("tablist", { name: "Plot views" });
+  await expect(tabs).toHaveCSS("opacity", "0");
+  await expect(button("Trace power from plot")).toContainText("18 W");
+  const frame = await plot.boundingBox();
+  await plot.hover();
+  await expect(tabs).toHaveCSS("opacity", "1");
+  expect(await plot.boundingBox()).toEqual(frame);
+  await page.mouse.move(5, 5);
+  await expect(tabs).toHaveCSS("opacity", "0");
+  await plot.focus();
+  await expect(tabs).toHaveCSS("opacity", "1");
+  const initial = await read();
+  await plot.locator("header small").dblclick();
+  await expect(editor).toBeVisible();
+  await button("Cancel").click();
+  expect(await read()).toEqual(initial);
+
   // Start directly from the response without opening a goal dialog.
   // The solved assignment is temporary even in standard, immediate-edit mode.
   const grip = plot.getByRole("slider", {

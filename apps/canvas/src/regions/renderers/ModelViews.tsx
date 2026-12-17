@@ -553,6 +553,14 @@ export function ModelObject({
       data-dashboard={dashboard || undefined}
       data-causal-role={tone}
       aria-label={`Model ${model.name}`}
+      tabIndex={dashboard || system ? undefined : 0}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          enter();
+        }
+      }}
       style={dashboard ? undefined : { left: at.x, top: at.y }}
       onClick={(e) => {
         e.stopPropagation();
@@ -570,34 +578,42 @@ export function ModelObject({
           </button>
         )}
         <ModelGlyph model={model} />
-        <h2>{system ? shortName(model.name) : model.name}</h2>
-        {liveDesign && (
+        <h2 title={model.name}>
+          {system ? shortName(model.name) : model.name}
+        </h2>
+        <div className="nm-header-actions">
+          {liveDesign && (
+            <button
+              aria-label={`Live design for ${model.name}`}
+              title="Live design from model outputs"
+              onClick={liveDesign}
+            >
+              <Activity size={15} />
+            </button>
+          )}
+          {askAgent && <AskAgentButton name={model.name} ask={askAgent} />}
+          <ModelAppearance
+            page={page}
+            model={model}
+            change={changeAppearance}
+          />
+          {openTab && (
+            <button
+              aria-label={`Open ${model.name} in new tab`}
+              title="Open model in new tab"
+              onClick={openTab}
+            >
+              <PanelTopOpen size={15} />
+            </button>
+          )}
           <button
-            aria-label={`Live design for ${model.name}`}
-            title="Live design from model outputs"
-            onClick={liveDesign}
+            aria-label={`Enter model ${model.name}`}
+            onClick={enter}
+            title="Enter model"
           >
-            <Activity size={15} />
+            <ArrowUpRight size={17} />
           </button>
-        )}
-        {askAgent && <AskAgentButton name={model.name} ask={askAgent} />}
-        <ModelAppearance page={page} model={model} change={changeAppearance} />
-        {openTab && (
-          <button
-            aria-label={`Open ${model.name} in new tab`}
-            title="Open model in new tab"
-            onClick={openTab}
-          >
-            <PanelTopOpen size={15} />
-          </button>
-        )}
-        <button
-          aria-label={`Enter model ${model.name}`}
-          onClick={enter}
-          title="Enter model"
-        >
-          <ArrowUpRight size={17} />
-        </button>
+        </div>
       </header>
       <div className="nm-state" hidden={far && !blocked && !needsReview}>
         <span className={blocked || needsReview ? "is-blocked" : ""}>

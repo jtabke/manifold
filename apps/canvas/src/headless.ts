@@ -5,6 +5,8 @@ import { archive, decodeWorkspace } from "./regions/artifacts.ts";
 import { canvasSchemas } from "./regions/app/canvasDocument.ts";
 import { exportJsonCanvas } from "./regions/app/jsonCanvasExport.ts";
 import { modelReference } from "./regions/modelCommands.ts";
+import type { SearchBranch } from "./regions/searchBranch.ts";
+export type { SearchBranch } from "./regions/searchBranch.ts";
 import type { LiveView } from "./regions/liveView.ts";
 export type { LiveView, LivePanel } from "./regions/liveView.ts";
 import type { SystemSpec } from "./regions/systemGraph.ts";
@@ -499,6 +501,11 @@ function host(session: RegionSession, ownsSession = true) {
     ) {
       return transaction(expectedDocumentId, (edits) =>
         edits.createPlot(output, input, extraOutputs, at),
+      );
+    },
+    branchSearch(request: SearchBranch, expectedDocumentId: string) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.branchSearch(request),
       );
     },
     createLiveView(

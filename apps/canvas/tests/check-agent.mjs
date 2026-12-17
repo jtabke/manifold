@@ -53,6 +53,7 @@ try {
       "updateNote",
       "createPlot",
       "createLiveView",
+      "branchSearch",
       "setLiveView",
       "saveEngineeringProblem",
       "removeEngineeringProblem",

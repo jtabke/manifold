@@ -295,19 +295,6 @@
   overflow: auto;
   scrollbar-width: thin;
 }
-@media (hover: hover) {
-  .lv-card[data-search]:not(:hover, :focus-within)
-    :is(
-      .lv-head button,
-      .lv-grip,
-      .lv-tools,
-      .cs-goal,
-      .cs-tools button:disabled,
-      .cs-line button:first-child
-    ) {
-    opacity: 0;
-  }
-}
 .lv-card .cs-search .cs-summary {
   display: flex;
   flex-wrap: wrap;

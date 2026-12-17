@@ -140,6 +140,7 @@ for an example. Each edit has an `operation` and its fields:
 | `saveEngineeringProblem` | `name`, `space` | `id` to replace, `limits`, `stress`, `as` on creation |
 | `removeEngineeringProblem` | `id` | None |
 | `saveDiscovery` | `problem`, `name`, `live` | Discovery `id` to replace or `as` on creation, [`view` for a branch](mcp.md#saved-discoveries) |
+| `branchSearch` | Live view region `id`, search `panel`, `name` | `live`, `space`, `limits`, `stress`, `as` for the new view |
 | `createLiveView` | `view` | `at`, worksheet model `scope`, `as` |
 | `setLiveView` | `id`, complete `view` | `preserveSelection: true` without `view.selection` to retain selected rows |
 | `removeDiscovery` | `problem`, `id` | None |
@@ -1009,6 +1010,12 @@ to get the current seed, or put the discovery’s `live` in a file and use
 `--problem ID --live FILE --discovery` to recompute it. Review stale
 entries first. Use `worksheet FILE` for all `liveViews`, including the
 selection, and `setLiveView` to replace the complete configuration.
+
+Use [`branchSearch`](mcp.md#canvas-search-panels) to place a separate
+study next to a saved search. Provide its region `id`, local `panel` ID
+and a new `name`. Supply a complete `live` request for a different trial or
+`space` for different assumptions. Inspect the resulting `designViews`
+and the discovery's `view.parent` before comparing designs.
 
 A search is a live worksheet projection. Reopen and inspect the saved file to see the
 current results. Grid coverage cannot establish global optimality, continuous feasibility

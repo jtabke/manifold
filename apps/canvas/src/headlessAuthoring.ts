@@ -53,6 +53,7 @@ import {
   inspectLiveDesign,
   inspectLiveSource,
 } from "./regions/liveDesignQuery.ts";
+import { branchSearch, type SearchBranch } from "./regions/searchBranch.ts";
 import type { LiveRequest } from "./regions/liveDesign.ts";
 import { inspectAdaptiveDesign } from "./regions/adaptiveDesign.ts";
 import {
@@ -487,6 +488,9 @@ export function createHeadlessEdits(
         if (at !== undefined) session.arrange({ [plot]: at });
         return plot;
       });
+    },
+    branchSearch(request: SearchBranch) {
+      return run("branchSearch", () => branchSearch(session, request));
     },
     createLiveView(view: LiveView, at?: WorksheetPosition, scope?: string) {
       return run("createLiveView", () => {

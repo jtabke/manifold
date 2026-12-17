@@ -135,3 +135,67 @@ export function editCanvasSearch(
     );
   });
 }
+
+type Frame = {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+// Interactive and staged placements see different measurements, but always
+// search the same neighboring positions before falling back to a new row.
+export function placeCanvasView(
+  frames: readonly Frame[],
+  view: Pick<LiveView, "width" | "height">,
+  beside: string | undefined,
+  fallback: { x: number; y: number },
+) {
+  const source = beside && frames.find((f) => f.id === beside);
+  const intersects = (at: typeof fallback, f: Frame, verticalGap = 32) =>
+    at.x < f.x + f.width + 24 &&
+    at.x + view.width + 24 > f.x &&
+    at.y < f.y + f.height + verticalGap &&
+    at.y + view.height + verticalGap > f.y;
+  if (source) {
+    const choices = [
+      { x: source.x + source.width + 40, y: source.y },
+      { x: source.x - view.width - 40, y: source.y },
+      { x: source.x, y: source.y + source.height + 40 },
+    ];
+    const nearby = choices.find(
+      (pos) => pos.x >= 0 && !frames.some((f) => intersects(pos, f)),
+    );
+    if (nearby) return nearby;
+
+    // Complete a comparison grid at the established pitch before starting a
+    // staggered row. Only borrow coordinates from matching adjacent cards.
+    const peers = frames.filter(
+      (f) => f.width === view.width && f.height === view.height,
+    );
+    const right = peers.find(
+      (f) =>
+        f.y === source.y &&
+        f.x >= source.x + source.width &&
+        f.x <= choices[0].x,
+    );
+    const below = peers.find(
+      (f) =>
+        f.x === source.x &&
+        f.y >= source.y + source.height &&
+        f.y <= choices[2].y,
+    );
+    if (right && below) {
+      const corner = { x: right.x, y: below.y };
+      if (!frames.some((f) => intersects(corner, f, 24))) return corner;
+    }
+  }
+  const at = source
+    ? { x: source.x + source.width + 40, y: source.y }
+    : { ...fallback };
+  for (const f of [...frames].sort((a, b) => a.y - b.y)) {
+    if (intersects(at, f)) at.y = f.y + f.height + 40;
+  }
+  return at;
+}

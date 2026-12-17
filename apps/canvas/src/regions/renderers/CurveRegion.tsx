@@ -380,6 +380,7 @@ export function CurveRegion({
     <section
       className={`er-plot ${width < 400 ? "is-narrow" : ""} ${multiple ? "er-multi-response" : ""} ${selected ? "is-selected" : ""}`}
       data-plot-id={plot.id}
+      data-plot-tab={tab}
       data-zoom-summary={overview || undefined}
       tabIndex={0}
       aria-label={
@@ -539,7 +540,25 @@ export function CurveRegion({
           )}
         </div>
       )}
-      <header>
+      <header
+        data-canvas-controls=""
+        title={
+          response && page === session.state
+            ? "Double-click to edit plot settings"
+            : undefined
+        }
+        onDoubleClick={(e) => {
+          if (
+            response &&
+            page === session.state &&
+            !e.shiftKey &&
+            !(e.target as Element).closest("button")
+          ) {
+            e.stopPropagation();
+            setEditor(session.document);
+          }
+        }}
+      >
         <span>
           {plot.view?.designs ? (
             "Design comparison"
@@ -560,7 +579,15 @@ export function CurveRegion({
               {displayWorksheetValue(designs[0].result, displayUnit)}
             </button>
           ) : (
-            output?.name || "?"
+            <>
+              {output?.name || "?"}
+              {response && designs[0] && (
+                <span className="er-plot-value">
+                  {" = "}
+                  {displayWorksheetValue(designs[0].result, displayUnit)}
+                </span>
+              )}
+            </>
           )}{" "}
           {!plot.view?.designs && (
             <>
@@ -1097,17 +1124,19 @@ export function CurveRegion({
         )}
       {response && !linked && (
         <div className="er-plot-readout">
-          {hasValues &&
-            (liveInput !== undefined
-              ? liveInput
-                ? "Drag to explore live design"
-                : "Input outside live controls"
-              : previewOnRelease
-                ? "Drag to preview only"
-                : "Drag to edit · Release applies")}
-          {(!quiet || scrub.moving) &&
-            guide !== undefined &&
-            ` · ${input?.name} = ${inputUnit?.format(guide) ?? format(guide)}`}{" "}
+          <span className="er-plot-instructions">
+            {hasValues &&
+              (liveInput !== undefined
+                ? liveInput
+                  ? "Drag to explore live design"
+                  : "Input outside live controls"
+                : previewOnRelease
+                  ? "Drag to preview only"
+                  : "Drag to edit · Release applies")}
+            {(!quiet || scrub.moving) &&
+              guide !== undefined &&
+              ` · ${input?.name} = ${inputUnit?.format(guide) ?? format(guide)}`}{" "}
+          </span>
           {compare && comparisonContext && (
             <span>
               Original {coloredComparison ? "(dashed)" : <i />}{" "}

@@ -55,6 +55,7 @@ export type LiveControls = {
   scrub: (id: string, base: Scrub) => Scrub | undefined;
 };
 export type LiveAttention = {
+  adjusting?: string;
   linked?: { region: string; panel: string; coordinates: Values };
   problem?: string;
   source?: string;

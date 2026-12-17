@@ -17,6 +17,8 @@ export type LiveJob = {
 };
 export type Cell = {
   score: number | null;
+  scores: (number | null)[];
+  margins: (number | null)[];
   match: boolean;
   pass: boolean | null;
   inputs: LiveRequest["inputs"];
@@ -71,6 +73,23 @@ self.onmessage = ({ data }: MessageEvent<LiveJob | Reuse>) => {
         index,
         {
           score: point.scores[goal],
+          scores: point.scores,
+          // The evaluator emits every case in requirement order. Omit the
+          // margin if even one case is unresolved, including under stress.
+          margins: problem.space.requirements.map((id, j) => {
+            let least = Infinity;
+            for (const c of point.cases) {
+              const check = c.checks[j];
+              if (
+                check?.id !== id ||
+                check.margin == null ||
+                check.pass == null
+              )
+                return null;
+              least = Math.min(least, check.margin);
+            }
+            return Number.isFinite(least) ? least : null;
+          }),
           pass: point.pass,
           match,
           inputs: point.inputs,

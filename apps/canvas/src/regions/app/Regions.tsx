@@ -1,6 +1,14 @@
 import type { CanvasLink } from "../renderers/LinkedProbe";
 import { SearchActions } from "../renderers/CanvasSearch";
-import { editCanvasSearch, type SearchEdit } from "../canvasSearchEdits";
+import { useCanvasRelations } from "./useCanvasRelations";
+import { SeekOnCanvas, type SearchMetric } from "../renderers/SeekOnCanvas";
+import { ProposedSearch } from "../renderers/ProposedSearch";
+import "../styles/studyAttention.css";
+import {
+  editCanvasSearch,
+  placeCanvasView,
+  type SearchEdit,
+} from "../canvasSearchEdits";
 import { CandidateLinks } from "../renderers/CandidateLink";
 import { useCandidateShelf } from "./useCandidateShelf";
 import { CandidateShelf } from "../renderers/CandidateShelf";
@@ -534,11 +542,17 @@ export default function Regions({
     source?: string;
     selection: string[];
   }>();
+  const [seek, setSeek] = useState<SearchMetric>();
   const [canvasLink, setCanvasLink] = useState<CanvasLink>();
+  const canvasProbes = useRef(new Map<string, CanvasLink>());
   const searches = useRef(new Map<string, Map<string, LiveAttention>>());
   const activePanel = useRef(new Map<string, string>());
   const searchAttention = () => {
-    const id = searchFocus.current ?? linked?.source.region;
+    const focused = document.activeElement
+      ?.closest(".cs-search")
+      ?.closest<HTMLElement>("[data-region-id]")?.dataset.regionId;
+    const id =
+      searchFocus.current ?? focused ?? linked?.source.region ?? selected;
     if (!id) return;
     if (linked?.source.region === id)
       return searches.current.get(id)?.get(linked.source.panel);
@@ -4593,36 +4607,11 @@ export default function Regions({
       setMessage((error as Error).message);
     }
   }
-  const placeLiveView = (view: LiveView, beside?: string) => {
-    const frames = readCanvasFrames();
-    const source = beside && frames.find((f) => f.id === beside);
-    const intersects = (at: Point, f: CanvasFrame) =>
-      at.x < f.x + f.width + 24 &&
-      at.x + view.width + 24 > f.x &&
-      at.y < f.y + f.height + 32 &&
-      at.y + view.height + 32 > f.y;
-    if (source) {
-      const choices = [
-        { x: source.x + source.width + 40, y: source.y },
-        { x: source.x - view.width - 40, y: source.y },
-        { x: source.x, y: source.y + source.height + 40 },
-      ];
-      const nearby = choices.find(
-        (pos) => pos.x >= 0 && !frames.some((f) => intersects(pos, f)),
-      );
-      if (nearby) return nearby;
-    }
-    const at = source
-      ? { x: source.x + source.width + 40, y: source.y }
-      : {
-          x: viewportScroll(canvas.current).x / zoom + 80,
-          y: viewportScroll(canvas.current).y / zoom + 110,
-        };
-    for (const f of frames.sort((a, b) => a.y - b.y)) {
-      if (intersects(at, f)) at.y = f.y + f.height + 40;
-    }
-    return at;
-  };
+  const placeLiveView = (view: LiveView, beside?: string) =>
+    placeCanvasView(readCanvasFrames(), view, beside, {
+      x: viewportScroll(canvas.current).x / zoom + 80,
+      y: viewportScroll(canvas.current).y / zoom + 110,
+    });
   const focusCreatedObject = (id: string, compareWith?: string) => {
     setCanvasSelection([]);
     setSelected(id);
@@ -4842,6 +4831,54 @@ export default function Regions({
     selectionBounds && showSelectionTools && canvasSelection.length === 1
       ? canvasSelection[0]
       : undefined;
+  useCanvasRelations(
+    canvas,
+    page,
+    canvasSelection[0] ?? selected ?? linked?.source.region,
+    !editing &&
+      !gestureActive &&
+      !dashboard &&
+      !systemActive &&
+      overlay === "none" &&
+      !agentPreview &&
+      areaCanvasVisible,
+    hierarchy.scope,
+  );
+  const searchesSelected =
+    canLink &&
+    canvasSelection.length > 1 &&
+    canvasSelection.every((id) => {
+      const view = page.regions.find((r) => r.id === id)?.liveView;
+      return view?.panels.length === 1 && view.panels[0].kind === "search";
+    });
+  function linkSelected() {
+    const [source, ...rest] = canvasSelection.map((id) =>
+      canvasProbes.current.get(id),
+    );
+    if (!source || rest.some((item) => !item)) {
+      setMessage("Bring the selected searches into view to load their probes.");
+      return;
+    }
+    const ids = Object.keys(source.source.coordinates);
+    if (
+      !ids.length ||
+      rest.some(
+        (item) =>
+          item &&
+          (ids.length !== Object.keys(item.source.coordinates).length ||
+            !ids.every((id) => Object.hasOwn(item.source.coordinates, id))),
+      )
+    ) {
+      setMessage(
+        "Choose the same held axes on each search to compare their probes.",
+      );
+      return;
+    }
+    setCanvasLink(source);
+    fitSelection(canvasSelection, true);
+    setSelected(source.source.region);
+    setCanvasSelection([]);
+  }
   const quickPlot = single && page.plots.find((plot) => plot.id === single);
   const quickContext = quickPlot
     ? commandContextFor(quickPlot.output, {
@@ -4849,7 +4886,7 @@ export default function Regions({
         kind: "plot",
         view: quickPlot.id,
       })
-    : single && page.regions.some((r) => r.id === single)
+    : single && page.regions.some((r) => r.id === single && !r.liveView)
       ? commandContextFor(single)
       : undefined;
   const quickCommands = quickContext
@@ -6284,6 +6321,9 @@ export default function Regions({
                   value={{
                     compact: zoomBand(zoom) === "overview",
                     commit: commitSearch,
+                    probes: canvasProbes.current,
+                    seek: seek?.region === selected ? seek : undefined,
+                    arrived: () => setSeek(undefined),
                     link: linked,
                     setLink: canLink ? setCanvasLink : undefined,
                     inspect: (id, panel, attention, active) => {
@@ -8059,6 +8099,13 @@ export default function Regions({
                         }
                       />
                     ))}
+                    {agentPreview && !systemActive && (
+                      <ProposedSearch
+                        page={page}
+                        proposal={agentPreview}
+                        scope={hierarchy.scope}
+                      />
+                    )}
                     <WorksheetLayer
                       pinned={pinnedResults}
                       followNarrative={(id) =>
@@ -9062,6 +9109,36 @@ export default function Regions({
                       commandSubject(quickContext)
                     : `${selectedFrames.length} selected`}
                 </span>
+                {single &&
+                  canLink &&
+                  ["constraint", "equation", "quantity"].includes(
+                    accepted.kinds[single],
+                  ) && (
+                    <SeekOnCanvas
+                      page={page}
+                      metric={single}
+                      check={accepted.kinds[single] === "constraint"}
+                      seek={(destination) => {
+                        setSelected(destination.region);
+                        setAreaSelection(destination.region);
+                        setCanvasSelection([]);
+                        setSeek(destination);
+                        void revealCanvasObject(
+                          destination.region,
+                          undefined,
+                          true,
+                        );
+                      }}
+                    />
+                  )}
+                {searchesSelected && (
+                  <button
+                    title="Compare all compatible plots using the first selected cursor"
+                    onClick={linkSelected}
+                  >
+                    <GitCompareArrows size={14} /> Compare probes
+                  </button>
+                )}
                 {quickContext
                   ? quickCommands.map((command) => (
                       <button

@@ -2107,7 +2107,44 @@ Select a worksheet equation, input or plot and choose **Plot search**. Manifold 
 
 Use the plot’s **Ask agent** action to include the working search in context. Agents inspect the saved panel with `inspect_canvas` and `liveView: {id, panel}`, replay its request with `designExplorer`, and use `saveDiscovery` with `createLiveView` or `setLiveView` for durable changes. An independent branch adds `saveEngineeringProblem` and the source request in `view.parent`. Share the native workspace for these plots. Standalone HTML reports omit the problem definitions required to solve them.
 
+### Follow a value through the canvas
+
+Hover over a worksheet row, model, plot or live view to highlight its sources
+and the objects that use it. Select to keep the highlights when you move back
+to the paper. Live views with a shared source are marked. Check highlights
+reflect the saved worksheet. These relationships describe connections.
+They do not measure the size of an effect.
+
+Hover, focus or select a card to reveal its tools. Select a live view by its
+title. Double-click the title to edit the layout, or double-click the header
+of a response plot to change plot settings. Press Enter on a focused
+worksheet model to open its contents.
+
+### Seek a constraint margin or objective
+
+Select a worksheet check and choose **Seek margin**, or select a study
+objective and choose **Seek score**. If several plots use the same metric,
+choose one by name. On the plot itself, click the sample count to open
+**Goals and checks** and choose a metric.
+
+Drag the slider through sampled points in order of score or worst check
+margin. The plot skips unresolved samples for that metric. The selected
+point changes only the displayed axes. Auto inputs solve again at the
+probe budget, so the resulting value can differ from the sample.
+**Set limit** uses the probe score as a draft limit. Escape closes these
+controls. **Save** or **Branch** keeps the trial. Check formulas stay intact.
+
 ### Compare a point across the canvas
+
+Select a search title, Shift-click the other search titles and choose
+**Compare probes**. This starts **Link canvas** from the first selection and
+frames the chosen plots together. Every compatible search can follow it.
+This shortcut works with one search panel per card.
+
+Ask the agent to branch a saved search to test different assumptions.
+In **Proposed** review you can probe the alternative beside its source.
+**Current** hides the preview. **Apply edit** accepts the exact proposed
+point, excluding any temporary probe moves. One Undo removes the branch.
 
 Choose **Link canvas** on a search plot and move its round cursor. Compatible plots show a square at the same coordinates. The readout by the square is the receiving plot's score at the linked point. Its round cursor and main score stay where you left them. **Use point** moves the receiving cursor to the shared coordinates. **Save** keeps that trial.
 

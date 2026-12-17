@@ -1,3 +1,4 @@
+import type { SearchMetric } from "./SeekOnCanvas";
 import { useLinkedProbe, LinkedProbe, type CanvasLink } from "./LinkedProbe";
 import {
   createContext,
@@ -35,6 +36,8 @@ import type { DiscoveryView } from "../savedDiscovery";
 import { sameJson } from "../immutableJson";
 import { branchContext, inheritView } from "../liveBranches";
 import { useLiveDiscovery } from "./useLiveDiscovery";
+import { SearchAdjustment } from "./SearchAdjustment";
+import { project } from "../worksheetProjection";
 import { CanvasDrivers } from "./CanvasDrivers";
 import { CanvasSearchField } from "./CanvasSearchField";
 import {
@@ -50,6 +53,9 @@ import "../styles/canvasSearch.css";
 export const SearchActions = createContext<
   | {
       compact: boolean;
+      probes: Map<string, CanvasLink>;
+      seek?: SearchMetric;
+      arrived: () => void;
       link?: CanvasLink;
       setLink?: React.Dispatch<React.SetStateAction<CanvasLink | undefined>>;
       commit: (edit: SearchEdit) => void;
@@ -155,7 +161,15 @@ function Experiment({
   const actions = useContext(SearchActions);
   const [request, set] = useState(live);
   const [view, frame] = useState(initial);
+  const [adjusting, adjust] = useState<string>();
   const [drivers, open] = useState<string>();
+  const seek = actions?.seek;
+  useEffect(() => {
+    if (!seek || seek.region !== region || seek.panel !== panel.id) return;
+    open(undefined);
+    adjust(seek.metric);
+    actions?.arrived();
+  }, [seek, region, panel.id]);
   const [error, report] = useState("");
   const { inputs, objective } = request;
   const { variables, goals, workerPage } = setup;
@@ -235,15 +249,16 @@ function Experiment({
       report((e as Error).message);
     }
   }
-  function target(value?: number) {
+  function target(value?: number, id = objective) {
     if (
       value !== undefined &&
-      (!Number.isFinite(value) || (goal.mode === "target" && value < 0))
+      (!Number.isFinite(value) ||
+        (goals.find((g) => g.id === id)?.mode === "target" && value < 0))
     )
       return;
     const limits = { ...request.limits };
-    if (value === undefined) delete limits[objective];
-    else limits[objective] = value;
+    if (value === undefined) delete limits[id];
+    else limits[id] = value;
     set({ ...request, limits });
   }
   function axis(slot: number, id: string) {
@@ -331,6 +346,14 @@ function Experiment({
         : undefined,
     [page, region, panel, controls, point, problem, sharedAxes, score, goal],
   );
+  const probes = actions?.probes;
+  useLayoutEffect(() => {
+    if (!probes || !projection || !region) return;
+    probes.set(region, projection);
+    return () => {
+      if (probes.get(region) === projection) probes.delete(region);
+    };
+  }, [probes, region, projection]);
   useLayoutEffect(() => {
     if (linked && setLink) setLink(projection);
   }, [linked, projection, setLink]);
@@ -360,6 +383,7 @@ function Experiment({
   }, [region, linked, coordinates, problem, request, view]);
   const reading = useLinkedProbe(workerPage, problem, peer?.request);
   const attention: LiveAttention = {
+    ...(adjusting && { adjusting }),
     ...(link && (linked || peer) && { linked: link.source }),
     problem: problem.id,
     entry: panel.entry,
@@ -381,10 +405,11 @@ function Experiment({
     return () => {
       actions.inspect(region, panel.id, undefined);
     };
-  }, [request, view, page, region, actions]);
+  }, [request, view, page, region, actions, adjusting]);
   return (
     <div
       className="cs-search"
+      data-dirty={dirty || undefined}
       data-linked={linked ? "source" : peer ? "peer" : undefined}
       data-compact={actions?.compact || undefined}
       onPointerDownCapture={inspect}
@@ -392,6 +417,9 @@ function Experiment({
       onKeyDown={(e) => {
         if (e.key === "Escape" && drivers !== undefined) {
           open(undefined);
+          e.preventDefault();
+        } else if (e.key === "Escape" && adjusting) {
+          adjust(undefined);
           e.preventDefault();
         } else if (e.key === "Escape" && link) {
           setLink?.(undefined);
@@ -465,16 +493,28 @@ function Experiment({
             onChange={(e) => target(e.target.valueAsNumber)}
           />
         )}
-        <span
+        <button
+          aria-label="Goals and checks"
+          aria-expanded={!!adjusting}
+          onClick={() =>
+            adjust(
+              adjusting
+                ? undefined
+                : (problem.space.requirements[0] ?? objective),
+            )
+          }
           className="cs-count"
           title={
             perCell +
-            " trials at most per sample. Sampled matches are not a guarantee."
+            " trials at most per sample · " +
+            request.budget +
+            " at probe. Seek by score or check margin. Sampled matches are not a guarantee."
           }
         >
           {x ? passing.length + " / " + samples.length + " pass" : "Auto"}
           {x && samples.length < side ** axes.length && " …"}
-        </span>
+          <ChevronDown size={12} />
+        </button>
       </div>
       <div className="cs-plot" onPointerDown={() => open(undefined)}>
         {y ? (
@@ -513,6 +553,17 @@ function Experiment({
           </button>
         )}
       </div>
+      {adjusting && (
+        <SearchAdjustment
+          {...{ goals, point, request, cells, target }}
+          texts={project(page).texts}
+          requirements={problem.space.requirements}
+          metric={adjusting}
+          field={field?.field}
+          choose={adjust}
+          move={(inputs) => set({ ...request, inputs })}
+        />
+      )}
       {peer && link ? (
         peer.request ? (
           <LinkedProbe
@@ -528,28 +579,33 @@ function Experiment({
           </div>
         )
       ) : (
+        !adjusting &&
         (comparison.panel ??
-        (x && (
-          <div className="cs-summary">
-            <span>
-              {problem.space.cases.length + 1}{" "}
-              {problem.space.cases.length ? "cases" : "case"}
-              {request.stress && " · Stress on"}
-            </span>
-            {reference != null ? (
-              <span>
-                Pin {fmt(reference)} {goal.unit}
-                {score != null && " · Δ " + fmt(score - reference)}
-              </span>
-            ) : request.free.length > 0 ? (
-              <span>
-                Up to {perCell} trials per sample · {request.budget} at probe
-              </span>
-            ) : (
-              <span>Green samples meet checks and limits</span>
-            )}
-          </div>
-        )))
+          (x && (
+            <div className="cs-summary">
+              {reference == null ? (
+                <>
+                  <span>
+                    {vals.length
+                      ? "Sampled " + goal.name
+                      : samples.length
+                        ? "No resolved scores"
+                        : "Sampling…"}
+                  </span>
+                  {!!vals.length && (
+                    <span>
+                      {fmt(low)} – {fmt(high)} {goal.unit}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span>
+                  Pin {fmt(reference)} {goal.unit}
+                  {score != null && " · Δ " + fmt(score - reference)}
+                </span>
+              )}
+            </div>
+          )))
       )}
       <div className="cs-line">
         <button
@@ -623,6 +679,21 @@ function Experiment({
         )}
       </div>
       <div className="cs-tools">
+        <span className="cs-rest" aria-hidden="true">
+          <span>
+            {problem.space.cases.length + 1}{" "}
+            {problem.space.cases.length ? "cases" : "case"}
+            {request.stress && " · Stress on"}
+            {!!request.free.length && " · " + request.free.length + " Auto"}
+            {view.paused && " · Paused"}
+          </span>
+          {linked && (
+            <span>
+              <Link2 size={13} /> Linked
+            </span>
+          )}
+          {dirty && <span>Unsaved trial</span>}
+        </span>
         <button
           aria-label="Drivers"
           aria-pressed={drivers !== undefined}
@@ -635,7 +706,12 @@ function Experiment({
         {request.free.length > 0 && (
           <button
             className="cs-auto"
-            title="Adjust automatically solved inputs"
+            title={
+              "Adjust automatically solved inputs · " +
+              (problem.space.cases.length + 1) +
+              " cases" +
+              (request.stress ? " · Stress on" : "")
+            }
             onClick={() => open(request.free[0])}
           >
             {request.free.length} Auto
@@ -712,7 +788,11 @@ function Experiment({
             pin={view.pin}
             initial={drivers}
             close={() => open(undefined)}
-            branch={(settings, live) => commit("fork", { settings, live })}
+            branch={
+              actions && origin
+                ? (settings, live) => commit("fork", { settings, live })
+                : undefined
+            }
           />
           {error && <span role="alert">{error}</span>}
         </div>

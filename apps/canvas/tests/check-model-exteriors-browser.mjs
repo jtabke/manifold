@@ -37,6 +37,21 @@ await withCanvasBrowser(async (browser) => {
   const menu = card.getByRole("dialog", { name: "Model appearance Span" });
   const state = async () => (await readWorkspace(page)).page;
   const before = await state();
+  // No tool row obscures a resting title. Hover and keyboard focus reveal
+  // the same actions without pushing down the values or the check.
+  const tools = card.locator(".nm-header-actions");
+  await expect(tools).toHaveCSS("opacity", "0");
+  const result = button("Inspect model output b");
+  await expect(result).toContainText("8 m");
+  const reading = await result.boundingBox();
+  await card.hover();
+  await expect(tools).toHaveCSS("opacity", "1");
+  expect(await result.boundingBox()).toEqual(reading);
+  await page.mouse.move(5, 5);
+  await expect(tools).toHaveCSS("opacity", "0");
+  await card.focus();
+  await expect(tools).toHaveCSS("opacity", "1");
+  expect(await state()).toEqual(before);
   const open = async () => {
     await card.hover();
     await button("Model options Span").click();
@@ -133,5 +148,7 @@ await withCanvasBrowser(async (browser) => {
   await expect(card).toHaveAttribute("data-folded", "true");
   await undo();
   await expect(response).toBeVisible();
+  await card.press("Enter");
+  await expect(page.locator(`[data-region-id="${x}"]`)).toBeVisible();
   expect(errors).toEqual([]);
 });

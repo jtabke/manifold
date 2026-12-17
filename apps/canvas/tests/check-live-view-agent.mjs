@@ -119,6 +119,11 @@ try {
       (p) => p.properties.kind.enum.includes("search") && p.properties.entry,
     ),
   );
+  assert.match(
+    cap.canvas.investigations.designExplorer,
+    /attention.liveDesign.adjusting/,
+  );
+  const check = s.state.regions.find((r) => r.text === "power <= 24 W").id;
   const live = {
     inputs: { [supply]: 12, [resistance]: 8 },
     free: [],
@@ -139,7 +144,7 @@ try {
           { id: resistance, low: 6, high: 10, steps: 3 },
         ],
         objective: { id: power, mode: "max" },
-        requirements: [],
+        requirements: [check],
         cases: [],
       },
     },
@@ -177,6 +182,24 @@ try {
     },
   );
   const ids = created.result.aliases;
+  assert.equal(schema.properties.relatedTo.type, "string");
+  assert.match(cap.canvas.relatedTo, /dependents/);
+  const trace = async (relatedTo, extra = {}) =>
+    (await request("inspect_canvas", { relatedTo, ...extra })).relations;
+  const sources = (await trace(ids.card)).items;
+  assert(sources.some((row) => row.id === supply && row.role === "source"));
+  assert(sources.some((row) => row.id === plot && row.role === "peer"));
+  assert(
+    (await trace(supply)).items.some(
+      (row) => row.id === ids.card && row.role === "dependent",
+    ),
+  );
+  assert.deepEqual(
+    (await trace(ids.card, { offset: 1, limit: 1 })).items,
+    sources.slice(1, 2),
+  );
+  await assert.rejects(trace("missing-region"));
+  await assert.rejects(trace({ id: plot }));
   const savedSearch = await inspect({ id: ids.card, panel: "trial" });
   assert.equal(savedSearch.search.entry.view.parent.entry, ids.origin);
   assert.equal(savedSearch.search.entry.id, ids.trial);
@@ -185,6 +208,10 @@ try {
     savedSearch.inspect.args,
   );
   assert.equal(replay.designExplorer.live.point.scores[0], 12.5);
+  assert.equal(
+    replay.designExplorer.live.point.cases[0].checks[0].margin,
+    11.5,
+  );
   const originalState = s.state;
   assert.deepEqual(savedSearch.search.coordinates, {
     [resistance]: 8,
@@ -212,6 +239,21 @@ try {
   assert.deepEqual(linked.inspect.args.designExplorer.live, live);
   const linkedReplay = await request(linked.inspect.tool, linked.inspect.args);
   assert.equal(linkedReplay.designExplorer.live.point.scores[0], 18);
+  assert.equal(
+    linkedReplay.designExplorer.live.point.cases[0].checks[0].margin,
+    6,
+  );
+  const adjust = (limits) =>
+    request("inspect_canvas", {
+      designExplorer: {
+        problem: ids.study,
+        live: { ...live, limits },
+      },
+    });
+  const limited = await adjust({ [power]: 19 });
+  assert.equal(limited.designExplorer.live.match, false);
+  assert.equal(limited.designExplorer.live.point.pass, true);
+  await assert.rejects(adjust({ [check]: 0 }));
   for (const coordinates of [
     {},
     null,
