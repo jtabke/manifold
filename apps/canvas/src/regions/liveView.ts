@@ -1,3 +1,9 @@
+import {
+  type ArchitectureMatrixSpec,
+  type CrossoverSpec,
+  validateCrossoverSpec,
+  validateMatrixSpec,
+} from "./architectureTrade.ts";
 import { sameJson } from "./immutableJson.ts";
 import type { Page } from "./document.ts";
 import { readCsv } from "./dataSources.ts";
@@ -20,6 +26,8 @@ export type LivePanel = { id: string; title?: string; span?: number } & (
       source: string;
     }
   | { kind: "search"; source: string; entry?: string }
+  | { kind: "crossover"; crossover: CrossoverSpec }
+  | { kind: "matrix"; matrix: ArchitectureMatrixSpec }
   | { kind: "custom"; query: LiveQuery; visual: CustomVisualSpec }
   | {
       kind: "table" | "scatter" | "line" | "bar";
@@ -65,6 +73,56 @@ const panelSchema = (
   required: ["id", "kind", required],
   properties: { ...panelBase, kind: { enum: kinds }, ...properties },
 });
+const crossoverSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["sweepId", "low", "high", "metricId", "series"],
+  properties: {
+    sweepId: idSchema,
+    low: { type: "number" },
+    high: { type: "number" },
+    steps: { type: "integer", minimum: 5, maximum: 41 },
+    metricId: idSchema,
+    goalTarget: { type: "number" },
+    higherIsBetter: { type: "boolean" },
+    series: {
+      type: "array",
+      minItems: 2,
+      maxItems: 8,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "label"],
+        properties: {
+          id: idSchema,
+          label: titleSchema,
+          problemId: idSchema,
+          variant: {
+            type: "object",
+            additionalProperties: false,
+            required: ["modelId", "variantId"],
+            properties: { modelId: idSchema, variantId: idSchema },
+          },
+          overrides: {
+            type: "object",
+            additionalProperties: { type: "number" },
+          },
+        },
+      },
+    },
+  },
+};
+const matrixSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["problemId"],
+  properties: {
+    problemId: idSchema,
+    includeStudies: { type: "boolean" },
+    includeVariants: { type: "boolean" },
+    includeCatalog: { type: "boolean" },
+  },
+};
 export const liveViewSchema = {
   type: "object",
   additionalProperties: false,
@@ -86,6 +144,12 @@ export const liveViewSchema = {
             { source: idSchema, entry: idSchema },
             "source",
           ),
+          panelSchema(
+            ["crossover"],
+            { crossover: crossoverSchema },
+            "crossover",
+          ),
+          panelSchema(["matrix"], { matrix: matrixSchema }, "matrix"),
           panelSchema(["table"], { query: liveQuerySchema }, "query"),
           {
             ...panelSchema(
@@ -185,9 +249,21 @@ export function viewFromSelection(
 export function liveViewReferences(view: LiveView) {
   return [
     ...new Set(
-      view.panels.flatMap((p) =>
-        "query" in p ? queryReferences(p.query) : [p.source],
-      ),
+      view.panels.flatMap((p) => {
+        if ("query" in p) return queryReferences(p.query);
+        if (p.kind === "crossover")
+          return [
+            p.crossover.sweepId,
+            p.crossover.metricId,
+            ...p.crossover.series.flatMap((s) => [
+              ...(s.problemId ? [s.problemId] : []),
+              ...(s.variant ? [s.variant.modelId] : []),
+              ...Object.keys(s.overrides ?? {}),
+            ]),
+          ];
+        if (p.kind === "matrix") return [p.matrix.problemId];
+        return [p.source];
+      }),
     ),
   ];
 }
@@ -226,7 +302,17 @@ export function validateLiveView(
     sources = new Set<string>();
   for (const panel of view.panels) {
     const common = ["id", "title", "kind", "span"];
-    fields(panel, [...common, "source", "entry", "query", "x", "y", "visual"]);
+    fields(panel, [
+      ...common,
+      "source",
+      "entry",
+      "crossover",
+      "matrix",
+      "query",
+      "x",
+      "y",
+      "visual",
+    ]);
     if (
       !validName(panel.id) ||
       used.has(panel.id) ||
@@ -264,6 +350,12 @@ export function validateLiveView(
         !problem.discoveries?.some((e) => e.id === panel.entry)
       )
         throw Error("Choose an existing discovery in this problem.");
+    } else if (panel.kind === "crossover") {
+      fields(panel, [...common, "crossover"]);
+      validateCrossoverSpec(page, panel.crossover, structuralOnly);
+    } else if (panel.kind === "matrix") {
+      fields(panel, [...common, "matrix"]);
+      validateMatrixSpec(page, panel.matrix, structuralOnly);
     } else if ("query" in panel) {
       const table = panel.kind === "table";
       const custom = panel.kind === "custom";
@@ -372,6 +464,22 @@ export function remapLiveView(
         panel.source = next(panel.source);
         if (panel.entry !== undefined) panel.entry = next(panel.entry);
       }
+    } else if (panel.kind === "crossover") {
+      panel.crossover.sweepId = next(panel.crossover.sweepId);
+      panel.crossover.metricId = next(panel.crossover.metricId);
+      for (const s of panel.crossover.series) {
+        if (s.problemId !== undefined && typeof mapping === "function")
+          s.problemId = next(s.problemId);
+        if (s.variant) s.variant.modelId = next(s.variant.modelId);
+        if (s.overrides) {
+          const mapped: Record<string, number> = {};
+          for (const [k, v] of Object.entries(s.overrides)) mapped[next(k)] = v;
+          s.overrides = mapped;
+        }
+      }
+    } else if (panel.kind === "matrix") {
+      if (typeof mapping === "function")
+        panel.matrix.problemId = next(panel.matrix.problemId);
     } else if ("source" in panel) panel.source = next(panel.source);
     else {
       const q = panel.query;

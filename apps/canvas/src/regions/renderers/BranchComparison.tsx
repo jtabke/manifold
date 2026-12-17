@@ -5,13 +5,17 @@ import {
   branchReplay,
   type BranchParent,
 } from "../branchComparison";
-import { designSpaceOptions } from "../designSpaceInputs";
+import {
+  branchDeltaPills,
+  branchDeltas,
+  branchDeltaSummary,
+} from "../branchDeltas";
 import type { Page } from "../document";
 import type { EngineeringProblem } from "../engineeringProblems";
 import { sameJson } from "../immutableJson";
 import type { LiveRequest } from "../liveDesign";
 import type { LiveJob } from "../liveDesign.worker";
-import { display, fmt } from "./designFormatting";
+import { fmt } from "./designFormatting";
 import { useLiveProbe, useLiveField } from "./liveDesignWork";
 import "../styles/branchComparison.css";
 
@@ -74,61 +78,10 @@ export function changes(
   original: EngineeringProblem,
   problem: EngineeringProblem,
 ) {
-  const available = designSpaceOptions(page);
-  const labels = new Map(available.inputs.map((a) => [a.id, a]));
-  const lines: string[] = [];
-  const before = original.space,
-    after = problem.space;
-  for (const v of after.variables) {
-    const a = labels.get(v.id);
-    if (!a) continue;
-    const old = before.variables.find((b) => b.id === v.id);
-    if (old && old.low === v.low && old.high === v.high) continue;
-    const range = (r: typeof v) =>
-      display(r.low, a) + " – " + display(r.high, a);
-    lines.push(
-      a.name + " · " + (old ? range(old) : "Fixed") + " → " + range(v),
-    );
-  }
-  const matched = new Set<(typeof before.cases)[number]>();
-  for (const [i, c] of after.cases.entries()) {
-    const old =
-      before.cases.find((o) => o.name === c.name) ??
-      (before.cases.length === after.cases.length &&
-      !after.cases.some((o) => o.name === before.cases[i].name)
-        ? before.cases[i]
-        : undefined);
-    if (!old) {
-      lines.push(c.name + " · Added case");
-      continue;
-    }
-    matched.add(old);
-    if (old.name !== c.name) lines.push(old.name + " → " + c.name);
-    for (const id of new Set([
-      ...Object.keys(c.inputs),
-      ...Object.keys(old.inputs),
-    ])) {
-      if (c.inputs[id] === old.inputs[id]) continue;
-      const a = labels.get(id);
-      if (!a) continue;
-      const value = (v?: number) =>
-        v === undefined ? "Worksheet" : display(v, a);
-      lines.push(
-        c.name +
-          " · " +
-          a.name +
-          " " +
-          value(old.inputs[id]) +
-          " → " +
-          value(c.inputs[id]),
-      );
-    }
-  }
-  for (const c of before.cases) {
-    if (!matched.has(c)) lines.push(c.name + " · Removed case");
-  }
-  return lines;
+  return branchDeltaSummary(page, original, problem);
 }
+
+export type EnvelopeSegment = [[number, number], [number, number]];
 
 export function useBranchComparison({
   page,
@@ -148,10 +101,12 @@ export function useBranchComparison({
   );
   const original =
     reference && "original" in reference ? reference.original : undefined;
-  const differences = useMemo(
-    () => (original ? changes(page, original, problem) : []),
+  const deltas = useMemo(
+    () => (original ? branchDeltas(page, original, problem) : []),
     [original, page, problem],
   );
+  const pills = useMemo(() => branchDeltaPills(deltas), [deltas]);
+  const differences = useMemo(() => deltas.map((d) => d.detail), [deltas]);
   const replay = useMemo(
     () => source && branchReplay(page, problem, request, source),
     [page, problem, request, source],
@@ -182,6 +137,54 @@ export function useBranchComparison({
     return map.cells.flatMap((c) =>
       c?.match ? [[c.inputs[x.id], c.inputs[y.id]] as [number, number]] : [],
     );
+  }, [map, job]);
+  // Outline the parent's feasible footprint edges in axis coordinates so
+  // branches show how much design room an assumption change opened up.
+  const overlayEnvelope = useMemo<EnvelopeSegment[] | undefined>(() => {
+    if (!map || !job || map.error) return;
+    const { size, axes } = job.field;
+    if (axes.length !== 2 || size < 2) return;
+    const [ax, ay] = axes;
+    const last = size - 1;
+    const at = (a: typeof ax, k: number) =>
+      a.low + (a.high - a.low) * (Math.max(0, Math.min(last, k)) / last);
+    const segments: EnvelopeSegment[] = [];
+    const hit = (col: number, row: number) =>
+      col >= 0 &&
+      col < size &&
+      row >= 0 &&
+      row < size &&
+      !!map.cells[row * size + col]?.match;
+    for (let row = 0; row < size; row++) {
+      for (let col = 0; col < size; col++) {
+        if (!hit(col, row)) continue;
+        const x0 = at(ax, col - 0.5);
+        const x1 = at(ax, col + 0.5);
+        const y0 = at(ay, row - 0.5);
+        const y1 = at(ay, row + 0.5);
+        if (!hit(col - 1, row))
+          segments.push([
+            [x0, y0],
+            [x0, y1],
+          ]);
+        if (!hit(col + 1, row))
+          segments.push([
+            [x1, y0],
+            [x1, y1],
+          ]);
+        if (!hit(col, row - 1))
+          segments.push([
+            [x0, y0],
+            [x1, y0],
+          ]);
+        if (!hit(col, row + 1))
+          segments.push([
+            [x0, y1],
+            [x1, y1],
+          ]);
+      }
+    }
+    return segments;
   }, [map, job]);
   if (!source || !reference || !replay) return {};
   if ("issue" in reference) return { panel: <small>{reference.issue}</small> };
@@ -252,5 +255,5 @@ export function useBranchComparison({
         ))}
     </section>
   );
-  return { panel, overlay };
+  return { panel, overlay, overlayEnvelope, deltas, pills, original };
 }

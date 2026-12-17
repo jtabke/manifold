@@ -43,6 +43,12 @@ export function canvasRelations(page: Page) {
         for (const key of space.requirements) bind(r.id, key);
         for (const variable of space.variables) bind(r.id, variable.id);
         for (const key of space.constants ?? []) bind(r.id, key);
+      } else if (panel.kind === "crossover") {
+        observe(r.id, panel.crossover.metricId);
+        bind(r.id, panel.crossover.sweepId);
+      } else if (panel.kind === "matrix") {
+        const space = problems.get(panel.matrix.problemId);
+        if (space) observe(r.id, space.objective.id);
       } else observe(r.id, panel.source);
     }
   }

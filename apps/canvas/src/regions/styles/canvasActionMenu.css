@@ -109,8 +109,28 @@
   width: 100%;
   height: 100%;
 }
+.cam-menu > svg .cam-orbit {
+  fill: color-mix(in srgb, var(--canvas-surface, #232029) 70%, transparent);
+  stroke: color-mix(
+    in srgb,
+    var(--canvas-border, #51465e) 82%,
+    var(--canvas-accent, #bb91ed)
+  );
+  stroke-width: 1;
+}
+.cam-menu > svg .cam-deadzone {
+  fill: var(--canvas-bg, #181a20);
+  stroke: var(--canvas-border, #51465e);
+  stroke-width: 1.25;
+}
+.cam-menu > svg .cam-beam {
+  stroke: var(--canvas-accent, #bb91ed);
+  stroke-width: 2;
+  stroke-linecap: round;
+  opacity: 0.92;
+}
 .cam-menu > svg path {
-  fill: var(--canvas-surface, #232029);
+  fill: color-mix(in srgb, var(--canvas-surface, #232029) 88%, black);
   stroke: var(--canvas-border, #51465e);
   stroke-width: 1;
   transition:
@@ -118,7 +138,11 @@
     stroke 80ms ease-out;
 }
 .cam-menu > svg path.is-active {
-  fill: var(--canvas-accent-tint, #493656);
+  fill: color-mix(
+    in srgb,
+    var(--canvas-accent, #bb91ed) 18%,
+    var(--canvas-bg, #181a20)
+  );
   stroke: var(--canvas-accent, #bb91ed);
   stroke-width: 2;
 }

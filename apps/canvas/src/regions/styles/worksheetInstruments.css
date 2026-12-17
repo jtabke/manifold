@@ -1,0 +1,382 @@
+/* Unified Graphite & Aurora Live Engineering Instruments for Worksheet Rows */
+.er-region:not(.is-editing):is(
+    [data-kind="quantity"],
+    [data-kind="equation"],
+    [data-kind="constraint"]
+  ) {
+  min-height: 44px;
+  padding: 6px 14px 6px 13px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--canvas-surface) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--canvas-border) 82%, transparent);
+  box-shadow: 0 2px 10px color-mix(in srgb, black 18%, transparent);
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    background 120ms ease;
+}
+
+.er-region:not(.is-editing)[data-kind="quantity"] {
+  border-left: 3px solid var(--canvas-accent);
+}
+
+.er-region:not(.is-editing)[data-kind="equation"] {
+  border-left: 3px solid
+    color-mix(in srgb, var(--canvas-accent) 45%, var(--canvas-border));
+}
+
+.er-region:not(.is-editing)[data-kind="constraint"] {
+  border-left: 3px solid var(--canvas-success);
+}
+
+.er-region:not(.is-editing)[data-kind="constraint"]:has(.er-condition.is-fail) {
+  border-left-color: var(--canvas-danger);
+  border-color: color-mix(
+    in srgb,
+    var(--canvas-danger) 42%,
+    var(--canvas-border)
+  );
+  background: color-mix(
+    in srgb,
+    var(--canvas-danger) 6%,
+    var(--canvas-surface)
+  );
+}
+
+.er-region:not(.is-editing):is(
+    [data-kind="quantity"],
+    [data-kind="equation"],
+    [data-kind="constraint"]
+  ):hover {
+  border-color: color-mix(
+    in srgb,
+    var(--canvas-accent) 55%,
+    var(--canvas-border)
+  );
+  box-shadow: 0 4px 16px color-mix(in srgb, black 26%, transparent);
+}
+
+.er-region:not(.is-editing).is-selected:is(
+    [data-kind="quantity"],
+    [data-kind="equation"],
+    [data-kind="constraint"]
+  ) {
+  border-color: var(--canvas-accent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--canvas-accent) 24%, transparent),
+    0 6px 20px color-mix(in srgb, black 30%, transparent);
+}
+
+/* Harmonized Typography: crisp math formula + tabular geometric telemetry pills */
+.er-region:not(.is-editing):is(
+    [data-kind="quantity"],
+    [data-kind="equation"],
+    [data-kind="constraint"]
+  )
+  .er-math-line {
+  gap: 14px;
+  min-height: 32px;
+  font-size: 19px;
+}
+
+.er-region:not(.is-editing):is(
+    [data-kind="quantity"],
+    [data-kind="equation"],
+    [data-kind="constraint"]
+  )
+  .er-result-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--canvas-bg) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--canvas-border) 88%, transparent);
+}
+
+.er-region:not(.is-editing):is(
+    [data-kind="quantity"],
+    [data-kind="equation"],
+    [data-kind="constraint"]
+  )
+  .er-result {
+  font-family: "DM Sans Variable", system-ui, sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.015em;
+  color: var(--canvas-text);
+}
+
+.er-region:not(.is-editing).is-selected .er-result {
+  color: var(--canvas-accent);
+}
+
+/* Inline Blender-style micro-scrubber pill & active search-range rail on inputs */
+.er-region:not(.is-editing) .er-worksheet-scrub {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  border-radius: 999px;
+  color: var(--canvas-accent);
+  background: color-mix(in srgb, var(--canvas-accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--canvas-accent) 34%, transparent);
+  opacity: 0.72;
+  transition:
+    opacity 120ms ease,
+    background 120ms ease;
+  &:hover {
+    opacity: 1;
+    background: color-mix(in srgb, var(--canvas-accent) 22%, transparent);
+  }
+}
+
+.er-input-rail {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 3px;
+  padding-inline: 2px;
+  font-size: 10px;
+  font-family: "DM Sans Variable", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--canvas-muted);
+}
+
+.er-input-rail-track {
+  position: relative;
+  flex: 1;
+  min-width: 72px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--canvas-muted) 22%, transparent);
+}
+
+.er-input-rail-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--canvas-accent) 45%, transparent),
+    var(--canvas-accent)
+  );
+}
+
+.er-input-rail-dot {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--canvas-accent);
+  border: 1.5px solid var(--canvas-bg);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--canvas-accent) 60%, transparent);
+}
+
+/* Live Horizontal Margin Gauge on Constraints */
+.er-margin-gauge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding-inline: 2px;
+  font-family: "DM Sans Variable", system-ui, sans-serif;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--canvas-muted);
+}
+
+.er-margin-track {
+  position: relative;
+  flex: 1;
+  min-width: 90px;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--canvas-muted) 20%, transparent);
+  overflow: hidden;
+}
+
+.er-margin-zero {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: color-mix(in srgb, var(--canvas-text) 55%, transparent);
+  z-index: 2;
+}
+
+.er-margin-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  transition: width 150ms ease;
+  &[data-pass="true"] {
+    left: 50%;
+    background: linear-gradient(
+      to right,
+      color-mix(in srgb, var(--canvas-success) 75%, transparent),
+      var(--canvas-success)
+    );
+  }
+  &[data-pass="false"] {
+    right: 50%;
+    background: linear-gradient(
+      to left,
+      color-mix(in srgb, var(--canvas-danger) 78%, transparent),
+      var(--canvas-danger)
+    );
+  }
+}
+
+/* Interactive Blender-style Output Signal Socket on right edge of equations & checks */
+.er-out-socket {
+  position: absolute;
+  right: -8px;
+  top: 50%;
+  transform: translateY(-50%) scale(0.82);
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--canvas-accent);
+  background: var(--canvas-bg);
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--canvas-accent) 22%, transparent);
+  opacity: 0;
+  cursor: crosshair;
+  z-index: 6;
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease,
+    background 120ms ease;
+  &:hover,
+  &:focus-visible {
+    opacity: 1;
+    transform: translateY(-50%) scale(1.12);
+    background: var(--canvas-accent);
+  }
+}
+
+.er-region:not(.is-editing):is(:hover, :focus-within, .is-selected)
+  > .er-out-socket {
+  opacity: 0.92;
+  transform: translateY(-50%) scale(1);
+}
+
+/* Subsystem Block polish for Calculation Groups */
+.cs-group {
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--canvas-border) 88%, transparent);
+  background: color-mix(in srgb, var(--canvas-surface) 38%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 5%, transparent);
+}
+
+/* Tactical Lenses extended to Worksheet Instruments */
+[data-canvas-lens="heat"] {
+  & .er-region[data-kind="constraint"]:has(.er-condition.is-fail) {
+    border-color: var(--canvas-danger);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--canvas-danger) 28%, transparent),
+      0 0 20px color-mix(in srgb, var(--canvas-danger) 25%, transparent);
+  }
+  & .er-region[data-kind="constraint"]:has(.er-condition.is-pass) {
+    border-color: color-mix(
+      in srgb,
+      var(--canvas-warning) 35%,
+      var(--canvas-border)
+    );
+  }
+  & .er-region[data-study-role="source"] {
+    border-left-color: var(--canvas-warning);
+    box-shadow: 0 0 0 1px
+      color-mix(in srgb, var(--canvas-warning) 35%, transparent);
+  }
+}
+
+[data-canvas-lens="concepts"] {
+  & .er-region:not(.is-editing)[data-kind="equation"] math {
+    opacity: 0.58;
+  }
+  & .er-region:not(.is-editing)[data-kind="equation"] .er-result {
+    font-size: 17px;
+    color: var(--canvas-success);
+  }
+}
+
+/* Live socket wire preview while dragging from an equation output socket */
+.cs-socket-wire {
+  fill: none;
+  stroke: var(--canvas-accent);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  animation: cs-flow-march 0.9s linear infinite;
+}
+
+/* Polymorphic Subsystem Block Variant Switcher */
+.nm-variants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 10px 4px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--canvas-border) 65%, transparent);
+}
+.nm-variant-pill {
+  border: 1px solid color-mix(in srgb, var(--canvas-border) 90%, transparent);
+  background: color-mix(in srgb, var(--canvas-surface) 80%, transparent);
+  color: var(--canvas-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+  &:hover {
+    color: var(--canvas-text);
+    border-color: color-mix(
+      in srgb,
+      var(--canvas-accent) 55%,
+      var(--canvas-border)
+    );
+  }
+  &[aria-pressed="true"] {
+    background: color-mix(
+      in srgb,
+      var(--canvas-accent) 18%,
+      var(--canvas-surface)
+    );
+    border-color: var(--canvas-accent);
+    color: var(--canvas-accent);
+    box-shadow: 0 0 0 1px
+      color-mix(in srgb, var(--canvas-accent) 25%, transparent);
+  }
+}
+.nm-variant-plus {
+  border-style: dashed;
+  color: var(--canvas-muted);
+}
+.nm-variant-add-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  & input {
+    width: 112px;
+    padding: 2px 6px;
+    font-size: 10.5px;
+    border-radius: 6px;
+    border: 1px solid var(--canvas-accent);
+    background: var(--canvas-bg);
+    color: var(--canvas-text);
+    outline: none;
+  }
+}

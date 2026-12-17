@@ -114,6 +114,15 @@ try {
   assert.ok(panels.some((p) => p.properties.kind.enum.includes("goal")));
   assert.match(cap.canvas.liveViews.search, /designExplorer/);
   assert.match(cap.canvas.liveViews.search, /coordinates/);
+  assert.match(cap.canvas.liveViews.search, /sharedInputs/);
+  assert.match(cap.canvas.liveViews.search, /levers/);
+  assert.match(cap.canvas.liveViews.search, /deltas/);
+  assert.equal(
+    schema.properties.liveView.properties.sharedInputs.additionalProperties
+      .type,
+    "number",
+  );
+  assert.equal(schema.properties.liveView.properties.levers.type, "boolean");
   assert(
     panels.some(
       (p) => p.properties.kind.enum.includes("search") && p.properties.entry,
@@ -235,8 +244,78 @@ try {
   await assert.rejects(inspect({ ...probe, panel: "auto" }));
   const linked = await inspect(probe);
   assert.deepEqual(linked.search.coordinates, probe.coordinates);
+  assert.deepEqual(linked.search.sharedInputs, probe.coordinates);
   assert.deepEqual(linked.search.entry, savedSearch.search.entry);
   assert.deepEqual(linked.inspect.args.designExplorer.live, live);
+  // Cross-axis sharedInputs projects onto the Auto panel even when the source
+  // includes resistance (which is Auto on panel "auto").
+  const crossLinked = await inspect({
+    id: ids.card,
+    panel: "auto",
+    sharedInputs: linked.search.sharedInputs,
+  });
+  assert.deepEqual(crossLinked.search.sharedMatch, {
+    matchedIds: [supply],
+    displayedIds: [supply],
+    partial: false,
+  });
+  assert.equal(crossLinked.inspect.args.designExplorer.live.inputs[supply], 12);
+  // Branch deltas and evaluated inverse levers are inspectable on search panels.
+  const branched = await apply({
+    operation: "branchSearch",
+    id: ids.card,
+    panel: "trial",
+    name: "Wider supply",
+    space: {
+      variables: [
+        { id: supply, low: 8, high: 24, steps: 4 },
+        { id: resistance, low: 6, high: 10, steps: 3 },
+      ],
+      objective: { id: power, mode: "max" },
+      requirements: [check],
+      cases: [],
+    },
+    live: {
+      ...live,
+      inputs: { [supply]: 10, [resistance]: 8 },
+      limits: { [power]: 20 },
+    },
+    as: "widerView",
+  });
+  const widerId = branched.result.aliases.widerView;
+  const widerPanel = s.state.regions.find((r) => r.id === widerId).liveView
+    .panels[0].id;
+  const widerInspect = await inspect({
+    id: widerId,
+    panel: widerPanel,
+    levers: true,
+  });
+  assert.ok(
+    widerInspect.search.deltas.some(
+      (d) => d.kind === "range" && d.inputId === supply,
+    ),
+  );
+  assert.ok(
+    widerInspect.search.levers.some(
+      (l) => l.match && l.kind === "variable" && l.id === supply,
+    ),
+  );
+  // Reject invalid combinations for sharedInputs and levers.
+  await assert.rejects(
+    inspect({
+      id: ids.card,
+      panel: "trial",
+      coordinates: probe.coordinates,
+      sharedInputs: probe.coordinates,
+    }),
+  );
+  await assert.rejects(
+    inspect({ id: ids.card, panel: "trial", sharedInputs: { [supply]: 999 } }),
+  );
+  await assert.rejects(
+    inspect({ id: ids.card, panel: "trial", levers: "yes" }),
+  );
+  s.undo();
   const linkedReplay = await request(linked.inspect.tool, linked.inspect.args);
   assert.equal(linkedReplay.designExplorer.live.point.scores[0], 18);
   assert.equal(

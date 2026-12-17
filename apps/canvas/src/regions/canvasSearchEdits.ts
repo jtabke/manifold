@@ -21,6 +21,7 @@ export type SearchEdit = { problem: EngineeringProblem } & (
       kind: "fork";
       origin: Origin;
       trial: State;
+      at?: { x: number; y: number };
       alternative?: { settings: EngineeringProblemSettings; live: LiveRequest };
     }
 );
@@ -128,9 +129,11 @@ export function editCanvasSearch(
       columns: 1,
       panels: [{ id: crypto.randomUUID(), kind: "search", source: id, entry }],
     };
+    const explicit = edit.kind === "fork" ? edit.at : undefined;
     return staged.createLiveView(
       layout,
-      place(layout, region?.id ?? (!source ? problem.id : undefined)),
+      explicit ??
+        place(layout, region?.id ?? (!source ? problem.id : undefined)),
       scope,
     );
   });

@@ -89,6 +89,11 @@ import {
   type PlotSettings,
   type PlotView,
 } from "./plotView.ts";
+import {
+  validateSizingClosures,
+  type SizingClosureLoop,
+} from "./sizingClosure.ts";
+export type { SizingClosureLoop } from "./sizingClosure.ts";
 import { sameJson } from "./immutableJson.ts";
 import { noteReferences } from "./noteReferences.ts";
 import { PageEdit } from "./pageEdits.ts";
@@ -168,7 +173,9 @@ import {
   worksheetMemberId,
   type NestedModel,
   type ModelAppearancePatch,
+  type SubsystemVariant,
 } from "./models.ts";
+export type { SubsystemVariant } from "./models.ts";
 import {
   canAddResponseOutput,
   isResponseColor,
@@ -255,6 +262,7 @@ export type Page = {
   models?: NestedModel[];
   calculations?: KeptCalculation[];
   problems?: EngineeringProblem[];
+  closures?: SizingClosureLoop[];
 };
 export type ConnectionEdit = {
   source: string;
@@ -1108,6 +1116,64 @@ export class RegionSession {
       model.inputs = model.inputs.filter((id) => !removed.has(id));
       model.outputs = model.outputs.filter((id) => !removed.has(id));
     }
+    if (next.closures?.length) {
+      const kept = next.closures.filter(
+        (c) => !removed.has(c.inputId) && !removed.has(c.targetId),
+      );
+      if (kept.length) next.closures = kept;
+      else delete next.closures;
+    }
+    this.apply(next);
+  }
+  setSizingClosure(
+    loop: Omit<SizingClosureLoop, "id"> & { id?: string },
+  ): string {
+    const id = loop.id || "closure-" + crypto.randomUUID();
+    const entry: SizingClosureLoop = {
+      id,
+      ...(loop.name?.trim() ? { name: loop.name.trim() } : {}),
+      inputId: loop.inputId,
+      targetId: loop.targetId,
+      ...(loop.tolerance !== undefined ? { tolerance: loop.tolerance } : {}),
+      ...(loop.maxIterations !== undefined
+        ? { maxIterations: loop.maxIterations }
+        : {}),
+      ...(loop.damping !== undefined ? { damping: loop.damping } : {}),
+      ...(loop.enabled !== undefined ? { enabled: loop.enabled } : {}),
+    };
+    const next = clone(this.state);
+    const existing = next.closures ?? [];
+    const idx = existing.findIndex(
+      (c) => c.id === id || c.inputId === entry.inputId,
+    );
+    const updated =
+      idx >= 0
+        ? existing.map((c, i) => (i === idx ? entry : c))
+        : [...existing, entry];
+    validateSizingClosures(next, updated);
+    next.closures = updated;
+    this.apply(next);
+    return id;
+  }
+  toggleSizingClosure(id: string, enabled?: boolean): void {
+    const existing = this.state.closures;
+    if (!existing?.some((c) => c.id === id))
+      throw Error("Sizing closure loop not found.");
+    const next = clone(this.state);
+    next.closures = next.closures!.map((c) =>
+      c.id === id ? { ...c, enabled: enabled ?? c.enabled === false } : c,
+    );
+    validateSizingClosures(next, next.closures);
+    this.apply(next);
+  }
+  removeSizingClosure(id: string): void {
+    const existing = this.state.closures;
+    if (!existing?.some((c) => c.id === id))
+      throw Error("Sizing closure loop not found.");
+    const next = clone(this.state);
+    const kept = next.closures!.filter((c) => c.id !== id);
+    if (kept.length) next.closures = kept;
+    else delete next.closures;
     this.apply(next);
   }
   createLiveView(view: LiveView, at?: Point, scope?: string): string {
@@ -2714,6 +2780,50 @@ export class RegionSession {
     }
     validateModelPresentation(model);
     this.apply(edit.page);
+  }
+  setModelVariants(
+    id: string,
+    variants: SubsystemVariant[],
+    activeVariant?: string,
+  ) {
+    const existing = this.state.models?.find((m) => m.id === id);
+    if (!existing) throw Error("Subsystem model not found.");
+    const next = clone(this.state);
+    const model = next.models!.find((m) => m.id === id)!;
+    if (variants.length) {
+      model.variants = clone(variants);
+      model.activeVariant =
+        activeVariant ??
+        (model.activeVariant &&
+        variants.some((v) => v.id === model.activeVariant)
+          ? model.activeVariant
+          : variants[0].id);
+    } else {
+      delete model.variants;
+      delete model.activeVariant;
+    }
+    validateModels(next, []);
+    this.apply(next);
+  }
+  switchModelVariant(id: string, variantId: string) {
+    const existing = this.state.models?.find((m) => m.id === id);
+    if (!existing) throw Error("Subsystem model not found.");
+    const variant = existing.variants?.find((v) => v.id === variantId);
+    if (!variant) throw Error("Subsystem variant not found.");
+    this.atomic((staged) => {
+      for (const [regionId, text] of Object.entries(variant.equations)) {
+        const res = staged.write(regionId, text);
+        if (!res.ok)
+          throw Error(
+            res.error || `Failed applying variant equation for ${regionId}.`,
+          );
+      }
+      const next = clone(staged.state);
+      const model = next.models!.find((m) => m.id === id)!;
+      model.activeVariant = variant.id;
+      validateModels(next, []);
+      staged.apply(next);
+    });
   }
   makeModel(
     model: NestedModel,

@@ -1,4 +1,6 @@
 import { CanvasSearch } from "./CanvasSearch";
+import { CanvasCrossoverCard } from "./CanvasCrossoverCard";
+import { CanvasMatrixCard } from "./CanvasMatrixCard";
 import "../styles/canvasComparison.css";
 import { useLayoutEffect, useRef, useState, useMemo } from "react";
 import {
@@ -418,6 +420,50 @@ export function LiveViewCard({
           panel={panel}
         />
       );
+    if (panel.kind === "crossover")
+      return (
+        <CanvasCrossoverCard
+          page={trialBase ?? page}
+          spec={panel.crossover}
+          onUpdateSpec={
+            readOnly
+              ? undefined
+              : (nextSpec) =>
+                  commit({
+                    ...view,
+                    panels: view.panels.map((p) =>
+                      p.id === panel.id ? { ...panel, crossover: nextSpec } : p,
+                    ),
+                  })
+          }
+        />
+      );
+    if (panel.kind === "matrix")
+      return (
+        <CanvasMatrixCard
+          page={trialBase ?? page}
+          spec={panel.matrix}
+          onOverlayRows={
+            readOnly
+              ? undefined
+              : (crossover) =>
+                  commit({
+                    ...view,
+                    columns: Math.max(view.columns, 1),
+                    height: Math.max(view.height, 740),
+                    panels: [
+                      ...view.panels,
+                      {
+                        id: `panel-${crypto.randomUUID()}`,
+                        title: "Selected Architecture Crossover",
+                        kind: "crossover",
+                        crossover,
+                      },
+                    ],
+                  })
+          }
+        />
+      );
     const id = panel.source;
     if (panel.kind === "value")
       return (
@@ -760,7 +806,10 @@ export function LiveViewCard({
                     key={panel.id}
                   >
                     <div className="lv-tools">
-                      {readOnly || panel.kind === "search" ? (
+                      {readOnly ||
+                      panel.kind === "search" ||
+                      panel.kind === "crossover" ||
+                      panel.kind === "matrix" ? (
                         <strong className="lv-name">{title}</strong>
                       ) : (
                         <button

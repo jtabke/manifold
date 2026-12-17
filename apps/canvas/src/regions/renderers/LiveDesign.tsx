@@ -294,6 +294,7 @@ export function useLiveSlice(
   setup: Setup,
   request: LiveRequest,
   view: DiscoveryView,
+  resolution?: number,
 ) {
   const { variables, goals, workerPage } = setup;
   const { order, focus, pin } = view;
@@ -329,14 +330,24 @@ export function useLiveSlice(
   const cases = 1 + problem.space.cases.length;
   const stressPlan = stress ? problem.stress : undefined;
   const capacity = adaptiveCapacity(problem.space, stressPlan);
-  const perCell = free.length ? Math.min(request.budget, stress ? 12 : 32) : 1;
-  const side = y
-    ? capacity / perCell >= 289
+  const basePerCell = free.length
+    ? Math.min(request.budget, stress ? 12 : 32)
+    : 1;
+  const baseSide = y
+    ? capacity / basePerCell >= 289
       ? 17
-      : capacity / perCell >= 81
+      : capacity / basePerCell >= 81
         ? 9
         : 5
-    : Math.min(65, Math.max(9, Math.floor(capacity / perCell)));
+    : Math.min(65, Math.max(9, Math.floor(capacity / basePerCell)));
+  const side =
+    y && resolution && resolution > baseSide
+      ? Math.min(13, resolution)
+      : baseSide;
+  const perCell =
+    y && side > baseSide
+      ? Math.max(1, Math.min(basePerCell, Math.floor(capacity / (side * side))))
+      : basePerCell;
   // An axis move never invalidates its own field. Hold all other inputs,
   // including free-variable seeds, fixed across the entire slice.
   const slice = JSON.stringify({

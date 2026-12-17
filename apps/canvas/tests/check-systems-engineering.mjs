@@ -1,0 +1,471 @@
+import assert from "node:assert/strict";
+import {
+  analyzeBudgetBreakdown,
+  evaluateArchitectureMatrix,
+  evaluateCrossoverSweep,
+} from "../src/regions/architectureTrade.ts";
+import { compileDagKernel } from "../src/regions/compiledKernel.ts";
+import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
+import { createCanvasAssistant } from "../src/regions/assistant.ts";
+import { designSpaceDimensions } from "../src/regions/designSpaceInputs.ts";
+import { RegionSession, project } from "../src/regions/document.ts";
+import { createLiveSolver } from "../src/regions/liveDesign.ts";
+
+// ============================================================================
+// 1. PERSISTENT CLOSED-LOOP SIZING + SNOWBALL DIVERGENCE + AGENT PARITY
+// ============================================================================
+{
+  const session = new RegionSession();
+  const assistant = createCanvasAssistant(session);
+  assistant.begin("systems");
+  const call = (name, args = {}) => assistant.tool("systems", name, args);
+  const prepareApply = (explanation, ...edits) => {
+    const proposal = call("prepare_edit", {
+      explanation,
+      batch: { expectedDocumentId: session.document.id, edits },
+    });
+    assistant.apply(proposal.id);
+    return proposal;
+  };
+
+  // Discover new operations in capabilities
+  const caps = call("capabilities");
+  const ops = caps.editSchema.properties.edits.items.oneOf.map(
+    (d) => d.properties.operation.const,
+  );
+  for (const op of [
+    "setSizingClosure",
+    "removeSizingClosure",
+    "setModelVariants",
+    "switchModelVariant",
+  ]) {
+    assert(ops.includes(op), `Expected ${op} in agent editSchema`);
+  }
+
+  // Coupled aircraft mass model: m_calc = payload + k_growth * m_guess
+  // Analytical fixed point: m* = payload / (1 - k_growth) when k_growth < 1,
+  // and snowballs / diverges when k_growth >= 1!
+  const payload = session.create({ x: 40, y: 40 });
+  assert.equal(session.write(payload, "payload = 10 kg").ok, true);
+  const kGrowth = session.create({ x: 40, y: 100 });
+  assert.equal(session.write(kGrowth, "k_growth = 0.5").ok, true);
+  const mGuess = session.create({ x: 40, y: 160 });
+  assert.equal(session.write(mGuess, "m_guess = 10 kg").ok, true);
+  const mCalc = session.create({ x: 40, y: 220 });
+  assert.equal(
+    session.write(mCalc, "m_calc = payload + k_growth * m_guess").ok,
+    true,
+  );
+  const maxMass = session.create({ x: 40, y: 280 });
+  assert.equal(session.write(maxMass, "m_calc <= 30 kg").ok, true);
+
+  // Pin persistent sizing closure via agent
+  prepareApply("Pin closed-loop mass sizing", {
+    operation: "setSizingClosure",
+    name: "Mass closure",
+    inputId: mGuess,
+    targetId: mCalc,
+    as: "massLoop",
+  });
+
+  const inspectedClosures = call("inspect_canvas", { closures: true }).closures;
+  assert.equal(inspectedClosures.items.length, 1);
+  assert.equal(inspectedClosures.items[0].inputName, "m_guess");
+  assert.equal(inspectedClosures.items[0].targetName, "m_calc");
+  assert.equal(inspectedClosures.items[0].enabled, true);
+
+  // Build design space sweeping k_growth from 0.2 (converges to 12.5 kg) to 1.15 (diverges / snowballs!)
+  const space = {
+    variables: [{ id: kGrowth, low: 0.2, high: 1.15, steps: 5 }],
+    objective: { id: mCalc, mode: "min" },
+    requirements: [maxMass],
+    cases: [],
+  };
+  const probId = session.editEngineeringProblem({
+    save: {
+      name: "Closed-loop sizing",
+      space: {
+        ...space,
+        dimensions: designSpaceDimensions(session.state, space),
+      },
+    },
+  });
+  const problem = session.state.problems.find((p) => p.id === probId);
+  const solve = createLiveSolver(session.state, problem, false);
+
+  // Converged point: k_growth = 0.5 -> exact fixed point m* = 10 / (1 - 0.5) = 20 kg!
+  const conv = solve({
+    inputs: { [kGrowth]: 0.5 },
+    free: [],
+    objective: mCalc,
+    limits: {},
+    stress: false,
+    budget: 1,
+  });
+  assert.equal(conv.point.pass, true);
+  assert.notEqual(conv.point.diverged, true);
+  assert(
+    Math.abs(conv.point.score - 20) < 0.05,
+    `Expected converged fixed point ~20 kg, got ${conv.point.score}`,
+  );
+
+  // Verify compiled Float64 kernel parity & exact Implicit Function Theorem gradient!
+  // Analytical fixed point m* = payload / (1 - k_growth) => dm*/dk_growth = payload / (1 - k_growth)^2
+  // At payload = 10, k_growth = 0.5 => m* = 20, dm*/dk_growth = 10 / 0.25 = 40.0!
+  const kernel = compileDagKernel(
+    session.state,
+    [mCalc],
+    [maxMass],
+    new Set([kGrowth]),
+  );
+  assert(kernel, "Expected compiled Float64 kernel");
+  const gradRes = kernel.gradient({ [kGrowth]: 0.5 }, mCalc, [kGrowth]);
+  assert.equal(gradRes.diverged, false);
+  assert(
+    Math.abs(gradRes.value - 20) < 1e-4,
+    `Expected kernel value ~20, got ${gradRes.value}`,
+  );
+  assert(
+    Math.abs(gradRes.partials[kGrowth] - 40) < 1e-3,
+    `Expected exact IFT gradient dm*/dk = 40, got ${gradRes.partials[kGrowth]}`,
+  );
+
+  // Diverged / Mass Snowball point: k_growth = 1.15 -> diverges!
+  const snowball = solve({
+    inputs: { [kGrowth]: 1.15 },
+    free: [],
+    objective: mCalc,
+    limits: {},
+    stress: false,
+    budget: 1,
+  });
+  assert.equal(snowball.point.diverged, true);
+  assert.equal(snowball.point.pass, false);
+  assert.equal(snowball.point.score, null);
+
+  // Round-trip .manifold persistence preserves closures
+  const decoded = await decodeWorkspace(archive(session.native()));
+  assert.equal(decoded.page.closures?.length, 1);
+  assert.equal(decoded.page.closures[0].inputId, mGuess);
+
+  // Reject invalid closure requests
+  assert.throws(() =>
+    call("prepare_edit", {
+      explanation: "Invalid self-closure",
+      batch: {
+        expectedDocumentId: session.document.id,
+        edits: [
+          { operation: "setSizingClosure", inputId: mGuess, targetId: mGuess },
+        ],
+      },
+    }),
+  );
+
+  // Remove closure via agent + verify Undo restores it
+  const loopId = inspectedClosures.items[0].id;
+  prepareApply("Remove closure", {
+    operation: "removeSizingClosure",
+    id: loopId,
+  });
+  assert.equal(
+    call("inspect_canvas", { closures: true }).closures.items.length,
+    0,
+  );
+  session.undo();
+  assert.equal(
+    call("inspect_canvas", { closures: true }).closures.items.length,
+    1,
+  );
+
+  assistant.end("systems");
+}
+
+// ============================================================================
+// 2. POLYMORPHIC SUBSYSTEM VARIANTS + BUDGET BREAKDOWN + CROSSOVER SWEEP
+// ============================================================================
+{
+  const session = new RegionSession();
+  const assistant = createCanvasAssistant(session);
+  assistant.begin("arch");
+  const call = (name, args = {}) => assistant.tool("arch", name, args);
+  const prepareApply = (explanation, ...edits) => {
+    const proposal = call("prepare_edit", {
+      explanation,
+      batch: { expectedDocumentId: session.document.id, edits },
+    });
+    assistant.apply(proposal.id);
+  };
+
+  // Multi-physics model: Battery (high power, heavy energy at long range)
+  // vs Fuel (tiny fuel mass at long range, heavier engine fixed overhead)
+  const range = session.create({ x: 40, y: 40 });
+  assert.equal(session.write(range, "range = 10000 m").ok, true);
+  const pHov = session.create({ x: 40, y: 100 });
+  assert.equal(session.write(pHov, "p_hov = 15 kW").ok, true);
+  const mStruct = session.create({ x: 40, y: 160 });
+  assert.equal(session.write(mStruct, "m_struct = 6 kg").ok, true);
+  const kBat = session.create({ x: 40, y: 220 });
+  assert.equal(session.write(kBat, "k_bat = 0.00045 kg/m").ok, true);
+  const kFuel = session.create({ x: 40, y: 280 });
+  assert.equal(session.write(kFuel, "k_fuel = 0.00005 kg/m").ok, true);
+  const kP = session.create({ x: 40, y: 340 });
+  assert.equal(session.write(kP, "k_p = 2.5 kW/kg").ok, true);
+  const mEng = session.create({ x: 40, y: 400 });
+  assert.equal(session.write(mEng, "m_eng = 8 kg").ok, true);
+
+  // Subsystem member equations (Energy & Power Store)
+  const mEnergyE = session.create({ x: 340, y: 40 });
+  assert.equal(session.write(mEnergyE, "m_energy_e = range * k_bat").ok, true);
+  const mEnergyP = session.create({ x: 340, y: 100 });
+  assert.equal(session.write(mEnergyP, "m_energy_p = p_hov / k_p").ok, true);
+  const mEnergy = session.create({ x: 340, y: 160 });
+  assert.equal(
+    session.write(mEnergy, "m_energy = max(m_energy_e, m_energy_p)").ok,
+    true,
+  );
+  const mTotal = session.create({ x: 640, y: 100 });
+  assert.equal(session.write(mTotal, "m_total = m_struct + m_energy").ok, true);
+
+  // Create Subsystem NestedModel for Energy Store
+  const modelId = "model-energy-store";
+  session.makeModel(
+    {
+      id: modelId,
+      name: "Energy Store",
+      members: [mEnergyE, mEnergyP, mEnergy],
+      inputs: [range, pHov, kBat, kP],
+      outputs: [mEnergy],
+      presentation: { folded: true, icon: "battery" },
+    },
+    { x: 340, y: 40 },
+  );
+
+  // Attach 2 real physics variants via agent
+  prepareApply("Attach Battery and Jet-A physics variants", {
+    operation: "setModelVariants",
+    model: modelId,
+    activeVariant: "var-battery",
+    variants: [
+      {
+        id: "var-battery",
+        name: "Li-Ion Battery",
+        description: "Power-vs-energy limited pack",
+        equations: {
+          [mEnergyE]: "m_energy_e = range * k_bat",
+          [mEnergyP]: "m_energy_p = p_hov / k_p",
+          [mEnergy]: "m_energy = max(m_energy_e, m_energy_p)",
+        },
+      },
+      {
+        id: "var-fuel",
+        name: "Jet-A Turbine",
+        description: "Heavier engine base + tiny chemical fuel burn",
+        equations: {
+          [mEnergyE]: "m_energy_e = range * k_fuel",
+          [mEnergyP]: "m_energy_p = m_eng",
+          [mEnergy]: "m_energy = m_energy_e + m_energy_p",
+        },
+      },
+    ],
+  });
+
+  // Discover variants via inspect_canvas.worksheetModels
+  const wm = call("inspect_canvas", {}).worksheetModels.find(
+    (m) => m.id === modelId,
+  );
+  assert.equal(wm.activeVariant, "var-battery");
+  assert.equal(wm.variants.length, 2);
+
+  // Verify Budget Breakdown detects PWR-LIM at range=10 km (m_energy_p=6kg > m_energy_e=4.5kg)!
+  const space = {
+    variables: [{ id: range, low: 5000, high: 40000, steps: 5 }],
+    objective: { id: mTotal, mode: "min" },
+    requirements: [],
+    cases: [],
+  };
+  const probId = session.editEngineeringProblem({
+    save: {
+      name: "Energy Trade",
+      space: {
+        ...space,
+        dimensions: designSpaceDimensions(session.state, space),
+      },
+    },
+  });
+  const problem = session.state.problems.find((p) => p.id === probId);
+  const bdPwr = analyzeBudgetBreakdown(session.state, problem, {
+    inputs: { [range]: 10000 },
+    free: [],
+    objective: mTotal,
+    limits: {},
+    stress: false,
+    budget: 1,
+  });
+  assert(bdPwr, "Expected budget breakdown");
+  const energyItemPwr = bdPwr.items.find((i) => i.name === "m_energy");
+  assert.equal(energyItemPwr.regime, "PWR-LIM");
+
+  // At range=30 km, m_energy_e=13.5kg > m_energy_p=6kg -> flips to ENG-LIM!
+  const bdEng = analyzeBudgetBreakdown(session.state, problem, {
+    inputs: { [range]: 30000 },
+    free: [],
+    objective: mTotal,
+    limits: {},
+    stress: false,
+    budget: 1,
+  });
+  assert.equal(
+    bdEng.items.find((i) => i.name === "m_energy").regime,
+    "ENG-LIM",
+  );
+
+  // Switch physics variant atomically via agent (Battery -> Jet-A Turbine)
+  const beforeMass = project(session.state).solved.values.get("m_total").value;
+  assert.equal(beforeMass, 12); // 6 + max(4.5, 6) = 12 kg
+  prepareApply("Switch Energy Store to Jet-A Turbine", {
+    operation: "switchModelVariant",
+    model: modelId,
+    variant: "var-fuel",
+  });
+  const afterMass = project(session.state).solved.values.get("m_total").value;
+  assert.equal(afterMass, 14.5); // 6 + (0.5 + 8) = 14.5 kg
+
+  // Undo restores Battery variant & equations in one step!
+  session.undo();
+  assert.equal(project(session.state).solved.values.get("m_total").value, 12);
+
+  // Reject invalid variant switch
+  assert.throws(() =>
+    call("prepare_edit", {
+      explanation: "Invalid variant",
+      batch: {
+        expectedDocumentId: session.document.id,
+        edits: [
+          {
+            operation: "switchModelVariant",
+            model: modelId,
+            variant: "missing",
+          },
+        ],
+      },
+    }),
+  );
+
+  // Create a live Multi-Architecture Crossover Panel comparing BOTH Subsystem Variants!
+  // Battery: max(0.45*R, 6) + 6 vs Jet-A: (0.05*R + 8) + 6
+  // Exact crossover: 0.45*R = 0.05*R + 8 => 0.40*R = 8 => R = 20 km!
+  const crossoverSpec = {
+    sweepId: range,
+    low: 5000,
+    high: 40000,
+    steps: 15,
+    metricId: mTotal,
+    higherIsBetter: false,
+    series: [
+      {
+        id: "s-batt",
+        label: "Li-Ion Battery",
+        variant: { modelId, variantId: "var-battery" },
+      },
+      {
+        id: "s-fuel",
+        label: "Jet-A Turbine",
+        variant: { modelId, variantId: "var-fuel" },
+      },
+    ],
+  };
+
+  const directEval = evaluateCrossoverSweep(session.state, crossoverSpec);
+  assert.equal(directEval.crossovers.length, 1);
+  assert(
+    Math.abs(directEval.crossovers[0].xDisplay - 20000) < 250,
+    `Expected exact crossover at ~20000 m, got ${directEval.crossovers[0].xDisplay} m`,
+  );
+  assert.equal(directEval.crossovers[0].risingLabel, "Jet-A Turbine");
+
+  // Place Crossover Panel through agent createLiveView + inspect through inspect_canvas!
+  prepareApply("Place crossover sweep card", {
+    operation: "createLiveView",
+    as: "crossCard",
+    view: {
+      title: "Battery vs Jet-A Range Crossover",
+      width: 620,
+      height: 380,
+      columns: 1,
+      panels: [
+        {
+          id: "panel-cross",
+          title: "Range Crossover",
+          kind: "crossover",
+          crossover: crossoverSpec,
+        },
+      ],
+    },
+    at: { x: 40, y: 360 },
+  });
+
+  const lvId = call("inspect_canvas", {}).liveViews[0].id;
+  const inspected = call("inspect_canvas", {
+    liveView: { id: lvId, panel: "panel-cross" },
+  }).liveView;
+  assert.equal(inspected.crossover.crossovers.length, 1);
+  assert(Math.abs(inspected.crossover.crossovers[0].xDisplay - 20000) < 250);
+
+  // Place Live Architecture Decision Matrix Panel through agent + inspect!
+  prepareApply("Place decision matrix card", {
+    operation: "createLiveView",
+    as: "matrixCard",
+    view: {
+      title: "Architecture Decision Matrix",
+      width: 640,
+      height: 360,
+      columns: 1,
+      panels: [
+        {
+          id: "panel-matrix",
+          title: "Decision Matrix",
+          kind: "matrix",
+          matrix: {
+            problemId: probId,
+            includeStudies: true,
+            includeVariants: true,
+            includeCatalog: true,
+          },
+        },
+      ],
+    },
+    at: { x: 700, y: 360 },
+  });
+
+  const matrixLv = call("inspect_canvas", {}).liveViews.find(
+    (v) => v.title === "Architecture Decision Matrix",
+  );
+  assert(matrixLv, "Expected matrix live view");
+  const inspectedMatrix = call("inspect_canvas", {
+    liveView: { id: matrixLv.id, panel: "panel-matrix" },
+  }).liveView;
+  assert(inspectedMatrix.matrix.rows.length >= 3);
+  assert(
+    inspectedMatrix.matrix.rows.some((r) => r.sourceKind === "variant"),
+    "Expected subsystem variants inside matrix",
+  );
+  const directMat = evaluateArchitectureMatrix(session.state, {
+    problemId: probId,
+  });
+  assert.equal(directMat.rows.length, inspectedMatrix.matrix.rows.length);
+
+  // Round-trip .manifold persistence preserves variants, crossover & matrix panels!
+  const decoded = await decodeWorkspace(archive(session.native()));
+  assert.equal(decoded.page.models[0].variants.length, 2);
+  const liveKinds = decoded.page.regions
+    .filter((r) => r.liveView)
+    .flatMap((r) => r.liveView.panels.map((p) => p.kind));
+  assert(liveKinds.includes("crossover"));
+  assert(liveKinds.includes("matrix"));
+
+  assistant.end("arch");
+}
+
+console.log(
+  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, and full agent parity).",
+);

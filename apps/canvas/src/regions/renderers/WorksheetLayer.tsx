@@ -19,6 +19,7 @@ import {
 } from "react";
 import { worksheetZoomLinks, worksheetZoomLimit } from "../worksheetZoom";
 import "../styles/worksheetZoom.css";
+import "../styles/worksheetInstruments.css";
 import {
   ArrowLeftRight,
   Check,
@@ -249,6 +250,7 @@ type SheetProps = {
     navigateLink: (id: string) => void;
     traceValues: (id: string) => void;
     revealSource: (id: string) => void;
+    socketDown?: (id: string, event: React.PointerEvent) => void;
   };
   data: SheetData;
   commands: SheetCommands;
@@ -420,6 +422,16 @@ export function WorksheetLayer({
         actions.resizeEquation(selected, Math.round(geometry.width));
     },
   });
+  const inputBounds = useMemo(() => {
+    const map = new Map<string, { low: number; high: number }>();
+    for (const prob of page.problems ?? []) {
+      for (const v of prob.space.variables) {
+        if (!map.has(v.id) && v.high > v.low)
+          map.set(v.id, { low: v.low, high: v.high });
+      }
+    }
+    return map;
+  }, [page.problems]);
   const keyResults = useMemo(() => {
     const used = new Set<string>();
     for (const [id, bindings] of Object.entries(p.bindings))
@@ -812,244 +824,309 @@ export function WorksheetLayer({
             edit={() => editor.editReference(id)}
           />
         ) : s ? (
-          <div
-            ref={stackRefs.get(id)}
-            className="er-math-line"
-            onPointerEnter={(event) => {
-              if (preview && !event.buttons && event.pointerType !== "touch")
-                setHover(id);
-            }}
-            onPointerLeave={() =>
-              setHover((current) => (current === id ? undefined : current))
-            }
-            onDoubleClick={() => editor.begin(id)}
-          >
-            {!compact && (
-              <MathLine
-                statement={s}
-                alignLiteral={
-                  !!calculation &&
-                  !width &&
-                  kind === "quantity" &&
-                  !traceRow &&
-                  !s.anonymous &&
-                  quantityLiteral(s.expression)
-                }
-                text={effectiveText}
-                inputVersion={version}
-                trace={traceRow}
-                traceValues={traceRow && math.trace?.plan.values}
-                directEdit={attention.directEdit && !traceRow}
-                selectOnClick
-                inspectSymbols={(page.dataRelations || []).some(
-                  (r) => r.output === id,
-                )}
-                linkSources={traceRow ? undefined : sources}
-                onSymbol={(name) => {
-                  const r = (page.dataRelations || []).find(
-                    (r) => r.output === id,
-                  );
-                  if (r) {
-                    const binding = r.bindings.find(
-                      (b) =>
-                        (b.quantity
-                          ? p.statements.get(b.quantity)?.name
-                          : b.symbol) === name,
-                    );
-                    if (binding) {
-                      data.choose({
-                        dataset: r.dataset,
-                        view: id,
-                        rows: [],
-                        columns: [binding.column],
-                        kind: "series",
-                      });
-                      return true;
-                    }
-                    if (name === s.name) {
-                      data.choose({
-                        dataset: r.dataset,
-                        view: id,
-                        rows: activeData?.rows || [],
-                        columns: [],
-                        kind: activeData?.rows.length ? "record" : "series",
-                      });
-                      return true;
-                    }
+          <>
+            <div
+              ref={stackRefs.get(id)}
+              className="er-math-line"
+              onPointerEnter={(event) => {
+                if (preview && !event.buttons && event.pointerType !== "touch")
+                  setHover(id);
+              }}
+              onPointerLeave={() =>
+                setHover((current) => (current === id ? undefined : current))
+              }
+              onDoubleClick={() => editor.begin(id)}
+            >
+              {!compact && (
+                <MathLine
+                  statement={s}
+                  alignLiteral={
+                    !!calculation &&
+                    !width &&
+                    kind === "quantity" &&
+                    !traceRow &&
+                    !s.anonymous &&
+                    quantityLiteral(s.expression)
                   }
-                  const source = sources[name]?.[0];
-                  if (source) return actions.inspectSymbol(source);
-                }}
-                choose={(name) => {
-                  const port =
-                    traceRow?.terms[name] ??
-                    (s.name === name ? traceRow?.definition : undefined);
-                  if (port && math.trace) math.trace.inspect(port.id);
-                  else actions.chooseTerm(id, name);
-                }}
-                scrub={scrub}
-                resolved={
-                  expansionId === id && kind === "equation" ? p : undefined
-                }
-                scrubSource={scrubFor}
-                edit={(span) => editor.begin(id, span)}
-                highlight={math.highlight}
-                highlights={dataSymbols}
-                highlightExpression={math.expressionTarget === id}
-              />
-            )}
-            {!compact &&
-              !traceRow &&
-              scrub &&
-              quantityLiteral(s.expression) && (
-                <ScrubNumber
-                  className="er-worksheet-scrub"
-                  scrub={scrub}
-                  name={`Adjust ${s.name}`}
-                  title="Drag left or right · Shift for finer steps · Click to type"
-                  edit={() => {
-                    const span = sourceSpans(effectiveText)[0];
-                    const sign =
-                      span &&
-                      effectiveText.slice(0, span.start).match(/[+−-]\s*$/);
-                    editor.begin(
-                      id,
-                      sign
-                        ? { start: span.start - sign[0].length, end: span.end }
-                        : span,
+                  text={effectiveText}
+                  inputVersion={version}
+                  trace={traceRow}
+                  traceValues={traceRow && math.trace?.plan.values}
+                  directEdit={attention.directEdit && !traceRow}
+                  selectOnClick
+                  inspectSymbols={(page.dataRelations || []).some(
+                    (r) => r.output === id,
+                  )}
+                  linkSources={traceRow ? undefined : sources}
+                  onSymbol={(name) => {
+                    const r = (page.dataRelations || []).find(
+                      (r) => r.output === id,
                     );
-                  }}
-                >
-                  <ArrowLeftRight size={16} aria-hidden="true" />
-                </ScrubNumber>
-              )}
-            {dataState && kind === "equation" && (
-              <button
-                className="er-data-model-result"
-                onClick={() => data.show(dataRelation!.id)}
-              >
-                {dataState.pending
-                  ? "Calculating measurements…"
-                  : dataState.result
-                    ? `${dataState.result.records.length} records · calculated`
-                    : `Dataset blocked · ${dataState.error}`}
-              </button>
-            )}
-            {displayMode === "expanded" && (
-              <EquationSubstitution
-                page={page}
-                projection={p}
-                id={id}
-                choose={(name) => actions.chooseTerm(id, name)}
-                edit={() => editor.begin(id)}
-              />
-            )}
-            {displayMode !== "formula" &&
-              (compact ||
-                kind === "equation" ||
-                (kind === "quantity" &&
-                  (!quantityLiteral(s.expression) || !!region.displayUnit))) &&
-              q &&
-              !error && (
-                <span className="er-result-controls">
-                  <span data-result-for={s.name}>
-                    <FormattedQuantity
-                      q={q}
-                      label={region.displayUnit}
-                      format={format}
-                      renderUnit={
-                        hasDisplay
-                          ? (unit) =>
-                              unit && (
-                                <EquationDisplay
-                                  {...displayProps}
-                                  trigger={unit}
-                                />
-                              )
-                          : undefined
+                    if (r) {
+                      const binding = r.bindings.find(
+                        (b) =>
+                          (b.quantity
+                            ? p.statements.get(b.quantity)?.name
+                            : b.symbol) === name,
+                      );
+                      if (binding) {
+                        data.choose({
+                          dataset: r.dataset,
+                          view: id,
+                          rows: [],
+                          columns: [binding.column],
+                          kind: "series",
+                        });
+                        return true;
                       }
-                      renderNumber={(number) => (
-                        <button
-                          className={`er-result ${math.resultTarget === id ? "is-linked" : ""}`}
-                          data-trace-origin={traceRow?.definition?.id}
-                          aria-label={`Inspect result ${s.anonymous ? "expression" : s.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            actions.inspectResult(id, s.name);
-                          }}
-                        >
-                          {previewDependent && (
-                            <small className="er-result-preview">Preview</small>
-                          )}
-                          {showName && <MathName name={s.name} />}
-                          {(!compact || showName) && "= "}
-                          <span className="er-quantity-number">
-                            <span>{number}</span>
-                          </span>
-                        </button>
-                      )}
-                    />
+                      if (name === s.name) {
+                        data.choose({
+                          dataset: r.dataset,
+                          view: id,
+                          rows: activeData?.rows || [],
+                          columns: [],
+                          kind: activeData?.rows.length ? "record" : "series",
+                        });
+                        return true;
+                      }
+                    }
+                    const source = sources[name]?.[0];
+                    if (source) return actions.inspectSymbol(source);
+                  }}
+                  choose={(name) => {
+                    const port =
+                      traceRow?.terms[name] ??
+                      (s.name === name ? traceRow?.definition : undefined);
+                    if (port && math.trace) math.trace.inspect(port.id);
+                    else actions.chooseTerm(id, name);
+                  }}
+                  scrub={scrub}
+                  resolved={
+                    expansionId === id && kind === "equation" ? p : undefined
+                  }
+                  scrubSource={scrubFor}
+                  edit={(span) => editor.begin(id, span)}
+                  highlight={math.highlight}
+                  highlights={dataSymbols}
+                  highlightExpression={math.expressionTarget === id}
+                />
+              )}
+              {!compact &&
+                !traceRow &&
+                scrub &&
+                quantityLiteral(s.expression) && (
+                  <ScrubNumber
+                    className="er-worksheet-scrub"
+                    scrub={scrub}
+                    name={`Adjust ${s.name}`}
+                    title="Drag left or right · Shift for finer steps · Click to type"
+                    edit={() => {
+                      const span = sourceSpans(effectiveText)[0];
+                      const sign =
+                        span &&
+                        effectiveText.slice(0, span.start).match(/[+−-]\s*$/);
+                      editor.begin(
+                        id,
+                        sign
+                          ? {
+                              start: span.start - sign[0].length,
+                              end: span.end,
+                            }
+                          : span,
+                      );
+                    }}
+                  >
+                    <ArrowLeftRight size={16} aria-hidden="true" />
+                  </ScrubNumber>
+                )}
+              {dataState && kind === "equation" && (
+                <button
+                  className="er-data-model-result"
+                  onClick={() => data.show(dataRelation!.id)}
+                >
+                  {dataState.pending
+                    ? "Calculating measurements…"
+                    : dataState.result
+                      ? `${dataState.result.records.length} records · calculated`
+                      : `Dataset blocked · ${dataState.error}`}
+                </button>
+              )}
+              {displayMode === "expanded" && (
+                <EquationSubstitution
+                  page={page}
+                  projection={p}
+                  id={id}
+                  choose={(name) => actions.chooseTerm(id, name)}
+                  edit={() => editor.begin(id)}
+                />
+              )}
+              {displayMode !== "formula" &&
+                (compact ||
+                  kind === "equation" ||
+                  (kind === "quantity" &&
+                    (!quantityLiteral(s.expression) ||
+                      !!region.displayUnit))) &&
+                q &&
+                !error && (
+                  <span className="er-result-controls">
+                    <span data-result-for={s.name}>
+                      <FormattedQuantity
+                        q={q}
+                        label={region.displayUnit}
+                        format={format}
+                        renderUnit={
+                          hasDisplay
+                            ? (unit) =>
+                                unit && (
+                                  <EquationDisplay
+                                    {...displayProps}
+                                    trigger={unit}
+                                  />
+                                )
+                            : undefined
+                        }
+                        renderNumber={(number) => (
+                          <button
+                            className={`er-result ${math.resultTarget === id ? "is-linked" : ""}`}
+                            data-trace-origin={traceRow?.definition?.id}
+                            aria-label={`Inspect result ${s.anonymous ? "expression" : s.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              actions.inspectResult(id, s.name);
+                            }}
+                          >
+                            {previewDependent && (
+                              <small className="er-result-preview">
+                                Preview
+                              </small>
+                            )}
+                            {showName && <MathName name={s.name} />}
+                            {(!compact || showName) && "= "}
+                            <span className="er-quantity-number">
+                              <span>{number}</span>
+                            </span>
+                          </button>
+                        )}
+                      />
+                    </span>
+                    {!hasDisplay && (
+                      <ResultUnitControl
+                        name={s.anonymous ? "expression" : s.name}
+                        value={q}
+                        unit={region.displayUnit}
+                        save={(unit) => actions.setResultUnit(id, unit)}
+                      />
+                    )}
                   </span>
-                  {!hasDisplay && (
-                    <ResultUnitControl
-                      name={s.anonymous ? "expression" : s.name}
-                      value={q}
-                      unit={region.displayUnit}
-                      save={(unit) => actions.setResultUnit(id, unit)}
-                    />
+                )}
+              {compact && (!q || error) && (
+                <span className="er-result" role="status">
+                  {showName && <>{s.name} = </>}Unavailable
+                </span>
+              )}
+              {kind === "constraint" && dataState?.result && !condition && (
+                <span className="er-data-requirement-status">
+                  {
+                    dataState.result.records.filter((r) => r.conditions[id])
+                      .length
+                  }
+                  /{dataState.result.records.length} records within limit
+                </span>
+              )}
+              {condition && !error && (
+                <span
+                  className={`er-condition ${condition.pass ? "is-pass" : "is-fail"} ${math.requirementTarget === id ? "is-linked" : ""}`}
+                  role="status"
+                  title={
+                    condition.boundary ??
+                    (distantCheck ? margin?.text : undefined) ??
+                    "This check evaluates only the authored mathematical condition."
+                  }
+                  aria-description={
+                    condition.boundary ??
+                    (distantCheck ? margin?.text : undefined)
+                  }
+                >
+                  {condition.pass ? <Check size={14} /> : <X size={14} />}{" "}
+                  {previewDependent ? "Preview · " : ""}
+                  {distantCheck
+                    ? condition.pass
+                      ? "Met"
+                      : "Unmet"
+                    : condition.pass
+                      ? "Satisfied"
+                      : "Not satisfied"}
+                  {margin && !condition.boundary && !distantCheck && (
+                    <span className="er-check-distance">· {margin.text}</span>
+                  )}
+                  {condition.boundary && (
+                    <span>
+                      {q?.value === condition.bound.value
+                        ? "· Equal to limit"
+                        : "· Rounds to limit"}
+                    </span>
                   )}
                 </span>
               )}
-            {compact && (!q || error) && (
-              <span className="er-result" role="status">
-                {showName && <>{s.name} = </>}Unavailable
-              </span>
-            )}
-            {kind === "constraint" && dataState?.result && !condition && (
-              <span className="er-data-requirement-status">
-                {
-                  dataState.result.records.filter((r) => r.conditions[id])
-                    .length
-                }
-                /{dataState.result.records.length} records within limit
-              </span>
-            )}
-            {condition && !error && (
-              <span
-                className={`er-condition ${condition.pass ? "is-pass" : "is-fail"} ${math.requirementTarget === id ? "is-linked" : ""}`}
-                role="status"
-                title={
-                  condition.boundary ??
-                  (distantCheck ? margin?.text : undefined) ??
-                  "This check evaluates only the authored mathematical condition."
-                }
-                aria-description={
-                  condition.boundary ??
-                  (distantCheck ? margin?.text : undefined)
-                }
+            </div>
+            {condition && !error && margin && !compact && (
+              <div
+                className="er-margin-gauge"
+                aria-hidden="true"
+                title={margin.text}
               >
-                {condition.pass ? <Check size={14} /> : <X size={14} />}{" "}
-                {previewDependent ? "Preview · " : ""}
-                {distantCheck
-                  ? condition.pass
-                    ? "Met"
-                    : "Unmet"
-                  : condition.pass
-                    ? "Satisfied"
-                    : "Not satisfied"}
-                {margin && !condition.boundary && !distantCheck && (
-                  <span className="er-check-distance">· {margin.text}</span>
-                )}
-                {condition.boundary && (
-                  <span>
-                    {q?.value === condition.bound.value
-                      ? "· Equal to limit"
-                      : "· Rounds to limit"}
-                  </span>
-                )}
-              </span>
+                <div className="er-margin-track">
+                  <div className="er-margin-zero" />
+                  <div
+                    className="er-margin-fill"
+                    data-pass={condition.pass ? "true" : "false"}
+                    style={{
+                      width:
+                        Math.min(
+                          50,
+                          Math.max(
+                            4,
+                            (Math.abs(margin.quantity.value) /
+                              Math.max(
+                                Math.abs(condition.bound.value),
+                                Math.abs(margin.quantity.value),
+                                1e-9,
+                              )) *
+                              50,
+                          ),
+                        ) + "%",
+                    }}
+                  />
+                </div>
+              </div>
             )}
-          </div>
+            {!compact &&
+              kind === "quantity" &&
+              q &&
+              !error &&
+              inputBounds.has(id) &&
+              (() => {
+                const b = inputBounds.get(id)!;
+                const frac = Math.max(
+                  0,
+                  Math.min(1, (q.value - b.low) / (b.high - b.low)),
+                );
+                return (
+                  <div className="er-input-rail" aria-hidden="true">
+                    <div className="er-input-rail-track">
+                      <div
+                        className="er-input-rail-fill"
+                        style={{ width: frac * 100 + "%" }}
+                      />
+                      <div
+                        className="er-input-rail-dot"
+                        style={{ left: frac * 100 + "%" }}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
+          </>
         ) : (
           <div
             className={`er-note ${kind === "draft" ? "er-draft" : ""}`}
@@ -1287,6 +1364,22 @@ export function WorksheetLayer({
             {measurementCaption(effectiveText, s?.name || "q", region.source)}
           </button>
         )}
+        {!compact &&
+          editing !== id &&
+          !region.liveView &&
+          !region.data &&
+          !error &&
+          (kind === "equation" || kind === "constraint") &&
+          actions.socketDown && (
+            <button
+              type="button"
+              className="er-out-socket"
+              aria-label={`Signal socket for ${s?.name || "equation"}`}
+              title="Click to plot a 2D Search Map · Drag to a guess input to close a sizing loop"
+              onPointerDown={(e) => actions.socketDown!(id, e)}
+              onClick={(e) => e.stopPropagation()}
+            />
+          )}
       </section>
     );
   });

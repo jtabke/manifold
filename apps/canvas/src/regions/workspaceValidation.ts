@@ -27,6 +27,7 @@ import { isEquationDisplayMode, isEquationWidth } from "./equationDisplay.ts";
 import { csvChart } from "./csvVisualization.ts";
 import { readCsv } from "./dataSources.ts";
 import { validateModels } from "./models.ts";
+import { validateSizingClosures } from "./sizingClosure.ts";
 import { validateExternalReference } from "./externalReference.ts";
 import type { Page, Plot, Point } from "./document.ts";
 import type { Artifact, ArtifactPresentation } from "./artifactSampling.ts";
@@ -393,6 +394,7 @@ export function validateWorkspaceData(
   for (const plot of p.plots)
     if (plot.study !== undefined) validatePlotStudy(p, plot, plot.study, true);
   validateEngineeringProblems(p, id);
+  if (p.closures !== undefined) validateSizingClosures(p, p.closures, id);
   for (const problem of p.problems ?? [])
     if (problem.investigations !== undefined)
       validateSavedInvestigations(problem.id, problem.investigations);

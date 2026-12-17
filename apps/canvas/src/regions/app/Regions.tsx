@@ -20,7 +20,13 @@ import { ArchitectureSearchDialog } from "../renderers/ArchitectureSearchDialog"
 import { lastStudy } from "../renderers/liveBranchMemory";
 import type { LiveRequest } from "../liveDesign";
 import type { EngineeringProblem } from "../engineeringProblems";
-import { liveDesignSource } from "../liveDesignSource";
+import { constraintSearchSource, liveDesignSource } from "../liveDesignSource";
+import { SearchLineageOverlay } from "../renderers/SearchLineageOverlay";
+import {
+  CanvasSpatialHud,
+  type BranchPeel,
+} from "../renderers/CanvasSpatialHud";
+import { TacticalHud, type CanvasLens } from "../renderers/TacticalHud";
 import {
   LiveDesign,
   type LiveAttention,
@@ -131,6 +137,7 @@ import { affectedRows } from "../worksheetProjection";
 import { CurveRegion } from "../renderers/CurveRegion";
 import {
   canvasScroll as viewportScroll,
+  canvasScroll,
   canvasZoom,
   scrollCanvasTo,
   recenterCanvas,
@@ -154,8 +161,10 @@ import { OrganizeWorkspaceDialog } from "../renderers/OrganizeWorkspaceDialog";
 import { planWorkspace, type WorkspacePlan } from "../workspaceLayout";
 import CanvasCleanupDialog from "../renderers/CanvasCleanupDialog";
 import {
+  Crosshair,
   GitCompareArrows,
   GitBranch,
+  RefreshCw,
   PanelRightOpen,
   Check,
   ArrowUpRight,
@@ -178,8 +187,12 @@ import {
   Search,
   Undo2,
   X,
+  Zap,
 } from "lucide-react";
-import { display, same } from "../../notebook/math";
+import { display, quantityLiteral, same } from "../../notebook/math";
+import { buildDefaultCrossoverSpec } from "../architectureTrade";
+import { solveSizingClosure, type SizingClosureResult } from "../sizingClosure";
+import { responseQuantity, sameResponseUnits } from "../responsePlot";
 import {
   RegionSession,
   ancestors,
@@ -577,7 +590,7 @@ export default function Regions({
     stress: boolean;
   }>();
   const [liveControls, connectLive] = useState<LiveControls>();
-  function openLiveDesign(id?: string, source?: string) {
+  function openLiveDesign(id?: string, source?: string, branchId?: string) {
     if (
       exploration ||
       !beforeModelAction() ||
@@ -601,7 +614,13 @@ export default function Regions({
       page.problems?.find((p) => p.id === id)?.id ??
       lastStudy(page) ??
       page.problems?.at(-1)?.id;
-    if (initial) setLive({ page, version: acceptedDocument, initial });
+    if (initial)
+      setLive({
+        page,
+        version: acceptedDocument,
+        initial,
+        ...(branchId && { branchId }),
+      });
     else setLive(undefined);
   }
   function guardLiveDesign() {
@@ -1165,12 +1184,50 @@ export default function Regions({
         !p.errors.has(selected)))
       ? selected
       : undefined);
+  const [canvasLens, setCanvasLens] = useState<CanvasLens>("design");
+  const [showMinimap, setShowMinimap] = useState(false);
+  const [altHeld, setAltHeld] = useState(false);
+  const [sizingClosure, setSizingClosure] = useState<SizingClosureResult>();
+  const [socketWire, setSocketWire] = useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  }>();
+  const [hoveredSearchId, setHoveredSearchId] = useState<string>();
+  const [branchPeel, setBranchPeel] = useState<BranchPeel>();
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Alt") setAltHeld(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Alt") setAltHeld(false);
+    };
+    const onBlur = () => setAltHeld(false);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+  const selectedSearchPanel = useMemo(() => {
+    if (!selected) return;
+    const view = page.regions.find((r) => r.id === selected)?.liveView;
+    const panel = view?.panels.find((p) => p.kind === "search");
+    return panel?.kind === "search" ? panel : undefined;
+  }, [page, selected]);
   const toggleLive = () =>
     live
       ? setLive(undefined)
       : openLiveDesign(
-          undefined,
-          page.problems?.length ? undefined : liveSelection,
+          selectedSearchPanel?.source,
+          selectedSearchPanel || page.problems?.length
+            ? undefined
+            : liveSelection,
+          selectedSearchPanel?.entry,
         );
   const [comparison, setComparison] = useState<{
     context: string;
@@ -2682,6 +2739,41 @@ export default function Regions({
       paletteOpen("search");
       return;
     }
+    // Tactical Lens (Alt+1..4 or bare 1..4 when a card is selected) & Minimap (Alt+M / M).
+    if (
+      !editing &&
+      !palette &&
+      !presenting &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !(event.target as Element).closest(
+        "input,textarea,select,[contenteditable]",
+      )
+    ) {
+      const lensMap: Record<string, CanvasLens> = {
+        "1": "design",
+        "2": "heat",
+        "3": "flow",
+        "4": "concepts",
+      };
+      const digit = event.code.startsWith("Digit")
+        ? event.code.slice(5)
+        : event.key;
+      const allowBare = !!(selected || canvasSelection.length);
+      if (lensMap[digit] && (event.altKey || allowBare)) {
+        event.preventDefault();
+        setCanvasLens(lensMap[digit]);
+        return;
+      }
+      if (
+        (event.key === "m" || event.key === "M" || event.code === "KeyM") &&
+        (event.altKey || allowBare)
+      ) {
+        event.preventDefault();
+        setShowMinimap((prev) => !prev);
+        return;
+      }
+    }
     if (active || navigation.hand) return;
     if (canvasSelection.length && !event.altKey && !event.defaultPrevented) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d") {
@@ -3937,6 +4029,8 @@ export default function Regions({
               ? "proposal"
               : null,
         zoomBand: zoomBand(zoom),
+        canvasLens,
+        minimap: showMinimap,
         density: density.density,
         mode: presenting ? "present" : focusWorkspace ? "explore" : "worksheet",
         inspector: inspectorId ?? null,
@@ -4645,10 +4739,22 @@ export default function Regions({
     trial?: Extract<SearchEdit, { kind: "place" }>["trial"],
   ) => {
     try {
+      const problem =
+        typeof source === "string"
+          ? accepted.kinds[source] === "constraint"
+            ? (() => {
+                const derived = constraintSearchSource(page, source);
+                if (!derived)
+                  throw Error(
+                    "Choose a resolved check driven by editable worksheet inputs.",
+                  );
+                return derived;
+              })()
+            : liveDesignSource(page, source)
+          : source;
       commitSearch({
         kind: "place",
-        problem:
-          typeof source === "string" ? liveDesignSource(page, source) : source,
+        problem,
         trial,
       });
     } catch (e) {
@@ -4844,6 +4950,165 @@ export default function Regions({
       areaCanvasVisible,
     hierarchy.scope,
   );
+  const leaderRegion = useMemo(() => {
+    let bestId: string | undefined;
+    let bestVal = -Infinity;
+    let goalKey: string | undefined;
+    for (const [id, probe] of canvasProbes.current) {
+      if (!probe.match || probe.score == null) continue;
+      if (!goalKey) goalKey = probe.goal.id + ":" + probe.goal.mode;
+      if (probe.goal.id + ":" + probe.goal.mode !== goalKey) continue;
+      const rank = probe.goal.mode === "max" ? probe.score : -probe.score;
+      if (rank > bestVal) {
+        bestVal = rank;
+        bestId = id;
+      }
+    }
+    return bestId;
+  }, [page, canvasLens, selected, linked]);
+  const startBranchPeel = (e: React.PointerEvent, sourceId: string) => {
+    const view = page.regions.find((r) => r.id === sourceId)?.liveView;
+    const origin = page.layout[sourceId];
+    const probe = canvasProbes.current.get(sourceId);
+    const el = canvas.current;
+    if (!view || !origin || !probe?.forkAt || !el) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const scale = canvasZoom(el, zoom);
+    const rect = el.getBoundingClientRect();
+    const scroll = canvasScroll(el);
+    const grabX = (e.clientX - rect.left + scroll.x) / scale - origin.x;
+    const grabY = (e.clientY - rect.top + scroll.y) / scale - origin.y;
+    let currentAt = { x: origin.x + 24, y: origin.y + 24 };
+    setBranchPeel({
+      sourceId,
+      title: view.title,
+      origin: {
+        x: origin.x,
+        y: origin.y,
+        width: view.width,
+        height: view.height,
+      },
+      at: currentAt,
+    });
+    const onMove = (ev: PointerEvent) => {
+      const s = canvasZoom(el, zoom);
+      const sc = canvasScroll(el);
+      const r = el.getBoundingClientRect();
+      currentAt = {
+        x: Math.max(0, Math.round((ev.clientX - r.left + sc.x) / s - grabX)),
+        y: Math.max(0, Math.round((ev.clientY - r.top + sc.y) / s - grabY)),
+      };
+      setBranchPeel((prev) => (prev ? { ...prev, at: currentAt } : prev));
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("keydown", onKey, true);
+      setBranchPeel(undefined);
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        cleanup();
+      }
+    };
+    const onUp = () => {
+      const dropAt = currentAt;
+      const moved = Math.hypot(dropAt.x - origin.x, dropAt.y - origin.y) >= 36;
+      cleanup();
+      if (moved) probe.forkAt?.(dropAt);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("keydown", onKey, true);
+  };
+  const startSocketGesture = (fromId: string, e: React.PointerEvent) => {
+    if (!e.isPrimary || e.button !== 0 || !canvas.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const pos = positions(page)[fromId];
+    if (!pos) return;
+    const rect = canvas.current.getBoundingClientRect();
+    const scroll = canvasScroll(canvas.current);
+    const toWorld = (cx: number, cy: number) => ({
+      x: (cx - rect.left + scroll.x) / zoom,
+      y: (cy - rect.top + scroll.y) / zoom,
+    });
+    const startPt = toWorld(e.clientX, e.clientY);
+    const startClient = { x: e.clientX, y: e.clientY };
+    setSocketWire({
+      x1: startPt.x,
+      y1: startPt.y,
+      x2: startPt.x,
+      y2: startPt.y,
+    });
+    const onMove = (me: PointerEvent) => {
+      const pt = toWorld(me.clientX, me.clientY);
+      setSocketWire({ x1: startPt.x, y1: startPt.y, x2: pt.x, y2: pt.y });
+    };
+    const cleanup = () => {
+      setSocketWire(undefined);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("keydown", onKey, true);
+    };
+    const onKey = (ke: KeyboardEvent) => {
+      if (ke.key === "Escape") {
+        ke.preventDefault();
+        cleanup();
+      }
+    };
+    const onUp = (ue: PointerEvent) => {
+      const moved = Math.hypot(
+        ue.clientX - startClient.x,
+        ue.clientY - startClient.y,
+      );
+      const hit = document
+        .elementFromPoint(ue.clientX, ue.clientY)
+        ?.closest<HTMLElement>("[data-region-id]")?.dataset.regionId;
+      cleanup();
+      if (hit && hit !== fromId && moved >= 12) {
+        try {
+          setSizingClosure(
+            solveSizingClosure(page, { inputId: hit, targetId: fromId }),
+          );
+          return;
+        } catch (err) {
+          setMessage((err as Error).message);
+          return;
+        }
+      }
+      if (moved < 10) {
+        placeSearch(fromId);
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("keydown", onKey, true);
+  };
+  const closureCandidate = useMemo(() => {
+    if (canvasSelection.length !== 2) return undefined;
+    const [a, b] = canvasSelection;
+    const checkPair = (inputId: string, targetId: string) => {
+      const inpStmt = accepted.statements.get(inputId);
+      const tgtStmt = accepted.statements.get(targetId);
+      if (!inpStmt || !tgtStmt || !quantityLiteral(inpStmt.expression))
+        return undefined;
+      const inpQty = responseQuantity(accepted, inputId);
+      const tgtQty = responseQuantity(accepted, targetId);
+      if (!inpQty || !tgtQty || !sameResponseUnits(inpQty, tgtQty))
+        return undefined;
+      if (!ancestors(accepted, targetId).includes(inputId)) return undefined;
+      return {
+        inputId,
+        targetId,
+        inputName: inpStmt.name || inputId,
+        targetName: tgtStmt.name || targetId,
+      };
+    };
+    return checkPair(a, b) ?? checkPair(b, a);
+  }, [canvasSelection, accepted]);
   const searchesSelected =
     canLink &&
     canvasSelection.length > 1 &&
@@ -4851,6 +5116,75 @@ export default function Regions({
       const view = page.regions.find((r) => r.id === id)?.liveView;
       return view?.panels.length === 1 && view.panels[0].kind === "search";
     });
+  const singleSearch = single
+    ? (() => {
+        const view = page.regions.find((r) => r.id === single)?.liveView;
+        if (view?.panels.length !== 1 || view.panels[0].kind !== "search")
+          return undefined;
+        return {
+          id: single,
+          title: view.title,
+          probe: canvasProbes.current.get(single),
+        };
+      })()
+    : undefined;
+  const pinnedRedlinePair: [string, string] | undefined = searchesSelected
+    ? [canvasSelection[0], canvasSelection[1]]
+    : undefined;
+  const wasSearchesSelected = useRef(false);
+  useEffect(() => {
+    const entered = searchesSelected && !wasSearchesSelected.current;
+    wasSearchesSelected.current = searchesSelected;
+    if (!entered) return;
+    const [source, ...rest] = canvasSelection.map((id) =>
+      canvasProbes.current.get(id),
+    );
+    if (!source || rest.some((item) => !item)) return;
+    const sourceIds = Object.keys(source.inputs);
+    if (
+      sourceIds.length &&
+      rest.every(
+        (item) =>
+          item && sourceIds.some((id) => Object.hasOwn(item.inputs, id)),
+      )
+    ) {
+      setCanvasLink(source);
+    }
+  }, [searchesSelected, canvasSelection]);
+  const hasSearchViews = page.regions.some((r) =>
+    r.liveView?.panels.some((p) => p.kind === "search"),
+  );
+  const gestureHint: { text: string; active?: boolean } | undefined =
+    dashboard || systemActive || presenting
+      ? undefined
+      : branchPeel
+        ? {
+            text: "Drop anywhere on canvas to fork independent branch · Esc cancels",
+            active: true,
+          }
+        : altHeld && hasSearchViews
+          ? {
+              text: "Alt held · Drag card header to peel branch · Hover another space to compare deltas",
+              active: true,
+            }
+          : searchesSelected
+            ? {
+                text: "Linked comparison active · Drag either probe to compare live · Esc unlink",
+                active: true,
+              }
+            : singleSearch || (selected && canvasProbes.current.has(selected))
+              ? {
+                  text: "Drag probe · Drag right rail or T for target · Click red wall to inspect · Right-click / Space pie · Alt+Drag peel",
+                }
+              : hasSearchViews
+                ? {
+                    text: "Shift+Click two spaces to link & compare · Alt+Hover deltas · Alt+Drag peel · 1–4 lenses · M minimap",
+                  }
+                : selected || canvasSelection.length
+                  ? {
+                      text: "Shift+Space radial pie · Right-click actions · Drag values to scrub",
+                    }
+                  : undefined;
   function linkSelected() {
     const [source, ...rest] = canvasSelection.map((id) =>
       canvasProbes.current.get(id),
@@ -4859,18 +5193,16 @@ export default function Regions({
       setMessage("Bring the selected searches into view to load their probes.");
       return;
     }
-    const ids = Object.keys(source.source.coordinates);
+    const sourceIds = Object.keys(source.inputs);
     if (
-      !ids.length ||
+      !sourceIds.length ||
       rest.some(
         (item) =>
-          item &&
-          (ids.length !== Object.keys(item.source.coordinates).length ||
-            !ids.every((id) => Object.hasOwn(item.source.coordinates, id))),
+          item && !sourceIds.some((id) => Object.hasOwn(item.inputs, id)),
       )
     ) {
       setMessage(
-        "Choose the same held axes on each search to compare their probes.",
+        "Choose searches that share at least one held input to compare their probes.",
       );
       return;
     }
@@ -5211,6 +5543,47 @@ export default function Regions({
   const renderCard = (model: NestedModel, inDashboard: boolean) => (
     <ModelObject
       changeAppearance={(id, patch) => session.styleModel(id, patch)}
+      switchVariant={(variantId) => {
+        try {
+          session.switchModelVariant(model.id, variantId);
+          const v = model.variants?.find((x) => x.id === variantId);
+          setMessage(`Switched ${model.name} → ${v?.name ?? variantId}`);
+        } catch (e) {
+          setMessage((e as Error).message);
+        }
+      }}
+      addVariant={(variantName) => {
+        try {
+          const pNow = project(session.state);
+          const eqs: Record<string, string> = {};
+          for (const rid of model.members) {
+            const txt = pNow.texts[rid];
+            if (txt && txt.trim()) eqs[rid] = txt;
+          }
+          if (!Object.keys(eqs).length) {
+            setMessage("Subsystem has no member equations to snapshot.");
+            return;
+          }
+          const existing = model.variants ?? [];
+          const nextList = existing.length
+            ? [...existing]
+            : [
+                {
+                  id: `var-base-${crypto.randomUUID().slice(0, 6)}`,
+                  name: "Baseline",
+                  equations: eqs,
+                },
+              ];
+          const newId = `var-${crypto.randomUUID().slice(0, 8)}`;
+          nextList.push({ id: newId, name: variantName, equations: eqs });
+          session.setModelVariants(model.id, nextList, newId);
+          setMessage(
+            `Created variant "${variantName}" on ${model.name} — enter the block to customize its equations.`,
+          );
+        } catch (e) {
+          setMessage((e as Error).message);
+        }
+      }}
       key={model.id}
       page={working}
       scrub={scrubFor}
@@ -6117,6 +6490,7 @@ export default function Regions({
               investigate={designPanel ? shelf.investigate : undefined}
             >
               <CanvasPanes
+                gestureHint={gestureHint}
                 live={
                   page.problems?.length || live || liveSelection
                     ? {
@@ -6320,12 +6694,23 @@ export default function Regions({
                 <SearchActions.Provider
                   value={{
                     compact: zoomBand(zoom) === "overview",
+                    lens: canvasLens,
+                    leaderRegion,
                     commit: commitSearch,
                     probes: canvasProbes.current,
                     seek: seek?.region === selected ? seek : undefined,
                     arrived: () => setSeek(undefined),
                     link: linked,
                     setLink: canLink ? setCanvasLink : undefined,
+                    ask: (regionId, prompt) =>
+                      openAssistant(
+                        actionPointer.current ?? {
+                          x: window.innerWidth / 2,
+                          y: window.innerHeight / 2,
+                        },
+                        [regionId],
+                        prompt,
+                      ),
                     inspect: (id, panel, attention, active) => {
                       const panels =
                         searches.current.get(id) ??
@@ -6690,7 +7075,7 @@ export default function Regions({
                 if (
                   (e.button === 2 || (e.button === 0 && e.ctrlKey)) &&
                   !(e.target as Element).closest(
-                    "input,textarea,select,[contenteditable=true]",
+                    "input,textarea,select,[contenteditable=true],.cs-search",
                   )
                 ) {
                   e.preventDefault();
@@ -7125,7 +7510,34 @@ export default function Regions({
                   <div
                     className={`er-paper ${systemActive ? "is-system-overview" : ""}`}
                     data-canvas-renders={renders.current}
+                    data-canvas-lens={canvasLens}
+                    data-alt-held={altHeld || undefined}
                     style={{ width, height, transform: `scale(${zoom})` }}
+                    onPointerDownCapture={(e) => {
+                      if (!e.altKey || !e.isPrimary || e.button !== 0) return;
+                      const card = (
+                        e.target as HTMLElement
+                      ).closest<HTMLElement>(
+                        '.er-region[data-kind="live-view"]',
+                      );
+                      const head = (e.target as HTMLElement).closest(
+                        ".lv-head",
+                      );
+                      const id = card?.dataset.regionId;
+                      if (id && head && canvasProbes.current.has(id)) {
+                        startBranchPeel(e, id);
+                      }
+                    }}
+                    onPointerOverCapture={(e) => {
+                      if (e.altKey !== altHeld) setAltHeld(e.altKey);
+                      const card = (
+                        e.target as HTMLElement
+                      ).closest<HTMLElement>("[data-region-id]");
+                      const id = card?.dataset.regionId;
+                      setHoveredSearchId(
+                        id && canvasProbes.current.has(id) ? id : undefined,
+                      );
+                    }}
                   >
                     <DrawingCanvas
                       session={session}
@@ -8035,6 +8447,86 @@ export default function Regions({
                         }}
                       />
                     )}
+                    <SearchLineageOverlay
+                      page={page}
+                      activeId={canvasSelection[0] ?? selected}
+                      linkedId={linked?.source.region}
+                      lens={canvasLens}
+                      visible={hierarchy.visible}
+                    />
+                    <CanvasSpatialHud
+                      page={page}
+                      probes={canvasProbes.current}
+                      selectedId={
+                        canvasSelection[0] ?? selected ?? linked?.source.region
+                      }
+                      hoveredId={hoveredSearchId}
+                      pinnedPair={pinnedRedlinePair}
+                      altHeld={altHeld}
+                      peel={branchPeel}
+                      closure={sizingClosure}
+                      onApplyClosure={
+                        sizingClosure
+                          ? () => {
+                              const res = session.write(
+                                sizingClosure.inputId,
+                                sizingClosure.nextText,
+                              );
+                              if (!res.ok)
+                                setMessage(
+                                  res.error ?? "Could not apply closure.",
+                                );
+                              else {
+                                setMessage(
+                                  `Closed ${sizingClosure.inputName} ⟲ ${sizingClosure.targetName} at ${sizingClosure.formatted}.`,
+                                );
+                                setSizingClosure(undefined);
+                              }
+                            }
+                          : undefined
+                      }
+                      onPinClosure={
+                        sizingClosure
+                          ? () => {
+                              try {
+                                session.atomic((staged) => {
+                                  staged.write(
+                                    sizingClosure.inputId,
+                                    sizingClosure.nextText,
+                                  );
+                                  staged.setSizingClosure({
+                                    inputId: sizingClosure.inputId,
+                                    targetId: sizingClosure.targetId,
+                                  });
+                                });
+                                setSizingClosure(undefined);
+                                setMessage(
+                                  `Pinned live closure loop: ${sizingClosure.targetName} ↔ ${sizingClosure.inputName}`,
+                                );
+                              } catch (e) {
+                                setMessage((e as Error).message);
+                              }
+                            }
+                          : undefined
+                      }
+                      onToggleClosure={(id) => {
+                        try {
+                          session.toggleSizingClosure(id);
+                        } catch (e) {
+                          setMessage((e as Error).message);
+                        }
+                      }}
+                      onRemoveClosure={(id) => {
+                        try {
+                          session.removeSizingClosure(id);
+                          setMessage("Removed sizing closure loop.");
+                        } catch (e) {
+                          setMessage((e as Error).message);
+                        }
+                      }}
+                      onDismissClosure={() => setSizingClosure(undefined)}
+                      socketWire={socketWire}
+                    />
                     <DataRelationshipOverlay
                       page={page}
                       selection={activeData}
@@ -8316,6 +8808,7 @@ export default function Regions({
                         navigateLink,
                         traceValues: openValueTrace,
                         revealSource: revealWorksheetObject,
+                        socketDown: startSocketGesture,
                       }}
                       commands={{
                         enabled: !variation && !palette,
@@ -9107,7 +9600,11 @@ export default function Regions({
                       accepted.statements.get(quickContext.target.id || "")
                         ?.name ||
                       commandSubject(quickContext)
-                    : `${selectedFrames.length} selected`}
+                    : singleSearch
+                      ? singleSearch.title
+                      : searchesSelected
+                        ? `${selectedFrames.length} spaces`
+                        : `${selectedFrames.length} selected`}
                 </span>
                 {single &&
                   canLink &&
@@ -9131,13 +9628,141 @@ export default function Regions({
                       }}
                     />
                   )}
-                {searchesSelected && (
+                {closureCandidate && (
                   <button
-                    title="Compare all compatible plots using the first selected cursor"
-                    onClick={linkSelected}
+                    aria-label="Close sizing loop"
+                    title={`Converge ${closureCandidate.inputName} ⟲ ${closureCandidate.targetName} fixed-point sizing loop`}
+                    onClick={() => {
+                      try {
+                        setSizingClosure(
+                          solveSizingClosure(page, {
+                            inputId: closureCandidate.inputId,
+                            targetId: closureCandidate.targetId,
+                          }),
+                        );
+                      } catch (e) {
+                        setMessage((e as Error).message);
+                      }
+                    }}
                   >
-                    <GitCompareArrows size={14} /> Compare probes
+                    <RefreshCw size={14} /> Close loop
                   </button>
+                )}
+                {searchesSelected && (
+                  <>
+                    <button
+                      aria-pressed={!!linked || undefined}
+                      title="Fit and compare all compatible plots using the first selected cursor"
+                      onClick={linkSelected}
+                    >
+                      <GitCompareArrows size={14} /> Compare probes
+                    </button>
+                    <button
+                      aria-label="Overlay architecture crossover curve"
+                      title="Plot all selected architectures together across a shared mission sweep with exact crossover callouts"
+                      onClick={() => {
+                        const probIds = canvasSelection
+                          .map(
+                            (rid) =>
+                              page.regions
+                                .find((r) => r.id === rid)
+                                ?.liveView?.panels.find(
+                                  (p) => p.kind === "search",
+                                )?.source,
+                          )
+                          .filter((id): id is string => !!id);
+                        const spec = buildDefaultCrossoverSpec(page, probIds);
+                        if (!spec) {
+                          setMessage(
+                            "Select 2+ compatible search spaces to overlay.",
+                          );
+                          return;
+                        }
+                        try {
+                          const pos = positions(page);
+                          const anchor = pos[canvasSelection[0]] ?? {
+                            x: 80,
+                            y: 80,
+                          };
+                          const id = session.createLiveView(
+                            {
+                              title: "Architecture Crossover",
+                              width: 620,
+                              height: 390,
+                              columns: 1,
+                              panels: [
+                                {
+                                  id: `panel-${crypto.randomUUID()}`,
+                                  title: "Architecture Crossover",
+                                  kind: "crossover",
+                                  crossover: spec,
+                                },
+                              ],
+                            },
+                            { x: anchor.x, y: anchor.y + 540 },
+                            hierarchy.scope,
+                          );
+                          setSelected(id);
+                          setMessage(
+                            "Placed live multi-architecture crossover curve.",
+                          );
+                        } catch (e) {
+                          setMessage((e as Error).message);
+                        }
+                      }}
+                    >
+                      <Layers size={14} /> Overlay curve
+                    </button>
+                  </>
+                )}
+                {singleSearch?.probe?.commands && (
+                  <>
+                    {singleSearch.probe.commands.optimize && (
+                      <button
+                        aria-label="Optimize selected search"
+                        title="Solve all design variables simultaneously across all cases"
+                        onClick={() =>
+                          singleSearch.probe?.commands?.optimize?.()
+                        }
+                      >
+                        <Zap size={14} /> Optimize
+                      </button>
+                    )}
+                    {singleSearch.probe.commands.fork && (
+                      <button
+                        aria-label="Branch selected search"
+                        title="Fork an independent branch beside this space (or Alt+Drag header)"
+                        onClick={() => singleSearch.probe?.commands?.fork?.()}
+                      >
+                        <GitBranch size={14} /> Fork
+                      </button>
+                    )}
+                    <button
+                      aria-label="Edit search drivers"
+                      title="Inspect and edit drivers, bounds, and case overrides"
+                      onClick={() =>
+                        singleSearch.probe?.commands?.openDrivers()
+                      }
+                    >
+                      <SlidersHorizontal size={14} /> Assumptions
+                    </button>
+                    <button
+                      aria-label="Seek constraint wall"
+                      title="Inspect limiting checks and seek margin on this space"
+                      onClick={() => singleSearch.probe?.commands?.seekWall()}
+                    >
+                      <Crosshair size={14} /> Seek wall
+                    </button>
+                    {singleSearch.probe.commands.askWhy && (
+                      <button
+                        aria-label="Ask about search"
+                        title="Draft an in-context agent question for this space"
+                        onClick={() => singleSearch.probe?.commands?.askWhy?.()}
+                      >
+                        <Sparkles size={14} /> Ask
+                      </button>
+                    )}
+                  </>
                 )}
                 {quickContext
                   ? quickCommands.map((command) => (
@@ -9151,14 +9776,17 @@ export default function Regions({
                         {command.toolbarLabel}
                       </button>
                     ))
-                  : selectionEdits}
+                  : !singleSearch && selectionEdits}
                 {single &&
                   (quickPlot ||
                     (quickContext &&
                       ["quantity", "equation"].includes(
                         quickContext.target.kind,
                       ) &&
-                      !accepted.errors.has(single))) && (
+                      !accepted.errors.has(single)) ||
+                    (accepted.kinds[single] === "constraint" &&
+                      !accepted.errors.has(single) &&
+                      !!constraintSearchSource(page, single))) && (
                     <button
                       aria-label="Plot search"
                       className="er-selection-design"
@@ -9218,7 +9846,9 @@ export default function Regions({
                     >
                       Fit selection
                     </button>
-                    {quickContext && !quickPlot && selectionEdits}
+                    {(quickContext || singleSearch) &&
+                      !quickPlot &&
+                      selectionEdits}
                     {foldSelection && selectionDuplicate}
                     {selectedFrames.length > 1 && (
                       <button onClick={organizeSelection}>
@@ -9275,6 +9905,20 @@ export default function Regions({
                   <X size={14} />
                 </button>
               </CanvasSelectionToolbar>
+            )}
+            {!dashboard && !systemActive && !presenting && (
+              <TacticalHud
+                page={page}
+                canvas={canvas}
+                zoom={zoom}
+                lens={canvasLens}
+                setLens={setCanvasLens}
+                minimap={showMinimap}
+                toggleMinimap={() => setShowMinimap((prev) => !prev)}
+                selectedId={canvasSelection[0] ?? selected}
+                probes={canvasProbes.current}
+                visible={hierarchy.visible}
+              />
             )}
           </WorkspaceAreas>
         </WorkspaceDock>

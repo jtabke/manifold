@@ -40,12 +40,22 @@ export type ModelAppearancePatch = Pick<
   NonNullable<NestedModel["presentation"]>,
   "icon" | "shape" | "exterior"
 > & { primaryOutput?: string | null; exploreInput?: string | null };
+export type SubsystemVariant = {
+  id: string;
+  name: string;
+  description?: string;
+  /** Map of member region ID -> complete equation text for this physics implementation. */
+  equations: Record<string, string>;
+};
 export type NestedModel = {
   id: string;
   name: string;
   members: string[];
   inputs: string[];
   outputs: string[];
+  /** Polymorphic physics implementations sharing this subsystem's port contract. */
+  variants?: SubsystemVariant[];
+  activeVariant?: string;
   /** Historical IDs at placement. Later worksheet edits never follow or mutate the source. */
   componentOrigin?: {
     instance: string;
@@ -346,6 +356,48 @@ export function validateModels(page: Page, representationIds: string[] = []) {
     )
       throw Error("Invalid worksheet component origin.");
     validateModelPresentation(m);
+    if (m.variants !== undefined) {
+      if (!Array.isArray(m.variants) || m.variants.length > 12)
+        throw Error("A subsystem supports up to 12 physics variants.");
+      const seenVar = new Set<string>();
+      for (const v of m.variants) {
+        if (
+          !v ||
+          typeof v !== "object" ||
+          Array.isArray(v) ||
+          !safe(v.id) ||
+          seenVar.has(v.id) ||
+          typeof v.name !== "string" ||
+          !v.name.trim() ||
+          v.name.length > 80 ||
+          (v.description !== undefined &&
+            (typeof v.description !== "string" ||
+              v.description.length > 200)) ||
+          !v.equations ||
+          typeof v.equations !== "object" ||
+          Array.isArray(v.equations) ||
+          !Object.keys(v.equations).length ||
+          Object.keys(v.equations).length > 64
+        )
+          throw Error("Invalid subsystem variant definition.");
+        seenVar.add(v.id);
+        for (const [rid, text] of Object.entries(v.equations)) {
+          if (
+            !inside.has(rid) ||
+            typeof text !== "string" ||
+            !text.trim() ||
+            text.length > 5000
+          )
+            throw Error(
+              "Subsystem variant equations must target regions inside the subsystem.",
+            );
+        }
+      }
+      if (m.activeVariant !== undefined && !seenVar.has(m.activeVariant))
+        throw Error("Active subsystem variant must match a defined variant.");
+    } else if (m.activeVariant !== undefined) {
+      throw Error("Active subsystem variant requires defined variants.");
+    }
     for (const id of [...m.inputs, ...m.outputs])
       if (
         models.some((m) => m.id === id) ||

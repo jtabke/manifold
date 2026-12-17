@@ -14,22 +14,38 @@ import {
   Link2,
   Unlink,
   ChevronDown,
+  Crosshair,
+  Crown,
+  Grid3x3,
   Pin,
   RotateCcw,
   SlidersHorizontal,
   ScanSearch,
   Save,
+  Sparkles,
   Pause,
   Play,
+  Zap,
 } from "lucide-react";
+import {
+  CanvasSearchAnalytics,
+  type SearchCardMode,
+} from "./CanvasSearchAnalytics";
+import { optimizeAllVariables, type OptimizeSummary } from "../searchAnalysis";
+import { SearchPieMenu, type PieAction } from "./SearchPieMenu";
 import type { Page } from "../document";
 import {
+  linkSearch,
   probeSearch,
   searchCoordinates,
+  sharedSearchInputs,
   resolveSearchPanel,
   type SearchPanel,
 } from "../searchPanel";
 import type { SearchEdit } from "../canvasSearchEdits";
+import { branchStudy } from "../branchAssumptions";
+import { analyzeBudgetBreakdown } from "../architectureTrade";
+import { findInverseLevers, type InverseLever } from "../inverseLevers";
 import type { LiveRequest } from "../liveDesign";
 import type { EngineeringProblem } from "../engineeringProblems";
 import type { DiscoveryView } from "../savedDiscovery";
@@ -53,11 +69,14 @@ import "../styles/canvasSearch.css";
 export const SearchActions = createContext<
   | {
       compact: boolean;
+      lens?: "design" | "heat" | "flow" | "concepts";
+      leaderRegion?: string;
       probes: Map<string, CanvasLink>;
       seek?: SearchMetric;
       arrived: () => void;
       link?: CanvasLink;
       setLink?: React.Dispatch<React.SetStateAction<CanvasLink | undefined>>;
+      ask?: (region: string, prompt: string) => void;
       commit: (edit: SearchEdit) => void;
       inspect: (
         region: string,
@@ -163,6 +182,27 @@ function Experiment({
   const [view, frame] = useState(initial);
   const [adjusting, adjust] = useState<string>();
   const [drivers, open] = useState<string>();
+  const [pie, setPie] = useState<{
+    x: number;
+    y: number;
+    releaseKey?: string;
+  }>();
+  const [modalTarget, setModalTarget] = useState<{
+    startLimit?: number;
+    startValue: number;
+    startX?: number;
+    typed: string;
+  }>();
+  const [cardMode, setCardMode] = useState<SearchCardMode>("map");
+  const [resolution, setResolution] = useState<number>();
+  const [optSummary, setOptSummary] = useState<OptimizeSummary>();
+  const [previewLever, setPreviewLever] = useState<InverseLever>();
+  const [leverState, setLeverState] = useState<{
+    key: string;
+    items: InverseLever[];
+  }>();
+  const cardRef = useRef<HTMLDivElement>(null);
+  const pointerPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const seek = actions?.seek;
   useEffect(() => {
     if (!seek || seek.region !== region || seek.panel !== panel.id) return;
@@ -182,6 +222,7 @@ function Experiment({
     limit,
     direction,
     probe,
+    result,
     point,
     score,
     reference,
@@ -195,7 +236,59 @@ function Experiment({
     samples,
     passing,
     perCell,
-  } = useLiveSlice(page, problem, setup, request, view);
+  } = useLiveSlice(page, problem, setup, request, view, resolution);
+  const leverKey = useMemo(
+    () =>
+      !match && result && !view.paused
+        ? JSON.stringify([problem.id, request, result.point.scores])
+        : "",
+    [match, result, view.paused, problem.id, request],
+  );
+  useEffect(() => {
+    if (!leverKey || !result) {
+      setPreviewLever(undefined);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      try {
+        // useLiveSlice omits request.limits[objective] from result.match so
+        // scrubbing the limit reuses the probe; pass the true limit-checked match.
+        const items = findInverseLevers(workerPage, problem, request, {
+          ...result,
+          match: !!match,
+        });
+        if (!cancelled) setLeverState({ key: leverKey, items });
+      } catch {
+        if (!cancelled) setLeverState({ key: leverKey, items: [] });
+      }
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [leverKey, workerPage, problem, request, result]);
+  const levers =
+    leverKey && leverState?.key === leverKey ? leverState.items : [];
+  const budgetBreakdown = useMemo(() => {
+    try {
+      return analyzeBudgetBreakdown(page, problem, request);
+    } catch {
+      return null;
+    }
+  }, [page, problem, request]);
+  const hasClosedLoop = !!page.closures?.some((c) => c.enabled !== false);
+  const texts = useMemo(() => project(page).texts, [page]);
+  const checkLabels = useMemo(
+    () => problem.space.requirements.map((id) => texts[id] ?? id),
+    [problem.space.requirements, texts],
+  );
+  const focusCheck = useMemo(() => {
+    if (!adjusting) return undefined;
+    const idx = problem.space.requirements.indexOf(adjusting);
+    return idx >= 0 ? idx : undefined;
+  }, [adjusting, problem.space.requirements]);
   const job = useMemo(
     () => ({ page: workerPage, problem, request }),
     [workerPage, problem, request],
@@ -235,13 +328,16 @@ function Experiment({
   function commit(
     kind: "save" | "fork",
     alternative?: Extract<SearchEdit, { kind: "fork" }>["alternative"],
+    at?: { x: number; y: number },
   ) {
     if (!actions || !origin)
       throw Error("Finish the worksheet trial before branching.");
     try {
       const edit = { origin, problem, trial: { live: request, view } };
       actions.commit(
-        kind === "save" ? { ...edit, kind } : { ...edit, kind, alternative },
+        kind === "save"
+          ? { ...edit, kind }
+          : { ...edit, kind, alternative, ...(at && { at }) },
       );
       open(undefined);
       report("");
@@ -324,6 +420,60 @@ function Experiment({
     () => searchCoordinates(problem, request, view),
     [problem, request, view],
   );
+  const sharedInputs = useMemo(
+    () => sharedSearchInputs(problem, request, point?.inputs),
+    [problem, request, point],
+  );
+  function runOptimizeAll() {
+    try {
+      const summary = optimizeAllVariables(workerPage, problem, request);
+      setOptSummary(summary);
+      set({ ...request, inputs: summary.inputs });
+      report("");
+    } catch (e) {
+      report((e as Error).message);
+    }
+  }
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+  const cmdRef = useRef({
+    optimize: () => {},
+    openDrivers: () => {},
+    seekWall: () => {},
+    askWhy: undefined as (() => void) | undefined,
+  });
+  cmdRef.current = {
+    optimize: runOptimizeAll,
+    openDrivers: () => open(drivers === undefined ? "" : undefined),
+    seekWall: () =>
+      adjust(
+        adjusting ? undefined : (problem.space.requirements[0] ?? objective),
+      ),
+    askWhy:
+      actions?.ask && region
+        ? () =>
+            actions.ask!(
+              region,
+              `Inspect "${problem.name}" (current ${goal.name}: ${score == null ? "unresolved" : fmt(score) + " " + goal.unit}${limit !== undefined ? `, target ${direction === 1 ? "≥" : "≤"} ${fmt(limit)} ${goal.unit}` : ""}). What assumptions or constraints are limiting this design, and what branches should we test next?`,
+            )
+        : undefined,
+  };
+  const canAsk = !!(actions?.ask && region);
+  const deltaLabels = useMemo(
+    () => comparison.pills?.map((p) => p.label),
+    [comparison.pills],
+  );
+  const canFork = !!(actions && origin);
+  const commands = useMemo<CanvasLink["commands"]>(
+    () => ({
+      fork: canFork ? () => commitRef.current("fork") : undefined,
+      optimize: () => cmdRef.current.optimize(),
+      openDrivers: () => cmdRef.current.openDrivers(),
+      seekWall: () => cmdRef.current.seekWall(),
+      askWhy: canAsk ? () => cmdRef.current.askWhy?.() : undefined,
+    }),
+    [canFork, canAsk],
+  );
   const projection = useMemo<CanvasLink | undefined>(
     () =>
       region
@@ -331,8 +481,18 @@ function Experiment({
             page,
             controls,
             score,
+            match,
+            passCount: passing.length,
+            sampleCount: samples.length,
+            deltas: deltaLabels,
+            unit: goal.unit,
             goal,
+            inputs: sharedInputs,
             solved: point?.inputs,
+            forkAt: canFork
+              ? (at) => commitRef.current("fork", undefined, at)
+              : undefined,
+            commands,
             name:
               panel.title ||
               page.regions.find((r) => r.id === region)?.liveView?.title ||
@@ -344,7 +504,24 @@ function Experiment({
             },
           }
         : undefined,
-    [page, region, panel, controls, point, problem, sharedAxes, score, goal],
+    [
+      page,
+      region,
+      panel,
+      controls,
+      point,
+      problem,
+      sharedAxes,
+      sharedInputs,
+      score,
+      match,
+      passing.length,
+      samples.length,
+      deltaLabels,
+      goal,
+      canFork,
+      commands,
+    ],
   );
   const probes = actions?.probes;
   useLayoutEffect(() => {
@@ -367,21 +544,107 @@ function Experiment({
     [setLink, region, panel.id],
   );
   const coordinates = link?.source.coordinates;
+  const linkInputs = link?.inputs;
+  const hasX = !!x;
   const peer = useMemo(() => {
-    if (!region || linked || !coordinates || !x) return;
+    if (!region || linked || !coordinates || !hasX) return;
     const ids = Object.keys(searchCoordinates(problem, request, view));
-    if (
-      ids.length !== Object.keys(coordinates).length ||
-      !ids.every((id) => Object.hasOwn(coordinates, id))
-    )
-      return;
+    const exactAxes =
+      ids.length === Object.keys(coordinates).length &&
+      ids.every((id) => Object.hasOwn(coordinates, id));
+    if (exactAxes) {
+      try {
+        return {
+          request: probeSearch(problem, request, view, coordinates),
+          displayedIds: ids,
+          matchedIds: ids,
+          partial: false,
+        };
+      } catch (e) {
+        return { issue: (e as Error).message };
+      }
+    }
+    if (!linkInputs) return;
+    const overlap = problem.space.variables.some(
+      (v) => !request.free.includes(v.id) && Object.hasOwn(linkInputs, v.id),
+    );
+    if (!overlap) return;
     try {
-      return { request: probeSearch(problem, request, view, coordinates) };
+      const matched = linkSearch(problem, request, view, linkInputs);
+      return {
+        request: matched.live,
+        displayedIds: matched.displayedIds,
+        matchedIds: matched.matchedIds,
+        partial: matched.partial,
+      };
     } catch (e) {
       return { issue: (e as Error).message };
     }
-  }, [region, linked, coordinates, problem, request, view]);
-  const reading = useLinkedProbe(workerPage, problem, peer?.request);
+  }, [region, linked, coordinates, linkInputs, problem, request, view, hasX]);
+  const peerRequestKey = peer?.request ? JSON.stringify(peer.request) : "";
+  const stablePeerRequest = useMemo<LiveRequest | undefined>(
+    () => (peerRequestKey ? JSON.parse(peerRequestKey) : undefined),
+    [peerRequestKey],
+  );
+  const reading = useLinkedProbe(workerPage, problem, stablePeerRequest);
+  const linkedPoint =
+    peer?.request &&
+    (!peer.partial ||
+      (x &&
+        y &&
+        peer.displayedIds?.includes(x.id) &&
+        peer.displayedIds?.includes(y.id)))
+      ? position(peer.request.inputs)
+      : undefined;
+  const linkedAxes =
+    peer?.request && peer.partial && x && y
+      ? {
+          ...(peer.displayedIds?.includes(x.id) && {
+            x: peer.request.inputs[x.id],
+          }),
+          ...(peer.displayedIds?.includes(y.id) && {
+            y: peer.request.inputs[y.id],
+          }),
+        }
+      : undefined;
+  const previewPos =
+    previewLever?.inputs && x && y ? position(previewLever.inputs) : undefined;
+  function applyLever(lever: InverseLever) {
+    setPreviewLever(undefined);
+    if (lever.inputs) {
+      set({ ...request, inputs: lever.inputs });
+      return;
+    }
+    if (lever.branchEdit && actions && origin) {
+      try {
+        const nextName =
+          problem.name.slice(0, 120).trimEnd() +
+          " · " +
+          lever.name +
+          " " +
+          lever.deltaText;
+        const { settings, live: branchedLive } = branchStudy(
+          page,
+          problem,
+          request,
+          nextName,
+          lever.branchEdit,
+          {},
+          view.pin,
+        );
+        const liveWithTarget =
+          lever.kind === "bound" || lever.kind === "assumption"
+            ? {
+                ...branchedLive,
+                inputs: { ...branchedLive.inputs, [lever.id]: lever.proposed },
+              }
+            : branchedLive;
+        commit("fork", { settings, live: liveWithTarget });
+      } catch (e) {
+        report((e as Error).message);
+      }
+    }
+  }
   const attention: LiveAttention = {
     ...(adjusting && { adjusting }),
     ...(link && (linked || peer) && { linked: link.source }),
@@ -406,16 +669,212 @@ function Experiment({
       actions.inspect(region, panel.id, undefined);
     };
   }, [request, view, page, region, actions, adjusting]);
+  // Blender-style Modal Target Scrub (press T over a plot): drag mouse
+  // anywhere to scrub threshold or type digits directly; Enter locks, Esc reverts.
+  useEffect(() => {
+    if (!modalTarget) return;
+    const span =
+      high > low ? high - low : Math.abs(modalTarget.startValue) || 1;
+    const onMove = (e: PointerEvent) => {
+      if (modalTarget.typed) return;
+      const sx = modalTarget.startX ?? e.clientX;
+      if (modalTarget.startX === undefined) {
+        setModalTarget((prev) => (prev ? { ...prev, startX: sx } : prev));
+        return;
+      }
+      const scale = e.shiftKey ? 0.1 : 1;
+      const delta = ((e.clientX - sx) / 260) * span * scale;
+      const raw = modalTarget.startValue + delta;
+      const clamped = goal.mode === "target" ? Math.max(0, raw) : raw;
+      target(Number(clamped.toPrecision(5)));
+    };
+    const onDown = (e: PointerEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.button === 2) target(modalTarget.startLimit);
+      setModalTarget(undefined);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        target(modalTarget.startLimit);
+        setModalTarget(undefined);
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        setModalTarget(undefined);
+        return;
+      }
+      if (e.key === "Backspace") {
+        e.preventDefault();
+        e.stopPropagation();
+        setModalTarget((prev) => {
+          if (!prev) return prev;
+          const next = prev.typed.slice(0, -1);
+          const n = Number(next);
+          if (next && Number.isFinite(n)) target(n);
+          else if (!next) target(prev.startLimit);
+          return { ...prev, typed: next };
+        });
+        return;
+      }
+      if (/^[0-9.\-]$/.test(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setModalTarget((prev) => {
+          if (!prev) return prev;
+          const next = prev.typed + e.key;
+          const n = Number(next);
+          if (Number.isFinite(n)) target(n);
+          return { ...prev, typed: next };
+        });
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [modalTarget, high, low, goal.mode]);
+
+  const pieActions: PieAction[] = [
+    {
+      id: "branch",
+      label: "Branch",
+      icon: <GitBranch size={14} />,
+      disabled: !(origin && actions),
+      run: () => commit("fork"),
+    },
+    {
+      id: "seek",
+      label: "Seek wall",
+      icon: <Crosshair size={14} />,
+      active: !!adjusting,
+      run: () =>
+        adjust(
+          adjusting ? undefined : (problem.space.requirements[0] ?? objective),
+        ),
+    },
+    {
+      id: "link",
+      label: linked ? "Unlink" : "Link",
+      icon: linked ? <Unlink size={14} /> : <Link2 size={14} />,
+      active: linked,
+      disabled: !(origin && setLink),
+      run: () => setLink?.(linked ? undefined : projection),
+    },
+    {
+      id: "drivers",
+      label: "Drivers",
+      icon: <SlidersHorizontal size={14} />,
+      active: drivers !== undefined,
+      run: () => open(drivers === undefined ? "" : undefined),
+    },
+    {
+      id: "pin",
+      label: view.pin ? "Unpin" : "Pin",
+      icon: <Pin size={14} />,
+      active: !!view.pin,
+      disabled: !point && !view.pin,
+      run: () => {
+        const next = { ...view };
+        if (next.pin) delete next.pin;
+        else next.pin = point!.inputs;
+        frame(next);
+      },
+    },
+    {
+      id: "ask",
+      label: "Ask why",
+      icon: <Sparkles size={14} />,
+      disabled: !(actions?.ask && region),
+      run: () =>
+        actions?.ask?.(
+          region!,
+          `Inspect "${problem.name}" (current ${goal.name}: ${score == null ? "unresolved" : fmt(score) + " " + goal.unit}${limit !== undefined ? `, target ${direction === 1 ? "≥" : "≤"} ${fmt(limit)} ${goal.unit}` : ""}). What assumptions or constraints are limiting this design, and what branches should we test next?`,
+        ),
+    },
+  ];
+
+  const isLeader = !!region && actions?.leaderRegion === region;
+  const passPct =
+    samples.length > 0
+      ? Math.round((passing.length / samples.length) * 100)
+      : 0;
+
   return (
     <div
+      ref={cardRef}
       className="cs-search"
       data-dirty={dirty || undefined}
       data-linked={linked ? "source" : peer ? "peer" : undefined}
       data-compact={actions?.compact || undefined}
+      data-lens={actions?.lens || "design"}
+      data-match={match}
+      data-leader={isLeader || undefined}
+      onPointerMove={(e) => {
+        pointerPos.current = { x: e.clientX, y: e.clientY };
+      }}
+      onContextMenu={(e) => {
+        const el = e.target as HTMLElement;
+        if (el.closest("input, textarea, select")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        inspect();
+        setPie({ x: e.clientX, y: e.clientY });
+      }}
       onPointerDownCapture={inspect}
       onFocusCapture={inspect}
       onKeyDown={(e) => {
-        if (e.key === "Escape" && drivers !== undefined) {
+        const tag = (e.target as HTMLElement)?.tagName;
+        const typing =
+          tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+        if (
+          !typing &&
+          e.code === "Space" &&
+          !e.repeat &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          const rect = cardRef.current?.getBoundingClientRect();
+          const x =
+            pointerPos.current.x || (rect ? rect.left + rect.width / 2 : 400);
+          const y =
+            pointerPos.current.y || (rect ? rect.top + rect.height / 2 : 300);
+          setPie({ x, y, releaseKey: "Space" });
+          return;
+        }
+        if (
+          !typing &&
+          (e.key === "t" || e.key === "T") &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          high > low
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          setModalTarget({
+            startLimit: limit,
+            startValue: limit ?? score ?? low,
+            startX: pointerPos.current.x || undefined,
+            typed: "",
+          });
+          return;
+        }
+        if (e.key === "Escape" && pie) {
+          setPie(undefined);
+          e.preventDefault();
+        } else if (e.key === "Escape" && drivers !== undefined) {
           open(undefined);
           e.preventDefault();
         } else if (e.key === "Escape" && adjusting) {
@@ -427,6 +886,25 @@ function Experiment({
         }
       }}
     >
+      {modalTarget && (
+        <div
+          className="cs-modal-hud"
+          role="status"
+          aria-live="polite"
+          aria-label="Modal target scrub"
+        >
+          <span>
+            TARGET {direction === 1 ? "≥" : "≤"}{" "}
+            <b>
+              {modalTarget.typed || (limit !== undefined ? fmt(limit) : "—")}{" "}
+              {goal.unit}
+            </b>
+          </span>
+          <small>
+            Move mouse · Type number · Shift fine · Enter lock · Esc
+          </small>
+        </div>
+      )}
       <div className="cs-readout">
         {goals.length === 1 ? (
           <b title={goal.name}>{goal.name}</b>
@@ -480,7 +958,7 @@ function Experiment({
             }}
           />
         </label>
-        {high > low && (
+        {!y && high > low && (
           <input
             type="range"
             className="cs-goal"
@@ -516,21 +994,273 @@ function Experiment({
           <ChevronDown size={12} />
         </button>
       </div>
+      {(budgetBreakdown || hasClosedLoop) && (
+        <div
+          className="cs-budget-strip"
+          data-diverged={budgetBreakdown?.diverged || undefined}
+          title={
+            budgetBreakdown
+              ? `${budgetBreakdown.totalName}: ${fmt(budgetBreakdown.totalDisplay)} ${budgetBreakdown.unit}`
+              : "Active closed-loop sizing"
+          }
+        >
+          {hasClosedLoop && (
+            <span
+              className="cs-loop-badge"
+              title="Every point on this map converges active canvas sizing closure loops"
+            >
+              ⟲ Closed loop
+            </span>
+          )}
+          {budgetBreakdown && (
+            <>
+              <div className="cs-budget-bar" aria-hidden="true">
+                {budgetBreakdown.items.slice(0, 5).map((item, idx) => (
+                  <span
+                    key={item.id}
+                    className={`cs-budget-seg cs-seg-${idx}`}
+                    style={{ width: `${Math.max(3, item.share)}%` }}
+                    title={`${item.name}: ${fmt(item.displayValue)} ${item.unit} (${Math.round(item.share)}%)${item.regime ? ` · ${item.regime}` : ""}`}
+                  />
+                ))}
+              </div>
+              <div className="cs-budget-labels">
+                {budgetBreakdown.items.slice(0, 4).map((item, idx) => (
+                  <span key={item.id} className={`cs-budget-lbl cs-seg-${idx}`}>
+                    <i />
+                    {item.name.replace(/^m_/, "")} {Math.round(item.share)}%
+                    {item.regime && (
+                      <em className="cs-regime-tag">{item.regime}</em>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {!!comparison.pills?.length && (
+        <div
+          className="cs-deltas"
+          role="group"
+          aria-label="Branch assumption changes"
+        >
+          {comparison.pills.slice(0, 4).map((pill) => (
+            <button
+              key={pill.key}
+              type="button"
+              className="cs-delta-pill"
+              data-kind={pill.kind}
+              title={
+                pill.detail + "\nClick to adjust or branch this assumption"
+              }
+              onClick={() => open(pill.inputId ?? "")}
+            >
+              {pill.label}
+            </button>
+          ))}
+          {comparison.pills.length > 4 && (
+            <button
+              type="button"
+              className="cs-delta-pill cs-delta-more"
+              title={comparison.pills
+                .slice(4)
+                .map((p) => p.detail)
+                .join("\n")}
+              onClick={() => open("")}
+            >
+              +{comparison.pills.length - 4} more
+            </button>
+          )}
+        </div>
+      )}
+      {actions?.lens === "concepts" && x && (
+        <div className="cs-concept-meter" aria-label="Feasible space coverage">
+          {isLeader && (
+            <span
+              className="cs-leader-badge"
+              title="Highest-scoring feasible concept on canvas"
+            >
+              <Crown size={12} /> Leader
+            </span>
+          )}
+          <div className="cs-concept-bar">
+            <span style={{ width: passPct + "%" }} />
+          </div>
+          <b>{passPct}% feasible</b>
+          <small>
+            {passing.length} / {samples.length} tested
+          </small>
+        </div>
+      )}
+      {actions?.lens !== "concepts" && (
+        <div className="cs-mode-bar">
+          <div
+            className="cs-mode-tabs"
+            role="group"
+            aria-label="Design space view"
+          >
+            {(
+              [
+                ["map", "Map"],
+                ["tornado", "Tornado"],
+                ["pareto", "Pareto"],
+                ["swaps", "Swaps"],
+              ] as const
+            ).map(([id, text]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={cardMode === id}
+                onClick={() => setCardMode(id)}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+          <div className="cs-mode-actions">
+            {cardMode === "map" && y && (
+              <button
+                type="button"
+                aria-label="Refine map grid"
+                title={`Adaptive grid resolution (currently ${side}×${side}) · Click to cycle 5×5 → 9×9 → 13×13`}
+                onClick={() =>
+                  setResolution((r) =>
+                    (r ?? side) < 9 ? 9 : (r ?? side) < 13 ? 13 : 5,
+                  )
+                }
+              >
+                <Grid3x3 size={11} />
+                {side}×{side}
+              </button>
+            )}
+            <button
+              type="button"
+              className="cs-opt-btn"
+              aria-label="Optimize all variables"
+              title="Solve all design variables simultaneously across all stress cases"
+              onClick={runOptimizeAll}
+            >
+              <Zap size={11} />
+              Optimize
+            </button>
+          </div>
+        </div>
+      )}
+      {optSummary && actions?.lens !== "concepts" && (
+        <div className="cs-opt-banner" role="status">
+          <Zap size={12} />
+          <span>
+            Multi-var optimum:{" "}
+            <b>
+              {optSummary.afterScore != null
+                ? fmt(optSummary.afterScore) + " " + goal.unit
+                : "—"}
+            </b>
+            {optSummary.delta != null &&
+              Math.abs(optSummary.delta) > 1e-9 &&
+              ` (${optSummary.delta > 0 ? "+" : ""}${fmt(optSummary.delta)})`}
+            {" · "}
+            {optSummary.evaluations} evals
+          </span>
+          <button type="button" onClick={() => setOptSummary(undefined)}>
+            Dismiss
+          </button>
+        </div>
+      )}
       <div className="cs-plot" onPointerDown={() => open(undefined)}>
-        {y ? (
+        {cardMode !== "map" ? (
+          <CanvasSearchAnalytics
+            mode={cardMode}
+            page={page}
+            problem={problem}
+            request={request}
+            point={point}
+            current={result ? { ...result, match: !!match } : undefined}
+            cells={cells}
+            goalUnit={goal.unit}
+            canFork={canFork}
+            onApplyInputs={(nextInputs) => {
+              set({ ...request, inputs: nextInputs });
+            }}
+            onBranchEdit={(edit, branchName) => {
+              try {
+                const next = branchStudy(
+                  page,
+                  problem,
+                  request,
+                  branchName || problem.name + " · Branch",
+                  edit,
+                  {},
+                );
+                commit("fork", {
+                  settings: next.settings,
+                  live: next.live,
+                });
+              } catch (e) {
+                report((e as Error).message);
+              }
+            }}
+            onForkPoint={(branchName, nextInputs) => {
+              try {
+                commit("fork", {
+                  settings: {
+                    name: branchName,
+                    space: problem.space,
+                    limits: request.limits,
+                    stress: problem.stress,
+                  },
+                  live: { ...request, inputs: nextInputs },
+                });
+              } catch (e) {
+                report((e as Error).message);
+              }
+            }}
+            onPlotAxes={(a, b) => {
+              const order = [
+                a,
+                ...(b ? [b] : []),
+                ...view.order.filter((id) => id !== a && id !== b),
+              ];
+              const nextFree = request.free.filter(
+                (id) => id !== a && id !== b,
+              );
+              if (nextFree.length !== request.free.length) {
+                set({ ...request, free: nextFree });
+              }
+              frame({ ...view, order, focus: {} });
+              setCardMode("map");
+            }}
+          />
+        ) : y ? (
           <CanvasSearchField
             axisControl={axisControl}
-            {...{ x, y, limit, cells }}
+            {...{ x, y, limit, cells, focusCheck, checkLabels }}
             size={side}
             compact={!!actions?.compact}
             cursor={position(inputs)!}
             pin={position(view.pin)}
-            linked={position(peer?.request?.inputs)}
+            linked={linkedPoint}
+            linkedAxes={linkedAxes}
+            preview={previewPos}
+            scoreRange={high > low ? [low, high] : undefined}
+            currentScore={score}
+            onLimit={(v) => target(v)}
+            onInspectWall={(checkIdx) =>
+              adjust(
+                checkIdx !== undefined
+                  ? (problem.space.requirements[checkIdx] ??
+                      problem.space.requirements[0] ??
+                      objective)
+                  : (problem.space.requirements[0] ?? objective),
+              )
+            }
             label={
               linked ? { score, match } : peer?.request ? reading : undefined
             }
             finding={position(finding?.inputs)}
             overlay={comparison.overlay}
+            overlayEnvelope={comparison.overlayEnvelope}
             better={direction === 1 ? "higher" : "lower"}
             scoreUnit={goal.unit}
             move={(a, b) =>
@@ -543,7 +1273,11 @@ function Experiment({
             size={side}
             axis={x}
             current={inputs[x.id]}
-            linked={peer?.request?.inputs[x.id]}
+            linked={
+              peer?.request && peer.displayedIds?.includes(x.id)
+                ? peer.request.inputs[x.id]
+                : undefined
+            }
             move={(v) => set({ ...request, inputs: { ...inputs, [x.id]: v } })}
             goal={goal.name}
           />
@@ -555,8 +1289,7 @@ function Experiment({
       </div>
       {adjusting && (
         <SearchAdjustment
-          {...{ goals, point, request, cells, target }}
-          texts={project(page).texts}
+          {...{ goals, point, request, cells, target, texts }}
           requirements={problem.space.requirements}
           metric={adjusting}
           field={field?.field}
@@ -564,12 +1297,79 @@ function Experiment({
           move={(inputs) => set({ ...request, inputs })}
         />
       )}
+      {!match &&
+        !adjusting &&
+        (levers.length > 0 ||
+          (actions?.ask && region && limit !== undefined)) && (
+          <div className="cs-levers" role="group" aria-label="Suggested levers">
+            <span className="cs-levers-label">
+              {levers.some((l) => l.match) ? "Reach goal:" : "Best moves:"}
+            </span>
+            {levers.slice(0, 3).map((lever) => (
+              <button
+                key={lever.id + lever.kind}
+                type="button"
+                className="cs-lever"
+                data-match={lever.match || undefined}
+                data-branch={lever.branchEdit ? "true" : undefined}
+                title={
+                  (lever.branchEdit ? "Branch with " : "Move probe: ") +
+                  `${lever.name} ${lever.deltaText} (→ ${lever.valueText})` +
+                  (lever.score != null
+                    ? ` · ${fmt(lever.score)} ${goal.unit}`
+                    : "") +
+                  (lever.caseNames?.length
+                    ? ` · Cases: ${lever.caseNames.join(", ")}`
+                    : "")
+                }
+                onMouseEnter={() =>
+                  lever.inputs ? setPreviewLever(lever) : undefined
+                }
+                onMouseLeave={() => setPreviewLever(undefined)}
+                onFocus={() =>
+                  lever.inputs ? setPreviewLever(lever) : undefined
+                }
+                onBlur={() => setPreviewLever(undefined)}
+                onClick={() => applyLever(lever)}
+              >
+                {lever.branchEdit && <GitBranch size={11} />}
+                <span>
+                  {lever.name} {lever.deltaText}
+                </span>
+                {lever.score != null && (
+                  <b>
+                    {fmt(lever.score)} {goal.unit}
+                  </b>
+                )}
+              </button>
+            ))}
+            {actions?.ask && region && (
+              <button
+                type="button"
+                className="cs-lever cs-lever-ask"
+                aria-label="Ask why this misses"
+                title="Draft an in-context agent question about what blocks this goal"
+                onClick={() =>
+                  actions.ask!(
+                    region,
+                    `Why is "${problem.name}" missing ${goal.name}${limit !== undefined ? ` (${direction === 1 ? "≥" : "≤"} ${fmt(limit)} ${goal.unit})` : ""}? Inspect the limiting checks, case overrides, and bounds on this plot, and propose 1–2 concrete branches that reach the goal.`,
+                  )
+                }
+              >
+                <Sparkles size={11} />
+                Ask why
+              </button>
+            )}
+          </div>
+        )}
       {peer && link ? (
         peer.request ? (
           <LinkedProbe
             link={link}
             reading={reading}
             unit={goal.unit}
+            sharedCount={peer.matchedIds?.length}
+            partial={peer.partial}
             adopt={() => set(peer.request!)}
           />
         ) : (
@@ -796,6 +1596,16 @@ function Experiment({
           />
           {error && <span role="alert">{error}</span>}
         </div>
+      )}
+      {pie && (
+        <SearchPieMenu
+          x={pie.x}
+          y={pie.y}
+          title={problem.name}
+          actions={pieActions}
+          releaseKey={pie.releaseKey}
+          close={() => setPie(undefined)}
+        />
       )}
     </div>
   );

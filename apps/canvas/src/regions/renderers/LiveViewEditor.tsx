@@ -19,6 +19,8 @@ export const viewKinds = {
   map: "Design map",
   space: "Design space",
   search: "Live search",
+  crossover: "Crossover",
+  matrix: "Decision matrix",
   instruments: "Components",
   goal: "Goal seek",
   custom: "Custom visual",
@@ -59,7 +61,13 @@ function VisualPreview({
   );
 }
 export const binding = (panel: LivePanel) =>
-  "query" in panel ? panel.query.source : panel.source;
+  "query" in panel
+    ? panel.query.source
+    : panel.kind === "crossover"
+      ? panel.crossover.metricId
+      : panel.kind === "matrix"
+        ? panel.matrix.problemId
+        : panel.source;
 export function sourceLabel(page: Page, id: string) {
   const problem = page.problems?.find((p) => p.id === id);
   if (problem) return problem.name;
@@ -310,11 +318,12 @@ export function LiveViewEditor({
                         )
                           setPanel({ ...(chart ?? base), kind });
                       } else if (
-                        kind === "plot" ||
-                        kind === "goal" ||
-                        kind === "map" ||
-                        kind === "space" ||
-                        kind === "instruments"
+                        "source" in panel &&
+                        (kind === "plot" ||
+                          kind === "goal" ||
+                          kind === "map" ||
+                          kind === "space" ||
+                          kind === "instruments")
                       )
                         setPanel({ ...panel, kind });
                     }}

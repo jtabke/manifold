@@ -23,6 +23,7 @@ export type SearchBranch = Omit<EngineeringProblemSettings, "id" | "space"> & {
   panel: string;
   space?: EngineeringProblemSettings["space"];
   live?: LiveRequest;
+  at?: { x: number; y: number };
 };
 
 export const branchSearchFields = {
@@ -33,10 +34,19 @@ export const branchSearchFields = {
   space: designSpaceSchema,
   limits: designLimitsSchema,
   stress: designStressSchema,
+  at: {
+    type: "object",
+    properties: {
+      x: { type: "number" },
+      y: { type: "number" },
+    },
+    required: ["x", "y"],
+    additionalProperties: false,
+  },
 } as const;
 export const branchSearchRequired = ["id", "panel", "name"] as const;
 export const branchSearchHelp =
-  "Use branchSearch {id,panel,name,live?,space?,limits?,stress?,as?} to place an independent search beside a saved source. id is the live view region, panel its local search ID. Supply a complete live request to change the trial or a complete space to change assumptions. Omitted settings inherit from the source. The alias identifies the new view region. Inspect its search panel for the new study, discovery and parent. No worksheet inputs change.";
+  "Use branchSearch {id,panel,name,live?,space?,limits?,stress?,at?,as?} to place an independent search beside a saved source (or at explicit canvas coordinates at:{x,y}). id is the live view region, panel its local search ID. Supply a complete live request to change the trial or a complete space to change assumptions. Omitted settings inherit from the source. The alias identifies the new view region. Inspect its search panel for the new study, discovery and parent. No worksheet inputs change.";
 
 export function resolveBranchSearch(
   edit: Record<string, unknown>,
@@ -53,10 +63,29 @@ export function resolveBranchSearch(
       ? undefined
       : resolveDesignSpace(edit.space, target);
   if (space === null) throw Error("Provide the complete branch design space.");
+  let at: { x: number; y: number } | undefined;
+  if (edit.at !== undefined) {
+    const raw = edit.at as Record<string, unknown>;
+    if (
+      !raw ||
+      typeof raw !== "object" ||
+      Array.isArray(raw) ||
+      Object.keys(raw).some((k) => k !== "x" && k !== "y") ||
+      typeof raw.x !== "number" ||
+      typeof raw.y !== "number" ||
+      !Number.isFinite(raw.x) ||
+      !Number.isFinite(raw.y)
+    )
+      throw Error(
+        "Provide finite canvas coordinates {x, y} for branchSearch.at.",
+      );
+    at = { x: raw.x, y: raw.y };
+  }
   return {
     id: target(edit.id),
     panel: edit.panel,
     name: edit.name,
+    ...(at && { at }),
     ...(space && { space }),
     ...(edit.live !== undefined && {
       live: resolveLiveRequest(edit.live, target),
@@ -96,6 +125,7 @@ export function branchSearch(
       kind: "fork",
       problem,
       origin: { region: region.id, panel: panel.id },
+      ...(request.at && { at: request.at }),
       trial: {
         live,
         view: entry?.view ?? {

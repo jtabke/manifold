@@ -133,7 +133,7 @@ export function canvasTools(
           },
           liveView: {
             description:
-              "Use id and panel for a search panel’s saved request, status and search.coordinates. Supply coordinates to probe the same axes in a compatible panel. Replay inspect.args.designExplorer to evaluate it. Propose branchSearch with the source id and panel to place an independent alternative beside it.",
+              "Use id and panel for a search panel’s saved request, status, search.coordinates, search.sharedInputs and branch search.deltas. Supply coordinates to probe matching displayed axes, or sharedInputs to project shared model inputs across different displayed axes. Add levers:true to compute evaluated single-lever moves when a goal or check misses. Add analysis:true (and optional tolerancePct in (0, 50]) to compute case margin budgets, ranked sensitivity tornados, Pareto frontiers, component/architecture swaps, multi-variable optima, and ±% uncertainty audits. Replay inspect.args.designExplorer to evaluate it. Propose branchSearch with the source id and panel to place an independent alternative beside it.",
             type: "object",
             properties: {
               id: { type: "string", minLength: 1, maxLength: 160 },
@@ -141,19 +141,172 @@ export function canvasTools(
               row: { type: "integer", minimum: 1 },
               coordinates: {
                 description:
-                  "Search only. Use all displayed held axis IDs and base unit values within focus. Omit row.",
+                  "Search only. Use all displayed held axis IDs and base unit values within focus. Omit row and sharedInputs.",
                 type: "object",
                 minProperties: 1,
                 maxProperties: 2,
                 additionalProperties: { type: "number" },
               },
+              sharedInputs: {
+                description:
+                  "Search only. Shared held input IDs and base unit values to project across plots with different displayed axes. Omit row and coordinates.",
+                type: "object",
+                minProperties: 1,
+                additionalProperties: { type: "number" },
+              },
+              levers: {
+                description:
+                  "Search only. When true, compute evaluated single-lever moves for missed limits or failed checks.",
+                type: "boolean",
+              },
+              analysis: {
+                description:
+                  "Search only. When true, compute case margin budget, sensitivity tornado, Pareto frontier, component swaps, and multi-variable optimum.",
+                type: "boolean",
+              },
+              tolerancePct: {
+                description:
+                  "Search only. Positive percentage up to 50 for deterministic ±tolerance% uncertainty audit and measure-first ranking.",
+                type: "number",
+                exclusiveMinimum: 0,
+                maximum: 50,
+              },
+              frontier: {
+                description:
+                  "Search only. True or {xAxis?, budget?} (budget 12..400) to run the multi-variable Pareto frontier solver and extract contrasting knee concepts.",
+                anyOf: [
+                  { type: "boolean" },
+                  {
+                    type: "object",
+                    properties: {
+                      xAxis: { type: "string", minLength: 1, maxLength: 160 },
+                      budget: { type: "integer", minimum: 12, maximum: 400 },
+                    },
+                    additionalProperties: false,
+                  },
+                ],
+              },
+              catalog: {
+                description:
+                  "Search only. True (auto-discover matching CSV catalogs) or {options, optimizeContinuous?} to evaluate coupled discrete hardware/architecture options across all stress cases.",
+                anyOf: [
+                  { type: "boolean" },
+                  {
+                    type: "object",
+                    properties: {
+                      optimizeContinuous: { type: "boolean" },
+                      options: {
+                        type: "array",
+                        minItems: 1,
+                        maxItems: 24,
+                        items: {
+                          type: "object",
+                          required: ["name", "overrides"],
+                          properties: {
+                            id: {
+                              type: "string",
+                              minLength: 1,
+                              maxLength: 128,
+                            },
+                            name: {
+                              type: "string",
+                              minLength: 1,
+                              maxLength: 160,
+                            },
+                            overrides: {
+                              type: "object",
+                              minProperties: 1,
+                              additionalProperties: { type: "number" },
+                            },
+                          },
+                          additionalProperties: false,
+                        },
+                      },
+                    },
+                    additionalProperties: false,
+                  },
+                ],
+              },
             },
             required: ["id"],
             anyOf: [
               { not: { required: ["coordinates"] } },
-              { required: ["panel"], not: { required: ["row"] } },
+              {
+                required: ["panel"],
+                not: {
+                  anyOf: [
+                    { required: ["row"] },
+                    { required: ["sharedInputs"] },
+                  ],
+                },
+              },
+            ],
+            allOf: [
+              {
+                anyOf: [
+                  { not: { required: ["sharedInputs"] } },
+                  {
+                    required: ["panel"],
+                    not: {
+                      anyOf: [
+                        { required: ["row"] },
+                        { required: ["coordinates"] },
+                      ],
+                    },
+                  },
+                ],
+              },
+              {
+                anyOf: [
+                  { not: { required: ["levers"] } },
+                  { required: ["panel"], not: { required: ["row"] } },
+                ],
+              },
+              {
+                anyOf: [
+                  { not: { required: ["analysis"] } },
+                  { required: ["panel"], not: { required: ["row"] } },
+                ],
+              },
+              {
+                anyOf: [
+                  { not: { required: ["tolerancePct"] } },
+                  { required: ["panel"], not: { required: ["row"] } },
+                ],
+              },
+              {
+                anyOf: [
+                  { not: { required: ["frontier"] } },
+                  { required: ["panel"], not: { required: ["row"] } },
+                ],
+              },
+              {
+                anyOf: [
+                  { not: { required: ["catalog"] } },
+                  { required: ["panel"], not: { required: ["row"] } },
+                ],
+              },
             ],
             additionalProperties: false,
+          },
+          sizingClosure: {
+            description:
+              "Solve an implicit fixed-point sizing closure (guess input = calculated balance output with matching physical dimensions) over the accepted worksheet without introducing raw equation cycles. Returns converged value, residual, iteration history, and proposed equation text.",
+            type: "object",
+            required: ["inputId", "targetId"],
+            properties: {
+              inputId: { type: "string", minLength: 1, maxLength: 160 },
+              targetId: { type: "string", minLength: 1, maxLength: 160 },
+              tolerance: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+              maxIterations: { type: "integer", minimum: 1, maximum: 40 },
+              damping: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+            },
+            additionalProperties: false,
+          },
+          closures: {
+            const: true,
+            description:
+              "List persistent sizing closure loops saved on the page (active/paused fixed-point solver loops evaluated across search maps, tornados, frontiers, swaps, and crossover plots).",
           },
           architecture: architectureQuerySchema,
           worksheetComponents: {

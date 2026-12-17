@@ -9,10 +9,24 @@ export type CanvasLink = {
   page: LiveJob["page"];
   name: string;
   score?: number | null;
+  match?: boolean;
+  passCount?: number;
+  sampleCount?: number;
+  deltas?: string[];
+  unit?: string;
   goal: LiveJob["problem"]["space"]["objective"];
   source: NonNullable<LiveAttention["linked"]>;
+  inputs: LiveJob["request"]["inputs"];
   controls: LiveControls;
   solved?: LiveJob["request"]["inputs"];
+  forkAt?: (at: { x: number; y: number }) => void;
+  commands?: {
+    fork?: () => void;
+    optimize?: () => void;
+    openDrivers: () => void;
+    seekWall: () => void;
+    askWhy?: () => void;
+  };
 };
 
 // The destination solves its own cases and Auto inputs. Keep the second
@@ -52,11 +66,15 @@ export function LinkedProbe({
   link,
   reading,
   unit,
+  sharedCount,
+  partial,
   adopt,
 }: {
   link: CanvasLink;
   reading: ReturnType<typeof useLinkedProbe>;
   unit: string;
+  sharedCount?: number;
+  partial?: boolean;
   adopt: () => void;
 }) {
   const { goal, score, match, status } = reading;
@@ -71,8 +89,15 @@ export function LinkedProbe({
   return (
     <div className="cs-linked-reading">
       <Link2 size={14} />
-      <span title="Only the displayed axes are shared. Each study solves its own Auto inputs and cases.">
+      <span
+        title={
+          partial
+            ? "Shared model inputs projected across different plot axes. Each study solves its own Auto inputs and cases."
+            : "Shared coordinates projected onto this plot. Each study solves its own Auto inputs and cases."
+        }
+      >
         From {link.name}
+        {partial && sharedCount ? ` · ${sharedCount} shared` : ""}
       </span>
       <strong data-match={match}>
         {score != null && fmt(score) + " " + unit + " · "}

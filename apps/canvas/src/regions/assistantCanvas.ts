@@ -32,6 +32,7 @@ import {
   selectLiveRow,
   summarizeLiveView,
 } from "./assistantLiveViews.ts";
+import { solveSizingClosure } from "./sizingClosure.ts";
 import {
   branchSearch,
   branchSearchFields,
@@ -592,6 +593,57 @@ const definitions = {
     properties: { model: string, folded: { type: "boolean" } },
     required: ["model", "folded"],
   },
+  setModelVariants: {
+    properties: {
+      model: string,
+      activeVariant: string,
+      variants: {
+        type: "array",
+        maxItems: 12,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "name", "equations"],
+          properties: {
+            id: string,
+            name: string,
+            description: string,
+            equations: {
+              type: "object",
+              additionalProperties: {
+                type: "string",
+                minLength: 1,
+                maxLength: 5000,
+              },
+            },
+          },
+        },
+      },
+    },
+    required: ["model", "variants"],
+  },
+  switchModelVariant: {
+    properties: { model: string, variant: string },
+    required: ["model", "variant"],
+  },
+  setSizingClosure: {
+    properties: {
+      id: string,
+      name: string,
+      inputId: string,
+      targetId: string,
+      tolerance: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+      maxIterations: { type: "integer", minimum: 1, maximum: 40 },
+      damping: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+      enabled: { type: "boolean" },
+      as: string,
+    },
+    required: ["inputId", "targetId"],
+  },
+  removeSizingClosure: {
+    properties: { id: string },
+    required: ["id"],
+  },
   createAnalysis: {
     properties: {
       model: string,
@@ -1025,7 +1077,7 @@ export function assistantCapabilities() {
       editReview:
         "In built-in Review edits mode, prepare_edit returns a pending proposal. Use review.changedIds for edits and review.effectIds for downstream effects. Read diff.regions, diff.models, diff.canvas, diff.margins and validation.issues by ID. Read impact for additional affected plots and worksheet models with before and after summaries. These are worksheet projections, not sampled curves or new computation results. Canvas navigation and highlighted objects are personal. Only the user can apply or dismiss this review. Reinspect the accepted document with inspect_workspace or inspect_canvas before a follow-up. Edit without review returns applied on success. External MCP proposals have separate permissions and proposal_status.",
       workspaceModes:
-        "Read inspect_canvas attention.presentation.mode (worksheet, explore or present), density (compact, comfortable or presentation), inspector and relationshipLens. These personal display controls and printing are human-owned; inspect_workspace reads worksheet values, inspect_canvas.scene.groups supplies sections, descriptions, highlights and narrative, and inspector and xray follow sources without changing the view. Use setCalculationGroup to edit saved calculation content.",
+        "Read inspect_canvas attention.presentation.mode (worksheet, explore or present), canvasLens (design, heat, flow or concepts), minimap (boolean), density (compact, comfortable or presentation), inspector and relationshipLens. These personal viewport lenses, minimap, radial pie menu, modal target scrub, Alt-hover redlines and printing are human-owned; inspect_workspace reads worksheet values, inspect_canvas.scene.groups supplies sections, descriptions, highlights and narrative, relatedTo, liveView:{id,panel,levers:true,analysis:true,tolerancePct?:number,frontier?:true|{xAxis?,budget?},catalog?:true|{options?,optimizeContinuous?}} inspect the underlying relationships, case margin budgets, sensitivity tornados, multi-variable Pareto frontiers and knee concepts, hardware catalog swaps, multi-variable optima, and ±% tolerance audits, sizingClosure:{inputId,targetId} solves implicit fixed-point sizing loops, and branchSearch supports explicit at:{x,y} canvas coordinates for spatial placement. Use setCalculationGroup to edit saved calculation content.",
       tabs: "inspect_canvas reports the user's personal canvas tabs in attention.tabs. Pass tabIds with one or two open IDs to read or compare their model scopes, selections, cameras and member IDs using standard object pagination. Use inspector or inspect_plot on the returned IDs and edit the shared worksheet by ID. Dashboard tabs report ordered model IDs and paged connections. Inspect attention.presentation for zoomBand and detailOverrides. Use setWorksheetModelAppearance for saved exteriors. Personal navigation, dashboard layout and zoom stay with the user.",
       authoring:
         "Pass authoring:{text,id?,caret?} to inspect_canvas to preview your own worksheet equation in the active scenario, optionally replacing a region by ID. caret is a zero-based UTF-16 offset, default end. Read result, pass, error, location, completion.expectedUnit and completion.items with variable IDs, values and descriptions. Replace [completion.start,completion.end) with an item's insert. This is a calculation preview, not approval or edit validation. Use the existing reviewed createEquation or updateEquation workflow. Personal unsaved drafts are private.",
@@ -1069,7 +1121,7 @@ export function assistantCapabilities() {
       worksheetComponents:
         "Pass worksheetComponents:true to inspect_canvas. Page worksheetComponents.items and worksheetComponents.unavailable.items using offset and limit. Use the discovered instance, revision and a unique prefix with insertWorksheetComponent. Map input port IDs to live worksheet IDs in bindings. Omit an input to use its current value, capture its observation as a value or copy its upstream model. This creates a folded worksheet model independent of later scalar model changes. With as:drive, use $drive.inputs.PORT and $drive.outputs.PORT as IDs in subsequent edits. Read worksheetModels[].componentOrigin for historical revision and row IDs. Inspect current worksheet source and use updateEquation by region ID.",
       worksheetModels:
-        "Discover nested worksheet models in inspect_canvas.worksheetModels. Use createWorksheetModel to give members in one scope a named interface. Keep visual groups together. For artifact members use the artifact ID. List the main result first in outputs. Supply member IDs and explicit input and output IDs including all crossing dependencies. An optional at fixes the model position. Each check has pass true, false or null for unresolved. Use folded: true for a compact exterior. setWorksheetModelFolded accepts an existing worksheet model ID and a boolean. Inspect and edit the original worksheet regions by ID in either presentation. These operations do not create or change independent scalar model instances.",
+        "Discover nested worksheet models in inspect_canvas.worksheetModels (including polymorphic physics variants and activeVariant). Use createWorksheetModel to give members in one scope a named interface. Keep visual groups together. For artifact members use the artifact ID. List the main result first in outputs. Supply member IDs and explicit input and output IDs including all crossing dependencies. An optional at fixes the model position. Each check has pass true, false or null for unresolved. Use folded: true for a compact exterior. setWorksheetModelFolded accepts an existing worksheet model ID and a boolean. Use setModelVariants to attach up to 12 interchangeable physics implementations (member equations) to a subsystem and switchModelVariant to swap them atomically. Use setSizingClosure / removeSizingClosure and inspect_canvas({closures:true}) to manage persistent closed-loop sizing rules solved across all search maps, tornados, frontiers, swaps, and crossover panels. Inspect and edit the original worksheet regions by ID in either presentation. These operations do not create or change independent scalar model instances.",
       plots:
         "createPlot creates a live worksheet plot with one input, a primary output and optional extraOutputs. setPlotOutputs replaces the additional lines on an existing worksheet plot; [] leaves only the primary. Each additional output must use the same input and have compatible units. Use setPlotMathFolded with the plot ID and folded: true to tuck resolved worksheet equations behind the plot, or false to show them. inspect_plot returns math.folded, equationIds and hiddenIds. For plot views use series for Response and Data, sourceIds for Equations and checkIds for Checks. Find these IDs in inspect_workspace.worksheet.regions and edit eligible rows with updateEquation. Switching plot tabs is personal navigation. Inputs, errors, grouped rows and equations shared with expanded plots remain available. Use setPlotLineColor with the plot ID, output ID and a six-digit hex color (or null to reset); inspect_plot reports the color override on each series. Use deletePlot to remove a redundant worksheet plot in the same batch; it does not delete equations. Inspect IDs and series before editing; these edits do not target checked artifacts or model analyses.",
       visualizations: {
@@ -1086,7 +1138,7 @@ export function assistantCapabilities() {
           "Read inspect_canvas.liveViews for paged IDs and sources. Pass liveView:{id} for the view configuration and separately paged selection.items. Include panel (local panel ID) for values, follow-up tools or paged table items and units. Each result row has a one-based row number, selected flag, sourceCount and first limit source references. Add row to liveView:{id,panel,row} to page all contributing sources. Use top-level offset and limit. Inspect source data independently. Use createLiveView with view, optional at, worksheet model scope and as, then setLiveView with id and the complete view to change panels, layout or selection. Pass preserveSelection:true without view.selection to keep the current selection. Otherwise view.selection replaces it and omission clears it. Use selectLiveRow with id, panel and one-based result row to select all contributing source rows, or id and row:null to clear. Source IDs accept $aliases from earlier creations. Use placeObjects to move or deleteObjects to remove the view. Preserve the original source objects.",
         view: liveViewHelp,
         search:
-          "Use problems:true for problem and discovery IDs. Inspect liveView:{id,panel} for search.status, issue, saved entry, search.coordinates and inspect.args.designExplorer to run explicitly. Link canvas exposes the working probe as attention.liveDesign.linked. Pass its coordinates to liveView:{id,panel,coordinates} on a compatible saved search. Supply all displayed held axis IDs in base units within the focused bounds. A probe preserves the target’s other inputs and Auto choices. Review stale requests first. An unavailable source needs repair. Use saveDiscovery to update a linked entry or save a new branch with as, then createLiveView or setLiveView with a search panel and entry:$alias. Omit entry to follow worksheet inputs. The panel stores references, never computed results. " +
+          "Use problems:true for problem and discovery IDs. Inspect liveView:{id,panel} for search.status, issue, saved entry, search.coordinates, search.sharedInputs, branch search.deltas and inspect.args.designExplorer to run explicitly. Link canvas exposes the working probe as attention.liveDesign.linked. Pass its coordinates to liveView:{id,panel,coordinates} on a compatible saved search with matching displayed axes, or pass sharedInputs to project across plots with different displayed axes (read search.sharedMatch for matchedIds, displayedIds and partial). Add levers:true on a search panel to compute evaluated single-lever moves (variable, bound, case or assumption) when a check fails or a goal limit is missed. A probe preserves the target’s other inputs and Auto choices. Review stale requests first. An unavailable source needs repair. Use saveDiscovery to update a linked entry or save a new branch with as, then createLiveView or setLiveView with a search panel and entry:$alias. Omit entry to follow worksheet inputs. The panel stores references, never computed results. " +
           branchSearchHelp,
         query: liveQueryHelp,
         custom:
@@ -1187,6 +1239,16 @@ export function inspectCanvas(session: RegionSession) {
       members,
       inputs,
       outputs,
+      ...(model.variants?.length && {
+        variants: model.variants.map(
+          ({ id: vid, name: vname, description }) => ({
+            id: vid,
+            name: vname,
+            ...(description ? { description } : {}),
+          }),
+        ),
+        activeVariant: model.activeVariant ?? null,
+      }),
       folded: !!presentation?.folded,
       primaryOutput: presentation?.primaryOutput ?? outputs[0] ?? null,
       appearance: {
@@ -2065,6 +2127,8 @@ export function summarizeCanvas(
     "compareScenarios",
     "candidates",
     "liveView",
+    "sizingClosure",
+    "closures",
     "relatedTo",
     "goal",
     "investigation",
@@ -2178,7 +2242,92 @@ export function summarizeCanvas(
   let liveView;
   if (Object.hasOwn(options, "liveView")) {
     const request = object(options.liveView);
-    fields(request, ["id", "panel", "row", "coordinates"]);
+    fields(request, [
+      "id",
+      "panel",
+      "row",
+      "coordinates",
+      "sharedInputs",
+      "levers",
+      "analysis",
+      "tolerancePct",
+      "frontier",
+      "catalog",
+    ]);
+    if (request.levers !== undefined && typeof request.levers !== "boolean")
+      throw Error("Use true or false for liveView.levers.");
+    if (request.analysis !== undefined && typeof request.analysis !== "boolean")
+      throw Error("Use true or false for liveView.analysis.");
+    if (
+      request.tolerancePct !== undefined &&
+      (typeof request.tolerancePct !== "number" ||
+        !Number.isFinite(request.tolerancePct))
+    )
+      throw Error("Use a finite percentage for liveView.tolerancePct.");
+    let frontierArg: true | { xAxis?: string; budget?: number } | undefined;
+    if (request.frontier !== undefined) {
+      if (request.frontier === true) frontierArg = true;
+      else if (request.frontier === false) frontierArg = undefined;
+      else {
+        const f = object(request.frontier);
+        fields(f, ["xAxis", "budget"]);
+        if (f.xAxis !== undefined && typeof f.xAxis !== "string")
+          throw Error("Use a string axis ID for liveView.frontier.xAxis.");
+        if (f.budget !== undefined && typeof f.budget !== "number")
+          throw Error("Use an integer budget for liveView.frontier.budget.");
+        frontierArg = { xAxis: f.xAxis, budget: f.budget };
+      }
+    }
+    let catalogArg:
+      | true
+      | {
+          options?: {
+            id: string;
+            name: string;
+            overrides: Record<string, number>;
+          }[];
+          optimizeContinuous?: boolean;
+        }
+      | undefined;
+    if (request.catalog !== undefined) {
+      if (request.catalog === true) catalogArg = true;
+      else if (request.catalog === false) catalogArg = undefined;
+      else {
+        const c = object(request.catalog);
+        fields(c, ["options", "optimizeContinuous"]);
+        if (
+          c.optimizeContinuous !== undefined &&
+          typeof c.optimizeContinuous !== "boolean"
+        )
+          throw Error(
+            "Use true or false for liveView.catalog.optimizeContinuous.",
+          );
+        if (c.options !== undefined && !Array.isArray(c.options))
+          throw Error(
+            "Provide an array of hardware options for liveView.catalog.options.",
+          );
+        const parsedOptions = c.options?.map((raw: unknown, idx: number) => {
+          const item = object(raw);
+          fields(item, ["id", "name", "overrides"]);
+          const overrides = object(item.overrides);
+          const clean: Record<string, number> = {};
+          for (const [k, v] of Object.entries(overrides)) {
+            if (typeof v !== "number" || !Number.isFinite(v))
+              throw Error(`Provide a finite number for override ${k}.`);
+            clean[k] = v;
+          }
+          return {
+            id: item.id === undefined ? `opt-${idx + 1}` : text(item.id),
+            name: text(item.name),
+            overrides: clean,
+          };
+        });
+        catalogArg = {
+          options: parsedOptions,
+          optimizeContinuous: c.optimizeContinuous,
+        };
+      }
+    }
     liveView = inspectLiveView(
       session.state,
       text(request.id),
@@ -2187,7 +2336,57 @@ export function summarizeCanvas(
       Number(offset),
       Number(limit),
       request.coordinates,
+      request.sharedInputs,
+      request.levers,
+      request.analysis,
+      request.tolerancePct,
+      frontierArg,
+      catalogArg,
     );
+  }
+  let sizingClosure;
+  if (Object.hasOwn(options, "sizingClosure")) {
+    const request = object(options.sizingClosure);
+    fields(request, [
+      "inputId",
+      "targetId",
+      "tolerance",
+      "maxIterations",
+      "damping",
+    ]);
+    if (
+      request.tolerance !== undefined &&
+      typeof request.tolerance !== "number"
+    )
+      throw Error("Use a numeric tolerance for sizingClosure.");
+    if (
+      request.maxIterations !== undefined &&
+      typeof request.maxIterations !== "number"
+    )
+      throw Error("Use an integer maxIterations for sizingClosure.");
+    if (request.damping !== undefined && typeof request.damping !== "number")
+      throw Error("Use a numeric damping factor for sizingClosure.");
+    sizingClosure = solveSizingClosure(session.state, {
+      inputId: text(request.inputId),
+      targetId: text(request.targetId),
+      tolerance: request.tolerance,
+      maxIterations: request.maxIterations,
+      damping: request.damping,
+    });
+  }
+  let closures;
+  if (Object.hasOwn(options, "closures")) {
+    if (options.closures !== true)
+      throw Error("Pass closures: true to inspect saved sizing closure loops.");
+    const proj = project(session.state);
+    closures = {
+      items: (session.state.closures ?? []).map((loop) => ({
+        ...loop,
+        enabled: loop.enabled !== false,
+        inputName: proj.statements.get(loop.inputId)?.name ?? null,
+        targetName: proj.statements.get(loop.targetId)?.name ?? null,
+      })),
+    };
   }
   let designSpace;
   if (Object.hasOwn(options, "designSpace")) {
@@ -2928,6 +3127,8 @@ export function summarizeCanvas(
       .filter(({ id }) => ids.has(id))
       .map(({ id, view }) => summarizeLiveView(id, view)),
     ...(liveView ? { liveView } : {}),
+    ...(sizingClosure ? { sizingClosure } : {}),
+    ...(closures ? { closures } : {}),
     ...(relations ? { relations } : {}),
     ...(goal ? { goal } : {}),
     ...(investigation
@@ -3870,6 +4071,48 @@ export function editCanvas(
       if (typeof edit.folded !== "boolean")
         throw Error("Choose true or false for folded.");
       session.setWorksheetModelFolded(target(edit.model), edit.folded);
+    } else if (operation === "setModelVariants") {
+      if (!Array.isArray(edit.variants))
+        throw Error("Provide an array of subsystem variants.");
+      const variants = edit.variants.map((item) => {
+        const v = object(item);
+        const eqObj = object(v.equations);
+        const equations: Record<string, string> = {};
+        for (const [k, val] of Object.entries(eqObj))
+          equations[target(k)] = text(val);
+        return {
+          id: text(v.id),
+          name: text(v.name),
+          ...(v.description !== undefined
+            ? { description: text(v.description) }
+            : {}),
+          equations,
+        };
+      });
+      session.setModelVariants(
+        target(edit.model),
+        variants,
+        edit.activeVariant === undefined ? undefined : text(edit.activeVariant),
+      );
+    } else if (operation === "switchModelVariant") {
+      session.switchModelVariant(target(edit.model), text(edit.variant));
+    } else if (operation === "setSizingClosure") {
+      created = session.setSizingClosure({
+        ...(edit.id !== undefined ? { id: target(edit.id) } : {}),
+        ...(edit.name !== undefined ? { name: text(edit.name) } : {}),
+        inputId: target(edit.inputId),
+        targetId: target(edit.targetId),
+        ...(typeof edit.tolerance === "number"
+          ? { tolerance: edit.tolerance }
+          : {}),
+        ...(typeof edit.maxIterations === "number"
+          ? { maxIterations: edit.maxIterations }
+          : {}),
+        ...(typeof edit.damping === "number" ? { damping: edit.damping } : {}),
+        ...(typeof edit.enabled === "boolean" ? { enabled: edit.enabled } : {}),
+      });
+    } else if (operation === "removeSizingClosure") {
+      session.removeSizingClosure(target(edit.id));
     } else if (operation === "createAnalysis") {
       created = createModelAnalysis(
         session,

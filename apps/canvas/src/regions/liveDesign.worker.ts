@@ -19,8 +19,10 @@ export type Cell = {
   score: number | null;
   scores: (number | null)[];
   margins: (number | null)[];
+  failed?: number;
   match: boolean;
   pass: boolean | null;
+  diverged?: boolean;
   inputs: LiveRequest["inputs"];
 };
 export type LiveReply =
@@ -69,6 +71,24 @@ self.onmessage = ({ data }: MessageEvent<LiveJob | Reuse>) => {
           k === size - 1 ? high : low + (high - low) * (k / (size - 1));
       });
       const { point, match } = solve({ ...request, inputs });
+      let failed: number | undefined;
+      let worstFailed = Infinity;
+      const margins = problem.space.requirements.map((id, j) => {
+        let least = Infinity;
+        let checkFailed = false;
+        for (const c of point.cases) {
+          const check = c.checks[j];
+          if (check?.id !== id || check.margin == null || check.pass == null)
+            return null;
+          if (check.pass === false) checkFailed = true;
+          least = Math.min(least, check.margin);
+        }
+        if (checkFailed && least < worstFailed) {
+          worstFailed = least;
+          failed = j;
+        }
+        return Number.isFinite(least) ? least : null;
+      });
       batch.push([
         index,
         {
@@ -76,21 +96,10 @@ self.onmessage = ({ data }: MessageEvent<LiveJob | Reuse>) => {
           scores: point.scores,
           // The evaluator emits every case in requirement order. Omit the
           // margin if even one case is unresolved, including under stress.
-          margins: problem.space.requirements.map((id, j) => {
-            let least = Infinity;
-            for (const c of point.cases) {
-              const check = c.checks[j];
-              if (
-                check?.id !== id ||
-                check.margin == null ||
-                check.pass == null
-              )
-                return null;
-              least = Math.min(least, check.margin);
-            }
-            return Number.isFinite(least) ? least : null;
-          }),
+          margins,
+          ...(failed !== undefined && { failed }),
           pass: point.pass,
+          ...(point.diverged && { diverged: true }),
           match,
           inputs: point.inputs,
         },

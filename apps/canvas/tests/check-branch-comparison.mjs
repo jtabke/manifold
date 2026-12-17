@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { RegionSession } from "../src/regions/document.ts";
 import { branchReplay, branchField } from "../src/regions/branchComparison.ts";
+import { branchDeltaPills, branchDeltas } from "../src/regions/branchDeltas.ts";
+import { findInverseLevers } from "../src/regions/inverseLevers.ts";
+import { constraintSearchSource } from "../src/regions/liveDesignSource.ts";
+import { linkSearch, sharedSearchInputs } from "../src/regions/searchPanel.ts";
 import { initialLiveRequest } from "../src/regions/liveDesignInitial.ts";
 import { solveLiveDesign } from "../src/regions/liveDesign.ts";
 
@@ -138,3 +142,69 @@ assert.match(
   /shared/,
 );
 assert.deepEqual({ parent, request, original, branch }, before);
+
+// Structured branch deltas, grouped pills, inverse levers, cross-axis linking
+// and constraint-seeded search spaces.
+const deltas = branchDeltas(page, original, branch);
+assert.ok(deltas.some((d) => d.kind === "range" && d.inputId === a));
+assert.ok(deltas.some((d) => d.kind === "added_variable" && d.inputId === c));
+const caseDelta = deltas.find((d) => d.kind === "case" && d.inputId === load);
+assert.ok(caseDelta);
+assert.match(caseDelta.deltaText, /-25 cm/);
+const pills = branchDeltaPills(deltas);
+assert.ok(pills.some((p) => p.inputId === load && p.label.includes("-25 cm")));
+
+// Inverse levers return nothing when the current point already matches.
+assert.deepEqual(findInverseLevers(page, branch, request), []);
+// When pushed past the current score, evaluated levers find a real reaching move.
+const missed = {
+  ...initialLiveRequest(page, original),
+  free: [],
+  stress: false,
+  limits: { [output]: 1.1 },
+};
+const levers = findInverseLevers(page, original, missed);
+assert.ok(levers.length > 0);
+assert.ok(levers.some((l) => l.match && l.kind === "variable"));
+// When pushed beyond all in-space variable bounds, case override / bound levers surface.
+const beyond = {
+  ...missed,
+  inputs: { [a]: 1, [b]: 1 },
+  limits: { [output]: 1.75 },
+};
+const branchLevers = findInverseLevers(page, original, beyond);
+assert.ok(branchLevers.some((l) => l.kind === "case" || l.kind === "bound"));
+
+// Cross-axis linking projects shared held inputs while leaving Auto & unshared axes independent.
+const sourceInputs = sharedSearchInputs(branch, {
+  ...request,
+  free: [],
+  inputs: { [a]: 0.7, [b]: 0.5, [c]: 0.03 },
+});
+const linked = linkSearch(
+  original,
+  { ...parent.live, free: [b], inputs: { [a]: 0.5, [b]: 0.4 } },
+  { order: [a, b], focus: {} },
+  sourceInputs,
+);
+assert.deepEqual(linked.matchedIds, [a]);
+assert.equal(linked.live.inputs[a], 0.7);
+assert.equal(linked.live.inputs[b], 0.4);
+assert.throws(() =>
+  linkSearch(original, parent.live, undefined, { [c]: 0.03 }),
+);
+assert.throws(() => linkSearch(original, parent.live, undefined, { [a]: 2.5 }));
+
+// Zero-setup constraint search resolves the constrained equation & keeps the check required.
+const limitCheck = session.create();
+assert.ok(session.write(limitCheck, "total >= 80 cm").ok);
+const fromConstraint = constraintSearchSource(session.state, limitCheck);
+assert.ok(fromConstraint);
+assert.equal(fromConstraint.space.objective.id, output);
+assert.equal(fromConstraint.space.objective.mode, "max");
+assert.ok(fromConstraint.space.requirements.includes(limitCheck));
+assert.equal(constraintSearchSource(session.state, output), undefined);
+session.dispose();
+console.log(
+  "Branch comparisons, structured deltas, inverse levers, cross-axis links and constraint search passed.",
+);

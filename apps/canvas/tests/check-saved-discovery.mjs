@@ -608,8 +608,19 @@ console.log(
       { limits: { [width]: 4 } },
       { name: "" },
       { parent: {} },
+      { at: { x: 10 } },
+      { at: { x: NaN, y: 20 } },
+      { at: { x: 10, y: 20, z: 30 } },
     ])
       assert.throws(() => prepare({ ...alternative, ...invalid }));
+    // Explicit spatial coordinates match Alt+Drag branch peeling.
+    assert.match(caps.canvas.workspaceModes, /canvasLens.*minimap/);
+    const placedAt = prepare({ ...alternative, at: { x: 920, y: 310 } });
+    a.apply(placedAt.id);
+    const placedRegion = s.state.regions.at(-1);
+    assert.deepEqual(s.state.layout[placedRegion.id], { x: 920, y: 310 });
+    s.undo();
+    assert.deepEqual(s.state, before);
     const proposed = prepare(alternative);
     assert.deepEqual(s.state, before);
     const review = assistantReviewChanges(proposed);

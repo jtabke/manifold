@@ -1,8 +1,32 @@
 import {
+  linkSearch,
   probeSearch,
   resolveSearchPanel,
   searchCoordinates,
+  sharedSearchInputs,
 } from "./searchPanel.ts";
+import { branchDeltas } from "./branchDeltas.ts";
+import {
+  analyzeBudgetBreakdown,
+  evaluateArchitectureMatrix,
+  evaluateCrossoverSweep,
+} from "./architectureTrade.ts";
+import {
+  discoverCsvHardwareCatalogs,
+  evaluateHardwareCatalog,
+  type HardwareOption,
+} from "./componentCatalog.ts";
+import { solveParetoFrontier } from "./frontierSolver.ts";
+import { findInverseLevers } from "./inverseLevers.ts";
+import { createLiveSolver } from "./liveDesign.ts";
+import {
+  analyzeCaseMargins,
+  computeCanvasPareto,
+  computeComponentSwaps,
+  computeSensitivityTornado,
+  computeToleranceAudit,
+  optimizeAllVariables,
+} from "./searchAnalysis.ts";
 import type { Page } from "./document.ts";
 import { inspectSelection } from "./canvasInspector.ts";
 import { project } from "./worksheetProjection.ts";
@@ -137,6 +161,12 @@ export function inspectLiveView(
   offset: number,
   limit: number,
   coordinates?: unknown,
+  sharedInputs?: unknown,
+  levers?: boolean,
+  analysis?: boolean,
+  tolerancePct?: number,
+  frontier?: true | { xAxis?: string; budget?: number },
+  catalog?: true | { options?: HardwareOption[]; optimizeContinuous?: boolean },
 ) {
   const saved = storedView(page, id);
   const { selection = [], ...view } = saved;
@@ -154,12 +184,35 @@ export function inspectLiveView(
       pagination: pagination(selection.length),
     },
   };
-  if (panelId === undefined && row === undefined && coordinates === undefined)
+  if (
+    panelId === undefined &&
+    row === undefined &&
+    coordinates === undefined &&
+    sharedInputs === undefined &&
+    levers === undefined &&
+    analysis === undefined &&
+    tolerancePct === undefined &&
+    frontier === undefined &&
+    catalog === undefined
+  )
     return base;
   const panel = view.panels.find((p) => p.id === panelId);
   if (!panel) throw Error("Choose a panel ID from the live view.");
-  if (coordinates !== undefined && panel.kind !== "search")
-    throw Error("Choose a search panel to probe coordinates.");
+  if (coordinates !== undefined && sharedInputs !== undefined)
+    throw Error("Choose either coordinates or sharedInputs, not both.");
+  if (
+    (coordinates !== undefined ||
+      sharedInputs !== undefined ||
+      levers ||
+      analysis ||
+      tolerancePct !== undefined ||
+      frontier !== undefined ||
+      catalog !== undefined) &&
+    panel.kind !== "search"
+  )
+    throw Error(
+      "Choose a search panel to probe coordinates, shared inputs, levers, analysis, frontier or catalog.",
+    );
   if (!("query" in panel)) {
     if (row !== undefined) throw Error("Choose a data panel to inspect a row.");
     if (panel.kind === "search") {
@@ -171,10 +224,114 @@ export function inspectLiveView(
         live: original,
       } = resolveSearchPanel(page, panel);
       let live = original;
+      let sharedMatch:
+        | { matchedIds: string[]; displayedIds: string[]; partial: boolean }
+        | undefined;
       if (coordinates !== undefined) {
         if (!problem || !original)
           throw Error(issue ?? "This search is unavailable.");
         live = probeSearch(problem, original, entry?.view, coordinates);
+      } else if (sharedInputs !== undefined) {
+        if (!problem || !original)
+          throw Error(issue ?? "This search is unavailable.");
+        const linked = linkSearch(problem, original, entry?.view, sharedInputs);
+        live = linked.live;
+        sharedMatch = {
+          matchedIds: linked.matchedIds,
+          displayedIds: linked.displayedIds,
+          partial: linked.partial,
+        };
+      }
+      const parentProblem =
+        problem && entry?.view?.parent?.problem
+          ? page.problems?.find((p) => p.id === entry.view!.parent!.problem)
+          : undefined;
+      const deltas =
+        problem && parentProblem && parentProblem.id !== problem.id
+          ? branchDeltas(page, parentProblem, problem)
+          : undefined;
+      let inverseLevers;
+      if (levers) {
+        if (!problem || !live)
+          throw Error(issue ?? "This search is unavailable.");
+        inverseLevers = findInverseLevers(page, problem, live).map(
+          ({ branchEdit: _edit, ...rest }) => rest,
+        );
+      }
+      let searchAnalysis;
+      if (analysis || tolerancePct !== undefined) {
+        if (!problem || !live)
+          throw Error(issue ?? "This search is unavailable.");
+        const solver = createLiveSolver(page, problem, live.stress);
+        const solved = solver(live);
+        const caseMargins = analyzeCaseMargins(
+          page,
+          problem,
+          live,
+          solved.point,
+        );
+        const tornado = computeSensitivityTornado(
+          page,
+          problem,
+          live,
+          solved,
+        ).map(({ branchEdit: _edit, ...rest }) => rest);
+        const pareto = computeCanvasPareto(
+          page,
+          problem,
+          live,
+          [],
+          solved.point,
+        );
+        const swaps = computeComponentSwaps(page, problem, live, solved).map(
+          ({ branchEdit: _edit, ...rest }) => rest,
+        );
+        const optimize = optimizeAllVariables(page, problem, live);
+        const toleranceAudit =
+          tolerancePct !== undefined
+            ? computeToleranceAudit(page, problem, live, tolerancePct)
+            : undefined;
+        const budgetBreakdown = analyzeBudgetBreakdown(page, problem, live);
+        searchAnalysis = {
+          caseMargins,
+          tornado,
+          pareto,
+          swaps,
+          optimize,
+          ...(budgetBreakdown && { budgetBreakdown }),
+          ...(toleranceAudit && { toleranceAudit }),
+        };
+      }
+      let frontierResult;
+      if (frontier !== undefined) {
+        if (!problem || !live)
+          throw Error(issue ?? "This search is unavailable.");
+        frontierResult = solveParetoFrontier(
+          page,
+          problem,
+          live,
+          frontier === true ? undefined : frontier,
+        );
+      }
+      let catalogResult;
+      if (catalog !== undefined) {
+        if (!problem || !live)
+          throw Error(issue ?? "This search is unavailable.");
+        const opts =
+          catalog === true
+            ? discoverCsvHardwareCatalogs(page, problem)
+            : catalog.options?.length
+              ? catalog.options
+              : discoverCsvHardwareCatalogs(page, problem);
+        catalogResult = opts.length
+          ? evaluateHardwareCatalog(
+              page,
+              problem,
+              live,
+              opts,
+              catalog === true ? true : (catalog.optimizeContinuous ?? true),
+            ).map(({ branchEdit: _edit, ...rest }) => rest)
+          : [];
       }
       return {
         ...base,
@@ -185,7 +342,14 @@ export function inspectLiveView(
           ...(problem &&
             live && {
               coordinates: searchCoordinates(problem, live, entry?.view),
+              sharedInputs: sharedSearchInputs(problem, live),
             }),
+          ...(sharedMatch && { sharedMatch }),
+          ...(deltas && deltas.length > 0 && { deltas }),
+          ...(inverseLevers !== undefined && { levers: inverseLevers }),
+          ...(searchAnalysis !== undefined && { analysis: searchAnalysis }),
+          ...(frontierResult !== undefined && { frontier: frontierResult }),
+          ...(catalogResult !== undefined && { catalog: catalogResult }),
           ...(issue && { issue }),
           ...(entry && { entry }),
         },
@@ -199,6 +363,36 @@ export function inspectLiveView(
             },
           }),
       };
+    }
+    if (panel.kind === "crossover") {
+      try {
+        return {
+          ...base,
+          panel: panel.id,
+          crossover: evaluateCrossoverSweep(page, panel.crossover),
+        };
+      } catch (error) {
+        return {
+          ...base,
+          panel: panel.id,
+          unavailable: (error as Error).message,
+        };
+      }
+    }
+    if (panel.kind === "matrix") {
+      try {
+        return {
+          ...base,
+          panel: panel.id,
+          matrix: evaluateArchitectureMatrix(page, panel.matrix),
+        };
+      } catch (error) {
+        return {
+          ...base,
+          panel: panel.id,
+          unavailable: (error as Error).message,
+        };
+      }
     }
     if (panel.kind === "value") {
       const projection = project(page);

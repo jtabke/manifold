@@ -1,0 +1,606 @@
+/* Blender-style radial pie menu on design spaces */
+.cs-pie-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: color-mix(in srgb, black 18%, transparent);
+}
+.cs-pie {
+  position: fixed;
+  width: 240px;
+  height: 240px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.cs-pie-ring {
+  position: absolute;
+  inset: 0;
+  width: 240px;
+  height: 240px;
+  overflow: visible;
+}
+.cs-pie-orbit {
+  fill: color-mix(in srgb, var(--canvas-surface) 74%, transparent);
+  stroke: color-mix(in srgb, var(--canvas-border) 85%, var(--canvas-accent));
+  stroke-width: 1;
+}
+.cs-pie-deadzone {
+  fill: var(--canvas-bg);
+  stroke: var(--canvas-border);
+  stroke-width: 1.25;
+}
+.cs-pie-beam {
+  stroke: var(--canvas-accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  opacity: 0.9;
+}
+.cs-pie-center {
+  pointer-events: auto;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  background: var(--canvas-bg);
+  color: var(--canvas-muted);
+  border: 1px solid var(--canvas-border);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  &:hover {
+    color: var(--canvas-text);
+    border-color: var(--canvas-accent);
+  }
+}
+.cs-pie-item {
+  pointer-events: auto;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--canvas-text);
+  background: color-mix(in srgb, var(--canvas-surface) 94%, black);
+  border: 1px solid var(--canvas-border);
+  box-shadow: 0 6px 20px #0005;
+  cursor: pointer;
+  transition:
+    transform 90ms ease,
+    border-color 90ms ease,
+    background 90ms ease,
+    color 90ms ease;
+  & kbd {
+    font-size: 10px;
+    padding: 0 4px;
+    border-radius: 4px;
+    color: var(--canvas-muted);
+    background: color-mix(in srgb, var(--canvas-bg) 75%, transparent);
+    border: 1px solid var(--canvas-border);
+  }
+  &:disabled {
+    opacity: 0.42;
+    cursor: default;
+  }
+  &[data-active="true"] {
+    border-color: color-mix(in srgb, var(--canvas-accent) 65%, transparent);
+    color: var(--canvas-accent);
+  }
+  &:not(:disabled):is([data-hovered="true"], :hover, :focus-visible) {
+    transform: translate(-50%, -50%) scale(1.07);
+    color: var(--canvas-accent);
+    border-color: var(--canvas-accent);
+    background: color-mix(in srgb, var(--canvas-accent) 18%, var(--canvas-bg));
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--canvas-accent) 25%, transparent),
+      0 8px 24px #0006;
+  }
+}
+
+/* Blender-style modal target scrub HUD */
+.cs-modal-hud {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--canvas-bg) 95%, black);
+  border: 1.5px solid var(--canvas-accent);
+  box-shadow:
+    0 0 0 4px var(--canvas-accent-tint),
+    0 8px 24px #0005;
+  font-size: 12px;
+  color: var(--canvas-text);
+  pointer-events: none;
+  white-space: nowrap;
+  & b {
+    color: var(--canvas-accent);
+    font-variant-numeric: tabular-nums;
+  }
+  & small {
+    font-size: 10px;
+    color: var(--canvas-muted);
+  }
+}
+
+/* Figma Alt+Hover delta redlines & Alt+Drag branch peel */
+.cs-redline-layer,
+.cs-peel-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 12;
+}
+.cs-redline-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.cs-redline-callout {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  max-width: 320px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--canvas-bg) 95%, black);
+  border: 1.5px solid var(--canvas-accent);
+  box-shadow:
+    0 0 0 3px var(--canvas-accent-tint),
+    0 8px 24px #0006;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  & [data-tone="good"] {
+    color: var(--canvas-success);
+  }
+  & [data-tone="warn"] {
+    color: var(--canvas-warning);
+  }
+  & [data-tone="accent"] {
+    color: var(--canvas-accent);
+  }
+}
+.cs-peel-ghost {
+  position: absolute;
+  border-radius: 12px;
+  border: 2px dashed var(--canvas-accent);
+  background: color-mix(in srgb, var(--canvas-accent) 10%, transparent);
+  box-shadow:
+    0 0 0 4px var(--canvas-accent-tint),
+    0 12px 32px #0005;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 14px;
+}
+.cs-peel-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--canvas-bg);
+  background: var(--canvas-accent);
+  box-shadow: 0 4px 14px #0005;
+}
+/* Visual Alt-held affordances: reveal peel handles & compare targets cleanly */
+.er-paper[data-alt-held="true"] .lv-card[data-search] {
+  border-color: color-mix(in srgb, var(--canvas-accent) 60%, transparent);
+  box-shadow: 0 0 0 1px
+    color-mix(in srgb, var(--canvas-accent) 30%, transparent);
+  & .lv-head {
+    cursor: copy;
+    background: color-mix(in srgb, var(--canvas-accent) 10%, transparent);
+    &::after {
+      content: "Alt+Drag peel";
+      margin-left: auto;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--canvas-accent);
+      background: color-mix(in srgb, var(--canvas-accent) 16%, transparent);
+      border: 1px dashed
+        color-mix(in srgb, var(--canvas-accent) 60%, transparent);
+    }
+  }
+}
+
+/* Factorio / Strategy Game Tactical Lens Dock */
+.cs-lens-dock {
+  position: absolute;
+  left: 14px;
+  bottom: 10px;
+  z-index: 24;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--canvas-surface) 90%, black);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--canvas-border);
+  box-shadow: 0 8px 26px #0005;
+  & button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--canvas-muted);
+    background: transparent;
+    border: 1px solid transparent;
+    cursor: pointer;
+    white-space: nowrap;
+    &:hover {
+      color: var(--canvas-text);
+      background: color-mix(in srgb, var(--canvas-muted) 12%, transparent);
+    }
+    &[aria-pressed="true"] {
+      color: var(--canvas-accent);
+      background: color-mix(in srgb, var(--canvas-accent) 16%, transparent);
+      border-color: color-mix(in srgb, var(--canvas-accent) 45%, transparent);
+    }
+    &[data-lens-id="heat"][aria-pressed="true"] {
+      color: var(--canvas-warning);
+      background: color-mix(in srgb, var(--canvas-warning) 16%, transparent);
+      border-color: color-mix(in srgb, var(--canvas-warning) 48%, transparent);
+    }
+    &[data-lens-id="concepts"][aria-pressed="true"] {
+      color: var(--canvas-success);
+      background: color-mix(in srgb, var(--canvas-success) 16%, transparent);
+      border-color: color-mix(in srgb, var(--canvas-success) 48%, transparent);
+    }
+  }
+  & kbd {
+    font-size: 9.5px;
+    opacity: 0.7;
+    padding: 0 3px;
+    border-radius: 3px;
+    border: 1px solid currentColor;
+  }
+}
+.cs-lens-sep {
+  width: 1px;
+  height: 16px;
+  margin-inline: 2px;
+  background: var(--canvas-border);
+}
+
+/* RTS / CAD Tactical Minimap */
+.cs-minimap {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  z-index: 23;
+  width: 204px;
+  height: 132px;
+  padding: 6px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--canvas-bg) 88%, black);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--canvas-border);
+  box-shadow: 0 10px 30px #0006;
+  cursor: crosshair;
+  touch-action: none;
+  & svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+}
+.cs-minimap-blip {
+  fill: color-mix(in srgb, var(--canvas-muted) 38%, transparent);
+  stroke: color-mix(in srgb, var(--canvas-border) 90%, transparent);
+  stroke-width: 6;
+  &[data-kind="search"] {
+    fill: color-mix(in srgb, var(--canvas-accent) 26%, transparent);
+    stroke: var(--canvas-accent);
+  }
+  &[data-status="pass"] {
+    fill: color-mix(in srgb, var(--canvas-success) 34%, transparent);
+    stroke: var(--canvas-success);
+  }
+  &[data-status="miss"] {
+    fill: color-mix(in srgb, var(--canvas-warning) 34%, transparent);
+    stroke: var(--canvas-warning);
+  }
+  &[data-kind="check-fail"] {
+    fill: var(--canvas-danger);
+    stroke: var(--canvas-danger);
+  }
+  &[data-selected="true"] {
+    stroke: var(--canvas-accent);
+    stroke-width: 14;
+  }
+}
+.cs-minimap-viewport {
+  fill: color-mix(in srgb, var(--canvas-accent) 12%, transparent);
+  stroke: var(--canvas-accent);
+  stroke-width: 12;
+}
+
+/* Lens 2: Bottleneck Heat mode */
+[data-canvas-lens="heat"] {
+  & .er-region[data-kind="live-view"] > .lv-card {
+    border-color: color-mix(
+      in srgb,
+      var(--canvas-warning) 30%,
+      var(--canvas-border)
+    );
+  }
+  & .cs-search[data-match="false"] {
+    box-shadow: inset 0 0 0 1.5px
+      color-mix(in srgb, var(--canvas-warning) 65%, transparent);
+    border-radius: 0 0 10px 10px;
+  }
+  & .csf-wall-check {
+    stroke-width: 3 !important;
+    opacity: 1 !important;
+    filter: drop-shadow(0 0 4px var(--canvas-danger));
+  }
+  & .cs-line button {
+    color: var(--canvas-warning) !important;
+    background: color-mix(in srgb, var(--canvas-warning) 14%, transparent);
+    border-radius: 5px;
+  }
+}
+
+/* Lens 3: Animated Dependency Flow mode */
+@keyframes cs-flow-march {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+[data-canvas-lens="flow"] .cs-lineage-edge {
+  color: var(--canvas-accent);
+  opacity: 0.92;
+  & path {
+    stroke-dasharray: 8 6 !important;
+    stroke-width: 2.25 !important;
+    animation: cs-flow-march 1.1s linear infinite;
+  }
+}
+.cs-flow-stream {
+  fill: none;
+  stroke: var(--canvas-accent);
+  stroke-width: 1.6;
+  stroke-dasharray: 7 7;
+  opacity: 0.62;
+  animation: cs-flow-march 1.4s linear infinite;
+  &[data-role="limit"] {
+    stroke: var(--canvas-warning);
+    opacity: 0.8;
+  }
+}
+
+/* Lens 4: Concept Scorecards mode */
+.cs-leader-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--canvas-bg);
+  background: var(--canvas-success);
+  box-shadow: 0 2px 12px
+    color-mix(in srgb, var(--canvas-success) 45%, transparent);
+}
+.cs-concept-meter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px;
+  font-size: 11.5px;
+  & b {
+    color: var(--canvas-success);
+    font-variant-numeric: tabular-nums;
+  }
+  & small {
+    color: var(--canvas-muted);
+    margin-left: auto;
+  }
+}
+.cs-concept-bar {
+  flex: 1;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--canvas-muted) 22%, transparent);
+  & > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(
+      to right,
+      var(--canvas-accent),
+      var(--canvas-success)
+    );
+    transition: width 180ms ease;
+  }
+}
+[data-canvas-lens="concepts"] .lv-card[data-search] {
+  & .cs-search[data-leader="true"] {
+    box-shadow: inset 0 0 0 1.5px
+      color-mix(in srgb, var(--canvas-success) 65%, transparent);
+    border-radius: 0 0 10px 10px;
+  }
+  & :is(.cs-line, .cs-tools, .ld-compare, .cs-summary) {
+    display: none;
+  }
+  & .cs-readout strong {
+    font-size: 26px;
+  }
+}
+
+.cs-closure-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 16;
+}
+.cs-closure-arc {
+  fill: none;
+  stroke: var(--canvas-success);
+  stroke-width: 2.25;
+  stroke-dasharray: 7 5;
+  animation: cs-flow-march 1.1s linear infinite;
+  filter: drop-shadow(
+    0 0 4px color-mix(in srgb, var(--canvas-success) 50%, transparent)
+  );
+}
+.cs-closure-card {
+  pointer-events: auto;
+  position: absolute;
+  transform: translate(-15%, -50%);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 220px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--canvas-bg) 95%, black);
+  border: 1.5px solid var(--canvas-success);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--canvas-success) 20%, transparent),
+    0 10px 28px #0006;
+  font-size: 11.5px;
+  color: var(--canvas-text);
+  & strong {
+    color: var(--canvas-accent);
+    font-size: 11.5px;
+  }
+  & span {
+    color: var(--canvas-muted);
+    font-variant-numeric: tabular-nums;
+    & b {
+      color: var(--canvas-success);
+    }
+  }
+}
+.cs-closure-actions {
+  display: flex;
+  gap: 6px;
+  & button {
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    color: var(--canvas-muted);
+    border: 1px solid var(--canvas-border);
+    background: var(--canvas-surface);
+    &:hover {
+      color: var(--canvas-text);
+    }
+  }
+  & .cs-closure-apply {
+    color: var(--canvas-bg);
+    background: var(--canvas-success);
+    border-color: var(--canvas-success);
+    font-weight: 600;
+  }
+  & .cs-closure-pin {
+    color: var(--canvas-accent);
+    background: color-mix(
+      in srgb,
+      var(--canvas-accent) 14%,
+      var(--canvas-surface)
+    );
+    border-color: color-mix(
+      in srgb,
+      var(--canvas-accent) 45%,
+      var(--canvas-border)
+    );
+    font-weight: 600;
+  }
+}
+.cs-closure-pill {
+  position: absolute;
+  transform: translate(-18%, -50%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--canvas-surface) 92%, var(--canvas-bg));
+  border: 1px solid
+    color-mix(in srgb, var(--canvas-accent) 50%, var(--canvas-border));
+  box-shadow: 0 4px 14px #0005;
+  backdrop-filter: blur(8px);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  z-index: 4;
+  & .cs-closure-pill-toggle {
+    background: transparent;
+    border: 0;
+    padding: 1px 4px;
+    color: var(--canvas-accent);
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  & .cs-closure-pill-del {
+    background: transparent;
+    border: 0;
+    padding: 0 5px;
+    color: var(--canvas-muted);
+    font-size: 12px;
+    cursor: pointer;
+    border-radius: 999px;
+    &:hover {
+      color: var(--canvas-danger);
+      background: color-mix(in srgb, var(--canvas-danger) 14%, transparent);
+    }
+  }
+}
+.cs-closure-pinned:not([data-active]) .cs-closure-pill {
+  border-color: var(--canvas-border);
+  opacity: 0.72;
+  & .cs-closure-pill-toggle {
+    color: var(--canvas-muted);
+    text-decoration: line-through;
+  }
+}
+.er-app:has(.er-selection-tools[data-docked]) :is(.cs-lens-dock, .cs-minimap) {
+  bottom: 56px;
+}
+@media (max-width: 720px) {
+  .cs-lens-dock kbd,
+  .cs-lens-dock span {
+    display: none;
+  }
+  .cs-minimap {
+    width: 148px;
+    height: 98px;
+  }
+}

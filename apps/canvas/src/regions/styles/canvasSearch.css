@@ -223,7 +223,7 @@
     flex: 1;
   }
   &[data-compact]:not(:hover, :focus-within) {
-    & :is(.cs-line, .cs-tools, .ld-compare, .cs-goal) {
+    & :is(.cs-line, .cs-tools, .ld-compare, .cs-goal, .cs-levers) {
       display: none;
     }
     & .cs-readout {
@@ -232,6 +232,107 @@
     & .cs-readout strong {
       font-size: 25px;
     }
+    & .cs-deltas {
+      padding-top: 2px;
+    }
+  }
+  & .cs-deltas {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding: 0 4px;
+    min-width: 0;
+  }
+  & .cs-delta-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--canvas-accent);
+    background: color-mix(in srgb, var(--canvas-accent) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--canvas-accent) 28%, transparent);
+    cursor: pointer;
+    &:hover {
+      background: color-mix(in srgb, var(--canvas-accent) 20%, transparent);
+      border-color: var(--canvas-accent);
+    }
+    &[data-kind="case"] {
+      color: var(--canvas-warning);
+      background: color-mix(in srgb, var(--canvas-warning) 11%, transparent);
+      border-color: color-mix(in srgb, var(--canvas-warning) 28%, transparent);
+      &:hover {
+        background: color-mix(in srgb, var(--canvas-warning) 20%, transparent);
+        border-color: var(--canvas-warning);
+      }
+    }
+  }
+  & .cs-delta-more {
+    color: var(--canvas-muted);
+    background: transparent;
+    border-color: var(--canvas-border);
+  }
+  & .cs-levers {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 5px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--canvas-bg) 70%, transparent);
+    border: 1px solid var(--canvas-border);
+    font-size: 11px;
+  }
+  & .cs-levers-label {
+    color: var(--canvas-muted);
+    font-weight: 500;
+    margin-right: 2px;
+  }
+  & .cs-lever {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 11px;
+    color: var(--canvas-text);
+    background: color-mix(in srgb, var(--canvas-muted) 12%, transparent);
+    border: 1px solid var(--canvas-border);
+    cursor: pointer;
+    & b {
+      font-weight: 600;
+      color: var(--canvas-muted);
+    }
+    &[data-match="true"] {
+      color: var(--canvas-success);
+      background: color-mix(in srgb, var(--canvas-success) 12%, transparent);
+      border-color: color-mix(in srgb, var(--canvas-success) 34%, transparent);
+      & b {
+        color: var(--canvas-success);
+      }
+    }
+    &[data-branch="true"]:not([data-match="true"]) {
+      color: var(--canvas-accent);
+      background: color-mix(in srgb, var(--canvas-accent) 10%, transparent);
+      border-color: color-mix(in srgb, var(--canvas-accent) 28%, transparent);
+    }
+    &:hover {
+      border-color: var(--canvas-accent);
+      background: var(--canvas-accent-tint);
+    }
+  }
+  & .cs-lever-ask {
+    margin-left: auto;
+    color: var(--canvas-accent);
+    background: transparent;
+    border-color: color-mix(in srgb, var(--canvas-accent) 30%, transparent);
   }
 }
 @container livepanel (width < 510px) {

@@ -17,5 +17,6 @@ export function studyWorkerPage(page: Page, ids: string[] = []): Page {
       .filter((r) => !r.data && !r.indexedCsv && !r.external && !r.liveView)
       .map((r) => (r.indexedBinding ? { ...r, text: texts[r.id] } : r)),
     dataRelations: page.dataRelations,
+    ...(page.closures?.length ? { closures: page.closures } : {}),
   };
 }

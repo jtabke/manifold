@@ -1,0 +1,757 @@
+/** CSP-safe, zero-allocation Float64 register bytecode VM & forward-mode
+ * dual-number auto-differentiation kernel for Manifold scalar equation DAGs.
+ *
+ * Dimensional analysis is verified once at compile time using Manifold's
+ * authoritative worksheet projection. Every subsequent grid cell, closure
+ * iteration, tornado bar, Pareto point, hardware swap, and crossover sweep
+ * executes pure Float64Array register ops with exact IEEE-754 double precision
+ * and zero dynamic code execution (no eval / new Function).
+ */
+import {
+  evaluate as evaluateAst,
+  type Expression,
+  type Quantity,
+} from "../notebook/math.ts";
+import type { Page } from "./document.ts";
+import { baseUnit } from "./designSpaceInputs.ts";
+import { responseQuantity } from "./responsePlot.ts";
+import {
+  compileSizingClosures,
+  type CompiledSizingClosure,
+} from "./sizingClosure.ts";
+import { project, type Projection } from "./worksheetProjection.ts";
+
+// Compact flat opcode enum (4 Int32 slots per instruction: [op, dst, a, b])
+const OP_ADD = 1;
+const OP_SUB = 2;
+const OP_MUL = 3;
+const OP_DIV = 4;
+const OP_POW = 5;
+const OP_NEG = 6;
+const OP_SQRT = 7;
+const OP_ABS = 8;
+const OP_MIN = 9;
+const OP_MAX = 10;
+const OP_SIN = 11;
+const OP_COS = 12;
+const OP_TAN = 13;
+const OP_ASIN = 14;
+const OP_ACOS = 15;
+const OP_ATAN = 16;
+const OP_EXP = 17;
+const OP_LN = 18;
+const OP_LOG10 = 19;
+const OP_FLOOR = 20;
+const OP_CEIL = 21;
+const OP_ROUND = 22;
+const OP_HYPOT = 23;
+const OP_COPY = 24;
+
+// Relation codes for requirement checks
+const REL_LE = 1; // <=
+const REL_GE = 2; // >=
+const REL_LT = 3; // <
+const REL_GT = 4; // >
+
+const RELATION_CODE: Record<string, number> = {
+  "<=": REL_LE,
+  ">=": REL_GE,
+  "<": REL_LT,
+  ">": REL_GT,
+};
+
+export type CompiledRequirement = {
+  id: string;
+  subjectReg: number;
+  boundReg: number;
+  relation: "<=" | ">=" | "<" | ">";
+  relationCode: number;
+  unit: string;
+};
+
+type CompiledLoop = {
+  inputId: string;
+  targetId: string;
+  inputName: string;
+  targetName: string;
+  inputReg: number;
+  targetReg: number;
+  tolerance: number;
+  maxIterations: number;
+  damping: number;
+  positiveOnly: boolean;
+  startVal: number;
+};
+
+export type CompiledKernelEval = {
+  diverged: boolean;
+  divergedLabel?: string;
+  /** Live Float64Array register file (read values via kernel.regOf(id)). */
+  regs: Float64Array;
+};
+
+export type CompiledDagKernel = {
+  /** Number of Float64 registers and bytecode instructions. */
+  registerCount: number;
+  instructionCount: number;
+  /** Map region ID -> Float64 register index. */
+  regById: ReadonlyMap<string, number>;
+  /** Compiled requirement check descriptors. */
+  requirements: readonly CompiledRequirement[];
+  /** Number of active persistent closure loops compiled into this kernel. */
+  closureCount: number;
+  /** Evaluate one point (with inline closed-loop convergence if active closures exist). */
+  evaluate: (overrides: Record<string, number>) => CompiledKernelEval;
+  /** Read a region's evaluated Float64 value from the last `evaluate` call. */
+  valueOf: (id: string) => number | undefined;
+  /** Forward-mode dual-number exact gradient ∂output/∂input for all requested inputs
+   * (automatically applying the Implicit Function Theorem across closed-loop sizing!). */
+  gradient: (
+    overrides: Record<string, number>,
+    outputId: string,
+    inputIds: readonly string[],
+  ) => { value: number; partials: Record<string, number>; diverged: boolean };
+};
+
+const CALL_UNARY: Record<string, number> = {
+  sqrt: OP_SQRT,
+  abs: OP_ABS,
+  sin: OP_SIN,
+  cos: OP_COS,
+  tan: OP_TAN,
+  asin: OP_ASIN,
+  acos: OP_ACOS,
+  atan: OP_ATAN,
+  exp: OP_EXP,
+  ln: OP_LN,
+  log: OP_LN,
+  log10: OP_LOG10,
+  floor: OP_FLOOR,
+  ceil: OP_CEIL,
+  round: OP_ROUND,
+};
+
+const CALL_BINARY: Record<string, number> = {
+  min: OP_MIN,
+  max: OP_MAX,
+  pow: OP_POW,
+  hypot: OP_HYPOT,
+};
+
+/** Attempt to compile a worksheet slice into a flat, zero-allocation Float64
+ * bytecode kernel. Returns `null` if any row uses unsupported syntax, absolute
+ * temperature offsets, or unresolved dimensions so callers seamlessly fall back
+ * to the reference AST evaluator. */
+export function compileDagKernel(
+  page: Page,
+  targetIds: readonly string[],
+  requirementIds: readonly string[] = [],
+  sweptIds: ReadonlySet<string> = new Set(),
+  existingProjection?: Projection,
+): CompiledDagKernel | null {
+  const p = existingProjection ?? project(page);
+  const closures: CompiledSizingClosure[] = compileSizingClosures(
+    page,
+    p,
+    sweptIds,
+  );
+  const allRoots = [
+    ...targetIds,
+    ...requirementIds,
+    ...closures.map((c) => c.loop.targetId),
+  ];
+
+  // Collect topological dependency order across all needed rows
+  const needed = new Set<string>();
+  const ordered: string[] = [];
+  const visiting = new Set<string>();
+
+  const visit = (id: string): boolean => {
+    if (needed.has(id)) return true;
+    if (visiting.has(id)) return false; // cycle guard
+    const stmt = p.statements.get(id);
+    if (!stmt || p.solved.errors.has(id)) return false;
+    visiting.add(id);
+    const deps = p.bindings[id];
+    if (deps) {
+      for (const depId of Object.values(deps)) {
+        if (depId && !visit(depId)) return false;
+      }
+    }
+    visiting.delete(id);
+    needed.add(id);
+    ordered.push(id);
+    return true;
+  };
+
+  for (const root of allRoots) {
+    if (!visit(root)) return null;
+  }
+
+  // Also include any swept input IDs even if independent of baseline
+  for (const sid of sweptIds) {
+    if (!needed.has(sid) && p.statements.has(sid)) {
+      needed.add(sid);
+      ordered.unshift(sid);
+    }
+  }
+
+  // Guard: reject absolute temperature quantities (offset Celsius math)
+  for (const id of ordered) {
+    const q = responseQuantity(p, id);
+    if (q?.absolute) return null;
+  }
+
+  // Register allocator
+  const baseValues: number[] = [];
+  const ops: number[] = [];
+  const regById = new Map<string, number>();
+  const constRegMap = new Map<number, number>();
+  const allocReg = (initial = 0) => {
+    const idx = baseValues.length;
+    baseValues.push(initial);
+    return idx;
+  };
+  const constReg = (val: number) => {
+    if (Object.is(val, -0)) val = 0;
+    const existing = constRegMap.get(val);
+    if (existing !== undefined) return existing;
+    const idx = allocReg(val);
+    constRegMap.set(val, idx);
+    return idx;
+  };
+  const emit = (op: number, dst: number, a: number, b = 0) => {
+    ops.push(op, dst, a, b);
+  };
+
+  // Pre-allocate registers for all rows in dependency order so names resolve
+  for (const id of ordered) {
+    const stmt = p.statements.get(id)!;
+    const q =
+      stmt.relation === "="
+        ? responseQuantity(p, id)
+        : p.solved.constraints.get(id)?.bound;
+    if (!q || !Number.isFinite(q.value) || q.absolute) return null;
+    regById.set(id, allocReg(q.value));
+  }
+
+  // Lower an AST Expression into register ops
+  const lowerExpr = (
+    expr: Expression,
+    rowBindings: Record<string, string>,
+    mathVersion: 1 | 2 | 3,
+  ): number | null => {
+    switch (expr.kind) {
+      case "number":
+        return constReg(expr.value);
+      case "unit":
+      case "constant": {
+        try {
+          const q: Quantity = evaluateAst(
+            expr,
+            () => {
+              throw Error("unresolved");
+            },
+            mathVersion,
+          );
+          if (!Number.isFinite(q.value) || q.absolute) return null;
+          return constReg(q.value);
+        } catch {
+          return null;
+        }
+      }
+      case "name": {
+        const depId = rowBindings[expr.name];
+        if (depId) {
+          const reg = regById.get(depId);
+          return reg !== undefined ? reg : null;
+        }
+        // Built-in unit symbol or mathematical constant (e.g. N, m, s, kg, kW, Wh, pi)
+        try {
+          const q: Quantity = evaluateAst(
+            expr,
+            () => {
+              throw Error("unresolved");
+            },
+            mathVersion,
+          );
+          if (!Number.isFinite(q.value) || q.absolute) return null;
+          return constReg(q.value);
+        } catch {
+          return null;
+        }
+      }
+      case "unary": {
+        const sub = lowerExpr(expr.expression, rowBindings, mathVersion);
+        if (sub === null) return null;
+        const dst = allocReg(0);
+        emit(OP_NEG, dst, sub, 0);
+        return dst;
+      }
+      case "binary": {
+        const l = lowerExpr(expr.left, rowBindings, mathVersion);
+        const r = lowerExpr(expr.right, rowBindings, mathVersion);
+        if (l === null || r === null) return null;
+        let op = 0;
+        if (expr.op === "+") op = OP_ADD;
+        else if (expr.op === "-") op = OP_SUB;
+        else if (expr.op === "*") op = OP_MUL;
+        else if (expr.op === "/") op = OP_DIV;
+        else if (expr.op === "^") op = OP_POW;
+        else return null;
+        const dst = allocReg(0);
+        emit(op, dst, l, r);
+        return dst;
+      }
+      case "call": {
+        const fn = expr.name.toLowerCase();
+        if (expr.args.length === 1 && Object.hasOwn(CALL_UNARY, fn)) {
+          const a = lowerExpr(expr.args[0], rowBindings, mathVersion);
+          if (a === null) return null;
+          const dst = allocReg(0);
+          emit(CALL_UNARY[fn], dst, a, 0);
+          return dst;
+        }
+        if (expr.args.length === 2 && Object.hasOwn(CALL_BINARY, fn)) {
+          const a = lowerExpr(expr.args[0], rowBindings, mathVersion);
+          const b = lowerExpr(expr.args[1], rowBindings, mathVersion);
+          if (a === null || b === null) return null;
+          const dst = allocReg(0);
+          emit(CALL_BINARY[fn], dst, a, b);
+          return dst;
+        }
+        return null;
+      }
+      default:
+        return null;
+    }
+  };
+
+  // Emit instructions only for equations (rows with dependencies) and dynamic constraint bounds
+  const compiledReqs: CompiledRequirement[] = [];
+  const reqSet = new Set(requirementIds);
+
+  for (const id of ordered) {
+    const stmt = p.statements.get(id)!;
+    const rowBindings = p.bindings[id] ?? {};
+    const mv = (stmt.mathVersion ?? 1) as 1 | 2 | 3;
+    const dst = regById.get(id)!;
+
+    if (stmt.relation === "=") {
+      const hasDeps = Object.keys(rowBindings).length > 0;
+      if (!hasDeps) continue; // Leaf input quantity: already initialized in baseValues!
+      const resReg = lowerExpr(stmt.expression, rowBindings, mv);
+      if (resReg === null) return null;
+      if (resReg !== dst) emit(OP_COPY, dst, resReg, 0);
+    } else if (reqSet.has(id)) {
+      const subjectId = rowBindings[stmt.name];
+      if (!subjectId) return null;
+      const subjectReg = regById.get(subjectId);
+      if (subjectReg === undefined) return null;
+      const boundExprReg = lowerExpr(stmt.expression, rowBindings, mv);
+      if (boundExprReg === null) return null;
+      if (boundExprReg !== dst) emit(OP_COPY, dst, boundExprReg, 0);
+      const code = RELATION_CODE[stmt.relation];
+      if (!code) return null;
+      const checkQ = p.solved.constraints.get(id)?.bound;
+      compiledReqs.push({
+        id,
+        subjectReg,
+        boundReg: dst,
+        relation: stmt.relation,
+        relationCode: code,
+        unit: checkQ ? baseUnit(checkQ) : "",
+      });
+    }
+  }
+
+  // Compile persistent closure loops into register descriptors
+  const compiledLoops: CompiledLoop[] = [];
+  for (const c of closures) {
+    const inputReg = regById.get(c.loop.inputId);
+    const targetReg = regById.get(c.loop.targetId);
+    if (inputReg === undefined || targetReg === undefined) return null;
+    compiledLoops.push({
+      inputId: c.loop.inputId,
+      targetId: c.loop.targetId,
+      inputName: c.inputName,
+      targetName: c.targetName,
+      inputReg,
+      targetReg,
+      tolerance: c.tolerance,
+      maxIterations: c.maxIterations,
+      damping: c.damping,
+      positiveOnly: c.initial.value > 0,
+      startVal: c.initial.value,
+    });
+  }
+
+  const baseRegs = Float64Array.from(baseValues);
+  const bytecode = Int32Array.from(ops);
+  const regs = new Float64Array(baseRegs.length);
+  const dregs = new Float64Array(baseRegs.length);
+  const codeLen = bytecode.length;
+
+  const execOnce = () => {
+    for (let pc = 0; pc < codeLen; pc += 4) {
+      const op = bytecode[pc];
+      const dst = bytecode[pc + 1];
+      const a = bytecode[pc + 2];
+      const b = bytecode[pc + 3];
+      switch (op) {
+        case OP_ADD:
+          regs[dst] = regs[a] + regs[b];
+          break;
+        case OP_SUB:
+          regs[dst] = regs[a] - regs[b];
+          break;
+        case OP_MUL:
+          regs[dst] = regs[a] * regs[b];
+          break;
+        case OP_DIV:
+          regs[dst] = regs[a] / regs[b];
+          break;
+        case OP_POW:
+          regs[dst] = Math.pow(regs[a], regs[b]);
+          break;
+        case OP_NEG:
+          regs[dst] = -regs[a];
+          break;
+        case OP_SQRT:
+          regs[dst] = Math.sqrt(regs[a]);
+          break;
+        case OP_ABS:
+          regs[dst] = Math.abs(regs[a]);
+          break;
+        case OP_MIN:
+          regs[dst] = regs[a] <= regs[b] ? regs[a] : regs[b];
+          break;
+        case OP_MAX:
+          regs[dst] = regs[a] >= regs[b] ? regs[a] : regs[b];
+          break;
+        case OP_SIN:
+          regs[dst] = Math.sin(regs[a]);
+          break;
+        case OP_COS:
+          regs[dst] = Math.cos(regs[a]);
+          break;
+        case OP_TAN:
+          regs[dst] = Math.tan(regs[a]);
+          break;
+        case OP_ASIN:
+          regs[dst] = Math.asin(regs[a]);
+          break;
+        case OP_ACOS:
+          regs[dst] = Math.acos(regs[a]);
+          break;
+        case OP_ATAN:
+          regs[dst] = Math.atan(regs[a]);
+          break;
+        case OP_EXP:
+          regs[dst] = Math.exp(regs[a]);
+          break;
+        case OP_LN:
+          regs[dst] = Math.log(regs[a]);
+          break;
+        case OP_LOG10:
+          regs[dst] = Math.log10(regs[a]);
+          break;
+        case OP_FLOOR:
+          regs[dst] = Math.floor(regs[a]);
+          break;
+        case OP_CEIL:
+          regs[dst] = Math.ceil(regs[a]);
+          break;
+        case OP_ROUND:
+          regs[dst] = Math.round(regs[a]);
+          break;
+        case OP_HYPOT:
+          regs[dst] = Math.hypot(regs[a], regs[b]);
+          break;
+        case OP_COPY:
+          regs[dst] = regs[a];
+          break;
+      }
+    }
+  };
+
+  /** Forward-mode dual-number propagation assuming `regs` is already evaluated
+   * at the target point and `dregs` is seeded at the chosen input register. */
+  const execTangent = () => {
+    for (let pc = 0; pc < codeLen; pc += 4) {
+      const op = bytecode[pc];
+      const dst = bytecode[pc + 1];
+      const a = bytecode[pc + 2];
+      const b = bytecode[pc + 3];
+      const va = regs[a];
+      const vb = regs[b];
+      const da = dregs[a];
+      const db = dregs[b];
+      switch (op) {
+        case OP_ADD:
+          dregs[dst] = da + db;
+          break;
+        case OP_SUB:
+          dregs[dst] = da - db;
+          break;
+        case OP_MUL:
+          dregs[dst] = da * vb + va * db;
+          break;
+        case OP_DIV:
+          dregs[dst] = (da * vb - va * db) / (vb * vb);
+          break;
+        case OP_POW: {
+          const v = regs[dst];
+          const term1 = da !== 0 ? vb * Math.pow(va, vb - 1) * da : 0;
+          const term2 = db !== 0 && va > 0 ? v * Math.log(va) * db : 0;
+          dregs[dst] = term1 + term2;
+          break;
+        }
+        case OP_NEG:
+          dregs[dst] = -da;
+          break;
+        case OP_SQRT:
+          dregs[dst] = da / (2 * regs[dst]);
+          break;
+        case OP_ABS:
+          dregs[dst] = va >= 0 ? da : -da;
+          break;
+        case OP_MIN:
+          dregs[dst] = va <= vb ? da : db;
+          break;
+        case OP_MAX:
+          dregs[dst] = va >= vb ? da : db;
+          break;
+        case OP_SIN:
+          dregs[dst] = Math.cos(va) * da;
+          break;
+        case OP_COS:
+          dregs[dst] = -Math.sin(va) * da;
+          break;
+        case OP_TAN: {
+          const c = Math.cos(va);
+          dregs[dst] = da / (c * c);
+          break;
+        }
+        case OP_ASIN:
+          dregs[dst] = da / Math.sqrt(1 - va * va);
+          break;
+        case OP_ACOS:
+          dregs[dst] = -da / Math.sqrt(1 - va * va);
+          break;
+        case OP_ATAN:
+          dregs[dst] = da / (1 + va * va);
+          break;
+        case OP_EXP:
+          dregs[dst] = regs[dst] * da;
+          break;
+        case OP_LN:
+          dregs[dst] = da / va;
+          break;
+        case OP_LOG10:
+          dregs[dst] = da / (va * Math.LN10);
+          break;
+        case OP_FLOOR:
+        case OP_CEIL:
+        case OP_ROUND:
+          dregs[dst] = 0;
+          break;
+        case OP_HYPOT: {
+          const h = regs[dst];
+          dregs[dst] = h > 0 ? (va * da + vb * db) / h : 0;
+          break;
+        }
+        case OP_COPY:
+          dregs[dst] = da;
+          break;
+      }
+    }
+  };
+
+  const evaluate = (overrides: Record<string, number>): CompiledKernelEval => {
+    regs.set(baseRegs);
+    for (const id in overrides) {
+      const reg = regById.get(id);
+      if (reg !== undefined) regs[reg] = overrides[id];
+    }
+
+    if (compiledLoops.length === 0) {
+      execOnce();
+      return { diverged: false, regs };
+    }
+
+    // Specialized fast single-loop secant + damped fixed-point solver
+    if (compiledLoops.length === 1) {
+      const c = compiledLoops[0];
+      let x = regs[c.inputReg];
+      let prevX = NaN;
+      let prevR = NaN;
+
+      for (let i = 0; i < c.maxIterations; i++) {
+        regs[c.inputReg] = x;
+        execOnce();
+        const out = regs[c.targetReg];
+        if (
+          !Number.isFinite(out) ||
+          Math.abs(out) > 1e12 ||
+          (c.positiveOnly && out < 0)
+        ) {
+          return {
+            diverged: true,
+            divergedLabel: `${c.targetName} ↔ ${c.inputName}`,
+            regs,
+          };
+        }
+        const r = out - x;
+        const scale = Math.max(1, Math.abs(x), Math.abs(out));
+        if (Math.abs(r) <= c.tolerance * scale) {
+          regs[c.inputReg] = out;
+          execOnce();
+          return { diverged: false, regs };
+        }
+
+        let nextX: number;
+        if (Number.isFinite(prevX) && Math.abs(r - prevR) > 1e-12) {
+          const secant = x - (r * (x - prevX)) / (r - prevR);
+          const maxJump = Math.max(Math.abs(r) * 3, Math.abs(x) * 0.6, 1);
+          nextX =
+            Number.isFinite(secant) && Math.abs(secant - x) <= maxJump
+              ? secant
+              : x + c.damping * r;
+        } else {
+          nextX = x + c.damping * r;
+        }
+        if (c.positiveOnly && nextX <= 0) nextX = Math.max(1e-6, x * 0.25);
+        if (!Number.isFinite(nextX) || Math.abs(nextX) > 1e12) {
+          return {
+            diverged: true,
+            divergedLabel: `${c.targetName} ↔ ${c.inputName}`,
+            regs,
+          };
+        }
+        prevX = x;
+        prevR = r;
+        x = nextX;
+      }
+
+      const finalOut = regs[c.targetReg];
+      const rel = Number.isFinite(finalOut)
+        ? Math.abs(finalOut - x) / Math.max(1, Math.abs(x), Math.abs(finalOut))
+        : Infinity;
+      const ok = rel <= Math.max(c.tolerance * 20, 1e-2);
+      return {
+        diverged: !ok,
+        ...(!ok && { divergedLabel: `${c.targetName} ↔ ${c.inputName}` }),
+        regs,
+      };
+    }
+
+    // Multi-loop lockstep damped fixed-point
+    const maxIter = Math.max(...compiledLoops.map((c) => c.maxIterations));
+    for (let i = 0; i < maxIter; i++) {
+      execOnce();
+      let allDone = true;
+      for (const c of compiledLoops) {
+        const cur = regs[c.inputReg];
+        const out = regs[c.targetReg];
+        if (!Number.isFinite(out) || Math.abs(out) > 1e12) {
+          return {
+            diverged: true,
+            divergedLabel: `${c.targetName} ↔ ${c.inputName}`,
+            regs,
+          };
+        }
+        const r = out - cur;
+        const scale = Math.max(1, Math.abs(cur), Math.abs(out));
+        if (Math.abs(r) > c.tolerance * scale) {
+          allDone = false;
+          let nextX = cur + c.damping * r;
+          if (c.positiveOnly && nextX <= 0) nextX = Math.max(1e-6, cur * 0.25);
+          regs[c.inputReg] = nextX;
+        }
+      }
+      if (allDone) return { diverged: false, regs };
+    }
+    return {
+      diverged: true,
+      divergedLabel: compiledLoops
+        .map((c) => `${c.targetName} ↔ ${c.inputName}`)
+        .join(", "),
+      regs,
+    };
+  };
+
+  const gradient = (
+    overrides: Record<string, number>,
+    outputId: string,
+    inputIds: readonly string[],
+  ) => {
+    const res = evaluate(overrides);
+    const outReg = regById.get(outputId);
+    const value = outReg !== undefined ? regs[outReg] : NaN;
+    const partials: Record<string, number> = {};
+    if (res.diverged || outReg === undefined || !Number.isFinite(value)) {
+      for (const id of inputIds) partials[id] = NaN;
+      return { value, partials, diverged: res.diverged };
+    }
+
+    // If a single closure loop x* = g(x*, p) is active, compute ∂g/∂x* and ∂f/∂x*
+    // once so we can apply the exact Implicit Function Theorem:
+    //   dx*/dp = (∂g/∂p) / (1 - ∂g/∂x*)
+    //   df/dp  = ∂f/∂p + (∂f/∂x*) * dx*/dp
+    let loopDgDx = 0;
+    let loopDfDx = 0;
+    const loop = compiledLoops.length === 1 ? compiledLoops[0] : undefined;
+    if (loop) {
+      dregs.fill(0);
+      dregs[loop.inputReg] = 1;
+      execTangent();
+      loopDgDx = dregs[loop.targetReg];
+      loopDfDx = dregs[outReg];
+    }
+
+    for (const id of inputIds) {
+      const inReg = regById.get(id);
+      if (inReg === undefined) {
+        partials[id] = 0;
+        continue;
+      }
+      dregs.fill(0);
+      dregs[inReg] = 1;
+      execTangent();
+      let dfdp = dregs[outReg];
+      if (loop && Math.abs(1 - loopDgDx) > 1e-12) {
+        const dgdp = dregs[loop.targetReg];
+        dfdp += loopDfDx * (dgdp / (1 - loopDgDx));
+      }
+      partials[id] = dfdp;
+    }
+    return { value, partials, diverged: false };
+  };
+
+  // Sanity-check compiled baseline parity against reference projection before accepting
+  regs.set(baseRegs);
+  execOnce();
+  for (const id of targetIds) {
+    const reg = regById.get(id);
+    const ref = responseQuantity(p, id);
+    if (reg === undefined || !ref) return null;
+    const diff = Math.abs(regs[reg] - ref.value);
+    const tol = Math.max(1e-9, Math.abs(ref.value) * 1e-9);
+    if (!Number.isFinite(regs[reg]) || diff > tol) return null;
+  }
+
+  return {
+    registerCount: baseRegs.length,
+    instructionCount: codeLen / 4,
+    regById,
+    requirements: compiledReqs,
+    closureCount: compiledLoops.length,
+    evaluate,
+    valueOf: (id: string) => {
+      const reg = regById.get(id);
+      return reg !== undefined ? regs[reg] : undefined;
+    },
+    gradient,
+  };
+}

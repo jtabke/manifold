@@ -521,6 +521,20 @@ export function assistantReviewChanges(
             return [p.kind, symbol(p.source) || p.title]
               .filter(Boolean)
               .join(" ");
+          if (p.kind === "crossover")
+            return [
+              "crossover",
+              symbol(p.crossover.metricId),
+              "vs",
+              symbol(p.crossover.sweepId),
+              `(${p.crossover.series.length} series)`,
+            ]
+              .filter(Boolean)
+              .join(" ");
+          if (p.kind === "matrix")
+            return ["matrix", symbol(p.matrix.problemId) || p.matrix.problemId]
+              .filter(Boolean)
+              .join(" ");
           const q = p.query;
           return [
             p.kind,

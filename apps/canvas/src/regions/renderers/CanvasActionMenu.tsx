@@ -305,6 +305,7 @@ export function CanvasActionMenu({
         </div>
         {pie && (
           <svg viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+            <circle cx={center} cy={center} r={114} className="cam-orbit" />
             {actions.map((action, index) => (
               <path
                 key={action.key}
@@ -312,6 +313,25 @@ export function CanvasActionMenu({
                 className={`${active === index ? "is-active" : ""} ${action.unavailable ? "is-unavailable" : ""}`}
               />
             ))}
+            <circle cx={center} cy={center} r={26} className="cam-deadzone" />
+            {active !== undefined &&
+              actions[active] &&
+              !actions[active].unavailable &&
+              (() => {
+                const beamTo = point(
+                  (active * Math.PI * 2) / actions.length,
+                  52,
+                );
+                return (
+                  <line
+                    x1={center}
+                    y1={center}
+                    x2={beamTo.x}
+                    y2={beamTo.y}
+                    className="cam-beam"
+                  />
+                );
+              })()}
           </svg>
         )}
         {actions.map((action, index) => {

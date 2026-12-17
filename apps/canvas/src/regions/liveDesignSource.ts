@@ -245,3 +245,42 @@ export function liveDesignSource(
     space,
   };
 }
+
+/** Build an exploratory search directly from a worksheet constraint without
+ * changing liveDesignSource's strict contract for existing callers. */
+export function constraintSearchSource(
+  page: Page,
+  constraintId: string,
+): EngineeringProblem | undefined {
+  const p = project(page);
+  if (p.kinds[constraintId] !== "constraint") return;
+  const { outputs } = designSpaceOptions(page);
+  const available = new Set(outputs.map((o) => o.id));
+  const direct = Object.values(p.bindings[constraintId] ?? {});
+  const target =
+    direct.find((id) => p.kinds[id] === "equation" && available.has(id)) ??
+    direct.find((id) => available.has(id)) ??
+    [...ancestors(p, constraintId)].find(
+      (id) => p.kinds[id] === "equation" && available.has(id),
+    );
+  if (!target) return;
+  try {
+    const base = liveDesignSource(page, target);
+    const requirements = base.space.requirements.includes(constraintId)
+      ? base.space.requirements
+      : [constraintId, ...base.space.requirements];
+    const text = p.texts[constraintId] ?? "";
+    const mode: "min" | "max" = /<=|<(?!=)/.test(text) ? "min" : "max";
+    return {
+      ...base,
+      name: (text || base.name).replace(/\s+/g, " ").slice(0, 160).trim(),
+      space: {
+        ...base.space,
+        objective: { ...base.space.objective, mode },
+        requirements,
+      },
+    };
+  } catch {
+    return;
+  }
+}

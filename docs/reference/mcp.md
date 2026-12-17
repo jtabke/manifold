@@ -2125,11 +2125,15 @@ For example, replace the IDs and values in this `inspect_canvas` request.
 
 The target must display exactly those one or two input IDs, in either order.
 Each value must lie within the target's focused bounds. Omit `row`.
-The reply reports the effective `search.coordinates` and keeps the saved
-`search.entry` unchanged. Run `liveView.inspect.args` to compute the
-target with these coordinates, its remaining inputs, Auto choices, limits
-and cases. This compares slices of two studies. The other inputs and
-resulting physical designs may differ.
+The reply reports the effective `search.coordinates`, full `search.sharedInputs`, structured branch `search.deltas` (when branched from a parent study), and keeps the saved `search.entry` unchanged. Run `liveView.inspect.args` to compute the target with these coordinates, its remaining inputs, Auto choices, limits and cases. This compares slices of two studies. The other inputs and resulting physical designs may differ.
+
+To link plots that display **different axes** of the same model, pass `sharedInputs` (copied from `search.sharedInputs` on the source panel) instead of `coordinates`. The reply projects every shared held variable onto the target study, leaves the target’s Auto inputs and unshared variables independent, and reports `search.sharedMatch` (`matchedIds`, `displayedIds`, and `partial`). Pass `levers: true` on a search panel to compute bounded, solver-verified single-lever moves (`search.levers`) across variables, bounds, case overrides, and fixed assumptions whenever a goal limit is missed or a check fails. Pass `analysis: true` (and optional `tolerancePct` in `(0, 50]`) on a search panel to inspect the worst-first `caseMargins` budget, ranked `tornado` sensitivity sweeps, `pareto` tradeoff frontier, coupled `swaps` (architecture routes and sibling assumption bundles), multi-variable `optimize` solution, and deterministic `toleranceAudit` (`passRate`, `matchRate`, and ranked `measureFirst` uncertainty drivers).
+
+To solve an implicit fixed-point sizing loop (for example `MTOW_guess = MTOW_calc`) without creating raw cyclic equations, pass `sizingClosure: { inputId, targetId, tolerance?, maxIterations?, damping? }` to `inspect_canvas`. The solver verifies dimensional compatibility and dependency, converges `target(x) = x` using bounded secant/damped iterations, and returns the exact iteration history and `nextText` ready for a reviewed `updateEquation` edit. To persist a closed-loop rule across every search map, tornado, Pareto frontier, catalog swap, and crossover sweep (with automatic divergence/snowball detection), use `setSizingClosure` / `removeSizingClosure` and inspect saved loops via `inspect_canvas({ closures: true })`. On the canvas, dragging an output socket onto a compatible guess input surfaces **`Close loop`** with 1-click Apply and **`⟲ Pin loop`**.
+
+For polymorphic multi-architecture subsystems, attach up to 12 interchangeable physics implementations (member equation maps) to a nested worksheet model using `setModelVariants` and swap them atomically via `switchModelVariant` (discoverable via `inspect_canvas.worksheetModels[].variants` and `activeVariant`). For cross-architecture sweep curves and exact crossover intersections, place a `liveView` panel with `kind: "crossover"` and inspect its evaluated curves and crossover pins via `inspect_canvas({ liveView: { id, panel } })`. For an executive ranked trade-study scoreboard across saved studies, subsystem variants, and CSV hardware catalogs (evaluated with the compiled `Float64` closed-loop kernel), place a `liveView` panel with `kind: "matrix"` (`matrix: { problemId, includeStudies?, includeVariants?, includeCatalog? }`) and inspect its ranked rows via `inspect_canvas({ liveView: { id, panel } })`. Search panel `analysis: true` also includes `budgetBreakdown` (additive component shares and active `max`/`min` regime tags such as `PWR-LIM` vs `ENG-LIM`).
+
+For high-dimensional trade studies on a search panel, pass `frontier: true` or `frontier: { xAxis?, budget? }` (`12..400`) to run the deterministic multi-variable Pareto frontier solver and extract up to 3 contrasting knee concepts (`search.frontier.knees`). Pass `catalog: true` (auto-discovering matching CSV hardware tables on the canvas) or `catalog: { options: [{ name, overrides }], optimizeContinuous? }` to evaluate discrete coupled hardware/architecture options across all stress cases with reference-case cross-checks (`search.catalog`).
 
 For unsaved changes on the active search, inspect `attention.liveDesign`.
 Replay the trial with `designExplorer` before saving. To keep changes local
@@ -2151,13 +2155,9 @@ this through `prepare_edit` with the reviewed document ID.
 }
 ```
 
-The source must resolve to an available search panel. A new problem,
-discovery and single-panel view are created together in the source’s
-worksheet scope. Placement tries the right, left and below the source,
-then the open corner of a matching grid or a clear row. Names receive a numeric suffix when needed. The alias
-identifies the new region. Inspect its panel for problem and discovery IDs.
-The parent records the saved source request, including an optional
-discovery ID. The original view and worksheet inputs stay unchanged.
+The source must resolve to an available search panel. A new problem, discovery and single-panel view are created together in the source’s worksheet scope. Supply optional `at: {"x": number, "y": number}` to place the branched search at exact canvas coordinates (matching Alt+Drag spatial branch peeling); otherwise placement tries the right, left and below the source, then the open corner of a matching grid or a clear row. Names receive a numeric suffix when needed. The alias identifies the new region. Inspect its panel for problem and discovery IDs. The parent records the saved source request, including an optional discovery ID. The original view and worksheet inputs stay unchanged.
+
+Personal viewport instruments — `attention.presentation.canvasLens` (`"design"`, `"heat"`, `"flow"`, `"concepts"`), `attention.presentation.minimap`, the radial pie menu, modal target scrub, and Alt+Hover redlines — remain human-owned. Agents inspect the same underlying data via `relatedTo`, `liveView: { id, panel, levers: true }`, and `search.deltas`.
 
 - To change the child’s probe, copy `liveView.inspect.args.designExplorer.live`
   into `live` and edit its complete base-unit settings. This can also be

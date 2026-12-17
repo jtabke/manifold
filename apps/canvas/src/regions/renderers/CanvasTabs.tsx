@@ -24,6 +24,7 @@ export function CanvasPanes({
   children,
   comparison,
   dashboard,
+  gestureHint,
 }: {
   explore: () => void;
   live?: { toggle: () => void; panel: ReactNode };
@@ -41,6 +42,7 @@ export function CanvasPanes({
   children: ReactNode;
   comparison?: ReactNode;
   dashboard?: ReactNode;
+  gestureHint?: { text: string; active?: boolean };
 }) {
   const { tabs, current } = c;
   const [rename, setRename] = useState<string>();
@@ -240,7 +242,17 @@ export function CanvasPanes({
         >
           <LayoutDashboard size={15} />
         </button>
-        <div className="canvas-tabs-spacer" />
+        <div className="canvas-tabs-spacer">
+          {gestureHint && (
+            <span
+              className="cs-gesture-hint"
+              data-active={gestureHint.active || undefined}
+              title={gestureHint.text}
+            >
+              {gestureHint.text}
+            </span>
+          )}
+        </div>
         {live && (
           <button
             className="canvas-live"

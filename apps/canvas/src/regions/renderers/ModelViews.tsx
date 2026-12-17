@@ -354,6 +354,8 @@ export function ModelObject({
   related,
   scrub,
   followModel,
+  switchVariant,
+  addVariant,
   tone,
 }: {
   changeAppearance: AppearanceChange;
@@ -384,8 +386,12 @@ export function ModelObject({
   related?: boolean;
   scrub?: (id: string) => Scrub | undefined;
   followModel?: (id: string) => void;
+  switchVariant?: (variantId: string) => void;
+  addVariant?: (name: string) => void;
   tone?: "available" | "required" | "both" | "condition";
 }) {
+  const [addingVariant, setAddingVariant] = useState(false);
+  const [newVariantName, setNewVariantName] = useState("");
   const folded = !system && model.presentation?.folded === true,
     far = distant && !folded && !dashboard,
     level = folded || far ? "compact" : preferredLevel,
@@ -642,6 +648,78 @@ export function ModelObject({
           </button>
         )}
       </div>
+      {!far && (!!model.variants?.length || !!addVariant) && (
+        <div
+          className="nm-variants"
+          role="group"
+          aria-label={`${model.name} physics variants`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          {(model.variants ?? []).map((v) => {
+            const active = model.activeVariant === v.id;
+            return (
+              <button
+                key={v.id}
+                type="button"
+                className="nm-variant-pill"
+                aria-pressed={active}
+                title={v.description || `Switch ${model.name} to ${v.name}`}
+                onClick={() => switchVariant?.(v.id)}
+              >
+                {v.name}
+              </button>
+            );
+          })}
+          {addVariant &&
+            (addingVariant ? (
+              <form
+                className="nm-variant-add-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const label = newVariantName.trim();
+                  if (!label) return;
+                  addVariant(label);
+                  setNewVariantName("");
+                  setAddingVariant(false);
+                }}
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  aria-label={`New variant name for ${model.name}`}
+                  placeholder="Variant name…"
+                  value={newVariantName}
+                  onChange={(e) => setNewVariantName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.stopPropagation();
+                      setAddingVariant(false);
+                    }
+                  }}
+                />
+                <button type="submit" className="nm-variant-pill">
+                  Save
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="nm-variant-pill nm-variant-plus"
+                aria-label={`Add physics variant to ${model.name}`}
+                title="Clone current equations as a new swappable physics variant"
+                onClick={() => {
+                  setNewVariantName(
+                    `Variant ${(model.variants?.length ?? 0) + 1}`,
+                  );
+                  setAddingVariant(true);
+                }}
+              >
+                + Variant
+              </button>
+            ))}
+        </div>
+      )}
       {!far && boundary.routes.length > 0 && (
         <details
           className="nm-feeds"

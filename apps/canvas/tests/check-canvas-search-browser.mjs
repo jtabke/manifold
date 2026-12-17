@@ -46,6 +46,8 @@ await withCanvasBrowser(async (browser) => {
   await region(check).click({ position: { x: 3, y: 3 } });
   await click("Seek margin");
   await expect(field("Seek sample by")).toHaveValue(check);
+  await waitFor(first.locator(".csf-wall-check"));
+  await waitFor(first.locator(".csf-wall-focus"));
   await click("Close goals and checks");
   await click("Goals and checks");
   await expect(field("Seek sample by")).toHaveValue(check);
@@ -72,6 +74,10 @@ await withCanvasBrowser(async (browser) => {
   await expect(score).not.toHaveText(base);
   await field("Score limit").fill("500000");
   await expect(score).toHaveAttribute("data-match", "false");
+  await waitFor(first.getByRole("group", { name: "Suggested levers" }));
+  await expect(
+    first.getByRole("button", { name: "Ask why this misses" }),
+  ).toBeVisible();
   await click("Drivers");
   await field("Value of width").fill("32");
   await field("Value of width").press("Enter");
@@ -130,6 +136,7 @@ await withCanvasBrowser(async (browser) => {
   });
   expect(fork.regions.filter((r) => !r.liveView)).toEqual(original.regions);
   await waitFor(plots.last().getByLabel("Overlay reference matches"));
+  await waitFor(page.locator(".cs-lineage-edge"));
   await expect(first).toBeInViewport({ ratio: 0.98 });
   await expect(plots.last()).toBeInViewport({ ratio: 0.98 });
   const other = plots.last();
@@ -184,6 +191,150 @@ await withCanvasBrowser(async (browser) => {
   await click("Place on canvas");
   await expect(pane).toHaveCount(0);
   await expect(field("Score limit")).toHaveValue("2");
+  await click("Undo");
+  // Zero-setup search directly from a constraint row + branch delta pills & ghost envelope.
+  await region(check).click({ position: { x: 3, y: 3 } });
+  await click("Plot search");
+  await waitFor(plots.first().locator(".csf-wall-check"));
+  await plots.first().getByLabel("Score limit").fill("0.9");
+  await waitFor(plots.first().getByRole("group", { name: "Suggested levers" }));
+  await plots.first().locator(".cs-lever[data-match='true']").first().click();
+  await expect(plots.first().locator(".cs-readout strong")).toHaveAttribute(
+    "data-match",
+    "true",
+  );
+  await plots.first().getByLabel("Drivers", { exact: true }).click();
+  await plots.first().getByLabel("Edit range for width").click();
+  await field("Max width").fill("60");
+  await click("Create branch");
+  await expect(plots).toHaveCount(2);
+  await waitFor(plots.last().locator(".cs-delta-pill").first());
+  await waitFor(plots.last().locator(".csf-envelope").first());
+  await waitFor(page.locator(".cs-lineage-edge").first());
+  // Cross-axis linking: put height on Auto in plot 2 so displayed axes differ, then Compare probes.
+  await plots.last().getByLabel("Drivers", { exact: true }).click();
+  await plots.last().getByLabel("Auto-size height").click();
+  await plots.last().getByLabel("Close drivers").click();
+  await waitFor(plots.last().getByLabel("Probe curve"));
+  const freshTitles = page.locator(".lv-head strong[role=button]");
+  await freshTitles.first().click();
+  // Object-aware selection bar replaces generic Duplicate/Delete for search spaces.
+  await waitFor(
+    page.getByRole("button", { name: "Branch selected search", exact: true }),
+  );
+  await waitFor(
+    page.getByRole("button", { name: "Edit search drivers", exact: true }),
+  );
+  await waitFor(page.locator(".cs-gesture-hint"));
+  await freshTitles.last().click({ modifiers: ["Shift"] });
+  // Shift-selecting two spaces auto-links probes and pins the delta redline bridge.
+  await expect(plots.first()).toHaveAttribute("data-linked", "source");
+  await waitFor(page.locator('[data-canvas-redline][data-pinned="true"]'));
+  await click("Compare probes");
+  await waitFor(plots.last().locator(".cs-linked-reading"));
+  await waitFor(plots.last().locator(".cs-curve-linked"));
+  // Unified CAD Target Rail (single Drag goal slider on 2D maps) + Gradient Compass + Clickable wall clearance + Radial Pie + Modal T scrub.
+  await waitFor(plots.first().getByRole("slider", { name: "Drag goal" }));
+  await expect(plots.first().locator(".cs-goal")).toHaveCount(0);
+  await waitFor(plots.first().locator(".csf-compass"));
+  await plots.first().getByLabel("Design field").focus();
+  await waitFor(plots.first().locator(".csf-clearance-tag"));
+  await plots.first().locator(".csf-clearance-tag").click();
+  await waitFor(field("Seek sample by"));
+  await page.keyboard.press("Escape");
+  await plots.first().locator(".cs-plot").click({ button: "right" });
+  await waitFor(page.locator(".cs-pie"));
+  await expect(page.locator(".cs-pie-item")).toHaveCount(6);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cs-pie")).toHaveCount(0);
+  await plots.first().getByLabel("Design field").focus();
+  await page.keyboard.press("t");
+  await waitFor(plots.first().locator(".cs-modal-hud"));
+  await page.keyboard.type("0.85");
+  await page.keyboard.press("Enter");
+  await expect(plots.first().locator(".cs-modal-hud")).toHaveCount(0);
+  await expect(plots.first().getByLabel("Score limit")).toHaveValue("0.85");
+  // Factorio Tactical Lenses (Heat, Flow, Concepts) + RTS Tactical Minimap.
+  await page.getByRole("button", { name: /Heat/ }).click();
+  await expect(page.locator(".er-paper")).toHaveAttribute(
+    "data-canvas-lens",
+    "heat",
+  );
+  await page.getByRole("button", { name: /Flow/ }).click();
+  await expect(page.locator(".er-paper")).toHaveAttribute(
+    "data-canvas-lens",
+    "flow",
+  );
+  await page.getByRole("button", { name: /Concepts/ }).click();
+  await expect(page.locator(".er-paper")).toHaveAttribute(
+    "data-canvas-lens",
+    "concepts",
+  );
+  await waitFor(plots.first().locator(".cs-concept-meter"));
+  await page.getByRole("button", { name: "Toggle tactical minimap" }).click();
+  await waitFor(page.locator("[data-tactical-minimap]"));
+  await page.locator('[data-lens-id="design"]').click();
+  // Canvas-native Tornado (case margins + ±5% uncertainty audit), Pareto frontier, Swaps, Refine, and Multi-Var Optimize.
+  await plots
+    .first()
+    .getByRole("button", { name: "Tornado", exact: true })
+    .click();
+  await waitFor(
+    plots
+      .first()
+      .getByRole("region", { name: "Margin budget and sensitivity tornado" }),
+  );
+  await plots.first().getByRole("button", { name: "±5%", exact: true }).click();
+  await waitFor(plots.first().getByRole("status", { name: "Tolerance audit" }));
+  await plots
+    .first()
+    .getByRole("button", { name: "Pareto", exact: true })
+    .click();
+  await waitFor(
+    plots.first().getByRole("region", { name: "Pareto tradeoff frontier" }),
+  );
+  await plots
+    .first()
+    .getByRole("button", {
+      name: "Find multi-variable Pareto frontier",
+      exact: true,
+    })
+    .click();
+  await waitFor(
+    plots.first().getByRole("group", { name: "Frontier knee concepts" }),
+  );
+  await plots
+    .first()
+    .getByRole("button", { name: "Swaps", exact: true })
+    .click();
+  await waitFor(
+    plots
+      .first()
+      .getByRole("region", { name: "Architecture and component swaps" }),
+  );
+  await plots
+    .first()
+    .getByRole("button", { name: "Add hardware option", exact: true })
+    .click();
+  await plots
+    .first()
+    .getByLabel("Hardware option name")
+    .fill("High-margin option");
+  await plots
+    .first()
+    .getByRole("button", { name: "Evaluate option", exact: true })
+    .click();
+  await expect(plots.first()).toContainText("High-margin option");
+  await plots.first().getByRole("button", { name: "Map", exact: true }).click();
+  await plots
+    .first()
+    .getByRole("button", { name: "Refine map grid", exact: true })
+    .click();
+  await plots
+    .first()
+    .getByRole("button", { name: "Optimize all variables", exact: true })
+    .click();
+  await waitFor(plots.first().locator(".cs-opt-banner"));
   expect(errors).toEqual([]);
   session.dispose();
 });

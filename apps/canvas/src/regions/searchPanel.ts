@@ -106,3 +106,71 @@ export function probeSearch(
   }
   return { ...live, inputs };
 }
+
+/** Collect all current variable coordinates (held and solved Auto) by input ID
+ * so compatible plots with different displayed axes can still link through the model. */
+export function sharedSearchInputs(
+  problem: EngineeringProblem,
+  live: LiveRequest,
+  solved?: LiveRequest["inputs"],
+): Record<string, number> {
+  return Object.fromEntries(
+    problem.space.variables.flatMap(({ id }) => {
+      const value = live.free.includes(id)
+        ? (solved?.[id] ?? live.inputs[id])
+        : live.inputs[id];
+      return Number.isFinite(value) ? [[id, value]] : [];
+    }),
+  );
+}
+
+export type LinkedSearchMatch = {
+  live: LiveRequest;
+  matchedIds: string[];
+  displayedIds: string[];
+  partial: boolean;
+};
+
+/** Project a shared model design vector onto a target search study.
+ * Only non-Auto variables shared with the target are applied; the target
+ * continues to solve its own Auto inputs, cases and non-shared variables. */
+export function linkSearch(
+  problem: EngineeringProblem,
+  live: LiveRequest,
+  view: DiscoveryView | undefined,
+  sharedInputs: unknown,
+): LinkedSearchMatch {
+  if (
+    !sharedInputs ||
+    typeof sharedInputs !== "object" ||
+    Array.isArray(sharedInputs)
+  )
+    throw Error("Provide shared input values by input ID.");
+  const record = sharedInputs as Record<string, unknown>;
+  const displayed = Object.keys(searchCoordinates(problem, live, view));
+  const inputs = { ...live.inputs };
+  const matchedIds: string[] = [];
+  const displayedIds: string[] = [];
+  for (const axis of problem.space.variables) {
+    if (!Object.hasOwn(record, axis.id) || live.free.includes(axis.id))
+      continue;
+    const value = record[axis.id];
+    if (typeof value !== "number" || !Number.isFinite(value))
+      throw Error("Shared input values must be finite numbers.");
+    const onAxis = displayed.includes(axis.id);
+    const { low, high } = onAxis ? (view?.focus[axis.id] ?? axis) : axis;
+    if (value < low || value > high)
+      throw Error("Linked point is outside this plot's range.");
+    inputs[axis.id] = value;
+    matchedIds.push(axis.id);
+    if (onAxis) displayedIds.push(axis.id);
+  }
+  if (!matchedIds.length)
+    throw Error("No shared held inputs match this search.");
+  return {
+    live: { ...live, inputs },
+    matchedIds,
+    displayedIds,
+    partial: displayedIds.length < displayed.length,
+  };
+}

@@ -59,6 +59,8 @@ const names = [
   "check-live-design.mjs",
   "check-live-discovery.mjs",
   "check-branch-comparison.mjs",
+  "check-search-analysis.mjs",
+  "check-systems-engineering.mjs",
   "check-branch-assumptions.mjs",
   "check-live-discovery-browser.mjs",
   "check-live-branches-browser.mjs",

@@ -16,6 +16,10 @@
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
+.csf[data-rail="true"] {
+  grid-template-columns: 16px fit-content(19%) minmax(0, 1fr) 18px;
+  padding-right: 4px;
+}
 
 .csf-axis,
 .csf-y-ticks > span,
@@ -188,11 +192,30 @@
 .csf-tooltip [data-state="Match"] {
   color: var(--canvas-success);
 }
+.csf-tooltip [data-state="Failed check"] {
+  color: var(--canvas-danger);
+}
 .csf-tooltip [data-state="Unresolved"] {
   color: var(--canvas-warning);
 }
+.csf-tooltip-fail {
+  grid-column: 1 / -1;
+  color: var(--canvas-danger);
+  font-size: 11px;
+}
 .csf-tooltip > :last-child {
   grid-column: 1 / -1;
+}
+.csf-preview {
+  width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2px dashed var(--canvas-success);
+  background: color-mix(in srgb, var(--canvas-success) 16%, transparent);
+  box-shadow: 0 0 12px
+    color-mix(in srgb, var(--canvas-success) 35%, transparent);
 }
 .csf[data-compact="true"] {
   column-gap: 5px;
@@ -200,4 +223,145 @@
 }
 .csf[data-compact="true"] .csf-tooltip {
   max-width: 148px;
+}
+/* CAD diegetic uphill gradient compass arrow radiating from the active probe. */
+.csf-compass {
+  position: absolute;
+  height: 2px;
+  transform-origin: 0 50%;
+  background: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--canvas-success) 15%, transparent),
+    var(--canvas-success)
+  );
+  opacity: 0.58;
+  transition: opacity 120ms ease;
+  &::after {
+    content: "";
+    position: absolute;
+    right: -1px;
+    top: 50%;
+    width: 6px;
+    height: 6px;
+    border-top: 2px solid var(--canvas-success);
+    border-right: 2px solid var(--canvas-success);
+    transform: translateY(-50%) rotate(45deg);
+  }
+}
+.csf:is(:hover, :focus-within, [data-dragging="true"]) .csf-compass {
+  opacity: 0.96;
+}
+/* CAD constraint-wall clearance dimension callout. */
+.csf-clearance {
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.csf-clearance-tag {
+  position: absolute;
+  z-index: 3;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--canvas-danger);
+  background: color-mix(in srgb, var(--canvas-bg) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--canvas-danger) 48%, transparent);
+  cursor: pointer;
+  transition:
+    opacity 140ms ease,
+    border-color 120ms ease,
+    background 120ms ease;
+  &:hover,
+  &:focus-visible {
+    opacity: 1;
+    border-color: var(--canvas-danger);
+    background: color-mix(in srgb, var(--canvas-danger) 18%, var(--canvas-bg));
+  }
+}
+.csf:is([data-dragging="true"], :focus-within)
+  :is(.csf-clearance, .csf-clearance-tag),
+[data-canvas-lens="heat"] .csf :is(.csf-clearance, .csf-clearance-tag) {
+  opacity: 0.94;
+}
+.csf:is([data-dragging="true"], :focus-within, :hover) .csf-clearance-tag,
+[data-canvas-lens="heat"] .csf .csf-clearance-tag {
+  pointer-events: auto;
+}
+.csf-wall-hit {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.csf-wall-group:hover .csf-wall-check {
+  stroke-width: 3;
+  opacity: 1;
+  filter: drop-shadow(0 0 4px var(--canvas-danger));
+}
+/* Diegetic vertical Target Rail hugging the right edge of the plot. */
+.csf-rail {
+  grid-column: 4;
+  grid-row: 1;
+  position: relative;
+  display: flex;
+  justify-content: center;
+  cursor: ns-resize;
+  touch-action: none;
+  padding-inline: 3px;
+  &:focus-visible {
+    outline: 2px solid var(--canvas-accent);
+    border-radius: 6px;
+  }
+}
+.csf-rail-track {
+  position: relative;
+  width: 4px;
+  height: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--canvas-muted) 22%, transparent);
+}
+.csf-rail-pass {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--canvas-success) 55%, transparent);
+}
+.csf-rail-score {
+  position: absolute;
+  left: -3px;
+  right: -3px;
+  height: 2px;
+  transform: translateY(-50%);
+  background: var(--canvas-text);
+  border-radius: 1px;
+  opacity: 0.78;
+}
+.csf-rail-handle {
+  position: absolute;
+  left: 50%;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: var(--canvas-bg);
+  border: 2px solid var(--canvas-muted);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--canvas-bg) 70%, transparent);
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    transform 120ms ease;
+  &[data-active="true"] {
+    border-color: var(--canvas-accent);
+    background: var(--canvas-accent);
+    box-shadow:
+      0 0 0 2px var(--canvas-bg),
+      0 0 10px color-mix(in srgb, var(--canvas-accent) 55%, transparent);
+  }
+}
+.csf-rail:hover .csf-rail-handle {
+  border-color: var(--canvas-accent);
+  transform: translate(-50%, -50%) rotate(45deg) scale(1.18);
 }
