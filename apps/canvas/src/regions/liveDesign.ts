@@ -41,7 +41,7 @@ function record(value: unknown) {
   );
 }
 
-function validate(
+export function validateLiveRequest(
   request: LiveRequest,
   space: DesignSpace,
   stress: boolean,
@@ -185,7 +185,12 @@ export function createLiveSolver(
     return values.get(value);
   }
   return (request: LiveRequest): LiveResult => {
-    const { goals, index } = validate(request, space, stress, capacity);
+    const { goals, index } = validateLiveRequest(
+      request,
+      space,
+      stress,
+      capacity,
+    );
     const { limits, inputs, budget } = request;
     const free = new Set(request.free);
     const axes = space.variables.filter((a) => free.has(a.id));

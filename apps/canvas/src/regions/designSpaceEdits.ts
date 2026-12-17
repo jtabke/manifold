@@ -1,3 +1,4 @@
+import type { LiveRequest } from "./liveDesign.ts";
 import { systemSpace } from "./systemGraph.ts";
 import type { Page, RegionSession } from "./document.ts";
 import {
@@ -168,6 +169,25 @@ export function resolveDesignStress(
   };
 }
 
+export function resolveLiveRequest(
+  value: unknown,
+  target: (id: string) => string,
+): LiveRequest {
+  const request = value as LiveRequest;
+  if (
+    !Array.isArray(request?.free) ||
+    typeof request.objective !== "string" ||
+    request.free.some((id) => typeof id !== "string")
+  )
+    throw Error("Provide a Live design objective and free variable IDs.");
+  return {
+    ...request,
+    inputs: resolveProblemInputs(request.inputs, target),
+    limits: resolveProblemLimits(request.limits, target),
+    free: request.free.map((id) => target(id)),
+    objective: target(request.objective),
+  };
+}
 export function resolveProblemInputs(
   inputs: unknown,
   target: (id: string) => string,

@@ -1,4 +1,10 @@
 import {
+  type SavedDiscovery,
+  type DiscoveryEdit,
+  planDiscoveryEdit,
+  validateSavedDiscoveries,
+} from "./savedDiscovery.ts";
+import {
   saveSystem,
   validateSavedSystem,
   type SystemSpec,
@@ -23,15 +29,17 @@ export type EngineeringProblem = {
   stress?: DesignStress;
   limits?: Record<string, number>;
   investigations?: SavedInvestigation[];
+  discoveries?: SavedDiscovery[];
   system?: SavedSystem;
 };
 
 export type EngineeringProblemSettings = Omit<
   EngineeringProblem,
-  "id" | "investigations" | "system"
+  "id" | "investigations" | "system" | "discoveries"
 > & { id?: string };
 
 export type EngineeringProblemEdit =
+  | { discovery: DiscoveryEdit }
   | { save: EngineeringProblemSettings }
   | { remove: string }
   | { system: { problem: string; spec: SystemSpec } };
@@ -48,7 +56,10 @@ function validateSettings(
     Object.keys(item).some(
       (k) =>
         !["id", "name", "space", "limits", "stress"].includes(k) &&
-        !(stored && (k === "investigations" || k === "system")),
+        !(
+          stored &&
+          (k === "investigations" || k === "system" || k === "discoveries")
+        ),
     ) ||
     typeof item.name !== "string" ||
     !item.name.trim() ||
@@ -88,6 +99,8 @@ export function validateEngineeringProblems(
   const names = new Set<string>();
   for (const item of page.problems) {
     validateSettings(page, item, true);
+    if (item.discoveries !== undefined)
+      validateSavedDiscoveries(item.discoveries, validId);
     if (item.system !== undefined) validateSavedSystem(page, item, item.system);
     const name = item.name.trim().toLowerCase();
     if (
@@ -107,6 +120,7 @@ export function planEngineeringProblemEdit(
   change: EngineeringProblemEdit,
 ) {
   const all = page.problems ?? [];
+  if ("discovery" in change) return planDiscoveryEdit(page, change.discovery);
   if ("remove" in change) {
     if (!all.some((p) => p.id === change.remove))
       throw Error("Choose an existing problem to remove.");
@@ -150,6 +164,7 @@ export function planEngineeringProblemEdit(
       ? { limits: { ...settings.limits } }
       : {}),
     ...(previous?.system ? { system: previous.system } : {}),
+    ...(previous?.discoveries ? { discoveries: previous.discoveries } : {}),
     ...(previous?.investigations
       ? { investigations: previous.investigations }
       : {}),

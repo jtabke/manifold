@@ -880,7 +880,43 @@ console.log(
       },
     };
     const inferred = explore({ ...sourceQuery, live: true });
+    assert.match(caps.canvas.investigations.designExplorer, /discovery:true/);
     assert.equal(inferred.source, area);
+    assert.deepEqual(inferred.relatedStudies[0], {
+      id: problem,
+      name: item.name,
+      objective: area,
+      cases: 2,
+      deviations: 1,
+      target: limits[area],
+    });
+    const draftScan = explore({
+      ...sourceQuery,
+      live: inferred.liveRequest,
+      discovery: true,
+    });
+    assert.deepEqual(draftScan.relatedStudies, inferred.relatedStudies);
+    assert.equal(draftScan.relatedPreview.problem, problem);
+    assert.deepEqual(
+      draftScan.relatedPreview.live.inputs,
+      inferred.liveRequest.inputs,
+    );
+    assert.equal(draftScan.relatedPreview.live.stress, true);
+    assert.deepEqual(draftScan.relatedPreview.live.limits, limits);
+    assert.equal(explore(draftScan.relatedPreview).live.point.cases.length, 2);
+    assert.deepEqual(
+      draftScan.discovery.current.scores,
+      draftScan.live.point.scores,
+    );
+    const finding = draftScan.discovery.improvements[0];
+    assert(finding.score < draftScan.discovery.current.score);
+    assert.deepEqual(
+      explore({
+        ...sourceQuery,
+        live: { ...inferred.liveRequest, inputs: finding.inputs },
+      }).live.point.scores,
+      finding.scores,
+    );
     assert.equal(inferred.savedProblem, undefined);
     assert.equal(inferred.inferredProblem.id, undefined);
     assert.deepEqual(inferred.inferredProblem.space.objective, {
@@ -900,13 +936,23 @@ console.log(
       free: [width],
       limits: { [area]: 0.5 },
     };
-    const result = explore({ ...sourceQuery, live: sourceRequest }).live;
+    const { live: result, relatedPreview } = explore({
+      ...sourceQuery,
+      live: sourceRequest,
+    });
+    assert.match(relatedPreview.issue, /does not fit/);
+    assert.equal(relatedPreview.live, undefined);
     assert.equal(result.match, true);
     assert.deepEqual(result.point.inputs, { [width]: 0.5 });
     assert.deepEqual(result.point.scores, [0.25]);
     for (const bad of [
       { source: area },
       { source: "missing", live: true },
+      { ...sourceQuery, live: true, discovery: true },
+      { ...sourceQuery, live: sourceRequest, discovery: {} },
+      { problem, discovery: true },
+      { problem, live: sourceRequest, discovery: false },
+      { problem, live: true, discovery: true },
       { source: area, problem, live: true },
       { source: area, live: true, caseIndex: 0 },
       { problem, sourceOptions: {}, live: true },
@@ -970,11 +1016,36 @@ console.log(
     assert.equal(held.match, false);
     assert.equal(held.point.cases.length, 2);
     assert.equal(held.point.stress.corners.passed, 2);
+    const scan = explore({ problem, live: liveRequest, discovery: true });
+    assert.deepEqual(scan.live, held);
+    assert.equal(scan.discovery.current.match, false);
+    assert.deepEqual(scan.discovery.current.scores, held.point.scores);
+    assert.deepEqual(scan.discovery.tested, [width]);
+    assert.deepEqual(
+      scan.omittedInputs,
+      [],
+      "case overrides are not proposed for release",
+    );
+    assert.match(caps.canvas.investigations.designExplorer, /omittedInputs/);
+    assert.equal(session.state, beforeLive);
     const solve = { ...liveRequest, free: [width], limits: { [area]: 2 } };
     const better = replay(solve);
     assert.equal(better.match, true);
     assert(better.point.scores[0] > held.point.scores[0]);
     assert(better.point.inputs[width] <= 1.9);
+    const riskScan = explore({ problem, live: solve, discovery: true });
+    assert.deepEqual(riskScan.live, better);
+    const [risk] = riskScan.discovery.risks;
+    assert.equal(risk.id, width);
+    for (const [point, match] of [
+      [risk.inside, true],
+      [risk.outside, false],
+    ]) {
+      const direct = replay({ ...solve, inputs: point.inputs, free: [] });
+      assert.equal(direct.match, match);
+      assert.deepEqual(direct.point.scores, point.scores);
+    }
+    assert.equal(session.state, beforeLive);
     assert.deepEqual(
       replay({ ...liveRequest, inputs: better.point.inputs }).point.scores,
       better.point.scores,

@@ -28,6 +28,7 @@ type Props = Field & {
   y: Axis;
   cursor: Position;
   pin?: Position;
+  finding?: Position;
   move: (x: number, y: number) => void;
 };
 
@@ -150,6 +151,7 @@ export function LiveDesignMap({
   better,
   cursor,
   pin,
+  finding,
   move,
 }: Props) {
   const horizontal = linkedScale(x.low, x.high, false)!;
@@ -293,6 +295,15 @@ export function LiveDesignMap({
         </svg>
         {ghost && <span className="ldm-pin" style={ghost} />}
         <span className="ldm-cursor" style={here} />
+        {finding &&
+          horizontal.contains(finding[0]) &&
+          vertical.contains(finding[1]) && (
+            <span
+              aria-hidden="true"
+              className="ldm-finding"
+              style={position(finding)}
+            />
+          )}
       </div>
       <div
         className="ldm-x"

@@ -83,6 +83,14 @@ await withCanvasBrowser(async (browser) => {
     exact: true,
   });
   const click = (name) => button(dialog, name).click();
+  await button(page, "Open live design").click();
+  await button(page, "Explore architectures").click();
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole("checkbox", { name: /Spring → Parallel/ }),
+  ).toBeChecked();
+  await button(dialog, "Close architecture search").click();
+  await button(page, "Close live design").click();
   await button(page, "Open Design Explorer").click();
   await button(explorer, "Search architectures").click();
   const swap = dialog.getByRole("checkbox", { name: /Spring → Parallel/ });

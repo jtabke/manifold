@@ -176,6 +176,18 @@ try {
   );
   const trial = run([...fromArea, "--live", "trial.json"]);
   assert.equal(trial.explorer.live.match, true);
+  assert.deepEqual(trial.explorer.relatedStudies, []);
+  const fromAreaScan = run([
+    ...fromArea,
+    "--live",
+    "trial.json",
+    "--discovery",
+  ]).explorer;
+  assert.deepEqual(
+    fromAreaScan.discovery.current.scores,
+    trial.explorer.live.point.scores,
+  );
+  run([...fromArea, "--live-options", "--discovery"], 2);
   assert.deepEqual(trial.explorer.live.point.inputs, { [x]: 0.01 });
   assert.equal(trial.explorer.live.point.scores[0], 0.0002);
   await writeFile(file("source.json"), JSON.stringify({ fixed: [x, y] }));
@@ -251,6 +263,7 @@ try {
   ]);
   assert.equal(discover.problems[0].stressMaximum, Math.floor(100000 / 7));
   assert.match(caps.discovery.liveDesign, /--live-options/);
+  assert.match(caps.discovery.liveDesign, /--discovery/);
   assert.equal(
     caps.discovery.liveRequestSchema.properties.free.uniqueItems,
     true,
@@ -271,6 +284,11 @@ try {
     [named.aliases.length]: 3,
   });
   assert.equal(resultLive.explorer.live.point.scores[0], 2.9 ** 2);
+  const scan = run([...solve, "--discovery"]).explorer;
+  assert.deepEqual(scan.live, resultLive.explorer.live);
+  assert.deepEqual(scan.discovery.current.inputs, scan.live.point.inputs);
+  run([...fromProblem, "--discovery"], 2);
+  run([...fromProblem, "--live-options", "--discovery"], 2);
   const keptLive = await edit(
     "problems.manifold",
     "live.manifold",
@@ -826,6 +844,8 @@ try {
       [{ source: plot, problem: area }, { live: true }],
       [{ source: area, sourceOptions: null }, { live: true }],
       [{ source: plot }, { live: true, adaptive: { budget: 5 } }],
+      [{ source: plot }, { live: true, discovery: true }],
+      [{ source: plot }, { live: {}, discovery: false }],
     ])
       assert.throws(() => w.designSpace(target, 0, 25, preview));
     assert.equal(w.read().id, id);

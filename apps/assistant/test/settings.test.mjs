@@ -175,11 +175,19 @@ test("read-only inspection discovers point and case previews for linked design v
   ]);
   assert.equal(live.properties.free.uniqueItems, true);
   assert.equal(live.properties.budget.minimum, 1);
-  assert.deepEqual(explorer.then.then, {
-    required: ["source"],
-    maxProperties: 3,
-  });
-  assert.equal(explorer.then.else.maxProperties, 2);
+  assert.equal(explorer.properties.discovery.const, true);
+  assert.deepEqual(explorer.then.if.required, ["discovery"]);
+  assert.equal(explorer.then.then.properties.live.type, "object");
+  assert(
+    explorer.then.not.anyOf.some(
+      (rule) =>
+        rule.required.includes("sourceOptions") &&
+        rule.required.includes("problem"),
+    ),
+  );
+  assert(
+    explorer.else.not.anyOf.some((rule) => rule.required.includes("discovery")),
+  );
   assert.equal(explorer.properties.source.type, "string");
   const overrides = explorer.properties.sourceOptions;
   assert.equal(overrides.additionalProperties, false);

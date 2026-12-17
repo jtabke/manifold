@@ -3,6 +3,10 @@ import { useCandidateShelf } from "./useCandidateShelf";
 import { CandidateShelf } from "../renderers/CandidateShelf";
 import { FocusLauncher, type TrialDisplay } from "../renderers/FocusTrial";
 import "../styles/focusWorkspace.css";
+import { saveDiscovery, removeDiscovery } from "../savedDiscovery";
+import { ArchitectureSearchDialog } from "../renderers/ArchitectureSearchDialog";
+import type { LiveRequest } from "../liveDesign";
+import type { EngineeringProblem } from "../engineeringProblems";
 import { liveDesignSource } from "../liveDesignSource";
 import {
   LiveDesign,
@@ -528,6 +532,11 @@ export default function Regions({
     version: typeof acceptedDocument;
     initial: string;
     draft?: ReturnType<typeof liveDesignSource>;
+    resume?: LiveRequest;
+  }>();
+  const [liveArchitecture, compareArchitecture] = useState<{
+    problem: EngineeringProblem;
+    stress: boolean;
   }>();
   const [liveControls, connectLive] = useState<LiveControls>();
   function openLiveDesign(id?: string, source?: string) {
@@ -5391,6 +5400,22 @@ export default function Regions({
             }}
           />
         )}
+        {liveArchitecture && live && (
+          <ArchitectureSearchDialog
+            page={live.page}
+            problem={liveArchitecture.problem}
+            stale={live.version !== acceptedDocument || live.page !== page}
+            unsaved
+            startStressed={liveArchitecture.stress}
+            close={() => compareArchitecture(undefined)}
+            save={(request) => {
+              guardLiveDesign();
+              session.atomic((staged) => staged.saveArchitecture(request));
+              compareArchitecture(undefined);
+              setLive(undefined);
+            }}
+          />
+        )}
         {explorer && (
           <DesignExplorer
             page={explorer.page}
@@ -5956,6 +5981,54 @@ export default function Regions({
                             connect={connectLive}
                             page={live.page}
                             initial={live.initial}
+                            resume={live.resume}
+                            architectures={(problem, stress) =>
+                              compareArchitecture({ problem, stress })
+                            }
+                            editDiscovery={(
+                              study,
+                              request,
+                              edit,
+                              copySystemFrom,
+                            ) => {
+                              guardLiveDesign();
+                              const initial = session.atomic((staged) => {
+                                const problem =
+                                  typeof study === "string"
+                                    ? study
+                                    : saveEngineeringProblem(staged, study);
+                                if (copySystemFrom)
+                                  staged.editEngineeringProblem({
+                                    system: {
+                                      problem,
+                                      spec: systemGraph(
+                                        staged.state,
+                                        copySystemFrom,
+                                      ).spec,
+                                    },
+                                  });
+                                if ("remove" in edit)
+                                  removeDiscovery(staged, problem, edit.remove);
+                                else
+                                  saveDiscovery(staged, {
+                                    problem,
+                                    live: request,
+                                    ...edit,
+                                  });
+                                return problem;
+                              });
+                              setLive({
+                                page: session.state,
+                                version: session.document,
+                                initial,
+                                resume: request,
+                              });
+                              setMessage(
+                                "remove" in edit
+                                  ? "Removed discovery."
+                                  : "Saved discovery.",
+                              );
+                            }}
                             attention={liveAttention}
                             showInputs={showLiveInputs}
                             close={() => setLive(undefined)}

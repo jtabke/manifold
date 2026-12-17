@@ -1,0 +1,166 @@
+.er-app .ld .lf,
+.ld-related {
+  border-block: 1px solid var(--canvas-border);
+  margin-top: 10px;
+  padding-block: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  & b[data-ok="false"],
+  & .lf-blocker,
+  & [role="alert"] {
+    color: var(--canvas-warning);
+  }
+  & b[data-ok="true"] {
+    color: var(--canvas-success);
+  }
+  & summary {
+    cursor: pointer;
+  }
+  & button {
+    min-height: 25px;
+  }
+}
+.ld-related .ld-row {
+  justify-content: space-between;
+  & select {
+    flex: 1;
+  }
+}
+.lf-head,
+.lf-item summary,
+.lf-change {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.lf-head {
+  flex-wrap: wrap;
+  gap: 4px;
+  & button:first-child {
+    font-weight: 650;
+    padding-left: 0;
+  }
+}
+.lf-tabs {
+  padding-block: 6px;
+  & small {
+    margin-left: auto;
+  }
+}
+.lf-item {
+  & summary {
+    padding: 6px;
+    border-radius: 6px;
+    background: var(--canvas-bg);
+    margin-bottom: 3px;
+    list-style: none;
+    & span {
+      flex: 1;
+    }
+    & b {
+      font-variant-numeric: tabular-nums;
+    }
+    & svg {
+      flex: none;
+      color: var(--canvas-muted);
+    }
+    &:hover,
+    &:focus-visible {
+      background: var(--canvas-accent-tint);
+    }
+  }
+  &[open] > summary svg {
+    transform: rotate(90deg);
+  }
+}
+.lf-change,
+.lf-evidence > .ld-row,
+.lf-memory > .ld-row {
+  justify-content: space-between;
+}
+.lf-evidence,
+.lf-memory {
+  padding: 6px 10px;
+  border-left: 2px solid var(--canvas-accent);
+  margin: 6px 0 10px 10px;
+  & > div {
+    padding-block: 2px;
+  }
+}
+.lf-memory input:not([type="checkbox"]) {
+  flex: 1;
+}
+.lf-memory .ld-row {
+  margin-top: 6px;
+}
+.lf-note {
+  justify-content: space-between;
+  & details {
+    color: var(--canvas-muted);
+    font-size: 11.5px;
+    margin: 4px 0 0 auto;
+  }
+}
+.ldm-finding {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  background: var(--canvas-accent);
+  transform: translate(-50%, -50%) rotate(45deg);
+  border: 2px solid var(--canvas-bg);
+  box-shadow: 0 0 0 1px var(--canvas-accent);
+  pointer-events: none;
+}
+@container live (max-width:480px) {
+  .lf-item summary small {
+    display: none;
+  }
+  .lf-tabs small {
+    margin-left: 0;
+  }
+  .ld-related .ld-row select {
+    min-width: 115px;
+  }
+  .lf-memory .ld-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+.lf-assumption {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--canvas-border);
+  & small,
+  & .ld-row {
+    margin-left: auto;
+  }
+  & input[type="number"] {
+    width: 90px;
+  }
+}
+
+.lf-distance {
+  display: inline-block;
+  vertical-align: middle;
+  margin-inline-end: 10px;
+  width: 94px;
+  height: 4px;
+  border-radius: 3px;
+  background: var(--canvas-border);
+  & > i {
+    display: block;
+    min-width: 2px;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--canvas-warning);
+  }
+}
+@container live (max-width:610px) {
+  .lf-distance {
+    display: none;
+  }
+}

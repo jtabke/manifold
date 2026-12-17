@@ -50,8 +50,8 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `design-space` | `FILE [--problem ID or --plot ID] [--offset N --limit N] [--index N] [--case N or all]` | Discover problems, plots, scenarios, variables and checks. Select one problem or plot to inspect its search. |
 | `design-space` | `FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J] [--case N or all] [--offset N --limit N]` | Sample the continuous bounds of a named problem without evaluating its grid. |
 | `design-space` | `FILE --problem ID --adaptive N [--stress] --improvements [--expansion FRACTION] [--improvement-inputs ID,ID]` | Screen one change at a time when no sampled design meets every check and goal limit across all cases. |
-| `design-space` | `FILE --problem ID --live-options` or `FILE --problem ID --live FILE` | Discover or evaluate a live design, holding inputs or rebalancing selected variables. |
-| `design-space` | `FILE --source ID [--source-options FILE]` with `--live-options` or `--live FILE` | Infer a trial from an input, equation, response plot or worksheet model. |
+| `design-space` | `FILE --problem ID --live-options` or `FILE --problem ID --live FILE [--discovery]` | Discover or evaluate a live design, holding inputs or rebalancing selected variables. |
+| `design-space` | `FILE --source ID [--source-options FILE]` with `--live-options` or `--live FILE [--discovery]` | Infer a trial from an input, equation, response plot or worksheet model. |
 | `design-space` | `FILE --problem ID --adaptive N [--stress] --levers [--lever-options FILE]` | Test additional worksheet inputs as design variables under the existing checks, cases and goal limits. |
 | `models` | `FILE [--compact]` | Discovered models and document ID. |
 | `worksheet-components` | `FILE` | Reusable scalar instances with port choices, unavailable instances, and previously placed worksheet copies. |
@@ -139,6 +139,8 @@ for an example. Each edit has an `operation` and its fields:
 | `createPlot` | `output`, `input` | `extraOutputs`, `at`, `as` |
 | `saveEngineeringProblem` | `name`, `space` | `id` to replace, `limits`, `stress`, `as` on creation |
 | `removeEngineeringProblem` | `id` | None |
+| `saveDiscovery` | `problem`, `name`, `live` | Discovery `id` to replace |
+| `removeDiscovery` | `problem`, `id` | None |
 | `setDesignSpace` | `plot`, `space` | None |
 | `pinDesignSpace` | `plot` | `readings`, `at`, `as` |
 | `keepProblemDesign` | `problem`, `inputs`, `name` | `stress: true` to recheck the saved plan |
@@ -700,6 +702,11 @@ and may follow a different sequence of samples.
 
 ### Probe a live design
 
+The `problems[].discoveries` list in `design-space FILE` holds
+[named discovery requests](mcp.md#saved-discoveries). To rerun one,
+write its `live` object to a file and pass `--problem ID --live FILE --discovery`.
+Review the entry's status before replaying it on the active scenario.
+
 Start directly from a worksheet input, equation, response plot or worksheet
 model. Use its ID from `inspect` as the source. These queries work without
 a grid and leave all saved studies and scenarios unchanged.
@@ -740,6 +747,7 @@ For a saved problem, supply its own ID instead.
 ```sh
 manifold design-space study.manifold --problem "$id" --live-options
 manifold design-space study.manifold --problem "$id" --live trial.json
+manifold design-space study.manifold --problem "$id" --live trial.json --discovery
 ```
 
 Save just the first command’s `explorer.liveRequest` object as `trial.json`.
@@ -767,6 +775,19 @@ this request holds the first variable and resizes the second.
   the saved deviation plan. Choose a positive design budget up to the
   problem’s `stressMaximum` with stress or `adaptiveMaximum` otherwise.
   Use these commands separately from grid, case and adaptive flags.
+
+With either a problem or a source, add `--discovery` to `--live FILE` for
+a bounded scan. Read `explorer.discovery.current`, `improvements`, `risks`
+and `untested`. The scan varies study inputs, including held ones. Replay
+a finding by copying its exact `inputs` into the request, setting `free: []`
+and omitting the flag. See [discovery evidence](mcp.md#discover-improvements-and-risks)
+for ranking, budget and interpretation.
+
+For an inferred trial check `explorer.relatedStudies` for saved plans
+sharing a goal. When `explorer.relatedPreview.live` is present, write
+that object to a file and run `--problem` with `relatedPreview.problem`
+and `--live` with the new file to evaluate the same point under the saved
+plan. A `relatedPreview.issue` means the point could not be transferred.
 
 Inspect `explorer.live.point.inputs`, `scores` in goal order, `cases`
 and `pass` for the checks. `explorer.live.match` requires checks and trial

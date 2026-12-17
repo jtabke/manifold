@@ -1,3 +1,4 @@
+import { hashDocument } from "./documentHash.ts";
 import { restoreTabs, type CanvasTabs } from "./canvasTabs.ts";
 import { canonical, type Json } from "@manifold/foundation";
 import { workspaceStorage } from "./workspaceStorage.ts";
@@ -33,12 +34,6 @@ export type WorkspaceMemory = ModelLocation & {
 };
 // A resume point belongs to the saved calculation, not to another imported page
 // which happens to reuse region-1, region-2, etc. Presentation is deliberately absent.
-function hashDocument(text: string): string {
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i++)
-    hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
-  return (hash >>> 0).toString(36);
-}
 function content(page: Page) {
   return [
     page.regions.map(

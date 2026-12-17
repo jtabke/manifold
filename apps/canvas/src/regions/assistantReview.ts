@@ -156,6 +156,30 @@ function problemSummary(
       .join(", ");
   const parts: string[] = [];
   // Review text is short. Describe changed fields before unchanged context.
+  if (!sameJson(item.discoveries, old?.discoveries)) {
+    for (const d of item.discoveries ?? []) {
+      if (
+        !sameJson(
+          d,
+          old?.discoveries?.find((e) => e.id === d.id),
+        )
+      )
+        parts.push(
+          "Discovery " + d.name,
+          label(d.live.objective),
+          d.live.stress ? "Stress on" : "Stress off",
+          "Inputs " + values(d.live.inputs),
+          d.live.free.length
+            ? "Auto " + d.live.free.map(label).join(", ")
+            : "All held",
+          "Limits " + (values(d.live.limits) || "none"),
+          "Budget " + d.live.budget,
+        );
+    }
+    for (const d of old?.discoveries ?? [])
+      if (!item.discoveries?.some((e) => e.id === d.id))
+        parts.push("Remove discovery " + d.name);
+  }
   if (!sameJson(item.system, old?.system)) {
     if (item.system) {
       const { relations, portTypes, variables } = item.system;

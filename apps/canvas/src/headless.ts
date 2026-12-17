@@ -61,6 +61,11 @@ import {
   type HeadlessEdits,
   type WorksheetPosition,
 } from "./headlessAuthoring.ts";
+import type { DiscoverySettings } from "./regions/savedDiscovery.ts";
+export type {
+  SavedDiscovery,
+  DiscoverySettings,
+} from "./regions/savedDiscovery.ts";
 import type { EngineeringProblemSettings } from "./regions/engineeringProblems.ts";
 export type {
   EngineeringProblemSettings,
@@ -69,6 +74,7 @@ export type {
 import type { DesignSpace } from "./regions/designSpaceInputs.ts";
 export type { DesignStress } from "./regions/designStress.ts";
 export type { LiveSourceOptions } from "./regions/liveDesignSource.ts";
+export type { LiveDiscovery } from "./regions/liveDiscovery.ts";
 export type { LiveRequest } from "./regions/liveDesign.ts";
 export type { AdaptiveQuery } from "./regions/adaptiveQuery.ts";
 export type { AdaptivePreview } from "./regions/adaptiveDesign.ts";
@@ -498,6 +504,16 @@ function host(session: RegionSession, ownsSession = true) {
     ) {
       return transaction(expectedDocumentId, (edits) =>
         edits.saveEngineeringProblem(settings),
+      );
+    },
+    saveDiscovery(settings: DiscoverySettings, expectedDocumentId: string) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.saveDiscovery(settings),
+      );
+    },
+    removeDiscovery(problem: string, id: string, expectedDocumentId: string) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.removeDiscovery(problem, id),
       );
     },
     removeEngineeringProblem(id: string, expectedDocumentId: string) {

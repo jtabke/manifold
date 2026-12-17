@@ -36,6 +36,7 @@ type Props = {
   problem: EngineeringProblem;
   stale: boolean;
   unsaved: boolean;
+  startStressed?: boolean;
   close: () => void;
   save: (request: ArchitectureRequest) => void;
 };
@@ -83,13 +84,14 @@ function Search({
   page,
   problem,
   unsaved,
+  startStressed,
   save,
   options,
 }: Props & { options: ArchitectureSearchOptions }) {
   const [moves, update] = useState(options.moves);
   const [editing, edit] = useState(false);
   const [excluded, exclude] = useState(new Set<ArchitectureMove>());
-  const [stress, check] = useState(false);
+  const [stress, check] = useState(!!startStressed && !!options.stressCapacity);
   const capacity = stress ? (options.stressCapacity ?? 0) : options.capacity;
   const [budget, setBudget] = useState(String(Math.min(capacity, 128)));
   const [max, setMax] = useState("16");

@@ -54,6 +54,8 @@ try {
       "createPlot",
       "saveEngineeringProblem",
       "removeEngineeringProblem",
+      "saveDiscovery",
+      "removeDiscovery",
       "setDesignSpace",
       "pinDesignSpace",
       "keepDesignPoint",

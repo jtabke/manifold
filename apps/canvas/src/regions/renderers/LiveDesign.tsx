@@ -29,6 +29,10 @@ import { initialLiveRequest } from "../liveDesignInitial";
 import type { LiveRequest } from "../liveDesign";
 import type { LiveJob, Cell } from "../liveDesign.worker";
 import { scaleUnitValue, unscaleUnitValue } from "../../notebook/scientific";
+import { RelatedLiveStudy } from "./RelatedLiveStudy";
+import { LiveFindings, type DiscoveryEditPort } from "./LiveFindings";
+import { useLiveDiscovery } from "./useLiveDiscovery";
+import type { DiscoveryPoint } from "../liveDiscovery";
 import { LiveDesignMap } from "./LiveDesignMap";
 import { fmt, display } from "./designFormatting";
 import { useLiveProbe, useLiveField } from "./liveDesignWork";
@@ -45,6 +49,8 @@ export type LiveAttention = {
   source?: string;
   sourceOptions?: LiveSourceOptions;
   live: LiveRequest;
+  discovery?: true;
+  previewInputs?: Values;
   axes: string[];
   pin?: Values;
   field?: {
@@ -56,6 +62,9 @@ export type LiveAttention = {
 type Props = {
   page: Page;
   initial: string;
+  resume?: LiveRequest;
+  editDiscovery: DiscoveryEditPort;
+  architectures: (problem: EngineeringProblem, stress: boolean) => void;
   draft?: EngineeringProblem;
   connect: (controls: LiveControls | undefined) => void;
   close: () => void;
@@ -95,6 +104,11 @@ const bound = (x: number, a: Axis) => Math.min(a.high, Math.max(a.low, x));
 export function LiveDesign(props: Props) {
   const { page, close, stale, refresh } = props;
   const [id, choose] = useState(props.initial);
+  const [resume, seed] = useState(props.resume);
+  function open(id: string, request?: LiveRequest) {
+    seed(request);
+    choose(id);
+  }
   const [full, expand] = useState(false);
   const [draft, configure] = useState({
     problem: props.draft,
@@ -122,7 +136,7 @@ export function LiveDesign(props: Props) {
         <select
           aria-label="Live study"
           value={id}
-          onChange={(e) => choose(e.target.value)}
+          onChange={(e) => open(e.target.value)}
         >
           {draft.problem && (
             <option value={draft.problem.id}>
@@ -158,6 +172,8 @@ export function LiveDesign(props: Props) {
         <Study
           key={id}
           {...props}
+          open={open}
+          resume={resume}
           setup={setup}
           problem={problem}
           sourceOptions={temporary ? draft.options : undefined}
@@ -170,6 +186,10 @@ export function LiveDesign(props: Props) {
 
 function Study({
   setup,
+  open,
+  resume,
+  editDiscovery,
+  architectures,
   showInputs,
   problem,
   attention,
@@ -181,6 +201,7 @@ function Study({
   page,
 }: Props & {
   setup: Setup;
+  open: (id: string, request?: LiveRequest) => void;
   problem: EngineeringProblem;
   sourceOptions?: LiveSourceOptions;
   configure: (draft: {
@@ -189,7 +210,17 @@ function Study({
   }) => void;
 }) {
   const { request: initial, variables, goals, workerPage } = setup;
-  const [request, set] = useState(initial);
+  const [request, set] = useState(resume ?? initial);
+  const [discovering, scan] = useState(true);
+  const discoveryJob = useMemo(
+    () => ({ page: workerPage, problem, request }),
+    [workerPage, problem, request],
+  );
+  const [highlight, show] = useState<{ job: LiveJob; point: DiscoveryPoint }>();
+  const preview =
+    discovering && highlight?.job === discoveryJob
+      ? highlight.point
+      : undefined;
   const [order, reorder] = useState(() => variables.map((v) => v.id));
   const [pin, pinAt] = useState<Values>();
   const [focus, zoom] = useState<Record<string, { low: number; high: number }>>(
@@ -225,9 +256,12 @@ function Study({
     result = reading?.result,
     point = result?.point;
   useLayoutEffect(() => {
-    showInputs(point?.inputs);
+    showInputs(preview?.inputs ?? point?.inputs);
     return () => showInputs(undefined);
-  }, [showInputs, point]);
+  }, [showInputs, point, preview]);
+  const findings = useLiveDiscovery(
+    discovering && point ? discoveryJob : undefined,
+  );
   const score = point?.scores[i],
     reference = reading?.pin?.point.scores[i];
   const ci = point?.worstCases[i],
@@ -269,6 +303,8 @@ function Study({
         ? { source: problem.id, sourceOptions }
         : { problem: problem.id }),
       live: request,
+      ...(discovering && { discovery: true as const }),
+      ...(preview && { previewInputs: preview.inputs }),
       axes: held.slice(0, 2),
       pin,
       ...(field?.field ? { field: { ...field.field, budget: perCell } } : {}),
@@ -276,7 +312,17 @@ function Study({
     return () => {
       attention.current = undefined;
     };
-  }, [attention, problem, request, order, pin, field, sourceOptions]);
+  }, [
+    attention,
+    problem,
+    request,
+    order,
+    pin,
+    field,
+    sourceOptions,
+    discovering,
+    preview,
+  ]);
   const map = useLiveField(field);
   const match = result?.match && meets(result.point.scores[i]);
   const cells = useMemo(
@@ -540,6 +586,18 @@ function Study({
             }
           />
         )}
+        {sourceOptions && (
+          <RelatedLiveStudy
+            key={objective}
+            page={page}
+            workerPage={workerPage}
+            problem={problem}
+            objective={objective}
+            unit={goal.unit}
+            inputs={point?.inputs}
+            open={open}
+          />
+        )}
         {info && (
           <div className="ld-alert" role="alert">
             {info}
@@ -610,6 +668,11 @@ function Study({
                     cells={cells}
                     cursor={[inputs[x.id], inputs[y.id]]}
                     pin={pin ? [pin[x.id], pin[y.id]] : undefined}
+                    finding={
+                      preview
+                        ? [preview.inputs[x.id], preview.inputs[y.id]]
+                        : undefined
+                    }
                     move={(a, b) => move({ [x.id]: a, [y.id]: b })}
                     better={direction === 1 ? "higher" : "lower"}
                   />
@@ -755,6 +818,61 @@ function Study({
             )}
           </div>
         </div>
+        <LiveFindings
+          page={page}
+          problem={problem}
+          request={request}
+          draft={!!sourceOptions}
+          enabled={discovering}
+          toggle={() => {
+            show(undefined);
+            scan(!discovering);
+          }}
+          reply={probe?.error ? { error: probe.error } : findings}
+          preview={(p) => show(p ? { job: discoveryJob, point: p } : undefined)}
+          load={(p) => {
+            if (!pin && point) pinAt(point.inputs);
+            show(undefined);
+            // Bring the proposed movement onto the map, including narrow
+            // transitions that would be invisible at the original scale.
+            const axes = [
+              ...p.changed,
+              ...order.filter((id) => !p.changed.includes(id)),
+            ];
+            reorder(axes);
+            const framing: typeof focus = {};
+            for (const id of p.changed.slice(0, 2)) {
+              const a = variables.find((v) => v.id === id)!;
+              const from = (pin ?? point?.inputs ?? inputs)[id],
+                to = p.inputs[id];
+              const radius = Math.max(
+                Math.abs(from - to),
+                (a.high - a.low) * 0.005,
+              );
+              if (radius < (a.high - a.low) / 4) {
+                const low = Math.max(a.low, Math.min(from, to) - radius);
+                const high = Math.min(a.high, Math.max(from, to) + radius);
+                if (
+                  high > low &&
+                  high - low >
+                    100 *
+                      Number.EPSILON *
+                      Math.max(Math.abs(low), Math.abs(high))
+                )
+                  framing[id] = { low, high };
+              }
+            }
+            update({ inputs: p.inputs, free: [] });
+            zoom(framing);
+          }}
+          replay={(r) => {
+            reset();
+            scan(true);
+            set(r);
+          }}
+          edit={editDiscovery}
+          architectures={() => architectures(problem, stress)}
+        />
         <div className="ld-row ld-title">
           <strong>Design inputs</strong>
           <small>

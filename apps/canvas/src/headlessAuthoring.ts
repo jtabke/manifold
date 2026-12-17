@@ -60,6 +60,12 @@ import {
 } from "./regions/adaptiveQuery.ts";
 
 import {
+  saveDiscovery,
+  removeDiscovery,
+  inspectDiscoveries,
+  type DiscoverySettings,
+} from "./regions/savedDiscovery.ts";
+import {
   saveEngineeringProblem,
   removeEngineeringProblem,
   type EngineeringProblemSettings,
@@ -161,7 +167,8 @@ export function designSnapshot(session: RegionSession) {
 /** Keep grid indices and adaptive sample indices in distinct namespaces. */
 export type DesignQuery =
   | DesignPreview
-  | Readonly<{ live: true | LiveRequest }>
+  | Readonly<{ live: true; discovery?: never }>
+  | Readonly<{ live: LiveRequest; discovery?: true }>
   | Readonly<{
       adaptive: AdaptiveQuery;
       caseIndex?: DesignPreview["caseIndex"];
@@ -196,6 +203,7 @@ export function inspectDesign(
     problems: (page.problems ?? []).map((problem) => ({
       ...problem,
       ...adaptiveBudgets(problem),
+      ...inspectDiscoveries(page, problem),
     })),
   };
   if (target && typeof target === "object" && "source" in target) {
@@ -209,7 +217,7 @@ export function inspectDesign(
       typeof preview !== "object" ||
       Array.isArray(preview) ||
       !("live" in preview) ||
-      Object.keys(preview).some((key) => key !== "live")
+      Object.keys(preview).some((key) => key !== "live" && key !== "discovery")
     )
       throw new HeadlessError(
         "INVALID_INPUT",
@@ -222,6 +230,7 @@ export function inspectDesign(
         target.source,
         target.sourceOptions,
         preview.live,
+        preview.discovery,
       ),
       options: designSpaceOptions(page),
       plot: null,
@@ -268,15 +277,23 @@ export function inspectDesign(
       "Provide a design preview object.",
     );
   if (preview && "live" in preview) {
-    if (!problem || Object.keys(preview).some((key) => key !== "live"))
+    if (
+      !problem ||
+      Object.keys(preview).some((key) => key !== "live" && key !== "discovery")
+    )
       throw new HeadlessError(
         "INVALID_INPUT",
-        "Use live alone with a saved problem.",
+        "Use live with a saved problem and optional discovery:true.",
       );
     return f.freeze({
       ...discovery,
       problem: problem.id,
-      explorer: inspectLiveDesign(page, problem, preview.live),
+      explorer: inspectLiveDesign(
+        page,
+        problem,
+        preview.live,
+        preview.discovery,
+      ),
       options: designSpaceOptions(page),
       plot: null,
       suggested: null,
@@ -484,6 +501,14 @@ export function createHeadlessEdits(
     saveEngineeringProblem(settings: EngineeringProblemSettings) {
       return run("saveEngineeringProblem", () =>
         saveEngineeringProblem(session, settings),
+      );
+    },
+    saveDiscovery(settings: DiscoverySettings) {
+      return run("saveDiscovery", () => saveDiscovery(session, settings));
+    },
+    removeDiscovery(problem: string, id: string) {
+      return run("removeDiscovery", () =>
+        removeDiscovery(session, problem, id),
       );
     },
     removeEngineeringProblem(id: string) {

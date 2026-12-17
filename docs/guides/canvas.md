@@ -2091,6 +2091,47 @@ For an existing problem, open **Live design** in the canvas tab bar, the View me
 
 The pin, zoom and choice of free inputs are local to the open preview. Changing a limit in a saved study also stays local. Switching studies resets them. After a worksheet edit reload the study before keeping a candidate. Agents can [inspect and reproduce live design trials](../reference/mcp.md#live-design-trials).
 
+### Discover improvements and test assumptions
+
+**Discovery** starts after the live controls settle. Moving a control cancels
+the old scan. Use the pause button to stop and resume background work.
+
+- **Improvements** shows tested alternatives, including simultaneous changes.
+  The scan may suggest moving held variables within their ranges. Inputs fixed
+  in the study stay fixed. Inspect all goal scores and missed limits before
+  choosing a point. Some improvements still miss the target.
+- **What to verify** starts from a matching point. It ranks the closest observed
+  misses by the fraction of each input's range that changed. Expand a row to
+  compare a tested match with a miss while holding other inputs constant.
+  When budget permits, Auto inputs also get a chance to recover the design.
+  The ranking depends on the chosen ranges and does not measure probability.
+- Hover or focus a finding to preview its coordinates on the worksheet and map.
+  The diamond shows the two plotted coordinates. Other inputs may also differ.
+  **Explore point** holds the exact values, brings the changed inputs onto the
+  map and pins the prior point if there was no pin. **Restore pin** returns to it.
+  **Search evidence** reports coverage, cases and sampling settings. A bounded
+  scan can miss an improvement or failure between samples.
+
+For a draft with a goal shared by a saved study, check the comparison above
+the map. **Explore study** carries the same point into the saved test. If
+bounds or fixed inputs conflict, **Start from worksheet** opens the saved
+study at its own seed instead. Always check the objective direction and cases.
+
+In a saved study, **Other inputs** lists upstream assumptions outside the
+search. Review the proposed bounds, select several together and choose
+**Branch and search**. The new study and saved discovery preserve the original
+cases and deviation plan. Include realistic deviations for new variables
+before relying on the results. With worksheet models, **Architectures**
+opens the saved study's connection search from the active worksheet. Review
+the proposed routes and run the search to compare alternative systems.
+
+The bookmark button opens the **Discovery notebook**. Save a named search,
+update it from the current controls or remove it. Rerunning recalculates
+the evidence. Changed assumptions or scenarios trigger a warning. Restore
+missing inputs or incompatible units before replay. Saving a draft as a
+study and discovery takes one Undo. Agents can
+[inspect and replay discovery](../reference/mcp.md#discover-improvements-and-risks).
+
 ## Test an input outside the current search
 
 In **Design Explorer**, run **Adaptive search** or **Robust search** on a study with a goal limit. Choose **Find improvements → Other inputs**. Manifold tries one additional upstream input at a time and adjusts the original variables with it. Constants, case overrides and grid uncertainty axes stay out of the list. Robust search reuses the same cases, deviations and draws.

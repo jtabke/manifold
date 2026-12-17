@@ -247,6 +247,14 @@ if (point) {
 }
 ```
 
+Use `workspace.saveDiscovery({problem, name, live}, expectedDocumentId)`
+to remember a request on a saved problem. Include the discovery `id`
+to update it. Inspect `workspace.designSpace().problems[].discoveries`
+for each [saved request and its status](mcp.md#saved-discoveries).
+Use `workspace.removeDiscovery(problem, id, expectedDocumentId)` to
+remove it. Transaction editors expose the same methods without the
+document argument.
+
 For a live design trial, pass `{ live: true }` as the fourth argument to
 `workspace.designSpace({ problem: id }, 0, 25, preview)` to discover
 `explorer.liveRequest`. Edit the returned request in a copy and pass
@@ -265,6 +273,22 @@ remaining variables and `modes` for goal directions. Apply the same options
 to both calls. Persist the result with an
 [atomic edit batch](mcp.md#live-design-trials) that saves the problem before
 referring to its alias.
+
+For either live target, pass `{ live: request, discovery: true }` to
+receive `explorer.discovery` alongside the solved point. The exported
+`LiveDiscovery` type describes [the scan evidence](mcp.md#discover-improvements-and-risks).
+Source queries also include `explorer.relatedStudies`. When an evaluated
+point fits the top matching saved study, use `explorer.relatedPreview`
+to replay the same coordinates under its saved limits and stress plan.
+
+```ts
+const plan = explorer.relatedPreview;
+if (plan?.live) {
+  const checked = workspace.designSpace({ problem: plan.problem }, 0, 25, {
+    live: plan.live,
+  });
+}
+```
 
 For an adaptive search, pass `{ adaptive: { budget: 128 }, caseIndex: "all" }`
 as the fourth argument to `workspace.designSpace({ problem: id }, 0, 25, preview)`.

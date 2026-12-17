@@ -107,6 +107,14 @@ or recovering errors. For TypeScript integrations use the
    `--problem ID` or `problem` instead. Copy `liveRequest`, set held inputs
    and `free` variable IDs, then replace `--live-options` with `--live FILE`
    or `live: true` with `live: request`. Preserve source options on replay.
+   Inspect `relatedStudies` on a source trial. Replay a compatible
+   `relatedPreview` with its `problem` and `live` fields to compare the
+   same inputs under a saved plan. Check for `issue` before replay.
+   Add `--discovery` to `--live FILE` or `discovery: true` alongside
+   a complete `live` request. The scan may vary held inputs. Compare
+   `discovery.improvements` and `risks` with `current`, reviewing
+   `untested` inputs and `unresolved` probes. Verify findings with their
+   exact inputs and `free: []` under the same stress and limits.
    Inspect `live.match` and `live.point.pass`. Compare pinned inputs with
    `free: []`. For a reviewed inferred design use `saveEngineeringProblem`
    with `inferredProblem.space`, reviewed limits and an alias, then

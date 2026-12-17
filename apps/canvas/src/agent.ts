@@ -33,6 +33,7 @@ import {
   resolveDesignSpace,
   resolveDesignStress,
   resolveProblemInputs,
+  resolveLiveRequest,
   resolveProblemLimits,
 } from "./regions/designSpaceEdits.ts";
 import {
@@ -109,6 +110,13 @@ const operations = {
     stress: designStressSchema,
     as: alias,
   },
+  saveDiscovery: {
+    id: string,
+    problem: string,
+    name: { ...string, maxLength: 160 },
+    live: liveRequestSchema,
+  },
+  removeDiscovery: { problem: string, id: string },
   removeEngineeringProblem: { id: string },
   setDesignSpace: {
     plot: string,
@@ -172,6 +180,8 @@ const required = {
   updateNote: ["region", "text"],
   createPlot: ["output", "input"],
   saveEngineeringProblem: ["name", "space"],
+  saveDiscovery: ["problem", "name", "live"],
+  removeDiscovery: ["problem", "id"],
   removeEngineeringProblem: ["id"],
   setDesignSpace: ["plot", "space"],
   pinDesignSpace: ["plot"],
@@ -224,10 +234,12 @@ export function agentCapabilities() {
         "Use worksheet-components FILE for items with instance, revision, suggested prefix, outputs and per-input compatible worksheet choices. Inspect unavailable for exclusions and placed[].componentOrigin for historical revision and row IDs. insertWorksheetComponent {instance,revision,prefix,bindings?,at?,as?} creates a folded editable snapshot. Bindings map input port IDs to live worksheet IDs. Omitted ports keep current values, capture observations as values or bring linked models along. Later scalar model edits do not change the worksheet. With as:drive, use $drive.inputs.PORT and $drive.outputs.PORT in subsequent ID fields. Use design-space to explore the resulting worksheet.",
       problems:
         "Use design-space FILE to discover problems and worksheet options. saveEngineeringProblem {name,space,limits?,stress?,id?,as?} creates a named problem without a plot or replaces one by id. Omit id for creation, as only on create. Omitting stress or limits clears each omitted setting. Stress uses {ranges:[{input,low,high,unit?}],samples,seed,corners?} with additive deviations in authored input units. Limits use objective IDs and base-unit scores, minimum for max, maximum for min or absolute target error. Inspect with design-space FILE --problem ID for explorer matches under the saved limits and case, plus all-case results. keepDesignPoint {problem,index,name} rechecks all cases, independently of filters. removeEngineeringProblem {id} removes that definition and its investigations.",
+      discoveries:
+        "Inspect design-space FILE problems[].discoveries for saved requests, scenario, fingerprint and status. Use saveDiscovery {problem,name,live,id?} to save or replace a request and removeDiscovery {problem,id} to delete it. Rerun a compatible request with --problem ID --live FILE --discovery. Review changes on stale entries and repair unavailable requests.",
       liveRequestSchema,
       liveSourceOptionsSchema,
       liveDesign:
-        "Use design-space FILE --problem ID --live-options for explorer.liveRequest seeded from clamped worksheet values. Or use --source ID [--source-options FILE] --live-options with an input, equation, plot or worksheet model for explorer.inferredProblem and explorer.liveRequest. Review space.constants. In --source-options use fixed to replace inferred constants ([] releases them), ranges for variable bounds and modes for goal directions. Repeat those options with --live FILE for the edited request. Probe a point with free:[] or allow variable IDs to move within bounds. Each request replaces preview limits. Inspect explorer.live.match, point.pass, point.scores and point.cases. Use keepProblemDesign with exact point.inputs, problem, name and matching stress flag after review. For a source, saveEngineeringProblem with inferredProblem.space and reviewed limits first, then use its alias in the same batch.",
+        "Use design-space FILE --problem ID --live-options for explorer.liveRequest seeded from clamped worksheet values. Or use --source ID [--source-options FILE] --live-options with an input, equation, plot or worksheet model for explorer.inferredProblem and explorer.liveRequest. Review space.constants. In --source-options use fixed to replace inferred constants ([] releases them), ranges for variable bounds and modes for goal directions. Repeat those options with --live FILE for the edited request. Inspect explorer.relatedStudies on inferred trials. Use explorer.relatedPreview.problem and its live request to check a compatible point under a saved plan. Add --discovery to --live FILE to inspect explorer.discovery.current, improvements, risks and untested axes. Replay exact findings using their inputs and free:[] with unchanged limits and stress. Compare risks[].inside, outside and optional rebalanced results. Review evaluations and unresolved probes before drawing conclusions. Probe a point with free:[] or allow variable IDs to move within bounds. Each request replaces preview limits. Inspect explorer.live.match, point.pass, point.scores and point.cases. Use keepProblemDesign with exact point.inputs, problem, name and matching stress flag after review. For a source, saveEngineeringProblem with inferredProblem.space and reviewed limits first, then use its alias in the same batch.",
       adaptivePreviewSchema,
       adaptive:
         "Use design-space FILE --problem ID --adaptive N [--stress] [--improvements [--expansion FRACTION] [--improvement-inputs ID,ID]] [--levers [--lever-options FILE]] [--index K] [--reference K] [--selection I,J] [--case N|all] [--offset N --limit N] to sample continuous bounds independently of grid spacing, saved grid indices and uncertainty draws. Add --stress for the saved stress plan up to problems[].stressMaximum. Scores then account for baseline, shared draws and optional corners. Read explorer.selected.witnesses for the authored offsets behind limiting draws and corners. Check explorer.selected.neighbors for the nearest observed single-input changes that switch matching in this view. Read explorer.selected.stress and include stress:true in keepProblemDesign to recheck that plan. N is a positive design budget subject to the evaluation and check limits. results stays null. Read explorer.goals[].bestMatch for the best matching index and score per goal or null. Use --index to inspect it. Use --improvements to test changes when no sample meets all cases, checks and goal limits. Specify --expansion as a fraction of variable span (default 0.1, zero for active stress changes only). Read explorer.improvements.rows for bounds in base units or deviations in authored units, with before, after, matched and witness. Check explorer.improvements.partial. Review and save changed settings as a new problem before keeping exact witness.inputs. Use --levers with an active goal limit to test adding worksheet inputs as variables. Optional --lever-options FILE accepts {inputs?,fraction?,ranges?} with ranges:[{input,low,high}] in base units. Inspect explorer.levers.partial, baseline and rows. Compare best, reset and nearest. For a reviewed match append {id:row.input,low:row.low,high:row.high,steps:3} to space.variables, omit selected, reference, selection, dimensions and focus. Save a separate problem with the same limits and stress before keeping exact matching inputs. Read explorer.adaptive for costs, maximum budget and per-axis coverage. Each gap describes one axis only. Use explorer.samples.items in sample order, explorer.selected for case details, and explorer.matches or explorer.frontier under the active filters. Sample indices are temporary. Review a candidate and use keepProblemDesign {problem,inputs,name} with its full inputs in base units to recheck all cases and save a scenario. Sampled results cannot establish optimality or infeasibility.",
@@ -428,6 +440,7 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             invalid("Expected a boolean stress flag.");
         } else if (
           field === "stress" ||
+          field === "live" ||
           field === "limits" ||
           field === "inputs"
         ) {
@@ -503,6 +516,20 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
           });
           break;
         }
+        case "saveDiscovery":
+          editor.saveDiscovery({
+            problem: target(edit.problem as string),
+            ...(edit.id !== undefined ? { id: target(edit.id as string) } : {}),
+            name: edit.name as string,
+            live: resolveLiveRequest(edit.live, target),
+          });
+          break;
+        case "removeDiscovery":
+          editor.removeDiscovery(
+            target(edit.problem as string),
+            target(edit.id as string),
+          );
+          break;
         case "removeEngineeringProblem":
           editor.removeEngineeringProblem(target(edit.id as string));
           break;

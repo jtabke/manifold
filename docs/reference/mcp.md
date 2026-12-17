@@ -1983,6 +1983,32 @@ requests. These requests use their own goals and settings. Discover both
 problem and plot IDs in `candidates.studies`. Operations on actual plots,
 including `setDesignSpace` and `pinDesignSpace`, still require a plot ID.
 
+### Saved discoveries
+
+Use `inspect_canvas` with `problems: true` to find
+`problems.items[].discoveries`. Each entry contains its `id`, `name`, exact
+`live` request, original scenario ID, dimensions, a change fingerprint and
+a current replay status. Entries store settings only. Always recompute
+findings from the worksheet.
+
+- `ready` means the recorded inputs and study are current.
+- `stale` means the worksheet calculation, scenario or study changed.
+  Review `issue` and the active scenario before replay. Replay uses the
+  current model and its current cases and deviations.
+- `unavailable` means the request is incompatible. Repair the study or
+  replace the request before replaying it.
+
+Replay a compatible entry with
+`designExplorer: {problem: problemId, live: entry.live, discovery: true}`.
+Save one in a reviewed edit batch with `operation: "saveDiscovery"`,
+`problem`, a unique `name` within that study and a complete `live` request.
+Supply the discovery `id` to replace an entry. Use
+`operation: "removeDiscovery"` with `problem` and `id` to remove one.
+For an inferred study, save the engineering problem first and pass its
+creation alias as `problem` in the same batch. Updating a problem
+preserves saved discoveries. Deleting the problem removes them with it.
+Use Undo to restore the previous settings.
+
 ### Plot studies
 
 Read `capabilities.canvas.investigations.designSpace`. Call `inspect_canvas`
@@ -2078,6 +2104,77 @@ cursor, changing their pin or mutating the document.
   }
 }
 ```
+
+Source trials also return `relatedStudies` for shared goal IDs. Each entry
+identifies a study and objective, total cases including nominal, deviation
+count and optional goal target. Studies with deviations and targets come
+first. A fresh inferred trial has no saved stress plan. For an evaluated
+point, send `relatedPreview` as the next `designExplorer` request when it
+contains `problem` and `live`. This tests the same point under the leading
+related study for the selected objective. Check for `relatedPreview.issue`
+when the coordinates cannot be shared. For another study, start with its
+`liveRequest`, select the shared objective, hold all inputs and copy the
+exact shared coordinates. Check that each value fits the study bounds and
+that unshared inputs retain their worksheet values. A clamped seed represents
+a different design.
+
+#### Discover improvements and risks
+
+Add `discovery: true` beside a complete `live` object for either a saved
+problem or a source. This is optional even when `attention.liveDesign.discovery`
+indicates an active scan. A single read runs a bounded scan. For example,
+replay a saved study using the setup response from `live: true`.
+
+```js
+const live = response.designExplorer.liveRequest;
+const query = { designExplorer: { problem, live, discovery: true } };
+```
+
+Read `designExplorer.discovery` alongside the ordinary `live` result.
+
+- `current` describes the solved trial. `score`, `caseIndex` and optional
+  `variation` refer to the selected goal. `scores` follows study goal order.
+  `missed` lists missed goal limits and `failed` lists failed check IDs.
+- `improvements` contains up to six tested alternatives with distinct sets
+  of `changed` inputs. The scan can vary held inputs and combinations within
+  study bounds. Fixed constants stay fixed. Check each alternative's `match`
+  because a better score alone may leave limits unmet.
+- `risks` reports up to six sampled reversals from a matching trial. Compare
+  `inside` and `outside` for the matching and missing points with other inputs
+  held. `distance` measures the adverse move from the trial as a fraction of
+  that input's span. It does not estimate likelihood. Where present,
+  `rebalanced` retests the adverse point while the other free inputs adjust
+  within `rebalanceBudget`.
+- `evaluations` includes `currentEvaluations`. The scan adds up to 192
+  evaluations within one additional adaptive or stress budget. Check
+  `tested`, `untested` and `unresolved` for coverage. A missing reversal
+  does not establish safety throughout the range.
+
+For a finding, replace `live.inputs` with its exact `inputs`, set
+`live.free` to `[]` and rerun without `discovery`. Keep the objective,
+stress, limits and source options unchanged. Review the cases before
+keeping a passing result. The viewer controls automatic scans and hover
+previews locally. Agent scans evaluate the same inputs on demand. Use
+`saveDiscovery` to retain the original request on a saved problem.
+
+For saved studies, `live: true` or `discovery: true` also returns
+`omittedInputs`. Each row identifies an editable upstream assumption,
+its affected goals and checks, and suggested base-unit bounds. Inspect
+`likelyConstant` and physical feasibility before changing any assumption.
+To branch, copy the saved space, limits and stress plan into a new
+`saveEngineeringProblem` with an alias and a new name. Append reviewed
+`{id, low, high, steps: 3}` variables and omit dimensions, focus, selected,
+selection and reference. Preserve an existing system via `setSystemGraph`.
+Use `saveDiscovery` in the same batch with the alias, adding starting
+values to `live.inputs`. Check the expanded study budget. The canvas
+reports the hovered point separately as `attention.liveDesign.previewInputs`.
+
+The live scan holds system connections fixed. To explore a different
+architecture on a saved problem with worksheet models, use
+`architecture: {problem: "<ID>"}` and review `architecture.options.moves`
+before running an [architecture search](cli.md#search-architectures).
+
+#### Replay the live map
 
 When available, `attention.liveDesign.field` describes the sampled view.
 Copy the live request and replace its budget with `field.budget` for each

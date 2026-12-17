@@ -28,8 +28,8 @@ Usage: manifold <command> [workspace.json] [options]
   worksheet-components FILE            List reusable models, ports and compatible worksheet sources
   design-space FILE [--plot ID|--problem ID [--offset N --limit N] [--index N] [--case N|all]]
                                        Discover settings or query a saved design grid
-  design-space FILE --problem ID --live-options | --live FILE
-  design-space FILE --source ID [--source-options FILE] --live-options | --live FILE
+  design-space FILE --problem ID --live-options | --live FILE [--discovery]
+  design-space FILE --source ID [--source-options FILE] --live-options | --live FILE [--discovery]
   design-space FILE --problem ID --adaptive N [--stress] [--index K] [--reference K] [--selection I,J]
                                        Explore up to N designs, with optional --case, --offset and --limit
   design-space FILE --problem ID --adaptive N [--stress] --improvements [--expansion FRACTION] [--improvement-inputs ID,ID]
@@ -92,6 +92,7 @@ function parse(args) {
       "source",
       "source-options",
       "live-options",
+      "discovery",
       "stress",
       "improvements",
       "levers",
@@ -132,6 +133,7 @@ function parse(args) {
         "improvements",
         "levers",
         "live-options",
+        "discovery",
         "understand",
         "combination-options",
       ].includes(name)
@@ -177,6 +179,8 @@ function parse(args) {
   }
   if (options.routes && options.scenario)
     fail("Choose --routes or --scenario.");
+  if (options.discovery && !options.live)
+    fail("--discovery requires --live FILE.");
   if (
     options.live ||
     options["live-options"] ||
@@ -187,13 +191,14 @@ function parse(args) {
     const allowed = options.source
       ? ["source", "source-options", flag, "json"]
       : ["problem", flag, "json"];
+    if (options.live) allowed.push("discovery");
     if (
       !options[flag] ||
       !(options.source || options.problem) ||
       Object.keys(options).some((key) => !allowed.includes(key))
     )
       fail(
-        "Use --live FILE or --live-options alone with --problem or --source [--source-options FILE].",
+        "Use --live FILE [--discovery] or --live-options with --problem or --source [--source-options FILE].",
       );
   }
   if (options.plot && options.problem) fail("Choose --plot or --problem.");
@@ -255,6 +260,7 @@ function parse(args) {
 }
 function designPreview({
   live,
+  discovery,
   adaptive,
   stress,
   improvements,
@@ -266,7 +272,7 @@ function designPreview({
   index,
   case: caseIndex,
 }) {
-  if (live !== undefined) return { live };
+  if (live !== undefined) return { live, ...(discovery && { discovery }) };
   if (adaptive !== undefined)
     return {
       adaptive: {
