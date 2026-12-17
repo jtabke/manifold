@@ -1,13 +1,17 @@
+import { useLinkedProbe, LinkedProbe, type CanvasLink } from "./LinkedProbe";
 import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import {
   GitBranch,
+  Link2,
+  Unlink,
   ChevronDown,
   Pin,
   RotateCcw,
@@ -18,7 +22,12 @@ import {
   Play,
 } from "lucide-react";
 import type { Page } from "../document";
-import { resolveSearchPanel, type SearchPanel } from "../searchPanel";
+import {
+  probeSearch,
+  searchCoordinates,
+  resolveSearchPanel,
+  type SearchPanel,
+} from "../searchPanel";
 import type { SearchEdit } from "../canvasSearchEdits";
 import type { LiveRequest } from "../liveDesign";
 import type { EngineeringProblem } from "../engineeringProblems";
@@ -32,6 +41,7 @@ import {
   Curve,
   initializeLiveStudy,
   useLiveSlice,
+  useLiveControls,
   type LiveAttention,
 } from "./LiveDesign";
 import { fmt, display } from "./designFormatting";
@@ -40,6 +50,8 @@ import "../styles/canvasSearch.css";
 export const SearchActions = createContext<
   | {
       compact: boolean;
+      link?: CanvasLink;
+      setLink?: React.Dispatch<React.SetStateAction<CanvasLink | undefined>>;
       commit: (edit: SearchEdit) => void;
       inspect: (
         region: string,
@@ -272,7 +284,83 @@ function Experiment({
   }
   const position = (v?: LiveRequest["inputs"]): [number, number] | undefined =>
     v && x && y ? [v[x.id], v[y.id]] : undefined;
+  const link = actions?.link;
+  const setLink = actions?.setLink;
+  const linked =
+    !!link && link.source.region === region && link.source.panel === panel.id;
+  const controls = useLiveControls(
+    problem,
+    variables,
+    request,
+    view.focus,
+    (a, value) => {
+      const v = Math.max(a.low, Math.min(a.high, value));
+      set({ ...request, inputs: { ...request.inputs, [a.id]: v } });
+      const range = view.focus[a.id];
+      if (range && (v < range.low || v > range.high))
+        frame((prev) => ({ ...prev, focus: {} }));
+    },
+    (saved, focus) => {
+      set(saved);
+      frame((prev) => ({ ...prev, focus }));
+    },
+  );
+  const sharedAxes = useMemo(
+    () => searchCoordinates(problem, request, view),
+    [problem, request, view],
+  );
+  const projection = useMemo<CanvasLink | undefined>(
+    () =>
+      region
+        ? {
+            page,
+            controls,
+            score,
+            goal,
+            solved: point?.inputs,
+            name:
+              panel.title ||
+              page.regions.find((r) => r.id === region)?.liveView?.title ||
+              problem.name,
+            source: {
+              region,
+              panel: panel.id,
+              coordinates: sharedAxes,
+            },
+          }
+        : undefined,
+    [page, region, panel, controls, point, problem, sharedAxes, score, goal],
+  );
+  useLayoutEffect(() => {
+    if (linked && setLink) setLink(projection);
+  }, [linked, projection, setLink]);
+  useLayoutEffect(
+    () => () =>
+      setLink?.((prev) =>
+        prev && prev.source.region === region && prev.source.panel === panel.id
+          ? undefined
+          : prev,
+      ),
+    [setLink, region, panel.id],
+  );
+  const coordinates = link?.source.coordinates;
+  const peer = useMemo(() => {
+    if (!region || linked || !coordinates || !x) return;
+    const ids = Object.keys(searchCoordinates(problem, request, view));
+    if (
+      ids.length !== Object.keys(coordinates).length ||
+      !ids.every((id) => Object.hasOwn(coordinates, id))
+    )
+      return;
+    try {
+      return { request: probeSearch(problem, request, view, coordinates) };
+    } catch (e) {
+      return { issue: (e as Error).message };
+    }
+  }, [region, linked, coordinates, problem, request, view]);
+  const reading = useLinkedProbe(workerPage, problem, peer?.request);
   const attention: LiveAttention = {
+    ...(link && (linked || peer) && { linked: link.source }),
     problem: problem.id,
     entry: panel.entry,
     live: request,
@@ -297,12 +385,16 @@ function Experiment({
   return (
     <div
       className="cs-search"
+      data-linked={linked ? "source" : peer ? "peer" : undefined}
       data-compact={actions?.compact || undefined}
       onPointerDownCapture={inspect}
       onFocusCapture={inspect}
       onKeyDown={(e) => {
         if (e.key === "Escape" && drivers !== undefined) {
           open(undefined);
+          e.preventDefault();
+        } else if (e.key === "Escape" && link) {
+          setLink?.(undefined);
           e.preventDefault();
         }
       }}
@@ -393,6 +485,10 @@ function Experiment({
             compact={!!actions?.compact}
             cursor={position(inputs)!}
             pin={position(view.pin)}
+            linked={position(peer?.request?.inputs)}
+            label={
+              linked ? { score, match } : peer?.request ? reading : undefined
+            }
             finding={position(finding?.inputs)}
             overlay={comparison.overlay}
             better={direction === 1 ? "higher" : "lower"}
@@ -407,6 +503,7 @@ function Experiment({
             size={side}
             axis={x}
             current={inputs[x.id]}
+            linked={peer?.request?.inputs[x.id]}
             move={(v) => set({ ...request, inputs: { ...inputs, [x.id]: v } })}
             goal={goal.name}
           />
@@ -416,7 +513,22 @@ function Experiment({
           </button>
         )}
       </div>
-      {comparison.panel ??
+      {peer && link ? (
+        peer.request ? (
+          <LinkedProbe
+            link={link}
+            reading={reading}
+            unit={goal.unit}
+            adopt={() => set(peer.request!)}
+          />
+        ) : (
+          <div className="cs-linked-reading">
+            <Link2 size={14} />
+            {peer.issue}
+          </div>
+        )
+      ) : (
+        (comparison.panel ??
         (x && (
           <div className="cs-summary">
             <span>
@@ -437,7 +549,8 @@ function Experiment({
               <span>Green samples meet checks and limits</span>
             )}
           </div>
-        ))}
+        )))
+      )}
       <div className="cs-line">
         <button
           aria-label={view.paused ? "Resume discovery" : "Pause discovery"}
@@ -526,6 +639,23 @@ function Experiment({
             onClick={() => open(request.free[0])}
           >
             {request.free.length} Auto
+          </button>
+        )}
+        {origin && setLink && (
+          <button
+            type="button"
+            className="cs-link"
+            aria-label="Link canvas"
+            aria-pressed={linked}
+            title={
+              linked
+                ? "Unlink this preview · Escape"
+                : "Preview nominal worksheet values and compare the same axes in other plots"
+            }
+            onClick={() => setLink(linked ? undefined : projection)}
+          >
+            {linked ? <Unlink size={14} /> : <Link2 size={14} />}
+            {linked ? "Linked" : "Link canvas"}
           </button>
         )}
         <span className="cs-space" />

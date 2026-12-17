@@ -10,15 +10,14 @@ type Progress = {
 // Keep the probe warm and coalesce edits during a solve. A single pending
 // request replaces all intermediate pointer positions. Never publish a
 // previous result against the new inputs, including during study switches.
-export function useLiveProbe(job: LiveJob) {
+export function useLiveProbe(job: LiveJob | undefined) {
   const [state, set] = useState<Progress>();
   const queue = useRef<((job: LiveJob) => void) | undefined>(undefined);
-  const {
-    page,
-    problem,
-    request: { stress },
-  } = job;
+  const page = job?.page,
+    problem = job?.problem,
+    stress = job?.request.stress;
   useEffect(() => {
+    if (!page || !problem) return;
     let active = true,
       started = false;
     let busy: LiveJob | undefined,
@@ -77,7 +76,7 @@ export function useLiveProbe(job: LiveJob) {
     };
   }, [page, problem, stress]);
   useEffect(() => {
-    queue.current?.(job);
+    if (job) queue.current?.(job);
   }, [job]);
   return state?.job === job ? state : undefined;
 }

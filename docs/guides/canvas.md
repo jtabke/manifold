@@ -2103,6 +2103,17 @@ Select a worksheet equation, input or plot and choose **Plot search**. Manifold 
 
 Use the plot’s **Ask agent** action to include the working search in context. Agents inspect the saved panel with `inspect_canvas` and `liveView: {id, panel}`, replay its request with `designExplorer`, and use `saveDiscovery` with `createLiveView` or `setLiveView` for durable changes. An independent branch adds `saveEngineeringProblem` and the source request in `view.parent`. Share the native workspace for these plots. Standalone HTML reports omit the problem definitions required to solve them.
 
+### Compare a point across the canvas
+
+Choose **Link canvas** on a search plot and move its round cursor. Compatible plots show a square at the same coordinates. The readout by the square is the receiving plot's score at the linked point. Its round cursor and main score stay where you left them. **Use point** moves the receiving cursor to the shared coordinates. **Save** keeps that trial.
+
+- Matching uses the same one or two worksheet input IDs, in either axis order. A plot with a smaller range reports an out-of-range point. It never silently clamps the comparison.
+- Each plot retains its other held values and re-solves its Auto inputs under its own cases and limits. The designs can differ. Δ is the receiving score minus the source score for the same objective, direction and target.
+- The worksheet shows nominal trial values and changed checks beside the saved math. A plot's score can reflect a worse case or stress test. Drag a held input on the worksheet to adjust the linked plot. Escape during the drag cancels that gesture. Click a trial value to return to the plot.
+- Select **Linked**, click the × beside a trial value or press Escape on the plot to unlink. The link is temporary and ends when the worksheet changes. Worksheet equations stay unchanged.
+
+An agent can read `attention.liveDesign.linked` and replay the axes on a saved plot through [linked coordinates in MCP](../reference/mcp.md). For an unsaved receiving trial, replay its working request with the shared input values.
+
 ### Branch from a live search
 
 Choose **Branch** to save your current request, map axes, zoom, pin, Auto

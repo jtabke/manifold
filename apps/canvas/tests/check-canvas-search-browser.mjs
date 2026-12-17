@@ -67,6 +67,25 @@ await withCanvasBrowser(async (browser) => {
   await click("Close drivers");
   await waitFor(field("Design field"));
   await expect.poll(read).toEqual(snapshot);
+  await click("Link canvas");
+  const trial = region(area).locator(".cs-trial");
+  await waitFor(trial);
+  const initialTrial = await trial.innerText();
+  const input = region(width).locator(".er-scrubbable").first();
+  await input.hover();
+  const box = await input.boundingBox();
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 36, box.y + box.height / 2, {
+    steps: 5,
+  });
+  await expect(trial).not.toHaveText(initialTrial);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(trial).toHaveText(initialTrial);
+  await expect(first).toHaveAttribute("data-linked", "source");
+  await trial.getByLabel("Unlink canvas").click();
+  await expect(trial).toHaveCount(0);
+  await expect.poll(read).toEqual(snapshot);
   await click("Save search");
   await expect
     .poll(async () => (await read()).problems[0].discoveries.length)
@@ -91,6 +110,29 @@ await withCanvasBrowser(async (browser) => {
   await waitFor(plots.last().getByLabel("Overlay reference matches"));
   await expect(first).toBeInViewport({ ratio: 0.98 });
   await expect(plots.last()).toBeInViewport({ ratio: 0.98 });
+  const other = plots.last();
+  await other.getByLabel("Horizontal variable").selectOption(height);
+  await first.getByLabel("Link canvas").click();
+  await first.getByLabel("Design field").press("ArrowRight");
+  const reading = other.locator(".cs-linked-reading strong");
+  await expect(reading).toContainText("Miss");
+  await expect(other.locator(".csf-linked")).toBeVisible();
+  await expect(other.locator(".cs-linked-reading")).toContainText("Δ 0");
+  const remote = await score.innerText();
+  await expect(reading).toContainText(remote.trim());
+  await expect(other.locator(".cs-score")).not.toHaveText(remote);
+  await other.getByLabel("Use linked coordinates").click();
+  await expect(other.locator(".cs-score")).toHaveText(remote);
+  for (const plot of [first, other]) {
+    await plot.getByLabel("Drivers", { exact: true }).click();
+    await plot.getByLabel("Auto-size height").click();
+    await plot.getByLabel("Close drivers").click();
+    await waitFor(plot.getByLabel("Probe curve"));
+  }
+  await waitFor(other.locator(".cs-curve-linked"));
+  await page.keyboard.press("Escape");
+  await expect(reading).toHaveCount(0);
+  await expect.poll(read).toEqual(fork);
   await click("Undo");
   await expect.poll(read).toEqual(saved);
   await click("Undo");

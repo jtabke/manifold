@@ -29,6 +29,8 @@ type Props = Field & {
   y: Axis;
   cursor: Position;
   pin?: Position;
+  linked?: Position;
+  label?: { score?: number | null; match?: boolean };
   finding?: Position;
   overlay?: Position[];
   move: (x: number, y: number) => void;
@@ -254,8 +256,10 @@ export function CanvasSearchField(props: Props) {
     };
   }
   const here = position(cursor),
+    shared = position(props.linked),
     reference = position(pin),
     suggestion = position(finding);
+  const marker = shared ?? here;
   const hovered =
     hover !== undefined && hover < size * size ? hover : undefined;
   const col = (hovered ?? 0) % size,
@@ -369,9 +373,25 @@ export function CanvasSearchField(props: Props) {
             </g>
           )}
         </svg>
+        {shared && (
+          <span className="csf-linked" style={shared} aria-hidden="true" />
+        )}
         {reference && <span className="csf-pin" style={reference} />}
         {here && <span className="csf-cursor" style={here} />}
         {suggestion && <span className="csf-finding" style={suggestion} />}
+        {props.label && marker && hovered === undefined && (
+          <span className="csf-reading" aria-hidden="true" style={marker}>
+            <span
+              data-left={parseFloat(marker.left) > 50}
+              data-above={parseFloat(marker.top) > 50}
+              data-match={props.label.match}
+            >
+              {props.label.score == null
+                ? "…"
+                : fmt(props.label.score) + " " + (scoreUnit ?? "")}
+            </span>
+          </span>
+        )}
         {hovered !== undefined && (
           <div
             className="csf-probe"

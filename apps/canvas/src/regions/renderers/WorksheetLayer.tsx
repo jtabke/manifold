@@ -195,6 +195,7 @@ type SheetProps = {
   original?: Projection;
   live?: Projection;
   liveGoal?: string;
+  linked?: { name: string; reveal: () => void; close: () => void };
   sources: Projection["sources"];
   version: unknown;
   zoom: number;
@@ -335,6 +336,7 @@ export function WorksheetLayer({
   original,
   live,
   liveGoal,
+  linked,
   sources,
   version,
   zoom,
@@ -476,6 +478,13 @@ export function WorksheetLayer({
       q = s && p.solved.values.get(s.name),
       trialValue = s && live?.solved.values.get(s.name),
       condition = p.solved.constraints.get(id),
+      trialCheck = live?.solved.constraints.get(id),
+      linkedValue =
+        linked &&
+        live &&
+        (condition
+          ? condition.pass !== trialCheck?.pass
+          : s?.relation === "=" && q && trialValue?.value !== q.value),
       margin = condition && constraintMargin(p, id),
       other = s && original?.solved.values.get(s.name),
       kind = p.kinds[id],
@@ -1186,7 +1195,46 @@ export function WorksheetLayer({
               Informal thought · not executable
             </small>
           )}
-        {(kind === "quantity" || liveGoal === id) &&
+        {linked && linkedValue && editing !== id && (
+          <span
+            className="cs-trial"
+            data-canvas-controls=""
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              aria-label={"Go to linked search " + linked.name}
+              title={
+                "Nominal preview from " + linked.name + " · Return to plot"
+              }
+              onClick={linked.reveal}
+            >
+              <Link2 size={13} />
+              Trial ·{" "}
+              {condition
+                ? trialCheck?.pass
+                  ? "Pass"
+                  : trialCheck
+                    ? "Fail"
+                    : "Unresolved"
+                : trialValue
+                  ? displayWorksheetValue(
+                      trialValue,
+                      region.displayUnit,
+                      format,
+                    )
+                  : "Unresolved"}
+            </button>
+            <button
+              aria-label="Unlink canvas"
+              title="End preview"
+              onClick={linked.close}
+            >
+              <X size={12} />
+            </button>
+          </span>
+        )}
+        {!linked &&
+          (kind === "quantity" || liveGoal === id) &&
           hasDisplay &&
           trialValue &&
           q &&

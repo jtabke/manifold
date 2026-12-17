@@ -1,3 +1,4 @@
+import type { CanvasLink } from "../renderers/LinkedProbe";
 import { SearchActions } from "../renderers/CanvasSearch";
 import { editCanvasSearch, type SearchEdit } from "../canvasSearchEdits";
 import { CandidateLinks } from "../renderers/CandidateLink";
@@ -530,11 +531,14 @@ export default function Regions({
     source?: string;
     selection: string[];
   }>();
+  const [canvasLink, setCanvasLink] = useState<CanvasLink>();
   const searches = useRef(new Map<string, Map<string, LiveAttention>>());
   const activePanel = useRef(new Map<string, string>());
   const searchAttention = () => {
-    const id = searchFocus.current;
+    const id = searchFocus.current ?? linked?.source.region;
     if (!id) return;
+    if (linked?.source.region === id)
+      return searches.current.get(id)?.get(linked.source.panel);
     const all = searches.current.get(id);
     return (
       all?.get(activePanel.current.get(id) ?? "") ??
@@ -773,18 +777,29 @@ export default function Regions({
     !exploration &&
     agentPreview === undefined &&
     !pair;
+  const canLink = !live && !exploration && agentPreview === undefined && !pair;
+  const linked = canLink && canvasLink?.page === page ? canvasLink : undefined;
+  useLayoutEffect(() => {
+    if (canvasLink && !linked) setCanvasLink(undefined);
+  }, [canvasLink, linked]);
   const scrubFor = (id: string) => {
     const base = worksheetScrubFor(id);
+    if (linked && base) return linked.controls.scrub(id, base);
     if (!live || !base) return base;
     return canOverlay ? liveControls?.scrub(id, base) : undefined;
   };
+  const overlayInputs = linked
+    ? linked.solved
+    : canOverlay
+      ? liveInputs
+      : undefined;
   const livePage = useMemo(() => {
-    if (!canOverlay || !liveInputs) return;
+    if (!overlayInputs) return;
     return previewValues(
       page,
-      Object.entries(liveInputs).map(([input, value]) => ({ input, value })),
+      Object.entries(overlayInputs).map(([input, value]) => ({ input, value })),
     );
-  }, [canOverlay, page, liveInputs]);
+  }, [page, overlayInputs]);
   // Keep every pending input visible even when switching workspace chrome
   // or opening a multi-input offer from the standard workspace.
   const designPanel =
@@ -2789,6 +2804,11 @@ export default function Regions({
         suppressCanvasClick.current = true;
         if (canvas.current?.hasPointerCapture(gesture.pointerId))
           canvas.current.releasePointerCapture(gesture.pointerId);
+        return;
+      }
+      if (linked && !palette && !term && !active) {
+        event.preventDefault();
+        setCanvasLink(undefined);
         return;
       }
       if (valueTrace && !exploration && !palette) {
@@ -6248,6 +6268,8 @@ export default function Regions({
                   value={{
                     compact: zoomBand(zoom) === "overview",
                     commit: commitSearch,
+                    link: linked,
+                    setLink: canLink ? setCanvasLink : undefined,
                     inspect: (id, panel, attention, active) => {
                       const panels =
                         searches.current.get(id) ??
@@ -8031,7 +8053,17 @@ export default function Regions({
                       projection={p}
                       original={original}
                       live={livePage ? project(livePage) : undefined}
-                      liveGoal={liveControls?.objective}
+                      liveGoal={
+                        linked?.controls.objective ?? liveControls?.objective
+                      }
+                      linked={
+                        linked && {
+                          name: linked.name,
+                          reveal: () =>
+                            void revealCanvasObject(linked.source.region),
+                          close: () => setCanvasLink(undefined),
+                        }
+                      }
                       sources={accepted.sources}
                       version={acceptedDocument}
                       zoom={zoom}

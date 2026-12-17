@@ -55,6 +55,7 @@ export type LiveControls = {
   scrub: (id: string, base: Scrub) => Scrub | undefined;
 };
 export type LiveAttention = {
+  linked?: { region: string; panel: string; coordinates: Values };
   problem?: string;
   source?: string;
   sourceOptions?: LiveSourceOptions;
@@ -121,6 +122,49 @@ const axisValue = (a: Axis, v: number) =>
   unscaleUnitValue(v - a.offset, a.scale);
 const bound = (x: number, a: Axis) => Math.min(a.high, Math.max(a.low, x));
 
+export function useLiveControls(
+  problem: EngineeringProblem,
+  variables: Axis[],
+  request: LiveRequest,
+  focus: DiscoveryView["focus"],
+  setAxis: (a: Axis, n: number) => void,
+  restore: (saved: LiveRequest, ranges: DiscoveryView["focus"]) => void,
+) {
+  // Keep the gesture in this study, even as the solver publishes new points.
+  // A cancelled drag restores its start, including any map magnification.
+  const gesture = useRef<
+    { request: LiveRequest; focus: typeof focus } | undefined
+  >(undefined);
+  const { objective, inputs, free } = request;
+  return useMemo<LiveControls>(
+    () => ({
+      objective,
+      scrub(id, base) {
+        const a = variables.find((v) => v.id === id);
+        if (!a || free.includes(id)) return;
+        return {
+          version: problem,
+          quantity: { ...base.quantity, value: inputs[id] },
+          range: { low: a.low, high: a.high, step: (a.high - a.low) / 180 },
+          explore(value) {
+            gesture.current ??= { request, focus };
+            setAxis(a, value);
+          },
+          finish() {
+            gesture.current = undefined;
+          },
+          revert() {
+            if (gesture.current) {
+              restore(gesture.current.request, gesture.current.focus);
+              gesture.current = undefined;
+            }
+          },
+        };
+      },
+    }),
+    [problem, request, focus, variables],
+  );
+}
 export function LiveDesign(props: Props) {
   const { page, close, stale, refresh } = props;
   const [route, choose] = useState<{
@@ -540,40 +584,21 @@ function Study({
     if (visible && (value < visible.low || value > visible.high)) zoom({});
     move({ [a.id]: value });
   }
-  // Keep the gesture in this study, even as the solver publishes new points.
-  // A cancelled drag restores its start, including any map magnification.
-  const gesture = useRef<
-    { request: LiveRequest; focus: typeof focus } | undefined
-  >(undefined);
+  const controls = useLiveControls(
+    problem,
+    variables,
+    request,
+    focus,
+    setAxis,
+    (saved, ranges) => {
+      set(saved);
+      zoom(ranges);
+    },
+  );
   useLayoutEffect(() => {
-    connect({
-      objective,
-      scrub(id, base) {
-        const a = variables.find((v) => v.id === id);
-        if (!a || free.includes(id)) return;
-        return {
-          version: problem,
-          quantity: { ...base.quantity, value: inputs[id] },
-          range: { low: a.low, high: a.high, step: (a.high - a.low) / 180 },
-          explore(value) {
-            gesture.current ??= { request, focus };
-            setAxis(a, value);
-          },
-          finish() {
-            gesture.current = undefined;
-          },
-          revert() {
-            if (gesture.current) {
-              set(gesture.current.request);
-              zoom(gesture.current.focus);
-              gesture.current = undefined;
-            }
-          },
-        };
-      },
-    });
+    connect(controls);
     return () => connect(undefined);
-  }, [connect, problem, request, focus, variables]);
+  }, [connect, controls]);
 
   function applyOptions(options: LiveSourceOptions) {
     const next = liveDesignSource(page, problem.id, options);
@@ -1531,6 +1556,7 @@ export function Curve({
   cells,
   axis,
   current,
+  linked,
   size,
   goal,
   move,
@@ -1538,6 +1564,7 @@ export function Curve({
   cells: (Cell | undefined)[];
   axis: Axis;
   current: number;
+  linked?: number;
   size: number;
   goal: string;
   move: (n: number) => void;
@@ -1577,6 +1604,20 @@ export function Curve({
             />
           );
         })}
+        {linked != null && (
+          <span
+            className="cs-curve-linked"
+            aria-hidden="true"
+            style={{
+              left:
+                ((0.5 +
+                  ((linked - axis.low) / (axis.high - axis.low)) * (size - 1)) /
+                  size) *
+                  100 +
+                "%",
+            }}
+          />
+        )}
       </div>
       <input
         type="range"

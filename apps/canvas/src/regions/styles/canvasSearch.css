@@ -219,6 +219,7 @@
     height: 100%;
   }
   & .ld-bars {
+    position: relative;
     flex: 1;
   }
   &[data-compact]:not(:hover, :focus-within) {
@@ -325,5 +326,130 @@
 @media (max-width: 500px) {
   .er-selection-design > span {
     display: none;
+  }
+}
+
+/* The bright cursor drives the worksheet. Hollow markers are local replays. */
+.lv-card:has(.cs-search[data-linked="source"]) {
+  border-color: var(--canvas-accent);
+  box-shadow: 0 0 0 3px var(--canvas-accent-tint);
+}
+.lv-card .cs-search[data-linked="source"] .cs-link {
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+}
+.lv-card .cs-search .cs-linked-reading {
+  display: flex;
+  align-items: center;
+  padding: 0 5px;
+  min-height: 26px;
+  gap: 7px;
+  color: var(--canvas-accent);
+  & span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  & strong {
+    color: var(--canvas-text);
+    font-weight: 550;
+  }
+  & strong[data-match="false"] {
+    color: var(--canvas-warning);
+  }
+  & strong[data-match="true"] {
+    color: var(--canvas-success);
+  }
+  & button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    margin-left: auto;
+    color: inherit;
+    font-size: 12px;
+  }
+}
+.cs-curve-linked {
+  position: absolute;
+  pointer-events: none;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--canvas-accent);
+  &::after {
+    content: "";
+    position: absolute;
+    top: 12px;
+  }
+}
+.cs-curve-linked::after,
+.csf-field .csf-linked {
+  width: 21px;
+  height: 21px;
+  box-sizing: border-box;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--canvas-accent);
+  outline: 1px solid var(--canvas-bg);
+  background: var(--canvas-accent-tint);
+  border-radius: 5px;
+  box-shadow: 0 0 0 5px var(--canvas-accent-tint);
+}
+.er-app .er-region .cs-trial {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  max-width: 100%;
+  margin-top: 2px;
+  color: var(--canvas-accent);
+  background: var(--canvas-accent-tint);
+  border-radius: 5px;
+  font:
+    500 12px/1.4 "DM Sans Variable",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  & button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 5px;
+    color: inherit;
+    cursor: pointer;
+  }
+  & button:hover {
+    color: var(--canvas-text);
+  }
+}
+@container livepanel (width < 520px) {
+  .lv-card .cs-search .cs-linked-reading {
+    flex-wrap: wrap;
+    height: auto;
+  }
+}
+.csf-reading > span {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  white-space: nowrap;
+  border: 1px solid var(--canvas-border);
+  border-radius: 6px;
+  padding: 3px 7px;
+  box-shadow: 0 2px 12px #0002;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--canvas-text);
+  background: var(--canvas-bg);
+  &[data-left="true"] {
+    left: auto;
+    right: 12px;
+  }
+  &[data-above="true"] {
+    top: auto;
+    bottom: 12px;
+  }
+  &[data-match="true"] {
+    color: var(--canvas-success);
+  }
+  &[data-match="false"] {
+    color: var(--canvas-warning);
   }
 }
