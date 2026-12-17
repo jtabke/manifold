@@ -158,6 +158,7 @@ function Experiment({
     probe,
     point,
     score,
+    reference,
     ci,
     side,
     field,
@@ -209,7 +210,8 @@ function Experiment({
     kind: "save" | "fork",
     alternative?: Extract<SearchEdit, { kind: "fork" }>["alternative"],
   ) {
-    if (!actions || !origin) return;
+    if (!actions || !origin)
+      throw Error("Finish the worksheet trial before branching.");
     try {
       const edit = { origin, problem, trial: { live: request, view } };
       actions.commit(
@@ -414,7 +416,28 @@ function Experiment({
           </button>
         )}
       </div>
-      {comparison.panel}
+      {comparison.panel ??
+        (x && (
+          <div className="cs-summary">
+            <span>
+              {problem.space.cases.length + 1}{" "}
+              {problem.space.cases.length ? "cases" : "case"}
+              {request.stress && " · Stress on"}
+            </span>
+            {reference != null ? (
+              <span>
+                Pin {fmt(reference)} {goal.unit}
+                {score != null && " · Δ " + fmt(score - reference)}
+              </span>
+            ) : request.free.length > 0 ? (
+              <span>
+                Up to {perCell} trials per sample · {request.budget} at probe
+              </span>
+            ) : (
+              <span>Green samples meet checks and limits</span>
+            )}
+          </div>
+        ))}
       <div className="cs-line">
         <button
           aria-label={view.paused ? "Resume discovery" : "Pause discovery"}
@@ -495,7 +518,7 @@ function Experiment({
           <SlidersHorizontal size={14} />
           Drivers
         </button>
-        {!y && x && axisControl(0)}
+
         {request.free.length > 0 && (
           <button
             className="cs-auto"

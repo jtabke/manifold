@@ -80,6 +80,8 @@ await withCanvasBrowser(async (browser) => {
   });
   expect(fork.regions.filter((r) => !r.liveView)).toEqual(original.regions);
   await waitFor(plots.last().getByLabel("Overlay reference matches"));
+  await expect(first).toBeInViewport({ ratio: 0.98 });
+  await expect(plots.last()).toBeInViewport({ ratio: 0.98 });
   await click("Undo");
   await expect.poll(read).toEqual(saved);
   await click("Undo");

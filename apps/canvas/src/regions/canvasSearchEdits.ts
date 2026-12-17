@@ -119,13 +119,19 @@ export function editCanvasSearch(
       });
       return region!.id;
     }
+    const original =
+      region?.liveView?.panels.length === 1 ? region.liveView : undefined;
     const layout: LiveView = {
       title: study.name,
-      width: 674,
-      height: 454,
+      width: original?.width ?? 674,
+      height: original?.height ?? 454,
       columns: 1,
       panels: [{ id: crypto.randomUUID(), kind: "search", source: id, entry }],
     };
-    return staged.createLiveView(layout, place(layout, region?.id), scope);
+    return staged.createLiveView(
+      layout,
+      place(layout, region?.id ?? (!source ? problem.id : undefined)),
+      scope,
+    );
   });
 }

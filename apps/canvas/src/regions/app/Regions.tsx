@@ -2410,7 +2410,7 @@ export default function Regions({
       navigation.frame(z, bounds.x * z - 60, bounds.y * z - 110);
     });
   };
-  const fitSelection = (ids: readonly string[]) => {
+  const fitSelection = (ids: readonly string[], compare = false) => {
     const viewport = canvas.current;
     if (!viewport?.clientWidth || !viewport.clientHeight) return;
     const bounds = frameBounds(readCanvasFrames(new Set(ids)));
@@ -2418,16 +2418,18 @@ export default function Regions({
     const z = Math.max(
       0.1,
       Math.min(
-        2,
+        compare ? zoom : 2,
         (viewport.clientWidth - 120) / bounds.width,
         (viewport.clientHeight - 120) / bounds.height,
       ),
     );
+    if (compare && z < 0.6) return;
     navigation.frame(
       z,
       (bounds.x + bounds.width / 2) * z - viewport.clientWidth / 2,
       (bounds.y + bounds.height / 2) * z - viewport.clientHeight / 2,
     );
+    return true;
   };
   const visibleFitIds = (ids: readonly string[]) =>
     areaCanvasVisible
@@ -4569,6 +4571,22 @@ export default function Regions({
   const placeLiveView = (view: LiveView, beside?: string) => {
     const frames = readCanvasFrames();
     const source = beside && frames.find((f) => f.id === beside);
+    const intersects = (at: Point, f: CanvasFrame) =>
+      at.x < f.x + f.width + 24 &&
+      at.x + view.width + 24 > f.x &&
+      at.y < f.y + f.height + 32 &&
+      at.y + view.height + 32 > f.y;
+    if (source) {
+      const choices = [
+        { x: source.x + source.width + 40, y: source.y },
+        { x: source.x - view.width - 40, y: source.y },
+        { x: source.x, y: source.y + source.height + 40 },
+      ];
+      const nearby = choices.find(
+        (pos) => pos.x >= 0 && !frames.some((f) => intersects(pos, f)),
+      );
+      if (nearby) return nearby;
+    }
     const at = source
       ? { x: source.x + source.width + 40, y: source.y }
       : {
@@ -4576,22 +4594,19 @@ export default function Regions({
           y: viewportScroll(canvas.current).y / zoom + 110,
         };
     for (const f of frames.sort((a, b) => a.y - b.y)) {
-      if (
-        at.x < f.x + f.width + 24 &&
-        at.x + view.width + 24 > f.x &&
-        at.y < f.y + f.height + 32 &&
-        at.y + view.height + 32 > f.y
-      )
-        at.y = f.y + f.height + 40;
+      if (intersects(at, f)) at.y = f.y + f.height + 40;
     }
     return at;
   };
-  const focusCreatedObject = (id: string) => {
+  const focusCreatedObject = (id: string, compareWith?: string) => {
     setCanvasSelection([]);
     setSelected(id);
     setAreaSelection(id);
     revealAreaCanvas.current?.();
-    requestAnimationFrame(() => void revealCanvasObject(id, undefined, true));
+    requestAnimationFrame(() => {
+      if (compareWith && fitSelection([compareWith, id], true)) return;
+      void revealCanvasObject(id, undefined, true);
+    });
   };
   const commitSearch = (edit: SearchEdit) => {
     if (
@@ -4605,7 +4620,10 @@ export default function Regions({
     if (edit.kind !== "save") {
       setLive(undefined);
       if (dashboard) tabViews.openWorksheet(hierarchy.scope);
-      focusCreatedObject(id);
+      focusCreatedObject(
+        id,
+        edit.kind === "fork" ? edit.origin.region : undefined,
+      );
     }
   };
   const placeSearch = (
