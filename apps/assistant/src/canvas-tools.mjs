@@ -126,14 +126,26 @@ export function canvasTools(
           },
           liveView: {
             description:
-              "Use id and panel for a search panel’s saved request and status. Replay inspect.args.designExplorer to evaluate it.",
+              "Use id and panel for a search panel’s saved request, status and search.coordinates. Supply coordinates to probe the same axes in a compatible panel. Replay inspect.args.designExplorer to evaluate it.",
             type: "object",
             properties: {
               id: { type: "string", minLength: 1, maxLength: 160 },
               panel: { type: "string", minLength: 1, maxLength: 128 },
               row: { type: "integer", minimum: 1 },
+              coordinates: {
+                description:
+                  "Search only. Use all displayed held axis IDs and base unit values within focus. Omit row.",
+                type: "object",
+                minProperties: 1,
+                maxProperties: 2,
+                additionalProperties: { type: "number" },
+              },
             },
             required: ["id"],
+            anyOf: [
+              { not: { required: ["coordinates"] } },
+              { required: ["panel"], not: { required: ["row"] } },
+            ],
             additionalProperties: false,
           },
           architecture: architectureQuerySchema,

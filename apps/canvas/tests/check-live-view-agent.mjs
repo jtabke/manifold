@@ -83,6 +83,9 @@ try {
     canvasTools(() => {}).find((t) => t.name === "inspect_canvas").parameters,
   );
   assert.deepEqual(schema.properties.liveView.required, ["id"]);
+  const coordinatesSchema = schema.properties.liveView.properties.coordinates;
+  assert.equal(coordinatesSchema.additionalProperties.type, "number");
+  assert.equal(coordinatesSchema.maxProperties, 2);
   assert.deepEqual(schema.properties.goal.required, ["plot"]);
   assert.equal(schema.properties.goal.additionalProperties, false);
   assert.equal(schema.properties.goal.properties.near.type, "number");
@@ -110,26 +113,31 @@ try {
     operation("createLiveView").properties.view.properties.panels.items.oneOf;
   assert.ok(panels.some((p) => p.properties.kind.enum.includes("goal")));
   assert.match(cap.canvas.liveViews.search, /designExplorer/);
+  assert.match(cap.canvas.liveViews.search, /coordinates/);
   assert(
     panels.some(
       (p) => p.properties.kind.enum.includes("search") && p.properties.entry,
     ),
   );
   const live = {
-    inputs: { [supply]: 12 },
+    inputs: { [supply]: 12, [resistance]: 8 },
     free: [],
     objective: power,
     limits: {},
     stress: false,
     budget: 16,
   };
+  const auto = { ...live, free: [resistance] };
   const created = await apply(
     {
       operation: "saveEngineeringProblem",
       as: "study",
       name: "Heater",
       space: {
-        variables: [{ id: supply, low: 8, high: 20, steps: 4 }],
+        variables: [
+          { id: supply, low: 8, high: 20, steps: 4 },
+          { id: resistance, low: 6, high: 10, steps: 3 },
+        ],
         objective: { id: power, mode: "max" },
         requirements: [],
         cases: [],
@@ -140,18 +148,18 @@ try {
       as: "origin",
       name: "12 V",
       problem: "$study",
-      live,
+      live: auto,
     },
     {
       operation: "saveDiscovery",
       as: "trial",
       name: "10 V",
       problem: "$study",
-      live: { ...live, inputs: { [supply]: 10 } },
+      live: { ...live, inputs: { [supply]: 10, [resistance]: 8 } },
       view: {
-        order: [supply],
-        focus: {},
-        parent: { problem: "$study", entry: "$origin", live },
+        order: [resistance, supply],
+        focus: { [supply]: { low: 9, high: 15 } },
+        parent: { problem: "$study", entry: "$origin", live: auto },
       },
     },
     {
@@ -163,6 +171,7 @@ try {
         columns: 1,
         panels: [
           { id: "trial", kind: "search", source: "$study", entry: "$trial" },
+          { id: "auto", kind: "search", source: "$study", entry: "$origin" },
         ],
       },
     },
@@ -176,6 +185,53 @@ try {
     savedSearch.inspect.args,
   );
   assert.equal(replay.designExplorer.live.point.scores[0], 12.5);
+  const originalState = s.state;
+  assert.deepEqual(savedSearch.search.coordinates, {
+    [resistance]: 8,
+    [supply]: 10,
+  });
+  const probe = {
+    id: ids.card,
+    panel: "trial",
+    coordinates: { [supply]: 12, [resistance]: 8 },
+  };
+  const autoProbe = await inspect({
+    id: ids.card,
+    panel: "auto",
+    coordinates: { [supply]: 14 },
+  });
+  assert.deepEqual(autoProbe.search.coordinates, { [supply]: 14 });
+  assert.deepEqual(autoProbe.inspect.args.designExplorer.live, {
+    ...auto,
+    inputs: { ...auto.inputs, [supply]: 14 },
+  });
+  await assert.rejects(inspect({ ...probe, panel: "auto" }));
+  const linked = await inspect(probe);
+  assert.deepEqual(linked.search.coordinates, probe.coordinates);
+  assert.deepEqual(linked.search.entry, savedSearch.search.entry);
+  assert.deepEqual(linked.inspect.args.designExplorer.live, live);
+  const linkedReplay = await request(linked.inspect.tool, linked.inspect.args);
+  assert.equal(linkedReplay.designExplorer.live.point.scores[0], 18);
+  for (const coordinates of [
+    {},
+    null,
+    [],
+    { [supply]: "11", [resistance]: 8 },
+    { [supply]: 16, [resistance]: 8 },
+    { [supply]: 7, [resistance]: 8 },
+    { [supply]: 12, [power]: 8 },
+    { [resistance]: 8 },
+  ])
+    await assert.rejects(inspect({ ...probe, coordinates }));
+  await assert.rejects(inspect({ ...probe, row: 1 }));
+  await assert.rejects(
+    inspect({ id: ids.card, coordinates: probe.coordinates }),
+  );
+  assert.equal(s.state, originalState);
+  assert.deepEqual(
+    await inspect({ id: ids.card, panel: "trial" }),
+    savedSearch,
+  );
   s.undo();
   const customPanel = panels.find((p) =>
     p.properties.kind.enum.includes("custom"),
@@ -315,6 +371,8 @@ try {
     { id: power },
     { id, panel: "missing" },
     { id, panel: "reading", row: 1 },
+    { id, panel: "reading", coordinates: probe.coordinates },
+    { id, panel: "values", coordinates: probe.coordinates },
     { id, panel: "values", row: 0 },
     { id, panel: "values", row: 5 },
     { id, row: 1 },

@@ -2092,6 +2092,35 @@ search on the current model. Review stale settings first. An unavailable
 panel has no replay link. Rebind a missing source or discovery using
 `setLiveView`, or use Undo to restore it.
 
+**Compare plots at the same coordinates.** Read `liveView.search.coordinates`
+for the displayed held inputs of a search panel. The keys are worksheet
+input IDs, and the numbers are in base units. An empty object indicates
+that all inputs are on Auto. When the user selects **Link canvas**,
+`attention.liveDesign.linked` identifies the source `region`, `panel`
+and working `coordinates`. The temporary link belongs to the user’s view.
+Agents can compare probes independently without changing this link.
+
+Pass those `coordinates` to a compatible target on the saved worksheet.
+For example, replace the IDs and values in this `inspect_canvas` request.
+
+```json
+{
+  "liveView": {
+    "id": "<target region ID>",
+    "panel": "trial",
+    "coordinates": { "<width ID>": 0.32, "<height ID>": 0.4 }
+  }
+}
+```
+
+The target must display exactly those one or two input IDs, in either order.
+Each value must lie within the target's focused bounds. Omit `row`.
+The reply reports the effective `search.coordinates` and keeps the saved
+`search.entry` unchanged. Run `liveView.inspect.args` to compute the
+target with these coordinates, its remaining inputs, Auto choices, limits
+and cases. This compares slices of two studies. The other inputs and
+resulting physical designs may differ.
+
 For unsaved changes on the active search, inspect `attention.liveDesign`.
 Replay the trial with `designExplorer` before saving. To keep changes local
 to one panel, create a new discovery with the reviewed `live` and `view`,

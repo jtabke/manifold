@@ -530,6 +530,17 @@ console.log(
     const inspect = (panel = "branch") =>
       call("inspect_canvas", { liveView: { id: card.id, panel } }).liveView;
     const branch = inspect();
+    const probe = (panel, coordinates) =>
+      call("inspect_canvas", { liveView: { id: card.id, panel, coordinates } })
+        .liveView;
+    assert.deepEqual(branch.search.coordinates, {});
+    assert.throws(() => probe("branch", entry.live.inputs));
+    const preview = probe("current", entry.live.inputs);
+    assert.deepEqual(preview.search.coordinates, entry.live.inputs);
+    assert.deepEqual(
+      preview.inspect.args.designExplorer.live.inputs,
+      entry.live.inputs,
+    );
     assert.equal(branch.search.status, "ready");
     assert.deepEqual(branch.search.entry, entry);
     assert.deepEqual(branch.inspect.args.designExplorer, {
@@ -588,6 +599,7 @@ console.log(
       }).id,
     );
     assert.equal(inspect().search.status, "unavailable");
+    assert.throws(() => probe("branch", entry.live.inputs));
     assert.equal(inspect().inspect, undefined);
     const recovered = (await decodeWorkspace(archive(s.native()))).page;
     assert.deepEqual(

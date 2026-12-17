@@ -1,4 +1,8 @@
-import { resolveSearchPanel } from "./searchPanel.ts";
+import {
+  probeSearch,
+  resolveSearchPanel,
+  searchCoordinates,
+} from "./searchPanel.ts";
 import type { Page } from "./document.ts";
 import { inspectSelection } from "./canvasInspector.ts";
 import { project } from "./worksheetProjection.ts";
@@ -132,6 +136,7 @@ export function inspectLiveView(
   row: unknown,
   offset: number,
   limit: number,
+  coordinates?: unknown,
 ) {
   const saved = storedView(page, id);
   const { selection = [], ...view } = saved;
@@ -149,22 +154,38 @@ export function inspectLiveView(
       pagination: pagination(selection.length),
     },
   };
-  if (panelId === undefined && row === undefined) return base;
+  if (panelId === undefined && row === undefined && coordinates === undefined)
+    return base;
   const panel = view.panels.find((p) => p.id === panelId);
   if (!panel) throw Error("Choose a panel ID from the live view.");
+  if (coordinates !== undefined && panel.kind !== "search")
+    throw Error("Choose a search panel to probe coordinates.");
   if (!("query" in panel)) {
     if (row !== undefined) throw Error("Choose a data panel to inspect a row.");
     if (panel.kind === "search") {
-      const { problem, entry, status, issue, live } = resolveSearchPanel(
-        page,
-        panel,
-      );
+      const {
+        problem,
+        entry,
+        status,
+        issue,
+        live: original,
+      } = resolveSearchPanel(page, panel);
+      let live = original;
+      if (coordinates !== undefined) {
+        if (!problem || !original)
+          throw Error(issue ?? "This search is unavailable.");
+        live = probeSearch(problem, original, entry?.view, coordinates);
+      }
       return {
         ...base,
         panel: panel.id,
         search: {
           problem: panel.source,
           status,
+          ...(problem &&
+            live && {
+              coordinates: searchCoordinates(problem, live, entry?.view),
+            }),
           ...(issue && { issue }),
           ...(entry && { entry }),
         },
