@@ -2,14 +2,19 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  Check,
   CheckCircle2,
   Compass,
   Crosshair,
   Database,
   Layers,
+  Rocket,
+  Ruler,
+  Shield,
   Sliders,
   Sparkles,
   Table2,
+  Target,
   X,
   Zap,
 } from "lucide-react";
@@ -465,7 +470,15 @@ export function EngineeringInspectorDock({
                             setTimeout(() => setCommitted(false), 1200);
                           }}
                         >
-                          {committed ? "✓ Committed" : "⚡ Commit Fix"}
+                          {committed ? (
+                            <>
+                              <Check size={12} /> Committed
+                            </>
+                          ) : (
+                            <>
+                              <Zap size={12} /> Commit Fix
+                            </>
+                          )}
                         </button>
                       )}
                     </div>
@@ -516,7 +529,7 @@ export function EngineeringInspectorDock({
                           {DOMAIN_TAG[con.gateA.domain]}
                         </span>
                         <b>{con.gateA.label}</b>
-                        <span className="js-iis-vs">⚔</span>
+                        <span className="js-iis-vs">vs</span>
                         <span
                           className="js-dom-tag"
                           data-dom={con.gateB.domain}
@@ -549,7 +562,12 @@ export function EngineeringInspectorDock({
                     >
                       <div className="js-bt-text">
                         <strong>
-                          {bt.kind === "parameter" ? "🚀" : "📐"} {bt.label}
+                          {bt.kind === "parameter" ? (
+                            <Rocket size={12} />
+                          ) : (
+                            <Ruler size={12} />
+                          )}{" "}
+                          {bt.label}
                         </strong>
                         <small>{bt.summary}</small>
                       </div>
@@ -784,7 +802,8 @@ export function EngineeringInspectorDock({
                                 )
                               }
                             >
-                              ⚡ Solve → {lever.solveToPass.formatted} (
+                              <Zap size={11} /> Solve →{" "}
+                              {lever.solveToPass.formatted} (
                               {lever.solveToPass.deltaPct >= 0 ? "+" : ""}
                               {lever.solveToPass.deltaPct.toFixed(0)}%)
                             </button>
@@ -911,7 +930,7 @@ export function EngineeringInspectorDock({
                   aria-pressed={csvSubTab === "calibrate"}
                   onClick={() => setCsvSubTab("calibrate")}
                 >
-                  🎯 Calibrate Model
+                  <Target size={12} /> Calibrate Model
                 </button>
                 <button
                   type="button"
@@ -1006,7 +1025,7 @@ export function EngineeringInspectorDock({
                       }
                     }}
                   >
-                    🎯 Run Levenberg-Marquardt Calibration
+                    <Target size={12} /> Run Levenberg-Marquardt Calibration
                   </button>
                   {calState?.error && (
                     <small className="csv-cal-err">{calState.error}</small>
@@ -1052,7 +1071,8 @@ export function EngineeringInspectorDock({
                               color: "var(--canvas-danger)",
                             }}
                           >
-                            ⚠ Calibrated Reality Margin Flips
+                            <AlertTriangle size={12} /> Calibrated Reality
+                            Margin Flips
                           </strong>
                           {calState.data.marginImpact
                             .filter((m) => m.flipped)
@@ -1087,7 +1107,7 @@ export function EngineeringInspectorDock({
                             )
                           }
                         >
-                          ⚡ Commit Calibrated Model
+                          <Zap size={12} /> Commit Calibrated Model
                         </button>
                       </div>
                     </div>
@@ -1177,7 +1197,8 @@ export function EngineeringInspectorDock({
                   className="cl-joint-link"
                   onClick={onAddSynthesizer}
                 >
-                  ⚡ Build Discrete BOM Synthesizer from CSVs
+                  <Sparkles size={12} /> Build Discrete BOM Synthesizer from
+                  CSVs
                 </button>
               )}
             </div>
@@ -1546,7 +1567,7 @@ export function EngineeringInspectorDock({
                               })
                             }
                           >
-                            ⚡ Auto-Size Continuous
+                            <Zap size={11} /> Auto-Size Continuous
                           </button>
                           <button
                             type="button"
@@ -1563,7 +1584,7 @@ export function EngineeringInspectorDock({
                               })
                             }
                           >
-                            🛡️ Enforce 2D + ODE Gates
+                            <Shield size={11} /> Enforce 2D + ODE Gates
                           </button>
                         </div>
                       </section>

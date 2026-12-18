@@ -207,27 +207,27 @@ export function populateStarterWorkbench(
         return rid;
       };
       const rdsId = add("r_ds = 0.008 ohm", 40, 48);
-      const costFetId = add("c_fet = 14", 40, 102);
-      const rthBaseId = add("r_th_base = 0.55 K/W", 40, 156);
-      const costSinkId = add("c_sink = 28", 40, 210);
-      const sinkWId = add("w_sink = 80 mm", 40, 264);
-      const fanRId = add("r_fan = 30 mm", 40, 318);
-      add("i_load = 65 A", 40, 372);
-      const tAmbId = add("t_amb = 25", 40, 426);
+      const costFetId = add("c_fet = 14", 40, 104);
+      const rthBaseId = add("r_th_base = 0.55 K/W", 40, 160);
+      const costSinkId = add("c_sink = 28", 40, 232);
+      const sinkWId = add("w_sink = 80 mm", 40, 288);
+      const fanRId = add("r_fan = 30 mm", 40, 344);
+      add("i_load = 65 A", 40, 400);
+      const tAmbId = add("t_amb = 25", 40, 456);
 
-      const pLossId = add("p_loss = i_load^2 * r_ds + 8 W", 440, 48);
-      add("r_th_eff = r_th_base * (80 mm / w_sink)", 440, 110);
+      const pLossId = add("p_loss = i_load^2 * r_ds + 8 W", 390, 48);
+      add("r_th_eff = r_th_base * (80 mm / w_sink)", 390, 114);
       const tJuncId = add(
         "t_junc = t_amb + (p_loss * r_th_eff) / (1 K)",
-        440,
-        172,
+        390,
+        192,
       );
       const totalCostId = add(
         "c_total = c_fet + c_sink + 0.15 * (w_sink / (1 mm))",
-        440,
-        234,
+        390,
+        270,
       );
-      const tGateId = add("t_junc <= 95", 440, 296);
+      const tGateId = add("t_junc <= 95", 390, 352);
 
       const fetCsvId = s.importData(
         "MOSFET Catalog",
@@ -237,7 +237,7 @@ export function populateStarterWorkbench(
           "SiC-Mid-6m,0.006,18",
           "GaN-Pro-3m,0.003,32",
         ].join("\n"),
-        { x: 40, y: 500 },
+        { x: 40, y: 530 },
       );
       const sinkCsvId = s.importData(
         "Heatsink Catalog",
@@ -246,7 +246,7 @@ export function populateStarterWorkbench(
           "Extruded-Std,0.75,18",
           "Skived-Cu,0.42,42",
         ].join("\n"),
-        { x: 40, y: 745 },
+        { x: 40, y: 785 },
       );
       s.importData(
         "Bench Thermal Telemetry",
@@ -258,7 +258,7 @@ export function populateStarterWorkbench(
           "65,68.78",
           "80,88.36",
         ].join("\n"),
-        { x: 440, y: 500 },
+        { x: 545, y: 530 },
       );
 
       s.createLiveView(
@@ -322,7 +322,7 @@ export function populateStarterWorkbench(
             },
           ],
         },
-        { x: 860, y: 48 },
+        { x: 1060, y: 48 },
       );
 
       s.createLiveView(
@@ -401,7 +401,7 @@ export function populateStarterWorkbench(
             },
           ],
         },
-        { x: 860, y: 438 },
+        { x: 1060, y: 438 },
       );
 
       s.createLiveView(
@@ -443,7 +443,7 @@ export function populateStarterWorkbench(
             },
           ],
         },
-        { x: 1450, y: 48 },
+        { x: 1650, y: 48 },
       );
 
       // Add Hot-Ambient 58°C corner scenario out of the box!

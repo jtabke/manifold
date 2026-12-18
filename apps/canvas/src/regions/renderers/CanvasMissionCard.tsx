@@ -1,4 +1,5 @@
 import { useContext, useMemo, useState } from "react";
+import { ArrowLeftRight, Check, Zap } from "lucide-react";
 import type { Page } from "../document";
 import {
   evaluateMissionProfile,
@@ -227,7 +228,15 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
                 onClick={syncExports}
                 title="Write transient peak/min/end outputs back into bound worksheet regions"
               >
-                {syncFlash ? "✓ Synced" : "⇄ Sync to worksheet"}
+                {syncFlash ? (
+                  <>
+                    <Check size={11} /> Synced
+                  </>
+                ) : (
+                  <>
+                    <ArrowLeftRight size={11} /> Sync to worksheet
+                  </>
+                )}
               </button>
             )}
         </div>
@@ -394,6 +403,34 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
             }}
             onMouseLeave={() => setHoverIdx(null)}
           >
+            {/* Subtle area-under-curve gradients & faint horizontal guides */}
+            <defs>
+              {ss.states.map((st) => (
+                <linearGradient
+                  key={`ode-grad-${st.id}`}
+                  id={`ode-grad-${st.id}`}
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="1"
+                >
+                  <stop offset="0%" stopColor={st.color} stopOpacity="0.22" />
+                  <stop offset="100%" stopColor={st.color} stopOpacity="0" />
+                </linearGradient>
+              ))}
+            </defs>
+            {[0.25, 0.5, 0.75].map((f) => (
+              <line
+                key={`ode-grid-${f}`}
+                x1={padL}
+                y1={padT + plotH * f}
+                x2={padL + plotW}
+                y2={padT + plotH * f}
+                stroke="rgba(148, 163, 184, 0.07)"
+                strokeWidth="1"
+              />
+            ))}
+
             {/* Phase bands */}
             {ss.phases.map((ph, i) => {
               const x1 = xOf(ph.startS);
@@ -450,6 +487,10 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
                     `${idx === 0 ? "M" : "L"}${xOf(smp.tS).toFixed(1)},${yNorm(smp.values[st.id] ?? 0, lo, hi).toFixed(1)}`,
                 )
                 .join(" ");
+              const areaD =
+                ss.samples.length > 1
+                  ? `${pathD} L${xOf(ss.samples[ss.samples.length - 1].tS).toFixed(1)},${(padT + plotH).toFixed(1)} L${xOf(ss.samples[0].tS).toFixed(1)},${(padT + plotH).toFixed(1)} Z`
+                  : "";
               const ghostD =
                 baseSs && baseSs.samples.length > 0
                   ? baseSs.samples
@@ -494,6 +535,13 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
                       strokeDasharray="4 3"
                       opacity="0.38"
                       data-mission-ghost={st.id}
+                    />
+                  )}
+                  {areaD && (
+                    <path
+                      d={areaD}
+                      fill={`url(#ode-grad-${st.id})`}
+                      stroke="none"
                     />
                   )}
                   <path
@@ -1125,7 +1173,7 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
                 className="cs-fix-chip"
                 onClick={() => setStore("hybrid")}
               >
-                ⚡ Fix: Switch to Series Hybrid
+                <Zap size={11} /> Fix: Switch to Series Hybrid
               </button>
             </div>
           )}

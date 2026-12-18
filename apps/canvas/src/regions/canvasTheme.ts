@@ -7,7 +7,7 @@ export const themeAppearance = {
     label: "Graphite",
     icon: "/manifold-aurora-small.svg",
     iconType: "image/svg+xml",
-    browserColor: "#353c48",
+    browserColor: "#12161f",
   },
   classic: {
     label: "Classic",

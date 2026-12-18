@@ -1,8 +1,11 @@
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Layers,
+  Rocket,
+  Ruler,
   Sparkles,
   X,
   Zap,
@@ -224,7 +227,15 @@ export function JointSolverPanel({
                         setTimeout(() => setCommitted(false), 1200);
                       }}
                     >
-                      {committed ? "✓ Committed" : "⚡ Commit Fix"}
+                      {committed ? (
+                        <>
+                          <Check size={12} /> Committed
+                        </>
+                      ) : (
+                        <>
+                          <Zap size={12} /> Commit Fix
+                        </>
+                      )}
                     </button>
                   )}
                 </div>
@@ -266,7 +277,7 @@ export function JointSolverPanel({
                       {DOMAIN_TAG[con.gateA.domain]}
                     </span>
                     <b>{con.gateA.label}</b>
-                    <span className="js-iis-vs">⚔</span>
+                    <span className="js-iis-vs">vs</span>
                     <span className="js-dom-tag" data-dom={con.gateB.domain}>
                       {DOMAIN_TAG[con.gateB.domain]}
                     </span>
@@ -288,7 +299,12 @@ export function JointSolverPanel({
                 <div key={idx} className="js-bt-row">
                   <div className="js-bt-text">
                     <strong>
-                      {bt.kind === "parameter" ? "🚀" : "📐"} {bt.label}
+                      {bt.kind === "parameter" ? (
+                        <Rocket size={12} />
+                      ) : (
+                        <Ruler size={12} />
+                      )}{" "}
+                      {bt.label}
                     </strong>
                     <small>{bt.summary}</small>
                   </div>

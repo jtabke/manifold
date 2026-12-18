@@ -1,11 +1,38 @@
+.er-data > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 10px 14px 8px;
+  margin-bottom: 0;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--canvas-border) 65%, transparent);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.025),
+    rgba(255, 255, 255, 0)
+  );
+}
 .er-data > header > b {
-  min-width: 0;
+  flex: 1 1 160px;
+  min-width: 120px;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--canvas-text);
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
 .er-data > header > span {
   flex: none;
+  font-size: 10.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--canvas-muted);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--canvas-bg) 80%, transparent);
+  border: 1px solid color-mix(in srgb, var(--canvas-border) 68%, transparent);
 }
 .csv-viz-actions,
 .csv-viz-note,
@@ -15,19 +42,39 @@
 .csv-viz-fields {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 .csv-viz-actions {
-  margin-left: auto;
-  flex: none;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  margin-left: 0;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.08);
 }
 .er-app .csv-viz-actions button,
 .er-app .csv-viz-note button {
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 550;
   gap: 4px;
-  padding: 4px 6px;
-  color: var(--canvas-accent);
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--canvas-muted);
+  background: color-mix(in srgb, var(--canvas-bg) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--canvas-border) 72%, transparent);
   white-space: nowrap;
+  transition:
+    color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  &:hover {
+    color: var(--canvas-text);
+    border-color: color-mix(
+      in srgb,
+      var(--canvas-accent) 45%,
+      var(--canvas-border)
+    );
+    background: color-mix(in srgb, var(--canvas-accent) 10%, var(--canvas-bg));
+  }
 }
 .csv-viz {
   min-width: 0;
@@ -178,15 +225,44 @@
   border-radius: 14px !important;
   background: var(--canvas-surface) !important;
   border: 1px solid var(--canvas-border) !important;
-  box-shadow: 0 8px 24px color-mix(in srgb, #000 22%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 12px 32px color-mix(in srgb, #000 32%, transparent);
   overflow: hidden;
   font-variant-numeric: tabular-nums;
+  & .er-data-scroll {
+    padding: 0 4px 6px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+  }
+  & th {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 8px 10px;
+    color: var(--canvas-muted);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+  }
+  & td {
+    padding: 6px 10px;
+    font-size: 12px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.06);
+  }
+  & tbody tr:last-child td {
+    border-bottom: none;
+  }
 }
 .csv-fit-curve-btn {
   color: var(--canvas-accent) !important;
+  background: color-mix(
+    in srgb,
+    var(--canvas-accent) 9%,
+    var(--canvas-bg)
+  ) !important;
   border-color: color-mix(
     in srgb,
-    var(--canvas-accent) 44%,
+    var(--canvas-accent) 32%,
     transparent
   ) !important;
 }

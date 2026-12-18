@@ -1,4 +1,5 @@
 import { useContext, useMemo, useState } from "react";
+import { Shield, Zap } from "lucide-react";
 import type { Page } from "../document";
 import {
   evaluateCatalogSynthesizer,
@@ -142,7 +143,7 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
                 data-unified-gates=""
                 title={`Enforcing ${data.unifiedGates.worksheet} worksheet + ${data.unifiedGates.geometry} 2D clearance + ${data.unifiedGates.transient} transient ODE gates per BOM`}
               >
-                🛡️{" "}
+                <Shield size={11} />{" "}
                 {[
                   data.unifiedGates.geometry > 0
                     ? `${data.unifiedGates.geometry} 2D`
@@ -163,21 +164,23 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
           )}
         </div>
         <div className="cs-mission-store" role="group" aria-label="BOM filters">
-          {(["all", "pareto", "feasible"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              className="cs-matrix-filter"
-              aria-pressed={filterMode === m}
-              onClick={() => setFilterMode(m)}
-            >
-              {m === "all"
-                ? `All (${data.rows.length})`
-                : m === "pareto"
-                  ? `Pareto (${data.paretoCount})`
-                  : `Pass (${data.feasibleCount})`}
-            </button>
-          ))}
+          <div className="cs-seg-track">
+            {(["all", "pareto", "feasible"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className="cs-matrix-filter"
+                aria-pressed={filterMode === m}
+                onClick={() => setFilterMode(m)}
+              >
+                {m === "all"
+                  ? `All (${data.rows.length})`
+                  : m === "pareto"
+                    ? `Pareto (${data.paretoCount})`
+                    : `Pass (${data.feasibleCount})`}
+              </button>
+            ))}
+          </div>
           {onChangeSpec && (
             <button
               type="button"
@@ -191,9 +194,13 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
                 })
               }
             >
-              {spec.optimizeContinuous !== false
-                ? "⚡ Auto-Size"
-                : "Fixed Size"}
+              {spec.optimizeContinuous !== false ? (
+                <>
+                  <Zap size={11} /> Auto-Size
+                </>
+              ) : (
+                "Fixed Size"
+              )}
             </button>
           )}
         </div>
@@ -231,10 +238,31 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
             y={padT}
             width={plotW}
             height={plotH}
-            fill="rgba(15, 23, 42, 0.35)"
-            stroke="rgba(148, 163, 184, 0.2)"
-            rx="3"
+            fill="rgba(7, 10, 16, 0.55)"
+            stroke="rgba(148, 163, 184, 0.14)"
+            rx="4"
           />
+          {/* Ultra-faint instrument gridlines */}
+          {[0.25, 0.5, 0.75].map((f) => (
+            <g key={f}>
+              <line
+                x1={padL}
+                y1={padT + plotH * f}
+                x2={padL + plotW}
+                y2={padT + plotH * f}
+                stroke="rgba(148, 163, 184, 0.06)"
+                strokeWidth="1"
+              />
+              <line
+                x1={padL + plotW * f}
+                y1={padT}
+                x2={padL + plotW * f}
+                y2={padT + plotH}
+                stroke="rgba(148, 163, 184, 0.06)"
+                strokeWidth="1"
+              />
+            </g>
+          ))}
 
           {/* Pareto Frontier Line */}
           {paretoPts.length >= 2 && (
@@ -269,14 +297,25 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
                 onClick={() => previewRow(r)}
               >
                 {r.pass ? (
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    r={isHover ? 6 : r.pareto ? 4.8 : 3.6}
-                    fill={color}
-                    stroke={isHover ? "#f8fafc" : "rgba(15, 23, 42, 0.85)"}
-                    strokeWidth={isHover ? 1.8 : 1.1}
-                  />
+                  <>
+                    {(r.pareto || isHover) && (
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={isHover ? 11 : 8.5}
+                        fill={color}
+                        opacity={isHover ? 0.24 : 0.16}
+                      />
+                    )}
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={isHover ? 5.8 : r.pareto ? 4.6 : 3.4}
+                      fill={color}
+                      stroke={isHover ? "#f8fafc" : "rgba(11, 14, 19, 0.9)"}
+                      strokeWidth={isHover ? 1.8 : 1.2}
+                    />
+                  </>
                 ) : (
                   <g stroke={color} strokeWidth={isHover ? 2 : 1.5}>
                     <line

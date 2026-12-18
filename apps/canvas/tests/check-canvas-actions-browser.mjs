@@ -344,7 +344,7 @@ try {
     );
     await expect(page.locator(".cs-group-head")).toHaveCSS(
       "background-color",
-      "rgb(53, 60, 72)",
+      "rgb(18, 22, 31)",
     );
     expect((await saved()).page.regions).toEqual(beforeGroup.regions);
     await expect(page.locator('[data-result-for="P"]')).toContainText("60 W");

@@ -2562,15 +2562,21 @@ export default function Regions({
             ]),
         viewport = canvas.current;
       if (!bounds || !viewport) return;
-      const z = Math.max(
-        0.1,
-        Math.min(
-          1,
-          (viewport.clientWidth - 120) / bounds.width,
-          (viewport.clientHeight - 160) / bounds.height,
-        ),
-      );
-      navigation.frame(z, bounds.x * z - 60, bounds.y * z - 110);
+      const dockReserve =
+          (causalTarget || jointSolverOpen || inspectorOpen) &&
+          viewport.clientWidth > 760
+            ? 428
+            : 0,
+        usableWidth = Math.max(240, viewport.clientWidth - dockReserve),
+        z = Math.max(
+          0.1,
+          Math.min(
+            1,
+            (usableWidth - 96) / bounds.width,
+            (viewport.clientHeight - 152) / bounds.height,
+          ),
+        );
+      navigation.frame(z, bounds.x * z - 48, bounds.y * z - 104);
     });
   };
   const fitSelection = (ids: readonly string[], compare = false) => {
@@ -2578,18 +2584,24 @@ export default function Regions({
     if (!viewport?.clientWidth || !viewport.clientHeight) return;
     const bounds = frameBounds(readCanvasFrames(new Set(ids)));
     if (!bounds) return;
+    const dockReserve =
+      (causalTarget || jointSolverOpen || inspectorOpen) &&
+      viewport.clientWidth > 760
+        ? 428
+        : 0;
+    const usableWidth = Math.max(240, viewport.clientWidth - dockReserve);
     const z = Math.max(
       0.1,
       Math.min(
         compare ? zoom : 2,
-        (viewport.clientWidth - 120) / bounds.width,
+        (usableWidth - 120) / bounds.width,
         (viewport.clientHeight - 120) / bounds.height,
       ),
     );
     if (compare && z < 0.6) return;
     navigation.frame(
       z,
-      (bounds.x + bounds.width / 2) * z - viewport.clientWidth / 2,
+      (bounds.x + bounds.width / 2) * z - usableWidth / 2,
       (bounds.y + bounds.height / 2) * z - viewport.clientHeight / 2,
     );
     return true;
@@ -2939,7 +2951,7 @@ export default function Regions({
       event.preventDefault();
       paletteOpen("slash");
     }
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && !event.defaultPrevented) {
       if (session.foundation.preview()) {
         session.cancelPreview();
         return;
@@ -5758,6 +5770,10 @@ export default function Regions({
     open: boolean;
     at: { x: number; y: number };
   }>({ open: false, at: { x: 400, y: 240 } });
+  const fitAllRef = useRef(fitAll);
+  fitAllRef.current = fitAll;
+  const revealCommandObjectRef = useRef(revealCommandObject);
+  revealCommandObjectRef.current = revealCommandObject;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = document.activeElement as HTMLElement | null;
@@ -5781,17 +5797,17 @@ export default function Regions({
       } else if (e.shiftKey && (e.key === "!" || e.code === "Digit1")) {
         e.preventDefault();
         e.stopPropagation();
-        fitAll();
+        fitAllRef.current();
       } else if (!e.shiftKey && e.key.toLowerCase() === "f") {
         const focusId = canvasSelection[0] ?? selected;
         if (focusId) {
           e.preventDefault();
           e.stopPropagation();
-          revealCommandObject(focusId);
+          revealCommandObjectRef.current(focusId);
         } else {
           e.preventDefault();
           e.stopPropagation();
-          fitAll();
+          fitAllRef.current();
         }
       }
     };
@@ -6066,6 +6082,9 @@ export default function Regions({
       <main
         className={`er-app ${dashboard ? "is-dashboard" : ""} ${actionMenu ? "is-command-open" : ""} ${exploration ? "is-exploring" : ""} ${linkDrag ? "is-linking" : ""}`}
         data-theme={theme}
+        data-inspector-open={
+          causalTarget || jointSolverOpen || inspectorOpen ? "true" : undefined
+        }
         data-workspace={focusWorkspace ? "focus" : "standard"}
         data-density={density.density}
         aria-busy={hierarchy.transitioning}
@@ -10983,6 +11002,9 @@ export default function Regions({
                     const summary = populateStarterWorkbench(session, id);
                     setMessage(
                       `Loaded ${summary}. Undo restores the blank canvas.`,
+                    );
+                    requestAnimationFrame(() =>
+                      requestAnimationFrame(() => fitAllRef.current()),
                     );
                   } catch (err) {
                     setMessage((err as Error).message);

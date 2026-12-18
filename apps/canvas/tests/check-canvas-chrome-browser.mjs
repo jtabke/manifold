@@ -42,7 +42,7 @@ try {
     await expect(app).toHaveAttribute("data-theme", name);
     await expect(app).toHaveCSS(
       "background-color",
-      graphite ? "rgb(45, 51, 63)" : "rgb(24, 23, 28)",
+      graphite ? "rgb(11, 14, 19)" : "rgb(24, 23, 28)",
     );
     const mark = page.locator(".er-brand img");
     await expect(mark).toHaveAttribute("src", logo);
@@ -53,7 +53,7 @@ try {
     );
     await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
       "content",
-      graphite ? "#353c48" : "#222027",
+      graphite ? "#12161f" : "#222027",
     );
   };
   const switchTheme = async (from, to) => {

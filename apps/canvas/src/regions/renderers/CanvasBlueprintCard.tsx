@@ -1,4 +1,5 @@
 import { useContext, useMemo, useRef, useState } from "react";
+import { Zap } from "lucide-react";
 import type { Page } from "../document";
 import {
   evaluateBlueprint,
@@ -749,7 +750,7 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
                 className="cs-fix-chip"
                 onClick={() => onChangeSpec({ ...spec, rotorCount: 2 })}
               >
-                ⚡ Fix: Tilt 2×
+                <Zap size={11} /> Fix: Tilt 2×
               </button>
             )}
             {!data.pass && !boxFit && (
@@ -764,7 +765,7 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
                   })
                 }
               >
-                ⚡ Fit Box ({(ac.totalWidthM + 0.2).toFixed(1)}×
+                <Zap size={11} /> Fit Box ({(ac.totalWidthM + 0.2).toFixed(1)}×
                 {(ac.totalLengthM + 0.2).toFixed(1)} m)
               </button>
             )}

@@ -208,7 +208,11 @@ export function CanvasSearchAnalytics({
             <Sparkles size={13} /> Monte Carlo Yield ·{" "}
             {mc.samples.toLocaleString()} draws
             <small>
-              ⚡ {mc.elapsedMs.toFixed(1)} ms
+              <Zap
+                size={10}
+                style={{ display: "inline", verticalAlign: "-1px" }}
+              />{" "}
+              {mc.elapsedMs.toFixed(1)} ms
               {mc.closedLoop ? " · Closed-loop" : ""}
             </small>
           </span>

@@ -238,8 +238,13 @@ export function useNumberScrub(options: {
           return true;
         }
         if (event.key === "Escape" && port?.scrub) {
+          const wasActive = !!active.current;
           gesture.cancel();
           port.scrub.revert();
+          if (wasActive) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
           return true;
         }
         return false;

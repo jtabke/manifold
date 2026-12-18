@@ -1,9 +1,11 @@
 import { CSV_PAGE_ROWS } from "../csvCapacity";
 import { useContext, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ChartNetwork,
   ChartNoAxesCombined,
   Table2,
+  Target,
   Link2,
   ChevronDown,
   ChevronRight,
@@ -255,7 +257,8 @@ export function DataRegion({
                   setCalibrating((v) => !v);
                 }}
               >
-                🎯 Calibrate
+                <Target size={12} />
+                Calibrate
               </button>
             )}
           </div>
@@ -456,7 +459,7 @@ export function DataRegion({
               </span>
               {calResult.data.marginImpact.some((m) => m.flipped) && (
                 <span className="csv-cal-flip">
-                  ⚠{" "}
+                  <AlertTriangle size={11} />{" "}
                   {calResult.data.marginImpact
                     .filter((m) => m.flipped)
                     .map(

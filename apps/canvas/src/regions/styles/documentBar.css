@@ -169,16 +169,20 @@
   }
 }
 .er-scenario-bar {
-  min-width: 185px;
+  min-width: 0;
   & .er-contexts {
     gap: 2px;
     & > button {
       min-width: 0;
-      padding-inline: 6px;
+      padding-inline: 8px;
+      &:first-child {
+        flex-shrink: 0;
+      }
       & > span {
         overflow: hidden;
         text-overflow: ellipsis;
-        max-width: 110px;
+        max-width: 156px;
+        white-space: nowrap;
       }
       &:has(svg) {
         flex: none;

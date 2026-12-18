@@ -202,7 +202,7 @@ export function CausalLeversPopover({
                         )
                       }
                     >
-                      ⚡ Solve → {lever.solveToPass.formatted} (
+                      <Zap size={11} /> Solve → {lever.solveToPass.formatted} (
                       {lever.solveToPass.deltaPct >= 0 ? "+" : ""}
                       {lever.solveToPass.deltaPct.toFixed(0)}%)
                     </button>
@@ -220,7 +220,7 @@ export function CausalLeversPopover({
             className="cl-joint-link"
             onClick={onOpenJointSolver}
           >
-            ⚡ Open Unified Multi-Constraint Solver (Solve All) →
+            <Zap size={12} /> Open Unified Multi-Constraint Solver (Solve All) →
           </button>
         </div>
       )}

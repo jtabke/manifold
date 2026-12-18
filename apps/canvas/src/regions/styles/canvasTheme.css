@@ -47,34 +47,54 @@
 
 /* White PNGs have their own print palette, independent of CSS load order. */
 .er-app[data-theme="graphite"]:where(:not([data-png-stage="white"])) {
-  --canvas-bg: #2d333f;
-  --canvas-surface: #353c48;
-  --canvas-surface-soft: #424a59;
-  --canvas-text: #eff3fa;
-  --canvas-muted: #b8c2d1;
-  --canvas-border: #505968;
-  --canvas-accent: #95e0e9;
-  --canvas-accent-strong: #266b77;
-  --canvas-accent-tint: #384f5b;
+  --canvas-bg: #0b0e13;
+  --canvas-surface: #12161f;
+  --canvas-surface-soft: #1a202d;
+  --canvas-text: #f1f5f9;
+  --canvas-muted: #8b98ab;
+  --canvas-border: #252e3e;
+  --canvas-accent: #67e8f9;
+  --canvas-accent-strong: #0e7490;
+  --canvas-accent-tint: #132c37;
   --canvas-on-accent: #ffffff;
-  --canvas-warning: #ffc28c;
-  --canvas-warning-tint: #503f36;
-  --canvas-danger: #ffaba6;
-  --canvas-danger-tint: #533b43;
-  --canvas-success: #66eca2;
-  --canvas-success-tint: #28483e;
-  --canvas-shadow: #0c111c50;
-  --canvas-backdrop: #0c121cb8;
-  --graphite-raised: #3b424f;
-  --graphite-green: #2cd474;
+  --canvas-warning: #fbbf24;
+  --canvas-warning-tint: #2d2211;
+  --canvas-danger: #fb7185;
+  --canvas-danger-tint: #2e151d;
+  --canvas-success: #34d399;
+  --canvas-success-tint: #0f2922;
+  --canvas-shadow: #00000080;
+  --canvas-backdrop: #05070bcc;
+  --graphite-raised: #171d29;
+  --graphite-green: #34d399;
   --graphite-halo:
-    0 0 0 1px var(--canvas-accent), 0 0 0 4px #8ddfe91a, 0 0 16px #8ddfe913;
+    0 0 0 1px var(--canvas-accent), 0 0 0 4px #67e8f91c, 0 0 18px #67e8f918;
   --purple: var(--canvas-accent);
   accent-color: var(--canvas-accent);
 
+  & .er-canvas {
+    background-color: var(--canvas-bg);
+    background-image:
+      radial-gradient(
+        circle at 1px 1px,
+        rgba(148, 163, 184, 0.13) 1px,
+        transparent 0
+      ),
+      radial-gradient(
+        ellipse 80% 60% at 50% 0%,
+        rgba(56, 189, 248, 0.045),
+        transparent 70%
+      );
+    background-size:
+      28px 28px,
+      100% 100%;
+    background-attachment: local, fixed;
+  }
+
   &[data-workspace="focus"] {
     & :is(.er-header, .canvas-tabs) {
-      background: var(--canvas-surface);
+      background: color-mix(in srgb, var(--canvas-surface) 84%, transparent);
+      backdrop-filter: blur(22px) saturate(140%);
     }
     & .er-scenario-bar select {
       color: var(--canvas-text);
@@ -84,13 +104,39 @@
     }
   }
   & :is(.lv-head, .assistant-header, .candidate-shelf > header) {
-    background: var(--graphite-raised);
+    background:
+      linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.03),
+        rgba(255, 255, 255, 0)
+      ),
+      var(--graphite-raised);
   }
-  & :is(.lv-card, .canvas-assistant) {
-    border-color: #56606f;
+  & :is(.lv-card, .canvas-assistant, .er-data) {
+    border-color: rgba(148, 163, 184, 0.15);
     box-shadow:
-      inset 0 1px #ffffff06,
-      0 9px 26px #10182726;
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 14px 36px rgba(0, 0, 0, 0.48),
+      0 2px 6px rgba(0, 0, 0, 0.28);
+  }
+  & .er-header {
+    background: rgba(15, 19, 27, 0.84);
+    backdrop-filter: blur(22px) saturate(145%);
+    border-bottom-color: rgba(148, 163, 184, 0.13);
+    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+  }
+  & .canvas-tabs {
+    background: rgba(15, 19, 27, 0.88);
+    backdrop-filter: blur(22px) saturate(145%);
+    border-top-color: rgba(148, 163, 184, 0.13);
+  }
+  & .er-command-panel {
+    background: rgba(18, 22, 31, 0.94);
+    backdrop-filter: blur(22px) saturate(145%);
+    border-color: rgba(148, 163, 184, 0.16);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 20px 50px rgba(0, 0, 0, 0.6);
   }
   & .candidate-shelf {
     box-shadow: 0 -6px 22px #10182721;
