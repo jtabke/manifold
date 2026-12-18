@@ -161,6 +161,7 @@ export function runMonteCarloYield(
   // Find explicit constraint limit on objective if present, else request.limits
   let goalTargetBase: number | null =
     request.limits[metricId] !== undefined ? request.limits[metricId] : null;
+  let targetIsUpper = !higherIsBetter;
   if (goalTargetBase === null) {
     for (const reqId of space.requirements) {
       const c = p.solved.constraints.get(reqId);
@@ -170,6 +171,8 @@ export function runMonteCarloYield(
         Number.isFinite(c.bound.value)
       ) {
         goalTargetBase = c.bound.value;
+        targetIsUpper =
+          c.statement.relation === "<=" || c.statement.relation === "<";
         break;
       }
     }
@@ -254,7 +257,7 @@ export function runMonteCarloYield(
       }
 
       if (compiled && kernel && metricReg !== undefined) {
-        let worstVal = higherIsBetter ? Infinity : -Infinity;
+        let worstVal = targetIsUpper ? -Infinity : Infinity;
         let allPass = true;
         let diverged = false;
 
@@ -273,7 +276,7 @@ export function runMonteCarloYield(
             allPass = false;
             continue;
           }
-          if (higherIsBetter ? mVal < worstVal : mVal > worstVal) {
+          if (targetIsUpper ? mVal > worstVal : mVal < worstVal) {
             worstVal = mVal;
           }
           for (let ri = 0; ri < reqChecks.length; ri++) {
@@ -293,7 +296,7 @@ export function runMonteCarloYield(
             if (!pass) allPass = false;
           }
           if (goalTargetBase !== null) {
-            if (higherIsBetter ? mVal < goalTargetBase : mVal > goalTargetBase)
+            if (targetIsUpper ? mVal > goalTargetBase : mVal < goalTargetBase)
               allPass = false;
           }
         }
@@ -333,7 +336,7 @@ export function runMonteCarloYield(
           const ok =
             res.point.pass === true &&
             (goalTargetBase === null ||
-              (higherIsBetter ? sc >= goalTargetBase : sc <= goalTargetBase));
+              (targetIsUpper ? sc <= goalTargetBase : sc >= goalTargetBase));
           if (ok) passCount++;
           if (recordDetails) {
             drawValues.push(disp);
@@ -360,9 +363,9 @@ export function runMonteCarloYield(
       stdDev !== null &&
       stdDev > 1e-12 &&
       goalTargetDisplay !== null
-        ? (higherIsBetter
-            ? mean - goalTargetDisplay
-            : goalTargetDisplay - mean) /
+        ? (targetIsUpper
+            ? goalTargetDisplay - mean
+            : mean - goalTargetDisplay) /
           (3 * stdDev)
         : null;
 

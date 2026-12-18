@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="#run-locally">Run locally</a> ·
+  <a href="#multi-objective-optimization-pareto-frontiers--monte-carlo-yield">Pareto & Margins</a> ·
   <a href="#direct-manipulation-2d-cad--live-transient-odes">2D CAD & ODEs</a> ·
   <a href="#discrete-ots-bom-synthesis--pareto-frontiers">BOM Synthesis</a> ·
   <a href="docs/README.md">Guides & Docs</a> ·
@@ -38,6 +39,16 @@ npm run dev
 ```
 
 Open [Manifold](http://127.0.0.1:58311/). Pick any built-in starter workbench (`1U Power Inverter`, `eVTOL / Drone Trade`, `2-Stage Rocket Δv`, or `Drive + Spar CAD`) to explore immediately, or click any blank spot on the canvas and start typing equations with units. No AI credentials or cloud accounts are required. If startup fails, run `npm run doctor` or see the [development guide](docs/development/README.md).
+
+---
+
+## Multi-objective optimization, Pareto frontiers & Monte Carlo yield
+
+Optimizing straight to a deterministic limit often leaves you sitting on a **50% manufacturing yield cliff**. Manifold's live **Design Space** card pairs an N-D multi-variable optimizer with **automatic Pareto frontier & knee-point discovery**, ranked **sensitivity tornadoes & margin budgets**, and a compiled **2,000-draw Monte Carlo yield & Cpk engine** running in ~8 ms right in the browser.
+
+Watch a single click optimize to the `95°C` boundary (`51.5%` yield, `Cpk 0.00`), run **`Find Frontier`** to expose the trade-off against worst-case check margin, click the **`Balanced knee`** diamond to recover **`10/10` unified gates** (`+37.6` margin), inspect dominant sensitivity drivers (`r_ds`, `w_sink`, `i_load`), and verify **`100.0%` Pass Yield (`Cpk 7.33`)**.
+
+![Running the N-D optimizer, diagnosing 51.5% yield at the limit cliff with 2,000-draw Monte Carlo, solving the multi-objective Pareto frontier, selecting the Balanced knee for 10/10 gates, inspecting the Tornado sensitivity drivers, and verifying 100% Pass Yield and Cpk 7.33.](docs/images/multi-objective-pareto-margins.gif)
 
 ---
 
