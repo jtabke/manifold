@@ -434,6 +434,11 @@ const CausalLeversPopover = lazy(() =>
     default: m.CausalLeversPopover,
   })),
 );
+const JointSolverPanel = lazy(() =>
+  import("../renderers/JointSolverPanel").then((m) => ({
+    default: m.JointSolverPanel,
+  })),
+);
 
 export default function Regions({
   initial,
@@ -612,6 +617,7 @@ export default function Regions({
     inputs: Record<string, number>;
   }>();
   const [causalTarget, setCausalTarget] = useState<string>();
+  const [jointSolverOpen, setJointSolverOpen] = useState(false);
   const canvasProbes = useRef(new Map<string, CanvasLink>());
   const searches = useRef(new Map<string, Map<string, LiveAttention>>());
   const activePanel = useRef(new Map<string, string>());
@@ -6897,18 +6903,14 @@ export default function Regions({
                               : "idle"
                         }
                         disabled={!page.regions.length}
-                        title="Add 2D CAD Blueprint, Chained Mission, or Decision Matrix"
-                        onClick={() =>
-                          setAddPalette({
-                            open: true,
-                            at: {
-                              x: Math.round(window.innerWidth / 2),
-                              y: Math.round(window.innerHeight / 2 - 60),
-                            },
-                          })
-                        }
+                        data-open-joint-solver=""
+                        title="Open Unified Multi-Domain Joint Solver (Math + 2D Clearances + Transient ODEs + Corners)"
+                        onClick={() => {
+                          setCausalTarget(undefined);
+                          setJointSolverOpen((v) => !v);
+                        }}
                       >
-                        <span>3</span> Verify
+                        <span>3</span> Solve All
                       </button>
                       <span className="wf-sep" aria-hidden="true">
                         ›
@@ -10780,6 +10782,24 @@ export default function Regions({
                   source,
                   inputs: { ...(prev?.inputs ?? {}), [inputId]: value },
                 }))
+              }
+              onOpenJointSolver={() => {
+                setCausalTarget(undefined);
+                setJointSolverOpen(true);
+              }}
+            />
+          </Suspense>
+        )}
+        {jointSolverOpen && (
+          <Suspense fallback={null}>
+            <JointSolverPanel
+              page={page}
+              onClose={() => setJointSolverOpen(false)}
+              onPreviewInputs={(source, inputs) =>
+                setLiveTrial({ source, inputs })
+              }
+              onCommitInputs={(inputs, label) =>
+                commitWorksheetInputs(inputs, label)
               }
             />
           </Suspense>

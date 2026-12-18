@@ -357,6 +357,74 @@ export function canvasTools(
               allScenarios: { type: "boolean" },
             },
           },
+          jointSolve: {
+            description:
+              "Unified multi-domain Levenberg-Marquardt joint inverse solver across ALL active worksheet constraints, 2D Blueprint clearances, State-Space/Mission ODE transient limits, and operating corners. Pass true for automatic defaults, or an options object. Returns a minimum-displacement feasible input vector when solvable, or Irreducible Infeasible Set (IIS) contradicting constraint pairs and exact technology breakthrough thresholds when a physical wall is hit.",
+            anyOf: [
+              { const: true },
+              {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  inputIds: {
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 10,
+                    items: { type: "string", minLength: 1, maxLength: 160 },
+                  },
+                  includeGeometry: { type: "boolean" },
+                  includeTransient: { type: "boolean" },
+                  allScenarios: { type: "boolean" },
+                  boundsScale: { type: "number", minimum: 1.05, maximum: 25 },
+                  bounds: {
+                    type: "object",
+                    additionalProperties: {
+                      type: "array",
+                      minItems: 2,
+                      maxItems: 2,
+                      items: { type: "number" },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+          calibrate: {
+            type: "object",
+            additionalProperties: false,
+            required: [
+              "datasetId",
+              "xColumn",
+              "yColumn",
+              "inputId",
+              "outputId",
+            ],
+            description:
+              "Test-Data Assimilation ('Calibrate to Reality'): fits 1–4 physical worksheet parameters to measured CSV telemetry via compiled Float64 Levenberg-Marquardt nonlinear least squares, returning before/after RMSE & R², calibrated parameter values, residuals, and any constraint/clearance/transient margin flips.",
+            properties: {
+              datasetId: { type: "string", minLength: 1, maxLength: 160 },
+              xColumn: {
+                anyOf: [
+                  { type: "integer", minimum: 0 },
+                  { type: "string", minLength: 1, maxLength: 160 },
+                ],
+              },
+              yColumn: {
+                anyOf: [
+                  { type: "integer", minimum: 0 },
+                  { type: "string", minLength: 1, maxLength: 160 },
+                ],
+              },
+              inputId: { type: "string", minLength: 1, maxLength: 160 },
+              outputId: { type: "string", minLength: 1, maxLength: 160 },
+              fitInputIds: {
+                type: "array",
+                minItems: 1,
+                maxItems: 4,
+                items: { type: "string", minLength: 1, maxLength: 160 },
+              },
+            },
+          },
           architecture: architectureQuerySchema,
           worksheetComponents: {
             const: true,

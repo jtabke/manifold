@@ -1,5 +1,5 @@
 import { CSV_PAGE_ROWS } from "../csvCapacity";
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import {
   ChartNetwork,
   ChartNoAxesCombined,
@@ -8,6 +8,13 @@ import {
   ChevronDown,
   ChevronRight,
 } from "lucide-react";
+import type { Page } from "../document";
+import {
+  calibrateModelToCsv,
+  type ModelCalibrationResult,
+} from "../modelCalibration";
+import { project } from "../worksheetProjection";
+import { SearchActions } from "./CanvasSearch";
 import { readCsv, numericCell, type CsvData } from "../dataSources";
 import { selectionKind, type DataSelection } from "../dataFeedback";
 import { CsvChart } from "./CsvChart";
@@ -34,6 +41,7 @@ export function DataRegion({
   toggleCollapsed,
   trace,
   navigating,
+  page,
   curveInputs,
   onFitCurve,
 }: {
@@ -50,6 +58,7 @@ export function DataRegion({
   toggleCollapsed: () => void;
   trace?: () => void;
   navigating?: boolean;
+  page?: Page;
   curveInputs?: { id: string; label: string }[];
   onFitCurve?: (req: {
     xColumn: number;
@@ -73,9 +82,36 @@ export function DataRegion({
     selection?.dataset === dataset
       ? selection
       : { dataset, rows: [], columns: [], kind: "series" as const };
+  const actions = useContext(SearchActions);
   const [editing, edit] = useState<{ version: unknown }>();
   const [tableVisible, showTable] = useState(false);
   const [fitting, setFitting] = useState(false);
+  const [calibrating, setCalibrating] = useState(false);
+  const [calOutput, setCalOutput] = useState<string>("");
+  const [calResult, setCalResult] = useState<{
+    data: ModelCalibrationResult | null;
+    error: string;
+  } | null>(null);
+  const calOutputs = useMemo(() => {
+    if (!page) return [];
+    const proj = project(page);
+    return page.regions
+      .filter(
+        (r) =>
+          proj.kinds[r.id] === "equation" &&
+          !proj.errors.has(r.id) &&
+          proj.statements.get(r.id)?.name,
+      )
+      .map((r) => ({ id: r.id, label: proj.statements.get(r.id)!.name }));
+  }, [page]);
+  useEffect(() => {
+    if (
+      calOutputs.length &&
+      (!calOutput || !calOutputs.some((o) => o.id === calOutput))
+    ) {
+      setCalOutput(calOutputs[0].id);
+    }
+  }, [calOutputs, calOutput]);
   const numericCols = useMemo(
     () =>
       table.headers
@@ -195,10 +231,31 @@ export function DataRegion({
                     setFitX(picked.columns[0]);
                     setFitY(picked.columns[1]);
                   }
+                  setCalibrating(false);
                   setFitting((v) => !v);
                 }}
               >
                 ƒ(x) Fit curve
+              </button>
+            )}
+            {page && numericCols.length >= 2 && calOutputs.length > 0 && (
+              <button
+                type="button"
+                className="csv-fit-curve-btn"
+                data-csv-calibrate=""
+                aria-expanded={calibrating}
+                title="Calibrate physical worksheet parameters to measured CSV data via compiled Levenberg-Marquardt least squares"
+                onClick={() => {
+                  if (!calibrating && picked.columns.length >= 2) {
+                    setFitX(picked.columns[0]);
+                    setFitY(picked.columns[1]);
+                  }
+                  setFitting(false);
+                  setCalResult(null);
+                  setCalibrating((v) => !v);
+                }}
+              >
+                🎯 Calibrate
               </button>
             )}
           </div>
@@ -286,6 +343,161 @@ export function DataRegion({
           </button>
           {!curveInputs?.length && (
             <small>Define a numeric variable first (e.g. v = 20 m/s)</small>
+          )}
+        </div>
+      )}
+      {calibrating && !collapsed && page && (
+        <div
+          className="csv-fit-bar csv-cal-bar"
+          role="group"
+          aria-label="Calibrate physical model to CSV test data"
+          data-csv-calibrate-bar=""
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <label>
+            X
+            <select
+              aria-label="Calibration X column"
+              value={fitX}
+              onChange={(e) => setFitX(Number(e.target.value))}
+            >
+              {numericCols.map((c) => (
+                <option key={c} value={c}>
+                  {table.headers[c]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Y
+            <select
+              aria-label="Calibration Y column"
+              value={fitY}
+              onChange={(e) => setFitY(Number(e.target.value))}
+            >
+              {numericCols.map((c) => (
+                <option key={c} value={c}>
+                  {table.headers[c]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Sweep
+            <select
+              aria-label="Calibration swept input"
+              value={fitInput}
+              onChange={(e) => setFitInput(e.target.value)}
+            >
+              {(curveInputs ?? []).map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Model Y
+            <select
+              aria-label="Calibration predicted equation"
+              value={calOutput}
+              onChange={(e) => setCalOutput(e.target.value)}
+            >
+              {calOutputs.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="csv-fit-apply"
+            data-csv-calibrate-run=""
+            disabled={!fitInput || !calOutput || fitX === fitY}
+            onClick={() => {
+              try {
+                const res = calibrateModelToCsv(page, {
+                  datasetId: dataset,
+                  xColumn: fitX,
+                  yColumn: fitY,
+                  inputId: fitInput,
+                  outputId: calOutput,
+                });
+                setCalResult({ data: res, error: "" });
+              } catch (err) {
+                setCalResult({ data: null, error: (err as Error).message });
+              }
+            }}
+          >
+            Fit model
+          </button>
+          {calResult?.error && (
+            <small className="csv-cal-err">{calResult.error}</small>
+          )}
+          {calResult?.data && (
+            <div className="csv-cal-summary" data-csv-calibrate-result="">
+              <span>
+                RMSE{" "}
+                <b>
+                  {calResult.data.beforeRmse.toPrecision(3)} →{" "}
+                  {calResult.data.afterRmse.toPrecision(3)}
+                </b>{" "}
+                {calResult.data.outputUnit} · R²{" "}
+                <b>{calResult.data.afterR2.toFixed(3)}</b>
+              </span>
+              <span className="csv-cal-params">
+                {calResult.data.parameters
+                  .map(
+                    (pr) =>
+                      `${pr.name}: ${pr.displayBefore.toPrecision(3)}→${pr.displayAfter.toPrecision(3)}${pr.unit ? " " + pr.unit : ""}`,
+                  )
+                  .join(" · ")}
+              </span>
+              {calResult.data.marginImpact.some((m) => m.flipped) && (
+                <span className="csv-cal-flip">
+                  ⚠{" "}
+                  {calResult.data.marginImpact
+                    .filter((m) => m.flipped)
+                    .map(
+                      (m) =>
+                        `${m.label} (${m.beforePass ? "Pass→FAIL" : "Fail→PASS"})`,
+                    )
+                    .join(", ")}
+                </span>
+              )}
+              <div className="csv-cal-acts">
+                {actions?.broadcastTrial && (
+                  <button
+                    type="button"
+                    className="cs-synth-btn"
+                    onClick={() =>
+                      actions.broadcastTrial?.({
+                        source: `Calibrated to ${data.name}`,
+                        inputs: calResult.data!.inputs,
+                      })
+                    }
+                  >
+                    Preview
+                  </button>
+                )}
+                {actions?.commitInputs && (
+                  <button
+                    type="button"
+                    className="cs-synth-btn cs-synth-btn-commit"
+                    onClick={() => {
+                      actions.commitInputs?.(
+                        calResult.data!.inputs,
+                        `Calibrated to ${data.name}`,
+                      );
+                      setCalibrating(false);
+                    }}
+                  >
+                    Commit
+                  </button>
+                )}
+              </div>
+            </div>
           )}
         </div>
       )}

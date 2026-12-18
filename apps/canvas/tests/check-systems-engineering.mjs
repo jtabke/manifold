@@ -1772,9 +1772,166 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
     }),
   );
 
+  // --- Section 15: Unified Multi-Domain BOM Synthesizer (Geometry + Transient Gates) ---
+  assert(
+    synInsp.unifiedGates &&
+      synInsp.unifiedGates.geometry >= 2 &&
+      synInsp.unifiedGates.transient >= 2,
+    `Expected unifiedGates enforcing 2D + ODE checks, got ${JSON.stringify(synInsp.unifiedGates)}`,
+  );
+
+  // --- Section 16: Joint Multi-Constraint Inverse Solver + Contradiction (IIS) & Breakthroughs ---
+  // Set Hot-Ambient corner to 58°C (fails transient Peak Surge > 95°C at baseline r_ds=8mΩ, w_sink=80mm,
+  // but is jointly solvable by improving r_ds + w_sink while respecting the 2D Fan Gap!)
+  session.switchContext("original");
+  assert.equal(session.write(sinkWId, "w_sink = 80 mm").ok, true);
+  session.switchContext(hotId);
+  assert.equal(session.write(tAmbId, "t_amb = 58").ok, true);
+  assert.equal(session.write(sinkWId, "w_sink = 80 mm").ok, true);
+  session.switchContext("original");
+
+  // 16a. Multi-variable Joint Solve across Math + 2D Clearances + Transient ODE + Both Corners!
+  const jointOk = call("inspect_canvas", {
+    jointSolve: {
+      inputIds: [sinkWId, rdsId, rthBaseId],
+      includeGeometry: true,
+      includeTransient: true,
+      allScenarios: true,
+      boundsScale: 3.5,
+    },
+  }).jointSolve;
+  assert.equal(
+    jointOk.solved,
+    true,
+    `Expected joint multi-domain solver to find feasible vector, got status=${jointOk.status}`,
+  );
+  assert.equal(
+    jointOk.afterPassCount,
+    jointOk.totalGates,
+    "All unified Math + 2D + ODE + corner gates must pass at joint solution",
+  );
+  assert(
+    jointOk.counts.geometry >= 2 &&
+      jointOk.counts.transient >= 2 &&
+      jointOk.counts.scenarios === 2,
+  );
+
+  // 16b. Physical Wall -> IIS Contradiction & Breakthrough Threshold Detection!
+  // Raise Hot-Ambient to 78°C and allow ONLY w_sink inside [70mm, 130mm]:
+  // thermal requires w_sink >= 108mm while 2D Fan Gap (>= 10mm) requires w_sink <= 94mm -> true physical contradiction!
+  session.switchContext(hotId);
+  assert.equal(session.write(tAmbId, "t_amb = 78").ok, true);
+  session.switchContext("original");
+  const jointWall = call("inspect_canvas", {
+    jointSolve: {
+      inputIds: [sinkWId],
+      includeGeometry: true,
+      includeTransient: false,
+      allScenarios: true,
+      bounds: { [sinkWId]: [0.07, 0.13] },
+    },
+  }).jointSolve;
+  assert.equal(
+    jointWall.status,
+    "infeasible",
+    "Tight heatsink-only trade against Hot-Ambient + Fan Gap must hit a physical wall",
+  );
+  assert(
+    jointWall.contradictions.length >= 1,
+    "Physical wall must detect at least one opposing IIS constraint pair",
+  );
+  assert(
+    jointWall.contradictions[0].cosine < -0.5,
+    `Expected strong negative cosine for opposing constraints, got ${jointWall.contradictions[0].cosine}`,
+  );
+  assert(
+    jointWall.breakthroughs.length >= 1,
+    "Physical wall must report exact technology breakthrough thresholds",
+  );
+  // Reject invalid jointSolve arguments
+  assert.throws(() =>
+    call("inspect_canvas", { jointSolve: { boundsScale: 0.5 } }),
+  );
+  assert.throws(() =>
+    call("inspect_canvas", { jointSolve: { bounds: { [sinkWId]: [10, 5] } } }),
+  );
+
+  // --- Section 17: Compiled Test-Data Assimilation ("Calibrate to Reality") ---
+  // Generate synthetic bench test measurements with hidden degraded hardware:
+  // true r_ds = 0.0125 ohm (vs nominal 0.008) and true r_th_base = 0.72 K/W (vs nominal 0.55)
+  const benchRows = ["i_load,t_meas"];
+  for (const iVal of [20, 35, 50, 65, 80]) {
+    const pTrue = iVal * iVal * 0.0125 + 8;
+    const tTrue = 25 + pTrue * 0.72;
+    benchRows.push(`${iVal},${tTrue.toFixed(3)}`);
+  }
+  const benchCsvId = session.importData(
+    "Bench Thermal Telemetry",
+    benchRows.join("\n"),
+    { x: 640, y: 860 },
+  );
+
+  const calRes = call("inspect_canvas", {
+    calibrate: {
+      datasetId: benchCsvId,
+      xColumn: "i_load",
+      yColumn: "t_meas",
+      inputId: iLoadId,
+      outputId: tJuncId,
+      fitInputIds: [rdsId, rthBaseId],
+    },
+  }).calibrate;
+  assert.equal(
+    calRes.compiled,
+    true,
+    "Calibration must use compiled Float64 dual-number kernel",
+  );
+  assert(
+    calRes.afterRmse < 0.2 && calRes.afterRmse < calRes.beforeRmse * 0.05,
+    `Expected massive RMSE reduction: before=${calRes.beforeRmse}, after=${calRes.afterRmse}`,
+  );
+  assert(calRes.afterR2 > 0.999, `Expected R² > 0.999, got ${calRes.afterR2}`);
+  const calRds = calRes.parameters.find((p) => p.id === rdsId);
+  const calRth = calRes.parameters.find((p) => p.id === rthBaseId);
+  assert(
+    calRds && Math.abs(calRds.after - 0.0125) < 0.001,
+    `Expected calibrated r_ds ~0.0125, got ${calRds?.after}`,
+  );
+  assert(
+    calRth && Math.abs(calRth.after - 0.72) < 0.04,
+    `Expected calibrated r_th_base ~0.72, got ${calRth?.after}`,
+  );
+  assert(
+    calRes.marginImpact.length > 0,
+    "Expected post-calibration margin shift analysis",
+  );
+  // Reject invalid calibrate requests
+  assert.throws(() =>
+    call("inspect_canvas", {
+      calibrate: {
+        datasetId: benchCsvId,
+        xColumn: 0,
+        yColumn: 0,
+        inputId: iLoadId,
+        outputId: tJuncId,
+      },
+    }),
+  );
+  assert.throws(() =>
+    call("inspect_canvas", {
+      calibrate: {
+        datasetId: rdsId, // not a CSV
+        xColumn: 0,
+        yColumn: 1,
+        inputId: iLoadId,
+        outputId: tJuncId,
+      },
+    }),
+  );
+
   assistant.end("generic-pillars");
 }
 
 console.log(
-  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, scoped physics block library, side-by-side duplication, auto-tidy, compiled Monte Carlo yield, empirical interp/clamp curves, parametric 2D blueprint [aircraft/beam/declarative], generic state-space duty-cycle ODE + export sync, discrete-catalog × continuous BOM synthesizer, live probe broadcast overrides, CSV-to-interp generator, starter workbenches, 1-click quickDesignSpace, compiled auto-diff causal levers & worst-corner solve-to-pass, and full agent parity).",
+  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, scoped physics block library, side-by-side duplication, auto-tidy, compiled Monte Carlo yield, empirical interp/clamp curves, parametric 2D blueprint [aircraft/beam/declarative], generic state-space duty-cycle ODE + export sync, discrete-catalog × continuous BOM synthesizer with unified 2D+ODE gates, multi-domain joint inverse solver + IIS contradiction & breakthrough detector, compiled test-data model calibration, live probe broadcast overrides, CSV-to-interp generator, starter workbenches, 1-click quickDesignSpace, compiled auto-diff causal levers & worst-corner solve-to-pass, and full agent parity).",
 );

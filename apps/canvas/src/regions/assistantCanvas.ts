@@ -35,6 +35,8 @@ import {
 } from "./assistantLiveViews.ts";
 import { solveSizingClosure } from "./sizingClosure.ts";
 import { analyzeCausalLevers } from "./causalLevers.ts";
+import { solveJointSystem } from "./jointSolver.ts";
+import { calibrateModelToCsv } from "./modelCalibration.ts";
 import { listPhysicsBlocks } from "./physicsLibrary.ts";
 import {
   branchSearch,
@@ -2183,6 +2185,8 @@ export function summarizeCanvas(
     "closures",
     "physicsLibrary",
     "causalLevers",
+    "jointSolve",
+    "calibrate",
     "relatedTo",
     "goal",
     "investigation",
@@ -2505,6 +2509,119 @@ export function summarizeCanvas(
       ...(request.limit !== undefined ? { limit: request.limit } : {}),
       ...(request.allScenarios !== undefined
         ? { allScenarios: request.allScenarios }
+        : {}),
+    });
+  }
+  let jointSolve;
+  if (Object.hasOwn(options, "jointSolve")) {
+    if (options.jointSolve === true) {
+      jointSolve = solveJointSystem(session.state, {});
+    } else {
+      const request = object(options.jointSolve);
+      fields(request, [
+        "inputIds",
+        "includeGeometry",
+        "includeTransient",
+        "allScenarios",
+        "boundsScale",
+        "bounds",
+      ]);
+      if (
+        request.inputIds !== undefined &&
+        (!Array.isArray(request.inputIds) ||
+          request.inputIds.some((id) => typeof id !== "string" || !id.trim()))
+      )
+        throw Error(
+          "Provide an array of valid input region IDs for jointSolve.inputIds.",
+        );
+      for (const flag of [
+        "includeGeometry",
+        "includeTransient",
+        "allScenarios",
+      ] as const) {
+        if (request[flag] !== undefined && typeof request[flag] !== "boolean")
+          throw Error(`Use true or false for jointSolve.${flag}.`);
+      }
+      if (
+        request.boundsScale !== undefined &&
+        (typeof request.boundsScale !== "number" ||
+          !Number.isFinite(request.boundsScale))
+      )
+        throw Error("Use a finite number for jointSolve.boundsScale.");
+      let bounds: Record<string, [number, number]> | undefined;
+      if (request.bounds !== undefined) {
+        const rawBounds = object(request.bounds);
+        bounds = {};
+        for (const [k, v] of Object.entries(rawBounds)) {
+          if (
+            !Array.isArray(v) ||
+            v.length !== 2 ||
+            typeof v[0] !== "number" ||
+            typeof v[1] !== "number" ||
+            !Number.isFinite(v[0]) ||
+            !Number.isFinite(v[1]) ||
+            v[0] >= v[1]
+          )
+            throw Error(
+              `Use an increasing [min, max] numeric pair for jointSolve.bounds.${k}.`,
+            );
+          bounds[k] = [v[0], v[1]];
+        }
+      }
+      jointSolve = solveJointSystem(session.state, {
+        ...(request.inputIds !== undefined
+          ? { inputIds: request.inputIds as string[] }
+          : {}),
+        ...(request.includeGeometry !== undefined
+          ? { includeGeometry: request.includeGeometry as boolean }
+          : {}),
+        ...(request.includeTransient !== undefined
+          ? { includeTransient: request.includeTransient as boolean }
+          : {}),
+        ...(request.allScenarios !== undefined
+          ? { allScenarios: request.allScenarios as boolean }
+          : {}),
+        ...(request.boundsScale !== undefined
+          ? { boundsScale: request.boundsScale as number }
+          : {}),
+        ...(bounds ? { bounds } : {}),
+      });
+    }
+  }
+  let calibrate;
+  if (Object.hasOwn(options, "calibrate")) {
+    const request = object(options.calibrate);
+    fields(request, [
+      "datasetId",
+      "xColumn",
+      "yColumn",
+      "inputId",
+      "outputId",
+      "fitInputIds",
+    ]);
+    const validCol = (v: unknown, name: string): number | string => {
+      if (typeof v === "number" && Number.isInteger(v) && v >= 0) return v;
+      if (typeof v === "string" && v.trim()) return v;
+      throw Error(
+        `Use a zero-based column index or header string for calibrate.${name}.`,
+      );
+    };
+    if (
+      request.fitInputIds !== undefined &&
+      (!Array.isArray(request.fitInputIds) ||
+        request.fitInputIds.length < 1 ||
+        request.fitInputIds.length > 4 ||
+        request.fitInputIds.some((id) => typeof id !== "string" || !id.trim()))
+    )
+      throw Error("Provide 1–4 valid region IDs for calibrate.fitInputIds.");
+    calibrate = calibrateModelToCsv(session.state, {
+      datasetId: text(request.datasetId),
+      xColumn: validCol(request.xColumn, "xColumn"),
+      yColumn: validCol(request.yColumn, "yColumn"),
+      inputId: text(request.inputId),
+      outputId: text(request.outputId),
+      ...(request.fitInputIds !== undefined
+        ? { fitInputIds: request.fitInputIds as string[] }
         : {}),
     });
   }
@@ -3265,6 +3382,8 @@ export function summarizeCanvas(
     ...(closures ? { closures } : {}),
     ...(physicsLibrary ? { physicsLibrary } : {}),
     ...(causalLevers ? { causalLevers } : {}),
+    ...(jointSolve ? { jointSolve } : {}),
+    ...(calibrate ? { calibrate } : {}),
     ...(relations ? { relations } : {}),
     ...(goal ? { goal } : {}),
     ...(investigation

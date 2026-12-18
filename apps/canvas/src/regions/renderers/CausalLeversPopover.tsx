@@ -8,6 +8,7 @@ type Props = {
   targetId: string;
   onClose: () => void;
   onPreviewInput: (source: string, inputId: string, value: number) => void;
+  onOpenJointSolver?: () => void;
 };
 
 function fmtVal(n: number): string {
@@ -29,6 +30,7 @@ export function CausalLeversPopover({
   targetId,
   onClose,
   onPreviewInput,
+  onOpenJointSolver,
 }: Props) {
   const hasMultipleCorners = page.contexts.length > 1;
   const [allScenarios, setAllScenarios] = useState(hasMultipleCorners);
@@ -209,6 +211,17 @@ export function CausalLeversPopover({
               </div>
             );
           })}
+        </div>
+      )}
+      {onOpenJointSolver && (
+        <div className="cl-footer">
+          <button
+            type="button"
+            className="cl-joint-link"
+            onClick={onOpenJointSolver}
+          >
+            ⚡ Open Unified Multi-Constraint Solver (Solve All) →
+          </button>
         </div>
       )}
     </aside>

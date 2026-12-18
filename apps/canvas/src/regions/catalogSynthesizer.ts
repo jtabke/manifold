@@ -15,6 +15,7 @@ import {
   convergeSizingClosures,
 } from "./sizingClosure.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
+import { createUnifiedEvaluator } from "./unifiedSystem.ts";
 import {
   ancestors,
   project,
@@ -37,6 +38,8 @@ export type CatalogSynthesizerSpec = {
   continuousInputIds?: string[];
   requirementIds?: string[];
   optimizeContinuous?: boolean;
+  /** Enforce live 2D Blueprint clearances & State-Space transient ODE limits alongside worksheet checks (default true). */
+  includeLiveConstraints?: boolean;
 };
 
 export type SynthesizedBomRow = {
@@ -58,6 +61,7 @@ export type SynthesizedBomRow = {
   pass: boolean;
   worstMargin: number;
   violatedCount: number;
+  worstGateLabel?: string;
   pareto: boolean;
   rank: number;
 };
@@ -71,6 +75,11 @@ export type CatalogSynthesizerEvaluation = {
   secondaryMode: "min" | "max";
   compiled: boolean;
   closedLoop: boolean;
+  unifiedGates?: {
+    worksheet: number;
+    geometry: number;
+    transient: number;
+  };
   totalCombos: number;
   truncated: boolean;
   feasibleCount: number;
@@ -114,6 +123,7 @@ export function validateSynthesizerSpec(
     "continuousInputIds",
     "requirementIds",
     "optimizeContinuous",
+    "includeLiveConstraints",
   ];
   if (Object.keys(spec).some((k) => !allowed.includes(k)))
     throw Error("Check the synthesizer fields.");
@@ -140,6 +150,11 @@ export function validateSynthesizerSpec(
     typeof spec.optimizeContinuous !== "boolean"
   )
     throw Error("Choose true or false for optimizeContinuous.");
+  if (
+    spec.includeLiveConstraints !== undefined &&
+    typeof spec.includeLiveConstraints !== "boolean"
+  )
+    throw Error("Choose true or false for includeLiveConstraints.");
 
   if (
     !Array.isArray(spec.catalogs) ||
@@ -389,6 +404,21 @@ export function evaluateCatalogSynthesizer(
         ...closures.map((c) => c.loop.targetId),
       ]);
 
+  const liveEval =
+    spec.includeLiveConstraints !== false
+      ? createUnifiedEvaluator(page, {
+          includeGeometry: true,
+          includeTransient: true,
+          allScenarios: false,
+          requirementIds: [], // worksheet reqs already evaluated by compiled kernel
+          sweptIds: allSwept,
+        })
+      : null;
+  const hasLiveGates =
+    !!liveEval &&
+    (liveEval.counts.geometryPanels > 0 || liveEval.counts.transientPanels > 0);
+  let lastLiveCounts = { geometry: 0, transient: 0 };
+
   const evalPoint = (
     inputs: Record<string, number>,
   ): {
@@ -398,18 +428,22 @@ export function evaluateCatalogSynthesizer(
     worstMargin: number;
     violatedCount: number;
     violationSum: number;
+    worstGateLabel?: string;
   } | null => {
+    let objVal: number | null = null;
+    let secVal: number | undefined;
+    let worstMargin = Infinity;
+    let violatedCount = 0;
+    let violationSum = 0;
+    let worstGateLabel: string | undefined;
+
     if (kernel) {
       const res = kernel.evaluate(inputs);
       if (res.diverged) return null;
       const obj = kernel.valueOf(spec.objectiveId);
       if (obj == null || !Number.isFinite(obj)) return null;
-      const secVal = spec.secondaryId
-        ? kernel.valueOf(spec.secondaryId)
-        : undefined;
-      let worstMargin = Infinity;
-      let violatedCount = 0;
-      let violationSum = 0;
+      objVal = obj;
+      secVal = spec.secondaryId ? kernel.valueOf(spec.secondaryId) : undefined;
       for (const cr of kernel.requirements) {
         const subj = res.regs[cr.subjectReg];
         const bnd = res.regs[cr.boundReg];
@@ -418,71 +452,89 @@ export function evaluateCatalogSynthesizer(
         const rawMargin =
           cr.relation === "<=" || cr.relation === "<" ? bnd - subj : subj - bnd;
         const relMargin = rawMargin / scale;
-        worstMargin = Math.min(worstMargin, relMargin);
+        if (relMargin < worstMargin) {
+          worstMargin = relMargin;
+          worstGateLabel = p.texts[cr.id] || p.statements.get(cr.id)?.name;
+        }
         if (rawMargin < 0) {
           violatedCount++;
           violationSum += -relMargin;
         }
       }
-      if (!Number.isFinite(worstMargin)) worstMargin = 1;
-      const secondary =
-        spec.secondaryId && secVal != null && Number.isFinite(secVal)
-          ? secVal
-          : worstMargin;
-      return {
-        objective: obj,
-        secondary,
-        pass: violatedCount === 0,
-        worstMargin,
-        violatedCount,
-        violationSum,
-      };
-    }
+    } else {
+      const qOverrides: Record<string, Quantity> = {};
+      for (const [id, v] of Object.entries(inputs)) {
+        const st = p.statements.get(id);
+        const q = responseQuantity(p, id);
+        if (st && q && Number.isFinite(v))
+          qOverrides[st.name] = { ...q, value: v };
+      }
+      const solved = closedLoop
+        ? convergeSizingClosures(closures, qOverrides, fallbackSolver!).result
+        : fallbackSolver!(qOverrides);
+      const objSt = p.statements.get(spec.objectiveId);
+      const objQ = objSt ? solved.values.get(objSt.name) : undefined;
+      if (!objQ || !Number.isFinite(objQ.value)) return null;
+      objVal = objQ.value;
+      const secSt = spec.secondaryId
+        ? p.statements.get(spec.secondaryId)
+        : null;
+      const secQ = secSt ? solved.values.get(secSt.name) : undefined;
+      secVal = secQ && Number.isFinite(secQ.value) ? secQ.value : undefined;
 
-    const qOverrides: Record<string, Quantity> = {};
-    for (const [id, v] of Object.entries(inputs)) {
-      const st = p.statements.get(id);
-      const q = responseQuantity(p, id);
-      if (st && q && Number.isFinite(v))
-        qOverrides[st.name] = { ...q, value: v };
-    }
-    const solved = closedLoop
-      ? convergeSizingClosures(closures, qOverrides, fallbackSolver!).result
-      : fallbackSolver!(qOverrides);
-    const objSt = p.statements.get(spec.objectiveId);
-    const objQ = objSt ? solved.values.get(objSt.name) : undefined;
-    if (!objQ || !Number.isFinite(objQ.value)) return null;
-    const secSt = spec.secondaryId ? p.statements.get(spec.secondaryId) : null;
-    const secQ = secSt ? solved.values.get(secSt.name) : undefined;
-
-    let worstMargin = Infinity;
-    let violatedCount = 0;
-    let violationSum = 0;
-    for (const rid of reqIds) {
-      const st = p.statements.get(rid);
-      const c = solved.constraints.get(rid);
-      const actual = st ? solved.values.get(st.name) : undefined;
-      if (!st || !c || !actual) continue;
-      const scale = Math.max(1e-6, Math.abs(c.bound.value));
-      const rawMargin =
-        st.relation === "<=" || st.relation === "<"
-          ? c.bound.value - actual.value
-          : actual.value - c.bound.value;
-      const relMargin = rawMargin / scale;
-      worstMargin = Math.min(worstMargin, relMargin);
-      if (!c.pass) {
-        violatedCount++;
-        violationSum += Math.max(0, -relMargin);
+      for (const rid of reqIds) {
+        const st = p.statements.get(rid);
+        const c = solved.constraints.get(rid);
+        const actual = st ? solved.values.get(st.name) : undefined;
+        if (!st || !c || !actual) continue;
+        const scale = Math.max(1e-6, Math.abs(c.bound.value));
+        const rawMargin =
+          st.relation === "<=" || st.relation === "<"
+            ? c.bound.value - actual.value
+            : actual.value - c.bound.value;
+        const relMargin = rawMargin / scale;
+        if (relMargin < worstMargin) {
+          worstMargin = relMargin;
+          worstGateLabel = p.texts[rid] || st.name;
+        }
+        if (!c.pass) {
+          violatedCount++;
+          violationSum += Math.max(0, -relMargin);
+        }
       }
     }
+
+    // Automatically enforce live 2D Blueprint clearances & State-Space transient limits!
+    if (hasLiveGates && liveEval) {
+      const liveRes = liveEval.evaluate(inputs);
+      lastLiveCounts = {
+        geometry: liveRes.counts.geometry,
+        transient: liveRes.counts.transient,
+      };
+      for (const g of liveRes.gates) {
+        if (g.relMargin < worstMargin) {
+          worstMargin = g.relMargin;
+          worstGateLabel = g.label;
+        }
+        if (!g.pass) {
+          violatedCount++;
+          violationSum += Math.max(0, -g.relMargin);
+        }
+      }
+    }
+
     if (!Number.isFinite(worstMargin)) worstMargin = 1;
     return {
-      objective: objQ.value,
-      secondary: secQ && Number.isFinite(secQ.value) ? secQ.value : worstMargin,
+      objective: objVal,
+      secondary:
+        spec.secondaryId && secVal !== undefined && Number.isFinite(secVal)
+          ? secVal
+          : worstMargin,
       pass: violatedCount === 0,
       worstMargin,
       violatedCount,
       violationSum,
+      ...(worstGateLabel ? { worstGateLabel } : {}),
     };
   };
 
@@ -565,6 +617,9 @@ export function evaluateCatalogSynthesizer(
       pass: bestEval.pass,
       worstMargin: bestEval.worstMargin,
       violatedCount: bestEval.violatedCount,
+      ...(bestEval.worstGateLabel
+        ? { worstGateLabel: bestEval.worstGateLabel }
+        : {}),
       pareto: false,
       rank: 0,
     });
@@ -616,6 +671,15 @@ export function evaluateCatalogSynthesizer(
     secondaryMode: secMode,
     compiled: !!kernel,
     closedLoop,
+    ...(hasLiveGates
+      ? {
+          unifiedGates: {
+            worksheet: reqIds.length,
+            geometry: lastLiveCounts.geometry,
+            transient: lastLiveCounts.transient,
+          },
+        }
+      : {}),
     totalCombos: combos.length,
     truncated,
     feasibleCount: feasible.length,

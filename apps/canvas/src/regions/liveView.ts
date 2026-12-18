@@ -359,6 +359,7 @@ const synthesizerSchema = {
     secondaryId: idSchema,
     secondaryMode: { enum: ["min", "max"] },
     optimizeContinuous: { type: "boolean" },
+    includeLiveConstraints: { type: "boolean" },
     continuousInputIds: {
       type: "array",
       maxItems: 4,

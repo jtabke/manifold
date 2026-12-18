@@ -134,6 +134,27 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
           <span className="cs-mission-kpi">
             Pareto <b>{data.paretoCount}</b>
           </span>
+          {data.unifiedGates &&
+            (data.unifiedGates.geometry > 0 ||
+              data.unifiedGates.transient > 0) && (
+              <span
+                className="cs-live-trial-pill"
+                data-unified-gates=""
+                title={`Enforcing ${data.unifiedGates.worksheet} worksheet + ${data.unifiedGates.geometry} 2D clearance + ${data.unifiedGates.transient} transient ODE gates per BOM`}
+              >
+                🛡️{" "}
+                {[
+                  data.unifiedGates.geometry > 0
+                    ? `${data.unifiedGates.geometry} 2D`
+                    : "",
+                  data.unifiedGates.transient > 0
+                    ? `${data.unifiedGates.transient} ODE`
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join(" + ")}
+              </span>
+            )}
           {data.best && (
             <span className="cs-mission-kpi">
               Best <b>{data.best.label}</b> (

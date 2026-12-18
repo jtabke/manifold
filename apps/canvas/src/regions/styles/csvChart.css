@@ -240,3 +240,37 @@
     cursor: default;
   }
 }
+.csv-cal-bar {
+  flex-wrap: wrap;
+}
+.csv-cal-err {
+  flex-basis: 100%;
+  color: var(--canvas-danger);
+}
+.csv-cal-summary {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--canvas-border) 60%, transparent);
+  font-size: 10.5px;
+  color: var(--canvas-text);
+}
+.csv-cal-params {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--canvas-accent);
+  font-size: 10px;
+}
+.csv-cal-flip {
+  color: var(--canvas-danger);
+  font-weight: 650;
+}
+.csv-cal-acts {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 5px;
+}

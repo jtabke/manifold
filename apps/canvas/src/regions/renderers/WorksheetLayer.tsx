@@ -823,6 +823,7 @@ export function WorksheetLayer({
                 name: p.statements.get(r.id)?.name || r.id,
               }))}
             select={data.selectQuantity}
+            page={page}
             curveInputs={page.regions
               .filter((r) => {
                 const st = p.statements.get(r.id);
