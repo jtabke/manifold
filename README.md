@@ -44,11 +44,11 @@ Open [Manifold](http://127.0.0.1:58311/). Pick any built-in starter workbench (`
 
 ## Multi-objective optimization, Pareto frontiers & Monte Carlo yield
 
-Optimizing straight to a deterministic limit often leaves you sitting on a **50% manufacturing yield cliff**. Manifold's live **Design Space** card pairs an N-D multi-variable optimizer with **automatic Pareto frontier & knee-point discovery**, ranked **sensitivity tornadoes & margin budgets**, and a compiled **2,000-draw Monte Carlo yield & Cpk engine** running in ~8 ms right in the browser.
+Optimizing straight to a deterministic limit often leaves you sitting on a **50% manufacturing yield cliff**. Manifold's live **Design Space** card pairs an N-D multi-variable optimizer with **curved multi-objective Pareto frontier & knee-point discovery**, ranked **sensitivity tornadoes & margin budgets**, and a compiled **2,000-draw Monte Carlo yield engine** running in ~7 ms right in the browser.
 
-Watch a single click optimize to the `95°C` boundary (`51.5%` yield, `Cpk 0.00`), run **`Find Frontier`** to expose the trade-off against worst-case check margin, click the **`Balanced knee`** diamond to recover **`10/10` unified gates** (`+37.6` margin), inspect dominant sensitivity drivers (`r_ds`, `w_sink`, `i_load`), and verify **`100.0%` Pass Yield (`Cpk 7.33`)**.
+On this **Cantilever Wing Spar**, watch a single click optimize across the curved stress/deflection contour map, run **`Find Frontier`** to trace the full **Stress vs. Mass Pareto frontier** with automatic **`Low mass`**, **`Balanced knee`**, and **`Min stress`** diamonds, inspect sensitivity drivers, and verify **`100.0%` Pass Yield** under ±3% manufacturing variation.
 
-![Running the N-D optimizer, diagnosing 51.5% yield at the limit cliff with 2,000-draw Monte Carlo, solving the multi-objective Pareto frontier, selecting the Balanced knee for 10/10 gates, inspecting the Tornado sensitivity drivers, and verifying 100% Pass Yield and Cpk 7.33.](docs/images/multi-objective-pareto-margins.gif)
+![Cantilever Wing Spar study at 100% scale: curved 2D feasible contour map, N-D optimization, sweeping Stress vs. Mass Pareto frontier with clickable knee diamonds, Tornado sensitivity drivers, and 2,000-draw 100% Pass Yield Monte Carlo distribution in 7 ms.](docs/images/multi-objective-pareto-margins.gif)
 
 ---
 
@@ -76,11 +76,11 @@ Compose reusable subsystem models with **polymorphic architecture variants** (su
 
 ---
 
-## Command-bar speed (`Ctrl+K`) & Live Executive Review (`P`)
+## Polymorphic architectures, command-bar speed (`Ctrl+K`) & Executive Review (`P`)
 
-Press **`Ctrl+K`** to jump to any variable, inspect live computed values and pass/fail badges, or trigger system-wide solves without leaving the keyboard. Press **`P`** (or click **Review**) to strip away authoring chrome into **Live Executive Review Mode** — a clean, full-bleed presentation surface where operating corners, blueprints, and waveforms remain 100% live for design reviews.
+Swap subsystem architectures live on the canvas — switching `Single / Tiltrotor` → **`Coaxial Rotor`** and `Li-Ion Battery` → **`Series Hybrid`** while the parametric 2D aircraft blueprint and 5-segment VTOL mission ODE recompute instantaneously. Press **`Ctrl+K`** to jump to any variable or live gate, or press **`P`** (**Review**) to strip away authoring chrome into **Live Executive Review Mode**.
 
-![Using the Ctrl+K command bar to filter live equation results and toggling distraction-free Live Executive Review Mode with live operating corner switching.](docs/images/command-bar-and-review.gif)
+![Switching polymorphic Coaxial Rotor and Series Hybrid variants on the eVTOL workbench, filtering live variables via the Ctrl+K command bar, and toggling distraction-free Live Executive Review Mode.](docs/images/command-bar-and-review.gif)
 
 ---
 
