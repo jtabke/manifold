@@ -374,7 +374,9 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
             const startDrag = (e: React.PointerEvent<SVGElement>) => {
               if (!canDrag) return;
               e.stopPropagation();
-              e.currentTarget.setPointerCapture(e.pointerId);
+              (svgRef.current ?? e.currentTarget).setPointerCapture(
+                e.pointerId,
+              );
               setDragging({
                 kind: "parametric",
                 label: s.label,
@@ -443,9 +445,9 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
             );
           })}
 
-          {/* Clearance Dimension Callout Lines */}
+          {/* Clearance Dimension Callout Lines (non-interactive so drag handles underneath remain grabbable) */}
           {pm.clearances.map((cl) => (
-            <g key={`clr-${cl.id}`}>
+            <g key={`clr-${cl.id}`} pointerEvents="none">
               <line
                 x1={px(cl.ax)}
                 y1={py(cl.ay)}

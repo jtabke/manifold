@@ -6,25 +6,32 @@ to specific measurements stay intact.
 
 ## Follow a question across views
 
-Suppose a run records time, measured temperature, expected temperature and
-power. You want to know which times correspond to the hottest readings.
+When did the heater reach its highest temperatures, and how close were they
+to the prediction? Try it with [heater-cycle.csv](heater-cycle.csv), a
+synthetic run with 81 readings. Drag the file onto a blank canvas or choose
+**Insert → Import CSV…**. Use the regular import rather than **Link CSV**.
 
 1. Choose **Investigate** on the CSV. Manifold suggests a scatter plot and a
    histogram when two columns have paired numeric values. Check the column
    names and units. Source order determines these defaults.
-2. Choose **Edit view 1**. Set **X axis** to time and **Y axis** to measured
-   temperature. Use the menus or drag a column label onto a field. Choose
-   power for **Color by** or **Size by**. Open **More layers** and select
-   expected temperature to compare the readings on one scale.
-3. Edit the histogram to use measured temperature. Leave **Bins** blank to
-   set the count automatically. Choose the highest occupied bin. Its records
-   light up in the scatter plot and the table shows those original rows.
+2. Choose **Edit view 1**. Check that **X axis** is time and **Y axis** is
+   measured temperature. Open **More layers** and select **Expected [K]**
+   to compare both series. Choose **Edit view 1** again to close the controls.
+3. In the measured temperature histogram, choose the rightmost bar. With the
+   sample file and automatic bins, **29 of 81** readings are selected. The
+   first is at 50 s: 335.5 K measured versus 333.8 K expected. The scatter
+   plot highlights the same records as the table.
 4. Drag horizontally across the scatter plot to select a time range. The
    histogram now shows the selected count within each bin. Its scale and
    bin edges stay fixed as the selection changes.
 5. Choose **Save investigation**. Undo restores the previous investigation.
    **Cancel** discards preview changes. To give someone an offline interactive
    copy, choose **Share** and review the data included before downloading.
+
+![The hottest bin highlights 29 readings on the time plot and in the source table](../images/linked-measurements.png)
+
+To see how power varied over the run, choose it for **Color by** or **Size by**.
+Use the menus or drag a column label onto a field.
 
 **Add view** creates another independent chart. **Duplicate view** copies a
 configuration for comparison. Editing one copy leaves the others alone.

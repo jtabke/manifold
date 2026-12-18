@@ -1,10 +1,31 @@
 # Manifold documentation
 
-## What are you trying to do?
+## Start with a heater
+
+**Which part would you order?** [Compare three heater options](guides/heater-selection.md)
+that all pass at nominal voltage. Open the [prepared worksheet](guides/heater-selection.manifold)
+to test the extremes yourself.
+
+[Run Manifold locally](../README.md#run-locally), then
+[calculate heater power](guides/canvas.md#first-calculation-check-heater-power).
+Use the same worksheet to [map the 24 W limit](guides/surface-study.md#try-it-keep-a-heater-under-24-w),
+or [investigate a sample CSV](guides/csv-study.md) without building a model first.
+
+## Explore the canvas
+
+| Question | Guide |
+| --- | --- |
+| What changes when I adjust an input? | [Preview a value or keep an alternative](guides/canvas.md#adjust-a-value-or-explore-alternatives) and [trace a result](guides/canvas.md#trace-worksheet-values). |
+| Which designs meet my requirements? | [Search a design space](guides/design-space.md), [compare candidates](guides/canvas.md#collect-and-compare-candidates) and [test sensitivity to input variation](guides/canvas.md#compare-robustness-under-input-variation). |
+| How well does my model fit the data? | [Analyze a local CSV](guides/live-table.md#analyze-a-local-csv) and [fit a worksheet model](guides/live-table.md#fit-a-worksheet-model). |
+| How do I explain the design? | [Draw a diagram](guides/canvas.md#drawing-and-diagrams), [build interactive controls](guides/instruments.md) or [compose a live view](guides/canvas.md#compose-a-live-view). |
+| Can I reuse this work? | [Author reusable models](guides/canvas.md#author-reusable-models), [compare architectures](guides/canvas.md#compare-architectures) and [save or share a workspace](guides/canvas.md#save-open-and-share). |
+
+## Tools, reference and development
 
 | Task | Start here |
 | --- | --- |
-| Use the engineering canvas | [Canvas guide](guides/canvas.md): authoring, drawing, models, saved work and sharing. |
+| Look up a canvas control | [Canvas guide](guides/canvas.md#find-a-workflow) and [keyboard shortcuts](guides/canvas.md#commands-and-keyboard-shortcuts). |
 | Install CLI or MCP tools | [Agent tools installation](guides/agent-tools.md): tarball install, first file workflow, diagnostics and client setup. |
 | Automate work with an agent | [Agent guide](guides/agents.md) and [bundled skill](../.agents/skills/manifold/SKILL.md): discover, inspect, edit, check, compute and hand back a candidate. |
 | Connect an external agent to a live canvas | [MCP reference](reference/mcp.md): scoped access, focused reads, replay-safe editing, asynchronous jobs and native or JSON Canvas export. |

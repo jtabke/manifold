@@ -4,106 +4,111 @@
 
 <h1 align="center">Manifold</h1>
 <p align="center"><strong>A bicycle for the engineering mind.</strong></p>
-<p align="center">Create · Connect · Explore</p>
+<p align="center">
+  An open-source, local-first engineering canvas where symbolic equations with units, parametric 2D geometry, transient duty-cycle ODEs, and OTS component catalogs compute together live.
+</p>
 
-Manifold is an open-source engineering canvas for equations, measurements, sketches
-and computational results. Think spatially, connect your work and explore alternatives
-without losing the original.
+<p align="center">
+  <a href="#run-locally">Run locally</a> ·
+  <a href="#direct-manipulation-2d-cad--live-transient-odes">2D CAD & ODEs</a> ·
+  <a href="#discrete-ots-bom-synthesis--pareto-frontiers">BOM Synthesis</a> ·
+  <a href="docs/README.md">Guides & Docs</a> ·
+  <a href="#agent-native-cli--mcp">Connect an Agent</a>
+</p>
 
-![Units-aware thermal calculation and an interactive response plot on the Manifold canvas](docs/images/engineering-canvas.png)
+---
 
-## Work with the problem, not the interface
+## Equations, 2D clearances & transient ODEs — solved together in one click
 
-- **Write naturally.** Place equations and notes anywhere. Units-aware results appear
-  beside your work; a quiet, content-sized editor keeps the canvas out of the way.
-- **Connect and inspect.** Import CSV measurements, trace mathematical relationships
-  and put plots and tables alongside the definitions that produced them.
-- **Explore safely.** Vary an input, see downstream effects and constraint crossings,
-  then cancel, accept the value or keep an alternative.
-- **Sketch your reasoning.** Use pressure-sensitive ink, highlighter, shapes, labels
-  and attached visual connectors. Draw and hold a pen stroke to preview a clean line,
-  circle or rectangle. Sketches never silently become mathematical dependencies.
-- **Keep control.** Undo/Redo, deliberate docking previews, overlap selection and
-  searchable, customizable shortcuts support different ways of working.
-- **Keep your work.** Save locally in your browser and export portable workspace files.
-  Local browser storage is device-specific; export a file for backup or handoff.
+Most hardware tools split your system across disconnected spreadsheets, CAD sketches, thermal scripts, and vendor PDFs. In Manifold, every domain lives on one live graph.
 
-**Early prototype.** These are implemented interactions, not a claim of validated
-engineering practice or demonstrated usability. AI is optional and requires explicit provider setup;
-ordinary local use does not require credentials.
+Hover any equation to illuminate its **causal signal traces**, flip operating corners (`Original` → `Hot-Ambient 58°C`) to see **live inline deltas** and worst-case transient thermal violations, then let the **Unified Joint Solver** compute and commit the minimum-effort fix across all math, 2D clearance, and ODE gates at once.
 
-## A closer look
+![Hovering p_loss lights up live causal traces, switching to Hot-Ambient 58°C exposes an ODE thermal failure, and 1-click Commit Fix solves all 10/10 unified gates.](docs/images/hero-unified-solve.gif)
 
-### Explore an input before changing your baseline
-
-Preview the consequences, including whether a constraint still holds. Keep a useful
-alternative or return to the original.
-
-![Live exploration of force with a power constraint, previewed results and a response plot](docs/images/live-exploration.png)
-
-### Put diagrams beside the mathematics
-
-Sketch a load path, annotate assumptions and connect visual elements without changing
-the computational model.
-
-![A spring and applied-force diagram drawn beside units-aware engineering equations](docs/images/drawing-and-diagrams.png)
-
-### Make the keyboard yours
-
-Search the shortcut reference, record personal canvas bindings, or edit and exchange
-their JSON configuration. Editor keys and essential navigation remain protected.
-
-![Personal shortcut customization with recording controls and JSON import and export](docs/images/shortcut-customization.png)
+---
 
 ## Run locally
 
-Requires **Python 3.11+**, **Node 22.18+** and npm. Python uses only the standard library.
+From the repository root, with **Python 3.11+**, **Node 22.18+**, and npm:
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open [Manifold locally](http://127.0.0.1:58311/). Click the canvas and start writing,
-or import a CSV. **New canvas** opens separate work with its own URL.
+Open [Manifold](http://127.0.0.1:58311/). Pick any built-in starter workbench (`1U Power Inverter`, `eVTOL / Drone Trade`, `2-Stage Rocket Δv`, or `Drive + Spar CAD`) to explore immediately, or click any blank spot on the canvas and start typing equations with units. No AI credentials or cloud accounts are required. If startup fails, run `npm run doctor` or see the [development guide](docs/development/README.md).
 
-Frontend edits update live; Python and assistant source edits restart the backend. Ctrl-C stops both services.
-`make dev` runs the same workflow. For a built-app preview without live updates, use `make canvas`.
-Run `npm run doctor` if setup fails; see the [development quickstart](docs/development/README.md)
-for browser-test installation, optional runtimes and port configuration.
+---
 
-See the [canvas guide](docs/guides/canvas.md) for controls and file handling, or the
-[documentation index](docs/README.md) for guides, reference and architecture.
+## Direct-manipulation 2D CAD & live transient ODEs
+
+Drag glowing resize handles directly inside a **Parametric 2D Blueprint** and watch clearances detect overlaps in real time while thermal resistance, junction temperature, and multi-phase **State-Space Duty-Cycle ODE** curves respond smoothly on the same frame. Click anywhere on an ODE waveform to pin a vertical comparison crosshair against your baseline corner.
+
+![Dragging the 2D heatsink handle triggers live clearance interference detection, updates thermal equations, and bends the transient ODE waveform with a pinned baseline comparison crosshair.](docs/images/parametric-2d-ode-live.gif)
+
+---
+
+## Discrete OTS BOM synthesis & Pareto frontiers
+
+Drop real part catalogs (`MOSFET Catalog`, `Heatsink Catalog`) as CSV tables on the canvas and let the **Discrete BOM Synthesizer** sweep every discrete component combination alongside continuous geometry sizing — verifying **Math + 2D + ODE gates** simultaneously. Preview any candidate on the Pareto frontier before committing it to your worksheet.
+
+![Previewing and committing Pareto-optimal OTS MOSFET and Heatsink combinations updates all parameters, 2D enclosure packaging, and peak ODE junction temperatures together.](docs/images/bom-synthesizer-pareto.gif)
+
+---
+
+## Multi-architecture systems & aerospace trade studies
+
+Compose reusable subsystem models with **polymorphic architecture variants** (such as `Single / Tiltrotor` vs. `Coaxial Rotor` or `Li-Ion Battery` vs. `Jet-A Fuel` vs. `Series Hybrid`), chained multi-segment mission profiles, and parametric general-arrangement blueprints — all verified by one unified gate scorecard.
+
+![eVTOL Multi-Architecture Workbench combining polymorphic rotor and energy store models, a parametric 2D aircraft blueprint, a 5-segment transient mission timeline, and a unified 6/6 gate scorecard.](docs/images/workbench-evtol.png)
+
+---
+
+## Command-bar speed (`Ctrl+K`) & Live Executive Review (`P`)
+
+Press **`Ctrl+K`** to jump to any variable, inspect live computed values and pass/fail badges, or trigger system-wide solves without leaving the keyboard. Press **`P`** (or click **Review**) to strip away authoring chrome into **Live Executive Review Mode** — a clean, full-bleed presentation surface where operating corners, blueprints, and waveforms remain 100% live for design reviews.
+
+![Using the Ctrl+K command bar to filter live equation results and toggling distraction-free Live Executive Review Mode with live operating corner switching.](docs/images/command-bar-and-review.gif)
+
+---
+
+## Tolerance maps & empirical bench data
+
+### Verify margin under component and supply variation
+
+When nominal calculations pass but real-world tolerances bite, turn any worksheet into a **Design Map** across thousands of operating combinations ([try the heater selection guide](docs/guides/heater-selection.md) or drag [`heater-selection.manifold`](docs/guides/heater-selection.manifold) onto the canvas):
+
+![The 12 Ω heater exceeds the upper limit, the 15 Ω heater misses the lower limit, and the 13 Ω heater passes both extremes.](docs/images/heater-selection.gif)
+
+### Calibrate models directly against test telemetry
+
+Drop any local CSV (like this [simulated heater run](docs/guides/heater-cycle.csv)) onto the canvas to cross-filter histograms, scatter plots, and raw rows ([CSV study guide](docs/guides/csv-study.md)), fit compiled `interp()` lookup curves, or calibrate worksheet model parameters directly against bench measurements ([live table guide](docs/guides/live-table.md#fit-a-worksheet-model)).
+
+![Linked charts and source rows for 29 of 81 readings in a simulated heater run.](docs/images/linked-measurements.png)
+
+---
+
+## Agent-native (CLI & MCP)
+
+Every meaningful capability on the canvas — inspecting equations, evaluating gates, running joint solves, sweeping BOMs, and editing parameters — is exposed through validated domain commands with Undo safety and human-owned trust boundaries:
+
+- **On a `.manifold` file:** [Install the tools](docs/guides/agent-tools.md) and use the [CLI](docs/reference/cli.md) to inspect, edit, diff, and compute reviewable candidate files. See the [agent guide](docs/guides/agents.md) and [bundled skill](.agents/skills/manifold/SKILL.md).
+- **On a live canvas:** [Connect an MCP client](docs/guides/agent-tools.md#use-an-installed-agent-from-the-canvas) with explicit read/write grants ([MCP reference](docs/reference/mcp.md)), or use the optional built-in [canvas assistant](docs/guides/canvas.md#ask-the-canvas-assistant-experimental).
+- **Headless TypeScript API:** Build custom pipelines or CI checks without a browser using the [Headless & Agent API](docs/reference/headless-api.md) and [reusable foundation](packages/foundation/README.md).
+
+> **Early prototype.** Built-in workbenches and examples illustrate software behavior, not certified engineering designs. Always verify assumptions, units, and margins independently.
+
+---
 
 ## Develop and contribute
 
 ```sh
 npm run typecheck   # Fast type feedback, without a bundle
-npm test -- check-headless
 npm run check       # Repository, docs, Python, types, unit tests and builds
 npm run verify      # Also runs browser workflows; install Chromium first
 ```
 
-The reusable, UI-independent foundation and its examples live in
-[`packages/foundation`](packages/foundation/README.md); run `make foundation` for its workbench.
-For browser-free document inspection, editing and explicit computation, see the
-[headless TypeScript API](docs/reference/headless-api.md).
-For external-agent control of an open canvas, see the [local MCP server](docs/reference/mcp.md)
-with human-selected permissions, focused inspection, replay-safe live editing, asynchronous
-computation and portable native snapshots.
-For installable CLI/MCP tooling and a first successful workflow, start with the
-[agent tools installation guide](docs/guides/agent-tools.md). The package runs outside a
-source checkout; the canvas application still starts separately.
-For agent workflows with JSON discovery, atomic edits, validation, comparison and explicit
-computation, see the [agent guide](docs/guides/agents.md) and [CLI reference](docs/reference/cli.md).
-A [bundled Manifold skill](.agents/skills/manifold/SKILL.md) teaches agents that workflow;
-the [spring edit](apps/canvas/tests/fixtures/agent-spring/task.md) and
-[worksheet authoring](apps/canvas/tests/fixtures/agent-conduction/task.md) practice tasks have
-independent verifiers. Use `inspect --compact` for concise discovery; full detail remains the default.
+Start with [Contributing](CONTRIBUTING.md), the [repository map](docs/repository.md), [canvas guide](docs/guides/canvas.md), and [extension patterns](docs/design/canvas-extension-patterns.md).
 
-- [Contributing](CONTRIBUTING.md) and [development guide](docs/development/README.md)
-- [Architecture and extension patterns](docs/design/canvas-extension-patterns.md)
-- [Repository map](docs/repository.md)
-- [Vision](docs/vision.md) and [interaction design](docs/interaction-design.md)
-
-Manifold is licensed under [Apache-2.0](LICENSE).
+[Vision](docs/vision.md) · [Interaction design](docs/interaction-design.md) · [Browse all guides](docs/README.md) · [Apache-2.0 license](LICENSE)

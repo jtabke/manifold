@@ -4929,7 +4929,9 @@ export default function Regions({
     try {
       session.atomic((staged) => {
         for (const [id, val] of valid) {
-          const prop = proposeValue(staged.state, id, val);
+          const cleanVal =
+            String(val).length > 8 ? Number(val.toPrecision(4)) : val;
+          const prop = proposeValue(staged.state, id, cleanVal);
           staged.write(id, prop.text);
         }
       });

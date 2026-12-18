@@ -17,6 +17,41 @@ Open [the canvas](http://127.0.0.1:58310/). The server binds to localhost.
 For the equivalent commands without Make and frontend development, see the
 [development guide](../development/README.md#setup-and-local-development).
 
+## First calculation: check heater power
+
+Does an 8 Ω resistive heater stay within a 24 W limit at 12 V?
+Build the worksheet below, or drop [heater.manifold](heater.manifold) onto
+an empty canvas to start with the equations and response plot already in place.
+
+1. With **Select / Edit** active, click blank canvas near the top.
+2. Type these lines one at a time. Press **Enter** after each line, including
+   the last, then **Escape** to close the empty writer.
+
+   ```text
+   supply = 12 V
+   resistance = 8 ohm
+   current = supply / resistance
+   power = supply * current
+   power <= 24 W
+   ```
+
+3. Check the results: **1.5 A** and **18 W**. The last line tests the limit
+   rather than defining a value. It shows **Satisfied**.
+4. Double-click the `supply` equation, replace its text with `supply = 16 V`,
+   then press **Enter** and **Escape**. Current rises to **2 A** and power to
+   **32 W**. The same limit now shows **Not satisfied**.
+
+To try the change without saving it, undo the edit and [vary the input](#adjust-a-value-or-explore-alternatives).
+Next, [map which combinations of voltage and resistance meet the limit](surface-study.md).
+
+## Find a workflow
+
+- [Write equations](#equations-and-data), [use scientific math and units](#scientific-scalar-math) or [trace a result](#trace-worksheet-values).
+- [Import and chart CSV data](#import-and-chart-csv-data) or [compose a live view](#compose-a-live-view).
+- [Vary inputs and compare alternatives](#adjust-a-value-or-explore-alternatives) or [find an input from a desired output](#find-an-input-from-a-desired-output).
+- [Draw diagrams](#drawing-and-diagrams), [build reusable models](#author-reusable-models) or [compare architectures](#compare-architectures).
+- [Save and share work](#save-open-and-share), [find keyboard shortcuts](#commands-and-keyboard-shortcuts) or [ask the canvas assistant](#ask-the-canvas-assistant-experimental).
+
 ## Equations and data
 
 While you type an equation, the preview shows the typeset expression and its result
@@ -67,6 +102,8 @@ references and edits. This formatting creates no aliases and does not change uni
 
 Tall expressions grow their rows, and results wrap below long equations instead of crowding them.
 Notes remain plain text; this is equation formatting, not a LaTeX editor for prose.
+
+### Import and chart CSV data
 
 Use **Import CSV** or drop a CSV onto the canvas. Measurements retain their source;
 connections to mathematical quantities require explicit review. Plot responses and

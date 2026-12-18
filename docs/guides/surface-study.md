@@ -7,12 +7,26 @@ for the vertical axis if several are available. The map uses the active
 design for the remaining inputs, including any changes previewed on
 **Components**.
 
-For example, plot `power = supply * current` against `supply = 12 V` with
-`resistance = 8 ohm`, `current = supply / resistance` and a check of
-`power <= 24 W`. Set the horizontal range to 8–20 V and the vertical
-range to 4–12 ohm. The original point produces 18 W. Set the probe to
-16 V and 8 ohm to see 32 W and a failed check. Keep the voltage at 16 V
-and slide the resistance to 12 ohm. The output falls to about 21.33 W.
+## Try it: keep a heater under 24 W
+
+1. Drop [`heater.manifold`](heater.manifold) onto the canvas. At 12 V and
+   8 ohm, the heater draws 18 W. To build the plot yourself, enter the
+   [heater equations](canvas.md#first-calculation-check-heater-power), select
+   `power`, choose **Plot** and pick **supply** as the input.
+2. On the plot, choose **Investigate → Design map**.
+3. Set the supply range to 8–20 V and resistance to 4–12 ohm. Leave
+   **Samples / axis** at 25 to evaluate 625 combinations.
+4. Set the probe to 16 V and 8 ohm. The heater now draws **32 W**. The
+   crosshair sits in the hatched region where the 24 W check fails.
+
+![Power map with a failing 32 W probe and plots showing how each input affects power](../images/design-map.png)
+
+Keep the voltage at 16 V and slide the resistance to 12 ohm. Power falls to
+**21.33 W**, below the limit. Moving the probe leaves the worksheet inputs alone.
+
+**What if the supply varies?** A 12 Ω element passes at 16 V, but a real
+part has a tolerance. [Compare three candidate heaters](heater-selection.md)
+against both a minimum and a maximum power requirement.
 
 ## Read the map
 
