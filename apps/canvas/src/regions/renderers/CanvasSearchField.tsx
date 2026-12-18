@@ -46,6 +46,8 @@ type Props = Field & {
   move: (x: number, y: number) => void;
   compact: boolean;
   scoreUnit?: string;
+  scoreScale?: number;
+  scoreOffset?: number;
   axisControl: (i: number) => React.ReactNode;
 };
 
@@ -357,7 +359,10 @@ export function CanvasSearchField(props: Props) {
     limit,
     compact,
     scoreUnit,
+    scoreScale = 1,
+    scoreOffset = 0,
   } = props;
+  const fmtDisp = (v: number) => fmt((v - scoreOffset) / scoreScale);
   const horizontal = linkedScale(x.low, x.high, false)!;
   const vertical = linkedScale(y.low, y.high, false)!;
   const last = size - 1;
@@ -807,7 +812,7 @@ export function CanvasSearchField(props: Props) {
               <span data-state={state}>{state}</span>
               {cell?.score != null && (
                 <strong>
-                  {fmt(cell.score)} {scoreUnit}
+                  {fmtDisp(cell.score)} {scoreUnit}
                 </strong>
               )}
               {failedLabel && (
@@ -836,7 +841,7 @@ export function CanvasSearchField(props: Props) {
           aria-valuenow={limit ?? currentScore ?? scoreRange[0]}
           aria-valuetext={
             limit !== undefined
-              ? `${better === "higher" ? "≥" : "≤"} ${fmt(limit)} ${scoreUnit ?? ""}`.trim()
+              ? `${better === "higher" ? "≥" : "≤"} ${fmtDisp(limit)} ${scoreUnit ?? ""}`.trim()
               : "No target limit"
           }
           title="Drag vertically to set goal threshold · Double-click to clear"

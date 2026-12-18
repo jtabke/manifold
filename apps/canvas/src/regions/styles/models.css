@@ -61,7 +61,6 @@
       & .nm-fold-toggle,
       & .nm-outputs > div > button:last-child {
         opacity: 0;
-        pointer-events: none;
       }
     }
     &:is(.is-selected, :focus-within)
@@ -607,14 +606,29 @@
   font-size: 14px;
 }
 .nm-object[data-folded] {
-  padding: 11px 14px;
+  padding: 9px 14px;
   overflow-wrap: anywhere;
+  background: var(--canvas-surface);
+  border: 1px solid var(--canvas-border);
+  border-left: 3px solid var(--canvas-accent);
+  border-radius: 14px;
+  box-shadow: 0 8px 24px color-mix(in srgb, #000 22%, transparent);
+  font-family: "DM Sans Variable", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.nm-object[data-folded] header {
+  padding-bottom: 3px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--canvas-border) 65%, transparent);
 }
 .nm-object[data-folded] h2 {
-  font-size: 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .nm-object[data-folded] .nm-state {
-  font-size: 11px;
+  font-size: 10.5px;
 }
 .nm-object[data-folded] .nm-behavior {
   display: grid;
@@ -629,23 +643,31 @@
   margin: 0;
   gap: 0;
   padding-bottom: 6px;
-  border-bottom: 1px solid var(--canvas-border, #e7dfec);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--canvas-border) 65%, transparent);
 }
 .nm-object[data-folded] .nm-brief-inputs .er-number {
   white-space: normal;
+  font-variant-numeric: tabular-nums;
 }
 .nm-object[data-folded] .nm-result-label {
-  font-size: 13px;
-  margin: 0 3px;
-  color: var(--canvas-text);
+  font-size: 12px;
+  font-weight: 550;
+  margin: 4px 2px 0;
+  color: var(--canvas-muted);
 }
 .nm-object[data-folded] .nm-key-result {
-  font-size: 24px !important;
+  font:
+    700 21px/1.2 "DM Sans Variable",
+    sans-serif !important;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
   justify-self: end;
   text-align: right;
+  margin-top: 2px;
 }
 .nm-extra-ports {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--canvas-muted);
 }
 .nm-object[data-folded] .nm-check {
@@ -659,8 +681,17 @@
   color: inherit !important;
 }
 .nm-object[data-folded] footer {
-  opacity: 1;
+  opacity: 0.65;
   margin-top: 4px;
+  font-size: 11px;
+  transition: opacity 0.14s ease;
+}
+.nm-object[data-folded]:is(:hover, :focus-within, .is-selected) footer {
+  opacity: 1;
+}
+.nm-breadcrumb[data-root="true"] {
+  opacity: 0;
+  pointer-events: none;
 }
 .nm-start-folded {
   align-items: flex-start;

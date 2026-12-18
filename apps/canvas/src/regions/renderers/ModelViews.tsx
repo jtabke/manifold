@@ -925,7 +925,11 @@ export function ModelBreadcrumb({
   go: (id?: string) => void;
 }) {
   return (
-    <nav className="nm-breadcrumb" aria-label="Model hierarchy">
+    <nav
+      className="nm-breadcrumb"
+      aria-label="Model hierarchy"
+      data-root={!path.length && !canBack ? "true" : undefined}
+    >
       <button
         aria-label="Back through models"
         disabled={!canBack}

@@ -54,6 +54,9 @@ import { branchContext, inheritView } from "../liveBranches";
 import { useLiveDiscovery } from "./useLiveDiscovery";
 import { SearchAdjustment } from "./SearchAdjustment";
 import { project } from "../worksheetProjection";
+import { measurementUnit } from "../dataSources";
+import { responseQuantity } from "../responsePlot";
+import { same } from "../../notebook/math";
 import { CanvasDrivers } from "./CanvasDrivers";
 import { CanvasSearchField } from "./CanvasSearchField";
 import {
@@ -321,6 +324,29 @@ function Experiment({
     map?.error ||
     (reply && "error" in reply && reply.error);
   const dirty = !sameJson(request, live) || !sameJson(initial, view);
+  const goalDisp = useMemo(() => {
+    const raw = page.regions.find((r) => r.id === goal.id)?.displayUnit?.trim();
+    if (raw) {
+      try {
+        const u = measurementUnit(raw);
+        const q = responseQuantity(project(page), goal.id);
+        if (q && same(u.dimension, q.dimension)) {
+          return {
+            unit: raw === "degC" ? "°C" : raw,
+            scale: u.absolute ? 1 : u.value,
+            offset: u.absolute ? 273.15 : 0,
+          };
+        }
+      } catch {
+        /* fall back to canonical goal unit */
+      }
+    }
+    return { unit: goal.unit, scale: 1, offset: 0 };
+  }, [page, goal.id, goal.unit]);
+  const toGoalDisplay = (v: number) => (v - goalDisp.offset) / goalDisp.scale;
+  const fromGoalDisplay = (v: number) => v * goalDisp.scale + goalDisp.offset;
+  const fmtScore = (v: number) => fmt(toGoalDisplay(v));
+  const dispUnit = goalDisp.unit;
   const vals = samples.flatMap((c) => (c.score == null ? [] : [c.score]));
   const low = Math.min(...vals),
     high = Math.max(...vals);
@@ -949,7 +975,7 @@ function Experiment({
                   : "Current score"
             }
           >
-            {score == null ? "—" : fmt(score)} {goal.unit}
+            {score == null ? "—" : fmtScore(score)} {dispUnit}
           </strong>
         </button>
         <label title="Set a goal or clear for no limit">
@@ -960,11 +986,17 @@ function Experiment({
             step="any"
             min={goal.mode === "target" ? 0 : undefined}
             placeholder="Goal"
-            value={limit ?? ""}
+            value={
+              limit === undefined
+                ? ""
+                : Number(toGoalDisplay(limit).toPrecision(5))
+            }
             onChange={(e) => {
               if (e.target.validity.valid)
                 target(
-                  e.target.value === "" ? undefined : e.target.valueAsNumber,
+                  e.target.value === ""
+                    ? undefined
+                    : fromGoalDisplay(e.target.valueAsNumber),
                 );
             }}
           />
@@ -1166,12 +1198,12 @@ function Experiment({
             Multi-var optimum:{" "}
             <b>
               {optSummary.afterScore != null
-                ? fmt(optSummary.afterScore) + " " + goal.unit
+                ? fmtScore(optSummary.afterScore) + " " + dispUnit
                 : "—"}
             </b>
             {optSummary.delta != null &&
               Math.abs(optSummary.delta) > 1e-9 &&
-              ` (${optSummary.delta > 0 ? "+" : ""}${fmt(optSummary.delta)})`}
+              ` (${optSummary.delta > 0 ? "+" : ""}${fmt(optSummary.delta / goalDisp.scale)})`}
             {" · "}
             {optSummary.evaluations} evals
           </span>
@@ -1274,7 +1306,9 @@ function Experiment({
             overlay={comparison.overlay}
             overlayEnvelope={comparison.overlayEnvelope}
             better={direction === 1 ? "higher" : "lower"}
-            scoreUnit={goal.unit}
+            scoreUnit={dispUnit}
+            scoreScale={goalDisp.scale}
+            scoreOffset={goalDisp.offset}
             move={(a, b) => {
               set({ ...request, inputs: { ...inputs, [x.id]: a, [y.id]: b } });
             }}
@@ -1406,14 +1440,16 @@ function Experiment({
                   </span>
                   {!!vals.length && (
                     <span>
-                      {fmt(low)} – {fmt(high)} {goal.unit}
+                      {fmtScore(low)} – {fmtScore(high)} {dispUnit}
                     </span>
                   )}
                 </>
               ) : (
                 <span>
-                  Pin {fmt(reference)} {goal.unit}
-                  {score != null && " · Δ " + fmt(score - reference)}
+                  Pin {fmtScore(reference)} {dispUnit}
+                  {score != null &&
+                    " · Δ " +
+                      fmt(toGoalDisplay(score) - toGoalDisplay(reference))}
                 </span>
               )}
             </div>
@@ -1476,8 +1512,8 @@ function Experiment({
                 }
               >
                 <ScanSearch size={14} />
-                {better
-                  ? "Try " + fmt(better.score) + " " + goal.unit
+                {better && better.score != null
+                  ? "Try " + fmtScore(better.score) + " " + dispUnit
                   : "Inspect nearby failure"}
               </button>
             ) : (

@@ -25,6 +25,7 @@ export function CanvasPanes({
   comparison,
   dashboard,
   gestureHint,
+  leftTools,
   workflowRail,
 }: {
   explore: () => void;
@@ -44,6 +45,7 @@ export function CanvasPanes({
   comparison?: ReactNode;
   dashboard?: ReactNode;
   gestureHint?: { text: string; active?: boolean };
+  leftTools?: ReactNode;
   workflowRail?: ReactNode;
 }) {
   const { tabs, current } = c;
@@ -244,6 +246,7 @@ export function CanvasPanes({
         >
           <LayoutDashboard size={15} />
         </button>
+        {leftTools}
         <div className="canvas-tabs-spacer">
           {!gestureHint?.active && workflowRail}
           {gestureHint && (

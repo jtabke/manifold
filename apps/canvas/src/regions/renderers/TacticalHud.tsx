@@ -62,7 +62,63 @@ type Props = {
   selectedId?: string;
   probes: Map<string, CanvasLink>;
   visible: (id: string) => boolean;
+  docked?: boolean;
 };
+
+export function LensToolbar({
+  lens,
+  setLens,
+  minimap,
+  toggleMinimap,
+  inline = false,
+}: {
+  lens: CanvasLens;
+  setLens: (lens: CanvasLens) => void;
+  minimap: boolean;
+  toggleMinimap: () => void;
+  inline?: boolean;
+}) {
+  return (
+    <div
+      className={inline ? "cs-lens-dock cs-lens-inline" : "cs-lens-dock"}
+      role="toolbar"
+      aria-label="Canvas lenses"
+      data-canvas-controls=""
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      {LENSES.map((item) => {
+        const Icon = item.icon;
+        const active = lens === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            aria-pressed={active}
+            title={item.hint}
+            data-lens-id={item.id}
+            onClick={() => setLens(item.id)}
+          >
+            <Icon size={13} />
+            <span>{item.label}</span>
+            <kbd>{item.key}</kbd>
+          </button>
+        );
+      })}
+      <span className="cs-lens-sep" aria-hidden="true" />
+      <button
+        type="button"
+        aria-label="Toggle tactical minimap"
+        aria-pressed={minimap}
+        title="Toggle tactical minimap (M)"
+        onClick={toggleMinimap}
+      >
+        <MapIcon size={13} />
+        <span>Map</span>
+        <kbd>M</kbd>
+      </button>
+    </div>
+  );
+}
 
 type Blip = {
   id: string;
@@ -87,6 +143,7 @@ export function TacticalHud({
   selectedId,
   probes,
   visible,
+  docked = false,
 }: Props) {
   const [viewport, setViewport] = useState({
     x: 0,
@@ -231,44 +288,14 @@ export function TacticalHud({
 
   return (
     <>
-      <div
-        className="cs-lens-dock"
-        role="toolbar"
-        aria-label="Canvas lenses"
-        data-canvas-controls=""
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        {LENSES.map((item) => {
-          const Icon = item.icon;
-          const active = lens === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={active}
-              title={item.hint}
-              data-lens-id={item.id}
-              onClick={() => setLens(item.id)}
-            >
-              <Icon size={13} />
-              <span>{item.label}</span>
-              <kbd>{item.key}</kbd>
-            </button>
-          );
-        })}
-        <span className="cs-lens-sep" aria-hidden="true" />
-        <button
-          type="button"
-          aria-label="Toggle tactical minimap"
-          aria-pressed={minimap}
-          title="Toggle tactical minimap (M)"
-          onClick={toggleMinimap}
-        >
-          <MapIcon size={13} />
-          <span>Map</span>
-          <kbd>M</kbd>
-        </button>
-      </div>
+      {!docked && (
+        <LensToolbar
+          lens={lens}
+          setLens={setLens}
+          minimap={minimap}
+          toggleMinimap={toggleMinimap}
+        />
+      )}
       {minimap && mapData && (
         <div
           className="cs-minimap"

@@ -283,6 +283,23 @@
     border: 1px solid currentColor;
   }
 }
+.cs-lens-dock.cs-lens-inline {
+  position: static;
+  left: auto;
+  bottom: auto;
+  padding: 2px 4px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--canvas-bg) 55%, transparent);
+  backdrop-filter: none;
+  box-shadow: none;
+  border: 1px solid color-mix(in srgb, var(--canvas-border) 75%, transparent);
+  margin-left: 6px;
+  & button {
+    padding: 2px 7px;
+    font-size: 11px;
+    border-radius: 6px;
+  }
+}
 .cs-lens-sep {
   width: 1px;
   height: 16px;
@@ -759,7 +776,7 @@
 .sw-gallery {
   position: fixed;
   left: 50%;
-  bottom: 104px;
+  bottom: 58px;
   transform: translateX(-50%);
   z-index: 25;
   width: min(760px, calc(100vw - 28px));

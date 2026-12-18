@@ -168,6 +168,20 @@
   }
 }
 
+.er-region:has(> .er-data) {
+  border: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+}
+.er-data {
+  border-radius: 14px !important;
+  background: var(--canvas-surface) !important;
+  border: 1px solid var(--canvas-border) !important;
+  box-shadow: 0 8px 24px color-mix(in srgb, #000 22%, transparent);
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
 .csv-fit-curve-btn {
   color: var(--canvas-accent) !important;
   border-color: color-mix(

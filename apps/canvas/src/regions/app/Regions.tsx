@@ -27,7 +27,11 @@ import {
   CanvasSpatialHud,
   type BranchPeel,
 } from "../renderers/CanvasSpatialHud";
-import { TacticalHud, type CanvasLens } from "../renderers/TacticalHud";
+import {
+  LensToolbar,
+  TacticalHud,
+  type CanvasLens,
+} from "../renderers/TacticalHud";
 import type { LiveAttention, LiveControls } from "../renderers/LiveDesign";
 import {
   saveEngineeringProblem,
@@ -5633,6 +5637,16 @@ export default function Regions({
     report: setMessage,
     onChooseTool: () => navigation.setHand(false),
     onInsert: (id) => {
+      if (id === "palette.open") {
+        setAddPalette({
+          open: true,
+          at: {
+            x: Math.round(window.innerWidth / 2),
+            y: 110,
+          },
+        });
+        return;
+      }
       const command = resolveCommands(
         commandContextFor(),
         dispatchCommand,
@@ -6741,6 +6755,17 @@ export default function Regions({
             >
               <CanvasPanes
                 gestureHint={gestureHint}
+                leftTools={
+                  !dashboard && !systemActive && !presenting ? (
+                    <LensToolbar
+                      inline
+                      lens={canvasLens}
+                      setLens={setCanvasLens}
+                      minimap={showMinimap}
+                      toggleMinimap={() => setShowMinimap((prev) => !prev)}
+                    />
+                  ) : undefined
+                }
                 workflowRail={
                   !dashboard && !presenting ? (
                     <nav
@@ -10395,6 +10420,7 @@ export default function Regions({
             )}
             {!dashboard && !systemActive && !presenting && (
               <TacticalHud
+                docked
                 page={page}
                 canvas={canvas}
                 zoom={zoom}
@@ -10724,6 +10750,7 @@ export default function Regions({
               open={addPalette.open}
               at={addPalette.at}
               onClose={() => setAddPalette((p) => ({ ...p, open: false }))}
+              onImportCsv={() => csvFile.current?.click()}
               hasCsvDataset={page.regions.some((r) => !!r.data)}
               onCreateCsvCurve={() => {
                 const ds = page.regions.find((r) => !!r.data);

@@ -45,16 +45,16 @@ export function populateStarterWorkbench(
         templateId: "rotor-hover",
         prefix: "hover",
         name: "Rotor Hover Physics",
-        at: { x: 40, y: 60 },
+        at: { x: 40, y: 56 },
       });
       const cruise = s.instantiatePhysicsBlock({
         templateId: "wing-cruise",
         prefix: "cruise",
         name: "Fixed-Wing Cruise",
         bindings: { gross_mass: hover.inputs.gross_mass },
-        at: { x: 40, y: 440 },
+        at: { x: 40, y: 468 },
       });
-      const eTotalId = s.create({ x: 440, y: 60 });
+      const eTotalId = s.create({ x: 380, y: 56 });
       s.write(eTotalId, "e_total = (hover_e_hover + cruise_e_cruise) * 1.15");
       s.setResultDisplayUnit(eTotalId, "Wh");
 
@@ -66,14 +66,14 @@ export function populateStarterWorkbench(
           e_mission: eTotalId,
           p_peak: hover.outputs.p_hover,
         },
-        at: { x: 440, y: 150 },
+        at: { x: 380, y: 145 },
       });
 
       s.createLiveView(
         {
           title: "Parametric 2D Aircraft Blueprint",
-          width: 580,
-          height: 430,
+          width: 540,
+          height: 390,
           columns: 1,
           panels: [
             {
@@ -93,14 +93,14 @@ export function populateStarterWorkbench(
             },
           ],
         },
-        { x: 1020, y: 60 },
+        { x: 970, y: 56 },
       );
 
       s.createLiveView(
         {
           title: "Chained Mission Timeline · Transient SoC / V / Thermal",
-          width: 820,
-          height: 440,
+          width: 760,
+          height: 410,
           columns: 1,
           panels: [
             {
@@ -160,7 +160,7 @@ export function populateStarterWorkbench(
             },
           ],
         },
-        { x: 1020, y: 520 },
+        { x: 970, y: 468 },
       );
       return;
     }

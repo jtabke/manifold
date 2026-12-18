@@ -34,6 +34,7 @@ type Props = {
   onAddBlueprint: () => void;
   onTidyCanvas: () => void;
   onExportBrief: () => void;
+  onImportCsv?: () => void;
   hasCsvDataset?: boolean;
   onCreateCsvCurve?: () => void;
 };
@@ -54,6 +55,7 @@ export function SpatialAddPalette({
   onAddBlueprint,
   onTidyCanvas,
   onExportBrief,
+  onImportCsv,
   hasCsvDataset,
   onCreateCsvCurve,
 }: Props) {
@@ -133,6 +135,20 @@ export function SpatialAddPalette({
           "mission timeline transient segment hover cruise drop voltage thermal soc",
         run: onAddMission,
       },
+      ...(onImportCsv
+        ? [
+            {
+              id: "canvas:import-csv",
+              label: "Import CSV Datasheet…",
+              category: "Canvas" as const,
+              detail:
+                "Drop a manufacturer CSV table to bind measurements or fit compiled interp() curves",
+              keywords:
+                "import csv datasheet table file measurements motor battery aero",
+              run: onImportCsv,
+            },
+          ]
+        : []),
       ...(hasCsvDataset && onCreateCsvCurve
         ? [
             {
@@ -175,6 +191,7 @@ export function SpatialAddPalette({
       onAddMission,
       onTidyCanvas,
       onExportBrief,
+      onImportCsv,
       hasCsvDataset,
       onCreateCsvCurve,
     ],

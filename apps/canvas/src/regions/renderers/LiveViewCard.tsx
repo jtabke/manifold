@@ -641,6 +641,14 @@ export function LiveViewCard({
     used = (used + span) % columns;
     return span;
   });
+  const singleCardKind =
+    panels.length === 1 &&
+    (panels[0].kind === "blueprint" ||
+      panels[0].kind === "mission" ||
+      panels[0].kind === "matrix" ||
+      panels[0].kind === "crossover")
+      ? panels[0].kind
+      : undefined;
   return (
     <div
       ref={card}
@@ -650,6 +658,7 @@ export function LiveViewCard({
       data-search={
         (panels.length === 1 && panels[0].kind === "search") || undefined
       }
+      data-single-card={singleCardKind}
       data-canvas-controls=""
       style={
         readOnly
@@ -710,6 +719,9 @@ export function LiveViewCard({
                 ? "Preview · " + active.label
                 : view.title}
           </strong>
+          {singleCardKind && !draft && (
+            <span className="lv-kind-pill">{viewKinds[singleCardKind]}</span>
+          )}
           {trialBase && !draft && (
             <span className="lv-trial">
               {comparingBaseline

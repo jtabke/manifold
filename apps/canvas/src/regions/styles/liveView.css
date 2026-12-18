@@ -9,6 +9,7 @@
   background: var(--canvas-surface);
   border: 1px solid var(--canvas-border);
   border-radius: 14px;
+  box-shadow: 0 8px 24px color-mix(in srgb, #000 22%, transparent);
   overflow: hidden;
   font:
     13px/1.4 "DM Sans Variable",
@@ -45,14 +46,54 @@
   font-size: 12px;
 }
 .lv-head {
-  padding: 9px 12px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--canvas-border);
 }
 .lv-head > strong {
   margin: 0 auto 0 6px;
-  font-size: 15px;
+  font-size: 13.5px;
   color: var(--canvas-text);
   font-weight: 600;
+}
+.lv-kind-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--canvas-muted);
+  background: color-mix(in srgb, var(--canvas-bg) 72%, transparent);
+  border: 1px solid var(--canvas-border);
+  white-space: nowrap;
+}
+.lv-card[data-single-card] {
+  & .lv-grid {
+    padding: 0 10px 10px;
+    gap: 0;
+  }
+  & .lv-panel {
+    padding: 4px 0 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  & .lv-tools {
+    display: none;
+  }
+  & .lv-head {
+    padding: 7px 11px;
+    border-bottom: 1px solid
+      color-mix(in srgb, var(--canvas-border) 65%, transparent);
+  }
+  & .lv-head button:first-of-type {
+    background: transparent;
+    color: var(--canvas-muted);
+    padding-inline: 5px;
+  }
+  & .lv-head button:first-of-type span {
+    display: none;
+  }
+  &:not(:hover, :focus-within) .lv-head button {
+    opacity: 0.35;
+  }
 }
 .lv-head > strong,
 .lv-name span,
