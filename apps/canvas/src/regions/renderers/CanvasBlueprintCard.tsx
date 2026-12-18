@@ -617,7 +617,9 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
               data-bp-drag-beam="width"
               onPointerDown={(e) => {
                 e.stopPropagation();
-                e.currentTarget.setPointerCapture(e.pointerId);
+                (svgRef.current ?? e.currentTarget).setPointerCapture(
+                  e.pointerId,
+                );
                 setDragging({
                   kind: "beam-w",
                   label: "Width",
@@ -639,7 +641,9 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
               data-bp-drag-beam="height"
               onPointerDown={(e) => {
                 e.stopPropagation();
-                e.currentTarget.setPointerCapture(e.pointerId);
+                (svgRef.current ?? e.currentTarget).setPointerCapture(
+                  e.pointerId,
+                );
                 setDragging({
                   kind: "beam-h",
                   label: "Height",
@@ -971,7 +975,7 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
           const startRotorDrag = (e: React.PointerEvent<SVGElement>) => {
             if (!canDragRotor) return;
             e.stopPropagation();
-            e.currentTarget.setPointerCapture(e.pointerId);
+            (svgRef.current ?? e.currentTarget).setPointerCapture(e.pointerId);
             setDragging({
               kind: "rotor",
               label: r.id,
