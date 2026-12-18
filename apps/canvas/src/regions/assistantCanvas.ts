@@ -1,4 +1,5 @@
 import { canvasRelations } from "./canvasRelations.ts";
+import { quickDesignSpace } from "./canvasSearchEdits.ts";
 import {
   indexedAnalysisSchema,
   indexedAnalysisHelp,
@@ -666,6 +667,15 @@ const definitions = {
       as: string,
     },
     required: ["datasetId", "xColumn", "yColumn", "inputId"],
+  },
+  quickDesignSpace: {
+    properties: {
+      source: string,
+      name: string,
+      at: point,
+      as: string,
+    },
+    required: [],
   },
   setSizingClosure: {
     properties: {
@@ -4254,6 +4264,16 @@ export function editCanvas(
         ...(edit.at !== undefined ? { at: at(edit.at) } : {}),
       });
       created = res.regionId;
+    } else if (operation === "quickDesignSpace") {
+      const res = quickDesignSpace(session, {
+        ...(edit.source !== undefined ? { source: target(edit.source) } : {}),
+        ...(edit.name !== undefined ? { name: text(edit.name) } : {}),
+        ...(edit.at !== undefined ? { at: at(edit.at) } : {}),
+      });
+      created = res.viewId;
+      if (typeof edit.as === "string" && edit.as.trim()) {
+        aliases.set(`${edit.as.trim()}.problem`, res.problemId);
+      }
     } else if (operation === "setSizingClosure") {
       created = session.setSizingClosure({
         ...(edit.id !== undefined ? { id: target(edit.id) } : {}),

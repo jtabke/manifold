@@ -8,6 +8,7 @@ import type { CanvasLens } from "./TacticalHud";
 type Props = {
   page: Page;
   activeId?: string;
+  hoveredId?: string;
   linkedId?: string;
   lens?: CanvasLens;
   visible?: (id: string) => boolean;
@@ -33,6 +34,7 @@ type Edge = {
 export function SearchLineageOverlay({
   page,
   activeId,
+  hoveredId,
   linkedId,
   lens = "design",
   visible,
@@ -159,102 +161,162 @@ export function SearchLineageOverlay({
   }, [page, activeId, linkedId, visible]);
 
   const flowStreams = useMemo(() => {
-    if (lens !== "flow") return [];
+    const focusTarget = hoveredId ?? activeId ?? linkedId;
+    const isFullFlow = lens === "flow";
+    const isAmbient = lens === "design" && !!focusTarget;
+    if (!isFullFlow && !isAmbient) return [];
     const pos = positions(page);
     const proj = project(page);
     const trace = canvasRelations(page);
-    const streams: { id: string; path: string; role: "source" | "limit" }[] =
-      [];
+    const streams: {
+      id: string;
+      path: string;
+      role: "source" | "limit";
+      ambient?: boolean;
+    }[] = [];
     const seen = new Set<string>();
 
     // Route internal equations belonging to a visible Subsystem Block through
     // the subsystem's outer anchor so Flow lens shows clean subsystem buses.
+    const modelPos = new Map<string, { x: number; y: number }>();
     const memberOwner = new Map<string, string>();
     for (const model of page.models ?? []) {
       if (visible && !visible(model.id)) continue;
-      if (!pos[model.id]) continue;
+      const mp = page.layout[model.id] ?? pos[model.id];
+      if (!mp) continue;
+      modelPos.set(model.id, mp);
       for (const mId of model.members) memberOwner.set(mId, model.id);
     }
+    const focusAnchorId = focusTarget
+      ? (memberOwner.get(focusTarget) ?? focusTarget)
+      : undefined;
     const anchorOf = (id: string) => {
       const owner = memberOwner.get(id);
-      if (owner && pos[owner])
-        return { id: owner, pos: pos[owner], width: 290 };
+      if (owner && modelPos.has(owner))
+        return {
+          id: owner,
+          pos: modelPos.get(owner)!,
+          width: 290,
+          height: 180,
+        };
+      if (modelPos.has(id))
+        return { id, pos: modelPos.get(id)!, width: 290, height: 180 };
       if (visible && !visible(id)) return undefined;
-      return pos[id] ? { id, pos: pos[id], width: 240 } : undefined;
+      const reg = page.regions.find((r) => r.id === id);
+      const w = reg?.liveView ? reg.liveView.width : 240;
+      const h = reg?.liveView ? reg.liveView.height : 48;
+      const rp = page.layout[id] ?? pos[id];
+      return rp ? { id, pos: rp, width: w, height: h } : undefined;
     };
 
-    // 1. Focused (or primary) search / crossover card incoming signal buses
-    const liveCardRegions = page.regions.filter(
-      (r) =>
-        (!visible || visible(r.id)) &&
-        r.liveView?.panels.some(
-          (p) => p.kind === "search" || p.kind === "crossover",
-        ),
-    );
-    const targetCard =
-      liveCardRegions.find((r) => r.id === activeId || r.id === linkedId) ??
-      liveCardRegions[0];
-    if (targetCard?.liveView) {
-      const view = targetCard.liveView;
-      const toPos = pos[targetCard.id];
-      if (toPos) {
-        const related = trace(targetCard.id) ?? [];
-        for (const rel of related) {
-          if (rel.role !== "source" || rel.kind !== "row") continue;
-          const from = anchorOf(rel.id);
-          if (!from) continue;
-          const key = `${from.id}->${targetCard.id}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const x1 = from.pos.x + from.width;
-          const y1 = from.pos.y + 32;
-          const x2 = toPos.x;
-          const y2 = toPos.y + view.height * 0.35;
-          const bend = Math.max(40, Math.abs(x2 - x1) * 0.45);
-          streams.push({
-            id: key,
-            path: `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`,
-            role: rel.pass === false ? "limit" : "source",
-          });
+    const pushEdge = (
+      fromId: string,
+      toId: string,
+      role: "source" | "limit",
+      toYFrac = 0.35,
+    ) => {
+      const limitCap = isFullFlow ? 64 : 14;
+      if (streams.length >= limitCap) return;
+      const from = anchorOf(fromId);
+      const to = anchorOf(toId);
+      if (!from || !to || from.id === to.id) return;
+      if (
+        isAmbient &&
+        focusAnchorId &&
+        from.id !== focusAnchorId &&
+        to.id !== focusAnchorId
+      )
+        return;
+      const key = `${from.id}->${to.id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const sameCol = Math.abs(from.pos.x - to.pos.x) < 120;
+      const fromRight = from.pos.x <= to.pos.x;
+      const x1 = sameCol
+        ? from.pos.x + 12
+        : fromRight
+          ? from.pos.x + from.width
+          : from.pos.x;
+      const y1 = from.pos.y + Math.min(48, from.height * 0.45);
+      const x2 = sameCol
+        ? to.pos.x + 12
+        : fromRight
+          ? to.pos.x
+          : to.pos.x + to.width;
+      const y2 = to.pos.y + Math.min(140, to.height * toYFrac);
+      const bend = Math.max(40, Math.abs(x2 - x1) * 0.42);
+      const path = sameCol
+        ? `M ${x1} ${y1} Q ${Math.min(x1, x2) - 34} ${(y1 + y2) / 2}, ${x2} ${y2}`
+        : fromRight
+          ? `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`
+          : `M ${x1} ${y1} C ${x1 - bend} ${y1}, ${x2 + bend} ${y2}, ${x2} ${y2}`;
+      streams.push({ id: key, path, role, ambient: isAmbient });
+    };
+
+    // 1. Live view card incoming signal buses (Search, Blueprint, Mission, Matrix, Crossover)
+    for (const region of page.regions) {
+      if ((visible && !visible(region.id)) || !region.liveView) continue;
+      const boundSources: { id: string; role: "source" | "limit" }[] = [];
+      for (const panel of region.liveView.panels) {
+        if (panel.kind === "blueprint") {
+          const bp = panel.blueprint;
+          for (const id of [
+            bp.diskAreaId,
+            bp.ldId,
+            bp.grossMassId,
+            bp.widthId,
+            bp.heightId,
+            bp.safetyFactorId,
+          ]) {
+            if (id) boundSources.push({ id, role: "source" });
+          }
+        } else if (panel.kind === "mission") {
+          const ms = panel.mission;
+          for (const id of [
+            ms.massId,
+            ms.payloadId,
+            ms.capacityWhId,
+            ms.fuelMassId,
+            ms.hoverPowerId,
+            ms.cruisePowerId,
+            ms.cruiseSpeedId,
+          ]) {
+            if (id) boundSources.push({ id, role: "source" });
+          }
+        } else if (
+          panel.kind === "search" ||
+          panel.kind === "crossover" ||
+          panel.kind === "matrix"
+        ) {
+          for (const rel of trace(region.id) ?? []) {
+            if (rel.role === "source" && rel.kind === "row") {
+              boundSources.push({
+                id: rel.id,
+                role: rel.pass === false ? "limit" : "source",
+              });
+            }
+          }
         }
+      }
+      for (const src of boundSources) {
+        pushEdge(src.id, region.id, src.role, 0.32);
       }
     }
 
     // 2. Clean inter-subsystem & visible equation-to-equation dataflow wires
     for (const region of page.regions) {
-      if (streams.length >= 48) break;
       if (region.liveView || region.data) continue;
-      const to = anchorOf(region.id);
-      if (!to) continue;
       const bindings = proj.bindings[region.id];
       if (!bindings) continue;
       const isFailingCheck =
         proj.solved.constraints.get(region.id)?.pass === false;
       for (const sourceId of new Set(Object.values(bindings))) {
-        if (streams.length >= 48) break;
         if (!sourceId || sourceId === region.id) continue;
-        const from = anchorOf(sourceId);
-        if (!from || from.id === to.id) continue;
-        const key = `${from.id}->${to.id}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const sameCol = Math.abs(from.pos.x - to.pos.x) < 120;
-        const x1 = sameCol ? from.pos.x + 12 : from.pos.x + from.width;
-        const y1 = from.pos.y + 30;
-        const x2 = sameCol ? to.pos.x + 12 : to.pos.x;
-        const y2 = to.pos.y + 30;
-        const path = sameCol
-          ? `M ${x1} ${y1} Q ${Math.min(x1, x2) - 34} ${(y1 + y2) / 2}, ${x2} ${y2}`
-          : `M ${x1} ${y1} C ${x1 + Math.max(36, Math.abs(x2 - x1) * 0.45)} ${y1}, ${x2 - Math.max(36, Math.abs(x2 - x1) * 0.45)} ${y2}, ${x2} ${y2}`;
-        streams.push({
-          id: key,
-          path,
-          role: isFailingCheck ? "limit" : "source",
-        });
+        pushEdge(sourceId, region.id, isFailingCheck ? "limit" : "source", 0.5);
       }
     }
     return streams;
-  }, [lens, page, visible, activeId, linkedId]);
+  }, [lens, page, visible, activeId, hoveredId, linkedId]);
 
   if (!edges.length && !flowStreams.length) return null;
   return (
@@ -282,6 +344,7 @@ export function SearchLineageOverlay({
           d={stream.path}
           className="cs-flow-stream"
           data-role={stream.role}
+          data-ambient={stream.ambient ? "true" : undefined}
         />
       ))}
       {edges.map((edge) => (

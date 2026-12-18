@@ -167,3 +167,62 @@
     padding: 6px;
   }
 }
+
+.csv-fit-curve-btn {
+  color: var(--canvas-accent) !important;
+  border-color: color-mix(
+    in srgb,
+    var(--canvas-accent) 44%,
+    transparent
+  ) !important;
+}
+.csv-fit-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--canvas-border);
+  background: color-mix(
+    in srgb,
+    var(--canvas-accent) 7%,
+    var(--canvas-surface)
+  );
+  font-size: 11px;
+  & label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--canvas-muted);
+    font-weight: 600;
+  }
+  & select {
+    font: inherit;
+    color: var(--canvas-text);
+    background: var(--canvas-bg);
+    border: 1px solid var(--canvas-border);
+    border-radius: 5px;
+    padding: 2px 6px;
+    max-width: 140px;
+  }
+  & small {
+    color: var(--canvas-warning);
+    font-size: 10.5px;
+  }
+}
+.er-app .csv-fit-apply,
+.csv-fit-apply {
+  margin-left: auto;
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  color: var(--canvas-bg);
+  background: var(--canvas-accent);
+  border: 1px solid var(--canvas-accent);
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+}

@@ -172,6 +172,13 @@ type SheetData = {
   askLive: (id: string) => void;
   investigate: (id: string) => void;
   setCsvView: (id: string, view: CsvVisualization | null) => void;
+  fitCsvCurve?: (req: {
+    datasetId: string;
+    xColumn: number;
+    yColumn: number;
+    inputId: string;
+    maxKnots: number;
+  }) => void;
   states: DatasetStates;
   selection?: DataSelection;
   relatedIds: ReadonlySet<string>;
@@ -816,6 +823,25 @@ export function WorksheetLayer({
                 name: p.statements.get(r.id)?.name || r.id,
               }))}
             select={data.selectQuantity}
+            curveInputs={page.regions
+              .filter((r) => {
+                const st = p.statements.get(r.id);
+                return (
+                  st &&
+                  !st.anonymous &&
+                  !p.errors.has(r.id) &&
+                  (p.kinds[r.id] === "quantity" || p.kinds[r.id] === "equation")
+                );
+              })
+              .map((r) => ({
+                id: r.id,
+                label: p.statements.get(r.id)!.name,
+              }))}
+            onFitCurve={
+              data.fitCsvCurve
+                ? (req) => data.fitCsvCurve!({ datasetId: id, ...req })
+                : undefined
+            }
           />
         ) : region.external ? (
           <ExternalReferenceView

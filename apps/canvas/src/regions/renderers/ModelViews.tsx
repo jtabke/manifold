@@ -413,7 +413,9 @@ export function ModelObject({
     inside = boundary.inside,
     needsReview =
       boundary.requiredInputs.some((id) => !model.inputs.includes(id)) ||
-      boundary.requiredOutputs.some((id) => !model.outputs.includes(id)),
+      boundary.requiredOutputs.some(
+        (id) => !model.outputs.includes(id) && !model.inputs.includes(id),
+      ),
     exterior = modelExterior(page, model, datasets),
     blocked = exterior.computation === "incomplete",
     checks = modelChecks(page, model),

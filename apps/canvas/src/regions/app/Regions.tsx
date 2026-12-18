@@ -6,7 +6,9 @@ import { ProposedSearch } from "../renderers/ProposedSearch";
 import "../styles/studyAttention.css";
 import {
   editCanvasSearch,
+  pickQuickDesignSource,
   placeCanvasView,
+  quickDesignSpace,
   type SearchEdit,
 } from "../canvasSearchEdits";
 import { CandidateLinks } from "../renderers/CandidateLink";
@@ -207,7 +209,12 @@ import {
 } from "../document";
 import { noteReferences } from "../noteReferences";
 import { mathematical } from "../worksheetProjection";
-import { previewValues, responseFor } from "../exploration";
+import {
+  canVaryInput,
+  previewValues,
+  proposeValue,
+  responseFor,
+} from "../exploration";
 import { activeExploration, explorationRange } from "../assistantExploration";
 import { ExplorationControls } from "../renderers/ExplorationControls";
 import {
@@ -868,14 +875,24 @@ export default function Regions({
     ? linked.solved
     : canOverlay
       ? liveInputs
-      : undefined;
+      : canLink
+        ? liveTrial?.inputs
+        : undefined;
   const livePage = useMemo(() => {
     if (!overlayInputs) return;
-    return previewValues(
-      page,
-      Object.entries(overlayInputs).map(([input, value]) => ({ input, value })),
-    );
-  }, [page, overlayInputs]);
+    const valid = Object.entries(overlayInputs)
+      .filter(
+        ([input, value]) =>
+          Number.isFinite(value) && canVaryInput(page, accepted, input),
+      )
+      .map(([input, value]) => ({ input, value }));
+    if (!valid.length) return;
+    try {
+      return previewValues(page, valid);
+    } catch {
+      return undefined;
+    }
+  }, [page, accepted, overlayInputs]);
   // Keep every pending input visible even when switching workspace chrome
   // or opening a multi-input offer from the standard workspace.
   const designPanel =
@@ -1235,6 +1252,7 @@ export default function Regions({
     y2: number;
   }>();
   const [hoveredSearchId, setHoveredSearchId] = useState<string>();
+  const [hoveredObjectId, setHoveredObjectId] = useState<string>();
   const [branchPeel, setBranchPeel] = useState<BranchPeel>();
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -4823,6 +4841,74 @@ export default function Regions({
       setMessage((e as Error).message);
     }
   };
+  const dropQuickDesignSpace = (explicitAt?: Point) => {
+    try {
+      const preferredSource =
+        selected &&
+        (accepted.kinds[selected] === "equation" ||
+          page.models?.some((m) => m.id === selected))
+          ? selected
+          : undefined;
+      const res = quickDesignSpace(
+        session,
+        {
+          ...(preferredSource ? { source: preferredSource } : {}),
+          ...(explicitAt ? { at: explicitAt } : {}),
+          scope: hierarchy.scope,
+        },
+        (view, beside) => placeLiveView(view, beside),
+      );
+      setSelected(res.viewId);
+      requestAnimationFrame(() => revealCommandObject(res.viewId));
+      setMessage(
+        `Placed 2D Design Space Map "${res.name}" — drag the probe to update the entire canvas live.`,
+      );
+    } catch (err) {
+      setMessage((err as Error).message);
+    }
+  };
+  const commitLiveTrial = () => {
+    if (!liveTrial) return;
+    const valid = Object.entries(liveTrial.inputs).filter(
+      ([id, val]) =>
+        Number.isFinite(val) && canVaryInput(session.state, accepted, id),
+    );
+    if (!valid.length) {
+      setLiveTrial(undefined);
+      return;
+    }
+    try {
+      session.atomic((staged) => {
+        for (const [id, val] of valid) {
+          const prop = proposeValue(staged.state, id, val);
+          staged.write(id, prop.text);
+        }
+      });
+      setLiveTrial(undefined);
+      setMessage(
+        `Committed ${valid.length} live trial input${valid.length === 1 ? "" : "s"} from ${liveTrial.source}. Undo reverts.`,
+      );
+    } catch (err) {
+      setMessage((err as Error).message);
+    }
+  };
+  const quickDesignAvailable = useMemo(
+    () => !!pickQuickDesignSource(page),
+    [page],
+  );
+  const hasBlueprintOrMission = useMemo(
+    () =>
+      page.regions.some((r) =>
+        r.liveView?.panels.some(
+          (pn) =>
+            pn.kind === "blueprint" ||
+            pn.kind === "mission" ||
+            pn.kind === "matrix" ||
+            pn.kind === "crossover",
+        ),
+      ),
+    [page.regions],
+  );
   const createLiveView = (ids: readonly string[]) => {
     if (exploration || !beforeModelAction()) {
       setMessage(
@@ -6655,6 +6741,103 @@ export default function Regions({
             >
               <CanvasPanes
                 gestureHint={gestureHint}
+                workflowRail={
+                  !dashboard && !presenting ? (
+                    <nav
+                      className="wf-rail"
+                      aria-label="Engineering workflow stages"
+                      data-workflow-rail=""
+                    >
+                      <button
+                        type="button"
+                        className="wf-step"
+                        data-state={page.regions.length ? "done" : "next"}
+                        title="Open Shift+A Quick Add palette"
+                        onClick={() =>
+                          setAddPalette({
+                            open: true,
+                            at: {
+                              x: Math.round(window.innerWidth / 2),
+                              y: Math.round(window.innerHeight / 2 - 60),
+                            },
+                          })
+                        }
+                      >
+                        <span>1</span> Model
+                      </button>
+                      <span className="wf-sep" aria-hidden="true">
+                        ›
+                      </span>
+                      <button
+                        type="button"
+                        className="wf-step"
+                        data-state={
+                          hasSearchViews
+                            ? "done"
+                            : quickDesignAvailable
+                              ? "next"
+                              : "idle"
+                        }
+                        disabled={!quickDesignAvailable && !hasSearchViews}
+                        title={
+                          hasSearchViews
+                            ? "Add another 2D Design Space Map"
+                            : "1-click Design Space Map: auto-discover drivers & constraints"
+                        }
+                        onClick={() => dropQuickDesignSpace()}
+                      >
+                        <span>2</span>{" "}
+                        {!hasSearchViews && quickDesignAvailable
+                          ? "+ Explore Space"
+                          : "Explore"}
+                      </button>
+                      <span className="wf-sep" aria-hidden="true">
+                        ›
+                      </span>
+                      <button
+                        type="button"
+                        className="wf-step"
+                        data-state={
+                          hasBlueprintOrMission
+                            ? "done"
+                            : hasSearchViews
+                              ? "next"
+                              : "idle"
+                        }
+                        disabled={!page.regions.length}
+                        title="Add 2D CAD Blueprint, Chained Mission, or Decision Matrix"
+                        onClick={() =>
+                          setAddPalette({
+                            open: true,
+                            at: {
+                              x: Math.round(window.innerWidth / 2),
+                              y: Math.round(window.innerHeight / 2 - 60),
+                            },
+                          })
+                        }
+                      >
+                        <span>3</span> Verify
+                      </button>
+                      <span className="wf-sep" aria-hidden="true">
+                        ›
+                      </span>
+                      <button
+                        type="button"
+                        className="wf-step"
+                        data-state={
+                          hasBlueprintOrMission && hasSearchViews
+                            ? "next"
+                            : "idle"
+                        }
+                        disabled={!page.regions.length}
+                        title="Export standalone HTML Engineering Design Brief"
+                        onClick={downloadDesignBrief}
+                      >
+                        <span>4</span> Brief
+                      </button>
+                    </nav>
+                  ) : undefined
+                }
                 live={
                   page.problems?.length || live || liveSelection
                     ? {
@@ -7706,13 +7889,23 @@ export default function Regions({
                     }}
                     onPointerOverCapture={(e) => {
                       if (e.altKey !== altHeld) setAltHeld(e.altKey);
-                      const card = (
+                      const obj = (
                         e.target as HTMLElement
-                      ).closest<HTMLElement>("[data-region-id]");
-                      const id = card?.dataset.regionId;
-                      setHoveredSearchId(
-                        id && canvasProbes.current.has(id) ? id : undefined,
+                      ).closest<HTMLElement>(
+                        "[data-region-id], [data-model-id]",
                       );
+                      const regionId = obj?.dataset.regionId;
+                      const objId = regionId || obj?.dataset.modelId;
+                      setHoveredObjectId((prev) =>
+                        prev === objId ? prev : objId,
+                      );
+                      setHoveredSearchId((prev) => {
+                        const next =
+                          regionId && canvasProbes.current.has(regionId)
+                            ? regionId
+                            : undefined;
+                        return prev === next ? prev : next;
+                      });
                     }}
                   >
                     <DrawingCanvas
@@ -8626,6 +8819,7 @@ export default function Regions({
                     <SearchLineageOverlay
                       page={page}
                       activeId={canvasSelection[0] ?? selected}
+                      hoveredId={hoveredObjectId}
                       linkedId={linked?.source.region}
                       lens={canvasLens}
                       visible={hierarchy.visible}
@@ -9185,6 +9379,29 @@ export default function Regions({
                               "Finish the current edit or exploration, then reopen the chart.",
                             );
                           session.setCsvView(id, view);
+                        },
+                        fitCsvCurve: ({
+                          datasetId,
+                          xColumn,
+                          yColumn,
+                          inputId,
+                          maxKnots,
+                        }) => {
+                          try {
+                            const res = session.createCurveFromCsv({
+                              datasetId,
+                              xColumn,
+                              yColumn,
+                              inputId,
+                              maxKnots,
+                            });
+                            setSelected(res.regionId);
+                            setMessage(
+                              `Created compiled ${res.outputName} = interp(...) (${res.knotCount} knots).`,
+                            );
+                          } catch (err) {
+                            setMessage((err as Error).message);
+                          }
                         },
                         choose: chooseData,
                         review: openDataReview,
@@ -10438,6 +10655,35 @@ export default function Regions({
           </aside>
         )}
         <CanvasWireOverlay wireDrag={wireDrag} />
+        {liveTrial && !linked && !live && !exploration && (
+          <div
+            className="cs-live-trial-bar"
+            role="status"
+            aria-label="Active live trial preview"
+            data-live-trial-bar=""
+            data-canvas-controls=""
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <span className="cs-live-trial-dot" aria-hidden="true" />
+            <span>
+              Live trial · <strong>{liveTrial.source}</strong>
+            </span>
+            <button
+              type="button"
+              className="cs-live-trial-commit"
+              onClick={commitLiveTrial}
+            >
+              Commit to worksheet
+            </button>
+            <button
+              type="button"
+              className="cs-live-trial-discard"
+              onClick={() => setLiveTrial(undefined)}
+            >
+              Discard <kbd>Esc</kbd>
+            </button>
+          </div>
+        )}
         {!page.regions.length &&
           !page.models?.length &&
           !page.plots.length &&
@@ -10556,6 +10802,11 @@ export default function Regions({
                   setMessage((err as Error).message);
                 }
               }}
+              onAddDesignSpace={() =>
+                dropQuickDesignSpace(
+                  canvasPoint(addPalette.at.x, addPalette.at.y),
+                )
+              }
               onAddBlueprint={() => {
                 try {
                   const pt = canvasPoint(addPalette.at.x, addPalette.at.y);

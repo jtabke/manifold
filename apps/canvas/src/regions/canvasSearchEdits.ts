@@ -1,4 +1,8 @@
-import type { RegionSession } from "./document.ts";
+import type { Point, Page, RegionSession } from "./document.ts";
+import { positions } from "./pageLayout.ts";
+import { designSpaceOptions } from "./designSpaceInputs.ts";
+import { liveDesignSource } from "./liveDesignSource.ts";
+import { ancestors, project } from "./worksheetProjection.ts";
 import {
   saveEngineeringProblem,
   type EngineeringProblem,
@@ -201,4 +205,105 @@ export function placeCanvasView(
     if (intersects(at, f)) at.y = f.y + f.height + 40;
   }
   return at;
+}
+
+export type QuickDesignSpaceRequest = {
+  source?: string;
+  name?: string;
+  at?: Point;
+  scope?: string;
+};
+
+export type QuickDesignSpaceResult = {
+  viewId: string;
+  problemId: string;
+  source: string;
+  name: string;
+};
+
+/** Pick the strongest computed output on the canvas for a 1-click Design Space Map.
+ * Prefers top-level computed outputs or model outputs driven by >= 2 editable inputs. */
+export function pickQuickDesignSource(page: Page): string | undefined {
+  const { inputs, outputs } = designSpaceOptions(page);
+  if (!inputs.length || !outputs.length) return undefined;
+  const inputSet = new Set(inputs.map((i) => i.id));
+  const p = project(page);
+  const memberSet = new Set((page.models ?? []).flatMap((m) => m.members));
+  const modelOutSet = new Set((page.models ?? []).flatMap((m) => m.outputs));
+
+  let best: { id: string; score: number } | undefined;
+  for (let idx = 0; idx < outputs.length; idx++) {
+    const out = outputs[idx];
+    const upstream = ancestors(p, out.id);
+    let driverCount = 0;
+    for (const id of upstream) if (inputSet.has(id)) driverCount++;
+    if (driverCount === 0) continue;
+    const isTopLevel = !memberSet.has(out.id);
+    const isModelOut = modelOutSet.has(out.id);
+    // Favor outputs driven by >=2 inputs, top-level KPIs, and later/downstream results
+    const score =
+      (driverCount >= 2 ? 100 : 20) +
+      Math.min(driverCount, 6) * 8 +
+      (isTopLevel ? 25 : isModelOut ? 15 : 0) +
+      idx * 0.1;
+    if (!best || score > best.score) best = { id: out.id, score };
+  }
+  return best?.id;
+}
+
+/** Auto-discover upstream drivers + constraints from a computed output (or the
+ * best output on the page), save the study, and place a live 2D Design Space
+ * Map card on the canvas in a single undoable transaction. */
+export function quickDesignSpace(
+  session: RegionSession,
+  req: QuickDesignSpaceRequest = {},
+  place?: (view: LiveView, beside?: string) => Point,
+): QuickDesignSpaceResult {
+  const page = session.state;
+  const resolvedSource = req.source ?? pickQuickDesignSource(page);
+  if (!resolvedSource) {
+    throw Error(
+      "Add a computed equation driven by at least one editable input to open a Design Space Map.",
+    );
+  }
+  const problem = liveDesignSource(page, resolvedSource);
+  if (req.name?.trim()) problem.name = req.name.trim();
+
+  const fallbackPlace = (view: LiveView, beside?: string): Point => {
+    if (req.at) return req.at;
+    if (place) return place(view, beside);
+    const pos = positions(session.state);
+    const frames: Frame[] = [];
+    for (const r of session.state.regions) {
+      const pt = pos[r.id];
+      if (!pt) continue;
+      frames.push({
+        id: r.id,
+        x: pt.x,
+        y: pt.y,
+        width: r.liveView ? r.liveView.width : r.data ? 480 : 320,
+        height: r.liveView ? r.liveView.height : r.data ? 300 : 54,
+      });
+    }
+    for (const m of session.state.models ?? []) {
+      const pt = pos[m.id];
+      if (!pt) continue;
+      frames.push({ id: m.id, x: pt.x, y: pt.y, width: 320, height: 240 });
+    }
+    return placeCanvasView(frames, view, beside ?? resolvedSource, {
+      x: 420,
+      y: 60,
+    });
+  };
+
+  const viewId = editCanvasSearch(
+    session,
+    { kind: "place", problem },
+    fallbackPlace,
+    req.scope,
+  );
+  const view = session.state.regions.find((r) => r.id === viewId)?.liveView;
+  const panel = view?.panels.find((pn) => pn.kind === "search");
+  const problemId = panel?.kind === "search" ? panel.source : problem.id;
+  return { viewId, problemId, source: resolvedSource, name: problem.name };
 }

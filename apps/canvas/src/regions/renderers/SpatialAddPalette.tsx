@@ -27,6 +27,7 @@ type Props = {
   onClose: () => void;
   onAddEquation: (text: string) => void;
   onAddPhysicsBlock: (templateId: string) => void;
+  onAddDesignSpace?: () => void;
   onAddMatrix: () => void;
   onAddCrossover: () => void;
   onAddMission: () => void;
@@ -46,6 +47,7 @@ export function SpatialAddPalette({
   onClose,
   onAddEquation,
   onAddPhysicsBlock,
+  onAddDesignSpace,
   onAddMatrix,
   onAddCrossover,
   onAddMission,
@@ -78,6 +80,20 @@ export function SpatialAddPalette({
           `${b.id} ${b.name} ${b.category} ${b.summary} ${b.inputs.map((i) => i.symbol).join(" ")}`.toLowerCase(),
         run: () => onAddPhysicsBlock(b.id),
       })),
+      ...(onAddDesignSpace
+        ? [
+            {
+              id: "card:search",
+              label: "Design Space Map (2D)",
+              category: "Systems Card" as const,
+              detail:
+                "Auto-discover upstream drivers & constraints into a live 2D trade map",
+              keywords:
+                "design space search map trade explore optimize pareto monte carlo",
+              run: onAddDesignSpace,
+            },
+          ]
+        : []),
       {
         id: "card:blueprint",
         label: "Parametric 2D Blueprint",
@@ -152,6 +168,7 @@ export function SpatialAddPalette({
     ],
     [
       onAddPhysicsBlock,
+      onAddDesignSpace,
       onAddBlueprint,
       onAddMatrix,
       onAddCrossover,

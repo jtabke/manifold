@@ -34,6 +34,8 @@ export function DataRegion({
   toggleCollapsed,
   trace,
   navigating,
+  curveInputs,
+  onFitCurve,
 }: {
   data: CsvData;
   version: unknown;
@@ -48,6 +50,13 @@ export function DataRegion({
   toggleCollapsed: () => void;
   trace?: () => void;
   navigating?: boolean;
+  curveInputs?: { id: string; label: string }[];
+  onFitCurve?: (req: {
+    xColumn: number;
+    yColumn: number;
+    inputId: string;
+    maxKnots: number;
+  }) => void;
   choose: (
     rows: number[],
     columns: number[],
@@ -66,6 +75,35 @@ export function DataRegion({
       : { dataset, rows: [], columns: [], kind: "series" as const };
   const [editing, edit] = useState<{ version: unknown }>();
   const [tableVisible, showTable] = useState(false);
+  const [fitting, setFitting] = useState(false);
+  const numericCols = useMemo(
+    () =>
+      table.headers
+        .map((_, c) => c)
+        .filter((c) => {
+          let n = 0;
+          for (const row of table.rows) {
+            if (numericCell(row[c] || "")) n++;
+            if (n >= 2) return true;
+          }
+          return false;
+        }),
+    [table],
+  );
+  const [fitX, setFitX] = useState<number>(() => numericCols[0] ?? 0);
+  const [fitY, setFitY] = useState<number>(() => numericCols[1] ?? 1);
+  const [fitInput, setFitInput] = useState<string>(
+    () => curveInputs?.[0]?.id ?? "",
+  );
+  const [fitKnots, setFitKnots] = useState<number>(12);
+  useEffect(() => {
+    if (
+      curveInputs?.length &&
+      (!fitInput || !curveInputs.some((i) => i.id === fitInput))
+    ) {
+      setFitInput(curveInputs[0].id);
+    }
+  }, [curveInputs, fitInput]);
   const chart = useMemo(
     () => (view && !collapsed ? csvChart(data, view) : undefined),
     [data, view, collapsed],
@@ -146,9 +184,111 @@ export function DataRegion({
               <ChartNoAxesCombined size={14} />
               {view ? "Edit chart" : "Chart"}
             </button>
+            {onFitCurve && numericCols.length >= 2 && (
+              <button
+                type="button"
+                className="csv-fit-curve-btn"
+                aria-expanded={fitting}
+                title="Convert two CSV columns into a units-checked compiled interp() equation"
+                onClick={() => {
+                  if (!fitting && picked.columns.length >= 2) {
+                    setFitX(picked.columns[0]);
+                    setFitY(picked.columns[1]);
+                  }
+                  setFitting((v) => !v);
+                }}
+              >
+                ƒ(x) Fit curve
+              </button>
+            )}
           </div>
         )}
       </header>
+      {fitting && !collapsed && onFitCurve && (
+        <div
+          className="csv-fit-bar"
+          role="group"
+          aria-label="Fit compiled interp() curve"
+          data-csv-fit-bar=""
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <label>
+            X
+            <select
+              aria-label="Curve X column"
+              value={fitX}
+              onChange={(e) => setFitX(Number(e.target.value))}
+            >
+              {numericCols.map((c) => (
+                <option key={c} value={c}>
+                  {table.headers[c]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Y
+            <select
+              aria-label="Curve Y column"
+              value={fitY}
+              onChange={(e) => setFitY(Number(e.target.value))}
+            >
+              {numericCols.map((c) => (
+                <option key={c} value={c}>
+                  {table.headers[c]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Input
+            <select
+              aria-label="Curve input variable"
+              value={fitInput}
+              onChange={(e) => setFitInput(e.target.value)}
+            >
+              {(curveInputs ?? []).map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Knots
+            <select
+              aria-label="Maximum curve knots"
+              value={fitKnots}
+              onChange={(e) => setFitKnots(Number(e.target.value))}
+            >
+              {[6, 8, 12, 16].map((k) => (
+                <option key={k} value={k}>
+                  ≤{k}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="csv-fit-apply"
+            disabled={!fitInput || fitX === fitY}
+            onClick={() => {
+              onFitCurve({
+                xColumn: fitX,
+                yColumn: fitY,
+                inputId: fitInput,
+                maxKnots: fitKnots,
+              });
+              setFitting(false);
+            }}
+          >
+            Create interp()
+          </button>
+          {!curveInputs?.length && (
+            <small>Define a numeric variable first (e.g. v = 20 m/s)</small>
+          )}
+        </div>
+      )}
       {editing && (
         <CsvChartEditor
           data={data}

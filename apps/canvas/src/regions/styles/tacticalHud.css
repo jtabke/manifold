@@ -392,6 +392,12 @@
   stroke-dasharray: 7 7;
   opacity: 0.62;
   animation: cs-flow-march 1.4s linear infinite;
+  &[data-ambient="true"] {
+    stroke-width: 1.35;
+    stroke-dasharray: 5 5;
+    opacity: 0.42;
+    animation-duration: 2.2s;
+  }
   &[data-role="limit"] {
     stroke: var(--canvas-warning);
     opacity: 0.8;
@@ -871,4 +877,131 @@
   background: color-mix(in srgb, var(--canvas-accent) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--canvas-accent) 36%, transparent);
   white-space: nowrap;
+}
+
+/* Whole-Canvas Live Trial Floating Commit/Discard Bar */
+.cs-live-trial-bar {
+  position: fixed;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 34;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--canvas-text);
+  background: color-mix(in srgb, var(--canvas-surface) 94%, black);
+  backdrop-filter: blur(12px);
+  border: 1px solid color-mix(in srgb, var(--canvas-accent) 62%, transparent);
+  box-shadow: 0 10px 28px #0007;
+  & strong {
+    color: var(--canvas-accent);
+  }
+}
+.cs-live-trial-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--canvas-accent);
+  box-shadow: 0 0 8px var(--canvas-accent);
+}
+.er-app .cs-live-trial-commit,
+.cs-live-trial-commit {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  color: var(--canvas-bg);
+  background: var(--canvas-accent);
+  border: 1px solid var(--canvas-accent);
+  &:hover {
+    filter: brightness(1.08);
+  }
+}
+.er-app .cs-live-trial-discard,
+.cs-live-trial-discard {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  cursor: pointer;
+  color: var(--canvas-muted);
+  background: transparent;
+  border: 1px solid var(--canvas-border);
+  & kbd {
+    font-size: 9.5px;
+    opacity: 0.8;
+  }
+  &:hover {
+    color: var(--canvas-text);
+    border-color: var(--canvas-muted);
+  }
+}
+
+/* Connected Blank-Page-to-Brief Live Workflow Stage Rail */
+.canvas-tabs-spacer {
+  gap: 14px;
+}
+.wf-rail {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.er-app .wf-step,
+.wf-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--canvas-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  & span {
+    display: inline-grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    border-radius: 999px;
+    font-size: 9.5px;
+    font-weight: 700;
+    border: 1px solid currentColor;
+  }
+  &[data-state="done"] {
+    color: var(--canvas-success);
+    & span {
+      background: color-mix(in srgb, var(--canvas-success) 16%, transparent);
+    }
+  }
+  &[data-state="next"] {
+    color: var(--canvas-accent);
+    background: color-mix(in srgb, var(--canvas-accent) 14%, transparent);
+    border-color: color-mix(in srgb, var(--canvas-accent) 45%, transparent);
+    font-weight: 650;
+  }
+  &:disabled {
+    opacity: 0.42;
+    cursor: default;
+  }
+  &:not(:disabled):hover {
+    color: var(--canvas-text);
+    background: color-mix(in srgb, var(--canvas-accent) 14%, transparent);
+    border-color: color-mix(in srgb, var(--canvas-accent) 48%, transparent);
+  }
+}
+.wf-sep {
+  color: var(--canvas-border);
+  font-size: 11px;
+  user-select: none;
 }

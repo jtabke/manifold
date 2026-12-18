@@ -1141,6 +1141,74 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   }
 }
 
+// ============================================================================
+// 9. 1-Click Quick Design Space Map + Agent/MCP Parity + Empty-Canvas Rejection
+// ============================================================================
+{
+  const session = new RegionSession();
+  const assistant = createCanvasAssistant(session);
+  assistant.begin("qds");
+  const call = (tool, args = {}) => assistant.tool("qds", tool, args);
+
+  // Discover quickDesignSpace in capabilities
+  const caps = call("capabilities");
+  const ops = caps.editSchema.properties.edits.items.oneOf.map(
+    (item) => item.properties.operation.const,
+  );
+  assert(
+    ops.includes("quickDesignSpace"),
+    "Expected quickDesignSpace in agent capabilities",
+  );
+
+  // Reject cleanly on empty canvas
+  assert.throws(() =>
+    call("prepare_edit", {
+      explanation: "Cannot create Design Space Map on empty canvas",
+      batch: {
+        expectedDocumentId: session.document.id,
+        edits: [{ operation: "quickDesignSpace" }],
+      },
+    }),
+  );
+
+  // Populate eVTOL starter workbench -> 1-click quickDesignSpace auto-discovers drivers & drops 2D Search Map!
+  populateStarterWorkbench(session, "evtol-trade");
+  const prep = call("prepare_edit", {
+    explanation: "Auto-create 2D Design Space Map from eVTOL starter model",
+    batch: {
+      expectedDocumentId: session.document.id,
+      edits: [
+        {
+          operation: "quickDesignSpace",
+          name: "eVTOL Quick Trade Map",
+          as: "evtolMap",
+        },
+      ],
+    },
+  });
+  assistant.apply(prep.id);
+
+  assert(
+    (session.state.problems?.length ?? 0) === 1,
+    "Expected 1 saved study from quickDesignSpace",
+  );
+  assert.equal(session.state.problems[0].name, "eVTOL Quick Trade Map");
+  assert(
+    session.state.problems[0].space.variables.length >= 2,
+    "Expected at least 2 auto-discovered free design variables",
+  );
+  const searchView = session.state.regions.find((r) =>
+    r.liveView?.panels.some((pn) => pn.kind === "search"),
+  );
+  assert(searchView, "Expected live 2D Design Space Map card placed on canvas");
+
+  // Single undo removes both the saved study and the placed search card atomically
+  session.undo();
+  assert.equal(session.state.problems?.length ?? 0, 0);
+
+  assistant.end("qds");
+}
+
 console.log(
-  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, scoped physics block library, side-by-side duplication, auto-tidy, compiled Monte Carlo yield, empirical interp/clamp curves, parametric 2D blueprint, live probe broadcast overrides, CSV-to-interp generator, starter workbenches, and full agent parity).",
+  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, scoped physics block library, side-by-side duplication, auto-tidy, compiled Monte Carlo yield, empirical interp/clamp curves, parametric 2D blueprint, live probe broadcast overrides, CSV-to-interp generator, starter workbenches, 1-click quickDesignSpace, and full agent parity).",
 );
