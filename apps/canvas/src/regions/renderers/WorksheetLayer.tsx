@@ -10,6 +10,7 @@ import type { LiveView } from "../liveView";
 import { zoomBand } from "../semanticZoom";
 import { affectedRows } from "../worksheetProjection";
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -17,6 +18,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { SearchActions } from "./CanvasSearch";
 import { worksheetZoomLinks, worksheetZoomLimit } from "../worksheetZoom";
 import "../styles/worksheetZoom.css";
 import "../styles/worksheetInstruments.css";
@@ -375,6 +377,8 @@ export function WorksheetLayer({
     relatedIds: dataRelatedIds,
     symbols: dataSymbols,
   } = data;
+  const searchCtx = useContext(SearchActions);
+  const highlightedId = searchCtx?.highlightedId;
   const { refs: stackRefs, calculations } = useStackAlignment(groups, zoom);
   const editing = editor.id,
     { scrubFor } = math,
@@ -578,6 +582,7 @@ export function WorksheetLayer({
       <section
         key={id}
         data-region-id={id}
+        data-inspector-focus={highlightedId === id ? "true" : undefined}
         data-zoom-summary={overview || undefined}
         data-zoom-input={distantInput || undefined}
         data-zoom-check={distantCheck || undefined}

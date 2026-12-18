@@ -4,7 +4,11 @@
  * undoable, and closed-loop ready. */
 import type { RegionSession } from "./document.ts";
 
-export type StarterWorkbenchId = "evtol-trade" | "rocket-stages" | "drive-spar";
+export type StarterWorkbenchId =
+  | "evtol-trade"
+  | "power-inverter"
+  | "rocket-stages"
+  | "drive-spar";
 
 export type StarterWorkbenchMeta = {
   id: StarterWorkbenchId;
@@ -19,6 +23,13 @@ export const STARTER_WORKBENCHES: readonly StarterWorkbenchMeta[] = [
     title: "eVTOL / Drone Trade",
     subtitle: "Hover + Cruise + Multi-Arch Energy + 2D CAD Blueprint + Mission",
     badge: "Aerospace",
+  },
+  {
+    id: "power-inverter",
+    title: "1U Power Inverter",
+    subtitle:
+      "Parametric 2D Enclosure + Thermal Duty Cycle + BOM Synthesizer + Bench Calibration",
+    badge: "Electronics",
   },
   {
     id: "rocket-stages",
@@ -185,6 +196,260 @@ export function populateStarterWorkbench(
       s.setResultDisplayUnit(dvTot, "m/s");
       const gate = s.create({ x: 40, y: 460 });
       s.write(gate, "delta_v_total >= 9300 m/s");
+      return;
+    }
+
+    if (id === "power-inverter") {
+      s.renameDocument("1U Power Inverter Workbench");
+      const add = (text: string, x: number, y: number) => {
+        const rid = s.create({ x, y });
+        s.write(rid, text);
+        return rid;
+      };
+      const rdsId = add("r_ds = 0.008 ohm", 40, 48);
+      const costFetId = add("c_fet = 14", 40, 102);
+      const rthBaseId = add("r_th_base = 0.55 K/W", 40, 156);
+      const costSinkId = add("c_sink = 28", 40, 210);
+      const sinkWId = add("w_sink = 80 mm", 40, 264);
+      const fanRId = add("r_fan = 30 mm", 40, 318);
+      add("i_load = 65 A", 40, 372);
+      const tAmbId = add("t_amb = 25", 40, 426);
+
+      const pLossId = add("p_loss = i_load^2 * r_ds + 8 W", 440, 48);
+      add("r_th_eff = r_th_base * (80 mm / w_sink)", 440, 110);
+      const tJuncId = add(
+        "t_junc = t_amb + (p_loss * r_th_eff) / (1 K)",
+        440,
+        172,
+      );
+      const totalCostId = add(
+        "c_total = c_fet + c_sink + 0.15 * (w_sink / (1 mm))",
+        440,
+        234,
+      );
+      const tGateId = add("t_junc <= 95", 440, 296);
+
+      const fetCsvId = s.importData(
+        "MOSFET Catalog",
+        [
+          "Part,r_ds,c_fet",
+          "Si-Budget-12m,0.012,8",
+          "SiC-Mid-6m,0.006,18",
+          "GaN-Pro-3m,0.003,32",
+        ].join("\n"),
+        { x: 40, y: 500 },
+      );
+      const sinkCsvId = s.importData(
+        "Heatsink Catalog",
+        [
+          "Profile,r_th_base,c_sink",
+          "Extruded-Std,0.75,18",
+          "Skived-Cu,0.42,42",
+        ].join("\n"),
+        { x: 40, y: 745 },
+      );
+      s.importData(
+        "Bench Thermal Telemetry",
+        [
+          "i_load,t_meas",
+          "20,34.36",
+          "35,41.78",
+          "50,53.26",
+          "65,68.78",
+          "80,88.36",
+        ].join("\n"),
+        { x: 440, y: 500 },
+      );
+
+      s.createLiveView(
+        {
+          title: "1U Inverter Enclosure (Parametric 2D)",
+          width: 560,
+          height: 365,
+          columns: 1,
+          panels: [
+            {
+              id: `panel-bp-${crypto.randomUUID().slice(0, 6)}`,
+              title: "Heatsink + Blower Packaging",
+              kind: "blueprint",
+              blueprint: {
+                preset: "parametric",
+                unitLabel: "mm",
+                unitScale: 1000,
+                envelope: { label: "1U Chassis", width: 220, height: 120 },
+                shapes: [
+                  {
+                    id: "heatsink",
+                    label: "Heatsink",
+                    kind: "rect",
+                    x: -36,
+                    y: 0,
+                    widthId: sinkWId,
+                    height: 76,
+                    color: "#38bdf8",
+                    dragVarId: sinkWId,
+                    dragProp: "width",
+                  },
+                  {
+                    id: "fan",
+                    label: "Blower",
+                    kind: "circle",
+                    x: 54,
+                    y: 0,
+                    radiusId: fanRId,
+                    role: "keepout",
+                    dragVarId: fanRId,
+                    dragProp: "radius",
+                  },
+                ],
+                clearances: [
+                  {
+                    id: "clr-hs-fan",
+                    label: "Heatsink–Fan Gap",
+                    aId: "heatsink",
+                    bId: "fan",
+                    minGap: 10,
+                  },
+                  {
+                    id: "clr-hs-box",
+                    label: "Chassis Wall",
+                    aId: "heatsink",
+                    bId: "envelope",
+                    minGap: 8,
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        { x: 860, y: 48 },
+      );
+
+      s.createLiveView(
+        {
+          title: "Inverter Thermal & SoC Duty Cycle",
+          width: 560,
+          height: 375,
+          columns: 1,
+          panels: [
+            {
+              id: `panel-ss-${crypto.randomUUID().slice(0, 6)}`,
+              title: "Surge → Continuous → Cooldown ODE",
+              kind: "mission",
+              mission: {
+                mode: "state-space",
+                energyStore: "battery",
+                segments: [],
+                states: [
+                  {
+                    id: "temp",
+                    name: "Junction",
+                    unit: "°C",
+                    initialId: tAmbId,
+                    max: 95,
+                    color: "#f59e0b",
+                  },
+                  {
+                    id: "soc",
+                    name: "Pack SoC",
+                    unit: "%",
+                    initial: 100,
+                    min: 20,
+                    color: "#10b981",
+                  },
+                ],
+                phases: [
+                  {
+                    id: "ph-surge",
+                    name: "Peak Surge",
+                    durationS: 90,
+                    rates: {
+                      temp: {
+                        rateId: pLossId,
+                        rateScale: 0.025,
+                        decay: 0.012,
+                        eqId: tAmbId,
+                      },
+                      soc: { rate: -0.25 },
+                    },
+                  },
+                  {
+                    id: "ph-nom",
+                    name: "Continuous",
+                    durationS: 240,
+                    rates: {
+                      temp: {
+                        rateId: pLossId,
+                        rateScale: 0.012,
+                        decay: 0.015,
+                        eqId: tAmbId,
+                      },
+                      soc: { rate: -0.1 },
+                    },
+                  },
+                  {
+                    id: "ph-cool",
+                    name: "Cooldown",
+                    durationS: 120,
+                    rates: {
+                      temp: { rate: 0.05, decay: 0.02, eqId: tAmbId },
+                      soc: { rate: 0 },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        { x: 860, y: 438 },
+      );
+
+      s.createLiveView(
+        {
+          title: "Discrete BOM Synthesizer (MOSFET × Heatsink)",
+          width: 600,
+          height: 445,
+          columns: 1,
+          panels: [
+            {
+              id: `panel-syn-${crypto.randomUUID().slice(0, 6)}`,
+              title: "Pareto BOM Frontier",
+              kind: "synthesizer",
+              synthesizer: {
+                objectiveId: totalCostId,
+                objectiveMode: "min",
+                secondaryId: tJuncId,
+                secondaryMode: "min",
+                catalogs: [
+                  {
+                    datasetId: fetCsvId,
+                    labelColumn: "Part",
+                    columnBindings: { r_ds: rdsId, c_fet: costFetId },
+                  },
+                  {
+                    datasetId: sinkCsvId,
+                    labelColumn: "Profile",
+                    columnBindings: {
+                      r_th_base: rthBaseId,
+                      c_sink: costSinkId,
+                    },
+                  },
+                ],
+                continuousInputIds: [sinkWId],
+                requirementIds: [tGateId],
+                optimizeContinuous: true,
+                includeLiveConstraints: true,
+              },
+            },
+          ],
+        },
+        { x: 1450, y: 48 },
+      );
+
+      // Add Hot-Ambient 58°C corner scenario out of the box!
+      s.saveScenario("Hot-Ambient 58°C", [
+        { region: tAmbId, text: "t_amb = 58" },
+      ]);
       return;
     }
 

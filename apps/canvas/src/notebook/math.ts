@@ -771,6 +771,19 @@ export function readingUnit(q: Quantity) {
   if (same(q.dimension, [1, 2, -3, 0, -1])) return "V";
   if (same(q.dimension, [1, 2, -3, 0, -2])) return "Ω";
   if (same(q.dimension, [0, 0, -1, 0])) return "Hz";
+  if (same(q.dimension, [-1, -2, 3, 1])) return "K/W";
+  if (same(q.dimension, [1, 2, -3, -1])) return "W/K";
+  if (same(q.dimension, [1, 1, -3, -1])) return "W/(m·K)";
+  if (same(q.dimension, [1, 0, -3, 0])) return "W/m²";
+  if (same(q.dimension, [0, 2, -3, 0])) return "W/kg";
+  if (same(q.dimension, [0, 2, -2, 0])) return "J/kg";
+  if (same(q.dimension, [0, 2, -2, -1])) return "J/(kg·K)";
+  if (same(q.dimension, [1, 2, -2, -1])) return "J/K";
+  if (same(q.dimension, [1, 0, -2, 0])) return "N/m";
+  if (same(q.dimension, [0, 1, -1, 0])) return "m/s";
+  if (same(q.dimension, [0, 1, -2, 0])) return "m/s²";
+  if (same(q.dimension, [1, -3, 0, 0])) return "kg/m³";
+  if (same(q.dimension, [0, 3, -1, 0])) return "m³/s";
   return unitLabel(q);
 }
 export function automaticReading(q: Quantity, format?: NumberFormat) {

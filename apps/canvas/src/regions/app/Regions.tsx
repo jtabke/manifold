@@ -194,6 +194,7 @@ import { buildDesignBriefHtml } from "../designBriefExport";
 import { buildDefaultMissionSpec } from "../missionProfile";
 import { buildDefaultBlueprintSpec } from "../parametricBlueprint";
 import { buildDefaultSynthesizerSpec } from "../catalogSynthesizer";
+import { createUnifiedEvaluator } from "../unifiedSystem";
 import { PHYSICS_BLOCK_LIBRARY } from "../physicsLibrary";
 import {
   CanvasWireOverlay,
@@ -429,14 +430,9 @@ const WorksheetPresentation = lazy(() =>
 const CalculationHistory = lazy(
   () => import("../renderers/CalculationHistory"),
 );
-const CausalLeversPopover = lazy(() =>
-  import("../renderers/CausalLeversPopover").then((m) => ({
-    default: m.CausalLeversPopover,
-  })),
-);
-const JointSolverPanel = lazy(() =>
-  import("../renderers/JointSolverPanel").then((m) => ({
-    default: m.JointSolverPanel,
+const EngineeringInspectorDock = lazy(() =>
+  import("../renderers/EngineeringInspectorDock").then((m) => ({
+    default: m.EngineeringInspectorDock,
   })),
 );
 
@@ -618,6 +614,8 @@ export default function Regions({
   }>();
   const [causalTarget, setCausalTarget] = useState<string>();
   const [jointSolverOpen, setJointSolverOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorFocusId, setInspectorFocusId] = useState<string>();
   const canvasProbes = useRef(new Map<string, CanvasLink>());
   const searches = useRef(new Map<string, Map<string, LiveAttention>>());
   const activePanel = useRef(new Map<string, string>());
@@ -2991,7 +2989,11 @@ export default function Regions({
         return;
       }
       if (
-        (linked || liveTrial || causalTarget) &&
+        (linked ||
+          liveTrial ||
+          causalTarget ||
+          jointSolverOpen ||
+          inspectorOpen) &&
         !palette &&
         !term &&
         !active
@@ -3000,6 +3002,9 @@ export default function Regions({
         setCanvasLink(undefined);
         setLiveTrial(undefined);
         setCausalTarget(undefined);
+        setJointSolverOpen(false);
+        setInspectorOpen(false);
+        setInspectorFocusId(undefined);
         return;
       }
       if (valueTrace && !exploration && !palette) {
@@ -4919,6 +4924,25 @@ export default function Regions({
     commitWorksheetInputs(liveTrial.inputs, liveTrial.source);
     setLiveTrial(undefined);
   };
+  const systemHealth = useMemo(() => {
+    if (!page.regions.length) return null;
+    try {
+      const ev = createUnifiedEvaluator(page, {
+        includeGeometry: true,
+        includeTransient: true,
+        allScenarios: page.contexts.length > 1,
+      }).evaluate(liveTrial?.inputs);
+      if (ev.gates.length === 0) return null;
+      return {
+        total: ev.gates.length,
+        passed: ev.gates.length - ev.violatedCount,
+        failing: ev.violatedCount,
+        pass: ev.pass,
+      };
+    } catch {
+      return null;
+    }
+  }, [page, liveTrial?.inputs]);
   const quickDesignAvailable = useMemo(
     () => !!pickQuickDesignSource(page),
     [page],
@@ -6685,6 +6709,32 @@ export default function Regions({
               </div>
             </div>
           )}
+          {systemHealth && !dashboard && !presenting && (
+            <button
+              type="button"
+              className="er-health-pill"
+              data-system-health=""
+              data-pass={systemHealth.pass ? "true" : "false"}
+              aria-pressed={jointSolverOpen}
+              title={
+                systemHealth.pass
+                  ? `All ${systemHealth.total} unified gates pass (Math + 2D + ODE + Corners) — click to open Unified Inspector`
+                  : `${systemHealth.failing} of ${systemHealth.total} unified gates failing — click to run Joint Solve All`
+              }
+              onClick={() => {
+                setCausalTarget(undefined);
+                setInspectorOpen(false);
+                setJointSolverOpen((v) => !v);
+              }}
+            >
+              <span className="er-health-dot" aria-hidden="true" />
+              <span>
+                {systemHealth.pass
+                  ? `${systemHealth.passed}/${systemHealth.total} Gates`
+                  : `${systemHealth.failing} Failing · Solve`}
+              </span>
+            </button>
+          )}
           <div className="wc-toolbar-slot wc-toolbar-top" ref={topToolbar} />
           <div
             className="er-document-actions"
@@ -6692,6 +6742,29 @@ export default function Regions({
             aria-label="Document actions"
           >
             <div className="er-mcp-status-host" ref={setMcpStatusHost} />
+            {!dashboard && !presenting && page.regions.length > 0 && (
+              <button
+                type="button"
+                className="er-inspector-toggle"
+                data-inspector-toggle=""
+                aria-label="Engineering inspector dock"
+                title="Toggle Unified Engineering Inspector Dock (System Solve, Causal Levers, CSV Calibrate & Visual Builders)"
+                aria-pressed={
+                  inspectorOpen || jointSolverOpen || !!causalTarget
+                }
+                onClick={() => {
+                  if (inspectorOpen || jointSolverOpen || causalTarget) {
+                    setInspectorOpen(false);
+                    setJointSolverOpen(false);
+                    setCausalTarget(undefined);
+                  } else {
+                    setInspectorOpen(true);
+                  }
+                }}
+              >
+                <SlidersHorizontal size={14} />
+              </button>
+            )}
             <button
               className="focus-toggle"
               aria-label="Focus workspace"
@@ -7160,6 +7233,7 @@ export default function Regions({
                         ? scenarioPage(page, "original")
                         : undefined,
                     commitInputs: commitWorksheetInputs,
+                    highlightedId: inspectorFocusId,
                     ask: (regionId, prompt) =>
                       openAssistant(
                         actionPointer.current ?? {
@@ -10771,36 +10845,95 @@ export default function Regions({
           </aside>
         )}
         <CanvasWireOverlay wireDrag={wireDrag} />
-        {causalTarget && (
+        {(causalTarget || jointSolverOpen || inspectorOpen) && (
           <Suspense fallback={null}>
-            <CausalLeversPopover
+            <EngineeringInspectorDock
               page={page}
-              targetId={causalTarget}
-              onClose={() => setCausalTarget(undefined)}
-              onPreviewInput={(source, inputId, value) =>
+              selectedId={
+                causalTarget ?? viewSelection ?? canvasSelection[0] ?? selected
+              }
+              initialTab={
+                causalTarget || (inspectorOpen && !jointSolverOpen)
+                  ? "selection"
+                  : "system"
+              }
+              onClose={() => {
+                setCausalTarget(undefined);
+                setJointSolverOpen(false);
+                setInspectorOpen(false);
+                setInspectorFocusId(undefined);
+              }}
+              onPreviewInputs={(source, inputs) =>
                 setLiveTrial((prev) => ({
                   source,
-                  inputs: { ...(prev?.inputs ?? {}), [inputId]: value },
+                  inputs: { ...(prev?.inputs ?? {}), ...inputs },
                 }))
-              }
-              onOpenJointSolver={() => {
-                setCausalTarget(undefined);
-                setJointSolverOpen(true);
-              }}
-            />
-          </Suspense>
-        )}
-        {jointSolverOpen && (
-          <Suspense fallback={null}>
-            <JointSolverPanel
-              page={page}
-              onClose={() => setJointSolverOpen(false)}
-              onPreviewInputs={(source, inputs) =>
-                setLiveTrial({ source, inputs })
               }
               onCommitInputs={(inputs, label) =>
                 commitWorksheetInputs(inputs, label)
               }
+              onUpdateLiveView={(regionId, nextView) =>
+                session.setLiveView(regionId, nextView)
+              }
+              onFitCsvCurve={(req) => {
+                try {
+                  const res = session.createCurveFromCsv(req);
+                  setSelected(res.regionId);
+                  setMessage(
+                    `Created compiled ${res.outputName} = interp(...) with ${res.knotCount} knots.`,
+                  );
+                } catch (err) {
+                  setMessage((err as Error).message);
+                }
+              }}
+              onAddSynthesizer={
+                page.regions.some((r) => !!r.data)
+                  ? () => {
+                      const spec = buildDefaultSynthesizerSpec(page);
+                      if (!spec) {
+                        setMessage(
+                          "Import a CSV hardware catalog whose column names match worksheet inputs first.",
+                        );
+                        return;
+                      }
+                      const id = session.createLiveView(
+                        {
+                          title: "Discrete BOM Synthesizer",
+                          width: 600,
+                          height: 445,
+                          columns: 1,
+                          panels: [
+                            {
+                              id: `panel-${crypto.randomUUID()}`,
+                              title: "Pareto BOM Frontier",
+                              kind: "synthesizer",
+                              synthesizer: spec,
+                            },
+                          ],
+                        },
+                        canvasPoint(
+                          window.innerWidth / 2,
+                          window.innerHeight / 2,
+                        ),
+                        hierarchy.scope,
+                      );
+                      setSelected(id);
+                      setMessage("Placed Discrete BOM Synthesizer.");
+                    }
+                  : undefined
+              }
+              onHoverObject={setInspectorFocusId}
+              onFrameObject={(id) => {
+                setSelected(id);
+                const el = canvas.current?.querySelector(canvasSelectorFor(id));
+                if (el) {
+                  revealCanvasElement(el, {
+                    block: "center",
+                    inline: "center",
+                    behavior: "smooth",
+                  });
+                }
+              }}
             />
           </Suspense>
         )}

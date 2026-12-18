@@ -1,4 +1,4 @@
-import { Compass, Layers, Rocket, Sparkles } from "lucide-react";
+import { Compass, Layers, Rocket, Sparkles, Zap } from "lucide-react";
 import {
   STARTER_WORKBENCHES,
   type StarterWorkbenchId,
@@ -16,6 +16,8 @@ export function StarterWorkbenches({ onSelect, onOpenPalette }: Props) {
   const iconFor = (id: StarterWorkbenchId) =>
     id === "evtol-trade" ? (
       <Compass size={15} />
+    ) : id === "power-inverter" ? (
+      <Zap size={15} />
     ) : id === "rocket-stages" ? (
       <Rocket size={15} />
     ) : (

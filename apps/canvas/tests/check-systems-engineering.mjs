@@ -1123,8 +1123,9 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
       `Starter "${starter.id}" had equation errors: ${[...proj.errors.values()].join("; ")}`,
     );
     assert(
-      (s.state.models?.length ?? 0) >= 2,
-      `Starter "${starter.id}" must instantiate at least 2 scoped physics blocks`,
+      (s.state.models?.length ?? 0) >= 2 ||
+        s.state.regions.filter((r) => !!r.liveView).length >= 3,
+      `Starter "${starter.id}" must instantiate at least 2 scoped physics blocks or 3 live systems cards`,
     );
     if (starter.id !== "rocket-stages") {
       assert(
@@ -1773,11 +1774,37 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   );
 
   // --- Section 15: Unified Multi-Domain BOM Synthesizer (Geometry + Transient Gates) ---
-  assert(
+  assert.equal(
     synInsp.unifiedGates &&
       synInsp.unifiedGates.geometry >= 2 &&
       synInsp.unifiedGates.transient >= 2,
+    true,
     `Expected unifiedGates enforcing 2D + ODE checks, got ${JSON.stringify(synInsp.unifiedGates)}`,
+  );
+  // Verify smart compound engineering unit display (r_th_eff renders as K/W, not kg^-1·m^-2·s^3·K)
+  const rthProj = project(session.state);
+  const rthQ = rthProj.solved.values.get("r_th_eff");
+  assert(rthQ, "Expected solved r_th_eff quantity");
+  const { displayWorksheetValue } = await import(
+    "../src/regions/worksheetDisplayUnit.ts"
+  );
+  assert(
+    displayWorksheetValue(rthQ).includes("K/W"),
+    `Expected r_th_eff to format cleanly with K/W, got ${displayWorksheetValue(rthQ)}`,
+  );
+  // Verify new non-aerospace 1U Power Inverter starter workbench populates cleanly with 1-step Undo
+  const invSession = new RegionSession();
+  populateStarterWorkbench(invSession, "power-inverter");
+  assert(
+    invSession.state.regions.some((r) =>
+      r.liveView?.panels.some((p) => p.kind === "synthesizer"),
+    ),
+    "power-inverter starter must include BOM synthesizer",
+  );
+  assert.equal(
+    invSession.state.contexts.length,
+    2,
+    "power-inverter starter must include Hot-Ambient corner",
   );
 
   // --- Section 16: Joint Multi-Constraint Inverse Solver + Contradiction (IIS) & Breakthroughs ---

@@ -1,0 +1,1586 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Compass,
+  Crosshair,
+  Database,
+  Layers,
+  Sliders,
+  Sparkles,
+  Table2,
+  X,
+  Zap,
+} from "lucide-react";
+import { analyzeCausalLevers } from "../causalLevers";
+import { numericCell, readCsv } from "../dataSources";
+import type { Page } from "../document";
+import { canVaryInput } from "../exploration";
+import { solveJointSystem } from "../jointSolver";
+import type { LiveView } from "../liveView";
+import {
+  calibrateModelToCsv,
+  type ModelCalibrationResult,
+} from "../modelCalibration";
+import { responseQuantity } from "../responsePlot";
+import { worksheetInputUnit } from "../worksheetInputUnit";
+import { project } from "../worksheetProjection";
+
+export type InspectorTab = "system" | "selection";
+
+type Props = {
+  page: Page;
+  selectedId?: string;
+  initialTab?: InspectorTab;
+  onClose: () => void;
+  onPreviewInputs: (source: string, inputs: Record<string, number>) => void;
+  onCommitInputs: (inputs: Record<string, number>, label: string) => void;
+  onUpdateLiveView: (regionId: string, view: LiveView) => void;
+  onFitCsvCurve?: (req: {
+    datasetId: string;
+    xColumn: number;
+    yColumn: number;
+    inputId: string;
+    maxKnots: number;
+  }) => void;
+  onAddSynthesizer?: () => void;
+  onHoverObject?: (id?: string) => void;
+  onFrameObject?: (id: string) => void;
+};
+
+function fmtVal(n: number): string {
+  if (!Number.isFinite(n)) return "—";
+  if (Math.abs(n) < 1e-12) return "0";
+  const abs = Math.abs(n);
+  if (abs >= 1000) return n.toFixed(0);
+  if (abs >= 100) return n.toFixed(1);
+  if (abs >= 10) return n.toFixed(2);
+  return Number(n.toPrecision(3)).toString();
+}
+
+const DOMAIN_TAG = {
+  worksheet: "MATH",
+  geometry: "2D",
+  transient: "ODE",
+} as const;
+
+/** Unified Context-Aware Right Engineering Inspector Dock.
+ * Consolidates System Health & Joint Solve All, Causal Levers, Live Input Scrubbing,
+ * CSV Datasheet Calibration & Curve Fitting, and Zero-Code Visual Config for
+ * Parametric Blueprints, State-Space Duty Cycles, and BOM Synthesizers. */
+export function EngineeringInspectorDock({
+  page,
+  selectedId,
+  initialTab = "system",
+  onClose,
+  onPreviewInputs,
+  onCommitInputs,
+  onUpdateLiveView,
+  onFitCsvCurve,
+  onAddSynthesizer,
+  onHoverObject,
+  onFrameObject,
+}: Props) {
+  const [tab, setTab] = useState<InspectorTab>(initialTab);
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  // System Health & Joint Solve state
+  const hasMultipleCorners = page.contexts.length > 1;
+  const [includeGeometry, setIncludeGeometry] = useState(true);
+  const [includeTransient, setIncludeTransient] = useState(true);
+  const [allScenarios, setAllScenarios] = useState(true);
+  const [committed, setCommitted] = useState(false);
+
+  // Causal levers state
+  const [leverAllCorners, setLeverAllCorners] = useState(hasMultipleCorners);
+
+  // Input scrubber state
+  const [scrubVal, setScrubVal] = useState<number | null>(null);
+  useEffect(() => setScrubVal(null), [selectedId]);
+
+  // CSV Datasheet Studio state
+  const [csvSubTab, setCsvSubTab] = useState<"calibrate" | "curve">(
+    "calibrate",
+  );
+  const [csvX, setCsvX] = useState(0);
+  const [csvY, setCsvY] = useState(1);
+  const [csvInput, setCsvInput] = useState("");
+  const [csvOutput, setCsvOutput] = useState("");
+  const [csvKnots, setCsvKnots] = useState(12);
+  const [calState, setCalState] = useState<{
+    data: ModelCalibrationResult | null;
+    error: string;
+  } | null>(null);
+  useEffect(() => {
+    setCalState(null);
+  }, [selectedId]);
+
+  const proj = useMemo(() => project(page), [page]);
+  const selectedRegion = selectedId
+    ? page.regions.find((r) => r.id === selectedId)
+    : undefined;
+  const selectedModel = selectedId
+    ? page.models?.find((m) => m.id === selectedId)
+    : undefined;
+
+  const editableInputs = useMemo(
+    () =>
+      page.regions
+        .filter((r) => canVaryInput(page, proj, r.id))
+        .map((r) => ({
+          id: r.id,
+          name: proj.statements.get(r.id)?.name || r.id,
+        })),
+    [page, proj],
+  );
+  const resolvedEquations = useMemo(
+    () =>
+      page.regions
+        .filter(
+          (r) =>
+            proj.kinds[r.id] === "equation" &&
+            !proj.errors.has(r.id) &&
+            proj.statements.get(r.id)?.name,
+        )
+        .map((r) => ({
+          id: r.id,
+          name: proj.statements.get(r.id)!.name,
+        })),
+    [page, proj],
+  );
+
+  // Auto-select sensible defaults for CSV studio
+  useEffect(() => {
+    if (
+      editableInputs.length &&
+      (!csvInput || !editableInputs.some((i) => i.id === csvInput))
+    ) {
+      setCsvInput(editableInputs[0].id);
+    }
+    if (
+      resolvedEquations.length &&
+      (!csvOutput || !resolvedEquations.some((o) => o.id === csvOutput))
+    ) {
+      setCsvOutput(resolvedEquations[0].id);
+    }
+  }, [editableInputs, resolvedEquations, csvInput, csvOutput]);
+
+  // Unified Joint Solver (computed when on System tab)
+  const jointRes = useMemo(() => {
+    if (tab !== "system") return null;
+    try {
+      return {
+        data: solveJointSystem(page, {
+          includeGeometry,
+          includeTransient,
+          allScenarios: hasMultipleCorners && allScenarios,
+        }),
+        error: "",
+      };
+    } catch (e) {
+      return { data: null, error: (e as Error).message };
+    }
+  }, [
+    tab,
+    page,
+    includeGeometry,
+    includeTransient,
+    hasMultipleCorners,
+    allScenarios,
+  ]);
+
+  // Selection categorization
+  const selectionKind = useMemo(() => {
+    if (!selectedId) return "none" as const;
+    if (selectedModel) return "levers" as const;
+    if (selectedRegion?.data) return "csv" as const;
+    if (selectedRegion?.liveView) return "liveView" as const;
+    const k = proj.kinds[selectedId];
+    if (k === "equation" || k === "constraint") return "levers" as const;
+    if (k === "quantity" && canVaryInput(page, proj, selectedId))
+      return "quantity" as const;
+    return "none" as const;
+  }, [selectedId, selectedModel, selectedRegion, proj, page]);
+
+  // Causal Levers analysis for selected equation/constraint/model
+  const leverRes = useMemo(() => {
+    if (tab !== "selection" || selectionKind !== "levers" || !selectedId)
+      return null;
+    try {
+      return {
+        data: analyzeCausalLevers(page, {
+          target: selectedId,
+          limit: 6,
+          allScenarios: hasMultipleCorners && leverAllCorners,
+        }),
+        error: "",
+      };
+    } catch (e) {
+      return { data: null, error: (e as Error).message };
+    }
+  }, [
+    tab,
+    selectionKind,
+    selectedId,
+    page,
+    hasMultipleCorners,
+    leverAllCorners,
+  ]);
+
+  // Selected Input Quantity metadata for live scrubbing
+  const selectedInputMeta = useMemo(() => {
+    if (selectionKind !== "quantity" || !selectedId) return null;
+    const st = proj.statements.get(selectedId);
+    const q = responseQuantity(proj, selectedId);
+    if (!st || !q || !Number.isFinite(q.value)) return null;
+    const u = worksheetInputUnit(st, q);
+    const base = q.value;
+    const lo = base > 0 ? base * 0.25 : base - Math.max(10, Math.abs(base) * 2);
+    const hi = base > 0 ? base * 2.5 : base + Math.max(10, Math.abs(base) * 2);
+    return {
+      id: selectedId,
+      name: st.name,
+      base,
+      lo,
+      hi,
+      unit: u.label && u.label !== "1" ? u.label : "",
+      fromBase: u.fromBase,
+    };
+  }, [selectionKind, selectedId, proj]);
+
+  // CSV numeric columns for Datasheet Studio
+  const csvMeta = useMemo(() => {
+    if (selectionKind !== "csv" || !selectedRegion?.data) return null;
+    const table = readCsv(selectedRegion.data);
+    const numCols = table.headers
+      .map((_, i) => i)
+      .filter((c) => {
+        let n = 0;
+        for (const row of table.rows) {
+          if (numericCell(row[c] || "")) n++;
+          if (n >= 2) return true;
+        }
+        return false;
+      });
+    return { data: selectedRegion.data, table, numCols };
+  }, [selectionKind, selectedRegion]);
+
+  useEffect(() => {
+    if (csvMeta && csvMeta.numCols.length >= 2) {
+      if (!csvMeta.numCols.includes(csvX)) setCsvX(csvMeta.numCols[0]);
+      if (!csvMeta.numCols.includes(csvY) || csvY === csvMeta.numCols[0]) {
+        setCsvY(csvMeta.numCols[1]);
+      }
+    }
+  }, [csvMeta, csvX, csvY]);
+
+  const selectionTitle = useMemo(() => {
+    if (selectedModel) return selectedModel.name;
+    if (selectedRegion?.data) return selectedRegion.data.name;
+    if (selectedRegion?.liveView) return selectedRegion.liveView.title;
+    if (selectedId) {
+      return (
+        proj.statements.get(selectedId)?.name ||
+        selectedRegion?.label ||
+        "Selection"
+      );
+    }
+    return "Inspector";
+  }, [selectedModel, selectedRegion, selectedId, proj]);
+
+  const data = jointRes?.data;
+
+  return (
+    <aside
+      className="ei-dock"
+      role="dialog"
+      aria-label="Engineering Inspector Dock"
+      data-inspector-dock=""
+      data-joint-solver={tab === "system" ? "" : undefined}
+      data-causal-levers={
+        tab === "selection" && selectionKind === "levers" ? "" : undefined
+      }
+      data-canvas-controls=""
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      {/* Unified Dock Header + Mode Tabs */}
+      <header className="ei-head">
+        <div className="ei-tabs" role="tablist" aria-label="Inspector mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "system"}
+            data-inspector-tab="system"
+            onClick={() => setTab("system")}
+          >
+            <Zap size={13} />
+            <span>System & Solve</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "selection"}
+            data-inspector-tab="selection"
+            onClick={() => setTab("selection")}
+          >
+            <Sliders size={13} />
+            <span>{selectionKind === "none" ? "Inspect" : selectionTitle}</span>
+          </button>
+        </div>
+        <button
+          type="button"
+          className="cl-close"
+          aria-label="Close inspector dock"
+          onClick={onClose}
+        >
+          <X size={14} />
+        </button>
+      </header>
+
+      {/* ==================== TAB 1: SYSTEM HEALTH & SOLVE ALL ==================== */}
+      {tab === "system" && (
+        <div className="ei-scroll">
+          <div className="js-scope-bar">
+            <button
+              type="button"
+              className="js-scope-pill"
+              aria-pressed={includeGeometry}
+              onClick={() => setIncludeGeometry((v) => !v)}
+            >
+              2D Clearances
+            </button>
+            <button
+              type="button"
+              className="js-scope-pill"
+              aria-pressed={includeTransient}
+              onClick={() => setIncludeTransient((v) => !v)}
+            >
+              Transient ODEs
+            </button>
+            {hasMultipleCorners && (
+              <button
+                type="button"
+                className="js-scope-pill"
+                aria-pressed={allScenarios}
+                onClick={() => setAllScenarios((v) => !v)}
+              >
+                <Layers size={11} /> All {page.contexts.length} Corners
+              </button>
+            )}
+          </div>
+
+          {jointRes?.error ? (
+            <div className="cl-empty">{jointRes.error}</div>
+          ) : !data || data.totalGates === 0 ? (
+            <div className="cl-empty">
+              Add constraints, 2D Blueprint clearances, or Duty-Cycle limits to
+              run unified multi-domain verification & solving.
+            </div>
+          ) : (
+            <div className="js-body">
+              <div className="js-banner" data-status={data.status}>
+                {data.status === "already-feasible" ? (
+                  <>
+                    <CheckCircle2 size={15} />
+                    <div>
+                      <strong>
+                        All {data.totalGates}/{data.totalGates} unified gates
+                        pass
+                      </strong>
+                      <small>
+                        Verified across Math
+                        {data.counts.geometry > 0
+                          ? ` · ${data.counts.geometry} 2D`
+                          : ""}
+                        {data.counts.transient > 0
+                          ? ` · ${data.counts.transient} ODE`
+                          : ""}
+                        {data.counts.scenarios > 1
+                          ? ` · ${data.counts.scenarios} corners`
+                          : ""}
+                      </small>
+                    </div>
+                  </>
+                ) : data.status === "solved" ? (
+                  <>
+                    <Sparkles size={15} />
+                    <div>
+                      <strong>
+                        Joint fix found ({data.beforePassCount} →{" "}
+                        {data.afterPassCount}/{data.totalGates} pass)
+                      </strong>
+                      <small>
+                        Converged in {data.iterations} Levenberg-Marquardt{" "}
+                        {data.iterations === 1 ? "step" : "steps"}.
+                      </small>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle size={15} />
+                    <div>
+                      <strong>
+                        Physical wall hit ({data.afterPassCount}/
+                        {data.totalGates} pass)
+                      </strong>
+                      <small>
+                        No point inside normal bounds satisfies all gates
+                        simultaneously.
+                      </small>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {data.changes.length > 0 && (
+                <section className="js-section">
+                  <div className="js-sec-head">
+                    <span>
+                      {data.solved
+                        ? "Recommended Joint Vector"
+                        : "Best-Effort Point"}
+                    </span>
+                    <div className="js-sec-acts">
+                      <button
+                        type="button"
+                        className="cl-try-btn"
+                        data-joint-preview=""
+                        onClick={() =>
+                          onPreviewInputs("Unified Joint Solver", data.inputs)
+                        }
+                      >
+                        Preview
+                      </button>
+                      {data.solved && (
+                        <button
+                          type="button"
+                          className="cl-solve-btn"
+                          data-joint-commit=""
+                          onClick={() => {
+                            onCommitInputs(data.inputs, "Unified Joint Solver");
+                            setCommitted(true);
+                            setTimeout(() => setCommitted(false), 1200);
+                          }}
+                        >
+                          {committed ? "✓ Committed" : "⚡ Commit Fix"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="js-var-list">
+                    {data.changes.slice(0, 6).map((c) => (
+                      <div
+                        key={c.id}
+                        className="js-var-row js-interactive-row"
+                        onMouseEnter={() => onHoverObject?.(c.id)}
+                        onMouseLeave={() => onHoverObject?.(undefined)}
+                        onClick={() => onFrameObject?.(c.id)}
+                        title="Hover to pulse on canvas · Click to frame"
+                      >
+                        <strong>{c.name}</strong>
+                        <span className="js-var-vals">
+                          {fmtVal(c.displayCurrent)} →{" "}
+                          <b>
+                            {fmtVal(c.displaySolved)} {c.unit}
+                          </b>
+                        </span>
+                        <em
+                          className="js-var-delta"
+                          data-bound={c.atBound ?? undefined}
+                        >
+                          {c.deltaPct >= 0 ? "+" : ""}
+                          {c.deltaPct.toFixed(0)}%
+                          {c.atBound ? ` (${c.atBound})` : ""}
+                        </em>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {data.contradictions.length > 0 && (
+                <section className="js-section" data-joint-contradictions="">
+                  <div className="js-sec-head">
+                    <span>Contradicting Constraints (IIS)</span>
+                  </div>
+                  {data.contradictions.slice(0, 3).map((con, idx) => (
+                    <div key={idx} className="js-iis-card">
+                      <div className="js-iis-pair">
+                        <span
+                          className="js-dom-tag"
+                          data-dom={con.gateA.domain}
+                        >
+                          {DOMAIN_TAG[con.gateA.domain]}
+                        </span>
+                        <b>{con.gateA.label}</b>
+                        <span className="js-iis-vs">⚔</span>
+                        <span
+                          className="js-dom-tag"
+                          data-dom={con.gateB.domain}
+                        >
+                          {DOMAIN_TAG[con.gateB.domain]}
+                        </span>
+                        <b>{con.gateB.label}</b>
+                      </div>
+                      <small>{con.summary}</small>
+                    </div>
+                  ))}
+                </section>
+              )}
+
+              {data.breakthroughs.length > 0 && (
+                <section className="js-section" data-joint-breakthroughs="">
+                  <div className="js-sec-head">
+                    <span>Technology Breakthrough Thresholds</span>
+                  </div>
+                  {data.breakthroughs.slice(0, 4).map((bt, idx) => (
+                    <div
+                      key={idx}
+                      className="js-bt-row"
+                      onMouseEnter={() =>
+                        bt.kind === "parameter"
+                          ? onHoverObject?.(bt.id)
+                          : undefined
+                      }
+                      onMouseLeave={() => onHoverObject?.(undefined)}
+                    >
+                      <div className="js-bt-text">
+                        <strong>
+                          {bt.kind === "parameter" ? "🚀" : "📐"} {bt.label}
+                        </strong>
+                        <small>{bt.summary}</small>
+                      </div>
+                      {bt.kind === "parameter" && (
+                        <button
+                          type="button"
+                          className="cl-try-btn"
+                          data-bt-preview={bt.id}
+                          onClick={() =>
+                            onPreviewInputs(`Breakthrough (${bt.label})`, {
+                              ...data.inputs,
+                              [bt.id]: bt.requiredValue,
+                            })
+                          }
+                        >
+                          Try
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </section>
+              )}
+
+              <section className="js-section">
+                <div className="js-sec-head">
+                  <span>Unified Gate Scorecard</span>
+                  <small className="ei-hint-muted">Hover to highlight</small>
+                </div>
+                <div className="js-gate-list">
+                  {data.gates.map((g) => {
+                    const sourceRegionId = g.id.startsWith("ws:")
+                      ? g.id.slice(3).split("@")[0]
+                      : g.id.split(":")[1];
+                    return (
+                      <div
+                        key={g.id}
+                        className="js-gate-row js-interactive-row"
+                        data-pass={g.afterPass ? "true" : "false"}
+                        data-gate-row={g.id}
+                        onMouseEnter={() => onHoverObject?.(sourceRegionId)}
+                        onMouseLeave={() => onHoverObject?.(undefined)}
+                        onClick={() =>
+                          sourceRegionId && onFrameObject?.(sourceRegionId)
+                        }
+                        title="Hover to highlight on canvas · Click to frame"
+                      >
+                        <span className="js-dom-tag" data-dom={g.domain}>
+                          {DOMAIN_TAG[g.domain]}
+                        </span>
+                        <div className="js-gate-info">
+                          <strong title={g.label}>{g.label}</strong>
+                          {data.counts.scenarios > 1 && (
+                            <small>{g.scenarioLabel}</small>
+                          )}
+                        </div>
+                        <span className="js-gate-val">
+                          {fmtVal(g.afterValue)}
+                          {g.unit ? ` ${g.unit}` : ""}
+                        </span>
+                        <span
+                          className="js-gate-status"
+                          data-pass={g.afterPass ? "true" : "false"}
+                        >
+                          {g.afterPass ? "✓" : "✕"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== TAB 2: CONTEXT-AWARE SELECTION INSPECTOR ==================== */}
+      {tab === "selection" && (
+        <div className="ei-scroll">
+          {selectionKind === "none" && (
+            <div className="ei-empty-card">
+              <Crosshair size={20} />
+              <strong>Select any object on the canvas</strong>
+              <p>
+                Click an equation or check for auto-diff <b>Causal Levers</b>,
+                an input variable for <b>60fps live scrubbing</b>, a CSV table
+                for <b>Test-Data Calibration</b>, or a 2D Blueprint / Duty Cycle
+                / BOM card for <b>zero-code visual editing</b>.
+              </p>
+            </div>
+          )}
+
+          {/* --- A. CAUSAL LEVERS (Equation / Constraint / Model) --- */}
+          {selectionKind === "levers" && leverRes && (
+            <div className="ei-section-wrap">
+              <div className="ei-obj-banner">
+                <Zap size={14} />
+                <div>
+                  <strong>{leverRes.data?.name ?? selectionTitle}</strong>
+                  {leverRes.data && (
+                    <span>
+                      {fmtVal(leverRes.data.displayValue)} {leverRes.data.unit}
+                      {leverRes.data.kind === "constraint" && (
+                        <em data-pass={leverRes.data.pass ? "true" : "false"}>
+                          {leverRes.data.pass ? " ✓ Pass" : " ✗ Fail"}
+                        </em>
+                      )}
+                      {leverRes.data.compiled && (
+                        <i className="ei-pill-tag">auto-diff</i>
+                      )}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {hasMultipleCorners && (
+                <div className="cl-corners-bar" data-cl-corners="">
+                  <div
+                    className="cl-corners-toggle"
+                    role="group"
+                    aria-label="Corner scope"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={!leverAllCorners}
+                      onClick={() => setLeverAllCorners(false)}
+                    >
+                      Active
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={leverAllCorners}
+                      onClick={() => setLeverAllCorners(true)}
+                    >
+                      Worst across {page.contexts.length} corners
+                    </button>
+                  </div>
+                  {leverRes.data?.limitingScenario && (
+                    <span
+                      className="cl-limiting-pill"
+                      data-limiting-corner={leverRes.data.limitingScenario.id}
+                    >
+                      Limiting: <b>{leverRes.data.limitingScenario.label}</b>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {leverRes.error ? (
+                <div className="cl-empty">{leverRes.error}</div>
+              ) : !leverRes.data?.levers.length ? (
+                <div className="cl-empty">
+                  No editable upstream inputs drive this quantity.
+                </div>
+              ) : (
+                <div className="cl-list">
+                  {leverRes.data.levers.map((lever, idx) => {
+                    const maxElast = Math.max(
+                      1,
+                      ...leverRes.data!.levers.map((l) =>
+                        Math.abs(l.elasticityPct),
+                      ),
+                    );
+                    const pctWidth = Math.max(
+                      6,
+                      Math.round(
+                        (Math.abs(lever.elasticityPct) / maxElast) * 100,
+                      ),
+                    );
+                    const sign = lever.deltaAtPlus10PctDisplay >= 0 ? "+" : "";
+                    const tone = lever.elasticityPct >= 0 ? "pos" : "neg";
+                    return (
+                      <div
+                        key={lever.id}
+                        className="cl-row js-interactive-row"
+                        data-lever-id={lever.id}
+                        onMouseEnter={() => onHoverObject?.(lever.id)}
+                        onMouseLeave={() => onHoverObject?.(undefined)}
+                      >
+                        <div className="cl-row-top">
+                          <span className="cl-rank">#{idx + 1}</span>
+                          <strong title={lever.name}>{lever.name}</strong>
+                          <small>
+                            {fmtVal(lever.displayValue)} {lever.unit}
+                          </small>
+                          <span className="cl-impact" data-tone={tone}>
+                            +10% → {sign}
+                            {fmtVal(lever.deltaAtPlus10PctDisplay)}{" "}
+                            {leverRes.data!.unit}
+                          </span>
+                        </div>
+                        <div className="cl-bar-track">
+                          <div
+                            className="cl-bar-fill"
+                            data-tone={tone}
+                            style={{ width: `${pctWidth}%` }}
+                          />
+                        </div>
+                        <div className="cl-actions">
+                          <button
+                            type="button"
+                            className="cl-try-btn"
+                            onClick={() =>
+                              onPreviewInputs(
+                                `Causal Lever (${lever.name} -10%)`,
+                                { [lever.id]: lever.minus10Value },
+                              )
+                            }
+                          >
+                            Try −10%
+                          </button>
+                          <button
+                            type="button"
+                            className="cl-try-btn"
+                            onClick={() =>
+                              onPreviewInputs(
+                                `Causal Lever (${lever.name} +10%)`,
+                                { [lever.id]: lever.plus10Value },
+                              )
+                            }
+                          >
+                            Try +10%
+                          </button>
+                          {lever.solveToPass && (
+                            <button
+                              type="button"
+                              className="cl-solve-btn"
+                              data-solve-to-pass={lever.id}
+                              onClick={() =>
+                                onPreviewInputs(
+                                  `Solve to pass (${lever.name})`,
+                                  { [lever.id]: lever.solveToPass!.value },
+                                )
+                              }
+                            >
+                              ⚡ Solve → {lever.solveToPass.formatted} (
+                              {lever.solveToPass.deltaPct >= 0 ? "+" : ""}
+                              {lever.solveToPass.deltaPct.toFixed(0)}%)
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* --- B. LIVE INPUT QUANTITY SCRUBBER --- */}
+          {selectionKind === "quantity" && selectedInputMeta && (
+            <div className="js-body">
+              <div className="ei-obj-banner">
+                <Sliders size={14} />
+                <div>
+                  <strong>{selectedInputMeta.name}</strong>
+                  <span>
+                    Current:{" "}
+                    <b>
+                      {fmtVal(
+                        selectedInputMeta.fromBase(selectedInputMeta.base),
+                      )}{" "}
+                      {selectedInputMeta.unit}
+                    </b>
+                  </span>
+                </div>
+              </div>
+              <section className="js-section">
+                <div className="js-sec-head">
+                  <span>60fps Live Cross-Card Scrubber</span>
+                  <b>
+                    {fmtVal(
+                      selectedInputMeta.fromBase(
+                        scrubVal ?? selectedInputMeta.base,
+                      ),
+                    )}{" "}
+                    {selectedInputMeta.unit}
+                  </b>
+                </div>
+                <input
+                  type="range"
+                  className="ei-range"
+                  aria-label={`Live scrub ${selectedInputMeta.name}`}
+                  min={selectedInputMeta.lo}
+                  max={selectedInputMeta.hi}
+                  step={(selectedInputMeta.hi - selectedInputMeta.lo) / 160}
+                  value={scrubVal ?? selectedInputMeta.base}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setScrubVal(v);
+                    onPreviewInputs(
+                      `Inspector Scrub (${selectedInputMeta.name})`,
+                      {
+                        [selectedInputMeta.id]: v,
+                      },
+                    );
+                  }}
+                />
+                <div className="ei-range-bounds">
+                  <span>
+                    {fmtVal(selectedInputMeta.fromBase(selectedInputMeta.lo))}{" "}
+                    {selectedInputMeta.unit}
+                  </span>
+                  <span>
+                    {fmtVal(selectedInputMeta.fromBase(selectedInputMeta.hi))}{" "}
+                    {selectedInputMeta.unit}
+                  </span>
+                </div>
+                {scrubVal !== null &&
+                  Math.abs(scrubVal - selectedInputMeta.base) > 1e-12 && (
+                    <div className="js-sec-acts">
+                      <button
+                        type="button"
+                        className="cl-try-btn"
+                        onClick={() => {
+                          setScrubVal(null);
+                          onPreviewInputs(selectedInputMeta.name, {
+                            [selectedInputMeta.id]: selectedInputMeta.base,
+                          });
+                        }}
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        className="cl-solve-btn"
+                        onClick={() => {
+                          onCommitInputs(
+                            { [selectedInputMeta.id]: scrubVal },
+                            `Scrub ${selectedInputMeta.name}`,
+                          );
+                          setScrubVal(null);
+                        }}
+                      >
+                        ✓ Commit value
+                      </button>
+                    </div>
+                  )}
+              </section>
+            </div>
+          )}
+
+          {/* --- C. CSV DATASHEET STUDIO (Calibrate + Fit Curve + BOM Synthesizer) --- */}
+          {selectionKind === "csv" && csvMeta && selectedId && (
+            <div className="js-body">
+              <div className="ei-obj-banner">
+                <Database size={14} />
+                <div>
+                  <strong>{csvMeta.data.name}</strong>
+                  <span>
+                    {csvMeta.table.rows.length} rows ·{" "}
+                    {csvMeta.table.headers.length} columns
+                  </span>
+                </div>
+              </div>
+
+              <div className="cl-corners-toggle" role="group">
+                <button
+                  type="button"
+                  aria-pressed={csvSubTab === "calibrate"}
+                  onClick={() => setCsvSubTab("calibrate")}
+                >
+                  🎯 Calibrate Model
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={csvSubTab === "curve"}
+                  onClick={() => setCsvSubTab("curve")}
+                >
+                  ƒ(x) Fit interp()
+                </button>
+              </div>
+
+              {csvMeta.numCols.length < 2 ? (
+                <div className="cl-empty">
+                  This CSV needs at least 2 numeric columns for calibration or
+                  curve fitting.
+                </div>
+              ) : csvSubTab === "calibrate" ? (
+                <section className="js-section" data-dock-calibrate="">
+                  <div className="ei-form-grid">
+                    <label>
+                      X Column
+                      <select
+                        value={csvX}
+                        onChange={(e) => setCsvX(Number(e.target.value))}
+                      >
+                        {csvMeta.numCols.map((c) => (
+                          <option key={c} value={c}>
+                            {csvMeta.table.headers[c]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Measured Y
+                      <select
+                        value={csvY}
+                        onChange={(e) => setCsvY(Number(e.target.value))}
+                      >
+                        {csvMeta.numCols.map((c) => (
+                          <option key={c} value={c}>
+                            {csvMeta.table.headers[c]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Sweep Input
+                      <select
+                        value={csvInput}
+                        onChange={(e) => setCsvInput(e.target.value)}
+                      >
+                        {editableInputs.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Model Output
+                      <select
+                        value={csvOutput}
+                        onChange={(e) => setCsvOutput(e.target.value)}
+                      >
+                        {resolvedEquations.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <button
+                    type="button"
+                    className="cl-solve-btn"
+                    style={{ marginLeft: 0 }}
+                    disabled={!csvInput || !csvOutput || csvX === csvY}
+                    onClick={() => {
+                      try {
+                        const res = calibrateModelToCsv(page, {
+                          datasetId: selectedId,
+                          xColumn: csvX,
+                          yColumn: csvY,
+                          inputId: csvInput,
+                          outputId: csvOutput,
+                        });
+                        setCalState({ data: res, error: "" });
+                      } catch (e) {
+                        setCalState({
+                          data: null,
+                          error: (e as Error).message,
+                        });
+                      }
+                    }}
+                  >
+                    🎯 Run Levenberg-Marquardt Calibration
+                  </button>
+                  {calState?.error && (
+                    <small className="csv-cal-err">{calState.error}</small>
+                  )}
+                  {calState?.data && (
+                    <div className="js-section">
+                      <div className="js-banner" data-status="solved">
+                        <CheckCircle2 size={14} />
+                        <div>
+                          <strong>
+                            RMSE {calState.data.beforeRmse.toPrecision(3)} →{" "}
+                            {calState.data.afterRmse.toPrecision(3)}{" "}
+                            {calState.data.outputUnit}
+                          </strong>
+                          <small>
+                            R² = {calState.data.afterR2.toFixed(4)} across{" "}
+                            {calState.data.sampleCount} measurements
+                          </small>
+                        </div>
+                      </div>
+                      <div className="js-var-list">
+                        {calState.data.parameters.map((pr) => (
+                          <div key={pr.id} className="js-var-row">
+                            <strong>{pr.name}</strong>
+                            <span className="js-var-vals">
+                              {fmtVal(pr.displayBefore)} →{" "}
+                              <b>
+                                {fmtVal(pr.displayAfter)} {pr.unit}
+                              </b>
+                            </span>
+                            <em className="js-var-delta">
+                              {pr.deltaPct >= 0 ? "+" : ""}
+                              {pr.deltaPct.toFixed(0)}%
+                            </em>
+                          </div>
+                        ))}
+                      </div>
+                      {calState.data.marginImpact.some((m) => m.flipped) && (
+                        <div className="js-iis-card">
+                          <strong
+                            style={{
+                              fontSize: 11,
+                              color: "var(--canvas-danger)",
+                            }}
+                          >
+                            ⚠ Calibrated Reality Margin Flips
+                          </strong>
+                          {calState.data.marginImpact
+                            .filter((m) => m.flipped)
+                            .map((m) => (
+                              <small key={m.id}>
+                                {m.label} ({m.scenarioLabel}):{" "}
+                                {m.beforePass ? "Pass → FAIL" : "Fail → PASS"}
+                              </small>
+                            ))}
+                        </div>
+                      )}
+                      <div className="js-sec-acts">
+                        <button
+                          type="button"
+                          className="cl-try-btn"
+                          onClick={() =>
+                            onPreviewInputs(
+                              `Calibrated to ${csvMeta.data.name}`,
+                              calState.data!.inputs,
+                            )
+                          }
+                        >
+                          Preview
+                        </button>
+                        <button
+                          type="button"
+                          className="cl-solve-btn"
+                          onClick={() =>
+                            onCommitInputs(
+                              calState.data!.inputs,
+                              `Calibrated to ${csvMeta.data.name}`,
+                            )
+                          }
+                        >
+                          ⚡ Commit Calibrated Model
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              ) : (
+                <section className="js-section">
+                  <div className="ei-form-grid">
+                    <label>
+                      X Column
+                      <select
+                        value={csvX}
+                        onChange={(e) => setCsvX(Number(e.target.value))}
+                      >
+                        {csvMeta.numCols.map((c) => (
+                          <option key={c} value={c}>
+                            {csvMeta.table.headers[c]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Y Column
+                      <select
+                        value={csvY}
+                        onChange={(e) => setCsvY(Number(e.target.value))}
+                      >
+                        {csvMeta.numCols.map((c) => (
+                          <option key={c} value={c}>
+                            {csvMeta.table.headers[c]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Input Variable
+                      <select
+                        value={csvInput}
+                        onChange={(e) => setCsvInput(e.target.value)}
+                      >
+                        {editableInputs.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Max Knots
+                      <select
+                        value={csvKnots}
+                        onChange={(e) => setCsvKnots(Number(e.target.value))}
+                      >
+                        {[6, 8, 12, 16].map((k) => (
+                          <option key={k} value={k}>
+                            ≤{k}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  {onFitCsvCurve && (
+                    <button
+                      type="button"
+                      className="cl-solve-btn"
+                      style={{ marginLeft: 0 }}
+                      disabled={!csvInput || csvX === csvY}
+                      onClick={() =>
+                        onFitCsvCurve({
+                          datasetId: selectedId,
+                          xColumn: csvX,
+                          yColumn: csvY,
+                          inputId: csvInput,
+                          maxKnots: csvKnots,
+                        })
+                      }
+                    >
+                      Create compiled interp() curve
+                    </button>
+                  )}
+                </section>
+              )}
+
+              {onAddSynthesizer && (
+                <button
+                  type="button"
+                  className="cl-joint-link"
+                  onClick={onAddSynthesizer}
+                >
+                  ⚡ Build Discrete BOM Synthesizer from CSVs
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* --- D. ZERO-CODE VISUAL CONFIG FOR BLUEPRINT / DUTY CYCLE / BOM SYNTHESIZER --- */}
+          {selectionKind === "liveView" &&
+            selectedRegion?.liveView &&
+            selectedId && (
+              <div className="js-body" data-dock-liveview="">
+                {selectedRegion.liveView.panels.map((panel) => {
+                  const updatePanel = (nextPanel: typeof panel) => {
+                    onUpdateLiveView(selectedId, {
+                      ...selectedRegion.liveView!,
+                      panels: selectedRegion.liveView!.panels.map((p) =>
+                        p.id === panel.id ? nextPanel : p,
+                      ),
+                    });
+                  };
+
+                  if (
+                    panel.kind === "blueprint" &&
+                    panel.blueprint.preset === "parametric"
+                  ) {
+                    const bp = panel.blueprint;
+                    return (
+                      <section key={panel.id} className="js-section">
+                        <div className="ei-obj-banner">
+                          <Compass size={14} />
+                          <div>
+                            <strong>{selectedRegion.liveView!.title}</strong>
+                            <span>Parametric 2D Visual Builder</span>
+                          </div>
+                        </div>
+                        {bp.envelope && (
+                          <div className="ei-form-grid">
+                            <label>
+                              Envelope W ({bp.unitLabel ?? "mm"})
+                              <input
+                                type="number"
+                                value={bp.envelope.width ?? 220}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (v > 0)
+                                    updatePanel({
+                                      ...panel,
+                                      blueprint: {
+                                        ...bp,
+                                        envelope: { ...bp.envelope!, width: v },
+                                      },
+                                    });
+                                }}
+                              />
+                            </label>
+                            <label>
+                              Envelope H ({bp.unitLabel ?? "mm"})
+                              <input
+                                type="number"
+                                value={bp.envelope.height ?? 120}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (v > 0)
+                                    updatePanel({
+                                      ...panel,
+                                      blueprint: {
+                                        ...bp,
+                                        envelope: {
+                                          ...bp.envelope!,
+                                          height: v,
+                                        },
+                                      },
+                                    });
+                                }}
+                              />
+                            </label>
+                          </div>
+                        )}
+                        <div className="js-sec-head">
+                          <span>2D Shapes ({bp.shapes?.length ?? 0})</span>
+                          <button
+                            type="button"
+                            className="cl-try-btn"
+                            onClick={() =>
+                              updatePanel({
+                                ...panel,
+                                blueprint: {
+                                  ...bp,
+                                  shapes: [
+                                    ...(bp.shapes ?? []),
+                                    {
+                                      id: `part-${(bp.shapes?.length ?? 0) + 1}`,
+                                      label: `Part ${(bp.shapes?.length ?? 0) + 1}`,
+                                      kind: "rect",
+                                      x: 0,
+                                      y: 28,
+                                      width: 40,
+                                      height: 24,
+                                      role: "part",
+                                    },
+                                  ],
+                                },
+                              })
+                            }
+                          >
+                            + Add Part
+                          </button>
+                        </div>
+                        <div className="js-var-list">
+                          {(bp.shapes ?? []).map((sh) => (
+                            <div key={sh.id} className="js-var-row">
+                              <strong>{sh.label}</strong>
+                              <small style={{ color: "var(--canvas-muted)" }}>
+                                {sh.kind} · ({sh.x ?? 0}, {sh.y ?? 0})
+                              </small>
+                              <select
+                                className="ei-inline-select"
+                                aria-label={`Bind ${sh.label} drag variable`}
+                                value={sh.dragVarId ?? ""}
+                                onChange={(e) => {
+                                  const varId = e.target.value || undefined;
+                                  updatePanel({
+                                    ...panel,
+                                    blueprint: {
+                                      ...bp,
+                                      shapes: (bp.shapes ?? []).map((s) =>
+                                        s.id === sh.id
+                                          ? {
+                                              ...s,
+                                              ...(varId
+                                                ? {
+                                                    dragVarId: varId,
+                                                    dragProp:
+                                                      s.kind === "circle"
+                                                        ? "radius"
+                                                        : "width",
+                                                    ...(s.kind === "circle"
+                                                      ? { radiusId: varId }
+                                                      : { widthId: varId }),
+                                                  }
+                                                : {
+                                                    dragVarId: undefined,
+                                                    dragProp: undefined,
+                                                  }),
+                                            }
+                                          : s,
+                                      ),
+                                    },
+                                  });
+                                }}
+                              >
+                                <option value="">Static size</option>
+                                {editableInputs.map((inp) => (
+                                  <option key={inp.id} value={inp.id}>
+                                    Bind → {inp.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          ))}
+                        </div>
+                        {(bp.clearances ?? []).length > 0 && (
+                          <>
+                            <div className="js-sec-head">
+                              <span>Clearance Min Gaps</span>
+                            </div>
+                            <div className="js-var-list">
+                              {(bp.clearances ?? []).map((cl) => (
+                                <div key={cl.id} className="js-var-row">
+                                  <strong>{cl.label}</strong>
+                                  <input
+                                    type="number"
+                                    className="ei-num-mini"
+                                    min={0}
+                                    step={1}
+                                    value={cl.minGap ?? 0}
+                                    onChange={(e) => {
+                                      const v = Number(e.target.value);
+                                      if (v >= 0)
+                                        updatePanel({
+                                          ...panel,
+                                          blueprint: {
+                                            ...bp,
+                                            clearances: (
+                                              bp.clearances ?? []
+                                            ).map((c) =>
+                                              c.id === cl.id
+                                                ? { ...c, minGap: v }
+                                                : c,
+                                            ),
+                                          },
+                                        });
+                                    }}
+                                  />
+                                  <small>{bp.unitLabel ?? "mm"}</small>
+                                </div>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                      </section>
+                    );
+                  }
+
+                  if (
+                    panel.kind === "mission" &&
+                    panel.mission.mode === "state-space"
+                  ) {
+                    const ms = panel.mission;
+                    return (
+                      <section key={panel.id} className="js-section">
+                        <div className="ei-obj-banner">
+                          <Activity size={14} />
+                          <div>
+                            <strong>{selectedRegion.liveView!.title}</strong>
+                            <span>State-Space Duty Cycle Builder</span>
+                          </div>
+                        </div>
+                        <div className="js-sec-head">
+                          <span>Phase Durations (seconds)</span>
+                        </div>
+                        <div className="js-var-list">
+                          {(ms.phases ?? []).map((ph) => (
+                            <div key={ph.id} className="js-var-row">
+                              <strong>{ph.name}</strong>
+                              <input
+                                type="number"
+                                className="ei-num-mini"
+                                min={1}
+                                step={10}
+                                value={ph.durationS ?? 60}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (v > 0)
+                                    updatePanel({
+                                      ...panel,
+                                      mission: {
+                                        ...ms,
+                                        phases: (ms.phases ?? []).map((p) =>
+                                          p.id === ph.id
+                                            ? { ...p, durationS: v }
+                                            : p,
+                                        ),
+                                      },
+                                    });
+                                }}
+                              />
+                              <small>s</small>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="js-sec-head">
+                          <span>State Limits</span>
+                        </div>
+                        <div className="js-var-list">
+                          {(ms.states ?? []).map((st) => (
+                            <div key={st.id} className="js-var-row">
+                              <strong>{st.name}</strong>
+                              {st.max !== undefined && (
+                                <>
+                                  <small>max</small>
+                                  <input
+                                    type="number"
+                                    className="ei-num-mini"
+                                    value={st.max}
+                                    onChange={(e) => {
+                                      const v = Number(e.target.value);
+                                      if (Number.isFinite(v))
+                                        updatePanel({
+                                          ...panel,
+                                          mission: {
+                                            ...ms,
+                                            states: (ms.states ?? []).map(
+                                              (s) =>
+                                                s.id === st.id
+                                                  ? { ...s, max: v }
+                                                  : s,
+                                            ),
+                                          },
+                                        });
+                                    }}
+                                  />
+                                </>
+                              )}
+                              {st.min !== undefined && (
+                                <>
+                                  <small>min</small>
+                                  <input
+                                    type="number"
+                                    className="ei-num-mini"
+                                    value={st.min}
+                                    onChange={(e) => {
+                                      const v = Number(e.target.value);
+                                      if (Number.isFinite(v))
+                                        updatePanel({
+                                          ...panel,
+                                          mission: {
+                                            ...ms,
+                                            states: (ms.states ?? []).map(
+                                              (s) =>
+                                                s.id === st.id
+                                                  ? { ...s, min: v }
+                                                  : s,
+                                            ),
+                                          },
+                                        });
+                                    }}
+                                  />
+                                </>
+                              )}
+                              <small>{st.unit}</small>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    );
+                  }
+
+                  if (panel.kind === "synthesizer") {
+                    const syn = panel.synthesizer;
+                    return (
+                      <section key={panel.id} className="js-section">
+                        <div className="ei-obj-banner">
+                          <Table2 size={14} />
+                          <div>
+                            <strong>{selectedRegion.liveView!.title}</strong>
+                            <span>BOM Synthesizer Config</span>
+                          </div>
+                        </div>
+                        <div
+                          className="js-scope-bar"
+                          style={{
+                            padding: 0,
+                            border: "none",
+                            background: "transparent",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="js-scope-pill"
+                            aria-pressed={syn.objectiveMode === "min"}
+                            onClick={() =>
+                              updatePanel({
+                                ...panel,
+                                synthesizer: {
+                                  ...syn,
+                                  objectiveMode:
+                                    syn.objectiveMode === "min" ? "max" : "min",
+                                },
+                              })
+                            }
+                          >
+                            Objective: {syn.objectiveMode.toUpperCase()}
+                          </button>
+                          <button
+                            type="button"
+                            className="js-scope-pill"
+                            aria-pressed={syn.optimizeContinuous !== false}
+                            onClick={() =>
+                              updatePanel({
+                                ...panel,
+                                synthesizer: {
+                                  ...syn,
+                                  optimizeContinuous:
+                                    syn.optimizeContinuous === false,
+                                },
+                              })
+                            }
+                          >
+                            ⚡ Auto-Size Continuous
+                          </button>
+                          <button
+                            type="button"
+                            className="js-scope-pill"
+                            aria-pressed={syn.includeLiveConstraints !== false}
+                            onClick={() =>
+                              updatePanel({
+                                ...panel,
+                                synthesizer: {
+                                  ...syn,
+                                  includeLiveConstraints:
+                                    syn.includeLiveConstraints === false,
+                                },
+                              })
+                            }
+                          >
+                            🛡️ Enforce 2D + ODE Gates
+                          </button>
+                        </div>
+                      </section>
+                    );
+                  }
+
+                  return (
+                    <div key={panel.id} className="cl-empty">
+                      Use the card header controls or switch to{" "}
+                      <b>System & Solve</b> for unified multi-domain analysis.
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+        </div>
+      )}
+    </aside>
+  );
+}

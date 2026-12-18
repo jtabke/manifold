@@ -369,13 +369,28 @@
   }
 }
 .er-app .er-region .ld-trial-value {
-  display: block;
-  margin-top: 3px;
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(
+    in srgb,
+    var(--canvas-accent) 16%,
+    var(--canvas-surface)
+  );
+  border: 1px solid color-mix(in srgb, var(--canvas-accent) 55%, transparent);
   color: var(--canvas-accent);
-  font-family: inherit;
-  font-size: 12px;
+  font-family: "DM Sans Variable", sans-serif;
+  font-size: 11px;
+  font-weight: 650;
+  box-shadow: 0 4px 12px #0005;
   pointer-events: none;
   white-space: nowrap;
+  z-index: 6;
 }
 .ld-scale {
   display: flex;

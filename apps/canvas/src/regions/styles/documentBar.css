@@ -104,6 +104,70 @@
   color: var(--canvas-accent);
   min-width: 24px;
 }
+/* Live Top-Bar System Health Pill (Math + 2D + ODE + Corners heartbeat) */
+.er-health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.12s ease;
+  &[data-pass="true"] {
+    color: var(--canvas-success);
+    background: color-mix(in srgb, var(--canvas-success) 12%, var(--canvas-bg));
+    border: 1px solid color-mix(in srgb, var(--canvas-success) 44%, transparent);
+    &:hover {
+      background: color-mix(
+        in srgb,
+        var(--canvas-success) 20%,
+        var(--canvas-bg)
+      );
+    }
+  }
+  &[data-pass="false"] {
+    color: var(--canvas-danger);
+    background: color-mix(in srgb, var(--canvas-danger) 14%, var(--canvas-bg));
+    border: 1px solid color-mix(in srgb, var(--canvas-danger) 56%, transparent);
+    &:hover {
+      background: color-mix(
+        in srgb,
+        var(--canvas-danger) 24%,
+        var(--canvas-bg)
+      );
+    }
+  }
+}
+.er-health-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+.er-inspector-toggle[aria-pressed="true"] {
+  color: var(--canvas-accent);
+  border-color: color-mix(in srgb, var(--canvas-accent) 52%, transparent);
+  background: color-mix(in srgb, var(--canvas-accent) 16%, var(--canvas-bg));
+}
+/* Chrome Diet: keep sketching tools visually calm when idle so engineering actions lead */
+.er-header .drawing-toolbar-host {
+  opacity: 0.72;
+  transition: opacity 0.15s ease;
+  &:hover,
+  &:focus-within {
+    opacity: 1;
+  }
+}
 .er-scenario-bar {
   min-width: 185px;
   & .er-contexts {

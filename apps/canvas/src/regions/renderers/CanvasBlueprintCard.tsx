@@ -21,6 +21,7 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
   const actions = useContext(SearchActions);
   const liveTrial = actions?.liveTrial;
   const baselinePage = actions?.baselinePage;
+  const highlightedId = actions?.highlightedId;
   const svgRef = useRef<SVGSVGElement>(null);
   const [dragging, setDragging] = useState<{
     kind: "rotor" | "beam-w" | "beam-h" | "parametric";
@@ -326,12 +327,30 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
 
           {/* Active Parametric Shapes */}
           {pm.shapes.map((s) => {
-            const stroke = s.collision ? "#fb7185" : s.color;
+            const rawShape = spec.shapes?.find((rs) => rs.id === s.id);
+            const isHighlighted =
+              !!highlightedId &&
+              !!rawShape &&
+              [
+                rawShape.xId,
+                rawShape.yId,
+                rawShape.widthId,
+                rawShape.heightId,
+                rawShape.radiusId,
+                rawShape.dragVarId,
+              ].includes(highlightedId);
+            const stroke = s.collision
+              ? "#fb7185"
+              : isHighlighted
+                ? "#f8fafc"
+                : s.color;
             const fill = s.collision
               ? "rgba(251, 113, 133, 0.2)"
-              : s.role === "keepout"
-                ? "rgba(245, 158, 11, 0.14)"
-                : "rgba(56, 189, 248, 0.16)";
+              : isHighlighted
+                ? "rgba(56, 189, 248, 0.34)"
+                : s.role === "keepout"
+                  ? "rgba(245, 158, 11, 0.14)"
+                  : "rgba(56, 189, 248, 0.16)";
             const canDrag = !!(
               s.dragVarId &&
               s.dragProp &&
@@ -379,8 +398,9 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
                     rx="3"
                     fill={fill}
                     stroke={stroke}
-                    strokeWidth={s.collision ? "2" : "1.5"}
+                    strokeWidth={s.collision || isHighlighted ? "2.4" : "1.5"}
                     strokeDasharray={s.role === "keepout" ? "5 3" : undefined}
+                    data-bp-highlighted={isHighlighted ? "true" : undefined}
                   />
                 ) : (
                   <circle
@@ -389,8 +409,9 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
                     r={len(s.radius)}
                     fill={fill}
                     stroke={stroke}
-                    strokeWidth={s.collision ? "2" : "1.5"}
+                    strokeWidth={s.collision || isHighlighted ? "2.4" : "1.5"}
                     strokeDasharray={s.role === "keepout" ? "5 3" : undefined}
+                    data-bp-highlighted={isHighlighted ? "true" : undefined}
                   />
                 )}
                 <text
