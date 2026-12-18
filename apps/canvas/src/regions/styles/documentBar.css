@@ -182,21 +182,22 @@
   .er-header .wc-toolbar-top .drawing-toolbar {
     position: fixed;
     bottom: 46px;
-    left: 50%;
-    transform: translateX(-50%);
+    left: 0;
+    right: 0;
+    width: fit-content;
+    margin-inline: auto;
     z-index: 32;
     padding: 4px 6px;
     border-radius: 999px;
-    background: rgba(15, 19, 27, 0.88);
-    backdrop-filter: blur(22px) saturate(145%);
+    background: rgba(15, 19, 27, 0.94);
     border: 1px solid rgba(148, 163, 184, 0.16);
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.08),
       0 14px 36px rgba(0, 0, 0, 0.55);
-    opacity: 0.86;
+    opacity: 0.9;
     transition:
       opacity 150ms ease,
-      left 180ms cubic-bezier(0.16, 1, 0.3, 1);
+      right 180ms cubic-bezier(0.16, 1, 0.3, 1);
     &:hover,
     &:focus-within {
       opacity: 1;
@@ -205,12 +206,20 @@
       min-height: 28px;
       border-radius: 999px;
     }
+    & .drawing-hint,
+    & .drawing-scale-panel {
+      top: auto;
+      bottom: calc(100% + 10px);
+    }
+    & .er-command-panel button {
+      border-radius: 6px;
+    }
   }
   .er-app[data-inspector-open="true"]
     .er-header
     .wc-toolbar-top
     .drawing-toolbar {
-    left: calc(50% - 208px);
+    right: 416px;
   }
 }
 .er-app .er-review-pill {

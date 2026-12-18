@@ -1867,6 +1867,10 @@
 .er-app[data-inspector-open="true"] .er-message {
   right: 432px;
 }
+.er-app:has(.ld) .er-message {
+  left: 16px;
+  right: auto;
+}
 .er-app[data-inspector-open="true"] .cs-live-trial-bar {
   left: calc(50% - 208px);
 }
