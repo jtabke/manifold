@@ -1,4 +1,4 @@
-import { useContext, useMemo } from "react";
+import { useContext, useMemo, useRef, useState } from "react";
 import type { Page } from "../document";
 import { evaluateBlueprint, type BlueprintSpec } from "../parametricBlueprint";
 import { SearchActions } from "./CanvasSearch";
@@ -15,6 +15,31 @@ type Props = {
 export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
   const actions = useContext(SearchActions);
   const liveTrial = actions?.liveTrial;
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [dragging, setDragging] = useState<{
+    kind: "rotor" | "beam-w" | "beam-h";
+    label: string;
+    cxSvg: number;
+    cySvg: number;
+    scale: number;
+    rotorCount?: number;
+  } | null>(null);
+
+  const clientToSvg = (
+    clientX: number,
+    clientY: number,
+    W: number,
+    H: number,
+  ) => {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    return {
+      x: ((clientX - rect.left) / rect.width) * W,
+      y: ((clientY - rect.top) / rect.height) * H,
+    };
+  };
 
   const evaluation = useMemo(() => {
     try {
@@ -79,7 +104,42 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
             )}
           </div>
         </div>
-        <svg className="cs-blueprint-svg" viewBox={`0 0 ${W} ${H}`}>
+        <svg
+          ref={svgRef}
+          className="cs-blueprint-svg"
+          viewBox={`0 0 ${W} ${H}`}
+          onPointerMove={(e) => {
+            if (!dragging || !actions?.broadcastTrial) return;
+            const pt = clientToSvg(e.clientX, e.clientY, W, H);
+            if (!pt) return;
+            if (dragging.kind === "beam-w" && spec.widthId) {
+              const halfM = Math.max(
+                0.008,
+                Math.min(0.4, Math.abs(pt.x - dragging.cxSvg) / dragging.scale),
+              );
+              const nextW = Number((halfM * 2).toPrecision(3));
+              actions.broadcastTrial({
+                source: "2D CAD Blueprint",
+                inputs: { ...(liveTrial?.inputs ?? {}), [spec.widthId]: nextW },
+              });
+            } else if (dragging.kind === "beam-h" && spec.heightId) {
+              const halfM = Math.max(
+                0.01,
+                Math.min(0.6, Math.abs(pt.y - dragging.cySvg) / dragging.scale),
+              );
+              const nextH = Number((halfM * 2).toPrecision(3));
+              actions.broadcastTrial({
+                source: "2D CAD Blueprint",
+                inputs: {
+                  ...(liveTrial?.inputs ?? {}),
+                  [spec.heightId]: nextH,
+                },
+              });
+            }
+          }}
+          onPointerUp={() => setDragging(null)}
+          onPointerCancel={() => setDragging(null)}
+        >
           <line
             x1={cx - rw * 0.8}
             y1={cy}
@@ -110,6 +170,50 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
             strokeWidth="1.2"
             opacity="0.85"
           />
+          {spec.widthId && actions?.broadcastTrial && (
+            <circle
+              cx={cx + rw / 2}
+              cy={cy}
+              r="5.5"
+              className="cs-bp-handle"
+              data-bp-drag-beam="width"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setDragging({
+                  kind: "beam-w",
+                  label: "Width",
+                  cxSvg: cx,
+                  cySvg: cy,
+                  scale,
+                });
+              }}
+            >
+              <title>Drag horizontally to resize beam width live</title>
+            </circle>
+          )}
+          {spec.heightId && actions?.broadcastTrial && (
+            <circle
+              cx={cx}
+              cy={cy - rh / 2}
+              r="5.5"
+              className="cs-bp-handle"
+              data-bp-drag-beam="height"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setDragging({
+                  kind: "beam-h",
+                  label: "Height",
+                  cxSvg: cx,
+                  cySvg: cy,
+                  scale,
+                });
+              }}
+            >
+              <title>Drag vertically to resize beam height live</title>
+            </circle>
+          )}
           <text
             x={cx}
             y={cy + rh / 2 + 16}
@@ -222,9 +326,42 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
       </div>
 
       <svg
+        ref={svgRef}
         className="cs-blueprint-svg"
         viewBox={`0 0 ${W} ${H}`}
         aria-label={`Top-down CAD blueprint (${ac.totalWidthM.toFixed(2)}m by ${ac.totalLengthM.toFixed(2)}m)`}
+        onPointerMove={(e) => {
+          if (
+            !dragging ||
+            dragging.kind !== "rotor" ||
+            !spec.diskAreaId ||
+            !actions?.broadcastTrial
+          )
+            return;
+          const pt = clientToSvg(e.clientX, e.clientY, W, H);
+          if (!pt) return;
+          const radM = Math.max(
+            0.35,
+            Math.min(
+              2.6,
+              Math.hypot(pt.x - dragging.cxSvg, pt.y - dragging.cySvg) /
+                dragging.scale,
+            ),
+          );
+          const count = dragging.rotorCount ?? ac.rotorCount;
+          const nextArea = Number(
+            (count * Math.PI * radM * radM).toPrecision(4),
+          );
+          actions.broadcastTrial({
+            source: "2D CAD Blueprint",
+            inputs: {
+              ...(liveTrial?.inputs ?? {}),
+              [spec.diskAreaId]: nextArea,
+            },
+          });
+        }}
+        onPointerUp={() => setDragging(null)}
+        onPointerCancel={() => setDragging(null)}
       >
         <defs>
           <pattern
@@ -352,27 +489,76 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
           strokeWidth="1.1"
         />
 
-        {/* Swept Rotor Disks */}
+        {/* Swept Rotor Disks (interactive bidirectional rim drag when diskAreaId is bound) */}
         {ac.rotors.map((r) => {
           const stroke = r.collision ? "#fb7185" : "#38bdf8";
           const fill = r.collision
             ? "rgba(251, 113, 133, 0.18)"
             : "rgba(56, 189, 248, 0.12)";
+          const canDragRotor = !!(spec.diskAreaId && actions?.broadcastTrial);
+          const rcx = px(r.xM);
+          const rcy = py(r.yM);
+          const rPx = len(r.radiusM);
+          const handleX = rcx + (r.xM >= 0 ? rPx : -rPx);
+          const startRotorDrag = (e: React.PointerEvent<SVGElement>) => {
+            if (!canDragRotor) return;
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setDragging({
+              kind: "rotor",
+              label: r.id,
+              cxSvg: rcx,
+              cySvg: rcy,
+              scale,
+              rotorCount: ac.rotorCount,
+            });
+          };
           return (
             <g key={r.id}>
               <circle
-                cx={px(r.xM)}
-                cy={py(r.yM)}
-                r={len(r.radiusM)}
+                cx={rcx}
+                cy={rcy}
+                r={rPx}
                 fill={fill}
                 stroke={stroke}
                 strokeWidth={r.collision ? "2" : "1.4"}
                 strokeDasharray={r.collision ? "4 2" : "5 3"}
               />
-              <circle cx={px(r.xM)} cy={py(r.yM)} r="3.2" fill={stroke} />
+              {canDragRotor && (
+                <>
+                  <circle
+                    cx={rcx}
+                    cy={rcy}
+                    r={rPx}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth="12"
+                    className="cs-bp-drag-ring"
+                    onPointerDown={startRotorDrag}
+                  >
+                    <title>
+                      Drag rotor rim to resize Disk Area live across the canvas
+                    </title>
+                  </circle>
+                  <circle
+                    cx={handleX}
+                    cy={rcy}
+                    r="4.8"
+                    className="cs-bp-handle"
+                    data-bp-drag-rotor={r.id}
+                    onPointerDown={startRotorDrag}
+                  >
+                    <title>
+                      Drag {r.id} rim to resize Disk Area (
+                      {ac.diskAreaM2.toFixed(1)} m²)
+                    </title>
+                  </circle>
+                </>
+              )}
+              <circle cx={rcx} cy={rcy} r="3.2" fill={stroke} />
               <text
-                x={px(r.xM)}
-                y={py(r.yM) - len(r.radiusM) + 11}
+                x={rcx}
+                y={rcy - rPx + 11}
                 textAnchor="middle"
                 className="cs-bp-dim"
                 fill={stroke}
@@ -382,6 +568,13 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
             </g>
           );
         })}
+        {spec.diskAreaId && actions?.broadcastTrial && (
+          <text x="12" y="16" className="cs-bp-hint">
+            {dragging
+              ? `Resizing Disk Area → ${ac.diskAreaM2.toFixed(2)} m²`
+              : "↔ Drag rotor rim to resize physics live"}
+          </text>
+        )}
 
         {/* Overall Width Dimension Line */}
         <line

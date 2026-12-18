@@ -26,6 +26,13 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
   const liveTrial = actions?.liveTrial;
   const [selectedSeg, setSelectedSeg] = useState<string | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [dragSeg, setDragSeg] = useState<{
+    id: string;
+    startX: number;
+    baseVal: number;
+    isDist: boolean;
+    previewVal: number;
+  } | null>(null);
   const [traces, setTraces] = useState({
     soc: true,
     voltage: true,
@@ -33,16 +40,30 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
     mass: true,
   });
 
+  const activeSpec = useMemo<MissionProfileSpec>(() => {
+    if (!dragSeg) return spec;
+    return {
+      ...spec,
+      segments: spec.segments.map((s) =>
+        s.id === dragSeg.id
+          ? dragSeg.isDist
+            ? { ...s, distanceM: dragSeg.previewVal }
+            : { ...s, durationS: dragSeg.previewVal }
+          : s,
+      ),
+    };
+  }, [spec, dragSeg]);
+
   const evaluation = useMemo(() => {
     try {
       return {
-        data: evaluateMissionProfile(page, spec, liveTrial?.inputs),
+        data: evaluateMissionProfile(page, activeSpec, liveTrial?.inputs),
         error: "",
       };
     } catch (e) {
       return { data: null, error: (e as Error).message };
     }
-  }, [page, spec, liveTrial?.inputs]);
+  }, [page, activeSpec, liveTrial?.inputs]);
 
   if (!evaluation.data) {
     return (
@@ -217,7 +238,73 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
                 <span className="cs-mission-seg-kind">
                   {seg.kind.toUpperCase()}
                 </span>
-                <span className="cs-mission-seg-dur">
+                <span
+                  className={`cs-mission-seg-dur${onChangeSpec ? " cs-mission-scrub" : ""}`}
+                  data-mission-scrub={seg.id}
+                  data-scrubbing={dragSeg?.id === seg.id ? "true" : undefined}
+                  title={
+                    onChangeSpec
+                      ? "Drag horizontally to scrub segment range/duration live"
+                      : undefined
+                  }
+                  onPointerDown={(e) => {
+                    if (!onChangeSpec) return;
+                    const raw = spec.segments.find((s) => s.id === seg.id);
+                    if (!raw) return;
+                    const isDist = (raw.distanceM ?? 0) > 0;
+                    const baseVal = isDist
+                      ? raw.distanceM!
+                      : Math.max(5, raw.durationS ?? 30);
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setDragSeg({
+                      id: seg.id,
+                      startX: e.clientX,
+                      baseVal,
+                      isDist,
+                      previewVal: baseVal,
+                    });
+                  }}
+                  onPointerMove={(e) => {
+                    if (!dragSeg || dragSeg.id !== seg.id) return;
+                    e.stopPropagation();
+                    const dx = e.clientX - dragSeg.startX;
+                    const scaleFactor = Math.exp(dx / 120);
+                    const nextVal = dragSeg.isDist
+                      ? Math.max(
+                          500,
+                          Math.min(
+                            200_000,
+                            Math.round(
+                              (dragSeg.baseVal * scaleFactor) / 185.2,
+                            ) * 185.2,
+                          ),
+                        )
+                      : Math.max(
+                          5,
+                          Math.min(
+                            7200,
+                            Math.round((dragSeg.baseVal * scaleFactor) / 5) * 5,
+                          ),
+                        );
+                    setDragSeg((cur) =>
+                      cur ? { ...cur, previewVal: nextVal } : cur,
+                    );
+                  }}
+                  onPointerUp={(e) => {
+                    if (!dragSeg || dragSeg.id !== seg.id) return;
+                    e.stopPropagation();
+                    if (
+                      onChangeSpec &&
+                      Math.abs(dragSeg.previewVal - dragSeg.baseVal) > 1e-6
+                    ) {
+                      onChangeSpec(activeSpec);
+                    }
+                    setDragSeg(null);
+                  }}
+                  onPointerCancel={() => setDragSeg(null)}
+                  onClick={(e) => e.stopPropagation()}
+                >
                   {seg.distanceM > 0
                     ? fmtDist(seg.distanceM)
                     : fmtTime(seg.durationS)}

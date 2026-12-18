@@ -22,6 +22,7 @@ import {
   ChevronDown,
   ChevronRight,
   GripVertical,
+  Zap,
 } from "lucide-react";
 import {
   ModelAppearance,
@@ -362,6 +363,7 @@ export function ModelObject({
   wireSource,
   wireCompat,
   tone,
+  onCausalLevers,
 }: {
   changeAppearance: AppearanceChange;
   page: Page;
@@ -398,6 +400,7 @@ export function ModelObject({
   wireSource?: string;
   wireCompat?: (targetId: string) => "ok" | "bad" | undefined;
   tone?: "available" | "required" | "both" | "condition";
+  onCausalLevers?: () => void;
 }) {
   const [addingVariant, setAddingVariant] = useState(false);
   const [newVariantName, setNewVariantName] = useState("");
@@ -628,6 +631,15 @@ export function ModelObject({
           {system ? shortName(model.name) : model.name}
         </h2>
         <div className="nm-header-actions">
+          {onCausalLevers && model.outputs.length > 0 && (
+            <button
+              aria-label={`Causal levers for ${model.name}`}
+              title="Inspect top physical drivers (auto-diff sensitivity & Solve to Pass)"
+              onClick={onCausalLevers}
+            >
+              <Zap size={15} />
+            </button>
+          )}
           {liveDesign && (
             <button
               aria-label={`Live design for ${model.name}`}

@@ -428,6 +428,11 @@ const WorksheetPresentation = lazy(() =>
 const CalculationHistory = lazy(
   () => import("../renderers/CalculationHistory"),
 );
+const CausalLeversPopover = lazy(() =>
+  import("../renderers/CausalLeversPopover").then((m) => ({
+    default: m.CausalLeversPopover,
+  })),
+);
 
 export default function Regions({
   initial,
@@ -605,6 +610,7 @@ export default function Regions({
     source: string;
     inputs: Record<string, number>;
   }>();
+  const [causalTarget, setCausalTarget] = useState<string>();
   const canvasProbes = useRef(new Map<string, CanvasLink>());
   const searches = useRef(new Map<string, Map<string, LiveAttention>>());
   const activePanel = useRef(new Map<string, string>());
@@ -2977,10 +2983,16 @@ export default function Regions({
           canvas.current.releasePointerCapture(gesture.pointerId);
         return;
       }
-      if ((linked || liveTrial) && !palette && !term && !active) {
+      if (
+        (linked || liveTrial || causalTarget) &&
+        !palette &&
+        !term &&
+        !active
+      ) {
         event.preventDefault();
         setCanvasLink(undefined);
         setLiveTrial(undefined);
+        setCausalTarget(undefined);
         return;
       }
       if (valueTrace && !exploration && !palette) {
@@ -4863,7 +4875,7 @@ export default function Regions({
         (view, beside) => placeLiveView(view, beside),
       );
       setSelected(res.viewId);
-      requestAnimationFrame(() => revealCommandObject(res.viewId));
+      requestAnimationFrame(() => fitAll());
       setMessage(
         `Placed 2D Design Space Map "${res.name}" — drag the probe to update the entire canvas live.`,
       );
@@ -5731,14 +5743,30 @@ export default function Regions({
           y: window.innerHeight / 3,
         };
         setAddPalette({ open: true, at: pt });
+      } else if (e.shiftKey && (e.key === "!" || e.code === "Digit1")) {
+        e.preventDefault();
+        e.stopPropagation();
+        fitAll();
+      } else if (!e.shiftKey && e.key.toLowerCase() === "f") {
+        const focusId = canvasSelection[0] ?? selected;
+        if (focusId) {
+          e.preventDefault();
+          e.stopPropagation();
+          revealCommandObject(focusId);
+        } else {
+          e.preventDefault();
+          e.stopPropagation();
+          fitAll();
+        }
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
+  }, [canvasSelection, selected]);
   const renderCard = (model: NestedModel, inDashboard: boolean) => (
     <ModelObject
       changeAppearance={(id, patch) => session.styleModel(id, patch)}
+      onCausalLevers={() => setCausalTarget(model.id)}
       duplicate={() => {
         try {
           const res = session.duplicateScopedModel({ modelId: model.id });
@@ -10309,6 +10337,22 @@ export default function Regions({
                       <span>Plot search</span>
                     </button>
                   )}
+                {single &&
+                  ((accepted.kinds[single] === "equation" &&
+                    !accepted.errors.has(single)) ||
+                    (accepted.kinds[single] === "constraint" &&
+                      !accepted.errors.has(single)) ||
+                    page.models?.some((m) => m.id === single)) && (
+                    <button
+                      aria-label="Causal levers"
+                      className="er-selection-design"
+                      title="Inspect top physical drivers (auto-diff sensitivity & Solve to Pass)"
+                      onClick={() => setCausalTarget(single)}
+                    >
+                      <Zap size={14} />
+                      <span>Levers</span>
+                    </button>
+                  )}
                 {quickContext &&
                   single &&
                   !quickPlot &&
@@ -10681,6 +10725,21 @@ export default function Regions({
           </aside>
         )}
         <CanvasWireOverlay wireDrag={wireDrag} />
+        {causalTarget && (
+          <Suspense fallback={null}>
+            <CausalLeversPopover
+              page={page}
+              targetId={causalTarget}
+              onClose={() => setCausalTarget(undefined)}
+              onPreviewInput={(source, inputId, value) =>
+                setLiveTrial((prev) => ({
+                  source,
+                  inputs: { ...(prev?.inputs ?? {}), [inputId]: value },
+                }))
+              }
+            />
+          </Suspense>
+        )}
         {liveTrial && !linked && !live && !exploration && (
           <div
             className="cs-live-trial-bar"

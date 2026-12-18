@@ -1022,3 +1022,193 @@
   font-size: 11px;
   user-select: none;
 }
+
+/* Compiled Auto-Diff Causal Levers & Solve-to-Pass X-Ray Popover */
+.cl-popover {
+  position: fixed;
+  top: 62px;
+  right: 18px;
+  z-index: 36;
+  width: min(390px, calc(100vw - 28px));
+  max-height: calc(100vh - 130px);
+  overflow: auto;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--canvas-surface) 95%, black);
+  backdrop-filter: blur(16px);
+  border: 1px solid
+    color-mix(in srgb, var(--canvas-accent) 46%, var(--canvas-border));
+  box-shadow: 0 18px 44px #0008;
+  font-family: "DM Sans Variable", sans-serif;
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+}
+.cl-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--canvas-border);
+  & > svg {
+    color: var(--canvas-accent);
+    flex: none;
+  }
+}
+.cl-title {
+  flex: 1;
+  min-width: 0;
+  & strong {
+    display: block;
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--canvas-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--canvas-muted);
+  }
+  & em {
+    font-style: normal;
+    font-weight: 700;
+    &[data-pass="true"] {
+      color: var(--canvas-success);
+    }
+    &[data-pass="false"] {
+      color: var(--canvas-danger);
+    }
+  }
+  & i {
+    font-style: normal;
+    font-size: 9.5px;
+    padding: 0 5px;
+    border-radius: 999px;
+    color: var(--canvas-accent);
+    background: color-mix(in srgb, var(--canvas-accent) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--canvas-accent) 36%, transparent);
+  }
+}
+.cl-close {
+  padding: 4px;
+  border-radius: 6px;
+  color: var(--canvas-muted);
+  background: transparent;
+  cursor: pointer;
+  &:hover {
+    color: var(--canvas-text);
+    background: color-mix(in srgb, var(--canvas-border) 60%, transparent);
+  }
+}
+.cl-empty {
+  padding: 18px 14px;
+  font-size: 12px;
+  color: var(--canvas-muted);
+  text-align: center;
+}
+.cl-list {
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cl-row {
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--canvas-bg) 70%, var(--canvas-surface));
+  border: 1px solid color-mix(in srgb, var(--canvas-border) 80%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cl-row-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.5px;
+  & strong {
+    font-weight: 600;
+    color: var(--canvas-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & small {
+    font-size: 10.5px;
+    color: var(--canvas-muted);
+    white-space: nowrap;
+  }
+}
+.cl-rank {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--canvas-accent);
+}
+.cl-impact {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  &[data-tone="pos"] {
+    color: var(--canvas-warning);
+  }
+  &[data-tone="neg"] {
+    color: var(--canvas-success);
+  }
+}
+.cl-bar-track {
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--canvas-border) 55%, transparent);
+  overflow: hidden;
+}
+.cl-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  &[data-tone="pos"] {
+    background: var(--canvas-warning);
+  }
+  &[data-tone="neg"] {
+    background: var(--canvas-success);
+  }
+}
+.cl-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.er-app .cl-try-btn,
+.cl-try-btn {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 550;
+  color: var(--canvas-text);
+  background: color-mix(in srgb, var(--canvas-surface) 80%, transparent);
+  border: 1px solid var(--canvas-border);
+  cursor: pointer;
+  &:hover {
+    border-color: var(--canvas-accent);
+    color: var(--canvas-accent);
+  }
+}
+.er-app .cl-solve-btn,
+.cl-solve-btn {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--canvas-bg);
+  background: var(--canvas-success);
+  border: 1px solid var(--canvas-success);
+  cursor: pointer;
+  &:hover {
+    filter: brightness(1.08);
+  }
+}

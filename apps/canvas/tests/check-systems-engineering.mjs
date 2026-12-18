@@ -1209,6 +1209,94 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   assistant.end("qds");
 }
 
+// ============================================================================
+// 10. Compiled Auto-Diff Causal Levers & "Solve to Pass" X-Ray + MCP Parity
+// ============================================================================
+{
+  const session = new RegionSession();
+  const assistant = createCanvasAssistant(session);
+  assistant.begin("levers");
+  const call = (tool, args = {}) => assistant.tool("levers", tool, args);
+
+  populateStarterWorkbench(session, "evtol-trade");
+  const hoverModel = session.state.models.find((m) =>
+    m.name.includes("Rotor Hover"),
+  );
+  assert(hoverModel, "Expected Rotor Hover Physics subsystem");
+
+  // 1. Inspect causal levers on a subsystem model via MCP inspect_canvas!
+  const hoverLevers = call("inspect_canvas", {
+    causalLevers: { target: hoverModel.id, limit: 5 },
+  }).causalLevers;
+  assert.equal(
+    hoverLevers.compiled,
+    true,
+    "Expected compiled auto-diff kernel",
+  );
+  assert(hoverLevers.levers.length >= 3, "Expected >=3 ranked upstream levers");
+  // Physics sanity check: hover power P ~ m^(3/2) / (FM * sqrt(A))
+  // So elasticity of gross_mass is +150%, disk_area is -50%!
+  const massLever = hoverLevers.levers.find(
+    (l) => l.name === "hover_gross_mass",
+  );
+  const areaLever = hoverLevers.levers.find(
+    (l) => l.name === "hover_disk_area",
+  );
+  assert(massLever && areaLever);
+  assert(
+    Math.abs(massLever.elasticityPct - 150) < 1.5,
+    `Expected gross_mass elasticity ~+150%, got ${massLever.elasticityPct}`,
+  );
+  assert(
+    Math.abs(areaLever.elasticityPct - -50) < 1.5,
+    `Expected disk_area elasticity ~-50%, got ${areaLever.elasticityPct}`,
+  );
+  assert.equal(
+    hoverLevers.levers[0].name,
+    "hover_gross_mass",
+    "gross_mass must rank #1 sensitivity driver for hover power",
+  );
+
+  // 2. Add a failing power gate `hover_p_hover <= 14 kW` -> exact Solve to Pass!
+  const gateId = session.create({ x: 40, y: 800 });
+  assert.equal(session.write(gateId, "hover_p_hover <= 14 kW").ok, true);
+  const gateLevers = call("inspect_canvas", {
+    causalLevers: { target: gateId, limit: 6 },
+  }).causalLevers;
+  assert.equal(gateLevers.kind, "constraint");
+  assert.equal(gateLevers.pass, false);
+  const areaFix = gateLevers.levers.find((l) => l.name === "hover_disk_area");
+  assert(areaFix?.solveToPass, "Expected exact solveToPass on hover_disk_area");
+  // Applying that exact 1-variable fix flips hover_p_hover <= 14 kW to PASS!
+  assert.equal(
+    session.write(
+      areaFix.id,
+      `hover_disk_area = ${areaFix.solveToPass.value} m^2`,
+    ).ok,
+    true,
+  );
+  const afterFix = project(session.state).solved.constraints.get(gateId);
+  assert.equal(
+    afterFix?.pass,
+    true,
+    "Applying solveToPass value must make the failing constraint pass",
+  );
+
+  // 3. Reject invalid target and invalid limit
+  assert.throws(() =>
+    call("inspect_canvas", {
+      causalLevers: { target: "nonexistent-region-id" },
+    }),
+  );
+  assert.throws(() =>
+    call("inspect_canvas", {
+      causalLevers: { target: hoverModel.id, limit: 99 },
+    }),
+  );
+
+  assistant.end("levers");
+}
+
 console.log(
-  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, scoped physics block library, side-by-side duplication, auto-tidy, compiled Monte Carlo yield, empirical interp/clamp curves, parametric 2D blueprint, live probe broadcast overrides, CSV-to-interp generator, starter workbenches, 1-click quickDesignSpace, and full agent parity).",
+  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, scoped physics block library, side-by-side duplication, auto-tidy, compiled Monte Carlo yield, empirical interp/clamp curves, parametric 2D blueprint, live probe broadcast overrides, CSV-to-interp generator, starter workbenches, 1-click quickDesignSpace, compiled auto-diff causal levers & solve-to-pass, and full agent parity).",
 );

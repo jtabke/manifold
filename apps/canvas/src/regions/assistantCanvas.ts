@@ -34,6 +34,7 @@ import {
   summarizeLiveView,
 } from "./assistantLiveViews.ts";
 import { solveSizingClosure } from "./sizingClosure.ts";
+import { analyzeCausalLevers } from "./causalLevers.ts";
 import { listPhysicsBlocks } from "./physicsLibrary.ts";
 import {
   branchSearch,
@@ -2181,6 +2182,7 @@ export function summarizeCanvas(
     "sizingClosure",
     "closures",
     "physicsLibrary",
+    "causalLevers",
     "relatedTo",
     "goal",
     "investigation",
@@ -2471,6 +2473,32 @@ export function summarizeCanvas(
         "Pass physicsLibrary: true to list starter scoped physics blocks.",
       );
     physicsLibrary = { items: listPhysicsBlocks() };
+  }
+  let causalLevers;
+  if (Object.hasOwn(options, "causalLevers")) {
+    const request = object(options.causalLevers);
+    fields(request, ["target", "targetValue", "limit"]);
+    if (
+      request.targetValue !== undefined &&
+      (typeof request.targetValue !== "number" ||
+        !Number.isFinite(request.targetValue))
+    )
+      throw Error("Use a finite number for causalLevers.targetValue.");
+    if (
+      request.limit !== undefined &&
+      (typeof request.limit !== "number" ||
+        !Number.isInteger(request.limit) ||
+        request.limit < 1 ||
+        request.limit > 12)
+    )
+      throw Error("Use an integer 1–12 for causalLevers.limit.");
+    causalLevers = analyzeCausalLevers(session.state, {
+      target: text(request.target),
+      ...(request.targetValue !== undefined
+        ? { targetValue: request.targetValue }
+        : {}),
+      ...(request.limit !== undefined ? { limit: request.limit } : {}),
+    });
   }
   let closures;
   if (Object.hasOwn(options, "closures")) {
@@ -3228,6 +3256,7 @@ export function summarizeCanvas(
     ...(sizingClosure ? { sizingClosure } : {}),
     ...(closures ? { closures } : {}),
     ...(physicsLibrary ? { physicsLibrary } : {}),
+    ...(causalLevers ? { causalLevers } : {}),
     ...(relations ? { relations } : {}),
     ...(goal ? { goal } : {}),
     ...(investigation
