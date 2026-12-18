@@ -604,3 +604,147 @@
     height: 98px;
   }
 }
+
+/* Subtle de-emphasis on legacy drawer triggers so canvas-native workflow stays primary */
+.canvas-tabs :is(.canvas-live, .canvas-explore) {
+  opacity: 0.62;
+  transition: opacity 0.14s ease;
+  &:hover,
+  &:focus-visible,
+  &[aria-pressed="true"] {
+    opacity: 1;
+  }
+}
+
+/* Blender-style Shift+A / "/" Spatial Add Palette */
+.sap-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  background: rgba(2, 6, 14, 0.28);
+}
+.sap-panel {
+  position: fixed;
+  width: 400px;
+  max-width: calc(100vw - 24px);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--canvas-surface, #111827) 96%, black);
+  border: 1px solid
+    color-mix(in srgb, var(--canvas-accent, #38bdf8) 45%, var(--canvas-border));
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.48),
+    0 0 0 1px rgba(56, 189, 248, 0.14);
+  backdrop-filter: blur(12px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.sap-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--canvas-border);
+  & .sap-search-icon {
+    color: var(--canvas-accent);
+    flex: none;
+  }
+  & input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: 0;
+    outline: none;
+    color: var(--canvas-text);
+    font-size: 12.5px;
+    &::placeholder {
+      color: var(--canvas-muted);
+    }
+  }
+  & kbd {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: var(--canvas-muted);
+    background: var(--canvas-bg);
+    border: 1px solid var(--canvas-border);
+  }
+}
+.sap-list {
+  max-height: 310px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: thin;
+}
+.er-app .sap-item,
+.sap-item {
+  width: 100%;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  justify-content: stretch;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--canvas-text);
+  & > div {
+    min-width: 0;
+    overflow: hidden;
+  }
+  & svg {
+    color: var(--canvas-accent);
+    flex: none;
+  }
+  & strong {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & small {
+    display: block;
+    font-size: 10.5px;
+    color: var(--canvas-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  &[data-active="true"],
+  &:hover {
+    background: color-mix(in srgb, var(--canvas-accent) 14%, var(--canvas-bg));
+    border-color: color-mix(in srgb, var(--canvas-accent) 42%, transparent);
+  }
+}
+.sap-eq-item svg {
+  color: var(--canvas-success);
+}
+.sap-cat {
+  font-size: 9.5px;
+  font-weight: 650;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--canvas-muted);
+  background: color-mix(in srgb, var(--canvas-bg) 75%, transparent);
+  border: 1px solid var(--canvas-border);
+  white-space: nowrap;
+}
+.sap-empty {
+  padding: 14px 10px;
+  font-size: 11.5px;
+  color: var(--canvas-muted);
+  text-align: center;
+  & code {
+    color: var(--canvas-accent);
+  }
+}

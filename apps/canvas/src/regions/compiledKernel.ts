@@ -46,6 +46,7 @@ const OP_CEIL = 21;
 const OP_ROUND = 22;
 const OP_HYPOT = 23;
 const OP_COPY = 24;
+const OP_INTERP = 25;
 
 // Relation codes for requirement checks
 const REL_LE = 1; // <=
@@ -207,6 +208,7 @@ export function compileDagKernel(
   const ops: number[] = [];
   const regById = new Map<string, number>();
   const constRegMap = new Map<number, number>();
+  const interpTables: { xs: Int32Array; ys: Int32Array }[] = [];
   const allocReg = (initial = 0) => {
     const idx = baseValues.length;
     baseValues.push(initial);
@@ -318,6 +320,48 @@ export function compileDagKernel(
           if (a === null || b === null) return null;
           const dst = allocReg(0);
           emit(CALL_BINARY[fn], dst, a, b);
+          return dst;
+        }
+        if (fn === "clamp" && expr.args.length === 3) {
+          const x = lowerExpr(expr.args[0], rowBindings, mathVersion);
+          const lo = lowerExpr(expr.args[1], rowBindings, mathVersion);
+          const hi = lowerExpr(expr.args[2], rowBindings, mathVersion);
+          if (x === null || lo === null || hi === null) return null;
+          const tmp = allocReg(0);
+          const dst = allocReg(0);
+          emit(OP_MIN, tmp, x, hi);
+          emit(OP_MAX, dst, tmp, lo);
+          return dst;
+        }
+        if (
+          fn === "interp" &&
+          expr.args.length >= 5 &&
+          expr.args.length % 2 === 1
+        ) {
+          const x = lowerExpr(expr.args[0], rowBindings, mathVersion);
+          if (x === null) return null;
+          const nKnots = (expr.args.length - 1) / 2;
+          const xs = new Int32Array(nKnots);
+          const ys = new Int32Array(nKnots);
+          for (let k = 0; k < nKnots; k++) {
+            const xr = lowerExpr(
+              expr.args[1 + 2 * k],
+              rowBindings,
+              mathVersion,
+            );
+            const yr = lowerExpr(
+              expr.args[2 + 2 * k],
+              rowBindings,
+              mathVersion,
+            );
+            if (xr === null || yr === null) return null;
+            xs[k] = xr;
+            ys[k] = yr;
+          }
+          const tableIdx = interpTables.length;
+          interpTables.push({ xs, ys });
+          const dst = allocReg(0);
+          emit(OP_INTERP, dst, x, tableIdx);
           return dst;
         }
         return null;
@@ -471,6 +515,29 @@ export function compileDagKernel(
         case OP_COPY:
           regs[dst] = regs[a];
           break;
+        case OP_INTERP: {
+          const { xs, ys } = interpTables[b];
+          const n = xs.length;
+          const xv = regs[a];
+          if (xv <= regs[xs[0]]) {
+            regs[dst] = regs[ys[0]];
+          } else if (xv >= regs[xs[n - 1]]) {
+            regs[dst] = regs[ys[n - 1]];
+          } else {
+            let out = regs[ys[n - 1]];
+            for (let k = 0; k < n - 1; k++) {
+              const x0 = regs[xs[k]];
+              const x1 = regs[xs[k + 1]];
+              if (xv <= x1) {
+                const t = (xv - x0) / (x1 - x0);
+                out = regs[ys[k]] + t * (regs[ys[k + 1]] - regs[ys[k]]);
+                break;
+              }
+            }
+            regs[dst] = out;
+          }
+          break;
+        }
       }
     }
   };
@@ -564,6 +631,38 @@ export function compileDagKernel(
         case OP_COPY:
           dregs[dst] = da;
           break;
+        case OP_INTERP: {
+          const { xs, ys } = interpTables[b];
+          const n = xs.length;
+          const xv = va;
+          if (xv <= regs[xs[0]]) {
+            dregs[dst] = dregs[ys[0]];
+          } else if (xv >= regs[xs[n - 1]]) {
+            dregs[dst] = dregs[ys[n - 1]];
+          } else {
+            let dout = dregs[ys[n - 1]];
+            for (let k = 0; k < n - 1; k++) {
+              const x0r = xs[k];
+              const x1r = xs[k + 1];
+              const x0 = regs[x0r];
+              const x1 = regs[x1r];
+              if (xv <= x1) {
+                const y0r = ys[k];
+                const y1r = ys[k + 1];
+                const dx = x1 - x0;
+                const t = (xv - x0) / dx;
+                const slope = (regs[y1r] - regs[y0r]) / dx;
+                dout =
+                  dregs[y0r] * (1 - t) +
+                  dregs[y1r] * t +
+                  slope * (da - dregs[x0r] * (1 - t) - dregs[x1r] * t);
+                break;
+              }
+            }
+            dregs[dst] = dout;
+          }
+          break;
+        }
       }
     }
   };

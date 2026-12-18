@@ -2,6 +2,7 @@ import { CanvasSearch } from "./CanvasSearch";
 import { CanvasCrossoverCard } from "./CanvasCrossoverCard";
 import { CanvasMatrixCard } from "./CanvasMatrixCard";
 import { CanvasMissionCard } from "./CanvasMissionCard";
+import { CanvasBlueprintCard } from "./CanvasBlueprintCard";
 import "../styles/canvasComparison.css";
 import { useLayoutEffect, useRef, useState, useMemo } from "react";
 import {
@@ -485,6 +486,24 @@ export function LiveViewCard({
           }
         />
       );
+    if (panel.kind === "blueprint")
+      return (
+        <CanvasBlueprintCard
+          page={trialBase ?? page}
+          spec={panel.blueprint}
+          onChangeSpec={
+            readOnly
+              ? undefined
+              : (nextBp) =>
+                  commit({
+                    ...view,
+                    panels: view.panels.map((p) =>
+                      p.id === panel.id ? { ...panel, blueprint: nextBp } : p,
+                    ),
+                  })
+          }
+        />
+      );
     const id = panel.source;
     if (panel.kind === "value")
       return (
@@ -831,7 +850,8 @@ export function LiveViewCard({
                       panel.kind === "search" ||
                       panel.kind === "crossover" ||
                       panel.kind === "matrix" ||
-                      panel.kind === "mission" ? (
+                      panel.kind === "mission" ||
+                      panel.kind === "blueprint" ? (
                         <strong className="lv-name">{title}</strong>
                       ) : (
                         <button

@@ -8,6 +8,10 @@ import {
   type MissionProfileSpec,
   validateMissionSpec,
 } from "./missionProfile.ts";
+import {
+  type BlueprintSpec,
+  validateBlueprintSpec,
+} from "./parametricBlueprint.ts";
 import { sameJson } from "./immutableJson.ts";
 import type { Page } from "./document.ts";
 import { readCsv } from "./dataSources.ts";
@@ -33,6 +37,7 @@ export type LivePanel = { id: string; title?: string; span?: number } & (
   | { kind: "crossover"; crossover: CrossoverSpec }
   | { kind: "matrix"; matrix: ArchitectureMatrixSpec }
   | { kind: "mission"; mission: MissionProfileSpec }
+  | { kind: "blueprint"; blueprint: BlueprintSpec }
   | { kind: "custom"; query: LiveQuery; visual: CustomVisualSpec }
   | {
       kind: "table" | "scatter" | "line" | "bar";
@@ -183,6 +188,30 @@ const missionSchema = {
     },
   },
 };
+const blueprintSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["preset"],
+  properties: {
+    preset: { enum: ["aircraft-top", "beam-section"] },
+    diskAreaId: idSchema,
+    wingspanId: idSchema,
+    ldId: idSchema,
+    grossMassId: idSchema,
+    payloadMassId: idSchema,
+    rotorCount: { enum: [2, 4, 6] },
+    fuselageWidthM: { type: "number" },
+    fuselageLengthM: { type: "number" },
+    wingspanM: { type: "number" },
+    boxWidthM: { type: "number" },
+    boxLengthM: { type: "number" },
+    minClearanceM: { type: "number" },
+    widthId: idSchema,
+    heightId: idSchema,
+    safetyFactorId: idSchema,
+    wallFraction: { type: "number" },
+  },
+};
 export const liveViewSchema = {
   type: "object",
   additionalProperties: false,
@@ -211,6 +240,11 @@ export const liveViewSchema = {
           ),
           panelSchema(["matrix"], { matrix: matrixSchema }, "matrix"),
           panelSchema(["mission"], { mission: missionSchema }, "mission"),
+          panelSchema(
+            ["blueprint"],
+            { blueprint: blueprintSchema },
+            "blueprint",
+          ),
           panelSchema(["table"], { query: liveQuerySchema }, "query"),
           {
             ...panelSchema(
@@ -337,6 +371,19 @@ export function liveViewReferences(view: LiveView) {
             ...m.segments.map((s) => s.powerId),
           ].filter((x): x is string => !!x);
         }
+        if (p.kind === "blueprint") {
+          const b = p.blueprint;
+          return [
+            b.diskAreaId,
+            b.wingspanId,
+            b.ldId,
+            b.grossMassId,
+            b.payloadMassId,
+            b.widthId,
+            b.heightId,
+            b.safetyFactorId,
+          ].filter((x): x is string => !!x);
+        }
         return [p.source];
       }),
     ),
@@ -384,6 +431,7 @@ export function validateLiveView(
       "crossover",
       "matrix",
       "mission",
+      "blueprint",
       "query",
       "x",
       "y",
@@ -435,6 +483,9 @@ export function validateLiveView(
     } else if (panel.kind === "mission") {
       fields(panel, [...common, "mission"]);
       validateMissionSpec(page, panel.mission, structuralOnly);
+    } else if (panel.kind === "blueprint") {
+      fields(panel, [...common, "blueprint"]);
+      validateBlueprintSpec(page, panel.blueprint, structuralOnly);
     } else if ("query" in panel) {
       const table = panel.kind === "table";
       const custom = panel.kind === "custom";
@@ -573,6 +624,16 @@ export function remapLiveView(
       for (const s of m.segments) {
         if (s.powerId) s.powerId = next(s.powerId);
       }
+    } else if (panel.kind === "blueprint") {
+      const b = panel.blueprint;
+      if (b.diskAreaId) b.diskAreaId = next(b.diskAreaId);
+      if (b.wingspanId) b.wingspanId = next(b.wingspanId);
+      if (b.ldId) b.ldId = next(b.ldId);
+      if (b.grossMassId) b.grossMassId = next(b.grossMassId);
+      if (b.payloadMassId) b.payloadMassId = next(b.payloadMassId);
+      if (b.widthId) b.widthId = next(b.widthId);
+      if (b.heightId) b.heightId = next(b.heightId);
+      if (b.safetyFactorId) b.safetyFactorId = next(b.safetyFactorId);
     } else if ("source" in panel) panel.source = next(panel.source);
     else {
       const q = panel.query;

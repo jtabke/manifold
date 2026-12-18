@@ -193,7 +193,13 @@ import { display, quantityLiteral, same } from "../../notebook/math";
 import { buildDefaultCrossoverSpec } from "../architectureTrade";
 import { buildDesignBriefHtml } from "../designBriefExport";
 import { buildDefaultMissionSpec } from "../missionProfile";
+import { buildDefaultBlueprintSpec } from "../parametricBlueprint";
 import { PHYSICS_BLOCK_LIBRARY } from "../physicsLibrary";
+import {
+  CanvasWireOverlay,
+  usePortWireDrag,
+} from "../renderers/CanvasWireOverlay";
+import { SpatialAddPalette } from "../renderers/SpatialAddPalette";
 import { solveSizingClosure, type SizingClosureResult } from "../sizingClosure";
 import { responseQuantity, sameResponseUnits } from "../responsePlot";
 import {
@@ -5202,7 +5208,7 @@ export default function Regions({
                 }
               : hasSearchViews
                 ? {
-                    text: "Shift+Click two spaces to link & compare · Alt+Hover deltas · Alt+Drag peel · 1–4 lenses · M minimap",
+                    text: "Shift+A Add · Shift+Click two spaces to compare · Alt+Hover deltas · 1–4 lenses · M minimap",
                   }
                 : selected || canvasSelection.length
                   ? {
@@ -5564,83 +5570,40 @@ export default function Regions({
   );
   const showSource = (id: string) =>
     tabViews.openWorksheet(hierarchy.owner(id), id);
-  const [wireDrag, setWireDrag] = useState<{
-    sourceId: string;
-    origin: { x: number; y: number };
-    cursor: { x: number; y: number };
-    hoverTarget?: string;
-    compat?: "ok" | "bad";
-    note?: string;
-  } | null>(null);
-  const wireCompatFor = (targetId: string): "ok" | "bad" | undefined => {
-    if (!wireDrag || targetId === wireDrag.sourceId) return undefined;
-    try {
-      planConnection(working, wireDrag.sourceId, targetId);
-      return "ok";
-    } catch {
-      return "bad";
-    }
-  };
+  const { wireDrag, startWire, wireCompatFor } = usePortWireDrag(
+    working,
+    session,
+    setMessage,
+  );
+  const [addPalette, setAddPalette] = useState<{
+    open: boolean;
+    at: { x: number; y: number };
+  }>({ open: false, at: { x: 400, y: 240 } });
   useEffect(() => {
-    if (!wireDrag) return;
-    const onMove = (e: globalThis.PointerEvent) => {
-      const hit = document
-        .elementFromPoint(e.clientX, e.clientY)
-        ?.closest<HTMLElement>("[data-wire-target]");
-      const targetId = hit?.dataset.wireTarget;
-      let compat: "ok" | "bad" | undefined;
-      let note: string | undefined;
-      if (targetId && targetId !== wireDrag.sourceId) {
-        try {
-          const plan = planConnection(working, wireDrag.sourceId, targetId);
-          compat = "ok";
-          note = plan.label;
-        } catch (err) {
-          compat = "bad";
-          note = (err as Error).message;
-        }
-      }
-      setWireDrag((cur) =>
-        cur
-          ? {
-              ...cur,
-              cursor: { x: e.clientX, y: e.clientY },
-              hoverTarget: targetId,
-              compat,
-              note,
-            }
-          : null,
-      );
-    };
-    const onUp = (e: globalThis.PointerEvent) => {
-      const hit = document
-        .elementFromPoint(e.clientX, e.clientY)
-        ?.closest<HTMLElement>("[data-wire-target]");
-      const targetId = hit?.dataset.wireTarget;
-      if (targetId && targetId !== wireDrag.sourceId) {
-        try {
-          const plan = planConnection(working, wireDrag.sourceId, targetId);
-          const res = session.connect(plan);
-          if (res.ok) setMessage(`Wired: ${plan.label}`);
-          else setMessage(res.error || "Could not connect ports.");
-        } catch (err) {
-          setMessage((err as Error).message);
-        }
-      }
-      setWireDrag(null);
-    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setWireDrag(null);
+      const el = document.activeElement as HTMLElement | null;
+      if (
+        el &&
+        (el.tagName === "INPUT" ||
+          el.tagName === "TEXTAREA" ||
+          el.tagName === "SELECT" ||
+          el.isContentEditable)
+      )
+        return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.shiftKey && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        e.stopPropagation();
+        const pt = actionPointer.current ?? {
+          x: window.innerWidth / 2,
+          y: window.innerHeight / 3,
+        };
+        setAddPalette({ open: true, at: pt });
+      }
     };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [wireDrag?.sourceId, working, session]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
   const renderCard = (model: NestedModel, inDashboard: boolean) => (
     <ModelObject
       changeAppearance={(id, patch) => session.styleModel(id, patch)}
@@ -5655,9 +5618,7 @@ export default function Regions({
           setMessage((e as Error).message);
         }
       }}
-      onStartWire={(sourceId, origin) =>
-        setWireDrag({ sourceId, origin, cursor: origin })
-      }
+      onStartWire={startWire}
       wireSource={wireDrag?.sourceId}
       wireCompat={wireCompatFor}
       switchVariant={(variantId) => {
@@ -10428,59 +10389,168 @@ export default function Regions({
             </button>
           </aside>
         )}
-        {wireDrag && (
-          <>
-            <svg className="nm-wire-overlay" aria-hidden="true">
-              {(() => {
-                const { origin, cursor, compat } = wireDrag;
-                const dx = Math.max(48, Math.abs(cursor.x - origin.x) * 0.45);
-                const d = `M ${origin.x} ${origin.y} C ${origin.x + dx} ${origin.y}, ${cursor.x - dx} ${cursor.y}, ${cursor.x} ${cursor.y}`;
-                const stroke =
-                  compat === "ok"
-                    ? "#34d399"
-                    : compat === "bad"
-                      ? "#fb7185"
-                      : "#38bdf8";
-                return (
-                  <>
-                    <path
-                      d={d}
-                      fill="none"
-                      stroke={stroke}
-                      strokeWidth="6"
-                      opacity="0.18"
-                    />
-                    <path
-                      d={d}
-                      fill="none"
-                      stroke={stroke}
-                      strokeWidth="2.4"
-                      strokeDasharray={compat === "bad" ? "6 4" : undefined}
-                    />
-                    <circle cx={origin.x} cy={origin.y} r="4.5" fill={stroke} />
-                    <circle cx={cursor.x} cy={cursor.y} r="5" fill={stroke} />
-                  </>
-                );
-              })()}
-            </svg>
-            {wireDrag.note && (
-              <div
-                className="nm-wire-tooltip"
-                data-compat={wireDrag.compat}
-                style={{
-                  left: Math.min(
-                    window.innerWidth - 260,
-                    wireDrag.cursor.x + 14,
-                  ),
-                  top: Math.max(12, wireDrag.cursor.y - 28),
-                }}
-              >
-                {wireDrag.compat === "ok" ? "✓ " : "✕ "}
-                {wireDrag.note}
-              </div>
-            )}
-          </>
-        )}
+        <CanvasWireOverlay wireDrag={wireDrag} />
+        <SpatialAddPalette
+          open={addPalette.open}
+          at={addPalette.at}
+          onClose={() => setAddPalette((p) => ({ ...p, open: false }))}
+          onAddEquation={(text) => {
+            const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
+            const id = session.create(pt, hierarchy.scope);
+            const res = session.write(id, text);
+            setSelected(id);
+            if (!res.ok) setMessage(res.error || "Check equation syntax.");
+          }}
+          onAddPhysicsBlock={(templateId) => {
+            try {
+              const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
+              const res = session.instantiatePhysicsBlock({
+                templateId,
+                at: pt,
+              });
+              setSelected(res.modelId);
+              setMessage(
+                `Placed scoped block "${res.name}" (${res.prefix}_*). Drag output ● to wire.`,
+              );
+            } catch (err) {
+              setMessage((err as Error).message);
+            }
+          }}
+          onAddBlueprint={() => {
+            try {
+              const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
+              const id = session.createLiveView(
+                {
+                  title: "Parametric 2D Blueprint",
+                  width: 580,
+                  height: 390,
+                  columns: 1,
+                  panels: [
+                    {
+                      id: `panel-${crypto.randomUUID()}`,
+                      title: "Top-Down CAD Envelope",
+                      kind: "blueprint",
+                      blueprint: buildDefaultBlueprintSpec(page),
+                    },
+                  ],
+                },
+                pt,
+                hierarchy.scope,
+              );
+              setSelected(id);
+              setMessage("Placed live Parametric 2D Blueprint.");
+            } catch (err) {
+              setMessage((err as Error).message);
+            }
+          }}
+          onAddMatrix={() => {
+            const firstProb = page.problems?.[0]?.id;
+            if (!firstProb) {
+              setMessage("Save a study first to build a Decision Matrix.");
+              return;
+            }
+            try {
+              const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
+              const id = session.createLiveView(
+                {
+                  title: "Executive Decision Matrix",
+                  width: 780,
+                  height: 440,
+                  columns: 1,
+                  panels: [
+                    {
+                      id: `panel-${crypto.randomUUID()}`,
+                      title: "All Candidate Architectures",
+                      kind: "matrix",
+                      matrix: {
+                        problemId: firstProb,
+                        includeStudies: true,
+                        includeVariants: true,
+                        includeCatalog: true,
+                      },
+                    },
+                  ],
+                },
+                pt,
+                hierarchy.scope,
+              );
+              setSelected(id);
+              setMessage("Placed live Executive Decision Matrix.");
+            } catch (err) {
+              setMessage((err as Error).message);
+            }
+          }}
+          onAddCrossover={() => {
+            const spec = buildDefaultCrossoverSpec(page);
+            if (!spec) {
+              setMessage(
+                "Add 2+ studies or subsystem variants to plot a crossover.",
+              );
+              return;
+            }
+            try {
+              const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
+              const id = session.createLiveView(
+                {
+                  title: "Architecture Crossover",
+                  width: 630,
+                  height: 410,
+                  columns: 1,
+                  panels: [
+                    {
+                      id: `panel-${crypto.randomUUID()}`,
+                      title: "Architecture Crossover",
+                      kind: "crossover",
+                      crossover: spec,
+                    },
+                  ],
+                },
+                pt,
+                hierarchy.scope,
+              );
+              setSelected(id);
+              setMessage("Placed live multi-architecture crossover curve.");
+            } catch (err) {
+              setMessage((err as Error).message);
+            }
+          }}
+          onAddMission={() => {
+            try {
+              const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
+              const id = session.createLiveView(
+                {
+                  title: "Chained Mission Profile",
+                  width: 860,
+                  height: 455,
+                  columns: 1,
+                  panels: [
+                    {
+                      id: `panel-${crypto.randomUUID()}`,
+                      title: "Multi-Segment Transient Physics",
+                      kind: "mission",
+                      mission: buildDefaultMissionSpec(page),
+                    },
+                  ],
+                },
+                pt,
+                hierarchy.scope,
+              );
+              setSelected(id);
+              setMessage("Placed live Chained Mission Timeline.");
+            } catch (err) {
+              setMessage((err as Error).message);
+            }
+          }}
+          onTidyCanvas={() => {
+            const res = session.tidyCanvas();
+            setMessage(
+              res.movedCount > 0
+                ? `Tidied ${res.movedCount} canvas items into non-overlapping zones.`
+                : "Canvas zones are already tidy.",
+            );
+          }}
+          onExportBrief={downloadDesignBrief}
+        />
         {(message || visibleFileNotice) && (
           <div
             className={`er-message${feedback.transient ? " er-message-transient" : ""}`}

@@ -541,6 +541,8 @@ export function assistantReviewChanges(
               p.mission.energyStore,
               `(${p.mission.segments.length} segments)`,
             ].join(" ");
+          if (p.kind === "blueprint")
+            return ["blueprint", p.blueprint.preset].join(" ");
           const q = p.query;
           return [
             p.kind,

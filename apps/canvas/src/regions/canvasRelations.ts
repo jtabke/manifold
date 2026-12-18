@@ -63,6 +63,20 @@ export function canvasRelations(page: Page) {
         ]) {
           if (id) bind(r.id, id);
         }
+      } else if (panel.kind === "blueprint") {
+        const b = panel.blueprint;
+        for (const id of [
+          b.diskAreaId,
+          b.wingspanId,
+          b.ldId,
+          b.grossMassId,
+          b.payloadMassId,
+          b.widthId,
+          b.heightId,
+          b.safetyFactorId,
+        ]) {
+          if (id) bind(r.id, id);
+        }
       } else observe(r.id, panel.source);
     }
   }

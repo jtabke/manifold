@@ -12,6 +12,7 @@ import {
   evaluateCrossoverSweep,
 } from "./architectureTrade.ts";
 import { evaluateMissionProfile } from "./missionProfile.ts";
+import { evaluateBlueprint } from "./parametricBlueprint.ts";
 import {
   discoverCsvHardwareCatalogs,
   evaluateHardwareCatalog,
@@ -423,6 +424,21 @@ export function inspectLiveView(
           ...base,
           panel: panel.id,
           mission: missionSummary,
+        };
+      } catch (error) {
+        return {
+          ...base,
+          panel: panel.id,
+          unavailable: (error as Error).message,
+        };
+      }
+    }
+    if (panel.kind === "blueprint") {
+      try {
+        return {
+          ...base,
+          panel: panel.id,
+          blueprint: evaluateBlueprint(page, panel.blueprint),
         };
       } catch (error) {
         return {

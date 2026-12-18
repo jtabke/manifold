@@ -789,6 +789,162 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   assistant.end("mc");
 }
 
+// ============================================================================
+// 7. Compiled Empirical Datasheet Curves (interp/clamp) & Parametric 2D Blueprint
+// ============================================================================
+{
+  const session = new RegionSession();
+  const assistant = createCanvasAssistant(session);
+  assistant.begin("bp");
+  const call = (tool, args = {}) => assistant.tool("bp", tool, args);
+
+  const v = session.create({ x: 40, y: 40 });
+  assert.equal(session.write(v, "v = 24 m/s").ok, true);
+  const eta = session.create({ x: 40, y: 110 });
+  assert.equal(
+    session.write(
+      eta,
+      "eta = interp(v, 10 m/s, 0.68, 20 m/s, 0.78, 28 m/s, 0.86, 40 m/s, 0.74)",
+    ).ok,
+    true,
+  );
+  const clamped = session.create({ x: 40, y: 180 });
+  assert.equal(
+    session.write(clamped, "c_eta = clamp(eta, 0.70, 0.80)").ok,
+    true,
+  );
+
+  const p0 = project(session.state);
+  assert(Math.abs(p0.solved.values.get("eta").value - 0.82) < 1e-12);
+  assert(Math.abs(p0.solved.values.get("c_eta").value - 0.8) < 1e-12);
+
+  // Compiled Float64 DAG kernel + exact analytical derivative through interp()!
+  const k = compileDagKernel(session.state, [v], [eta, clamped]);
+  assert(k, "Compiled kernel must support interp() and clamp()");
+  const grad = k.gradient({ [v]: 24 }, eta, [v]);
+  assert(Math.abs(grad.value - 0.82) < 1e-12);
+  assert(
+    Math.abs(grad.partials[v] - 0.01) < 1e-12,
+    `Expected exact interp slope 0.01, got ${grad.partials[v]}`,
+  );
+
+  // Reject mismatched units in interp()
+  const badInterp = session.create({ x: 40, y: 250 });
+  assert.equal(
+    session.write(badInterp, "bad = interp(v, 10 kg, 0.5, 20 kg, 0.9)").ok,
+    true,
+  );
+  assert(
+    project(session.state).errors.has(badInterp),
+    "Expected unit-mismatch error on interp()",
+  );
+  session.undo();
+  session.undo();
+
+  // Parametric 2D Aircraft Blueprint: PASS at 8.5 m^2, COLLISION at 28 m^2!
+  const disk = session.create({ x: 40, y: 320 });
+  assert.equal(session.write(disk, "disk_area = 8.5 m^2").ok, true);
+  const ld = session.create({ x: 40, y: 390 });
+  assert.equal(session.write(ld, "ld_cruise = 14").ok, true);
+  const gross = session.create({ x: 40, y: 460 });
+  assert.equal(session.write(gross, "gross = 126 kg").ok, true);
+
+  const prep = call("prepare_edit", {
+    explanation: "Place parametric 2D aircraft blueprint",
+    batch: {
+      expectedDocumentId: session.document.id,
+      edits: [
+        {
+          operation: "createLiveView",
+          as: "bpView",
+          view: {
+            title: "Aircraft CAD Blueprint",
+            width: 580,
+            height: 390,
+            columns: 1,
+            panels: [
+              {
+                id: "p-bp",
+                title: "Top-Down Envelope",
+                kind: "blueprint",
+                blueprint: {
+                  preset: "aircraft-top",
+                  diskAreaId: disk,
+                  ldId: ld,
+                  grossMassId: gross,
+                  rotorCount: 2,
+                  boxWidthM: 6.2,
+                  boxLengthM: 3.8,
+                },
+              },
+            ],
+          },
+          at: { x: 420, y: 40 },
+        },
+      ],
+    },
+  });
+  assistant.apply(prep.id);
+  const bpId = call("inspect_canvas", {}).liveViews[0].id;
+  const bpOk = call("inspect_canvas", {
+    liveView: { id: bpId, panel: "p-bp" },
+  }).liveView.blueprint;
+  assert.equal(bpOk.pass, true);
+  assert.equal(bpOk.aircraft.rotorCount, 2);
+  assert(bpOk.aircraft.rotorDiameterM > 2.0);
+
+  // Oversize disk_area to 28 m^2 -> blueprint detects geometric collision & box overflow!
+  session.write(disk, "disk_area = 28 m^2");
+  const bpClash = call("inspect_canvas", {
+    liveView: { id: bpId, panel: "p-bp" },
+  }).liveView.blueprint;
+  assert.equal(bpClash.pass, false);
+  assert(bpClash.checks.some((c) => !c.pass));
+
+  // HTML Design Brief includes Blueprint section + .manifold round-trip preserves blueprint panel!
+  const html = buildDesignBriefHtml(session.state, "Blueprint Test");
+  assert(html.includes("Top-Down Envelope"));
+  assert(html.includes("Tip–Fuselage"));
+  const decoded = await decodeWorkspace(archive(session.native()));
+  assert(
+    decoded.page.regions
+      .filter((r) => r.liveView)
+      .flatMap((r) => r.liveView.panels.map((p) => p.kind))
+      .includes("blueprint"),
+  );
+
+  // Reject invalid blueprint preset
+  assert.throws(() =>
+    call("prepare_edit", {
+      explanation: "Invalid blueprint preset",
+      batch: {
+        expectedDocumentId: session.document.id,
+        edits: [
+          {
+            operation: "createLiveView",
+            view: {
+              title: "Bad BP",
+              width: 400,
+              height: 300,
+              columns: 1,
+              panels: [
+                {
+                  id: "bad-bp",
+                  kind: "blueprint",
+                  blueprint: { preset: "submarine" },
+                },
+              ],
+            },
+            at: { x: 0, y: 0 },
+          },
+        ],
+      },
+    }),
+  );
+
+  assistant.end("bp");
+}
+
 console.log(
-  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, scoped physics block library, side-by-side duplication, auto-tidy, compiled Monte Carlo yield, and full agent parity).",
+  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, scoped physics block library, side-by-side duplication, auto-tidy, compiled Monte Carlo yield, empirical interp/clamp curves, parametric 2D blueprint, and full agent parity).",
 );

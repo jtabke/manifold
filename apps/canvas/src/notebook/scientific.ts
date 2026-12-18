@@ -79,6 +79,8 @@ export const scientificFunctions: Readonly<
   min: [2, 16],
   max: [2, 16],
   atan2: [2, 2],
+  clamp: [3, 3],
+  interp: [5, 33],
 });
 export const v3ScalarFunctions = Object.freeze({
   asin: true,
@@ -442,6 +444,59 @@ export function scientificCall(
       value: finite(Math.atan2(a.value, b.value)),
       dimension: radDimension,
     };
+  }
+  if (name === "clamp") {
+    const [x, lo, hi] = args;
+    if (
+      !sameDimensions(x.dimension, lo.dimension) ||
+      !sameDimensions(x.dimension, hi.dimension)
+    )
+      throw Error("clamp needs arguments with matching units.");
+    if (lo.value > hi.value)
+      throw Error("clamp lower bound must not exceed upper bound.");
+    return {
+      value: finite(Math.min(hi.value, Math.max(lo.value, x.value))),
+      dimension: x.dimension,
+    };
+  }
+  if (name === "interp") {
+    if (args.length < 5 || args.length % 2 === 0)
+      throw Error(
+        "interp needs x followed by 2–16 (x_i, y_i) datasheet curve pairs.",
+      );
+    const x = args[0];
+    const xDim = x.dimension;
+    const yDim = args[2].dimension;
+    const nKnots = (args.length - 1) / 2;
+    let prevX = -Infinity;
+    for (let k = 0; k < nKnots; k++) {
+      const xi = args[1 + 2 * k];
+      const yi = args[2 + 2 * k];
+      if (!sameDimensions(xi.dimension, xDim))
+        throw Error("interp x-knots must share the same units as x.");
+      if (!sameDimensions(yi.dimension, yDim))
+        throw Error("interp y-knots must share matching units.");
+      if (xi.value <= prevX)
+        throw Error("interp x-knots must be strictly increasing.");
+      prevX = xi.value;
+    }
+    const xv = x.value;
+    if (xv <= args[1].value)
+      return { value: finite(args[2].value), dimension: yDim };
+    const lastIdx = 1 + 2 * (nKnots - 1);
+    if (xv >= args[lastIdx].value)
+      return { value: finite(args[lastIdx + 1].value), dimension: yDim };
+    for (let k = 0; k < nKnots - 1; k++) {
+      const x0 = args[1 + 2 * k].value;
+      const y0 = args[2 + 2 * k].value;
+      const x1 = args[1 + 2 * (k + 1)].value;
+      const y1 = args[2 + 2 * (k + 1)].value;
+      if (xv <= x1) {
+        const t = (xv - x0) / (x1 - x0);
+        return { value: finite(y0 + t * (y1 - y0)), dimension: yDim };
+      }
+    }
+    return { value: finite(args[lastIdx + 1].value), dimension: yDim };
   }
   if (name === "abs")
     return {

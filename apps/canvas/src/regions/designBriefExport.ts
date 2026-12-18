@@ -9,6 +9,10 @@ import {
   evaluateMissionProfile,
   type MissionProfileEvaluation,
 } from "./missionProfile.ts";
+import {
+  evaluateBlueprint,
+  type BlueprintEvaluation,
+} from "./parametricBlueprint.ts";
 import { responseQuantity } from "./responsePlot.ts";
 import { solveSizingClosure } from "./sizingClosure.ts";
 import { displayWorksheetValue } from "./worksheetDisplayUnit.ts";
@@ -297,6 +301,33 @@ function renderMissionSection(
   </section>`;
 }
 
+function renderBlueprintSection(
+  title: string,
+  ev: BlueprintEvaluation,
+): string {
+  const checksHtml = ev.checks
+    .map(
+      (c) =>
+        `<tr><td><strong>${esc(c.label)}</strong></td><td>${esc(c.message)}</td><td><span class="badge ${c.pass ? "pass" : "fail"}">${c.pass ? "PASS" : "CLASH"}</span></td></tr>`,
+    )
+    .join("");
+  const summary = ev.aircraft
+    ? `Span ${ev.aircraft.wingspanM.toFixed(2)} m · Rotor Ø ${ev.aircraft.rotorDiameterM.toFixed(2)} m (${ev.aircraft.rotorCount}×) · Overall ${ev.aircraft.totalWidthM.toFixed(2)} × ${ev.aircraft.totalLengthM.toFixed(2)} m · MTOW ${ev.aircraft.grossMassKg.toFixed(1)} kg`
+    : ev.beam
+      ? `Section ${(ev.beam.widthM * 1000).toFixed(1)} × ${(ev.beam.heightM * 1000).toFixed(1)} mm · Area ${ev.beam.areaMm2.toFixed(0)} mm²`
+      : "";
+  return `<section class="card">
+    <div class="sec-head">
+      <h2>${esc(title)}</h2>
+      <div class="pills">
+        <span class="badge ${ev.pass ? "pass" : "fail"}">${ev.pass ? "✓ GEOMETRY OK" : "✗ GEOMETRIC CLASH"}</span>
+        <span class="badge neutral">${esc(summary)}</span>
+      </div>
+    </div>
+    <table><thead><tr><th>Check</th><th>Measurement</th><th>Status</th></tr></thead><tbody>${checksHtml}</tbody></table>
+  </section>`;
+}
+
 /** Generate a standalone, offline-ready dark-mode HTML Engineering Design Brief from a Manifold page. */
 export function buildDesignBriefHtml(
   page: Page,
@@ -332,6 +363,7 @@ export function buildDesignBriefHtml(
   const matrixSections: string[] = [];
   const crossoverSections: string[] = [];
   const missionSections: string[] = [];
+  const blueprintSections: string[] = [];
   let hasMatrix = false;
 
   for (const r of activePage.regions) {
@@ -368,6 +400,17 @@ export function buildDesignBriefHtml(
             renderMissionSection(
               panel.title || r.liveView.title || "Chained Mission Timeline",
               evaluateMissionProfile(activePage, panel.mission),
+            ),
+          );
+        } catch {
+          // Skip unavailable panel
+        }
+      } else if (panel.kind === "blueprint") {
+        try {
+          blueprintSections.push(
+            renderBlueprintSection(
+              panel.title || r.liveView.title || "Parametric 2D Blueprint",
+              evaluateBlueprint(activePage, panel.blueprint),
             ),
           );
         } catch {
@@ -545,6 +588,7 @@ export function buildDesignBriefHtml(
   ${matrixSections.join("\n")}
   ${crossoverSections.join("\n")}
   ${missionSections.join("\n")}
+  ${blueprintSections.join("\n")}
   ${modelsHtml}
   ${
     constraintRows.length
