@@ -1,4 +1,7 @@
 import type { Page } from "./document.ts";
+import { missionSpecReferences } from "./missionProfile.ts";
+import { blueprintSpecReferences } from "./parametricBlueprint.ts";
+import { synthesizerSpecReferences } from "./catalogSynthesizer.ts";
 import { queryReferences } from "./liveTable.ts";
 import { project } from "./worksheetProjection.ts";
 
@@ -50,33 +53,13 @@ export function canvasRelations(page: Page) {
         const space = problems.get(panel.matrix.problemId);
         if (space) observe(r.id, space.objective.id);
       } else if (panel.kind === "mission") {
-        const m = panel.mission;
-        for (const id of [
-          m.massId,
-          m.payloadId,
-          m.capacityWhId,
-          m.fuelMassId,
-          m.hoverPowerId,
-          m.cruisePowerId,
-          m.cruiseSpeedId,
-          ...m.segments.map((s) => s.powerId),
-        ]) {
-          if (id) bind(r.id, id);
-        }
+        for (const id of missionSpecReferences(panel.mission)) bind(r.id, id);
       } else if (panel.kind === "blueprint") {
-        const b = panel.blueprint;
-        for (const id of [
-          b.diskAreaId,
-          b.wingspanId,
-          b.ldId,
-          b.grossMassId,
-          b.payloadMassId,
-          b.widthId,
-          b.heightId,
-          b.safetyFactorId,
-        ]) {
-          if (id) bind(r.id, id);
-        }
+        for (const id of blueprintSpecReferences(panel.blueprint))
+          bind(r.id, id);
+      } else if (panel.kind === "synthesizer") {
+        for (const id of synthesizerSpecReferences(panel.synthesizer))
+          bind(r.id, id);
       } else observe(r.id, panel.source);
     }
   }

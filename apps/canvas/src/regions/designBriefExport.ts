@@ -13,6 +13,10 @@ import {
   evaluateBlueprint,
   type BlueprintEvaluation,
 } from "./parametricBlueprint.ts";
+import {
+  evaluateCatalogSynthesizer,
+  type CatalogSynthesizerEvaluation,
+} from "./catalogSynthesizer.ts";
 import { responseQuantity } from "./responsePlot.ts";
 import { solveSizingClosure } from "./sizingClosure.ts";
 import { displayWorksheetValue } from "./worksheetDisplayUnit.ts";
@@ -315,7 +319,9 @@ function renderBlueprintSection(
     ? `Span ${ev.aircraft.wingspanM.toFixed(2)} m · Rotor Ø ${ev.aircraft.rotorDiameterM.toFixed(2)} m (${ev.aircraft.rotorCount}×) · Overall ${ev.aircraft.totalWidthM.toFixed(2)} × ${ev.aircraft.totalLengthM.toFixed(2)} m · MTOW ${ev.aircraft.grossMassKg.toFixed(1)} kg`
     : ev.beam
       ? `Section ${(ev.beam.widthM * 1000).toFixed(1)} × ${(ev.beam.heightM * 1000).toFixed(1)} mm · Area ${ev.beam.areaMm2.toFixed(0)} mm²`
-      : "";
+      : ev.parametric
+        ? `Parametric ${ev.parametric.totalWidth.toFixed(1)} × ${ev.parametric.totalHeight.toFixed(1)} ${ev.parametric.unitLabel} · ${ev.parametric.shapes.length} parts`
+        : "";
   return `<section class="card">
     <div class="sec-head">
       <h2>${esc(title)}</h2>
@@ -325,6 +331,38 @@ function renderBlueprintSection(
       </div>
     </div>
     <table><thead><tr><th>Check</th><th>Measurement</th><th>Status</th></tr></thead><tbody>${checksHtml}</tbody></table>
+  </section>`;
+}
+
+function renderSynthesizerSection(
+  title: string,
+  ev: CatalogSynthesizerEvaluation,
+): string {
+  const rowsHtml = ev.rows
+    .slice(0, 12)
+    .map(
+      (r) => `<tr>
+      <td class="num">${r.pareto ? "★" : ""}#${r.rank}</td>
+      <td><strong>${esc(r.label)}</strong></td>
+      <td><span class="badge ${r.pass ? "pass" : "fail"}">${r.pass ? (r.pareto ? "PARETO" : "PASS") : "FAIL"}</span></td>
+      <td class="num"><strong>${fmtNum(r.objectiveDisplay)}${ev.objectiveUnit ? " " + esc(ev.objectiveUnit) : ""}</strong></td>
+      <td class="num">${fmtNum(r.secondaryDisplay)}${ev.secondaryUnit ? " " + esc(ev.secondaryUnit) : ""}</td>
+      <td>${r.continuousSummary.map((c) => `${esc(c.name)}=${fmtNum(c.displayValue)}${esc(c.unit)}`).join(", ") || "—"}</td>
+    </tr>`,
+    )
+    .join("");
+  return `<section class="card">
+    <div class="sec-head">
+      <h2>${esc(title)}</h2>
+      <div class="pills">
+        <span class="badge ${ev.feasibleCount > 0 ? "pass" : "fail"}">${ev.feasibleCount}/${ev.totalCombos} Buildable BOMs</span>
+        <span class="badge accent">${ev.paretoCount} Pareto</span>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th>Rank</th><th>OTS BOM</th><th>Status</th><th class="num">${esc(ev.objectiveName)}</th><th class="num">${esc(ev.secondaryName)}</th><th>Optimized Continuous Size</th></tr></thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
   </section>`;
 }
 
@@ -364,6 +402,7 @@ export function buildDesignBriefHtml(
   const crossoverSections: string[] = [];
   const missionSections: string[] = [];
   const blueprintSections: string[] = [];
+  const synthSections: string[] = [];
   let hasMatrix = false;
 
   for (const r of activePage.regions) {
@@ -411,6 +450,17 @@ export function buildDesignBriefHtml(
             renderBlueprintSection(
               panel.title || r.liveView.title || "Parametric 2D Blueprint",
               evaluateBlueprint(activePage, panel.blueprint),
+            ),
+          );
+        } catch {
+          // Skip unavailable panel
+        }
+      } else if (panel.kind === "synthesizer") {
+        try {
+          synthSections.push(
+            renderSynthesizerSection(
+              panel.title || r.liveView.title || "Discrete BOM Synthesizer",
+              evaluateCatalogSynthesizer(activePage, panel.synthesizer),
             ),
           );
         } catch {
@@ -586,6 +636,7 @@ export function buildDesignBriefHtml(
     ${closuresHtml}
   </header>
   ${matrixSections.join("\n")}
+  ${synthSections.join("\n")}
   ${crossoverSections.join("\n")}
   ${missionSections.join("\n")}
   ${blueprintSections.join("\n")}

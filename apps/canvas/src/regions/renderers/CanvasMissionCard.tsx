@@ -24,6 +24,7 @@ const fmtDist = (m: number) =>
 export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
   const actions = useContext(SearchActions);
   const liveTrial = actions?.liveTrial;
+  const baselinePage = actions?.baselinePage;
   const [selectedSeg, setSelectedSeg] = useState<string | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [dragSeg, setDragSeg] = useState<{
@@ -31,6 +32,7 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
     startX: number;
     baseVal: number;
     isDist: boolean;
+    isPhase?: boolean;
     previewVal: number;
   } | null>(null);
   const [traces, setTraces] = useState({
@@ -39,9 +41,19 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
     temp: true,
     mass: true,
   });
+  const [hiddenStates, setHiddenStates] = useState<Record<string, boolean>>({});
+  const [syncFlash, setSyncFlash] = useState(false);
 
   const activeSpec = useMemo<MissionProfileSpec>(() => {
     if (!dragSeg) return spec;
+    if (dragSeg.isPhase && spec.phases) {
+      return {
+        ...spec,
+        phases: spec.phases.map((ph) =>
+          ph.id === dragSeg.id ? { ...ph, durationS: dragSeg.previewVal } : ph,
+        ),
+      };
+    }
     return {
       ...spec,
       segments: spec.segments.map((s) =>
@@ -65,6 +77,15 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
     }
   }, [page, activeSpec, liveTrial?.inputs]);
 
+  const baselineEval = useMemo(() => {
+    if (!baselinePage) return null;
+    try {
+      return evaluateMissionProfile(baselinePage, activeSpec);
+    } catch {
+      return null;
+    }
+  }, [baselinePage, activeSpec]);
+
   if (!evaluation.data) {
     return (
       <div className="cs-crossover-err">
@@ -74,6 +95,444 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
   }
 
   const data = evaluation.data;
+
+  const syncExports = () => {
+    if (!data.exportValues?.length || !actions?.commitInputs) return;
+    const map: Record<string, number> = {};
+    for (const ex of data.exportValues) {
+      map[ex.regionId] = ex.value;
+    }
+    actions.commitInputs(map, "Sync transient outputs");
+    setSyncFlash(true);
+    setTimeout(() => setSyncFlash(false), 1200);
+  };
+
+  if (data.mode === "state-space" && data.stateSpace) {
+    const ss = data.stateSpace;
+    const baseSs = baselineEval?.stateSpace;
+    const totalT = Math.max(1, data.totalTimeS);
+    const W = 560;
+    const H = 152;
+    const padL = 34;
+    const padR = 14;
+    const padT = 14;
+    const padB = 22;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const xOf = (t: number) => padL + (t / totalT) * plotW;
+
+    const boundsFor = (st: (typeof ss.states)[number]) => {
+      const baseSt = baseSs?.states.find((b) => b.id === st.id);
+      const loRaw = Math.min(
+        st.min,
+        baseSt?.min ?? st.min,
+        st.minLimit ?? st.min,
+      );
+      const hiRaw = Math.max(
+        st.max,
+        baseSt?.max ?? st.max,
+        st.maxLimit ?? st.max,
+      );
+      const span = Math.max(1e-3, hiRaw - loRaw);
+      return { lo: loRaw - span * 0.12, hi: hiRaw + span * 0.12 };
+    };
+    const yNorm = (v: number, lo: number, hi: number) => {
+      const f = hi > lo ? (v - lo) / (hi - lo) : 0.5;
+      return padT + (1 - Math.max(0, Math.min(1, f))) * plotH;
+    };
+
+    const activeSample =
+      hoverIdx !== null && ss.samples[hoverIdx] ? ss.samples[hoverIdx] : null;
+    const activePhase = activeSample
+      ? ss.phases.find((p) => p.id === activeSample.phaseId)
+      : selectedSeg
+        ? ss.phases.find((p) => p.id === selectedSeg)
+        : null;
+
+    return (
+      <div
+        className="cs-mission"
+        role="region"
+        aria-label="Multi-phase state-space duty cycle"
+        data-mission-card=""
+        data-mission-mode="state-space"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <div className="cs-mission-head">
+          <div className="cs-mission-status">
+            <span
+              className="cs-mission-badge"
+              data-pass={data.pass ? "true" : "false"}
+            >
+              {data.pass
+                ? "✓ Duty Cycle Pass"
+                : `✗ ${data.violations.length} Limit Hit`}
+            </span>
+            {liveTrial && (
+              <span
+                className="cs-live-trial-pill"
+                data-live-trial=""
+                title={`Previewing live probe from ${liveTrial.source}`}
+              >
+                ● Live trial
+              </span>
+            )}
+            {baseSs && (
+              <span
+                className="cs-ghost-pill"
+                data-baseline-ghost=""
+                title="Dashed curves show Baseline scenario trajectories"
+              >
+                ◌ Ghost: Baseline
+              </span>
+            )}
+            <span className="cs-mission-kpi">
+              <b>{fmtTime(data.totalTimeS)}</b>
+            </span>
+            {ss.states.slice(0, 3).map((st) => {
+              const baseSt = baseSs?.states.find((b) => b.id === st.id);
+              const showMax =
+                st.maxLimit !== undefined || st.minLimit === undefined;
+              const val = showMax ? st.max : st.min;
+              const baseVal = baseSt
+                ? showMax
+                  ? baseSt.max
+                  : baseSt.min
+                : undefined;
+              const delta = baseVal !== undefined ? val - baseVal : undefined;
+              return (
+                <span key={st.id} className="cs-mission-kpi">
+                  {showMax ? "Peak" : "Min"} {st.name}{" "}
+                  <b>
+                    {val.toFixed(1)}
+                    {st.unit}
+                  </b>
+                  {delta !== undefined && Math.abs(delta) >= 0.05 && (
+                    <em className="cs-kpi-delta">
+                      ({delta >= 0 ? "+" : ""}
+                      {delta.toFixed(1)})
+                    </em>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+          {data.exportValues &&
+            data.exportValues.length > 0 &&
+            actions?.commitInputs && (
+              <button
+                type="button"
+                className="cs-fix-chip"
+                data-mission-sync=""
+                onClick={syncExports}
+                title="Write transient peak/min/end outputs back into bound worksheet regions"
+              >
+                {syncFlash ? "✓ Synced" : "⇄ Sync to worksheet"}
+              </button>
+            )}
+        </div>
+
+        {/* Sequential Phase Strip with live duration scrubbing */}
+        <div className="cs-mission-strip">
+          {ss.phases.map((ph, i) => (
+            <div key={ph.id} className="cs-mission-chain-item">
+              <button
+                type="button"
+                className="cs-mission-seg"
+                data-pass={ph.pass ? "true" : "false"}
+                data-selected={selectedSeg === ph.id ? "true" : undefined}
+                onClick={() =>
+                  setSelectedSeg((cur) => (cur === ph.id ? null : ph.id))
+                }
+              >
+                <div className="cs-mission-seg-top">
+                  <span className="cs-mission-seg-kind">PHASE {i + 1}</span>
+                  <span
+                    className={`cs-mission-seg-dur${onChangeSpec ? " cs-mission-scrub" : ""}`}
+                    data-mission-scrub={ph.id}
+                    data-scrubbing={dragSeg?.id === ph.id ? "true" : undefined}
+                    title={
+                      onChangeSpec
+                        ? "Drag horizontally to scrub phase duration live"
+                        : undefined
+                    }
+                    onPointerDown={(e) => {
+                      if (!onChangeSpec) return;
+                      const raw = spec.phases?.find((p) => p.id === ph.id);
+                      if (!raw) return;
+                      const baseVal = Math.max(
+                        5,
+                        raw.durationS ?? ph.durationS ?? 30,
+                      );
+                      e.stopPropagation();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      setDragSeg({
+                        id: ph.id,
+                        startX: e.clientX,
+                        baseVal,
+                        isDist: false,
+                        isPhase: true,
+                        previewVal: baseVal,
+                      });
+                    }}
+                    onPointerMove={(e) => {
+                      if (!dragSeg || dragSeg.id !== ph.id) return;
+                      e.stopPropagation();
+                      const dx = e.clientX - dragSeg.startX;
+                      const scaleFactor = Math.exp(dx / 120);
+                      const nextVal = Math.max(
+                        5,
+                        Math.min(
+                          14400,
+                          Math.round((dragSeg.baseVal * scaleFactor) / 5) * 5,
+                        ),
+                      );
+                      setDragSeg((cur) =>
+                        cur ? { ...cur, previewVal: nextVal } : cur,
+                      );
+                    }}
+                    onPointerUp={(e) => {
+                      if (!dragSeg || dragSeg.id !== ph.id) return;
+                      e.stopPropagation();
+                      if (
+                        onChangeSpec &&
+                        Math.abs(dragSeg.previewVal - dragSeg.baseVal) > 1e-6
+                      ) {
+                        onChangeSpec(activeSpec);
+                      }
+                      setDragSeg(null);
+                    }}
+                    onPointerCancel={() => setDragSeg(null)}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {fmtTime(ph.durationS)}
+                  </span>
+                </div>
+                <div className="cs-mission-seg-name">{ph.name}</div>
+                <div className="cs-mission-seg-foot">
+                  {ss.states.slice(0, 3).map((st) => (
+                    <span
+                      key={st.id}
+                      data-warn={
+                        ph.violations.some((v) => v.stateId === st.id)
+                          ? "true"
+                          : undefined
+                      }
+                    >
+                      {(ph.endValues[st.id] ?? 0).toFixed(1)}
+                      {st.unit}
+                    </span>
+                  ))}
+                </div>
+              </button>
+              {i < ss.phases.length - 1 && (
+                <span className="cs-mission-arrow" aria-hidden="true">
+                  →
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {/* Multi-State Transient Waveform SVG */}
+        <div className="cs-mission-chart-wrap">
+          <div className="cs-mission-legend">
+            {ss.states.map((st) => {
+              const visible = !hiddenStates[st.id];
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  className="cs-mission-trace-pill"
+                  aria-pressed={visible}
+                  style={{ color: visible ? st.color : undefined }}
+                  onClick={() =>
+                    setHiddenStates((prev) => ({
+                      ...prev,
+                      [st.id]: !prev[st.id],
+                    }))
+                  }
+                >
+                  ● {st.name} ({st.unit})
+                </button>
+              );
+            })}
+            {activeSample && activePhase && (
+              <span className="cs-mission-readout">
+                <b>{activePhase.name}</b> @ {fmtTime(activeSample.tS)} ·{" "}
+                {ss.states
+                  .map(
+                    (st) =>
+                      `${(activeSample.values[st.id] ?? 0).toFixed(1)}${st.unit}`,
+                  )
+                  .join(" · ")}
+              </span>
+            )}
+          </div>
+
+          <svg
+            className="cs-mission-svg"
+            viewBox={`0 0 ${W} ${H}`}
+            onMouseMove={(e) => {
+              if (!ss.samples.length) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const relX = ((e.clientX - rect.left) / rect.width) * W;
+              const targetT = Math.max(
+                0,
+                Math.min(totalT, ((relX - padL) / plotW) * totalT),
+              );
+              let best = 0;
+              let bestDist = Infinity;
+              for (let i = 0; i < ss.samples.length; i++) {
+                const d = Math.abs(ss.samples[i].tS - targetT);
+                if (d < bestDist) {
+                  bestDist = d;
+                  best = i;
+                }
+              }
+              setHoverIdx(best);
+            }}
+            onMouseLeave={() => setHoverIdx(null)}
+          >
+            {/* Phase bands */}
+            {ss.phases.map((ph, i) => {
+              const x1 = xOf(ph.startS);
+              const x2 = xOf(ph.endS);
+              const isSel = selectedSeg === ph.id;
+              return (
+                <g key={ph.id}>
+                  <rect
+                    x={x1}
+                    y={padT}
+                    width={Math.max(1, x2 - x1)}
+                    height={plotH}
+                    fill={
+                      !ph.pass
+                        ? "rgba(239, 68, 68, 0.12)"
+                        : isSel
+                          ? "rgba(56, 189, 248, 0.14)"
+                          : i % 2 === 0
+                            ? "rgba(148, 163, 184, 0.05)"
+                            : "transparent"
+                    }
+                  />
+                  {i > 0 && (
+                    <line
+                      x1={x1}
+                      y1={padT}
+                      x2={x1}
+                      y2={padT + plotH}
+                      stroke="rgba(148, 163, 184, 0.25)"
+                      strokeDasharray="2 3"
+                    />
+                  )}
+                  {x2 - x1 > 44 && (
+                    <text
+                      x={(x1 + x2) / 2}
+                      y={H - 6}
+                      textAnchor="middle"
+                      className="cs-mission-axis-lbl"
+                    >
+                      {ph.name.split(" ")[0]}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* State limits, ghosted baseline trajectories, and active curves */}
+            {ss.states.map((st) => {
+              if (hiddenStates[st.id]) return null;
+              const { lo, hi } = boundsFor(st);
+              const pathD = ss.samples
+                .map(
+                  (smp, idx) =>
+                    `${idx === 0 ? "M" : "L"}${xOf(smp.tS).toFixed(1)},${yNorm(smp.values[st.id] ?? 0, lo, hi).toFixed(1)}`,
+                )
+                .join(" ");
+              const ghostD =
+                baseSs && baseSs.samples.length > 0
+                  ? baseSs.samples
+                      .map(
+                        (smp, idx) =>
+                          `${idx === 0 ? "M" : "L"}${xOf(smp.tS).toFixed(1)},${yNorm(smp.values[st.id] ?? 0, lo, hi).toFixed(1)}`,
+                      )
+                      .join(" ")
+                  : "";
+              return (
+                <g key={st.id}>
+                  {st.maxLimit !== undefined && (
+                    <line
+                      x1={padL}
+                      y1={yNorm(st.maxLimit, lo, hi)}
+                      x2={padL + plotW}
+                      y2={yNorm(st.maxLimit, lo, hi)}
+                      stroke={st.color}
+                      strokeWidth="1"
+                      strokeDasharray="4 3"
+                      opacity="0.65"
+                    />
+                  )}
+                  {st.minLimit !== undefined && (
+                    <line
+                      x1={padL}
+                      y1={yNorm(st.minLimit, lo, hi)}
+                      x2={padL + plotW}
+                      y2={yNorm(st.minLimit, lo, hi)}
+                      stroke={st.color}
+                      strokeWidth="1"
+                      strokeDasharray="4 3"
+                      opacity="0.65"
+                    />
+                  )}
+                  {ghostD && (
+                    <path
+                      d={ghostD}
+                      fill="none"
+                      stroke={st.color}
+                      strokeWidth="1.4"
+                      strokeDasharray="4 3"
+                      opacity="0.38"
+                      data-mission-ghost={st.id}
+                    />
+                  )}
+                  <path
+                    d={pathD}
+                    fill="none"
+                    stroke={st.color}
+                    strokeWidth="2"
+                    strokeLinejoin="round"
+                  />
+                </g>
+              );
+            })}
+
+            {activeSample && (
+              <line
+                x1={xOf(activeSample.tS)}
+                y1={padT}
+                x2={xOf(activeSample.tS)}
+                y2={padT + plotH}
+                stroke="var(--ink-strong, #e2e8f0)"
+                strokeWidth="1"
+                opacity="0.7"
+              />
+            )}
+          </svg>
+        </div>
+
+        {data.violations.length > 0 && (
+          <div className="cs-mission-alerts" role="alert">
+            {data.violations.slice(0, 3).map((v, idx) => (
+              <div key={idx} className="cs-mission-alert-row">
+                <strong>LIMIT:</strong> {v.message}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
   const totalT = Math.max(1, data.totalTimeS);
   const samples = data.samples;
 
@@ -127,6 +586,21 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
   const tempPath = buildPath((s) => yNorm(s.motorTempC, tMin, tMax));
   const massPath = buildPath((s) => yNorm(s.massKg, mMin, mMax));
 
+  const baseSamples = baselineEval?.samples ?? [];
+  const buildBasePath = (fn: (s: (typeof samples)[number]) => number) =>
+    baseSamples
+      .map(
+        (s, i) =>
+          `${i === 0 ? "M" : "L"}${xOf(s.tS).toFixed(1)},${fn(s).toFixed(1)}`,
+      )
+      .join(" ");
+  const baseSocPath = baseSamples.length
+    ? buildBasePath((s) => yNorm(s.socPct, 0, 100))
+    : "";
+  const baseTempPath = baseSamples.length
+    ? buildBasePath((s) => yNorm(s.motorTempC, tMin, tMax))
+    : "";
+
   const activeSample =
     hoverIdx !== null && samples[hoverIdx] ? samples[hoverIdx] : null;
   const activeSeg = activeSample
@@ -171,6 +645,15 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
               ● Live trial
             </span>
           )}
+          {baselineEval && (
+            <span
+              className="cs-ghost-pill"
+              data-baseline-ghost=""
+              title="Dashed curves show Baseline scenario trajectories"
+            >
+              ◌ Ghost: Baseline
+            </span>
+          )}
           <span className="cs-mission-kpi">
             <b>{fmtTime(data.totalTimeS)}</b>
             {data.totalDistanceM > 0
@@ -195,6 +678,19 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
             </span>
           )}
         </div>
+        {data.exportValues &&
+          data.exportValues.length > 0 &&
+          actions?.commitInputs && (
+            <button
+              type="button"
+              className="cs-fix-chip"
+              data-mission-sync=""
+              onClick={syncExports}
+              title="Write transient peak/min/end outputs back into bound worksheet regions"
+            >
+              {syncFlash ? "✓ Synced" : "⇄ Sync to worksheet"}
+            </button>
+          )}
         {onChangeSpec && (
           <div
             className="cs-mission-store"
@@ -525,6 +1021,30 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
               strokeWidth="1"
               strokeDasharray="4 3"
               opacity="0.65"
+            />
+          )}
+
+          {/* Ghosted Baseline Curves */}
+          {traces.soc && baseSocPath && (
+            <path
+              d={baseSocPath}
+              fill="none"
+              stroke="#10b981"
+              strokeWidth="1.4"
+              strokeDasharray="4 3"
+              opacity="0.38"
+              data-mission-ghost="soc"
+            />
+          )}
+          {traces.temp && baseTempPath && (
+            <path
+              d={baseTempPath}
+              fill="none"
+              stroke="#f59e0b"
+              strokeWidth="1.4"
+              strokeDasharray="4 3"
+              opacity="0.38"
+              data-mission-ghost="temp"
             />
           )}
 

@@ -13,6 +13,7 @@ import {
 } from "./architectureTrade.ts";
 import { evaluateMissionProfile } from "./missionProfile.ts";
 import { evaluateBlueprint } from "./parametricBlueprint.ts";
+import { evaluateCatalogSynthesizer } from "./catalogSynthesizer.ts";
 import {
   discoverCsvHardwareCatalogs,
   evaluateHardwareCatalog,
@@ -416,14 +417,22 @@ export function inspectLiveView(
     }
     if (panel.kind === "mission") {
       try {
-        const { samples: _samples, ...missionSummary } = evaluateMissionProfile(
-          page,
-          panel.mission,
-        );
+        const evaluated = evaluateMissionProfile(page, panel.mission);
+        const { samples: _samples, stateSpace, ...missionSummary } = evaluated;
         return {
           ...base,
           panel: panel.id,
-          mission: missionSummary,
+          mission: {
+            ...missionSummary,
+            ...(stateSpace
+              ? {
+                  stateSpace: {
+                    states: stateSpace.states,
+                    phases: stateSpace.phases,
+                  },
+                }
+              : {}),
+          },
         };
       } catch (error) {
         return {
@@ -439,6 +448,21 @@ export function inspectLiveView(
           ...base,
           panel: panel.id,
           blueprint: evaluateBlueprint(page, panel.blueprint),
+        };
+      } catch (error) {
+        return {
+          ...base,
+          panel: panel.id,
+          unavailable: (error as Error).message,
+        };
+      }
+    }
+    if (panel.kind === "synthesizer") {
+      try {
+        return {
+          ...base,
+          panel: panel.id,
+          synthesizer: evaluateCatalogSynthesizer(page, panel.synthesizer),
         };
       } catch (error) {
         return {

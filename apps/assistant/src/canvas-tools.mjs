@@ -344,6 +344,19 @@ export function canvasTools(
             description:
               "List built-in starter scoped physics block templates available for instantiatePhysicsBlock.",
           },
+          causalLevers: {
+            type: "object",
+            additionalProperties: false,
+            required: ["target"],
+            description:
+              "Compiled auto-diff sensitivity X-ray & 1-variable 'Solve to Pass' solver for any resolved equation, constraint, or subsystem model ID. Set allScenarios: true to evaluate all saved corner scenarios and solve against the limiting worst corner.",
+            properties: {
+              target: { type: "string", minLength: 1, maxLength: 160 },
+              targetValue: { type: "number" },
+              limit: { type: "integer", minimum: 1, maximum: 12 },
+              allScenarios: { type: "boolean" },
+            },
+          },
           architecture: architectureQuerySchema,
           worksheetComponents: {
             const: true,

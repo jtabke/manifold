@@ -538,11 +538,18 @@ export function assistantReviewChanges(
           if (p.kind === "mission")
             return [
               "mission",
-              p.mission.energyStore,
-              `(${p.mission.segments.length} segments)`,
+              p.mission.mode === "state-space"
+                ? `state-space (${p.mission.phases?.length ?? 0} phases)`
+                : `${p.mission.energyStore} (${p.mission.segments.length} segments)`,
             ].join(" ");
           if (p.kind === "blueprint")
             return ["blueprint", p.blueprint.preset].join(" ");
+          if (p.kind === "synthesizer")
+            return [
+              "synthesizer",
+              symbol(p.synthesizer.objectiveId) || p.synthesizer.objectiveId,
+              `(${p.synthesizer.catalogs.length} catalog${p.synthesizer.catalogs.length === 1 ? "" : "s"})`,
+            ].join(" ");
           const q = p.query;
           return [
             p.kind,

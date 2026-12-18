@@ -6,6 +6,7 @@
 import { same, unitLabel, type Quantity } from "../notebook/math.ts";
 import { compileDagKernel } from "./compiledKernel.ts";
 import { measurementUnit } from "./dataSources.ts";
+import { scenarioPage } from "./designScenarios.ts";
 import type { Page } from "./document.ts";
 import { canVaryInput } from "./exploration.ts";
 import { responseQuantity } from "./responsePlot.ts";
@@ -24,6 +25,7 @@ export type CausalLeversRequest = {
   target: string;
   targetValue?: number;
   limit?: number;
+  allScenarios?: boolean;
 };
 
 export type CausalLeverFix = {
@@ -48,6 +50,15 @@ export type CausalLeverItem = {
   solveToPass?: CausalLeverFix;
 };
 
+export type ScenarioCornerSummary = {
+  id: string;
+  label: string;
+  value: number;
+  displayValue: number;
+  pass?: boolean;
+  margin?: number;
+};
+
 export type CausalLeversResult = {
   target: string;
   name: string;
@@ -58,6 +69,9 @@ export type CausalLeversResult = {
   pass?: boolean;
   margin?: number;
   compiled: boolean;
+  allScenarios?: boolean;
+  limitingScenario?: ScenarioCornerSummary;
+  scenarios?: ScenarioCornerSummary[];
   levers: CausalLeverItem[];
 };
 
@@ -102,6 +116,82 @@ export function analyzeCausalLevers(
   page: Page,
   req: CausalLeversRequest,
 ): CausalLeversResult {
+  if (req.allScenarios && page.contexts.length > 1) {
+    const model = page.models?.find((m) => m.id === req.target);
+    const targetId = model ? (model.outputs[0] ?? "") : req.target;
+    const corners: {
+      ctxId: string;
+      label: string;
+      cornerPage: Page;
+      summary: ScenarioCornerSummary;
+      score: number;
+    }[] = [];
+
+    for (const ctx of page.contexts) {
+      const cPage = scenarioPage(page, ctx.id);
+      const cp = project(cPage);
+      const stmt = cp.statements.get(targetId);
+      const kind = cp.kinds[targetId];
+      if (!stmt || (kind !== "equation" && kind !== "constraint")) continue;
+      if (cp.errors.has(targetId)) continue;
+      const isConstraint = kind === "constraint";
+      const constraint = isConstraint
+        ? cp.solved.constraints.get(targetId)
+        : null;
+      const subjectId = isConstraint
+        ? (cp.bindings[targetId]?.[stmt.name] ?? cp.sources[stmt.name]?.[0])
+        : undefined;
+      const qty = isConstraint
+        ? (cp.solved.values.get(stmt.name) ?? constraint?.bound)
+        : responseQuantity(cp, targetId);
+      if (!qty || !Number.isFinite(qty.value)) continue;
+      const disp = targetDisplayScale(cPage, subjectId ?? targetId, qty);
+      const margin =
+        isConstraint && constraint
+          ? stmt.relation === "<=" || stmt.relation === "<"
+            ? constraint.bound.value - qty.value
+            : qty.value - constraint.bound.value
+          : undefined;
+      // Lower score = worse corner (lowest signed margin for constraints, or furthest from targetValue / highest for equations)
+      const score =
+        isConstraint && margin !== undefined
+          ? margin
+          : req.targetValue !== undefined
+            ? -Math.abs(qty.value - req.targetValue)
+            : -qty.value;
+      corners.push({
+        ctxId: ctx.id,
+        label: ctx.label,
+        cornerPage: cPage,
+        score,
+        summary: {
+          id: ctx.id,
+          label: ctx.label,
+          value: qty.value,
+          displayValue: (qty.value - disp.offset) / disp.scale,
+          ...(isConstraint && constraint
+            ? { pass: constraint.pass, margin }
+            : {}),
+        },
+      });
+    }
+
+    if (corners.length > 0) {
+      corners.sort((a, b) => a.score - b.score);
+      const worst = corners[0];
+      const worstResult = analyzeCausalLevers(worst.cornerPage, {
+        ...req,
+        allScenarios: false,
+      });
+      return {
+        ...worstResult,
+        allScenarios: true,
+        limitingScenario: worst.summary,
+        scenarios: corners.map((c) => c.summary),
+      };
+    }
+  }
+
   const model = page.models?.find((m) => m.id === req.target);
   const targetId = model ? (model.outputs[0] ?? "") : req.target;
   const p = project(page);

@@ -1,6 +1,10 @@
 import { useContext, useMemo, useRef, useState } from "react";
 import type { Page } from "../document";
-import { evaluateBlueprint, type BlueprintSpec } from "../parametricBlueprint";
+import {
+  evaluateBlueprint,
+  type BlueprintSpec,
+  type ParametricDragProp,
+} from "../parametricBlueprint";
 import { SearchActions } from "./CanvasSearch";
 
 type Props = {
@@ -10,19 +14,26 @@ type Props = {
 };
 
 /** Live 2D Parametric CAD Blueprint & Packaging Envelope card rendered on the canvas.
- * Updates instantaneously as worksheet variables or subsystem variants change,
- * verifying rotor-to-fuselage clearance, rotor-to-rotor spacing, and transport box fit. */
+ * Supports generic declarative 2D shapes + clearances ("parametric") as well as
+ * built-in "aircraft-top" and "beam-section" presets, with bidirectional drag handles
+ * and ghosted baseline overlays when comparing corner-case scenarios. */
 export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
   const actions = useContext(SearchActions);
   const liveTrial = actions?.liveTrial;
+  const baselinePage = actions?.baselinePage;
   const svgRef = useRef<SVGSVGElement>(null);
   const [dragging, setDragging] = useState<{
-    kind: "rotor" | "beam-w" | "beam-h";
+    kind: "rotor" | "beam-w" | "beam-h" | "parametric";
     label: string;
     cxSvg: number;
     cySvg: number;
     scale: number;
     rotorCount?: number;
+    varId?: string;
+    prop?: ParametricDragProp;
+    unitScale?: number;
+    originX?: number;
+    originY?: number;
   } | null>(null);
 
   const clientToSvg = (
@@ -52,6 +63,15 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
     }
   }, [page, spec, liveTrial?.inputs]);
 
+  const baselineEval = useMemo(() => {
+    if (!baselinePage) return null;
+    try {
+      return evaluateBlueprint(baselinePage, spec);
+    } catch {
+      return null;
+    }
+  }, [baselinePage, spec]);
+
   if (!evaluation.data) {
     return (
       <div className="cs-crossover-err">
@@ -61,6 +81,400 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
   }
 
   const data = evaluation.data;
+
+  if (data.preset === "parametric" && data.parametric) {
+    const pm = data.parametric;
+    const basePm = baselineEval?.parametric;
+    const W = 540;
+    const H = 228;
+    const worldW =
+      Math.max(
+        pm.totalWidth,
+        basePm?.totalWidth ?? 0,
+        pm.envelope?.width ?? 0,
+      ) * 1.24;
+    const worldH =
+      Math.max(
+        pm.totalHeight,
+        basePm?.totalHeight ?? 0,
+        pm.envelope?.height ?? 0,
+      ) * 1.3;
+    const scale = Math.min(
+      (W - 44) / Math.max(1e-3, worldW),
+      (H - 36) / Math.max(1e-3, worldH),
+    );
+    const cx = W / 2;
+    const cy = H / 2 + 4;
+    const px = (u: number) => cx + u * scale;
+    const py = (u: number) => cy + u * scale;
+    const len = (u: number) => u * scale;
+    const gridStep = Math.max(14, Math.min(36, len(Math.max(1, worldW / 12))));
+    const anyDrag = pm.shapes.some((s) => s.dragVarId && s.dragProp);
+
+    return (
+      <div
+        className="cs-blueprint"
+        role="region"
+        aria-label="Declarative parametric 2D blueprint"
+        data-blueprint-card=""
+        data-blueprint-preset="parametric"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <div className="cs-mission-head">
+          <div className="cs-mission-status">
+            <span
+              className="cs-mission-badge"
+              data-pass={data.pass ? "true" : "false"}
+            >
+              {data.pass ? "✓ Clearances OK" : "✗ Clearance Clash"}
+            </span>
+            {liveTrial && (
+              <span
+                className="cs-live-trial-pill"
+                data-live-trial=""
+                title={`Previewing live probe from ${liveTrial.source}`}
+              >
+                ● Live trial
+              </span>
+            )}
+            {basePm && (
+              <span
+                className="cs-ghost-pill"
+                data-baseline-ghost=""
+                title="Dashed outline shows Baseline scenario geometry"
+              >
+                ◌ Ghost: Baseline
+              </span>
+            )}
+            <span className="cs-mission-kpi">
+              Span{" "}
+              <b>
+                {pm.totalWidth.toFixed(1)} × {pm.totalHeight.toFixed(1)}{" "}
+                {pm.unitLabel}
+              </b>
+            </span>
+            <span className="cs-mission-kpi">
+              <b>{pm.shapes.length}</b> parts · <b>{pm.clearances.length}</b>{" "}
+              checks
+            </span>
+          </div>
+        </div>
+
+        <svg
+          ref={svgRef}
+          className="cs-blueprint-svg"
+          viewBox={`0 0 ${W} ${H}`}
+          aria-label={`Parametric 2D geometry (${pm.totalWidth.toFixed(1)} by ${pm.totalHeight.toFixed(1)} ${pm.unitLabel})`}
+          onPointerMove={(e) => {
+            if (
+              !dragging ||
+              dragging.kind !== "parametric" ||
+              !dragging.varId ||
+              !dragging.prop ||
+              !actions?.broadcastTrial
+            )
+              return;
+            const pt = clientToSvg(e.clientX, e.clientY, W, H);
+            if (!pt) return;
+            const uScale = dragging.unitScale || 1;
+            let worldVal = 0;
+            if (dragging.prop === "x") {
+              worldVal = (pt.x - (dragging.originX ?? cx)) / dragging.scale;
+            } else if (dragging.prop === "y") {
+              worldVal = (pt.y - (dragging.originY ?? cy)) / dragging.scale;
+            } else if (dragging.prop === "width") {
+              worldVal =
+                Math.max(2, Math.abs(pt.x - dragging.cxSvg) * 2) /
+                dragging.scale;
+            } else if (dragging.prop === "height") {
+              worldVal =
+                Math.max(2, Math.abs(pt.y - dragging.cySvg) * 2) /
+                dragging.scale;
+            } else if (dragging.prop === "radius") {
+              worldVal =
+                Math.max(
+                  2,
+                  Math.hypot(pt.x - dragging.cxSvg, pt.y - dragging.cySvg),
+                ) / dragging.scale;
+            }
+            const nextSi = Number((worldVal / uScale).toPrecision(4));
+            if (!Number.isFinite(nextSi)) return;
+            actions.broadcastTrial({
+              source: `2D Blueprint (${dragging.label})`,
+              inputs: {
+                ...(liveTrial?.inputs ?? {}),
+                [dragging.varId]: nextSi,
+              },
+            });
+          }}
+          onPointerUp={() => setDragging(null)}
+          onPointerCancel={() => setDragging(null)}
+        >
+          <defs>
+            <pattern
+              id="bp-param-grid"
+              width={gridStep}
+              height={gridStep}
+              patternUnits="userSpaceOnUse"
+            >
+              <path
+                d={`M ${gridStep} 0 L 0 0 0 ${gridStep}`}
+                fill="none"
+                stroke="rgba(56, 189, 248, 0.08)"
+                strokeWidth="0.8"
+              />
+            </pattern>
+          </defs>
+          <rect
+            x="0"
+            y="0"
+            width={W}
+            height={H}
+            fill="url(#bp-param-grid)"
+            rx="6"
+          />
+
+          {/* Centerlines */}
+          <line
+            x1={cx}
+            y1={10}
+            x2={cx}
+            y2={H - 10}
+            stroke="rgba(148, 163, 184, 0.2)"
+            strokeDasharray="4 4"
+          />
+          <line
+            x1={14}
+            y1={cy}
+            x2={W - 14}
+            y2={cy}
+            stroke="rgba(148, 163, 184, 0.2)"
+            strokeDasharray="4 4"
+          />
+
+          {/* Envelope */}
+          {pm.envelope && (
+            <g>
+              <rect
+                x={px(-pm.envelope.width / 2)}
+                y={py(-pm.envelope.height / 2)}
+                width={len(pm.envelope.width)}
+                height={len(pm.envelope.height)}
+                rx="4"
+                fill="none"
+                stroke={
+                  data.checks
+                    .filter(
+                      (c) =>
+                        c.id &&
+                        pm.clearances.some(
+                          (cl) => cl.id === c.id && cl.bId === "envelope",
+                        ),
+                    )
+                    .every((c) => c.pass)
+                    ? "rgba(52, 211, 153, 0.55)"
+                    : "rgba(251, 113, 133, 0.85)"
+                }
+                strokeWidth="1.3"
+                strokeDasharray="6 4"
+              />
+              <text
+                x={px(pm.envelope.width / 2) - 4}
+                y={py(-pm.envelope.height / 2) - 4}
+                textAnchor="end"
+                className="cs-bp-dim"
+                fill="#94a3b8"
+              >
+                {pm.envelope.label} {pm.envelope.width.toFixed(0)}×
+                {pm.envelope.height.toFixed(0)} {pm.unitLabel}
+              </text>
+            </g>
+          )}
+
+          {/* Ghosted Baseline Silhouette (when viewing a corner scenario) */}
+          {basePm && (
+            <g className="cs-bp-ghost-layer" data-bp-ghost="">
+              {basePm.shapes.map((gs) =>
+                gs.kind === "rect" ? (
+                  <rect
+                    key={`ghost-${gs.id}`}
+                    x={px(gs.x - gs.width / 2)}
+                    y={py(gs.y - gs.height / 2)}
+                    width={len(gs.width)}
+                    height={len(gs.height)}
+                    rx="3"
+                    fill="none"
+                    stroke="rgba(148, 163, 184, 0.55)"
+                    strokeWidth="1.2"
+                    strokeDasharray="4 3"
+                  />
+                ) : (
+                  <circle
+                    key={`ghost-${gs.id}`}
+                    cx={px(gs.x)}
+                    cy={py(gs.y)}
+                    r={len(gs.radius)}
+                    fill="none"
+                    stroke="rgba(148, 163, 184, 0.55)"
+                    strokeWidth="1.2"
+                    strokeDasharray="4 3"
+                  />
+                ),
+              )}
+            </g>
+          )}
+
+          {/* Active Parametric Shapes */}
+          {pm.shapes.map((s) => {
+            const stroke = s.collision ? "#fb7185" : s.color;
+            const fill = s.collision
+              ? "rgba(251, 113, 133, 0.2)"
+              : s.role === "keepout"
+                ? "rgba(245, 158, 11, 0.14)"
+                : "rgba(56, 189, 248, 0.16)";
+            const canDrag = !!(
+              s.dragVarId &&
+              s.dragProp &&
+              actions?.broadcastTrial
+            );
+            const sx = px(s.x);
+            const sy = py(s.y);
+            let hx = sx;
+            let hy = sy;
+            if (s.kind === "circle") {
+              hx = sx + len(s.radius);
+              hy = sy;
+            } else if (s.dragProp === "height") {
+              hx = sx;
+              hy = sy - len(s.height / 2);
+            } else if (s.dragProp === "width") {
+              hx = sx + len(s.width / 2);
+              hy = sy;
+            }
+            const startDrag = (e: React.PointerEvent<SVGElement>) => {
+              if (!canDrag) return;
+              e.stopPropagation();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setDragging({
+                kind: "parametric",
+                label: s.label,
+                cxSvg: sx,
+                cySvg: sy,
+                scale,
+                varId: s.dragVarId,
+                prop: s.dragProp,
+                unitScale: pm.unitScale,
+                originX: cx,
+                originY: cy,
+              });
+            };
+            return (
+              <g key={s.id}>
+                {s.kind === "rect" ? (
+                  <rect
+                    x={px(s.x - s.width / 2)}
+                    y={py(s.y - s.height / 2)}
+                    width={len(s.width)}
+                    height={len(s.height)}
+                    rx="3"
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={s.collision ? "2" : "1.5"}
+                    strokeDasharray={s.role === "keepout" ? "5 3" : undefined}
+                  />
+                ) : (
+                  <circle
+                    cx={sx}
+                    cy={sy}
+                    r={len(s.radius)}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={s.collision ? "2" : "1.5"}
+                    strokeDasharray={s.role === "keepout" ? "5 3" : undefined}
+                  />
+                )}
+                <text
+                  x={sx}
+                  y={sy + 3}
+                  textAnchor="middle"
+                  className="cs-bp-cg-lbl"
+                  fill={stroke}
+                >
+                  {s.label}
+                </text>
+                {canDrag && (
+                  <circle
+                    cx={hx}
+                    cy={hy}
+                    r="5"
+                    className="cs-bp-handle"
+                    data-bp-drag-shape={s.id}
+                    onPointerDown={startDrag}
+                  >
+                    <title>
+                      Drag to scrub {s.label} ({s.dragProp}) live across the
+                      canvas
+                    </title>
+                  </circle>
+                )}
+              </g>
+            );
+          })}
+
+          {/* Clearance Dimension Callout Lines */}
+          {pm.clearances.map((cl) => (
+            <g key={`clr-${cl.id}`}>
+              <line
+                x1={px(cl.ax)}
+                y1={py(cl.ay)}
+                x2={px(cl.bx)}
+                y2={py(cl.by)}
+                stroke={cl.pass ? "#34d399" : "#fb7185"}
+                strokeWidth="1.4"
+                strokeDasharray="3 2"
+              />
+              <circle
+                cx={px(cl.ax)}
+                cy={py(cl.ay)}
+                r="2.2"
+                fill={cl.pass ? "#34d399" : "#fb7185"}
+              />
+              <circle
+                cx={px(cl.bx)}
+                cy={py(cl.by)}
+                r="2.2"
+                fill={cl.pass ? "#34d399" : "#fb7185"}
+              />
+            </g>
+          ))}
+
+          {anyDrag && actions?.broadcastTrial && (
+            <text x="12" y="16" className="cs-bp-hint">
+              {dragging
+                ? `Scrubbing ${dragging.label} live…`
+                : "↔ Drag glowing handles to resize/move geometry live"}
+            </text>
+          )}
+        </svg>
+
+        <div className="cs-bp-checks">
+          {data.checks.map((c) => (
+            <div
+              key={c.id}
+              className="cs-bp-check"
+              data-pass={c.pass ? "true" : "false"}
+              title={c.message}
+            >
+              <span>
+                {c.pass ? "✓" : "✕"} {c.label}
+              </span>
+              <b>{c.message}</b>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   if (data.preset === "beam-section" && data.beam) {
     const b = data.beam;
@@ -231,10 +645,13 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
   }
 
   const ac = data.aircraft!;
+  const baseAc = baselineEval?.aircraft;
   const W = 540;
   const H = 228;
-  const worldW = Math.max(ac.boxWidthM, ac.totalWidthM) * 1.24;
-  const worldH = Math.max(ac.boxLengthM, ac.totalLengthM) * 1.28;
+  const worldW =
+    Math.max(ac.boxWidthM, ac.totalWidthM, baseAc?.totalWidthM ?? 0) * 1.24;
+  const worldH =
+    Math.max(ac.boxLengthM, ac.totalLengthM, baseAc?.totalLengthM ?? 0) * 1.28;
   const scale = Math.min((W - 40) / worldW, (H - 34) / worldH);
   const cx = W / 2;
   const cy = H / 2 + 4;
@@ -267,6 +684,15 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
               title={`Previewing live probe from ${liveTrial.source}`}
             >
               ● Live trial
+            </span>
+          )}
+          {baseAc && (
+            <span
+              className="cs-ghost-pill"
+              data-baseline-ghost=""
+              title="Dashed outline shows Baseline scenario geometry"
+            >
+              ◌ Ghost: Baseline
             </span>
           )}
           <span className="cs-mission-kpi">
@@ -488,6 +914,24 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
           stroke="#38bdf8"
           strokeWidth="1.1"
         />
+
+        {/* Ghosted Baseline Rotors (when comparing a corner scenario) */}
+        {baseAc && (
+          <g className="cs-bp-ghost-layer" data-bp-ghost="">
+            {baseAc.rotors.map((gr) => (
+              <circle
+                key={`ghost-${gr.id}`}
+                cx={px(gr.xM)}
+                cy={py(gr.yM)}
+                r={len(gr.radiusM)}
+                fill="none"
+                stroke="rgba(148, 163, 184, 0.5)"
+                strokeWidth="1.2"
+                strokeDasharray="3 3"
+              />
+            ))}
+          </g>
+        )}
 
         {/* Swept Rotor Disks (interactive bidirectional rim drag when diskAreaId is bound) */}
         {ac.rotors.map((r) => {

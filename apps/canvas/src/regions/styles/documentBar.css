@@ -78,6 +78,32 @@
 .er-save-status[data-error="true"] {
   color: var(--canvas-danger);
 }
+.er-corner-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--canvas-muted);
+  background: color-mix(in srgb, var(--canvas-bg) 70%, var(--canvas-surface));
+  border: 1px dashed color-mix(in srgb, var(--canvas-border) 90%, transparent);
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+  &:hover {
+    color: var(--canvas-accent);
+    border-color: var(--canvas-accent);
+    border-style: solid;
+  }
+}
+.er-corner-plus {
+  font-weight: 700;
+  color: var(--canvas-accent);
+  min-width: 24px;
+}
 .er-scenario-bar {
   min-width: 185px;
   & .er-contexts {

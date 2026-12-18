@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { X, Zap } from "lucide-react";
 import type { Page } from "../document";
 import { analyzeCausalLevers } from "../causalLevers";
@@ -30,16 +30,22 @@ export function CausalLeversPopover({
   onClose,
   onPreviewInput,
 }: Props) {
+  const hasMultipleCorners = page.contexts.length > 1;
+  const [allScenarios, setAllScenarios] = useState(hasMultipleCorners);
   const analysis = useMemo(() => {
     try {
       return {
-        data: analyzeCausalLevers(page, { target: targetId, limit: 6 }),
+        data: analyzeCausalLevers(page, {
+          target: targetId,
+          limit: 6,
+          allScenarios: hasMultipleCorners && allScenarios,
+        }),
         error: "",
       };
     } catch (e) {
       return { data: null, error: (e as Error).message };
     }
-  }, [page, targetId]);
+  }, [page, targetId, hasMultipleCorners, allScenarios]);
 
   const data = analysis.data;
   const maxElast = data
@@ -82,6 +88,39 @@ export function CausalLeversPopover({
           <X size={14} />
         </button>
       </header>
+
+      {hasMultipleCorners && (
+        <div className="cl-corners-bar" data-cl-corners="">
+          <div
+            className="cl-corners-toggle"
+            role="group"
+            aria-label="Corner scope"
+          >
+            <button
+              type="button"
+              aria-pressed={!allScenarios}
+              onClick={() => setAllScenarios(false)}
+            >
+              Active
+            </button>
+            <button
+              type="button"
+              aria-pressed={allScenarios}
+              onClick={() => setAllScenarios(true)}
+            >
+              Worst across {page.contexts.length} corners
+            </button>
+          </div>
+          {data?.limitingScenario && (
+            <span
+              className="cl-limiting-pill"
+              data-limiting-corner={data.limitingScenario.id}
+            >
+              Limiting: <b>{data.limitingScenario.label}</b>
+            </span>
+          )}
+        </div>
+      )}
 
       {analysis.error ? (
         <div className="cl-empty">{analysis.error}</div>

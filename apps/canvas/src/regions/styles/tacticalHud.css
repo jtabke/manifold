@@ -1212,3 +1212,47 @@
     filter: brightness(1.08);
   }
 }
+.cl-corners-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--canvas-border) 75%, transparent);
+  background: color-mix(in srgb, var(--canvas-bg) 65%, var(--canvas-surface));
+}
+.cl-corners-toggle {
+  display: inline-flex;
+  border-radius: 7px;
+  padding: 2px;
+  background: var(--canvas-bg);
+  border: 1px solid var(--canvas-border);
+  & button {
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--canvas-muted);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    &[aria-pressed="true"] {
+      color: var(--canvas-text);
+      background: color-mix(
+        in srgb,
+        var(--canvas-accent) 20%,
+        var(--canvas-surface)
+      );
+    }
+  }
+}
+.cl-limiting-pill {
+  font-size: 10px;
+  color: var(--canvas-warning);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--canvas-warning) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--canvas-warning) 42%, transparent);
+}

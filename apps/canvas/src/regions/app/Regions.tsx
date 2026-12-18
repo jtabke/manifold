@@ -193,6 +193,7 @@ import { buildDefaultCrossoverSpec } from "../architectureTrade";
 import { buildDesignBriefHtml } from "../designBriefExport";
 import { buildDefaultMissionSpec } from "../missionProfile";
 import { buildDefaultBlueprintSpec } from "../parametricBlueprint";
+import { buildDefaultSynthesizerSpec } from "../catalogSynthesizer";
 import { PHYSICS_BLOCK_LIBRARY } from "../physicsLibrary";
 import {
   CanvasWireOverlay,
@@ -4883,16 +4884,15 @@ export default function Regions({
       setMessage((err as Error).message);
     }
   };
-  const commitLiveTrial = () => {
-    if (!liveTrial) return;
-    const valid = Object.entries(liveTrial.inputs).filter(
+  const commitWorksheetInputs = (
+    inputs: Record<string, number>,
+    sourceLabel = "Canvas action",
+  ) => {
+    const valid = Object.entries(inputs).filter(
       ([id, val]) =>
         Number.isFinite(val) && canVaryInput(session.state, accepted, id),
     );
-    if (!valid.length) {
-      setLiveTrial(undefined);
-      return;
-    }
+    if (!valid.length) return;
     try {
       session.atomic((staged) => {
         for (const [id, val] of valid) {
@@ -4902,11 +4902,16 @@ export default function Regions({
       });
       setLiveTrial(undefined);
       setMessage(
-        `Committed ${valid.length} live trial input${valid.length === 1 ? "" : "s"} from ${liveTrial.source}. Undo reverts.`,
+        `Committed ${valid.length} input${valid.length === 1 ? "" : "s"} from ${sourceLabel}. Undo reverts.`,
       );
     } catch (err) {
       setMessage((err as Error).message);
     }
+  };
+  const commitLiveTrial = () => {
+    if (!liveTrial) return;
+    commitWorksheetInputs(liveTrial.inputs, liveTrial.source);
+    setLiveTrial(undefined);
   };
   const quickDesignAvailable = useMemo(
     () => !!pickQuickDesignSource(page),
@@ -6556,6 +6561,24 @@ export default function Regions({
               </span>
             )}
           </div>
+          {contexts.length === 1 && page.regions.length > 0 && (
+            <button
+              type="button"
+              className="er-corner-add"
+              data-add-corner=""
+              title="Branch a corner-case operating scenario (e.g. Hot-High, Peak Load, EOL) to compare against Baseline with ghost overlays"
+              onClick={() => {
+                const id = session.branch();
+                setMessage(
+                  "Created corner scenario — edit inputs to compare against Baseline with live ghost overlays.",
+                );
+                if (id) setLiveTrial(undefined);
+              }}
+            >
+              <GitBranch size={13} aria-hidden="true" />
+              <span>+ Corner</span>
+            </button>
+          )}
           {contexts.length > 1 && (
             <div
               className="er-scenario-bar"
@@ -6596,6 +6619,22 @@ export default function Regions({
                     </button>
                   ))
                 )}
+                <button
+                  type="button"
+                  className="er-corner-plus"
+                  data-add-corner=""
+                  aria-label="Add corner scenario"
+                  title="Branch another corner-case operating scenario"
+                  onClick={() => {
+                    session.branch();
+                    setLiveTrial(undefined);
+                    setMessage(
+                      "Created corner scenario — edit inputs to compare against Baseline.",
+                    );
+                  }}
+                >
+                  +
+                </button>
                 <button
                   aria-label="Compare designs"
                   title="Compare designs"
@@ -7114,6 +7153,11 @@ export default function Regions({
                         ? { source: linked.name, inputs: linked.inputs }
                         : undefined),
                     broadcastTrial: setLiveTrial,
+                    baselinePage:
+                      page.active !== "original"
+                        ? scenarioPage(page, "original")
+                        : undefined,
+                    commitInputs: commitWorksheetInputs,
                     ask: (regionId, prompt) =>
                       openAssistant(
                         actionPointer.current ?? {
@@ -10920,6 +10964,49 @@ export default function Regions({
                   setMessage((err as Error).message);
                 }
               }}
+              onAddSynthesizer={
+                page.regions.some((r) => !!r.data)
+                  ? () => {
+                      try {
+                        const spec = buildDefaultSynthesizerSpec(page);
+                        if (!spec) {
+                          setMessage(
+                            "Import a CSV hardware catalog whose column names match worksheet inputs first.",
+                          );
+                          return;
+                        }
+                        const pt = canvasPoint(
+                          addPalette.at.x,
+                          addPalette.at.y,
+                        );
+                        const id = session.createLiveView(
+                          {
+                            title: "Discrete BOM Synthesizer",
+                            width: 600,
+                            height: 440,
+                            columns: 1,
+                            panels: [
+                              {
+                                id: `panel-${crypto.randomUUID()}`,
+                                title: "Catalog × Continuous Sizing Frontier",
+                                kind: "synthesizer",
+                                synthesizer: spec,
+                              },
+                            ],
+                          },
+                          pt,
+                          hierarchy.scope,
+                        );
+                        setSelected(id);
+                        setMessage(
+                          "Placed Discrete BOM Synthesizer — click any Pareto BOM to preview or commit.",
+                        );
+                      } catch (err) {
+                        setMessage((err as Error).message);
+                      }
+                    }
+                  : undefined
+              }
               onAddMatrix={() => {
                 const firstProb = page.problems?.[0]?.id;
                 if (!firstProb) {

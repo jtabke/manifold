@@ -1297,6 +1297,484 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   assistant.end("levers");
 }
 
+// ============================================================================
+// 11–14. Domain-Agnostic 4-Pillar Engineering Suite (Power Electronics Inverter)
+// ============================================================================
+{
+  const session = new RegionSession();
+  const assistant = createCanvasAssistant(session);
+  assistant.begin("generic-pillars");
+  const call = (tool, args = {}) =>
+    assistant.tool("generic-pillars", tool, args);
+
+  const addEq = (text, x, y) => {
+    const id = session.create({ x, y });
+    const res = session.write(id, text);
+    assert.equal(res.ok, true, `Failed equation ${text}: ${res.error}`);
+    return id;
+  };
+
+  // Non-aerospace Power Electronics Inverter + Heatsink Enclosure worksheet
+  const rdsId = addEq("r_ds = 0.008 ohm", 40, 40);
+  const costFetId = addEq("c_fet = 14", 40, 80);
+  const rthBaseId = addEq("r_th_base = 0.55 K/W", 40, 120);
+  const costSinkId = addEq("c_sink = 28", 40, 160);
+  const sinkWId = addEq("w_sink = 80 mm", 40, 200);
+  const fanRId = addEq("r_fan = 30 mm", 40, 240);
+  const iLoadId = addEq("i_load = 65 A", 40, 280);
+  const tAmbId = addEq("t_amb = 25", 40, 320);
+  const pLossId = addEq("p_loss = i_load^2 * r_ds + 8 W", 320, 40);
+  const rthEffId = addEq("r_th_eff = r_th_base * (80 mm / w_sink)", 320, 80);
+  const tJuncId = addEq(
+    "t_junc = t_amb + (p_loss * r_th_eff) / (1 K)",
+    320,
+    120,
+  );
+  const totalCostId = addEq(
+    "c_total = c_fet + c_sink + 0.15 * (w_sink / (1 mm))",
+    320,
+    160,
+  );
+  const tGateId = addEq("t_junc <= 95", 320, 200);
+  const peakSyncId = addEq("t_peak_transient = 70", 320, 240);
+
+  // Import 2 discrete OTS component CSV catalogs (MOSFETs × Heatsinks)
+  const fetCsvId = session.importData(
+    "MOSFET Catalog",
+    [
+      "Part,r_ds,c_fet",
+      "Si-Budget-12m,0.012,8",
+      "SiC-Mid-6m,0.006,18",
+      "GaN-Pro-3m,0.003,32",
+    ].join("\n"),
+    { x: 40, y: 400 },
+  );
+  const sinkCsvId = session.importData(
+    "Heatsink Catalog",
+    [
+      "Profile,r_th_base,c_sink",
+      "Extruded-Std,0.75,18",
+      "Skived-Cu,0.42,42",
+    ].join("\n"),
+    { x: 340, y: 400 },
+  );
+
+  // --- Section 11: Declarative Parametric 2D Geometry & Clearance Engine ---
+  const bpPanelId = "panel-param-bp";
+  const bpViewId = session.createLiveView(
+    {
+      title: "Inverter Enclosure Layout",
+      width: 580,
+      height: 380,
+      columns: 1,
+      panels: [
+        {
+          id: bpPanelId,
+          title: "PCB + Heatsink + Fan Packaging",
+          kind: "blueprint",
+          blueprint: {
+            preset: "parametric",
+            unitLabel: "mm",
+            unitScale: 1000,
+            envelope: {
+              label: "1U Chassis",
+              width: 220,
+              height: 120,
+            },
+            shapes: [
+              {
+                id: "heatsink",
+                label: "Heatsink",
+                kind: "rect",
+                x: -35,
+                y: 0,
+                widthId: sinkWId,
+                height: 76,
+                dragVarId: sinkWId,
+                dragProp: "width",
+              },
+              {
+                id: "fan",
+                label: "Blower Fan",
+                kind: "circle",
+                x: 52,
+                y: 0,
+                radiusId: fanRId,
+                role: "keepout",
+                dragVarId: fanRId,
+                dragProp: "radius",
+              },
+            ],
+            clearances: [
+              {
+                id: "clr-hs-fan",
+                label: "Heatsink–Fan Gap",
+                aId: "heatsink",
+                bId: "fan",
+                minGap: 10,
+              },
+              {
+                id: "clr-hs-box",
+                label: "Heatsink in Chassis",
+                aId: "heatsink",
+                bId: "envelope",
+                minGap: 8,
+              },
+            ],
+          },
+        },
+      ],
+    },
+    { x: 660, y: 40 },
+  );
+
+  const bpInsp = call("inspect_canvas", {
+    liveView: { id: bpViewId, panel: bpPanelId },
+  }).liveView.blueprint;
+  assert.equal(bpInsp.preset, "parametric");
+  assert.equal(
+    bpInsp.pass,
+    true,
+    "Baseline 80mm heatsink + 30mm fan should pass 10mm gap (gap=17mm)",
+  );
+  const hsFanGap = bpInsp.parametric.clearances.find(
+    (c) => c.id === "clr-hs-fan",
+  );
+  assert(
+    Math.abs(hsFanGap.gap - 17) < 0.2,
+    `Expected exact gap 17mm (52-30 - (-35+40)), got ${hsFanGap.gap}`,
+  );
+  // Reject invalid parametric blueprint (unknown shape reference in clearance)
+  assert.throws(() =>
+    session.createLiveView(
+      {
+        title: "Bad BP",
+        width: 480,
+        height: 320,
+        columns: 1,
+        panels: [
+          {
+            id: "bad-bp",
+            kind: "blueprint",
+            blueprint: {
+              preset: "parametric",
+              shapes: [{ id: "a", label: "A", kind: "circle", radius: 10 }],
+              clearances: [
+                { id: "c1", label: "Bad", aId: "a", bId: "missing" },
+              ],
+            },
+          },
+        ],
+      },
+      { x: 0, y: 0 },
+    ),
+  );
+
+  // --- Section 12: Generic Multi-Phase State-Space Simulator + Export Sync ---
+  const ssPanelId = "panel-duty";
+  const ssViewId = session.createLiveView(
+    {
+      title: "Inverter Thermal Duty Cycle",
+      width: 600,
+      height: 390,
+      columns: 1,
+      panels: [
+        {
+          id: ssPanelId,
+          title: "Burst → Nominal → Cooldown ODE",
+          kind: "mission",
+          mission: {
+            mode: "state-space",
+            energyStore: "battery",
+            segments: [],
+            states: [
+              {
+                id: "temp",
+                name: "Junction Temp",
+                unit: "°C",
+                initialId: tAmbId,
+                max: 95,
+              },
+              {
+                id: "soc",
+                name: "Pack SoC",
+                unit: "%",
+                initial: 100,
+                min: 20,
+              },
+            ],
+            phases: [
+              {
+                id: "ph-burst",
+                name: "Peak Surge",
+                durationS: 90,
+                rates: {
+                  temp: {
+                    rateId: pLossId,
+                    rateScale: 0.025,
+                    decay: 0.012,
+                    eqId: tAmbId,
+                  },
+                  soc: { rate: -0.25 },
+                },
+              },
+              {
+                id: "ph-cruise",
+                name: "Continuous",
+                durationS: 240,
+                rates: {
+                  temp: {
+                    rateId: pLossId,
+                    rateScale: 0.012,
+                    decay: 0.015,
+                    eqId: tAmbId,
+                  },
+                  soc: { rate: -0.1 },
+                },
+              },
+              {
+                id: "ph-cool",
+                name: "Cooldown",
+                durationS: 120,
+                rates: {
+                  temp: { rate: 0.05, decay: 0.02, eqId: tAmbId },
+                  soc: { rate: 0 },
+                },
+              },
+            ],
+            exportBindings: [
+              { regionId: peakSyncId, stateId: "temp", metric: "max" },
+            ],
+          },
+        },
+      ],
+    },
+    { x: 660, y: 450 },
+  );
+
+  const ssInsp = call("inspect_canvas", {
+    liveView: { id: ssViewId, panel: ssPanelId },
+  }).liveView.mission;
+  assert.equal(ssInsp.mode, "state-space");
+  assert.equal(ssInsp.stateSpace.states.length, 2);
+  assert.equal(ssInsp.stateSpace.phases.length, 3);
+  const tempState = ssInsp.stateSpace.states.find((s) => s.id === "temp");
+  assert(
+    tempState.max > 55 && tempState.max < 95,
+    `Expected realistic peak temp 55–95°C, got ${tempState.max}`,
+  );
+  assert.equal(ssInsp.exportValues?.length, 1);
+  assert.equal(ssInsp.exportValues[0].regionId, peakSyncId);
+  assert(Math.abs(ssInsp.exportValues[0].value - tempState.max) < 1e-6);
+
+  // Reject invalid state-space mission referencing unknown state in phase rates
+  assert.throws(() =>
+    session.createLiveView(
+      {
+        title: "Bad SS",
+        width: 480,
+        height: 320,
+        columns: 1,
+        panels: [
+          {
+            id: "bad-ss",
+            kind: "mission",
+            mission: {
+              mode: "state-space",
+              energyStore: "battery",
+              segments: [],
+              states: [{ id: "temp", name: "T", unit: "C", initial: 25 }],
+              phases: [
+                {
+                  id: "p1",
+                  name: "P1",
+                  durationS: 10,
+                  rates: { missing_state: { rate: 1 } },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { x: 0, y: 0 },
+    ),
+  );
+
+  // --- Section 13: Hybrid Discrete-Catalog × Continuous-Sizing BOM Synthesizer ---
+  const synPanelId = "panel-bom-synth";
+  const synViewId = session.createLiveView(
+    {
+      title: "Discrete BOM Synthesizer",
+      width: 620,
+      height: 440,
+      columns: 1,
+      panels: [
+        {
+          id: synPanelId,
+          title: "MOSFET × Heatsink × Fin-Width Frontier",
+          kind: "synthesizer",
+          synthesizer: {
+            objectiveId: totalCostId,
+            objectiveMode: "min",
+            secondaryId: tJuncId,
+            secondaryMode: "min",
+            catalogs: [
+              {
+                datasetId: fetCsvId,
+                labelColumn: "Part",
+                columnBindings: { r_ds: rdsId, c_fet: costFetId },
+              },
+              {
+                datasetId: sinkCsvId,
+                labelColumn: "Profile",
+                columnBindings: { r_th_base: rthBaseId, c_sink: costSinkId },
+              },
+            ],
+            continuousInputIds: [sinkWId],
+            requirementIds: [tGateId],
+            optimizeContinuous: true,
+          },
+        },
+      ],
+    },
+    { x: 1280, y: 40 },
+  );
+
+  const synInsp = call("inspect_canvas", {
+    liveView: { id: synViewId, panel: synPanelId },
+  }).liveView.synthesizer;
+  assert.equal(
+    synInsp.compiled,
+    true,
+    "BOM Synthesizer must compile Float64 kernel",
+  );
+  assert.equal(
+    synInsp.totalCombos,
+    6,
+    "Expected 3 MOSFETs × 2 Heatsinks = 6 BOMs",
+  );
+  assert(
+    synInsp.feasibleCount >= 4,
+    `Expected >=4 buildable BOMs, got ${synInsp.feasibleCount}`,
+  );
+  assert(
+    synInsp.paretoCount >= 2,
+    `Expected >=2 Pareto-optimal BOMs, got ${synInsp.paretoCount}`,
+  );
+  assert(
+    synInsp.best && synInsp.best.pass,
+    "Best ranked BOM must satisfy thermal constraint",
+  );
+
+  // Verify full .manifold serialization round-trip preserves all 3 new live views!
+  const restored = (await decodeWorkspace(archive(session.native()))).page;
+  assert(
+    restored.regions.some((r) =>
+      r.liveView?.panels.some((p) => p.kind === "synthesizer"),
+    ),
+    "Deserialized page must preserve synthesizer panel",
+  );
+  assert(
+    restored.regions.some((r) =>
+      r.liveView?.panels.some(
+        (p) => p.kind === "blueprint" && p.blueprint.preset === "parametric",
+      ),
+    ),
+    "Deserialized page must preserve parametric blueprint panel",
+  );
+  assert(
+    restored.regions.some((r) =>
+      r.liveView?.panels.some(
+        (p) => p.kind === "mission" && p.mission.mode === "state-space",
+      ),
+    ),
+    "Deserialized page must preserve state-space mission panel",
+  );
+
+  // Reject invalid synthesizer referencing non-CSV region as catalog
+  assert.throws(() =>
+    session.createLiveView(
+      {
+        title: "Bad Synth",
+        width: 480,
+        height: 320,
+        columns: 1,
+        panels: [
+          {
+            id: "bad-syn",
+            kind: "synthesizer",
+            synthesizer: {
+              objectiveId: totalCostId,
+              objectiveMode: "min",
+              catalogs: [
+                {
+                  datasetId: rdsId, // not a CSV!
+                  columnBindings: { r_ds: rdsId },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { x: 0, y: 0 },
+    ),
+  );
+
+  // --- Section 14: Multi-Scenario Worst-Corner Causal Levers ---
+  // Baseline (t_amb = 25°C) passes t_junc <= 95, but Hot-Ambient corner (t_amb = 75°C) fails!
+  const baseCheck = project(session.state).solved.constraints.get(tGateId);
+  assert.equal(baseCheck?.pass, true, "Baseline 25°C should pass t_junc <= 95");
+  const hotId = session.branch();
+  assert.equal(session.write(tAmbId, "t_amb = 75").ok, true);
+  // Switch back to Baseline so active scenario PASSES, while Hot corner FAILS!
+  session.switchContext("original");
+  assert.equal(
+    project(session.state).solved.constraints.get(tGateId)?.pass,
+    true,
+    "Active Baseline passes",
+  );
+
+  const cornerLevers = call("inspect_canvas", {
+    causalLevers: { target: tGateId, limit: 6, allScenarios: true },
+  }).causalLevers;
+  assert.equal(cornerLevers.allScenarios, true);
+  assert.equal(
+    cornerLevers.limitingScenario?.id,
+    hotId,
+    "Worst-corner analysis must detect the Hot-Ambient corner even while viewing Baseline!",
+  );
+  assert.equal(cornerLevers.pass, false, "Limiting corner must report fail");
+  assert.equal(cornerLevers.scenarios.length, 2);
+  const sinkFix = cornerLevers.levers.find((l) => l.name === "w_sink");
+  assert(
+    sinkFix?.solveToPass,
+    "Worst-corner solver must compute exact w_sink fix for the Hot-Ambient corner",
+  );
+  // Apply that exact fix to Hot-Ambient corner and confirm it now PASSES!
+  session.switchContext(hotId);
+  assert.equal(
+    session.write(
+      sinkWId,
+      `w_sink = ${(sinkFix.solveToPass.value * 1000).toFixed(2)} mm`,
+    ).ok,
+    true,
+  );
+  assert.equal(
+    project(session.state).solved.constraints.get(tGateId)?.pass,
+    true,
+    "Applying worst-corner solveToPass fix must pass the Hot-Ambient corner!",
+  );
+
+  // Reject invalid allScenarios type
+  assert.throws(() =>
+    call("inspect_canvas", {
+      causalLevers: { target: tGateId, allScenarios: "yes" },
+    }),
+  );
+
+  assistant.end("generic-pillars");
+}
+
 console.log(
-  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, scoped physics block library, side-by-side duplication, auto-tidy, compiled Monte Carlo yield, empirical interp/clamp curves, parametric 2D blueprint, live probe broadcast overrides, CSV-to-interp generator, starter workbenches, 1-click quickDesignSpace, compiled auto-diff causal levers & solve-to-pass, and full agent parity).",
+  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, scoped physics block library, side-by-side duplication, auto-tidy, compiled Monte Carlo yield, empirical interp/clamp curves, parametric 2D blueprint [aircraft/beam/declarative], generic state-space duty-cycle ODE + export sync, discrete-catalog × continuous BOM synthesizer, live probe broadcast overrides, CSV-to-interp generator, starter workbenches, 1-click quickDesignSpace, compiled auto-diff causal levers & worst-corner solve-to-pass, and full agent parity).",
 );

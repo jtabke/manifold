@@ -6,12 +6,19 @@ import {
 } from "./architectureTrade.ts";
 import {
   type MissionProfileSpec,
+  missionSpecReferences,
   validateMissionSpec,
 } from "./missionProfile.ts";
 import {
   type BlueprintSpec,
+  blueprintSpecReferences,
   validateBlueprintSpec,
 } from "./parametricBlueprint.ts";
+import {
+  type CatalogSynthesizerSpec,
+  synthesizerSpecReferences,
+  validateSynthesizerSpec,
+} from "./catalogSynthesizer.ts";
 import { sameJson } from "./immutableJson.ts";
 import type { Page } from "./document.ts";
 import { readCsv } from "./dataSources.ts";
@@ -38,6 +45,7 @@ export type LivePanel = { id: string; title?: string; span?: number } & (
   | { kind: "matrix"; matrix: ArchitectureMatrixSpec }
   | { kind: "mission"; mission: MissionProfileSpec }
   | { kind: "blueprint"; blueprint: BlueprintSpec }
+  | { kind: "synthesizer"; synthesizer: CatalogSynthesizerSpec }
   | { kind: "custom"; query: LiveQuery; visual: CustomVisualSpec }
   | {
       kind: "table" | "scatter" | "line" | "bar";
@@ -136,8 +144,8 @@ const matrixSchema = {
 const missionSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["energyStore", "segments"],
   properties: {
+    mode: { enum: ["aerospace", "state-space"] },
     problemId: idSchema,
     energyStore: { enum: ["battery", "fuel", "hybrid"] },
     massId: idSchema,
@@ -163,7 +171,7 @@ const missionSchema = {
     motorCoolingWPerK: { type: "number" },
     segments: {
       type: "array",
-      minItems: 1,
+      minItems: 0,
       maxItems: 16,
       items: {
         type: "object",
@@ -186,6 +194,76 @@ const missionSchema = {
         },
       },
     },
+    states: {
+      type: "array",
+      minItems: 1,
+      maxItems: 6,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "name", "unit"],
+        properties: {
+          id: idSchema,
+          name: { ...idSchema, maxLength: 64 },
+          unit: { type: "string", maxLength: 24 },
+          initial: { type: "number" },
+          initialId: idSchema,
+          min: { type: "number" },
+          minId: idSchema,
+          max: { type: "number" },
+          maxId: idSchema,
+          color: { type: "string", maxLength: 32 },
+        },
+      },
+    },
+    phases: {
+      type: "array",
+      minItems: 1,
+      maxItems: 16,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "name", "rates"],
+        properties: {
+          id: idSchema,
+          name: { ...idSchema, maxLength: 80 },
+          durationS: { type: "number" },
+          durationId: idSchema,
+          rates: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                rate: { type: "number" },
+                rateId: idSchema,
+                rateScale: { type: "number" },
+                decay: { type: "number" },
+                decayId: idSchema,
+                eq: { type: "number" },
+                eqId: idSchema,
+                stepDelta: { type: "number" },
+                stepDeltaId: idSchema,
+              },
+            },
+          },
+        },
+      },
+    },
+    exportBindings: {
+      type: "array",
+      maxItems: 8,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["regionId", "stateId"],
+        properties: {
+          regionId: idSchema,
+          stateId: idSchema,
+          metric: { enum: ["min", "max", "end", "delta"] },
+        },
+      },
+    },
   },
 };
 const blueprintSchema = {
@@ -193,7 +271,7 @@ const blueprintSchema = {
   additionalProperties: false,
   required: ["preset"],
   properties: {
-    preset: { enum: ["aircraft-top", "beam-section"] },
+    preset: { enum: ["aircraft-top", "beam-section", "parametric"] },
     diskAreaId: idSchema,
     wingspanId: idSchema,
     ldId: idSchema,
@@ -210,6 +288,105 @@ const blueprintSchema = {
     heightId: idSchema,
     safetyFactorId: idSchema,
     wallFraction: { type: "number" },
+    unitLabel: { type: "string", minLength: 1, maxLength: 24 },
+    unitScale: { type: "number" },
+    envelope: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        width: { type: "number" },
+        widthId: idSchema,
+        height: { type: "number" },
+        heightId: idSchema,
+        label: titleSchema,
+      },
+    },
+    shapes: {
+      type: "array",
+      minItems: 1,
+      maxItems: 24,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "label", "kind"],
+        properties: {
+          id: idSchema,
+          label: titleSchema,
+          kind: { enum: ["rect", "circle"] },
+          x: { type: "number" },
+          xId: idSchema,
+          y: { type: "number" },
+          yId: idSchema,
+          width: { type: "number" },
+          widthId: idSchema,
+          height: { type: "number" },
+          heightId: idSchema,
+          radius: { type: "number" },
+          radiusId: idSchema,
+          color: { type: "string", maxLength: 32 },
+          role: { enum: ["part", "keepout", "obstacle"] },
+          dragVarId: idSchema,
+          dragProp: { enum: ["x", "y", "width", "height", "radius"] },
+        },
+      },
+    },
+    clearances: {
+      type: "array",
+      maxItems: 24,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "label", "aId", "bId"],
+        properties: {
+          id: idSchema,
+          label: titleSchema,
+          aId: idSchema,
+          bId: idSchema,
+          minGap: { type: "number" },
+          minGapId: idSchema,
+        },
+      },
+    },
+  },
+};
+const synthesizerSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["objectiveId", "objectiveMode", "catalogs"],
+  properties: {
+    objectiveId: idSchema,
+    objectiveMode: { enum: ["min", "max"] },
+    secondaryId: idSchema,
+    secondaryMode: { enum: ["min", "max"] },
+    optimizeContinuous: { type: "boolean" },
+    continuousInputIds: {
+      type: "array",
+      maxItems: 4,
+      items: idSchema,
+    },
+    requirementIds: {
+      type: "array",
+      maxItems: 16,
+      items: idSchema,
+    },
+    catalogs: {
+      type: "array",
+      minItems: 1,
+      maxItems: 2,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["datasetId", "columnBindings"],
+        properties: {
+          datasetId: idSchema,
+          labelColumn: { type: "string", minLength: 1, maxLength: 128 },
+          columnBindings: {
+            type: "object",
+            additionalProperties: idSchema,
+          },
+        },
+      },
+    },
   },
 };
 export const liveViewSchema = {
@@ -244,6 +421,11 @@ export const liveViewSchema = {
             ["blueprint"],
             { blueprint: blueprintSchema },
             "blueprint",
+          ),
+          panelSchema(
+            ["synthesizer"],
+            { synthesizer: synthesizerSchema },
+            "synthesizer",
           ),
           panelSchema(["table"], { query: liveQuerySchema }, "query"),
           {
@@ -357,33 +539,10 @@ export function liveViewReferences(view: LiveView) {
             ]),
           ];
         if (p.kind === "matrix") return [p.matrix.problemId];
-        if (p.kind === "mission") {
-          const m = p.mission;
-          return [
-            m.problemId,
-            m.massId,
-            m.payloadId,
-            m.capacityWhId,
-            m.fuelMassId,
-            m.hoverPowerId,
-            m.cruisePowerId,
-            m.cruiseSpeedId,
-            ...m.segments.map((s) => s.powerId),
-          ].filter((x): x is string => !!x);
-        }
-        if (p.kind === "blueprint") {
-          const b = p.blueprint;
-          return [
-            b.diskAreaId,
-            b.wingspanId,
-            b.ldId,
-            b.grossMassId,
-            b.payloadMassId,
-            b.widthId,
-            b.heightId,
-            b.safetyFactorId,
-          ].filter((x): x is string => !!x);
-        }
+        if (p.kind === "mission") return missionSpecReferences(p.mission);
+        if (p.kind === "blueprint") return blueprintSpecReferences(p.blueprint);
+        if (p.kind === "synthesizer")
+          return synthesizerSpecReferences(p.synthesizer);
         return [p.source];
       }),
     ),
@@ -432,6 +591,7 @@ export function validateLiveView(
       "matrix",
       "mission",
       "blueprint",
+      "synthesizer",
       "query",
       "x",
       "y",
@@ -486,6 +646,9 @@ export function validateLiveView(
     } else if (panel.kind === "blueprint") {
       fields(panel, [...common, "blueprint"]);
       validateBlueprintSpec(page, panel.blueprint, structuralOnly);
+    } else if (panel.kind === "synthesizer") {
+      fields(panel, [...common, "synthesizer"]);
+      validateSynthesizerSpec(page, panel.synthesizer, structuralOnly);
     } else if ("query" in panel) {
       const table = panel.kind === "table";
       const custom = panel.kind === "custom";
@@ -621,8 +784,25 @@ export function remapLiveView(
       if (m.hoverPowerId) m.hoverPowerId = next(m.hoverPowerId);
       if (m.cruisePowerId) m.cruisePowerId = next(m.cruisePowerId);
       if (m.cruiseSpeedId) m.cruiseSpeedId = next(m.cruiseSpeedId);
-      for (const s of m.segments) {
+      for (const s of m.segments ?? []) {
         if (s.powerId) s.powerId = next(s.powerId);
+      }
+      for (const st of m.states ?? []) {
+        if (st.initialId) st.initialId = next(st.initialId);
+        if (st.minId) st.minId = next(st.minId);
+        if (st.maxId) st.maxId = next(st.maxId);
+      }
+      for (const ph of m.phases ?? []) {
+        if (ph.durationId) ph.durationId = next(ph.durationId);
+        for (const r of Object.values(ph.rates ?? {})) {
+          if (r.rateId) r.rateId = next(r.rateId);
+          if (r.decayId) r.decayId = next(r.decayId);
+          if (r.eqId) r.eqId = next(r.eqId);
+          if (r.stepDeltaId) r.stepDeltaId = next(r.stepDeltaId);
+        }
+      }
+      for (const ex of m.exportBindings ?? []) {
+        ex.regionId = next(ex.regionId);
       }
     } else if (panel.kind === "blueprint") {
       const b = panel.blueprint;
@@ -634,6 +814,34 @@ export function remapLiveView(
       if (b.widthId) b.widthId = next(b.widthId);
       if (b.heightId) b.heightId = next(b.heightId);
       if (b.safetyFactorId) b.safetyFactorId = next(b.safetyFactorId);
+      if (b.envelope?.widthId) b.envelope.widthId = next(b.envelope.widthId);
+      if (b.envelope?.heightId) b.envelope.heightId = next(b.envelope.heightId);
+      for (const s of b.shapes ?? []) {
+        if (s.xId) s.xId = next(s.xId);
+        if (s.yId) s.yId = next(s.yId);
+        if (s.widthId) s.widthId = next(s.widthId);
+        if (s.heightId) s.heightId = next(s.heightId);
+        if (s.radiusId) s.radiusId = next(s.radiusId);
+        if (s.dragVarId) s.dragVarId = next(s.dragVarId);
+      }
+      for (const c of b.clearances ?? []) {
+        if (c.minGapId) c.minGapId = next(c.minGapId);
+      }
+    } else if (panel.kind === "synthesizer") {
+      const syn = panel.synthesizer;
+      syn.objectiveId = next(syn.objectiveId);
+      if (syn.secondaryId) syn.secondaryId = next(syn.secondaryId);
+      if (syn.continuousInputIds)
+        syn.continuousInputIds = syn.continuousInputIds.map(next);
+      if (syn.requirementIds) syn.requirementIds = syn.requirementIds.map(next);
+      for (const cat of syn.catalogs) {
+        cat.datasetId = next(cat.datasetId);
+        const mapped: Record<string, string> = {};
+        for (const [k, v] of Object.entries(cat.columnBindings)) {
+          mapped[k] = next(v);
+        }
+        cat.columnBindings = mapped;
+      }
     } else if ("source" in panel) panel.source = next(panel.source);
     else {
       const q = panel.query;

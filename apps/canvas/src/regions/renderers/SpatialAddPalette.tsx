@@ -32,6 +32,7 @@ type Props = {
   onAddCrossover: () => void;
   onAddMission: () => void;
   onAddBlueprint: () => void;
+  onAddSynthesizer?: () => void;
   onTidyCanvas: () => void;
   onExportBrief: () => void;
   onImportCsv?: () => void;
@@ -53,6 +54,7 @@ export function SpatialAddPalette({
   onAddCrossover,
   onAddMission,
   onAddBlueprint,
+  onAddSynthesizer,
   onTidyCanvas,
   onExportBrief,
   onImportCsv,
@@ -101,11 +103,25 @@ export function SpatialAddPalette({
         label: "Parametric 2D Blueprint",
         category: "Systems Card",
         detail:
-          "Live CAD top-down envelope, rotor tip clearances & transport box fit",
+          "Live 2D geometry, clearances, packaging envelope & bidirectional drag handles",
         keywords:
-          "blueprint cad geometry 2d sketch envelope clearance rotor wing beam",
+          "blueprint cad geometry 2d sketch envelope clearance rotor wing beam enclosure",
         run: onAddBlueprint,
       },
+      ...(onAddSynthesizer
+        ? [
+            {
+              id: "card:synthesizer",
+              label: "Discrete BOM Synthesizer",
+              category: "Systems Card" as const,
+              detail:
+                "Combine CSV hardware catalogs × continuous sizing optimization into a Pareto BOM frontier",
+              keywords:
+                "synthesizer bom catalog csv pareto ots discrete continuous optimize trade",
+              run: onAddSynthesizer,
+            },
+          ]
+        : []),
       {
         id: "card:matrix",
         label: "Executive Decision Matrix",
@@ -121,18 +137,18 @@ export function SpatialAddPalette({
         label: "Multi-Architecture Crossover Curve",
         category: "Systems Card",
         detail:
-          "Sweep mission range/payload across architectures with exact crossover pins",
+          "Sweep any operating parameter across architectures with exact crossover pins",
         keywords: "crossover sweep curve range electric hybrid fuel compare",
         run: onAddCrossover,
       },
       {
         id: "card:mission",
-        label: "Chained Mission Timeline Strip",
+        label: "Multi-Phase Duty Cycle / Mission",
         category: "Systems Card",
         detail:
-          "Multi-segment transient mass, fuel burn, battery SoC, voltage sag & thermal ODE",
+          "Sequential transient state-space ODE (thermal, charge, pressure, mass) with worksheet sync",
         keywords:
-          "mission timeline transient segment hover cruise drop voltage thermal soc",
+          "mission duty cycle timeline transient phase state space thermal soc voltage",
         run: onAddMission,
       },
       ...(onImportCsv
@@ -186,6 +202,7 @@ export function SpatialAddPalette({
       onAddPhysicsBlock,
       onAddDesignSpace,
       onAddBlueprint,
+      onAddSynthesizer,
       onAddMatrix,
       onAddCrossover,
       onAddMission,

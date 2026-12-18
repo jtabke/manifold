@@ -1467,3 +1467,146 @@
     border-color: var(--canvas-warning);
   }
 }
+
+/* Ghosted Baseline Overlay indicator & scenario delta */
+.cs-ghost-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--canvas-muted);
+  background: color-mix(in srgb, var(--canvas-border) 28%, var(--canvas-bg));
+  border: 1px dashed color-mix(in srgb, var(--canvas-muted) 55%, transparent);
+  white-space: nowrap;
+}
+.cs-kpi-delta {
+  font-style: normal;
+  margin-left: 3px;
+  font-size: 9.5px;
+  color: var(--canvas-warning);
+}
+
+/* Hybrid Discrete-Catalog × Continuous-Sizing BOM Synthesizer Card (kind: "synthesizer") */
+.cs-synth {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 4px 2px 2px;
+  font-variant-numeric: tabular-nums;
+}
+.cs-synth-leg-item {
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cs-synth-pt {
+  cursor: pointer;
+}
+.cs-synth-table-wrap {
+  overflow-x: auto;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--canvas-border) 80%, transparent);
+  background: color-mix(in srgb, var(--canvas-bg) 72%, var(--canvas-surface));
+}
+.cs-synth-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10px;
+  & th {
+    text-align: left;
+    padding: 4px 5px;
+    font-size: 9px;
+    font-weight: 650;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--canvas-muted);
+    border-bottom: 1px solid var(--canvas-border);
+    white-space: nowrap;
+  }
+  & td {
+    padding: 4px 5px;
+    border-bottom: 1px solid
+      color-mix(in srgb, var(--canvas-border) 42%, transparent);
+    vertical-align: middle;
+  }
+  & tbody tr:last-child td {
+    border-bottom: none;
+  }
+  & tbody tr[data-hover="true"] {
+    background: color-mix(in srgb, var(--canvas-accent) 12%, transparent);
+  }
+  & tbody tr[data-pass="false"] {
+    opacity: 0.72;
+  }
+}
+.cs-synth-rank {
+  font-weight: 700;
+  color: var(--canvas-muted);
+  white-space: nowrap;
+}
+.cs-synth-name {
+  font-weight: 600;
+  color: var(--canvas-text);
+  max-width: 138px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cs-synth-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 5px;
+  background: #38bdf8;
+  &[data-pareto="true"] {
+    background: #34d399;
+  }
+  &[data-pass="false"] {
+    background: #fb7185;
+  }
+}
+.cs-synth-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cs-synth-cont {
+  font-size: 10px;
+  color: var(--canvas-muted);
+  white-space: nowrap;
+}
+.cs-synth-acts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.er-app .cs-synth-btn,
+.cs-synth-btn {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--canvas-text);
+  background: color-mix(in srgb, var(--canvas-surface) 80%, transparent);
+  border: 1px solid var(--canvas-border);
+  &:hover {
+    border-color: var(--canvas-accent);
+    color: var(--canvas-accent);
+  }
+}
+.er-app .cs-synth-btn-commit,
+.cs-synth-btn-commit {
+  color: var(--canvas-success);
+  border-color: color-mix(in srgb, var(--canvas-success) 50%, transparent);
+  &:hover {
+    background: var(--canvas-success);
+    color: var(--canvas-bg);
+    border-color: var(--canvas-success);
+  }
+}

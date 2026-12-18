@@ -33,7 +33,51 @@ export type MissionSegmentSpec = {
   coolingFactor?: number;
 };
 
+export type MissionMode = "aerospace" | "state-space";
+
+export type StateVarSpec = {
+  id: string;
+  name: string;
+  unit: string;
+  initial?: number;
+  initialId?: string;
+  min?: number;
+  minId?: string;
+  max?: number;
+  maxId?: string;
+  color?: string;
+};
+
+export type PhaseRateSpec = {
+  rate?: number;
+  rateId?: string;
+  rateScale?: number;
+  decay?: number;
+  decayId?: string;
+  eq?: number;
+  eqId?: string;
+  stepDelta?: number;
+  stepDeltaId?: string;
+};
+
+export type StatePhaseSpec = {
+  id: string;
+  name: string;
+  durationS?: number;
+  durationId?: string;
+  rates: Record<string, PhaseRateSpec>;
+};
+
+export type MissionExportMetric = "min" | "max" | "end" | "delta";
+
+export type MissionExportBinding = {
+  regionId: string;
+  stateId: string;
+  metric?: MissionExportMetric;
+};
+
 export type MissionProfileSpec = {
+  mode?: MissionMode;
   problemId?: string;
   energyStore: "battery" | "fuel" | "hybrid";
   massId?: string;
@@ -58,6 +102,53 @@ export type MissionProfileSpec = {
   motorThermalMassJPerK?: number;
   motorCoolingWPerK?: number;
   segments: MissionSegmentSpec[];
+  // Generic domain-agnostic state-space ODE simulator
+  states?: StateVarSpec[];
+  phases?: StatePhaseSpec[];
+  // Optional feedback bindings exporting transient summary metrics back to worksheet regions
+  exportBindings?: MissionExportBinding[];
+};
+
+export type StateVarSummary = {
+  id: string;
+  name: string;
+  unit: string;
+  color: string;
+  initial: number;
+  min: number;
+  max: number;
+  end: number;
+  delta: number;
+  minLimit?: number;
+  maxLimit?: number;
+  pass: boolean;
+};
+
+export type StatePhaseResult = {
+  id: string;
+  name: string;
+  startS: number;
+  endS: number;
+  durationS: number;
+  endValues: Record<string, number>;
+  minValues: Record<string, number>;
+  maxValues: Record<string, number>;
+  pass: boolean;
+  violations: MissionViolation[];
+};
+
+export type StateSpaceSample = {
+  tS: number;
+  phaseId: string;
+  values: Record<string, number>;
+};
+
+export type MissionExportValue = {
+  regionId: string;
+  stateId: string;
+  metric: MissionExportMetric;
+  value: number;
+  unit: string;
 };
 
 export type MissionSample = {
@@ -77,7 +168,8 @@ export type MissionSample = {
 export type MissionViolation = {
   segmentId: string;
   segmentName: string;
-  kind: "soc" | "fuel" | "voltage" | "thermal" | "collapse";
+  kind: "soc" | "fuel" | "voltage" | "thermal" | "collapse" | "state";
+  stateId?: string;
   message: string;
   value: number;
   limit: number;
@@ -106,6 +198,7 @@ export type MissionSegmentResult = {
 };
 
 export type MissionProfileEvaluation = {
+  mode: MissionMode;
   energyStore: MissionProfileSpec["energyStore"];
   pass: boolean;
   closedLoop: boolean;
@@ -130,6 +223,12 @@ export type MissionProfileEvaluation = {
   segments: MissionSegmentResult[];
   samples: MissionSample[];
   violations: MissionViolation[];
+  stateSpace?: {
+    states: StateVarSummary[];
+    phases: StatePhaseResult[];
+    samples: StateSpaceSample[];
+  };
+  exportValues?: MissionExportValue[];
 };
 
 const VALID_KINDS = new Set<MissionSegmentKind>([
@@ -141,6 +240,13 @@ const VALID_KINDS = new Set<MissionSegmentKind>([
   "loiter",
 ]);
 const VALID_STORES = new Set(["battery", "fuel", "hybrid"]);
+const VALID_MODES = new Set<MissionMode>(["aerospace", "state-space"]);
+const VALID_EXPORT_METRICS = new Set<MissionExportMetric>([
+  "min",
+  "max",
+  "end",
+  "delta",
+]);
 
 const validName = (s: unknown, max = 128) =>
   typeof s === "string" &&
@@ -162,6 +268,34 @@ const positiveFinite = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) && v > 0;
 const nonNegativeFinite = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) && v >= 0;
+const finiteNum = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+
+export function missionSpecReferences(spec: MissionProfileSpec): string[] {
+  const refs: (string | undefined)[] = [
+    spec.problemId,
+    spec.massId,
+    spec.payloadId,
+    spec.capacityWhId,
+    spec.fuelMassId,
+    spec.hoverPowerId,
+    spec.cruisePowerId,
+    spec.cruiseSpeedId,
+    ...(spec.segments ?? []).map((s) => s.powerId),
+  ];
+  for (const st of spec.states ?? []) {
+    refs.push(st.initialId, st.minId, st.maxId);
+  }
+  for (const ph of spec.phases ?? []) {
+    refs.push(ph.durationId);
+    for (const r of Object.values(ph.rates ?? {})) {
+      refs.push(r.rateId, r.decayId, r.eqId, r.stepDeltaId);
+    }
+  }
+  for (const ex of spec.exportBindings ?? []) {
+    refs.push(ex.regionId);
+  }
+  return [...new Set(refs.filter((id): id is string => !!id))];
+}
 
 export function validateMissionSpec(
   page: Page,
@@ -169,6 +303,7 @@ export function validateMissionSpec(
   structuralOnly = false,
 ) {
   checkFields(spec, [
+    "mode",
     "problemId",
     "energyStore",
     "massId",
@@ -193,33 +328,28 @@ export function validateMissionSpec(
     "motorThermalMassJPerK",
     "motorCoolingWPerK",
     "segments",
+    "states",
+    "phases",
+    "exportBindings",
   ]);
-  if (!VALID_STORES.has(spec.energyStore))
+  const mode: MissionMode = spec.mode ?? "aerospace";
+  if (!VALID_MODES.has(mode))
+    throw Error("Choose aerospace or state-space for mission mode.");
+  if (spec.energyStore !== undefined && !VALID_STORES.has(spec.energyStore))
     throw Error("Choose battery, fuel, or hybrid as the mission energy store.");
-  if (
-    !Array.isArray(spec.segments) ||
-    spec.segments.length < 1 ||
-    spec.segments.length > 16
-  )
-    throw Error("Mission profiles need 1 to 16 sequential segments.");
+  if (mode === "aerospace" && !VALID_STORES.has(spec.energyStore))
+    throw Error("Choose battery, fuel, or hybrid as the mission energy store.");
 
-  const boundRegions = [
-    spec.massId,
-    spec.payloadId,
-    spec.capacityWhId,
-    spec.fuelMassId,
-    spec.hoverPowerId,
-    spec.cruisePowerId,
-    spec.cruiseSpeedId,
-  ].filter((id): id is string => id !== undefined);
-  for (const id of boundRegions) {
+  const checkRegionId = (id: unknown, label: string) => {
+    if (id === undefined) return;
     if (!validName(id))
-      throw Error("Use valid region IDs in mission bindings.");
+      throw Error(`Use a valid region ID for mission ${label}.`);
     if (!structuralOnly && !page.regions.some((r) => r.id === id))
       throw Error(
-        `Choose an existing worksheet region for mission binding (${id}).`,
+        `Choose an existing worksheet region for mission ${label} (${id}).`,
       );
-  }
+  };
+
   if (
     spec.problemId !== undefined &&
     (!validName(spec.problemId) ||
@@ -227,87 +357,197 @@ export function validateMissionSpec(
   )
     throw Error("Choose an existing problem for this mission profile.");
 
-  const optPos: [string, unknown][] = [
-    ["initialMassKg", spec.initialMassKg],
-    ["capacityWh", spec.capacityWh],
-    ["fuelLhvWhPerKg", spec.fuelLhvWhPerKg],
-    ["fuelEta", spec.fuelEta],
-    ["nominalVoltageV", spec.nominalVoltageV],
-    ["minVoltageV", spec.minVoltageV],
-    ["maxTempC", spec.maxTempC],
-    ["motorEta", spec.motorEta],
-    ["motorThermalMassJPerK", spec.motorThermalMassJPerK],
-    ["motorCoolingWPerK", spec.motorCoolingWPerK],
-  ];
-  for (const [k, v] of optPos) {
-    if (v !== undefined && !positiveFinite(v))
-      throw Error(`Mission parameter ${k} must be a positive finite number.`);
-  }
-  if (spec.fuelMassKg !== undefined && !nonNegativeFinite(spec.fuelMassKg))
-    throw Error("Mission fuelMassKg must be a non-negative finite number.");
-  if (
-    spec.internalResistanceOhm !== undefined &&
-    !nonNegativeFinite(spec.internalResistanceOhm)
-  )
-    throw Error("Mission internalResistanceOhm must be non-negative.");
-  if (
-    spec.minSocPct !== undefined &&
-    (!nonNegativeFinite(spec.minSocPct) || spec.minSocPct >= 100)
-  )
-    throw Error("Mission minSocPct must be between 0 and 100.");
-  if (
-    spec.ambientTempC !== undefined &&
-    (typeof spec.ambientTempC !== "number" ||
-      !Number.isFinite(spec.ambientTempC))
-  )
-    throw Error("Mission ambientTempC must be a finite number.");
-
-  const seenSeg = new Set<string>();
-  for (const seg of spec.segments) {
-    checkFields(seg, [
-      "id",
-      "name",
-      "kind",
-      "durationS",
-      "distanceM",
-      "speedMps",
-      "powerId",
-      "powerW",
-      "powerScale",
-      "payloadDropKg",
-      "coolingFactor",
-    ]);
-    if (!validName(seg.id) || seenSeg.has(seg.id))
-      throw Error("Use distinct segment IDs in the mission profile.");
-    seenSeg.add(seg.id);
-    if (!validName(seg.name, 80))
-      throw Error("Give each mission segment a name.");
-    if (!VALID_KINDS.has(seg.kind))
-      throw Error(`Unsupported mission segment kind: ${seg.kind}`);
-    if (seg.durationS !== undefined && !nonNegativeFinite(seg.durationS))
-      throw Error(`Segment ${seg.name} durationS must be non-negative.`);
-    if (seg.distanceM !== undefined && !nonNegativeFinite(seg.distanceM))
-      throw Error(`Segment ${seg.name} distanceM must be non-negative.`);
-    if (seg.speedMps !== undefined && !positiveFinite(seg.speedMps))
-      throw Error(`Segment ${seg.name} speedMps must be positive.`);
-    if (seg.powerW !== undefined && !nonNegativeFinite(seg.powerW))
-      throw Error(`Segment ${seg.name} powerW must be non-negative.`);
-    if (seg.powerScale !== undefined && !positiveFinite(seg.powerScale))
-      throw Error(`Segment ${seg.name} powerScale must be positive.`);
+  if (mode === "state-space") {
     if (
-      seg.payloadDropKg !== undefined &&
-      !nonNegativeFinite(seg.payloadDropKg)
+      !Array.isArray(spec.states) ||
+      spec.states.length < 1 ||
+      spec.states.length > 6
     )
-      throw Error(`Segment ${seg.name} payloadDropKg must be non-negative.`);
-    if (seg.coolingFactor !== undefined && !positiveFinite(seg.coolingFactor))
-      throw Error(`Segment ${seg.name} coolingFactor must be positive.`);
-    if (seg.powerId !== undefined) {
-      if (!validName(seg.powerId))
-        throw Error(`Segment ${seg.name} powerId is invalid.`);
-      if (!structuralOnly && !page.regions.some((r) => r.id === seg.powerId))
-        throw Error(
-          `Segment ${seg.name} powerId does not exist on the worksheet.`,
-        );
+      throw Error("State-space mission profiles need 1 to 6 states.");
+    if (
+      !Array.isArray(spec.phases) ||
+      spec.phases.length < 1 ||
+      spec.phases.length > 16
+    )
+      throw Error("State-space mission profiles need 1 to 16 phases.");
+
+    const stateIds = new Set<string>();
+    for (const st of spec.states) {
+      checkFields(st, [
+        "id",
+        "name",
+        "unit",
+        "initial",
+        "initialId",
+        "min",
+        "minId",
+        "max",
+        "maxId",
+        "color",
+      ]);
+      if (!validName(st.id) || stateIds.has(st.id))
+        throw Error("Use distinct state IDs in the state-space mission.");
+      stateIds.add(st.id);
+      if (!validName(st.name, 64)) throw Error(`Give state ${st.id} a name.`);
+      if (typeof st.unit !== "string" || st.unit.length > 24)
+        throw Error(`State ${st.name} unit must be a short string.`);
+      if (st.initial !== undefined && !finiteNum(st.initial))
+        throw Error(`State ${st.name} initial must be finite.`);
+      if (st.min !== undefined && !finiteNum(st.min))
+        throw Error(`State ${st.name} min must be finite.`);
+      if (st.max !== undefined && !finiteNum(st.max))
+        throw Error(`State ${st.name} max must be finite.`);
+      checkRegionId(st.initialId, `${st.id}.initialId`);
+      checkRegionId(st.minId, `${st.id}.minId`);
+      checkRegionId(st.maxId, `${st.id}.maxId`);
+    }
+
+    const phaseIds = new Set<string>();
+    for (const ph of spec.phases) {
+      checkFields(ph, ["id", "name", "durationS", "durationId", "rates"]);
+      if (!validName(ph.id) || phaseIds.has(ph.id))
+        throw Error("Use distinct phase IDs in the state-space mission.");
+      phaseIds.add(ph.id);
+      if (!validName(ph.name, 80)) throw Error(`Give phase ${ph.id} a name.`);
+      if (ph.durationS !== undefined && !nonNegativeFinite(ph.durationS))
+        throw Error(`Phase ${ph.name} durationS must be non-negative.`);
+      checkRegionId(ph.durationId, `${ph.id}.durationId`);
+      if (!ph.rates || typeof ph.rates !== "object" || Array.isArray(ph.rates))
+        throw Error(`Phase ${ph.name} requires a rates object.`);
+      for (const [sid, r] of Object.entries(ph.rates)) {
+        if (!stateIds.has(sid))
+          throw Error(`Phase ${ph.name} references unknown state ${sid}.`);
+        checkFields(r, [
+          "rate",
+          "rateId",
+          "rateScale",
+          "decay",
+          "decayId",
+          "eq",
+          "eqId",
+          "stepDelta",
+          "stepDeltaId",
+        ]);
+        if (r.rate !== undefined && !finiteNum(r.rate))
+          throw Error(`Phase ${ph.name} ${sid}.rate must be finite.`);
+        if (r.rateScale !== undefined && !finiteNum(r.rateScale))
+          throw Error(`Phase ${ph.name} ${sid}.rateScale must be finite.`);
+        if (r.decay !== undefined && !nonNegativeFinite(r.decay))
+          throw Error(`Phase ${ph.name} ${sid}.decay must be non-negative.`);
+        if (r.eq !== undefined && !finiteNum(r.eq))
+          throw Error(`Phase ${ph.name} ${sid}.eq must be finite.`);
+        if (r.stepDelta !== undefined && !finiteNum(r.stepDelta))
+          throw Error(`Phase ${ph.name} ${sid}.stepDelta must be finite.`);
+        checkRegionId(r.rateId, `${ph.id}.${sid}.rateId`);
+        checkRegionId(r.decayId, `${ph.id}.${sid}.decayId`);
+        checkRegionId(r.eqId, `${ph.id}.${sid}.eqId`);
+        checkRegionId(r.stepDeltaId, `${ph.id}.${sid}.stepDeltaId`);
+      }
+    }
+  } else {
+    if (
+      !Array.isArray(spec.segments) ||
+      spec.segments.length < 1 ||
+      spec.segments.length > 16
+    )
+      throw Error("Mission profiles need 1 to 16 sequential segments.");
+
+    for (const [k, id] of Object.entries({
+      massId: spec.massId,
+      payloadId: spec.payloadId,
+      capacityWhId: spec.capacityWhId,
+      fuelMassId: spec.fuelMassId,
+      hoverPowerId: spec.hoverPowerId,
+      cruisePowerId: spec.cruisePowerId,
+      cruiseSpeedId: spec.cruiseSpeedId,
+    })) {
+      checkRegionId(id, k);
+    }
+
+    const optPos: [string, unknown][] = [
+      ["initialMassKg", spec.initialMassKg],
+      ["capacityWh", spec.capacityWh],
+      ["fuelLhvWhPerKg", spec.fuelLhvWhPerKg],
+      ["fuelEta", spec.fuelEta],
+      ["nominalVoltageV", spec.nominalVoltageV],
+      ["minVoltageV", spec.minVoltageV],
+      ["maxTempC", spec.maxTempC],
+      ["motorEta", spec.motorEta],
+      ["motorThermalMassJPerK", spec.motorThermalMassJPerK],
+      ["motorCoolingWPerK", spec.motorCoolingWPerK],
+    ];
+    for (const [k, v] of optPos) {
+      if (v !== undefined && !positiveFinite(v))
+        throw Error(`Mission parameter ${k} must be a positive finite number.`);
+    }
+    if (spec.fuelMassKg !== undefined && !nonNegativeFinite(spec.fuelMassKg))
+      throw Error("Mission fuelMassKg must be a non-negative finite number.");
+    if (
+      spec.internalResistanceOhm !== undefined &&
+      !nonNegativeFinite(spec.internalResistanceOhm)
+    )
+      throw Error("Mission internalResistanceOhm must be non-negative.");
+    if (
+      spec.minSocPct !== undefined &&
+      (!nonNegativeFinite(spec.minSocPct) || spec.minSocPct >= 100)
+    )
+      throw Error("Mission minSocPct must be between 0 and 100.");
+    if (spec.ambientTempC !== undefined && !finiteNum(spec.ambientTempC))
+      throw Error("Mission ambientTempC must be a finite number.");
+
+    const seenSeg = new Set<string>();
+    for (const seg of spec.segments) {
+      checkFields(seg, [
+        "id",
+        "name",
+        "kind",
+        "durationS",
+        "distanceM",
+        "speedMps",
+        "powerId",
+        "powerW",
+        "powerScale",
+        "payloadDropKg",
+        "coolingFactor",
+      ]);
+      if (!validName(seg.id) || seenSeg.has(seg.id))
+        throw Error("Use distinct segment IDs in the mission profile.");
+      seenSeg.add(seg.id);
+      if (!validName(seg.name, 80))
+        throw Error("Give each mission segment a name.");
+      if (!VALID_KINDS.has(seg.kind))
+        throw Error(`Unsupported mission segment kind: ${seg.kind}`);
+      if (seg.durationS !== undefined && !nonNegativeFinite(seg.durationS))
+        throw Error(`Segment ${seg.name} durationS must be non-negative.`);
+      if (seg.distanceM !== undefined && !nonNegativeFinite(seg.distanceM))
+        throw Error(`Segment ${seg.name} distanceM must be non-negative.`);
+      if (seg.speedMps !== undefined && !positiveFinite(seg.speedMps))
+        throw Error(`Segment ${seg.name} speedMps must be positive.`);
+      if (seg.powerW !== undefined && !nonNegativeFinite(seg.powerW))
+        throw Error(`Segment ${seg.name} powerW must be non-negative.`);
+      if (seg.powerScale !== undefined && !positiveFinite(seg.powerScale))
+        throw Error(`Segment ${seg.name} powerScale must be positive.`);
+      if (
+        seg.payloadDropKg !== undefined &&
+        !nonNegativeFinite(seg.payloadDropKg)
+      )
+        throw Error(`Segment ${seg.name} payloadDropKg must be non-negative.`);
+      if (seg.coolingFactor !== undefined && !positiveFinite(seg.coolingFactor))
+        throw Error(`Segment ${seg.name} coolingFactor must be positive.`);
+      checkRegionId(seg.powerId, `${seg.id}.powerId`);
+    }
+  }
+
+  if (spec.exportBindings !== undefined) {
+    if (!Array.isArray(spec.exportBindings) || spec.exportBindings.length > 8)
+      throw Error("Mission exportBindings supports up to 8 bindings.");
+    for (const ex of spec.exportBindings) {
+      checkFields(ex, ["regionId", "stateId", "metric"]);
+      checkRegionId(ex.regionId, "exportBindings.regionId");
+      if (!validName(ex.stateId))
+        throw Error("Provide a valid stateId in exportBindings.");
+      if (ex.metric !== undefined && !VALID_EXPORT_METRICS.has(ex.metric))
+        throw Error(`Unsupported exportBindings metric: ${ex.metric}`);
     }
   }
 }
@@ -395,14 +635,7 @@ export function evaluateMissionProfile(
     }
   }
   const boundIds = [
-    spec.massId,
-    spec.payloadId,
-    spec.capacityWhId,
-    spec.fuelMassId,
-    spec.hoverPowerId,
-    spec.cruisePowerId,
-    spec.cruiseSpeedId,
-    ...spec.segments.map((s) => s.powerId),
+    ...missionSpecReferences(spec),
     ...overrideIds,
     ...compiled.map((c) => c.loop.targetId),
   ].filter((id): id is string => !!id);
@@ -420,6 +653,238 @@ export function evaluateMissionProfile(
       : p.solved.values;
   const values = new Map(solvedValues);
   for (const [name, q] of Object.entries(qOverrides)) values.set(name, q);
+
+  const readRaw = (id: string | undefined, fallback: number): number => {
+    if (!id) return fallback;
+    const st = p.statements.get(id);
+    const q = st ? values.get(st.name) : undefined;
+    return q && Number.isFinite(q.value) ? q.value : fallback;
+  };
+
+  const mode: MissionMode = spec.mode ?? "aerospace";
+  if (mode === "state-space") {
+    const stateDefs = spec.states ?? [];
+    const phaseDefs = spec.phases ?? [];
+    const palette = [
+      "#f59e0b",
+      "#10b981",
+      "#38bdf8",
+      "#a78bfa",
+      "#fb7185",
+      "#2dd4bf",
+    ];
+    const cur: Record<string, number> = {};
+    const init: Record<string, number> = {};
+    const mins: Record<string, number> = {};
+    const maxs: Record<string, number> = {};
+    const minLim: Record<string, number | undefined> = {};
+    const maxLim: Record<string, number | undefined> = {};
+    const colors: Record<string, string> = {};
+
+    for (let i = 0; i < stateDefs.length; i++) {
+      const s = stateDefs[i];
+      const v0 = readRaw(s.initialId, s.initial ?? 0);
+      cur[s.id] = v0;
+      init[s.id] = v0;
+      mins[s.id] = v0;
+      maxs[s.id] = v0;
+      minLim[s.id] =
+        s.minId !== undefined ? readRaw(s.minId, s.min ?? -Infinity) : s.min;
+      maxLim[s.id] =
+        s.maxId !== undefined ? readRaw(s.maxId, s.max ?? Infinity) : s.max;
+      colors[s.id] = s.color ?? palette[i % palette.length];
+    }
+
+    let tS = 0;
+    const ssSamples: StateSpaceSample[] = [];
+    const phaseResults: StatePhaseResult[] = [];
+    const allViolations: MissionViolation[] = [];
+
+    if (phaseDefs.length) {
+      ssSamples.push({ tS: 0, phaseId: phaseDefs[0].id, values: { ...cur } });
+    }
+
+    for (const ph of phaseDefs) {
+      const startS = tS;
+      const durationS = Math.max(0, readRaw(ph.durationId, ph.durationS ?? 60));
+
+      // Apply discrete phase-start impulses (e.g., payload drop, stage sep, step charge)
+      for (const s of stateDefs) {
+        const r = ph.rates[s.id];
+        if (!r) continue;
+        const delta = readRaw(r.stepDeltaId, r.stepDelta ?? 0);
+        if (delta !== 0) {
+          cur[s.id] += delta;
+          mins[s.id] = Math.min(mins[s.id], cur[s.id]);
+          maxs[s.id] = Math.max(maxs[s.id], cur[s.id]);
+        }
+      }
+
+      // Compute phase dynamics parameters once per phase
+      const dyn = stateDefs.map((s) => {
+        const r = ph.rates[s.id];
+        const baseRate = r ? readRaw(r.rateId, r.rate ?? 0) : 0;
+        const scale = r?.rateScale ?? 1;
+        const decay = r ? Math.max(0, readRaw(r.decayId, r.decay ?? 0)) : 0;
+        const eq = r ? readRaw(r.eqId, r.eq ?? init[s.id]) : init[s.id];
+        return { id: s.id, rate: baseRate * scale, decay, eq };
+      });
+      const maxDecay = Math.max(0, ...dyn.map((d) => d.decay));
+      const stiffSteps =
+        durationS > 0 && maxDecay > 0
+          ? Math.ceil(durationS * maxDecay * 4)
+          : 12;
+      const subSteps =
+        durationS <= 0 ? 1 : Math.min(80, Math.max(12, stiffSteps));
+      const dt = durationS / subSteps;
+
+      const phMin: Record<string, number> = { ...cur };
+      const phMax: Record<string, number> = { ...cur };
+
+      for (let step = 0; step < subSteps; step++) {
+        for (const d of dyn) {
+          const x = cur[d.id];
+          // Midpoint RK2 integration of dX/dt = rate - decay * (X - eq)
+          const f1 = d.rate - d.decay * (x - d.eq);
+          const xMid = x + 0.5 * dt * f1;
+          const f2 = d.rate - d.decay * (xMid - d.eq);
+          const xNext = x + dt * f2;
+          cur[d.id] = xNext;
+          phMin[d.id] = Math.min(phMin[d.id], xNext);
+          phMax[d.id] = Math.max(phMax[d.id], xNext);
+          mins[d.id] = Math.min(mins[d.id], xNext);
+          maxs[d.id] = Math.max(maxs[d.id], xNext);
+        }
+        tS += dt;
+        ssSamples.push({ tS, phaseId: ph.id, values: { ...cur } });
+      }
+
+      const phViolations: MissionViolation[] = [];
+      for (const s of stateDefs) {
+        const lo = minLim[s.id];
+        const hi = maxLim[s.id];
+        if (
+          lo !== undefined &&
+          Number.isFinite(lo) &&
+          phMin[s.id] < lo - 1e-9
+        ) {
+          phViolations.push({
+            segmentId: ph.id,
+            segmentName: ph.name,
+            kind: "state",
+            stateId: s.id,
+            message: `${s.name} dropped to ${phMin[s.id].toFixed(1)} ${s.unit} (< ${lo} ${s.unit}) in ${ph.name}`,
+            value: phMin[s.id],
+            limit: lo,
+          });
+        }
+        if (
+          hi !== undefined &&
+          Number.isFinite(hi) &&
+          phMax[s.id] > hi + 1e-9
+        ) {
+          phViolations.push({
+            segmentId: ph.id,
+            segmentName: ph.name,
+            kind: "state",
+            stateId: s.id,
+            message: `${s.name} reached ${phMax[s.id].toFixed(1)} ${s.unit} (> ${hi} ${s.unit}) in ${ph.name}`,
+            value: phMax[s.id],
+            limit: hi,
+          });
+        }
+      }
+      allViolations.push(...phViolations);
+      phaseResults.push({
+        id: ph.id,
+        name: ph.name,
+        startS,
+        endS: tS,
+        durationS,
+        endValues: { ...cur },
+        minValues: phMin,
+        maxValues: phMax,
+        pass: phViolations.length === 0,
+        violations: phViolations,
+      });
+    }
+
+    const stateSummaries: StateVarSummary[] = stateDefs.map((s) => {
+      const lo = minLim[s.id];
+      const hi = maxLim[s.id];
+      const okLo =
+        lo === undefined || !Number.isFinite(lo) || mins[s.id] >= lo - 1e-9;
+      const okHi =
+        hi === undefined || !Number.isFinite(hi) || maxs[s.id] <= hi + 1e-9;
+      return {
+        id: s.id,
+        name: s.name,
+        unit: s.unit,
+        color: colors[s.id],
+        initial: init[s.id],
+        min: mins[s.id],
+        max: maxs[s.id],
+        end: cur[s.id],
+        delta: cur[s.id] - init[s.id],
+        ...(lo !== undefined && Number.isFinite(lo) ? { minLimit: lo } : {}),
+        ...(hi !== undefined && Number.isFinite(hi) ? { maxLimit: hi } : {}),
+        pass: okLo && okHi,
+      };
+    });
+
+    const summaryById = new Map(stateSummaries.map((s) => [s.id, s]));
+    const exportValues: MissionExportValue[] = [];
+    for (const ex of spec.exportBindings ?? []) {
+      const st = summaryById.get(ex.stateId);
+      if (!st) continue;
+      const metric: MissionExportMetric = ex.metric ?? "max";
+      const val =
+        metric === "min"
+          ? st.min
+          : metric === "end"
+            ? st.end
+            : metric === "delta"
+              ? st.delta
+              : st.max;
+      exportValues.push({
+        regionId: ex.regionId,
+        stateId: ex.stateId,
+        metric,
+        value: val,
+        unit: st.unit,
+      });
+    }
+
+    return {
+      mode: "state-space",
+      energyStore: spec.energyStore ?? "battery",
+      pass: allViolations.length === 0,
+      closedLoop,
+      totalTimeS: tS,
+      totalDistanceM: 0,
+      totalEnergyWh: 0,
+      initialMassKg: 0,
+      finalMassKg: 0,
+      fuelBurnedKg: 0,
+      capacityWh: 0,
+      initialFuelKg: 0,
+      minSocPct: 100,
+      minVoltageV: 0,
+      peakMotorTempC: 0,
+      peakPowerKw: 0,
+      peakPackLossW: 0,
+      limits: { minSocPct: 0, minVoltageV: 0, maxTempC: 0 },
+      segments: [],
+      samples: [],
+      violations: allViolations,
+      stateSpace: {
+        states: stateSummaries,
+        phases: phaseResults,
+        samples: ssSamples,
+      },
+      ...(exportValues.length ? { exportValues } : {}),
+    };
+  }
 
   const initialMassKg =
     readSiQuantity(p, values, spec.massId, "mass") ?? spec.initialMassKg ?? 150;
@@ -698,7 +1163,40 @@ export function evaluateMissionProfile(
     });
   }
 
+  const exportValues: MissionExportValue[] = [];
+  for (const ex of spec.exportBindings ?? []) {
+    const metric: MissionExportMetric = ex.metric ?? "max";
+    let value: number | undefined;
+    let unit = "";
+    if (ex.stateId === "peakTempC" || ex.stateId === "temp") {
+      value = peakTempSeen;
+      unit = "°C";
+    } else if (ex.stateId === "minSocPct" || ex.stateId === "soc") {
+      value = minSocSeen;
+      unit = "%";
+    } else if (ex.stateId === "minVoltageV" || ex.stateId === "voltage") {
+      value = minVoltageSeen;
+      unit = "V";
+    } else if (ex.stateId === "totalEnergyWh" || ex.stateId === "energy") {
+      value = totalEnergyWh;
+      unit = "Wh";
+    } else if (ex.stateId === "finalMassKg" || ex.stateId === "mass") {
+      value = massKg;
+      unit = "kg";
+    }
+    if (value !== undefined) {
+      exportValues.push({
+        regionId: ex.regionId,
+        stateId: ex.stateId,
+        metric,
+        value,
+        unit,
+      });
+    }
+  }
+
   return {
+    mode: "aerospace",
     energyStore: spec.energyStore,
     pass: allViolations.length === 0,
     closedLoop,
@@ -719,10 +1217,12 @@ export function evaluateMissionProfile(
     segments: segResults,
     samples,
     violations: allViolations,
+    ...(exportValues.length ? { exportValues } : {}),
   };
 }
 
-/** Build a sensible default 5-segment VTOL/aircraft mission spec bound to worksheet regions when available. */
+/** Build a sensible default mission/duty-cycle spec bound to worksheet regions when available.
+ * Uses aerospace VTOL segments on aircraft worksheets and generic state-space ODE phases elsewhere. */
 export function buildDefaultMissionSpec(page: Page): MissionProfileSpec {
   const p = project(page);
   const findByPattern = (re: RegExp) => {
@@ -740,49 +1240,124 @@ export function buildDefaultMissionSpec(page: Page): MissionProfileSpec {
   const cruisePowerId = findByPattern(/p_cruise|cruise_power/i);
   const cruiseSpeedId = findByPattern(/v_cruise|cruise_speed/i);
 
+  if (hoverPowerId || cruisePowerId || massId || payloadId) {
+    return {
+      mode: "aerospace",
+      ...(page.problems?.[0] ? { problemId: page.problems[0].id } : {}),
+      energyStore: "battery",
+      ...(massId ? { massId } : {}),
+      ...(payloadId ? { payloadId } : {}),
+      ...(capacityWhId ? { capacityWhId } : {}),
+      ...(hoverPowerId ? { hoverPowerId } : {}),
+      ...(cruisePowerId ? { cruisePowerId } : {}),
+      ...(cruiseSpeedId ? { cruiseSpeedId } : {}),
+      nominalVoltageV: 400,
+      internalResistanceOhm: 0.09,
+      minVoltageV: 335,
+      minSocPct: 15,
+      ambientTempC: 25,
+      maxTempC: 115,
+      motorEta: 0.91,
+      motorThermalMassJPerK: 26000,
+      motorCoolingWPerK: 58,
+      segments: [
+        {
+          id: "seg-takeoff",
+          name: "Takeoff Hover",
+          kind: "hover",
+          durationS: 60,
+        },
+        {
+          id: "seg-outbound",
+          name: "Outbound Loaded",
+          kind: "cruise",
+          distanceM: 7408,
+        },
+        { id: "seg-drop", name: "Payload Drop", kind: "drop", durationS: 30 },
+        {
+          id: "seg-return",
+          name: "Unloaded Return",
+          kind: "return",
+          distanceM: 1852,
+        },
+        {
+          id: "seg-landing",
+          name: "Landing Hover",
+          kind: "hover",
+          durationS: 50,
+        },
+      ],
+    };
+  }
+
+  // Generic domain-agnostic multi-phase state-space duty cycle (thermal + charge)
+  const ambId = findByPattern(/t_amb|temp_amb|ambient/i);
+  const heatRateId = findByPattern(/p_loss|q_heat|heat_rate|p_diss/i);
   return {
-    ...(page.problems?.[0] ? { problemId: page.problems[0].id } : {}),
+    mode: "state-space",
     energyStore: "battery",
-    ...(massId ? { massId } : {}),
-    ...(payloadId ? { payloadId } : {}),
-    ...(capacityWhId ? { capacityWhId } : {}),
-    ...(hoverPowerId ? { hoverPowerId } : {}),
-    ...(cruisePowerId ? { cruisePowerId } : {}),
-    ...(cruiseSpeedId ? { cruiseSpeedId } : {}),
-    nominalVoltageV: 400,
-    internalResistanceOhm: 0.09,
-    minVoltageV: 335,
-    minSocPct: 15,
-    ambientTempC: 25,
-    maxTempC: 115,
-    motorEta: 0.91,
-    motorThermalMassJPerK: 26000,
-    motorCoolingWPerK: 58,
-    segments: [
+    segments: [],
+    states: [
       {
-        id: "seg-takeoff",
-        name: "Takeoff Hover",
-        kind: "hover",
-        durationS: 60,
+        id: "temp",
+        name: "Junction Temp",
+        unit: "°C",
+        ...(ambId ? { initialId: ambId } : { initial: 25 }),
+        max: 105,
+        color: "#f59e0b",
       },
       {
-        id: "seg-outbound",
-        name: "Outbound Loaded",
-        kind: "cruise",
-        distanceM: 7408,
+        id: "soc",
+        name: "State of Charge",
+        unit: "%",
+        initial: 100,
+        min: 20,
+        color: "#10b981",
       },
-      { id: "seg-drop", name: "Payload Drop", kind: "drop", durationS: 30 },
+    ],
+    phases: [
       {
-        id: "seg-return",
-        name: "Unloaded Return",
-        kind: "return",
-        distanceM: 1852,
+        id: "ph-burst",
+        name: "Peak Burst",
+        durationS: 120,
+        rates: {
+          temp: {
+            ...(heatRateId
+              ? { rateId: heatRateId, rateScale: 0.008 }
+              : { rate: 0.95 }),
+            decay: 0.012,
+            ...(ambId ? { eqId: ambId } : { eq: 25 }),
+          },
+          soc: { rate: -0.25 },
+        },
       },
       {
-        id: "seg-landing",
-        name: "Landing Hover",
-        kind: "hover",
-        durationS: 50,
+        id: "ph-steady",
+        name: "Nominal Load",
+        durationS: 300,
+        rates: {
+          temp: {
+            ...(heatRateId
+              ? { rateId: heatRateId, rateScale: 0.004 }
+              : { rate: 0.42 }),
+            decay: 0.014,
+            ...(ambId ? { eqId: ambId } : { eq: 25 }),
+          },
+          soc: { rate: -0.1 },
+        },
+      },
+      {
+        id: "ph-cool",
+        name: "Cooldown / Idle",
+        durationS: 180,
+        rates: {
+          temp: {
+            rate: 0.05,
+            decay: 0.018,
+            ...(ambId ? { eqId: ambId } : { eq: 25 }),
+          },
+          soc: { rate: -0.01 },
+        },
       },
     ],
   };

@@ -25,6 +25,11 @@ const CanvasBlueprintCard = lazy(() =>
     default: m.CanvasBlueprintCard,
   })),
 );
+const CanvasSynthesizerCard = lazy(() =>
+  import("./CanvasSynthesizerCard").then((m) => ({
+    default: m.CanvasSynthesizerCard,
+  })),
+);
 import {
   ArrowDown,
   ArrowUp,
@@ -538,6 +543,30 @@ export function LiveViewCard({
           />
         </Suspense>
       );
+    if (panel.kind === "synthesizer")
+      return (
+        <Suspense
+          fallback={<div className="cs-loading">Loading BOM synthesizer…</div>}
+        >
+          <CanvasSynthesizerCard
+            page={trialBase ?? page}
+            spec={panel.synthesizer}
+            onChangeSpec={
+              readOnly
+                ? undefined
+                : (nextSyn) =>
+                    commit({
+                      ...view,
+                      panels: view.panels.map((p) =>
+                        p.id === panel.id
+                          ? { ...panel, synthesizer: nextSyn }
+                          : p,
+                      ),
+                    })
+            }
+          />
+        </Suspense>
+      );
     const id = panel.source;
     if (panel.kind === "value")
       return (
@@ -646,7 +675,8 @@ export function LiveViewCard({
     (panels[0].kind === "blueprint" ||
       panels[0].kind === "mission" ||
       panels[0].kind === "matrix" ||
-      panels[0].kind === "crossover")
+      panels[0].kind === "crossover" ||
+      panels[0].kind === "synthesizer")
       ? panels[0].kind
       : undefined;
   return (

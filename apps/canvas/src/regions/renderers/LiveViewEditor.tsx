@@ -21,8 +21,9 @@ export const viewKinds = {
   search: "Live search",
   crossover: "Crossover",
   matrix: "Decision matrix",
-  mission: "Mission profile",
+  mission: "Duty cycle",
   blueprint: "2D Blueprint",
+  synthesizer: "BOM Synthesizer",
   instruments: "Components",
   goal: "Goal seek",
   custom: "Custom visual",
@@ -78,7 +79,9 @@ export const binding = (panel: LivePanel) =>
             ? (panel.blueprint.diskAreaId ??
               panel.blueprint.widthId ??
               panel.blueprint.preset)
-            : panel.source;
+            : panel.kind === "synthesizer"
+              ? panel.synthesizer.objectiveId
+              : panel.source;
 export function sourceLabel(page: Page, id: string) {
   const problem = page.problems?.find((p) => p.id === id);
   if (problem) return problem.name;

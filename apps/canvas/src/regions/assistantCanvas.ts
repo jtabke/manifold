@@ -2477,7 +2477,7 @@ export function summarizeCanvas(
   let causalLevers;
   if (Object.hasOwn(options, "causalLevers")) {
     const request = object(options.causalLevers);
-    fields(request, ["target", "targetValue", "limit"]);
+    fields(request, ["target", "targetValue", "limit", "allScenarios"]);
     if (
       request.targetValue !== undefined &&
       (typeof request.targetValue !== "number" ||
@@ -2492,12 +2492,20 @@ export function summarizeCanvas(
         request.limit > 12)
     )
       throw Error("Use an integer 1–12 for causalLevers.limit.");
+    if (
+      request.allScenarios !== undefined &&
+      typeof request.allScenarios !== "boolean"
+    )
+      throw Error("Use true or false for causalLevers.allScenarios.");
     causalLevers = analyzeCausalLevers(session.state, {
       target: text(request.target),
       ...(request.targetValue !== undefined
         ? { targetValue: request.targetValue }
         : {}),
       ...(request.limit !== undefined ? { limit: request.limit } : {}),
+      ...(request.allScenarios !== undefined
+        ? { allScenarios: request.allScenarios }
+        : {}),
     });
   }
   let closures;

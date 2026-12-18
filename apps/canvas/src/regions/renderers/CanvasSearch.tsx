@@ -84,6 +84,8 @@ export const SearchActions = createContext<
         source: string;
         inputs: Record<string, number>;
       }) => void;
+      baselinePage?: Page;
+      commitInputs?: (inputs: Record<string, number>, label?: string) => void;
       ask?: (region: string, prompt: string) => void;
       commit: (edit: SearchEdit) => void;
       inspect: (
