@@ -418,8 +418,16 @@ export function EngineeringInspectorDock({
                         {data.afterPassCount}/{data.totalGates} pass)
                       </strong>
                       <small>
-                        Converged in {data.iterations} Levenberg-Marquardt{" "}
-                        {data.iterations === 1 ? "step" : "steps"}.
+                        {(() => {
+                          const failingGate = data.gates.find(
+                            (g) => !g.beforePass,
+                          );
+                          const topLever = data.changes[0];
+                          if (failingGate && topLever) {
+                            return `Limiting: ${failingGate.label} (${failingGate.scenarioLabel}) · #1 lever: ${topLever.name} ${topLever.deltaPct >= 0 ? "+" : ""}${topLever.deltaPct.toFixed(0)}%`;
+                          }
+                          return `Converged in ${data.iterations} Levenberg-Marquardt ${data.iterations === 1 ? "step" : "steps"}.`;
+                        })()}
                       </small>
                     </div>
                   </>

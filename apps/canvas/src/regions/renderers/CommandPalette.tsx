@@ -1,6 +1,16 @@
-import { Search, X } from "lucide-react";
+import {
+  Activity,
+  Database,
+  GitBranch,
+  LayoutGrid,
+  Presentation,
+  Search,
+  X,
+  Zap,
+} from "lucide-react";
 import type { Page } from "../document";
 import { project } from "../document";
+import { display } from "../../notebook/math";
 import { modelPath } from "../models";
 import {
   commandSubject,
@@ -8,6 +18,14 @@ import {
   type CommandContext,
 } from "../interaction/commands";
 import { concepts } from "./paletteConcepts";
+
+export type StudioPaletteActions = {
+  onJointSolve?: () => void;
+  onTidyCanvas?: () => void;
+  onToggleReview?: () => void;
+  onSwitchScenario?: (id: string) => void;
+  reviewMode?: boolean;
+};
 
 type Props = {
   palette: "slash" | "search";
@@ -28,6 +46,7 @@ type Props = {
   enterModel: (id: string) => void;
   revealRegion: (id: string) => void;
   regionOwner: (id: string) => string | undefined;
+  studioActions?: StudioPaletteActions;
 };
 export function CommandPalette({
   palette,
@@ -48,7 +67,61 @@ export function CommandPalette({
   enterModel,
   revealRegion,
   regionOwner,
+  studioActions,
 }: Props) {
+  const qLower = query.trim().toLowerCase();
+  const quickStudioItems = [
+    ...(studioActions?.onJointSolve
+      ? [
+          {
+            id: "studio.solve",
+            label: "Run Unified Joint Solve",
+            hint: "Verify Math + 2D + ODE + Corners and compute minimum-norm fix",
+            icon: <Zap size={13} />,
+            run: studioActions.onJointSolve,
+          },
+        ]
+      : []),
+    ...(studioActions?.onTidyCanvas
+      ? [
+          {
+            id: "studio.tidy",
+            label: "Tidy System Layout",
+            hint: "Arrange Inputs, Equations, Catalogs & Live Cards into clean zones",
+            icon: <LayoutGrid size={13} />,
+            run: studioActions.onTidyCanvas,
+          },
+        ]
+      : []),
+    ...(studioActions?.onToggleReview
+      ? [
+          {
+            id: "studio.review",
+            label: studioActions.reviewMode
+              ? "Exit Executive Review Mode"
+              : "Enter Executive Review Mode",
+            hint: "Hide authoring chrome while keeping scenarios & live charts interactive (P)",
+            icon: <Presentation size={13} />,
+            run: studioActions.onToggleReview,
+          },
+        ]
+      : []),
+    ...(studioActions?.onSwitchScenario && page.contexts.length > 1
+      ? page.contexts.map((c) => ({
+          id: `studio.corner.${c.id}`,
+          label: `Switch Corner → ${c.label}`,
+          hint:
+            c.id === page.active
+              ? "Active operating corner"
+              : "Switch active corner scenario with live ghost overlays",
+          icon: <GitBranch size={13} />,
+          run: () => studioActions.onSwitchScenario!(c.id),
+        }))
+      : []),
+  ].filter(
+    (item) =>
+      !qLower || `${item.label} ${item.hint}`.toLowerCase().includes(qLower),
+  );
   const commandItem = (command: CanvasCommand) => (
     <button
       className="er-command-item"
@@ -182,9 +255,34 @@ export function CommandPalette({
                   ?.label
               }
             </p>
-            {paletteCommands.map(commandItem)}
+            {qLower && paletteCommands.map(commandItem)}
+            {quickStudioItems.length > 0 && (
+              <>
+                <small className="er-palette-caption">Engineering Studio</small>
+                {quickStudioItems.map((item) => (
+                  <button
+                    className="er-command-item er-command-rich"
+                    key={item.id}
+                    data-studio-command={item.id}
+                    onClick={() => {
+                      setPalette(undefined);
+                      item.run();
+                    }}
+                  >
+                    <span className="er-cmd-icon">{item.icon}</span>
+                    <span className="er-cmd-text">
+                      <b>{item.label}</b>
+                      <span>{item.hint}</span>
+                    </span>
+                  </button>
+                ))}
+              </>
+            )}
+            {!qLower && page.regions.length > 0 && (
+              <small className="er-palette-caption">Live System Objects</small>
+            )}
             {(page.models || [])
-              .filter((m) => m.name.toLowerCase().includes(query.toLowerCase()))
+              .filter((m) => m.name.toLowerCase().includes(qLower))
               .map((m) => (
                 <button
                   className="er-command-item"
@@ -201,29 +299,86 @@ export function CommandPalette({
             {page.regions
               .filter(
                 (r) =>
-                  `${p.statements.get(r.id)?.name || ""} ${r.label || ""} ${r.data?.name || ""} ${r.text}`
+                  (r.liveView || r.data) &&
+                  `${r.liveView?.title || ""} ${r.data?.name || ""}`
                     .toLowerCase()
-                    .includes(query.toLowerCase()) && r.text,
+                    .includes(qLower),
               )
               .map((r) => (
                 <button
-                  className="er-command-item"
+                  className="er-command-item er-command-rich"
                   key={r.id}
                   onClick={() => {
                     setPalette(undefined);
                     revealRegion(r.id);
                   }}
                 >
-                  <b>{p.statements.get(r.id)?.name || "Thought"}</b>
-                  <span>
-                    {p.texts[r.id]}
-                    {regionOwner(r.id) &&
-                      ` · ${modelPath(page, regionOwner(r.id))
-                        .map((m) => m.name)
-                        .join(" / ")}`}
+                  <span className="er-cmd-icon">
+                    {r.liveView ? (
+                      <Activity size={13} />
+                    ) : (
+                      <Database size={13} />
+                    )}
+                  </span>
+                  <span className="er-cmd-text">
+                    <b>{r.liveView?.title || r.data?.name}</b>
+                    <span>
+                      {r.liveView
+                        ? `Live engineering view · ${r.liveView.panels.map((pn) => pn.kind).join(", ")}`
+                        : `CSV dataset`}
+                    </span>
                   </span>
                 </button>
               ))}
+            {page.regions
+              .filter(
+                (r) =>
+                  `${p.statements.get(r.id)?.name || ""} ${r.label || ""} ${r.data?.name || ""} ${r.text}`
+                    .toLowerCase()
+                    .includes(qLower) && r.text,
+              )
+              .map((r) => {
+                const st = p.statements.get(r.id);
+                const val = st?.name ? p.solved.values.get(st.name) : undefined;
+                const cond = p.solved.constraints.get(r.id);
+                return (
+                  <button
+                    className="er-command-item er-command-rich"
+                    key={r.id}
+                    onClick={() => {
+                      setPalette(undefined);
+                      revealRegion(r.id);
+                    }}
+                  >
+                    <span className="er-cmd-text">
+                      <b>{st?.name || "Thought"}</b>
+                      <span>
+                        {p.texts[r.id]}
+                        {regionOwner(r.id) &&
+                          ` · ${modelPath(page, regionOwner(r.id))
+                            .map((m) => m.name)
+                            .join(" / ")}`}
+                      </span>
+                    </span>
+                    {cond ? (
+                      <span
+                        className="er-cmd-badge"
+                        data-pass={cond.pass ? "true" : "false"}
+                      >
+                        {cond.pass ? "Pass" : "Fail"}
+                      </span>
+                    ) : val ? (
+                      <span className="er-cmd-val">{display(val)}</span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            {!qLower && paletteCommands.length > 0 && (
+              <>
+                <small className="er-palette-caption">Canvas Commands</small>
+                {paletteCommands.map(commandItem)}
+              </>
+            )}
           </>
         )}
       </section>

@@ -1116,15 +1116,46 @@ export function planAutoTidyCanvas(page: Page): {
     }
   };
 
-  // Zone 1: Top-level equations, notes, constraints, CSV tables (not liveView, not inside folded models)
+  // Semantic 4-Zone Engineering Studio Auto-Tidy:
+  // Col 1 (x=40): Inputs & Constants | Col 2 (x=390): Derived Equations & Gates
+  // Below Col 1-2: CSV Catalogs & Bench Data (2-up) | Right (x=1055): Subsystems & Live Cards
+  const isInputRegion = (r: Region): boolean => {
+    if (r.data || r.liveView) return false;
+    const st = parse(r.text);
+    return (
+      !!st &&
+      !("comparison" in st) &&
+      !st.anonymous &&
+      references(st.expression).length === 0
+    );
+  };
   const looseRows = next.regions
     .filter((r) => !r.liveView && !hiddenMembers.has(r.id))
     .sort((a, b) => ptOf(a.id).y - ptOf(b.id).y || ptOf(a.id).x - ptOf(b.id).x);
-  let y1 = 40;
-  for (const r of looseRows) {
-    moveRegion(r, 40, y1);
-    y1 += r.data ? 290 : 82;
+  const inputRows = looseRows.filter((r) => isInputRegion(r));
+  const modelRows = looseRows.filter((r) => !r.data && !isInputRegion(r));
+  const dataRows = looseRows.filter((r) => !!r.data);
+
+  let yInputs = 48;
+  for (const r of inputRows) {
+    moveRegion(r, 40, yInputs);
+    yInputs += r.text.includes("/") ? 72 : 56;
   }
+
+  let yModel = 48;
+  const modelX = inputRows.length ? 390 : 40;
+  for (const r of modelRows) {
+    moveRegion(r, modelX, yModel);
+    yModel += r.text.includes("/") ? 78 : 66;
+  }
+
+  const dataStartY =
+    Math.max(yInputs, yModel) + (inputRows.length || modelRows.length ? 26 : 0);
+  dataRows.forEach((r, idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    moveRegion(r, 40 + col * 505, dataStartY + row * 255);
+  });
 
   // Zone 2: Folded Subsystem Blocks arranged cleanly in columns of max 3 blocks
   const foldedModels = (next.models ?? []).filter(
@@ -1132,7 +1163,15 @@ export function planAutoTidyCanvas(page: Page): {
   );
   const modelColW = 415;
   const modelRowH = 290;
-  const zone2StartX = looseRows.length ? 640 : 40;
+  const leftZoneRight =
+    dataRows.length >= 2
+      ? 1055
+      : modelRows.length
+        ? 940
+        : looseRows.length
+          ? 560
+          : 40;
+  const zone2StartX = leftZoneRight;
   let maxZone2Right = zone2StartX;
   foldedModels.forEach((m, idx) => {
     const col = Math.floor(idx / 3);
@@ -1152,48 +1191,45 @@ export function planAutoTidyCanvas(page: Page): {
     maxZone2Right = Math.max(maxZone2Right, mx + modelColW);
   });
 
-  // Zone 3: LiveView cards (Search cards on row 1, Trade/Matrix/Mission cards neatly packed below)
+  // Zone 3: LiveView cards (Search cards on row 1, Blueprint/Mission/Synthesizer packed cleanly)
   const liveCards = next.regions.filter((r) => !!r.liveView);
   const searchCards = liveCards
     .filter((r) => r.liveView!.panels.some((p) => p.kind === "search"))
     .sort((a, b) => ptOf(a.id).x - ptOf(b.id).x || ptOf(a.id).y - ptOf(b.id).y);
   const otherCards = liveCards
     .filter((r) => !r.liveView!.panels.some((p) => p.kind === "search"))
-    .sort((a, b) => ptOf(a.id).y - ptOf(b.id).y || ptOf(a.id).x - ptOf(b.id).x);
+    .sort((a, b) => ptOf(a.id).x - ptOf(b.id).x || ptOf(a.id).y - ptOf(b.id).y);
 
-  const zone3X = foldedModels.length
-    ? maxZone2Right + 36
-    : looseRows.length
-      ? 640
-      : 40;
-  const GAP = 40;
+  const zone3X = foldedModels.length ? maxZone2Right + 36 : leftZoneRight;
+  const GAP = 30;
   let sx = zone3X;
-  let searchRowBottom = 40;
+  let searchRowBottom = 48;
   for (const card of searchCards) {
-    moveRegion(card, sx, 40);
+    moveRegion(card, sx, 48);
     sx += card.liveView!.width + GAP;
     searchRowBottom = Math.max(
       searchRowBottom,
-      40 + card.liveView!.height + 160,
+      48 + card.liveView!.height + 140,
     );
   }
 
-  // Pack Crossover, Decision Matrix, Mission, and other live views cleanly in rows below searches
-  let ox = zone3X;
-  let oy = searchCards.length ? searchRowBottom + GAP : 40;
-  let rowBottom = oy;
-  const maxRowWidth = Math.max(1520, sx - zone3X);
-  for (const card of otherCards) {
+  // Pack 2D Blueprint, ODE Duty Cycle, BOM Synthesizer, and other live views cleanly in columns of 2
+  let oy = searchCards.length ? searchRowBottom + GAP : 48;
+  let colX = zone3X;
+  let colY = oy;
+  let colW = 0;
+  otherCards.forEach((card, idx) => {
     const w = card.liveView!.width;
     const h = card.liveView!.height;
-    if (ox > zone3X && ox - zone3X + w > maxRowWidth) {
-      ox = zone3X;
-      oy = rowBottom + GAP;
+    if (idx > 0 && idx % 2 === 0) {
+      colX += colW + GAP;
+      colY = oy;
+      colW = 0;
     }
-    moveRegion(card, ox, oy);
-    ox += w + GAP;
-    rowBottom = Math.max(rowBottom, oy + h + 40);
-  }
+    moveRegion(card, colX, colY);
+    colY += h + GAP;
+    colW = Math.max(colW, w);
+  });
 
   return { page: next, movedCount };
 }

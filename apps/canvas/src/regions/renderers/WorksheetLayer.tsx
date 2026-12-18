@@ -211,6 +211,7 @@ type SheetProps = {
   zoom: number;
   places: Readonly<Record<string, Point>>;
   visible: (id: string) => boolean;
+  onHoverRegion?: (id?: string) => void;
   attention: {
     selected?: string;
     active?: string;
@@ -353,6 +354,7 @@ export function WorksheetLayer({
   zoom,
   places,
   visible,
+  onHoverRegion,
   attention,
   math,
   editor,
@@ -618,6 +620,8 @@ export function WorksheetLayer({
           display: visible(id) ? undefined : "none",
         }}
         onPointerDown={(e) => e.stopPropagation()}
+        onMouseEnter={() => onHoverRegion?.(id)}
+        onMouseLeave={() => onHoverRegion?.(undefined)}
         onClick={(e) =>
           actions.select(
             id,
@@ -1100,6 +1104,64 @@ export function WorksheetLayer({
                   )}
                 </span>
               )}
+              {page.active !== "original" &&
+                other &&
+                q &&
+                !error &&
+                Math.abs(q.value - other.value) >
+                  1e-9 * Math.max(1, Math.abs(other.value)) && (
+                  <span
+                    className="er-corner-delta"
+                    data-corner-delta=""
+                    data-sign={q.value > other.value ? "up" : "down"}
+                    title={`Baseline (Original): ${displayWorksheetValue(other, region.displayUnit, format)}`}
+                  >
+                    {q.value > other.value ? "+" : ""}
+                    {Math.abs(other.value) > 1e-12
+                      ? `${(((q.value - other.value) / Math.abs(other.value)) * 100).toFixed(0)}%`
+                      : (q.value - other.value).toPrecision(2)}{" "}
+                    vs Orig
+                  </span>
+                )}
+              {!compact &&
+                kind === "quantity" &&
+                scrub &&
+                q &&
+                !error &&
+                !trialValue && (
+                  <span className="er-input-nudge" data-canvas-controls="">
+                    <button
+                      type="button"
+                      aria-label={`Decrease ${s.name} by 5%`}
+                      title="Nudge −5%"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const step =
+                          Math.abs(q.value) > 1e-12 ? q.value * -0.05 : -1;
+                        scrub.explore(q.value + step);
+                        scrub.finish();
+                      }}
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Increase ${s.name} by 5%`}
+                      title="Nudge +5%"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const step =
+                          Math.abs(q.value) > 1e-12 ? q.value * 0.05 : 1;
+                        scrub.explore(q.value + step);
+                        scrub.finish();
+                      }}
+                    >
+                      +
+                    </button>
+                  </span>
+                )}
             </div>
             {condition && !error && margin && !compact && (
               <div

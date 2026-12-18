@@ -28,6 +28,7 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
   const baselinePage = actions?.baselinePage;
   const [selectedSeg, setSelectedSeg] = useState<string | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
   const [dragSeg, setDragSeg] = useState<{
     id: string;
     startX: number;
@@ -142,8 +143,20 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
       return padT + (1 - Math.max(0, Math.min(1, f))) * plotH;
     };
 
+    const cursorIdx = hoverIdx ?? pinnedIdx;
     const activeSample =
-      hoverIdx !== null && ss.samples[hoverIdx] ? ss.samples[hoverIdx] : null;
+      cursorIdx !== null && ss.samples[cursorIdx]
+        ? ss.samples[cursorIdx]
+        : null;
+    const baseSample =
+      activeSample && baseSs?.samples.length
+        ? baseSs.samples.reduce((best, s) =>
+            Math.abs(s.tS - activeSample.tS) <
+            Math.abs(best.tS - activeSample.tS)
+              ? s
+              : best,
+          )
+        : null;
     const activePhase = activeSample
       ? ss.phases.find((p) => p.id === activeSample.phaseId)
       : selectedSeg
@@ -367,14 +380,35 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
               );
             })}
             {activeSample && activePhase && (
-              <span className="cs-mission-readout">
+              <span
+                className="cs-mission-readout"
+                data-pinned={
+                  pinnedIdx !== null && hoverIdx === null ? "true" : undefined
+                }
+              >
+                {pinnedIdx !== null && hoverIdx === null ? "Pinned · " : ""}
                 <b>{activePhase.name}</b> @ {fmtTime(activeSample.tS)} ·{" "}
                 {ss.states
-                  .map(
-                    (st) =>
-                      `${(activeSample.values[st.id] ?? 0).toFixed(1)}${st.unit}`,
-                  )
+                  .map((st) => {
+                    const v = activeSample.values[st.id] ?? 0;
+                    const bv = baseSample?.values[st.id];
+                    const d =
+                      bv !== undefined && Math.abs(v - bv) >= 0.05
+                        ? ` (${v - bv >= 0 ? "+" : ""}${(v - bv).toFixed(1)})`
+                        : "";
+                    return `${v.toFixed(1)}${st.unit}${d}`;
+                  })
                   .join(" · ")}
+                {pinnedIdx !== null && (
+                  <button
+                    type="button"
+                    className="cs-unpin-btn"
+                    title="Unpin crosshair"
+                    onClick={() => setPinnedIdx(null)}
+                  >
+                    ×
+                  </button>
+                )}
               </span>
             )}
           </div>
@@ -382,6 +416,12 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
           <svg
             className="cs-mission-svg"
             viewBox={`0 0 ${W} ${H}`}
+            style={{ cursor: "crosshair" }}
+            onClick={() => {
+              if (hoverIdx !== null) {
+                setPinnedIdx((cur) => (cur === hoverIdx ? null : hoverIdx));
+              }
+            }}
             onMouseMove={(e) => {
               if (!ss.samples.length) return;
               const rect = e.currentTarget.getBoundingClientRect();
@@ -556,15 +596,42 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
             })}
 
             {activeSample && (
-              <line
-                x1={xOf(activeSample.tS)}
-                y1={padT}
-                x2={xOf(activeSample.tS)}
-                y2={padT + plotH}
-                stroke="var(--ink-strong, #e2e8f0)"
-                strokeWidth="1"
-                opacity="0.7"
-              />
+              <g data-mission-crosshair="">
+                <line
+                  x1={xOf(activeSample.tS)}
+                  y1={padT}
+                  x2={xOf(activeSample.tS)}
+                  y2={padT + plotH}
+                  stroke={
+                    pinnedIdx !== null && hoverIdx === null
+                      ? "#67e8f9"
+                      : "var(--canvas-text, #e2e8f0)"
+                  }
+                  strokeWidth={
+                    pinnedIdx !== null && hoverIdx === null ? 1.5 : 1
+                  }
+                  strokeDasharray={
+                    pinnedIdx !== null && hoverIdx === null ? undefined : "3 3"
+                  }
+                  opacity="0.85"
+                />
+                {ss.states.map((st) => {
+                  if (hiddenStates[st.id]) return null;
+                  const { lo, hi } = boundsFor(st);
+                  const val = activeSample.values[st.id] ?? 0;
+                  return (
+                    <circle
+                      key={`pt-${st.id}`}
+                      cx={xOf(activeSample.tS)}
+                      cy={yNorm(val, lo, hi)}
+                      r="3.5"
+                      fill={st.color}
+                      stroke="#0b0e13"
+                      strokeWidth="1.4"
+                    />
+                  );
+                })}
+              </g>
             )}
           </svg>
         </div>

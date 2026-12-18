@@ -183,11 +183,13 @@ import {
   MoreHorizontal,
   MessageSquare,
   FileInput,
+  Presentation,
   Search,
   Undo2,
   X,
   Zap,
 } from "lucide-react";
+import { AmbientCausalOverlay } from "../renderers/AmbientCausalOverlay";
 import { display, quantityLiteral, same } from "../../notebook/math";
 import { buildDefaultCrossoverSpec } from "../architectureTrade";
 import { buildDesignBriefHtml } from "../designBriefExport";
@@ -467,6 +469,8 @@ export default function Regions({
   const chrome = useWorkspaceChrome();
   const density = useWorksheetDensity();
   const [presenting, setPresenting] = useState(false);
+  const [reviewMode, setReviewMode] = useState(false);
+  const [hoverRegionId, setHoverRegionId] = useState<string>();
   const [inspectorId, inspectResultId] = useState<string>();
   const [lensId, setLensId] = useState<string>();
   const lensView = useRef<{ id: string; direction: string } | null>(null);
@@ -3000,6 +3004,11 @@ export default function Regions({
           canvas.current.releasePointerCapture(gesture.pointerId);
         return;
       }
+      if (reviewMode && !palette && !term && !active) {
+        event.preventDefault();
+        setReviewMode(false);
+        return;
+      }
       if (
         (linked ||
           liveTrial ||
@@ -3305,7 +3314,8 @@ export default function Regions({
     ) +
     (canvas.current?.clientHeight || 800) / zoom;
   const original =
-    compare && !(artifactMode && artifacts.length)
+    (compare || page.active !== "original") &&
+    !(artifactMode && artifacts.length)
       ? project(page, "original")
       : undefined;
   const refs = term ? p.sources[term] || [] : [];
@@ -5798,6 +5808,10 @@ export default function Regions({
         e.preventDefault();
         e.stopPropagation();
         fitAllRef.current();
+      } else if (!e.shiftKey && e.key.toLowerCase() === "p" && !presenting) {
+        e.preventDefault();
+        e.stopPropagation();
+        setReviewMode((v) => !v);
       } else if (!e.shiftKey && e.key.toLowerCase() === "f") {
         const focusId = canvasSelection[0] ?? selected;
         if (focusId) {
@@ -6082,6 +6096,7 @@ export default function Regions({
       <main
         className={`er-app ${dashboard ? "is-dashboard" : ""} ${actionMenu ? "is-command-open" : ""} ${exploration ? "is-exploring" : ""} ${linkDrag ? "is-linking" : ""}`}
         data-theme={theme}
+        data-review-mode={reviewMode ? "true" : undefined}
         data-inspector-open={
           causalTarget || jointSolverOpen || inspectorOpen ? "true" : undefined
         }
@@ -6761,6 +6776,49 @@ export default function Regions({
             aria-label="Document actions"
           >
             <div className="er-mcp-status-host" ref={setMcpStatusHost} />
+            {!dashboard && !presenting && page.regions.length > 0 && (
+              <>
+                {!reviewMode && (
+                  <button
+                    type="button"
+                    className="er-review-pill er-review-hide"
+                    data-tidy-canvas=""
+                    aria-label="Tidy system layout"
+                    title="Arrange inputs, equations, catalogs, and live cards into clean non-overlapping spatial zones"
+                    onClick={() => {
+                      const res = session.tidyCanvas();
+                      setMessage(
+                        res.movedCount > 0
+                          ? `Tidied ${res.movedCount} items into clean zones.`
+                          : "Canvas zones are already tidy.",
+                      );
+                      requestAnimationFrame(() =>
+                        requestAnimationFrame(() => fitAllRef.current()),
+                      );
+                    }}
+                  >
+                    <LayoutGrid size={13} />
+                    <span>Tidy</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="er-review-pill"
+                  data-review-toggle=""
+                  aria-label={
+                    reviewMode
+                      ? "Exit executive review mode"
+                      : "Executive review mode"
+                  }
+                  title="Toggle Live Executive Review Mode (P) — hides authoring chrome while keeping scenarios & charts live"
+                  aria-pressed={reviewMode}
+                  onClick={() => setReviewMode((v) => !v)}
+                >
+                  <Presentation size={13} />
+                  <span>{reviewMode ? "Exit Review" : "Review"}</span>
+                </button>
+              </>
+            )}
             {!dashboard && !presenting && page.regions.length > 0 && (
               <button
                 type="button"
@@ -9160,6 +9218,22 @@ export default function Regions({
                         scope={hierarchy.scope}
                       />
                     )}
+                    {!systemActive && (
+                      <AmbientCausalOverlay
+                        page={page}
+                        projection={p}
+                        places={places}
+                        focusId={hoverRegionId ?? inspectorFocusId}
+                        dragIds={Object.keys(spatial.preview)}
+                        visible={(id) =>
+                          !hiddenObjects.has(id) &&
+                          !(
+                            relationshipNav.focus?.mode === "arrange" &&
+                            !relationshipNav.focus.ids.includes(id)
+                          )
+                        }
+                      />
+                    )}
                     <WorksheetLayer
                       pinned={pinnedResults}
                       followNarrative={(id) =>
@@ -9185,6 +9259,7 @@ export default function Regions({
                       version={acceptedDocument}
                       zoom={zoom}
                       places={places}
+                      onHoverRegion={setHoverRegionId}
                       visible={(id) =>
                         !hiddenObjects.has(id) &&
                         !(
@@ -10763,6 +10838,27 @@ export default function Regions({
             revealRegion={(id) =>
               navigateAfterEditing(() => hierarchy.reveal(id))
             }
+            studioActions={{
+              onJointSolve: () => {
+                setCausalTarget(undefined);
+                setInspectorOpen(false);
+                setJointSolverOpen(true);
+              },
+              onTidyCanvas: () => {
+                const res = session.tidyCanvas();
+                setMessage(
+                  res.movedCount > 0
+                    ? `Tidied ${res.movedCount} items into clean zones.`
+                    : "Canvas zones are already tidy.",
+                );
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => fitAllRef.current()),
+                );
+              },
+              onToggleReview: () => setReviewMode((v) => !v),
+              onSwitchScenario: (id) => switchScenario(id),
+              reviewMode,
+            }}
             regionOwner={hierarchy.owner}
           />
         )}
