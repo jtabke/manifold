@@ -38,23 +38,30 @@
     }
     & .nm-header-actions {
       position: absolute;
-      right: -6px;
-      top: 50%;
-      transform: translateY(-50%);
+      right: -10px;
+      bottom: calc(100% + 14px);
       display: flex;
       align-items: center;
       gap: 2px;
-      padding: 2px 4px;
-      border-radius: 6px;
-      background: color-mix(
-        in srgb,
-        var(--canvas-surface, #161b26) 92%,
-        transparent
-      );
+      padding: 3px 5px;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--canvas-surface, #161b26) 96%, black);
       border: 1px solid
-        color-mix(in srgb, var(--canvas-border, #2b3447) 75%, transparent);
-      backdrop-filter: blur(6px);
-      z-index: 3;
+        color-mix(in srgb, var(--canvas-border, #2b3447) 90%, transparent);
+      box-shadow: 0 6px 18px color-mix(in srgb, #000 32%, transparent);
+      backdrop-filter: blur(8px);
+      z-index: 6;
+      &::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 100%;
+        height: 16px;
+      }
+    }
+    &:is(:hover, :focus-within, .is-selected) {
+      z-index: 5;
     }
     &:not(:hover, :focus-within, .is-selected) {
       & .nm-header-actions,
