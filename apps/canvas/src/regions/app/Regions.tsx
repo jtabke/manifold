@@ -9223,6 +9223,8 @@ export default function Regions({
                         page={page}
                         projection={p}
                         places={places}
+                        zoom={zoom}
+                        lens={canvasLens}
                         focusId={hoverRegionId ?? inspectorFocusId}
                         dragIds={Object.keys(spatial.preview)}
                         visible={(id) =>

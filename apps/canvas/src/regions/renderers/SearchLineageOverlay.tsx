@@ -163,8 +163,10 @@ export function SearchLineageOverlay({
   const flowStreams = useMemo(() => {
     const focusTarget = hoveredId ?? activeId ?? linkedId;
     const isFullFlow = lens === "flow";
-    const isAmbient = lens === "design" && !!focusTarget;
-    if (!isFullFlow && !isAmbient) return [];
+    // Hover-triggered causal traces in Design lens are rendered exclusively by
+    // AmbientCausalOverlay (DOM-measured pill anchors + obstacle-avoiding routing).
+    const isAmbient = false;
+    if (!isFullFlow) return [];
     const pos = positions(page);
     const proj = project(page);
     const trace = canvasRelations(page);

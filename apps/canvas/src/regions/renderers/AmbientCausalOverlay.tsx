@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { references } from "../../notebook/math";
 import type { Page, Point } from "../document";
 import type { project } from "../worksheetProjection";
@@ -7,12 +7,45 @@ type Props = {
   page: Page;
   projection: ReturnType<typeof project>;
   places: Record<string, Point>;
+  zoom: number;
+  lens?: string;
   focusId?: string;
   dragIds?: readonly string[];
   visible: (id: string) => boolean;
 };
 
 type Box = { x: number; y: number; w: number; h: number };
+
+type WireRoute = {
+  d: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+};
+
+function boxesNearlyEqual(
+  a: Record<string, Box>,
+  b: Record<string, Box>,
+): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    const ba = a[k];
+    const bb = b[k];
+    if (
+      !bb ||
+      Math.abs(ba.x - bb.x) > 0.5 ||
+      Math.abs(ba.y - bb.y) > 0.5 ||
+      Math.abs(ba.w - bb.w) > 0.5 ||
+      Math.abs(ba.h - bb.h) > 0.5
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function regionBox(
   r: Page["regions"][number],
@@ -32,12 +65,105 @@ function regionBox(
     return { x: pt.x, y: pt.y, w: 480, h: 235 };
   }
   if (kind === "quantity") {
-    return { x: pt.x, y: pt.y, w: 190, h: 44 };
+    return { x: pt.x, y: pt.y, w: 165, h: 42 };
   }
   if (kind === "constraint") {
-    return { x: pt.x, y: pt.y, w: 290, h: 52 };
+    return { x: pt.x, y: pt.y, w: 210, h: 44 };
   }
-  return { x: pt.x, y: pt.y, w: 320, h: 54 };
+  return { x: pt.x, y: pt.y, w: 210, h: 44 };
+}
+
+function routeWire(
+  from: Box,
+  to: Box,
+  allBoxes: Map<string, Box>,
+  fromId: string,
+  toId: string,
+  bypassRank: number,
+): WireRoute {
+  const fromCx = from.x + from.w / 2;
+  const fromCy = from.y + from.h / 2;
+  const toCx = to.x + to.w / 2;
+  const toCy = to.y + to.h / 2;
+
+  const horizOverlap =
+    Math.min(from.x + from.w, to.x + to.w) - Math.max(from.x, to.x);
+  const sameColumn = horizOverlap > -24;
+
+  if (sameColumn) {
+    const goingDown = toCy >= fromCy;
+    const minY = Math.min(from.y + from.h, to.y + to.h);
+    const maxY = Math.max(from.y, to.y);
+    const colMinX = Math.min(from.x, to.x);
+    const colMaxX = Math.max(from.x + from.w, to.x + to.w);
+
+    let maxObstacleRight = colMaxX;
+    let hasObstacle = false;
+    if (maxY > minY + 4) {
+      for (const [id, b] of allBoxes) {
+        if (id === fromId || id === toId) continue;
+        const overlapsY = b.y + b.h > minY + 2 && b.y < maxY - 2;
+        const overlapsX = b.x + b.w > colMinX - 8 && b.x < colMaxX + 8;
+        if (overlapsY && overlapsX) {
+          hasObstacle = true;
+          maxObstacleRight = Math.max(maxObstacleRight, b.x + b.w);
+        }
+      }
+    }
+
+    if (!hasObstacle && maxY >= minY - 4) {
+      const sharedLeft = Math.max(from.x, to.x);
+      const sharedRight = Math.min(from.x + from.w, to.x + to.w);
+      const x1 =
+        sharedRight > sharedLeft + 16 ? (sharedLeft + sharedRight) / 2 : fromCx;
+      const x2 = sharedRight > sharedLeft + 16 ? x1 : toCx;
+      const y1 = goingDown ? from.y + from.h : from.y;
+      const y2 = goingDown ? to.y : to.y + to.h;
+      const midY = (y1 + y2) / 2;
+      const d = `M${x1.toFixed(1)},${y1.toFixed(1)} C${x1.toFixed(1)},${midY.toFixed(1)} ${x2.toFixed(1)},${midY.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`;
+      return { d, x1, y1, x2, y2 };
+    }
+
+    const x1 = from.x + from.w;
+    const y1 = fromCy;
+    const x2 = to.x + to.w;
+    const y2 = toCy;
+    const channelX = maxObstacleRight + 24 + bypassRank * 10;
+    const dy = y2 - y1;
+    const signY = dy >= 0 ? 1 : -1;
+    const r = Math.min(
+      12,
+      Math.abs(dy) / 2,
+      Math.max(4, channelX - Math.max(x1, x2)),
+    );
+    const d = [
+      `M${x1.toFixed(1)},${y1.toFixed(1)}`,
+      `H${(channelX - r).toFixed(1)}`,
+      `Q${channelX.toFixed(1)},${y1.toFixed(1)} ${channelX.toFixed(1)},${(y1 + signY * r).toFixed(1)}`,
+      `V${(y2 - signY * r).toFixed(1)}`,
+      `Q${channelX.toFixed(1)},${y2.toFixed(1)} ${(channelX - r).toFixed(1)},${y2.toFixed(1)}`,
+      `H${x2.toFixed(1)}`,
+    ].join(" ");
+    return { d, x1, y1, x2, y2 };
+  }
+
+  const leftToRight = fromCx <= toCx;
+  const x1 = leftToRight ? from.x + from.w : from.x;
+  const x2 = leftToRight ? to.x : to.x + to.w;
+
+  const clampY = (box: Box, targetY: number) =>
+    box.h > 110
+      ? Math.max(box.y + 34, Math.min(box.y + box.h - 34, targetY))
+      : box.y + box.h / 2;
+
+  const y1 = clampY(from, toCy);
+  const y2 = clampY(to, y1);
+  const gap = Math.abs(x2 - x1);
+  const dx = Math.min(150, Math.max(36, gap * 0.44));
+  const c1x = leftToRight ? x1 + dx : x1 - dx;
+  const c2x = leftToRight ? x2 - dx : x2 + dx;
+  const d = `M${x1.toFixed(1)},${y1.toFixed(1)} C${c1x.toFixed(1)},${y1.toFixed(1)} ${c2x.toFixed(1)},${y2.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`;
+  return { d, x1, y1, x2, y2 };
 }
 
 function liveViewDeps(r: Page["regions"][number]): Set<string> {
@@ -57,6 +183,17 @@ function liveViewDeps(r: Page["regions"][number]): Set<string> {
       if (panel.blueprint.wingspanId) deps.add(panel.blueprint.wingspanId);
     }
     if (panel.kind === "mission" && panel.mission) {
+      for (const id of [
+        panel.mission.massId,
+        panel.mission.payloadId,
+        panel.mission.capacityWhId,
+        panel.mission.fuelMassId,
+        panel.mission.hoverPowerId,
+        panel.mission.cruisePowerId,
+        panel.mission.cruiseSpeedId,
+      ]) {
+        if (id) deps.add(id);
+      }
       for (const st of panel.mission.states ?? []) {
         if (st.initialId) deps.add(st.initialId);
       }
@@ -111,19 +248,72 @@ export function AmbientCausalOverlay({
   page,
   projection,
   places,
+  zoom,
+  lens,
   focusId,
   dragIds,
   visible,
 }: Props) {
+  const layerRef = useRef<HTMLDivElement>(null);
+  const [measured, setMeasured] = useState<Record<string, Box>>({});
+
+  // Measure the exact rendered DOM bounding box of every visible pill/card in
+  // canvas coordinates so spatial zone frames and causal wire anchors sit flush
+  // on the real rendered rims at every semantic zoom level.
+  useLayoutEffect(() => {
+    const paper = layerRef.current?.closest<HTMLElement>(".er-paper");
+    if (!paper) return;
+
+    const measure = () => {
+      const paperRect = paper.getBoundingClientRect();
+      const scale =
+        paper.offsetWidth > 0 && paperRect.width > 0
+          ? paperRect.width / paper.offsetWidth
+          : zoom > 0
+            ? zoom
+            : 1;
+      const next: Record<string, Box> = {};
+      paper
+        .querySelectorAll<HTMLElement>("[data-region-id]")
+        .forEach((regionEl) => {
+          const id = regionEl.dataset.regionId;
+          if (!id) return;
+          const target =
+            regionEl.querySelector<HTMLElement>(":scope > .er-math-line") ??
+            regionEl.querySelector<HTMLElement>(":scope > .lv-card") ??
+            regionEl.querySelector<HTMLElement>(":scope > .er-data") ??
+            regionEl;
+          const rect = target.getBoundingClientRect();
+          if (rect.width < 4 || rect.height < 4) return;
+          next[id] = {
+            x: (rect.left - paperRect.left) / scale,
+            y: (rect.top - paperRect.top) / scale,
+            w: rect.width / scale,
+            h: rect.height / scale,
+          };
+        });
+      setMeasured((prev) => (boxesNearlyEqual(prev, next) ? prev : next));
+    };
+
+    measure();
+    const raf = window.requestAnimationFrame(measure);
+    document.fonts?.addEventListener("loadingdone", measure);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.fonts?.removeEventListener("loadingdone", measure);
+    };
+  }, [page.regions, places, zoom, focusId, projection.texts]);
+
   const boxes = useMemo(() => {
     const map = new Map<string, Box>();
     for (const r of page.regions) {
       if (!visible(r.id)) continue;
-      const box = regionBox(r, places[r.id], projection.kinds[r.id]);
+      const box =
+        measured[r.id] ?? regionBox(r, places[r.id], projection.kinds[r.id]);
       if (box) map.set(r.id, box);
     }
     return map;
-  }, [page.regions, places, projection.kinds, visible]);
+  }, [page.regions, measured, places, projection.kinds, visible]);
 
   // Compute quiet Figma-style Subsystem Spatial Zones when the canvas is organized cleanly
   const zones = useMemo<Zone[]>(() => {
@@ -167,13 +357,14 @@ export function AmbientCausalOverlay({
       }
       // Avoid giant enclosing frames when regions are scattered randomly far apart
       if (maxX - minX > 1500 || maxY - minY > 1200) continue;
+      const minLabelW = g.label.length * 7 + 36;
       raw.push({
         id: g.id,
         label: g.label,
         tone: g.tone,
         x: minX - 14,
         y: minY - 22,
-        w: maxX - minX + 28,
+        w: Math.max(maxX - minX + 28, minLabelW),
         h: maxY - minY + 32,
       });
     }
@@ -185,13 +376,15 @@ export function AmbientCausalOverlay({
 
   // Compute ambient hover-triggered causal flow edges around focusId
   const wires = useMemo(() => {
-    if (!focusId || !boxes.has(focusId)) return [];
+    if (lens === "flow" || !focusId || !boxes.has(focusId)) return [];
     const targetBox = boxes.get(focusId)!;
     const focusRegion = page.regions.find((r) => r.id === focusId);
     if (!focusRegion) return [];
 
     const edges: {
       key: string;
+      fromId: string;
+      toId: string;
       from: Box;
       to: Box;
       dir: "up" | "down";
@@ -221,6 +414,8 @@ export function AmbientCausalOverlay({
       if (from) {
         edges.push({
           key: `up:${srcId}->${focusId}`,
+          fromId: srcId,
+          toId: focusId,
           from,
           to: targetBox,
           dir: "up",
@@ -247,6 +442,8 @@ export function AmbientCausalOverlay({
       if (driven) {
         edges.push({
           key: `dn:${focusId}->${r.id}`,
+          fromId: focusId,
+          toId: r.id,
           from: targetBox,
           to,
           dir: "down",
@@ -254,8 +451,16 @@ export function AmbientCausalOverlay({
       }
     }
 
-    return edges;
-  }, [focusId, boxes, page.regions, projection.statements]);
+    let bypassCount = 0;
+    return edges.map((e) => {
+      const horizOverlap =
+        Math.min(e.from.x + e.from.w, e.to.x + e.to.w) -
+        Math.max(e.from.x, e.to.x);
+      const rank = horizOverlap > -24 ? bypassCount++ : 0;
+      const route = routeWire(e.from, e.to, boxes, e.fromId, e.toId, rank);
+      return { ...e, route };
+    });
+  }, [lens, focusId, boxes, page.regions, projection.statements]);
 
   // Magnetic alignment hairlines while dragging any object near sibling baselines
   const snapGuides = useMemo(() => {
@@ -287,10 +492,8 @@ export function AmbientCausalOverlay({
       : undefined;
   }, [dragIds, boxes]);
 
-  if (!zones.length && !wires.length && !snapGuides) return null;
-
   return (
-    <div className="cs-ambient-layer" aria-hidden="true">
+    <div className="cs-ambient-layer" ref={layerRef} aria-hidden="true">
       {zones.map((z) => (
         <div
           key={z.id}
@@ -309,15 +512,7 @@ export function AmbientCausalOverlay({
       {(wires.length > 0 || snapGuides) && (
         <svg className="cs-ambient-svg">
           {wires.map((e) => {
-            const leftToRight = e.from.x + e.from.w / 2 <= e.to.x + e.to.w / 2;
-            const x1 = leftToRight ? e.from.x + e.from.w : e.from.x;
-            const y1 = e.from.y + e.from.h / 2;
-            const x2 = leftToRight ? e.to.x : e.to.x + e.to.w;
-            const y2 = e.to.y + e.to.h / 2;
-            const dx = Math.max(48, Math.abs(x2 - x1) * 0.45);
-            const c1x = leftToRight ? x1 + dx : x1 - dx;
-            const c2x = leftToRight ? x2 - dx : x2 + dx;
-            const d = `M${x1.toFixed(1)},${y1.toFixed(1)} C${c1x.toFixed(1)},${y1.toFixed(1)} ${c2x.toFixed(1)},${y2.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`;
+            const { d, x1, y1, x2, y2 } = e.route;
             return (
               <g key={e.key} className="cs-causal-wire" data-dir={e.dir}>
                 <path d={d} className="cs-causal-wire-glow" />
