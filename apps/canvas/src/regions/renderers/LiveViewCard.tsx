@@ -1,10 +1,30 @@
 import { CanvasSearch } from "./CanvasSearch";
-import { CanvasCrossoverCard } from "./CanvasCrossoverCard";
-import { CanvasMatrixCard } from "./CanvasMatrixCard";
-import { CanvasMissionCard } from "./CanvasMissionCard";
-import { CanvasBlueprintCard } from "./CanvasBlueprintCard";
 import "../styles/canvasComparison.css";
-import { useLayoutEffect, useRef, useState, useMemo } from "react";
+import {
+  lazy,
+  Suspense,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useMemo,
+} from "react";
+
+const CanvasCrossoverCard = lazy(() =>
+  import("./CanvasCrossoverCard").then((m) => ({
+    default: m.CanvasCrossoverCard,
+  })),
+);
+const CanvasMatrixCard = lazy(() =>
+  import("./CanvasMatrixCard").then((m) => ({ default: m.CanvasMatrixCard })),
+);
+const CanvasMissionCard = lazy(() =>
+  import("./CanvasMissionCard").then((m) => ({ default: m.CanvasMissionCard })),
+);
+const CanvasBlueprintCard = lazy(() =>
+  import("./CanvasBlueprintCard").then((m) => ({
+    default: m.CanvasBlueprintCard,
+  })),
+);
 import {
   ArrowDown,
   ArrowUp,
@@ -424,85 +444,99 @@ export function LiveViewCard({
       );
     if (panel.kind === "crossover")
       return (
-        <CanvasCrossoverCard
-          page={trialBase ?? page}
-          spec={panel.crossover}
-          onUpdateSpec={
-            readOnly
-              ? undefined
-              : (nextSpec) =>
-                  commit({
-                    ...view,
-                    panels: view.panels.map((p) =>
-                      p.id === panel.id ? { ...panel, crossover: nextSpec } : p,
-                    ),
-                  })
-          }
-        />
+        <Suspense
+          fallback={<div className="cs-loading">Loading crossover…</div>}
+        >
+          <CanvasCrossoverCard
+            page={trialBase ?? page}
+            spec={panel.crossover}
+            onUpdateSpec={
+              readOnly
+                ? undefined
+                : (nextSpec) =>
+                    commit({
+                      ...view,
+                      panels: view.panels.map((p) =>
+                        p.id === panel.id
+                          ? { ...panel, crossover: nextSpec }
+                          : p,
+                      ),
+                    })
+            }
+          />
+        </Suspense>
       );
     if (panel.kind === "matrix")
       return (
-        <CanvasMatrixCard
-          page={trialBase ?? page}
-          spec={panel.matrix}
-          onOverlayRows={
-            readOnly
-              ? undefined
-              : (crossover) =>
-                  commit({
-                    ...view,
-                    columns: Math.max(view.columns, 1),
-                    height: Math.max(view.height, 740),
-                    panels: [
-                      ...view.panels,
-                      {
-                        id: `panel-${crypto.randomUUID()}`,
-                        title: "Selected Architecture Crossover",
-                        kind: "crossover",
-                        crossover,
-                      },
-                    ],
-                  })
-          }
-        />
+        <Suspense fallback={<div className="cs-loading">Loading matrix…</div>}>
+          <CanvasMatrixCard
+            page={trialBase ?? page}
+            spec={panel.matrix}
+            onOverlayRows={
+              readOnly
+                ? undefined
+                : (crossover) =>
+                    commit({
+                      ...view,
+                      columns: Math.max(view.columns, 1),
+                      height: Math.max(view.height, 740),
+                      panels: [
+                        ...view.panels,
+                        {
+                          id: `panel-${crypto.randomUUID()}`,
+                          title: "Selected Architecture Crossover",
+                          kind: "crossover",
+                          crossover,
+                        },
+                      ],
+                    })
+            }
+          />
+        </Suspense>
       );
     if (panel.kind === "mission")
       return (
-        <CanvasMissionCard
-          page={trialBase ?? page}
-          spec={panel.mission}
-          onChangeSpec={
-            readOnly
-              ? undefined
-              : (nextMission) =>
-                  commit({
-                    ...view,
-                    panels: view.panels.map((p) =>
-                      p.id === panel.id
-                        ? { ...panel, mission: nextMission }
-                        : p,
-                    ),
-                  })
-          }
-        />
+        <Suspense fallback={<div className="cs-loading">Loading mission…</div>}>
+          <CanvasMissionCard
+            page={trialBase ?? page}
+            spec={panel.mission}
+            onChangeSpec={
+              readOnly
+                ? undefined
+                : (nextMission) =>
+                    commit({
+                      ...view,
+                      panels: view.panels.map((p) =>
+                        p.id === panel.id
+                          ? { ...panel, mission: nextMission }
+                          : p,
+                      ),
+                    })
+            }
+          />
+        </Suspense>
       );
     if (panel.kind === "blueprint")
       return (
-        <CanvasBlueprintCard
-          page={trialBase ?? page}
-          spec={panel.blueprint}
-          onChangeSpec={
-            readOnly
-              ? undefined
-              : (nextBp) =>
-                  commit({
-                    ...view,
-                    panels: view.panels.map((p) =>
-                      p.id === panel.id ? { ...panel, blueprint: nextBp } : p,
-                    ),
-                  })
-          }
-        />
+        <Suspense
+          fallback={<div className="cs-loading">Loading blueprint…</div>}
+        >
+          <CanvasBlueprintCard
+            page={trialBase ?? page}
+            spec={panel.blueprint}
+            onChangeSpec={
+              readOnly
+                ? undefined
+                : (nextBp) =>
+                    commit({
+                      ...view,
+                      panels: view.panels.map((p) =>
+                        p.id === panel.id ? { ...panel, blueprint: nextBp } : p,
+                      ),
+                    })
+            }
+          />
+        </Suspense>
       );
     const id = panel.source;
     if (panel.kind === "value")

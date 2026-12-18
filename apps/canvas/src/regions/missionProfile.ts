@@ -1,5 +1,6 @@
 import type { Quantity } from "../notebook/math.ts";
 import type { Page } from "./document.ts";
+import { responseQuantity } from "./responsePlot.ts";
 import {
   compileSizingClosures,
   convergeSizingClosures,
@@ -376,10 +377,23 @@ function solvePackElectrical(
 export function evaluateMissionProfile(
   page: Page,
   spec: MissionProfileSpec,
+  overrides?: Readonly<Record<string, number>>,
 ): MissionProfileEvaluation {
   const p = project(page);
   const compiled = compileSizingClosures(page, p);
   const closedLoop = compiled.length > 0;
+  const qOverrides: Record<string, Quantity> = {};
+  const overrideIds: string[] = [];
+  if (overrides) {
+    for (const [id, val] of Object.entries(overrides)) {
+      const st = p.statements.get(id);
+      const baseQ = responseQuantity(p, id);
+      if (st && baseQ && Number.isFinite(val)) {
+        qOverrides[st.name] = { ...baseQ, value: val };
+        overrideIds.push(id);
+      }
+    }
+  }
   const boundIds = [
     spec.massId,
     spec.payloadId,
@@ -389,15 +403,23 @@ export function evaluateMissionProfile(
     spec.cruisePowerId,
     spec.cruiseSpeedId,
     ...spec.segments.map((s) => s.powerId),
+    ...overrideIds,
     ...compiled.map((c) => c.loop.targetId),
   ].filter((id): id is string => !!id);
-  const values = closedLoop
+  const hasOverrides = overrideIds.length > 0;
+  const solvedValues = closedLoop
     ? convergeSizingClosures(
         compiled,
-        {},
+        qOverrides,
         worksheetProjection.studySolver(page, [...new Set(boundIds)]),
       ).result.values
-    : p.solved.values;
+    : hasOverrides
+      ? worksheetProjection.studySolver(page, [...new Set(boundIds)])(
+          qOverrides,
+        ).values
+      : p.solved.values;
+  const values = new Map(solvedValues);
+  for (const [name, q] of Object.entries(qOverrides)) values.set(name, q);
 
   const initialMassKg =
     readSiQuantity(p, values, spec.massId, "mass") ?? spec.initialMassKg ?? 150;

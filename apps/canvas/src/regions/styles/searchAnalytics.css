@@ -1384,3 +1384,55 @@
     }
   }
 }
+
+/* Lazy chunk placeholder */
+.cs-loading {
+  padding: 18px 12px;
+  font-size: 11px;
+  color: var(--canvas-muted);
+  text-align: center;
+}
+
+/* 60fps Live Cross-Card Probe Broadcast pill */
+.cs-live-trial-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--canvas-accent);
+  background: color-mix(in srgb, var(--canvas-accent) 16%, var(--canvas-bg));
+  border: 1px solid color-mix(in srgb, var(--canvas-accent) 55%, transparent);
+  white-space: nowrap;
+}
+
+/* In-Context "Fix Bottleneck" chips inside Blueprint & Mission alert bars */
+.cs-fix-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 2px;
+}
+.er-app .cs-fix-chip,
+.cs-fix-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 650;
+  cursor: pointer;
+  color: var(--canvas-warning);
+  background: color-mix(in srgb, var(--canvas-warning) 14%, var(--canvas-bg));
+  border: 1px solid color-mix(in srgb, var(--canvas-warning) 52%, transparent);
+  &:hover {
+    color: var(--canvas-bg);
+    background: var(--canvas-warning);
+    border-color: var(--canvas-warning);
+  }
+}

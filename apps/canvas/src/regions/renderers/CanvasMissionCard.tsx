@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import type { Page } from "../document";
 import {
   evaluateMissionProfile,
   type MissionProfileSpec,
 } from "../missionProfile";
+import { SearchActions } from "./CanvasSearch";
 
 type Props = {
   page: Page;
@@ -21,6 +22,8 @@ const fmtDist = (m: number) =>
   m >= 1852 ? `${(m / 1852).toFixed(1)} nmi` : `${Math.round(m)} m`;
 
 export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
+  const actions = useContext(SearchActions);
+  const liveTrial = actions?.liveTrial;
   const [selectedSeg, setSelectedSeg] = useState<string | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [traces, setTraces] = useState({
@@ -32,11 +35,14 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
 
   const evaluation = useMemo(() => {
     try {
-      return { data: evaluateMissionProfile(page, spec), error: "" };
+      return {
+        data: evaluateMissionProfile(page, spec, liveTrial?.inputs),
+        error: "",
+      };
     } catch (e) {
       return { data: null, error: (e as Error).message };
     }
-  }, [page, spec]);
+  }, [page, spec, liveTrial?.inputs]);
 
   if (!evaluation.data) {
     return (
@@ -135,6 +141,15 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
               ? "✓ Mission Pass"
               : `✗ ${data.violations.length} Limit Hit`}
           </span>
+          {liveTrial && (
+            <span
+              className="cs-live-trial-pill"
+              data-live-trial=""
+              title={`Previewing live probe from ${liveTrial.source}`}
+            >
+              ● Live trial
+            </span>
+          )}
           <span className="cs-mission-kpi">
             <b>{fmtTime(data.totalTimeS)}</b>
             {data.totalDistanceM > 0
@@ -488,7 +503,7 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
         </svg>
       </div>
 
-      {/* Limit violation banner */}
+      {/* Limit violation banner + In-context Bottleneck Fix Chip */}
       {data.violations.length > 0 && (
         <div className="cs-mission-alerts" role="alert">
           {data.violations.slice(0, 3).map((v, idx) => (
@@ -496,6 +511,17 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
               <strong>{v.kind.toUpperCase()}:</strong> {v.message}
             </div>
           ))}
+          {onChangeSpec && spec.energyStore === "battery" && (
+            <div className="cs-fix-strip">
+              <button
+                type="button"
+                className="cs-fix-chip"
+                onClick={() => setStore("hybrid")}
+              >
+                ⚡ Fix: Switch to Series Hybrid
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

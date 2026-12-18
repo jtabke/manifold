@@ -33,6 +33,8 @@ type Props = {
   onAddBlueprint: () => void;
   onTidyCanvas: () => void;
   onExportBrief: () => void;
+  hasCsvDataset?: boolean;
+  onCreateCsvCurve?: () => void;
 };
 
 /** Blender-style Shift+A / "/" cursor-anchored fuzzy spatial add palette.
@@ -50,6 +52,8 @@ export function SpatialAddPalette({
   onAddBlueprint,
   onTidyCanvas,
   onExportBrief,
+  hasCsvDataset,
+  onCreateCsvCurve,
 }: Props) {
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
@@ -113,6 +117,20 @@ export function SpatialAddPalette({
           "mission timeline transient segment hover cruise drop voltage thermal soc",
         run: onAddMission,
       },
+      ...(hasCsvDataset && onCreateCsvCurve
+        ? [
+            {
+              id: "canvas:csv-curve",
+              label: "CSV Datasheet → Compiled interp() Curve",
+              category: "Canvas" as const,
+              detail:
+                "Fit an imported CSV table into a units-checked compiled interp() equation (≤12 knots)",
+              keywords:
+                "csv table datasheet interp curve lookup fit motor propeller battery",
+              run: onCreateCsvCurve,
+            },
+          ]
+        : []),
       {
         id: "canvas:tidy",
         label: "Tidy Canvas Zones",
@@ -140,6 +158,8 @@ export function SpatialAddPalette({
       onAddMission,
       onTidyCanvas,
       onExportBrief,
+      hasCsvDataset,
+      onCreateCsvCurve,
     ],
   );
 

@@ -16,7 +16,6 @@ import { FocusLauncher, type TrialDisplay } from "../renderers/FocusTrial";
 import "../styles/focusWorkspace.css";
 import "../styles/documentBar.css";
 import { saveDiscovery, removeDiscovery } from "../savedDiscovery";
-import { ArchitectureSearchDialog } from "../renderers/ArchitectureSearchDialog";
 import { lastStudy } from "../renderers/liveBranchMemory";
 import type { LiveRequest } from "../liveDesign";
 import type { EngineeringProblem } from "../engineeringProblems";
@@ -27,12 +26,7 @@ import {
   type BranchPeel,
 } from "../renderers/CanvasSpatialHud";
 import { TacticalHud, type CanvasLens } from "../renderers/TacticalHud";
-import {
-  LiveDesign,
-  type LiveAttention,
-  type LiveControls,
-} from "../renderers/LiveDesign";
-import { DesignExplorer } from "../renderers/DesignExplorer";
+import type { LiveAttention, LiveControls } from "../renderers/LiveDesign";
 import {
   saveEngineeringProblem,
   removeEngineeringProblem,
@@ -156,7 +150,6 @@ import {
   useRef,
   useState,
 } from "react";
-import CalculationHistory from "../renderers/CalculationHistory";
 import { OrganizeWorkspaceDialog } from "../renderers/OrganizeWorkspaceDialog";
 import { planWorkspace, type WorkspacePlan } from "../workspaceLayout";
 import CanvasCleanupDialog from "../renderers/CanvasCleanupDialog";
@@ -199,7 +192,8 @@ import {
   CanvasWireOverlay,
   usePortWireDrag,
 } from "../renderers/CanvasWireOverlay";
-import { SpatialAddPalette } from "../renderers/SpatialAddPalette";
+import { readCsv } from "../dataSources";
+import { populateStarterWorkbench } from "../starterWorkbenches";
 import { solveSizingClosure, type SizingClosureResult } from "../sizingClosure";
 import { responseQuantity, sameResponseUnits } from "../responsePlot";
 import {
@@ -313,7 +307,6 @@ import {
   WorkspaceModes,
   useWorksheetDensity,
 } from "../renderers/WorkspaceModes";
-import { WorksheetPresentation } from "../renderers/WorksheetPresentation";
 import { CanvasInspector, ResultInspector } from "../renderers/CanvasInspector";
 import { CanvasComparison } from "../renderers/CanvasComparison";
 import { firstTab } from "../canvasTabs";
@@ -392,6 +385,37 @@ const KeyboardShortcuts = lazy(() =>
   import("../renderers/KeyboardShortcuts").then((m) => ({
     default: m.KeyboardShortcuts,
   })),
+);
+const SpatialAddPalette = lazy(() =>
+  import("../renderers/SpatialAddPalette").then((m) => ({
+    default: m.SpatialAddPalette,
+  })),
+);
+const StarterWorkbenches = lazy(() =>
+  import("../renderers/StarterWorkbenches").then((m) => ({
+    default: m.StarterWorkbenches,
+  })),
+);
+const ArchitectureSearchDialog = lazy(() =>
+  import("../renderers/ArchitectureSearchDialog").then((m) => ({
+    default: m.ArchitectureSearchDialog,
+  })),
+);
+const DesignExplorer = lazy(() =>
+  import("../renderers/DesignExplorer").then((m) => ({
+    default: m.DesignExplorer,
+  })),
+);
+const LiveDesign = lazy(() =>
+  import("../renderers/LiveDesign").then((m) => ({ default: m.LiveDesign })),
+);
+const WorksheetPresentation = lazy(() =>
+  import("../renderers/WorksheetPresentation").then((m) => ({
+    default: m.WorksheetPresentation,
+  })),
+);
+const CalculationHistory = lazy(
+  () => import("../renderers/CalculationHistory"),
 );
 
 export default function Regions({
@@ -566,6 +590,10 @@ export default function Regions({
   }>();
   const [seek, setSeek] = useState<SearchMetric>();
   const [canvasLink, setCanvasLink] = useState<CanvasLink>();
+  const [liveTrial, setLiveTrial] = useState<{
+    source: string;
+    inputs: Record<string, number>;
+  }>();
   const canvasProbes = useRef(new Map<string, CanvasLink>());
   const searches = useRef(new Map<string, Map<string, LiveAttention>>());
   const activePanel = useRef(new Map<string, string>());
@@ -827,6 +855,9 @@ export default function Regions({
   useLayoutEffect(() => {
     if (canvasLink && !linked) setCanvasLink(undefined);
   }, [canvasLink, linked]);
+  useEffect(() => {
+    if (!page.regions.length) setLiveTrial(undefined);
+  }, [page.regions.length, page.active]);
   const scrubFor = (id: string) => {
     const base = worksheetScrubFor(id);
     if (linked && base) return linked.controls.scrub(id, base);
@@ -2924,9 +2955,10 @@ export default function Regions({
           canvas.current.releasePointerCapture(gesture.pointerId);
         return;
       }
-      if (linked && !palette && !term && !active) {
+      if ((linked || liveTrial) && !palette && !term && !active) {
         event.preventDefault();
         setCanvasLink(undefined);
+        setLiveTrial(undefined);
         return;
       }
       if (valueTrace && !exploration && !palette) {
@@ -5987,103 +6019,107 @@ export default function Regions({
           />
         )}
         {liveArchitecture && live && (
-          <ArchitectureSearchDialog
-            page={live.page}
-            problem={liveArchitecture.problem}
-            stale={live.version !== acceptedDocument || live.page !== page}
-            unsaved
-            startStressed={liveArchitecture.stress}
-            close={() => compareArchitecture(undefined)}
-            save={(request) => {
-              guardLiveDesign();
-              session.atomic((staged) => staged.saveArchitecture(request));
-              compareArchitecture(undefined);
-              setLive(undefined);
-            }}
-          />
+          <Suspense fallback={null}>
+            <ArchitectureSearchDialog
+              page={live.page}
+              problem={liveArchitecture.problem}
+              stale={live.version !== acceptedDocument || live.page !== page}
+              unsaved
+              startStressed={liveArchitecture.stress}
+              close={() => compareArchitecture(undefined)}
+              save={(request) => {
+                guardLiveDesign();
+                session.atomic((staged) => staged.saveArchitecture(request));
+                compareArchitecture(undefined);
+                setLive(undefined);
+              }}
+            />
+          </Suspense>
         )}
         {explorer && (
-          <DesignExplorer
-            page={explorer.page}
-            live={(id) => {
-              openExplorer(undefined);
-              openLiveDesign(id);
-            }}
-            source={explorer.source}
-            selection={explorer.selection}
-            stale={acceptedDocument !== explorer.version}
-            close={() => openExplorer(undefined)}
-            commit={(action) => {
-              if (
-                session.document !== explorer.version ||
-                !beforeModelAction() ||
-                session.document !== explorer.version
-              )
-                throw Error("The worksheet changed. Reopen Design Explorer.");
-              const created = session.atomic((staged) => {
-                if (action.kind === "system") {
-                  staged.editEngineeringProblem({
-                    system: { problem: action.problem, spec: action.spec },
-                  });
-                  return;
-                }
-                if (action.kind === "architecture") {
-                  const { kind: _kind, ...request } = action;
-                  staged.saveArchitecture(request);
-                  return;
-                }
-                if (action.kind === "remove") {
-                  removeEngineeringProblem(staged, action.id);
-                  return;
-                }
-                if (action.kind === "problem") {
-                  const problem = saveEngineeringProblem(
-                    staged,
-                    action.settings,
-                  );
-                  if (action.copySystemFrom)
+          <Suspense fallback={null}>
+            <DesignExplorer
+              page={explorer.page}
+              live={(id) => {
+                openExplorer(undefined);
+                openLiveDesign(id);
+              }}
+              source={explorer.source}
+              selection={explorer.selection}
+              stale={acceptedDocument !== explorer.version}
+              close={() => openExplorer(undefined)}
+              commit={(action) => {
+                if (
+                  session.document !== explorer.version ||
+                  !beforeModelAction() ||
+                  session.document !== explorer.version
+                )
+                  throw Error("The worksheet changed. Reopen Design Explorer.");
+                const created = session.atomic((staged) => {
+                  if (action.kind === "system") {
                     staged.editEngineeringProblem({
-                      system: {
-                        problem,
-                        spec: systemGraph(staged.state, action.copySystemFrom)
-                          .spec,
-                      },
+                      system: { problem: action.problem, spec: action.spec },
                     });
-                  if (action.design && action.inputs)
-                    keepProblemDesign(
+                    return;
+                  }
+                  if (action.kind === "architecture") {
+                    const { kind: _kind, ...request } = action;
+                    staged.saveArchitecture(request);
+                    return;
+                  }
+                  if (action.kind === "remove") {
+                    removeEngineeringProblem(staged, action.id);
+                    return;
+                  }
+                  if (action.kind === "problem") {
+                    const problem = saveEngineeringProblem(
                       staged,
-                      problem,
-                      action.inputs,
-                      action.design,
-                      action.stress,
+                      action.settings,
                     );
-                  else if (action.design)
-                    keepProblemPoint(
-                      staged,
-                      problem,
-                      action.settings.space.selected!,
-                      action.design,
-                    );
-                  return;
+                    if (action.copySystemFrom)
+                      staged.editEngineeringProblem({
+                        system: {
+                          problem,
+                          spec: systemGraph(staged.state, action.copySystemFrom)
+                            .spec,
+                        },
+                      });
+                    if (action.design && action.inputs)
+                      keepProblemDesign(
+                        staged,
+                        problem,
+                        action.inputs,
+                        action.design,
+                        action.stress,
+                      );
+                    else if (action.design)
+                      keepProblemPoint(
+                        staged,
+                        problem,
+                        action.settings.space.selected!,
+                        action.design,
+                      );
+                    return;
+                  }
+                  const { target, space, design } = action;
+                  const id =
+                    typeof target === "string"
+                      ? target
+                      : staged.addPlot(target.output, target.input);
+                  setDesignSpace(staged, id, space);
+                  if (design)
+                    keepDesignPoint(staged, id, space.selected!, design);
+                  if (typeof target !== "string") return id;
+                });
+                if (created) {
+                  setCanvasSelection([created]);
+                  setSelected(created);
+                  revealAreaCanvas.current?.();
+                  requestAnimationFrame(() => revealCommandObject(created));
                 }
-                const { target, space, design } = action;
-                const id =
-                  typeof target === "string"
-                    ? target
-                    : staged.addPlot(target.output, target.input);
-                setDesignSpace(staged, id, space);
-                if (design)
-                  keepDesignPoint(staged, id, space.selected!, design);
-                if (typeof target !== "string") return id;
-              });
-              if (created) {
-                setCanvasSelection([created]);
-                setSelected(created);
-                revealAreaCanvas.current?.();
-                requestAnimationFrame(() => revealCommandObject(created));
-              }
-            }}
-          />
+              }}
+            />
+          </Suspense>
         )}
         {csvControls}
         <input
@@ -6624,129 +6660,135 @@ export default function Regions({
                     ? {
                         toggle: toggleLive,
                         panel: live && (
-                          <LiveDesign
-                            key={live.version.id + ":" + live.initial}
-                            draft={live.draft}
-                            placeSearch={(problem, live, view) =>
-                              placeSearch(problem, { live, view })
-                            }
-                            connect={connectLive}
-                            page={live.page}
-                            initial={live.initial}
-                            resume={live.resume}
-                            branchId={live.branchId}
-                            architectures={(problem, stress) =>
-                              compareArchitecture({ problem, stress })
-                            }
-                            askBranches={(objective) =>
-                              openAssistant(
-                                actionPointer.current ?? {
-                                  x: window.innerWidth / 2,
-                                  y: window.innerHeight / 2,
-                                },
-                                [
-                                  session.document.views.get(objective)
-                                    ?.reference.item ?? objective,
-                                ],
-                                "Which assumptions are limiting this Live design? Inspect the current trial, case overrides and search bounds. Propose independent branches that challenge different assumptions. Keep the source intact, preserve the requirements, and compare each trial under its own and the original cases. Flag any missing evidence.",
-                              )
-                            }
-                            editDiscovery={(
-                              study,
-                              request,
-                              edit,
-                              copySystemFrom,
-                            ) => {
-                              guardLiveDesign();
-                              let branchId: string | undefined;
-                              const initial = session.atomic((staged) => {
-                                const problem =
-                                  typeof study === "string"
-                                    ? study
-                                    : saveEngineeringProblem(staged, study);
-                                if (copySystemFrom)
-                                  staged.editEngineeringProblem({
-                                    system: {
+                          <Suspense fallback={null}>
+                            <LiveDesign
+                              key={live.version.id + ":" + live.initial}
+                              draft={live.draft}
+                              placeSearch={(problem, live, view) =>
+                                placeSearch(problem, { live, view })
+                              }
+                              connect={connectLive}
+                              page={live.page}
+                              initial={live.initial}
+                              resume={live.resume}
+                              branchId={live.branchId}
+                              architectures={(problem, stress) =>
+                                compareArchitecture({ problem, stress })
+                              }
+                              askBranches={(objective) =>
+                                openAssistant(
+                                  actionPointer.current ?? {
+                                    x: window.innerWidth / 2,
+                                    y: window.innerHeight / 2,
+                                  },
+                                  [
+                                    session.document.views.get(objective)
+                                      ?.reference.item ?? objective,
+                                  ],
+                                  "Which assumptions are limiting this Live design? Inspect the current trial, case overrides and search bounds. Propose independent branches that challenge different assumptions. Keep the source intact, preserve the requirements, and compare each trial under its own and the original cases. Flag any missing evidence.",
+                                )
+                              }
+                              editDiscovery={(
+                                study,
+                                request,
+                                edit,
+                                copySystemFrom,
+                              ) => {
+                                guardLiveDesign();
+                                let branchId: string | undefined;
+                                const initial = session.atomic((staged) => {
+                                  const problem =
+                                    typeof study === "string"
+                                      ? study
+                                      : saveEngineeringProblem(staged, study);
+                                  if (copySystemFrom)
+                                    staged.editEngineeringProblem({
+                                      system: {
+                                        problem,
+                                        spec: systemGraph(
+                                          staged.state,
+                                          copySystemFrom,
+                                        ).spec,
+                                      },
+                                    });
+                                  if ("remove" in edit)
+                                    removeDiscovery(
+                                      staged,
                                       problem,
-                                      spec: systemGraph(
-                                        staged.state,
-                                        copySystemFrom,
-                                      ).spec,
-                                    },
-                                  });
-                                if ("remove" in edit)
-                                  removeDiscovery(staged, problem, edit.remove);
-                                else
-                                  branchId = saveDiscovery(staged, {
-                                    problem,
-                                    live: request,
-                                    ...edit,
-                                  });
-                                return problem;
-                              });
-                              setLive({
-                                page: session.state,
-                                version: session.document,
-                                initial,
-                                resume: request,
-                                branchId,
-                              });
-                              setMessage(
-                                "remove" in edit
-                                  ? "Removed discovery."
-                                  : "Saved discovery.",
-                              );
-                            }}
-                            attention={liveAttention}
-                            showInputs={showLiveInputs}
-                            close={() => setLive(undefined)}
-                            stale={
-                              live.version !== acceptedDocument ||
-                              live.page !== page
-                            }
-                            refresh={(id) =>
-                              openLiveDesign(
-                                id,
-                                live.draft?.id === id ? id : undefined,
-                              )
-                            }
-                            tryDesign={(inputs, goal) => {
-                              guardLiveDesign();
-                              const points = Object.entries(inputs).map(
-                                ([input, value]) => ({ input, value }),
-                              );
-                              trialFromProbe(points);
-                              setTrialDisplay({
-                                input: points[0].input,
-                                output: goal,
-                              });
-                              setSelectionDetail(undefined);
-                              setLive(undefined);
-                            }}
-                            keep={(study, design) => {
-                              guardLiveDesign();
-                              session.atomic((staged) => {
-                                const problem =
-                                  typeof study === "string"
-                                    ? study
-                                    : saveEngineeringProblem(staged, study);
-                                if (design)
-                                  keepProblemDesign(
-                                    staged,
-                                    problem,
-                                    design.inputs,
-                                    design.name,
-                                    design.stress,
-                                  );
-                              });
-                              setLive(undefined);
-                              setMessage(
-                                design
-                                  ? "Saved " + design.name + " as a design."
-                                  : "Saved study.",
-                              );
-                            }}
-                          />
+                                      edit.remove,
+                                    );
+                                  else
+                                    branchId = saveDiscovery(staged, {
+                                      problem,
+                                      live: request,
+                                      ...edit,
+                                    });
+                                  return problem;
+                                });
+                                setLive({
+                                  page: session.state,
+                                  version: session.document,
+                                  initial,
+                                  resume: request,
+                                  branchId,
+                                });
+                                setMessage(
+                                  "remove" in edit
+                                    ? "Removed discovery."
+                                    : "Saved discovery.",
+                                );
+                              }}
+                              attention={liveAttention}
+                              showInputs={showLiveInputs}
+                              close={() => setLive(undefined)}
+                              stale={
+                                live.version !== acceptedDocument ||
+                                live.page !== page
+                              }
+                              refresh={(id) =>
+                                openLiveDesign(
+                                  id,
+                                  live.draft?.id === id ? id : undefined,
+                                )
+                              }
+                              tryDesign={(inputs, goal) => {
+                                guardLiveDesign();
+                                const points = Object.entries(inputs).map(
+                                  ([input, value]) => ({ input, value }),
+                                );
+                                trialFromProbe(points);
+                                setTrialDisplay({
+                                  input: points[0].input,
+                                  output: goal,
+                                });
+                                setSelectionDetail(undefined);
+                                setLive(undefined);
+                              }}
+                              keep={(study, design) => {
+                                guardLiveDesign();
+                                session.atomic((staged) => {
+                                  const problem =
+                                    typeof study === "string"
+                                      ? study
+                                      : saveEngineeringProblem(staged, study);
+                                  if (design)
+                                    keepProblemDesign(
+                                      staged,
+                                      problem,
+                                      design.inputs,
+                                      design.name,
+                                      design.stress,
+                                    );
+                                });
+                                setLive(undefined);
+                                setMessage(
+                                  design
+                                    ? "Saved " + design.name + " as a design."
+                                    : "Saved study.",
+                                );
+                              }}
+                            />
+                          </Suspense>
                         ),
                       }
                     : undefined
@@ -6830,6 +6872,12 @@ export default function Regions({
                     arrived: () => setSeek(undefined),
                     link: linked,
                     setLink: canLink ? setCanvasLink : undefined,
+                    liveTrial:
+                      liveTrial ??
+                      (linked
+                        ? { source: linked.name, inputs: linked.inputs }
+                        : undefined),
+                    broadcastTrial: setLiveTrial,
                     ask: (regionId, prompt) =>
                       openAssistant(
                         actionPointer.current ?? {
@@ -10390,167 +10438,261 @@ export default function Regions({
           </aside>
         )}
         <CanvasWireOverlay wireDrag={wireDrag} />
-        <SpatialAddPalette
-          open={addPalette.open}
-          at={addPalette.at}
-          onClose={() => setAddPalette((p) => ({ ...p, open: false }))}
-          onAddEquation={(text) => {
-            const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
-            const id = session.create(pt, hierarchy.scope);
-            const res = session.write(id, text);
-            setSelected(id);
-            if (!res.ok) setMessage(res.error || "Check equation syntax.");
-          }}
-          onAddPhysicsBlock={(templateId) => {
-            try {
-              const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
-              const res = session.instantiatePhysicsBlock({
-                templateId,
-                at: pt,
-              });
-              setSelected(res.modelId);
-              setMessage(
-                `Placed scoped block "${res.name}" (${res.prefix}_*). Drag output ● to wire.`,
-              );
-            } catch (err) {
-              setMessage((err as Error).message);
-            }
-          }}
-          onAddBlueprint={() => {
-            try {
-              const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
-              const id = session.createLiveView(
-                {
-                  title: "Parametric 2D Blueprint",
-                  width: 580,
-                  height: 390,
-                  columns: 1,
-                  panels: [
-                    {
-                      id: `panel-${crypto.randomUUID()}`,
-                      title: "Top-Down CAD Envelope",
-                      kind: "blueprint",
-                      blueprint: buildDefaultBlueprintSpec(page),
+        {!page.regions.length &&
+          !page.models?.length &&
+          !page.plots.length &&
+          !editing &&
+          !dashboard &&
+          !presenting &&
+          !systemActive &&
+          !agentPreview &&
+          !live &&
+          !explorer && (
+            <Suspense fallback={null}>
+              <StarterWorkbenches
+                onSelect={(id) => {
+                  try {
+                    const summary = populateStarterWorkbench(session, id);
+                    setMessage(
+                      `Loaded ${summary}. Undo restores the blank canvas.`,
+                    );
+                  } catch (err) {
+                    setMessage((err as Error).message);
+                  }
+                }}
+                onOpenPalette={() =>
+                  setAddPalette({
+                    open: true,
+                    at: {
+                      x: Math.round(window.innerWidth / 2),
+                      y: Math.round(window.innerHeight / 2 - 40),
                     },
-                  ],
-                },
-                pt,
-                hierarchy.scope,
-              );
-              setSelected(id);
-              setMessage("Placed live Parametric 2D Blueprint.");
-            } catch (err) {
-              setMessage((err as Error).message);
-            }
-          }}
-          onAddMatrix={() => {
-            const firstProb = page.problems?.[0]?.id;
-            if (!firstProb) {
-              setMessage("Save a study first to build a Decision Matrix.");
-              return;
-            }
-            try {
-              const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
-              const id = session.createLiveView(
-                {
-                  title: "Executive Decision Matrix",
-                  width: 780,
-                  height: 440,
-                  columns: 1,
-                  panels: [
+                  })
+                }
+              />
+            </Suspense>
+          )}
+        {addPalette.open && (
+          <Suspense fallback={null}>
+            <SpatialAddPalette
+              open={addPalette.open}
+              at={addPalette.at}
+              onClose={() => setAddPalette((p) => ({ ...p, open: false }))}
+              hasCsvDataset={page.regions.some((r) => !!r.data)}
+              onCreateCsvCurve={() => {
+                const ds = page.regions.find((r) => !!r.data);
+                if (!ds?.data) {
+                  setMessage("Import a CSV datasheet first.");
+                  return;
+                }
+                const table = readCsv(ds.data);
+                const numericCols = table.headers
+                  .map((_, ci) => ci)
+                  .filter((ci) => {
+                    let count = 0;
+                    for (const row of table.rows) {
+                      if (
+                        /^[-+]?(?:\d+\.?\d*|\.\d+)/.test((row[ci] ?? "").trim())
+                      )
+                        count++;
+                    }
+                    return count >= 2;
+                  });
+                if (numericCols.length < 2) {
+                  setMessage("CSV needs at least 2 numeric columns.");
+                  return;
+                }
+                const inputReg = page.regions.find((r) => {
+                  const st = accepted.statements.get(r.id);
+                  return (
+                    st &&
+                    !st.anonymous &&
+                    accepted.kinds[r.id] === "quantity" &&
+                    responseQuantity(accepted, r.id)
+                  );
+                });
+                if (!inputReg) {
+                  setMessage(
+                    "Define a numeric input variable first (e.g. x = 10).",
+                  );
+                  return;
+                }
+                try {
+                  const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
+                  const res = session.createCurveFromCsv({
+                    datasetId: ds.id,
+                    xColumn: numericCols[0],
+                    yColumn: numericCols[1],
+                    inputId: inputReg.id,
+                    at: pt,
+                  });
+                  setSelected(res.regionId);
+                  setMessage(
+                    `Created compiled ${res.outputName} = interp(...) with ${res.knotCount} knots.`,
+                  );
+                } catch (err) {
+                  setMessage((err as Error).message);
+                }
+              }}
+              onAddEquation={(text) => {
+                const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
+                const id = session.create(pt, hierarchy.scope);
+                const res = session.write(id, text);
+                setSelected(id);
+                if (!res.ok) setMessage(res.error || "Check equation syntax.");
+              }}
+              onAddPhysicsBlock={(templateId) => {
+                try {
+                  const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
+                  const res = session.instantiatePhysicsBlock({
+                    templateId,
+                    at: pt,
+                  });
+                  setSelected(res.modelId);
+                  setMessage(
+                    `Placed scoped block "${res.name}" (${res.prefix}_*). Drag output ● to wire.`,
+                  );
+                } catch (err) {
+                  setMessage((err as Error).message);
+                }
+              }}
+              onAddBlueprint={() => {
+                try {
+                  const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
+                  const id = session.createLiveView(
                     {
-                      id: `panel-${crypto.randomUUID()}`,
-                      title: "All Candidate Architectures",
-                      kind: "matrix",
-                      matrix: {
-                        problemId: firstProb,
-                        includeStudies: true,
-                        includeVariants: true,
-                        includeCatalog: true,
-                      },
+                      title: "Parametric 2D Blueprint",
+                      width: 580,
+                      height: 390,
+                      columns: 1,
+                      panels: [
+                        {
+                          id: `panel-${crypto.randomUUID()}`,
+                          title: "Top-Down CAD Envelope",
+                          kind: "blueprint",
+                          blueprint: buildDefaultBlueprintSpec(page),
+                        },
+                      ],
                     },
-                  ],
-                },
-                pt,
-                hierarchy.scope,
-              );
-              setSelected(id);
-              setMessage("Placed live Executive Decision Matrix.");
-            } catch (err) {
-              setMessage((err as Error).message);
-            }
-          }}
-          onAddCrossover={() => {
-            const spec = buildDefaultCrossoverSpec(page);
-            if (!spec) {
-              setMessage(
-                "Add 2+ studies or subsystem variants to plot a crossover.",
-              );
-              return;
-            }
-            try {
-              const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
-              const id = session.createLiveView(
-                {
-                  title: "Architecture Crossover",
-                  width: 630,
-                  height: 410,
-                  columns: 1,
-                  panels: [
+                    pt,
+                    hierarchy.scope,
+                  );
+                  setSelected(id);
+                  setMessage("Placed live Parametric 2D Blueprint.");
+                } catch (err) {
+                  setMessage((err as Error).message);
+                }
+              }}
+              onAddMatrix={() => {
+                const firstProb = page.problems?.[0]?.id;
+                if (!firstProb) {
+                  setMessage("Save a study first to build a Decision Matrix.");
+                  return;
+                }
+                try {
+                  const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
+                  const id = session.createLiveView(
                     {
-                      id: `panel-${crypto.randomUUID()}`,
+                      title: "Executive Decision Matrix",
+                      width: 780,
+                      height: 440,
+                      columns: 1,
+                      panels: [
+                        {
+                          id: `panel-${crypto.randomUUID()}`,
+                          title: "All Candidate Architectures",
+                          kind: "matrix",
+                          matrix: {
+                            problemId: firstProb,
+                            includeStudies: true,
+                            includeVariants: true,
+                            includeCatalog: true,
+                          },
+                        },
+                      ],
+                    },
+                    pt,
+                    hierarchy.scope,
+                  );
+                  setSelected(id);
+                  setMessage("Placed live Executive Decision Matrix.");
+                } catch (err) {
+                  setMessage((err as Error).message);
+                }
+              }}
+              onAddCrossover={() => {
+                const spec = buildDefaultCrossoverSpec(page);
+                if (!spec) {
+                  setMessage(
+                    "Add 2+ studies or subsystem variants to plot a crossover.",
+                  );
+                  return;
+                }
+                try {
+                  const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
+                  const id = session.createLiveView(
+                    {
                       title: "Architecture Crossover",
-                      kind: "crossover",
-                      crossover: spec,
+                      width: 630,
+                      height: 410,
+                      columns: 1,
+                      panels: [
+                        {
+                          id: `panel-${crypto.randomUUID()}`,
+                          title: "Architecture Crossover",
+                          kind: "crossover",
+                          crossover: spec,
+                        },
+                      ],
                     },
-                  ],
-                },
-                pt,
-                hierarchy.scope,
-              );
-              setSelected(id);
-              setMessage("Placed live multi-architecture crossover curve.");
-            } catch (err) {
-              setMessage((err as Error).message);
-            }
-          }}
-          onAddMission={() => {
-            try {
-              const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
-              const id = session.createLiveView(
-                {
-                  title: "Chained Mission Profile",
-                  width: 860,
-                  height: 455,
-                  columns: 1,
-                  panels: [
+                    pt,
+                    hierarchy.scope,
+                  );
+                  setSelected(id);
+                  setMessage("Placed live multi-architecture crossover curve.");
+                } catch (err) {
+                  setMessage((err as Error).message);
+                }
+              }}
+              onAddMission={() => {
+                try {
+                  const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
+                  const id = session.createLiveView(
                     {
-                      id: `panel-${crypto.randomUUID()}`,
-                      title: "Multi-Segment Transient Physics",
-                      kind: "mission",
-                      mission: buildDefaultMissionSpec(page),
+                      title: "Chained Mission Profile",
+                      width: 860,
+                      height: 455,
+                      columns: 1,
+                      panels: [
+                        {
+                          id: `panel-${crypto.randomUUID()}`,
+                          title: "Multi-Segment Transient Physics",
+                          kind: "mission",
+                          mission: buildDefaultMissionSpec(page),
+                        },
+                      ],
                     },
-                  ],
-                },
-                pt,
-                hierarchy.scope,
-              );
-              setSelected(id);
-              setMessage("Placed live Chained Mission Timeline.");
-            } catch (err) {
-              setMessage((err as Error).message);
-            }
-          }}
-          onTidyCanvas={() => {
-            const res = session.tidyCanvas();
-            setMessage(
-              res.movedCount > 0
-                ? `Tidied ${res.movedCount} canvas items into non-overlapping zones.`
-                : "Canvas zones are already tidy.",
-            );
-          }}
-          onExportBrief={downloadDesignBrief}
-        />
+                    pt,
+                    hierarchy.scope,
+                  );
+                  setSelected(id);
+                  setMessage("Placed live Chained Mission Timeline.");
+                } catch (err) {
+                  setMessage((err as Error).message);
+                }
+              }}
+              onTidyCanvas={() => {
+                const res = session.tidyCanvas();
+                setMessage(
+                  res.movedCount > 0
+                    ? `Tidied ${res.movedCount} canvas items into non-overlapping zones.`
+                    : "Canvas zones are already tidy.",
+                );
+              }}
+              onExportBrief={downloadDesignBrief}
+            />
+          </Suspense>
+        )}
         {(message || visibleFileNotice) && (
           <div
             className={`er-message${feedback.transient ? " er-message-transient" : ""}`}
@@ -10690,14 +10832,16 @@ export default function Regions({
           />
         )}
         {presenting && (
-          <WorksheetPresentation
-            page={page}
-            projection={accepted}
-            drawing={spatial.drawing}
-            groups={spatial.scene.groups}
-            title={title}
-            close={() => setPresenting(false)}
-          />
+          <Suspense fallback={null}>
+            <WorksheetPresentation
+              page={page}
+              projection={accepted}
+              drawing={spatial.drawing}
+              groups={spatial.scene.groups}
+              title={title}
+              close={() => setPresenting(false)}
+            />
+          </Suspense>
         )}
         {calculationEdit && (
           <CalculationEditor
@@ -10748,10 +10892,12 @@ export default function Regions({
           />
         )}
         {history && (
-          <CalculationHistory
-            session={session}
-            close={() => setHistory(false)}
-          />
+          <Suspense fallback={null}>
+            <CalculationHistory
+              session={session}
+              close={() => setHistory(false)}
+            />
+          </Suspense>
         )}
         {shortcutsOpen && (
           <Suspense fallback={null}>

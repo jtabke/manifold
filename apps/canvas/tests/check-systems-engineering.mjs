@@ -6,6 +6,11 @@ import {
 } from "../src/regions/architectureTrade.ts";
 import { buildDesignBriefHtml } from "../src/regions/designBriefExport.ts";
 import { evaluateMissionProfile } from "../src/regions/missionProfile.ts";
+import { evaluateBlueprint } from "../src/regions/parametricBlueprint.ts";
+import {
+  STARTER_WORKBENCHES,
+  populateStarterWorkbench,
+} from "../src/regions/starterWorkbenches.ts";
 import { compileDagKernel } from "../src/regions/compiledKernel.ts";
 import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
 import { createCanvasAssistant } from "../src/regions/assistant.ts";
@@ -945,6 +950,197 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   assistant.end("bp");
 }
 
+// ============================================================================
+// 8. Live Cross-Card Probe Overrides, CSV -> Compiled interp() & Starter Gallery
+// ============================================================================
+{
+  const session = new RegionSession();
+  const assistant = createCanvasAssistant(session);
+  assistant.begin("csvcurve");
+  const call = (tool, args = {}) => assistant.tool("csvcurve", tool, args);
+
+  // Discover createCurveFromCsv in Agent capabilities
+  const caps = call("capabilities");
+  const ops = caps.editSchema.properties.edits.items.oneOf.map(
+    (item) => item.properties.operation.const,
+  );
+  assert(
+    ops.includes("createCurveFromCsv"),
+    "Expected createCurveFromCsv in agent capabilities",
+  );
+
+  // Import a 24-row manufacturer propeller efficiency datasheet CSV
+  const rows = ["Speed (m/s),Efficiency,Thrust (N)"];
+  for (let i = 0; i < 24; i++) {
+    const v = 4 + i * 2; // 4..50 m/s
+    const eta = 0.86 - 0.0005 * (v - 24) ** 2;
+    const thrust = Math.max(10, 420 - 6.5 * v);
+    rows.push(`${v},${eta.toFixed(4)},${thrust.toFixed(1)}`);
+  }
+  const dsId = session.importData("prop_curve.csv", rows.join("\n"), {
+    x: 40,
+    y: 40,
+  });
+  const vId = session.create({ x: 40, y: 380 });
+  assert.equal(session.write(vId, "v_air = 24 m/s").ok, true);
+
+  // Convert CSV datasheet -> Douglas-Peucker decimated (<=10 knots) compiled interp() curve via Agent!
+  const prep = call("prepare_edit", {
+    explanation: "Convert manufacturer CSV into compiled interp() curve",
+    batch: {
+      expectedDocumentId: session.document.id,
+      edits: [
+        {
+          operation: "createCurveFromCsv",
+          as: "etaCurve",
+          datasetId: dsId,
+          xColumn: "Speed (m/s)",
+          yColumn: "Efficiency",
+          inputId: vId,
+          outputName: "eta_prop",
+          maxKnots: 10,
+        },
+      ],
+    },
+  });
+  assistant.apply(prep.id);
+
+  const p = project(session.state);
+  const etaRegion = session.state.regions.find((r) =>
+    r.text.startsWith("eta_prop = interp("),
+  );
+  assert(etaRegion, "Expected eta_prop = interp(...) region");
+  assert(
+    !p.errors.has(etaRegion.id),
+    "Generated interp() curve must evaluate cleanly",
+  );
+  const etaVal = p.solved.values.get("eta_prop").value;
+  assert(
+    Math.abs(etaVal - 0.86) < 0.005,
+    `Expected eta_prop ~0.86 at 24 m/s, got ${etaVal}`,
+  );
+  // Count knots: interp(v_air, x1, y1, ...) has 1 + 2*k comma-separated args
+  const commaCount = (etaRegion.text.match(/,/g) ?? []).length;
+  const knotCount = commaCount / 2;
+  assert.equal(knotCount, 10, `Expected decimated 10 knots, got ${knotCount}`);
+
+  // Verify compiled Float64 DAG kernel + exact analytical derivative on CSV-generated curve
+  const kernel = compileDagKernel(session.state, [vId], [etaRegion.id]);
+  assert(kernel, "Compiled kernel must compile CSV-generated interp() curve");
+  const g16 = kernel.gradient({ [vId]: 16 }, etaRegion.id, [vId]);
+  assert(
+    g16.partials[vId] > 0,
+    "Slope at 16 m/s (left of peak 24 m/s) must be positive",
+  );
+  const g36 = kernel.gradient({ [vId]: 36 }, etaRegion.id, [vId]);
+  assert(
+    g36.partials[vId] < 0,
+    "Slope at 36 m/s (right of peak 24 m/s) must be negative",
+  );
+
+  // Reject identical X and Y columns cleanly
+  assert.throws(() =>
+    call("prepare_edit", {
+      explanation: "Reject identical columns",
+      batch: {
+        expectedDocumentId: session.document.id,
+        edits: [
+          {
+            operation: "createCurveFromCsv",
+            datasetId: dsId,
+            xColumn: 0,
+            yColumn: 0,
+            inputId: vId,
+          },
+        ],
+      },
+    }),
+  );
+
+  // Live Cross-Card Probe Overrides on Blueprint & Mission (non-mutating!)
+  const disk = session.create({ x: 40, y: 450 });
+  assert.equal(session.write(disk, "disk_area = 8.5 m^2").ok, true);
+  const pHov = session.create({ x: 40, y: 520 });
+  assert.equal(session.write(pHov, "p_hov = 20 kW").ok, true);
+  const pCr = session.create({ x: 40, y: 590 });
+  assert.equal(session.write(pCr, "p_cr = 12 kW").ok, true);
+  const ePack = session.create({ x: 40, y: 660 });
+  assert.equal(session.write(ePack, "e_pack = 10 kWh").ok, true);
+
+  const bpSpec = {
+    preset: "aircraft-top",
+    diskAreaId: disk,
+    rotorCount: 2,
+    boxWidthM: 6.2,
+    boxLengthM: 3.8,
+  };
+  assert.equal(evaluateBlueprint(session.state, bpSpec).pass, true);
+  const bpOverride = evaluateBlueprint(session.state, bpSpec, { [disk]: 28 });
+  assert.equal(
+    bpOverride.pass,
+    false,
+    "Live override disk_area=28 must fail geometry check",
+  );
+  assert.equal(
+    evaluateBlueprint(session.state, bpSpec).pass,
+    true,
+    "Live override must NOT mutate underlying page",
+  );
+
+  const missionSpec = {
+    energyStore: "battery",
+    hoverPowerId: pHov,
+    cruisePowerId: pCr,
+    capacityWhId: ePack,
+    segments: [
+      { id: "s1", name: "Hover", kind: "hover", durationS: 480 },
+      { id: "s2", name: "Cruise", kind: "cruise", durationS: 1200 },
+    ],
+  };
+  const mBase = evaluateMissionProfile(session.state, missionSpec);
+  assert.equal(mBase.pass, true);
+  const mLive = evaluateMissionProfile(session.state, missionSpec, {
+    [pCr]: 45_000, // 45 kW cruise drains 10 kWh pack below reserve!
+  });
+  assert.equal(
+    mLive.pass,
+    false,
+    "Live override p_cr=45kW must trigger battery limit",
+  );
+  assert(mLive.minSocPct < mBase.minSocPct);
+
+  assistant.end("csvcurve");
+
+  // Starter Workbench Gallery: all 3 templates load with 0 errors and Undo cleanly!
+  for (const starter of STARTER_WORKBENCHES) {
+    const s = new RegionSession();
+    const label = populateStarterWorkbench(s, starter.id);
+    assert(label.length > 0);
+    const proj = project(s.state);
+    assert.equal(
+      proj.errors.size,
+      0,
+      `Starter "${starter.id}" had equation errors: ${[...proj.errors.values()].join("; ")}`,
+    );
+    assert(
+      (s.state.models?.length ?? 0) >= 2,
+      `Starter "${starter.id}" must instantiate at least 2 scoped physics blocks`,
+    );
+    if (starter.id !== "rocket-stages") {
+      assert(
+        s.state.regions.some((r) => !!r.liveView),
+        `Starter "${starter.id}" must include live visualization cards`,
+      );
+    }
+    s.undo();
+    assert.equal(
+      s.state.regions.length,
+      0,
+      `Single Undo on starter "${starter.id}" must restore blank canvas`,
+    );
+  }
+}
+
 console.log(
-  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, scoped physics block library, side-by-side duplication, auto-tidy, compiled Monte Carlo yield, empirical interp/clamp curves, parametric 2D blueprint, and full agent parity).",
+  "Systems engineering checks passed (closed-loop sizing, snowball divergence, polymorphic subsystem variants, budget breakdown, crossover sweep, decision matrix, chained mission timeline, HTML design brief export, scoped physics block library, side-by-side duplication, auto-tidy, compiled Monte Carlo yield, empirical interp/clamp curves, parametric 2D blueprint, live probe broadcast overrides, CSV-to-interp generator, starter workbenches, and full agent parity).",
 );

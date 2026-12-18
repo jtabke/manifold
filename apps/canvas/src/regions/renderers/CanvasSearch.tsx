@@ -76,6 +76,11 @@ export const SearchActions = createContext<
       arrived: () => void;
       link?: CanvasLink;
       setLink?: React.Dispatch<React.SetStateAction<CanvasLink | undefined>>;
+      liveTrial?: { source: string; inputs: Record<string, number> };
+      broadcastTrial?: (trial?: {
+        source: string;
+        inputs: Record<string, number>;
+      }) => void;
       ask?: (region: string, prompt: string) => void;
       commit: (edit: SearchEdit) => void;
       inspect: (
@@ -178,7 +183,13 @@ function Experiment({
   stale: boolean;
 }) {
   const actions = useContext(SearchActions);
-  const [request, set] = useState(live);
+  const [request, setRequest] = useState(live);
+  const set = (next: LiveRequest) => {
+    setRequest(next);
+    if (next.inputs !== request.inputs) {
+      actions?.broadcastTrial?.({ source: problem.name, inputs: next.inputs });
+    }
+  };
   const [view, frame] = useState(initial);
   const [adjusting, adjust] = useState<string>();
   const [drivers, open] = useState<string>();
@@ -1264,9 +1275,9 @@ function Experiment({
             overlayEnvelope={comparison.overlayEnvelope}
             better={direction === 1 ? "higher" : "lower"}
             scoreUnit={goal.unit}
-            move={(a, b) =>
-              set({ ...request, inputs: { ...inputs, [x.id]: a, [y.id]: b } })
-            }
+            move={(a, b) => {
+              set({ ...request, inputs: { ...inputs, [x.id]: a, [y.id]: b } });
+            }}
           />
         ) : x ? (
           <Curve

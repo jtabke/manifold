@@ -15,6 +15,7 @@ import {
   type DuplicateScopedModelRequest,
   type InstantiatePhysicsBlockRequest,
 } from "./physicsLibrary.ts";
+import { planCsvInterpCurve, type CsvCurveRequest } from "./csvCurve.ts";
 import {
   planEngineeringProblemEdit,
   type EngineeringProblemEdit,
@@ -2862,6 +2863,18 @@ export class RegionSession {
     const planned = planAutoTidyCanvas(this.state);
     if (planned.movedCount > 0) this.apply(planned.page);
     return { movedCount: planned.movedCount };
+  }
+  createCurveFromCsv(request: CsvCurveRequest) {
+    const planned = planCsvInterpCurve(this.state, request);
+    this.apply(planned.page);
+    return {
+      regionId: planned.regionId,
+      outputName: planned.outputName,
+      equationText: planned.equationText,
+      knotCount: planned.knotCount,
+      xRange: planned.xRange,
+      yRange: planned.yRange,
+    };
   }
   makeModel(
     model: NestedModel,

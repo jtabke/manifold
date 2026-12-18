@@ -652,6 +652,21 @@ const definitions = {
     properties: {},
     required: [],
   },
+  createCurveFromCsv: {
+    properties: {
+      datasetId: string,
+      xColumn: { oneOf: [string, { type: "integer", minimum: 0 }] },
+      yColumn: { oneOf: [string, { type: "integer", minimum: 0 }] },
+      inputId: string,
+      outputName: string,
+      xUnit: string,
+      yUnit: string,
+      maxKnots: { type: "integer", minimum: 2, maximum: 16 },
+      at: point,
+      as: string,
+    },
+    required: ["datasetId", "xColumn", "yColumn", "inputId"],
+  },
   setSizingClosure: {
     properties: {
       id: string,
@@ -4216,6 +4231,29 @@ export function editCanvas(
       }
     } else if (operation === "tidyCanvas") {
       session.tidyCanvas();
+    } else if (operation === "createCurveFromCsv") {
+      const col = (val: unknown) => {
+        if (typeof val === "number" && Number.isInteger(val) && val >= 0)
+          return val;
+        if (typeof val === "string" && val.trim()) return val.trim();
+        throw Error("Choose a CSV column name or non-negative column index.");
+      };
+      const res = session.createCurveFromCsv({
+        datasetId: target(edit.datasetId),
+        xColumn: col(edit.xColumn),
+        yColumn: col(edit.yColumn),
+        inputId: target(edit.inputId),
+        ...(edit.outputName !== undefined
+          ? { outputName: text(edit.outputName) }
+          : {}),
+        ...(edit.xUnit !== undefined ? { xUnit: text(edit.xUnit) } : {}),
+        ...(edit.yUnit !== undefined ? { yUnit: text(edit.yUnit) } : {}),
+        ...(typeof edit.maxKnots === "number"
+          ? { maxKnots: edit.maxKnots }
+          : {}),
+        ...(edit.at !== undefined ? { at: at(edit.at) } : {}),
+      });
+      created = res.regionId;
     } else if (operation === "setSizingClosure") {
       created = session.setSizingClosure({
         ...(edit.id !== undefined ? { id: target(edit.id) } : {}),

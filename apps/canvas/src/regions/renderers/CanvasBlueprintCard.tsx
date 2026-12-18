@@ -1,6 +1,7 @@
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import type { Page } from "../document";
 import { evaluateBlueprint, type BlueprintSpec } from "../parametricBlueprint";
+import { SearchActions } from "./CanvasSearch";
 
 type Props = {
   page: Page;
@@ -12,13 +13,19 @@ type Props = {
  * Updates instantaneously as worksheet variables or subsystem variants change,
  * verifying rotor-to-fuselage clearance, rotor-to-rotor spacing, and transport box fit. */
 export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
+  const actions = useContext(SearchActions);
+  const liveTrial = actions?.liveTrial;
+
   const evaluation = useMemo(() => {
     try {
-      return { data: evaluateBlueprint(page, spec), error: "" };
+      return {
+        data: evaluateBlueprint(page, spec, liveTrial?.inputs),
+        error: "",
+      };
     } catch (e) {
       return { data: null, error: (e as Error).message };
     }
-  }, [page, spec]);
+  }, [page, spec, liveTrial?.inputs]);
 
   if (!evaluation.data) {
     return (
@@ -149,6 +156,15 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
           >
             {data.pass ? "✓ Envelope & Clearance OK" : "✗ Geometric Clash"}
           </span>
+          {liveTrial && (
+            <span
+              className="cs-live-trial-pill"
+              data-live-trial=""
+              title={`Previewing live probe from ${liveTrial.source}`}
+            >
+              ● Live trial
+            </span>
+          )}
           <span className="cs-mission-kpi">
             Span <b>{ac.wingspanM.toFixed(2)} m</b>
           </span>
@@ -176,6 +192,31 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
                 {cnt === 2 ? "Tilt 2×" : cnt === 4 ? "Quad 4×" : "Hex 6×"}
               </button>
             ))}
+            {!data.pass && ac.rotorCount !== 2 && (
+              <button
+                type="button"
+                className="cs-fix-chip"
+                onClick={() => onChangeSpec({ ...spec, rotorCount: 2 })}
+              >
+                ⚡ Fix: Tilt 2×
+              </button>
+            )}
+            {!data.pass && !boxFit && (
+              <button
+                type="button"
+                className="cs-fix-chip"
+                onClick={() =>
+                  onChangeSpec({
+                    ...spec,
+                    boxWidthM: Math.ceil((ac.totalWidthM + 0.2) * 10) / 10,
+                    boxLengthM: Math.ceil((ac.totalLengthM + 0.2) * 10) / 10,
+                  })
+                }
+              >
+                ⚡ Fit Box ({(ac.totalWidthM + 0.2).toFixed(1)}×
+                {(ac.totalLengthM + 0.2).toFixed(1)} m)
+              </button>
+            )}
           </div>
         )}
       </div>

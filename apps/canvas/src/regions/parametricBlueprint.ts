@@ -4,6 +4,7 @@
  * units-aware worksheet projection & persistent closed-loop sizing. */
 import type { Quantity } from "../notebook/math.ts";
 import type { Page } from "./document.ts";
+import { responseQuantity } from "./responsePlot.ts";
 import {
   compileSizingClosures,
   convergeSizingClosures,
@@ -189,10 +190,23 @@ function readVal(
 export function evaluateBlueprint(
   page: Page,
   spec: BlueprintSpec,
+  overrides?: Readonly<Record<string, number>>,
 ): BlueprintEvaluation {
   const p = project(page);
   const compiled = compileSizingClosures(page, p);
   const closedLoop = compiled.length > 0;
+  const qOverrides: Record<string, Quantity> = {};
+  const overrideIds: string[] = [];
+  if (overrides) {
+    for (const [id, val] of Object.entries(overrides)) {
+      const st = p.statements.get(id);
+      const baseQ = responseQuantity(p, id);
+      if (st && baseQ && Number.isFinite(val)) {
+        qOverrides[st.name] = { ...baseQ, value: val };
+        overrideIds.push(id);
+      }
+    }
+  }
   const boundIds = [
     spec.diskAreaId,
     spec.wingspanId,
@@ -202,16 +216,24 @@ export function evaluateBlueprint(
     spec.widthId,
     spec.heightId,
     spec.safetyFactorId,
+    ...overrideIds,
     ...compiled.map((c) => c.loop.targetId),
   ].filter((x): x is string => !!x);
 
-  const values = closedLoop
+  const hasOverrides = overrideIds.length > 0;
+  const solvedValues = closedLoop
     ? convergeSizingClosures(
         compiled,
-        {},
+        qOverrides,
         worksheetProjection.studySolver(page, [...new Set(boundIds)]),
       ).result.values
-    : p.solved.values;
+    : hasOverrides
+      ? worksheetProjection.studySolver(page, [...new Set(boundIds)])(
+          qOverrides,
+        ).values
+      : p.solved.values;
+  const values = new Map(solvedValues);
+  for (const [name, q] of Object.entries(qOverrides)) values.set(name, q);
 
   if (spec.preset === "beam-section") {
     const widthM = Math.max(0.005, readVal(p, values, spec.widthId) ?? 0.045);
