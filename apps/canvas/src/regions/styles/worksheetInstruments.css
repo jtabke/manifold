@@ -23,7 +23,7 @@
   )
   > .er-math-line {
   position: relative;
-  gap: 12px;
+  gap: 18px;
   min-height: 40px;
   padding: 0 10px 0 calc(10px + var(--lhs-inset, 0px));
   border-radius: 10px;
@@ -118,7 +118,7 @@
   )
   .er-result {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
-  font-size: 13.5px;
+  font-size: 18px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
