@@ -6,7 +6,7 @@
     [data-kind="equation"],
     [data-kind="constraint"]
   ) {
-  padding: 2px 0;
+  padding: 0;
   background: transparent;
   border: none;
   box-shadow: none;
@@ -24,8 +24,8 @@
   > .er-math-line {
   position: relative;
   gap: 12px;
-  min-height: 36px;
-  padding: 5px 12px 5px calc(11px + var(--lhs-inset, 0px));
+  min-height: 40px;
+  padding: 0 10px 0 calc(10px + var(--lhs-inset, 0px));
   border-radius: 10px;
   background: color-mix(in srgb, var(--canvas-surface) 92%, transparent);
   border: 1px solid color-mix(in srgb, var(--canvas-border) 78%, transparent);
@@ -104,7 +104,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
+  padding: 1px 6px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--canvas-bg) 88%, transparent);
   border: 1px solid color-mix(in srgb, var(--canvas-border) 82%, transparent);
