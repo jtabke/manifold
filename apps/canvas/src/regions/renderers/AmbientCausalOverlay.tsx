@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { references } from "../../notebook/math";
 import type { Page, Point } from "../document";
 import type { project } from "../worksheetProjection";
@@ -256,6 +256,39 @@ export function AmbientCausalOverlay({
 }: Props) {
   const layerRef = useRef<HTMLDivElement>(null);
   const [measured, setMeasured] = useState<Record<string, Box>>({});
+  const [hoveredId, setHoveredId] = useState<string>();
+  const activeFocusId = hoveredId ?? focusId;
+
+  // Track region hover locally on the paper element so hovering or panning
+  // across regions never re-renders the parent Regions scene shell.
+  useEffect(() => {
+    const paper = layerRef.current?.closest<HTMLElement>(".er-paper");
+    if (!paper) return;
+    const onOver = (e: PointerEvent) => {
+      if (e.buttons !== 0) return;
+      const el = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+        "[data-region-id]",
+      );
+      const id = el?.dataset.regionId;
+      setHoveredId((prev) => (prev === id ? prev : id));
+    };
+    const onOut = (e: PointerEvent) => {
+      const next = (
+        e.relatedTarget as HTMLElement | null
+      )?.closest<HTMLElement>("[data-region-id]");
+      const id = next?.dataset.regionId;
+      setHoveredId((prev) => (prev === id ? prev : id));
+    };
+    const onLeave = () => setHoveredId(undefined);
+    paper.addEventListener("pointerover", onOver, { passive: true });
+    paper.addEventListener("pointerout", onOut, { passive: true });
+    paper.addEventListener("pointerleave", onLeave, { passive: true });
+    return () => {
+      paper.removeEventListener("pointerover", onOver);
+      paper.removeEventListener("pointerout", onOut);
+      paper.removeEventListener("pointerleave", onLeave);
+    };
+  }, []);
 
   // Measure the exact rendered DOM bounding box of every visible pill/card in
   // canvas coordinates so spatial zone frames and causal wire anchors sit flush
@@ -302,7 +335,7 @@ export function AmbientCausalOverlay({
       window.cancelAnimationFrame(raf);
       document.fonts?.removeEventListener("loadingdone", measure);
     };
-  }, [page.regions, places, zoom, focusId, projection.texts]);
+  }, [page.regions, places, zoom, projection.texts]);
 
   const boxes = useMemo(() => {
     const map = new Map<string, Box>();
@@ -374,11 +407,12 @@ export function AmbientCausalOverlay({
     );
   }, [page.regions, boxes, projection.kinds]);
 
-  // Compute ambient hover-triggered causal flow edges around focusId
+  // Compute ambient hover-triggered causal flow edges around activeFocusId
   const wires = useMemo(() => {
-    if (lens === "flow" || !focusId || !boxes.has(focusId)) return [];
-    const targetBox = boxes.get(focusId)!;
-    const focusRegion = page.regions.find((r) => r.id === focusId);
+    if (lens === "flow" || !activeFocusId || !boxes.has(activeFocusId))
+      return [];
+    const targetBox = boxes.get(activeFocusId)!;
+    const focusRegion = page.regions.find((r) => r.id === activeFocusId);
     if (!focusRegion) return [];
 
     const edges: {
@@ -395,27 +429,27 @@ export function AmbientCausalOverlay({
       if (stmt.name) nameToId.set(stmt.name, rid);
     }
 
-    // 1. Upstream edges feeding into focusId
-    const focusStmt = projection.statements.get(focusId);
+    // 1. Upstream edges feeding into activeFocusId
+    const focusStmt = projection.statements.get(activeFocusId);
     const upstreamIds = new Set<string>();
     if (focusStmt?.expression) {
       for (const refName of references(focusStmt.expression)) {
         const srcId = nameToId.get(refName);
-        if (srcId && srcId !== focusId) upstreamIds.add(srcId);
+        if (srcId && srcId !== activeFocusId) upstreamIds.add(srcId);
       }
     }
     if (focusRegion.liveView) {
       for (const dep of liveViewDeps(focusRegion)) {
-        if (dep !== focusId) upstreamIds.add(dep);
+        if (dep !== activeFocusId) upstreamIds.add(dep);
       }
     }
     for (const srcId of upstreamIds) {
       const from = boxes.get(srcId);
       if (from) {
         edges.push({
-          key: `up:${srcId}->${focusId}`,
+          key: `up:${srcId}->${activeFocusId}`,
           fromId: srcId,
-          toId: focusId,
+          toId: activeFocusId,
           from,
           to: targetBox,
           dir: "up",
@@ -423,10 +457,10 @@ export function AmbientCausalOverlay({
       }
     }
 
-    // 2. Downstream edges driven by focusId
+    // 2. Downstream edges driven by activeFocusId
     const focusName = focusStmt?.name;
     for (const r of page.regions) {
-      if (r.id === focusId) continue;
+      if (r.id === activeFocusId) continue;
       const to = boxes.get(r.id);
       if (!to) continue;
       let driven = false;
@@ -436,13 +470,13 @@ export function AmbientCausalOverlay({
           driven = true;
         }
       }
-      if (!driven && r.liveView && liveViewDeps(r).has(focusId)) {
+      if (!driven && r.liveView && liveViewDeps(r).has(activeFocusId)) {
         driven = true;
       }
       if (driven) {
         edges.push({
-          key: `dn:${focusId}->${r.id}`,
-          fromId: focusId,
+          key: `dn:${activeFocusId}->${r.id}`,
+          fromId: activeFocusId,
           toId: r.id,
           from: targetBox,
           to,
@@ -460,7 +494,7 @@ export function AmbientCausalOverlay({
       const route = routeWire(e.from, e.to, boxes, e.fromId, e.toId, rank);
       return { ...e, route };
     });
-  }, [lens, focusId, boxes, page.regions, projection.statements]);
+  }, [lens, activeFocusId, boxes, page.regions, projection.statements]);
 
   // Magnetic alignment hairlines while dragging any object near sibling baselines
   const snapGuides = useMemo(() => {

@@ -211,7 +211,6 @@ type SheetProps = {
   zoom: number;
   places: Readonly<Record<string, Point>>;
   visible: (id: string) => boolean;
-  onHoverRegion?: (id?: string) => void;
   attention: {
     selected?: string;
     active?: string;
@@ -354,7 +353,6 @@ export function WorksheetLayer({
   zoom,
   places,
   visible,
-  onHoverRegion,
   attention,
   math,
   editor,
@@ -620,8 +618,6 @@ export function WorksheetLayer({
           display: visible(id) ? undefined : "none",
         }}
         onPointerDown={(e) => e.stopPropagation()}
-        onMouseEnter={() => onHoverRegion?.(id)}
-        onMouseLeave={() => onHoverRegion?.(undefined)}
         onClick={(e) =>
           actions.select(
             id,

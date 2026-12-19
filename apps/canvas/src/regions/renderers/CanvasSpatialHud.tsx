@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { branchDeltaPills, branchDeltas } from "../branchDeltas";
 import { positions, project, type Page } from "../document";
 import { resolveSearchPanel } from "../searchPanel";
@@ -50,11 +50,29 @@ export function CanvasSpatialHud({
   onDismissClosure,
   socketWire,
 }: Props) {
+  const [localHover, setLocalHover] = useState<string>();
+  useEffect(() => {
+    if (!altHeld) {
+      setLocalHover(undefined);
+      return;
+    }
+    const onOver = (e: PointerEvent) => {
+      if (e.buttons !== 0) return;
+      const regionId = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+        "[data-region-id]",
+      )?.dataset.regionId;
+      const next = regionId && probes.has(regionId) ? regionId : undefined;
+      setLocalHover((prev) => (prev === next ? prev : next));
+    };
+    window.addEventListener("pointerover", onOver, { passive: true });
+    return () => window.removeEventListener("pointerover", onOver);
+  }, [altHeld, probes]);
+  const effectiveHover = hoveredId ?? localHover;
   const redline = useMemo(() => {
     if (peel) return;
     const pair: [string, string] | undefined =
-      altHeld && selectedId && hoveredId && selectedId !== hoveredId
-        ? [selectedId, hoveredId]
+      altHeld && selectedId && effectiveHover && selectedId !== effectiveHover
+        ? [selectedId, effectiveHover]
         : pinnedPair && pinnedPair[0] !== pinnedPair[1]
           ? pinnedPair
           : undefined;
@@ -159,10 +177,15 @@ export function CanvasSpatialHud({
       mx: (x1 + x2) / 2,
       my: (y1 + y2) / 2,
       horizontal: Math.abs(dx) >= Math.abs(dy),
-      pinned: !(altHeld && selectedId && hoveredId && selectedId !== hoveredId),
+      pinned: !(
+        altHeld &&
+        selectedId &&
+        effectiveHover &&
+        selectedId !== effectiveHover
+      ),
       metrics,
     };
-  }, [page, probes, selectedId, hoveredId, pinnedPair, altHeld, peel]);
+  }, [page, probes, selectedId, effectiveHover, pinnedPair, altHeld, peel]);
 
   return (
     <>

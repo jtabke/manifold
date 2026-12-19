@@ -12,6 +12,10 @@
   box-shadow: none;
 }
 
+.er-region:not(.is-editing)[data-equation-display]:not([data-equation-width]) {
+  max-width: 1020px;
+}
+
 .er-region:not(.is-editing):is(
     [data-kind="quantity"],
     [data-kind="equation"],
@@ -22,7 +26,6 @@
   gap: 12px;
   min-height: 36px;
   padding: 5px 12px 5px calc(11px + var(--lhs-inset, 0px));
-  font-size: 18px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--canvas-surface) 92%, transparent);
   border: 1px solid color-mix(in srgb, var(--canvas-border) 78%, transparent);
@@ -283,6 +286,9 @@
   > .er-out-socket {
   opacity: 0.92;
   transform: translateY(-50%) scale(1);
+}
+.er-region:has(> .er-equation-resize) > .er-out-socket {
+  right: -28px;
 }
 
 /* Subsystem Block polish for Calculation Groups */

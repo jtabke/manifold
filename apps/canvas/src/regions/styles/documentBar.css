@@ -221,6 +221,23 @@
     .drawing-toolbar {
     right: 416px;
   }
+  .er-app:has(
+      .ar-panel,
+      .er-selection-tools[data-docked],
+      .cs-live-trial-bar,
+      .er-exploration-controls
+    )
+    .er-header
+    .wc-toolbar-top
+    .drawing-toolbar {
+    bottom: auto;
+    top: 56px;
+    & .drawing-hint,
+    & .drawing-scale-panel {
+      top: calc(100% + 6px);
+      bottom: auto;
+    }
+  }
 }
 .er-app .er-review-pill {
   display: inline-flex;
@@ -478,6 +495,15 @@
   }
 }
 @media (max-width: 680px) {
+  .er-header
+    :is(
+      .er-corner-add,
+      .er-health-pill,
+      .er-review-pill,
+      .er-inspector-toggle
+    ) {
+    display: none;
+  }
   .er-header .er-scenario-bar {
     order: 1;
     flex-basis: 100%;

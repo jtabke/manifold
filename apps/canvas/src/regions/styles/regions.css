@@ -260,7 +260,8 @@
   margin: 4px 0;
 }
 .er-canvas.is-relationship-focused + .er-selection-tools,
-.er-canvas[data-drawing-mode] + .er-selection-tools {
+.er-canvas[data-drawing-mode] + .er-selection-tools,
+.er-canvas:has(.er-actions[open]) + .er-selection-tools {
   display: none;
 }
 .er-selection-more > summary {

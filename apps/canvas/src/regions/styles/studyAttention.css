@@ -84,9 +84,12 @@
   pointer-events: none;
   z-index: 0;
 }
-.er-paper > .er-region,
-.er-paper > .nm-object {
+.er-paper > .er-region {
   z-index: 1;
+}
+.er-paper > .nm-object,
+.er-paper > .im-card {
+  z-index: 2;
 }
 .cs-lineage-edge {
   color: var(--canvas-muted);

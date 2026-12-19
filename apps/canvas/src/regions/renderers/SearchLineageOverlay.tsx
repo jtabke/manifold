@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { branchDeltaPills, branchDeltas } from "../branchDeltas";
 import { canvasRelations } from "../canvasRelations";
 import { positions, project, type Page } from "../document";
@@ -39,6 +39,24 @@ export function SearchLineageOverlay({
   lens = "design",
   visible,
 }: Props) {
+  const [localHover, setLocalHover] = useState<string>();
+  useEffect(() => {
+    if (lens !== "flow") {
+      setLocalHover(undefined);
+      return;
+    }
+    const onOver = (e: PointerEvent) => {
+      if (e.buttons !== 0) return;
+      const obj = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+        "[data-region-id], [data-model-id]",
+      );
+      const id = obj?.dataset.regionId || obj?.dataset.modelId;
+      setLocalHover((prev) => (prev === id ? prev : id));
+    };
+    window.addEventListener("pointerover", onOver, { passive: true });
+    return () => window.removeEventListener("pointerover", onOver);
+  }, [lens]);
+  const effectiveHovered = hoveredId ?? localHover;
   const edges = useMemo<Edge[]>(() => {
     const cards: {
       regionId: string;
@@ -161,7 +179,7 @@ export function SearchLineageOverlay({
   }, [page, activeId, linkedId, visible]);
 
   const flowStreams = useMemo(() => {
-    const focusTarget = hoveredId ?? activeId ?? linkedId;
+    const focusTarget = effectiveHovered ?? activeId ?? linkedId;
     const isFullFlow = lens === "flow";
     // Hover-triggered causal traces in Design lens are rendered exclusively by
     // AmbientCausalOverlay (DOM-measured pill anchors + obstacle-avoiding routing).
@@ -318,7 +336,7 @@ export function SearchLineageOverlay({
       }
     }
     return streams;
-  }, [lens, page, visible, activeId, hoveredId, linkedId]);
+  }, [lens, page, visible, activeId, effectiveHovered, linkedId]);
 
   if (!edges.length && !flowStreams.length) return null;
   return (

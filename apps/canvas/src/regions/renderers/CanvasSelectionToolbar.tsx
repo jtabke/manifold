@@ -29,6 +29,7 @@ export function CanvasSelectionToolbar({
         scroll = canvasScroll(view);
       const margin = 8,
         gap = 12,
+        aboveGap = 28,
         width = toolbar.offsetWidth,
         height = toolbar.offsetHeight;
       // Measure the whole host, not the shortened viewport when the shelf is docked.
@@ -42,11 +43,11 @@ export function CanvasSelectionToolbar({
         Math.min(right, sx + bounds.width * scale - width),
       );
       const candidates = [
-        { x, y: sy - height - gap },
+        { x, y: sy - height - aboveGap },
         { x, y: sy + bounds.height * scale + gap },
         // A wide toolbar can fit beside a neighboring plot when its other
         // edge is aligned with the selection.
-        { x: end, y: sy - height - gap },
+        { x: end, y: sy - height - aboveGap },
         { x: end, y: sy + bounds.height * scale + gap },
         { x: sx + bounds.width * scale + gap, y: sy },
         { x: sx - width - gap, y: sy },

@@ -470,7 +470,6 @@ export default function Regions({
   const density = useWorksheetDensity();
   const [presenting, setPresenting] = useState(false);
   const [reviewMode, setReviewMode] = useState(false);
-  const [hoverRegionId, setHoverRegionId] = useState<string>();
   const [inspectorId, inspectResultId] = useState<string>();
   const [lensId, setLensId] = useState<string>();
   const lensView = useRef<{ id: string; direction: string } | null>(null);
@@ -1270,8 +1269,6 @@ export default function Regions({
     x2: number;
     y2: number;
   }>();
-  const [hoveredSearchId, setHoveredSearchId] = useState<string>();
-  const [hoveredObjectId, setHoveredObjectId] = useState<string>();
   const [branchPeel, setBranchPeel] = useState<BranchPeel>();
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -5786,6 +5783,24 @@ export default function Regions({
   fitAllRef.current = fitAll;
   const revealCommandObjectRef = useRef(revealCommandObject);
   revealCommandObjectRef.current = revealCommandObject;
+  const studioKeyRef = useRef({
+    canvasSelection,
+    selected,
+    presenting,
+    reviewMode,
+    editing: !!editing,
+    palette: !!palette,
+    hasContent: page.regions.length > 0 || (page.models?.length ?? 0) > 0,
+  });
+  studioKeyRef.current = {
+    canvasSelection,
+    selected,
+    presenting,
+    reviewMode,
+    editing: !!editing,
+    palette: !!palette,
+    hasContent: page.regions.length > 0 || (page.models?.length ?? 0) > 0,
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = document.activeElement as HTMLElement | null;
@@ -5797,8 +5812,15 @@ export default function Regions({
           el.isContentEditable)
       )
         return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.shiftKey && e.key.toLowerCase() === "a") {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      const cur = studioKeyRef.current;
+      if (cur.editing || cur.palette) return;
+      const focusId = cur.canvasSelection[0] ?? cur.selected;
+      if (
+        e.shiftKey &&
+        e.key.toLowerCase() === "a" &&
+        (cur.hasContent || !!focusId)
+      ) {
         e.preventDefault();
         e.stopPropagation();
         const pt = actionPointer.current ?? {
@@ -5806,30 +5828,24 @@ export default function Regions({
           y: window.innerHeight / 3,
         };
         setAddPalette({ open: true, at: pt });
-      } else if (e.shiftKey && (e.key === "!" || e.code === "Digit1")) {
-        e.preventDefault();
-        e.stopPropagation();
-        fitAllRef.current();
-      } else if (!e.shiftKey && e.key.toLowerCase() === "p" && !presenting) {
+      } else if (
+        !e.shiftKey &&
+        e.key === "p" &&
+        !cur.presenting &&
+        (cur.reviewMode || !!focusId)
+      ) {
         e.preventDefault();
         e.stopPropagation();
         setReviewMode((v) => !v);
-      } else if (!e.shiftKey && e.key.toLowerCase() === "f") {
-        const focusId = canvasSelection[0] ?? selected;
-        if (focusId) {
-          e.preventDefault();
-          e.stopPropagation();
-          revealCommandObjectRef.current(focusId);
-        } else {
-          e.preventDefault();
-          e.stopPropagation();
-          fitAllRef.current();
-        }
+      } else if (!e.shiftKey && e.key === "f" && focusId) {
+        e.preventDefault();
+        e.stopPropagation();
+        revealCommandObjectRef.current(focusId);
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [canvasSelection, selected]);
+  }, []);
   const renderCard = (model: NestedModel, inDashboard: boolean) => (
     <ModelObject
       changeAppearance={(id, patch) => session.styleModel(id, patch)}
@@ -8141,23 +8157,6 @@ export default function Regions({
                     }}
                     onPointerOverCapture={(e) => {
                       if (e.altKey !== altHeld) setAltHeld(e.altKey);
-                      const obj = (
-                        e.target as HTMLElement
-                      ).closest<HTMLElement>(
-                        "[data-region-id], [data-model-id]",
-                      );
-                      const regionId = obj?.dataset.regionId;
-                      const objId = regionId || obj?.dataset.modelId;
-                      setHoveredObjectId((prev) =>
-                        prev === objId ? prev : objId,
-                      );
-                      setHoveredSearchId((prev) => {
-                        const next =
-                          regionId && canvasProbes.current.has(regionId)
-                            ? regionId
-                            : undefined;
-                        return prev === next ? prev : next;
-                      });
                     }}
                   >
                     <DrawingCanvas
@@ -9071,7 +9070,6 @@ export default function Regions({
                     <SearchLineageOverlay
                       page={page}
                       activeId={canvasSelection[0] ?? selected}
-                      hoveredId={hoveredObjectId}
                       linkedId={linked?.source.region}
                       lens={canvasLens}
                       visible={hierarchy.visible}
@@ -9082,7 +9080,6 @@ export default function Regions({
                       selectedId={
                         canvasSelection[0] ?? selected ?? linked?.source.region
                       }
-                      hoveredId={hoveredSearchId}
                       pinnedPair={pinnedRedlinePair}
                       altHeld={altHeld}
                       peel={branchPeel}
@@ -9227,7 +9224,7 @@ export default function Regions({
                         places={places}
                         zoom={zoom}
                         lens={canvasLens}
-                        focusId={hoverRegionId ?? inspectorFocusId}
+                        focusId={inspectorFocusId}
                         dragIds={Object.keys(spatial.preview)}
                         visible={(id) =>
                           !hiddenObjects.has(id) &&
@@ -9263,7 +9260,6 @@ export default function Regions({
                       version={acceptedDocument}
                       zoom={zoom}
                       places={places}
-                      onHoverRegion={setHoverRegionId}
                       visible={(id) =>
                         !hiddenObjects.has(id) &&
                         !(
@@ -11094,7 +11090,9 @@ export default function Regions({
           !systemActive &&
           !agentPreview &&
           !live &&
-          !explorer && (
+          !explorer &&
+          !assistantOpen &&
+          !inspectorOpen && (
             <Suspense fallback={null}>
               <StarterWorkbenches
                 onSelect={(id) => {
@@ -11399,7 +11397,7 @@ export default function Regions({
             aria-label={deletion ? "Deletion references" : undefined}
             role={deletion ? "region" : "status"}
             style={
-              deletion && message && feedback.at
+              message && feedback.at
                 ? {
                     left: `clamp(12px, ${feedback.at.x}px, calc(100vw - 352px))`,
                     top: `clamp(12px, ${feedback.at.y + 8}px, calc(100vh - 132px))`,

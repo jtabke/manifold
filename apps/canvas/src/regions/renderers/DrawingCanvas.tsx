@@ -107,7 +107,12 @@ type Gesture = {
   points: InkPoint[];
   mark?: Mark;
   regularized?: Mark;
-  hold?: { at: Point; zoom: number; timer?: ReturnType<typeof setTimeout> };
+  hold?: {
+    at: Point;
+    zoom: number;
+    timer?: ReturnType<typeof setTimeout>;
+    captureGuard?: ReturnType<typeof setInterval>;
+  };
   erased: Set<string>;
   transform?: ReturnType<Geometry["selectionTransform"]>;
   area?: DrawingEntry;
@@ -131,6 +136,7 @@ const tools = [
 const freehand = (tool: Tool) => isInk(tool) || tool === "lasso";
 function clearHold(g: Gesture) {
   clearTimeout(g.hold?.timer);
+  clearInterval(g.hold?.captureGuard);
   g.hold = undefined;
   g.regularized = undefined;
 }
@@ -259,6 +265,7 @@ function useDrawingCanvas(
     frame.current = undefined;
     if (g) {
       clearTimeout(g.hold?.timer);
+      clearInterval(g.hold?.captureGuard);
       delete g.capture.dataset.drawingActive;
       if (g.capture.hasPointerCapture(g.pointer))
         g.capture.releasePointerCapture(g.pointer);
@@ -304,7 +311,16 @@ function useDrawingCanvas(
       )
         return;
       g.regularized = g.mark && regularizeStroke(g.mark, scale);
-      if (g.regularized) redraw();
+      if (g.regularized) {
+        pending.captureGuard = setInterval(() => {
+          if (
+            gesture.current === g &&
+            (!g.capture.isConnected || !g.capture.hasPointerCapture(g.pointer))
+          )
+            cancel();
+        }, 100);
+        redraw();
+      }
     }, REGULARIZE_HOLD_MS);
   };
   useEffect(() => clearGesture, []);
@@ -906,8 +922,8 @@ function useDrawingCanvas(
 }
 type Controller = ReturnType<typeof useDrawingCanvas>;
 const insertActions = [
-  ["palette.open", "Quick Add (Blocks, Cards… · Shift+A)", Sparkles],
   ["canvas.write", "Equation or note", SquareFunction],
+  ["palette.open", "Quick Add (Blocks, Cards… · Shift+A)", Sparkles],
   ["data.import", "Import CSV…", Table2],
   ["view.create", "Live view", PanelsTopLeft],
   ["reference.add", "External reference…", ExternalLink],
