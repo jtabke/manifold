@@ -93,9 +93,19 @@ try {
   await expect(page.locator(".drawing-announcement")).toContainText(
     "1 drawing selected",
   );
+  const activeAccent = await page.evaluate(() => {
+    const app = document.querySelector(".er-app");
+    const probe = document.createElement("span");
+    probe.style.color = "var(--canvas-accent)";
+    app.append(probe);
+    const resolved = getComputedStyle(probe).color;
+    probe.remove();
+    return resolved;
+  });
+  expect(activeAccent).toMatch(/^rgb\(/);
   await expect(page.locator(".drawing-selection")).toHaveCSS(
     "stroke",
-    "rgb(149, 224, 233)",
+    activeAccent,
   );
   await firstDrawing.press("ArrowRight");
   await firstDrawing.press("Shift+ArrowDown");

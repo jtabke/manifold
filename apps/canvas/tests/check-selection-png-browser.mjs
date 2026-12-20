@@ -292,18 +292,38 @@ try {
   });
   // Changing the palette must also repaint the embedded radical image.
   const painted = radical.locator("msqrt[data-radical-painted]").first();
-  for (const [theme, ink] of [
-    ["Classic", "rgb(238, 235, 243)"],
-    ["Graphite", "rgb(239, 243, 250)"],
-  ]) {
+  const paintedInks = new Map();
+  for (const theme of ["Classic", "Graphite"]) {
     await page.getByRole("button", { name: "View", exact: true }).click();
     await page.getByRole("button", { name: theme, exact: true }).click();
     await expect
       .poll(() =>
-        painted.evaluate((el) => el.style.getPropertyValue("--er-radical-ink")),
+        painted.evaluate((el) => ({
+          ink: el.style.getPropertyValue("--er-radical-ink"),
+          expected: getComputedStyle(el.parentElement).color,
+        })),
       )
-      .toBe(ink);
+      .toEqual({
+        ink: expect.stringMatching(/^rgb\(/),
+        expected: expect.stringMatching(/^rgb\(/),
+      });
+    await expect
+      .poll(() =>
+        painted.evaluate(
+          (el) =>
+            el.style.getPropertyValue("--er-radical-ink") ===
+            getComputedStyle(el.parentElement).color,
+        ),
+      )
+      .toBe(true);
+    paintedInks.set(
+      theme,
+      await painted.evaluate((el) =>
+        el.style.getPropertyValue("--er-radical-ink"),
+      ),
+    );
   }
+  expect(paintedInks.get("Classic")).not.toBe(paintedInks.get("Graphite"));
   await open(radical);
   expect((await copy("dark")).darkCanvasInk).toBeGreaterThan(100);
   await open(radical);

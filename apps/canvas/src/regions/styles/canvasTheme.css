@@ -18,6 +18,27 @@
   --canvas-success-tint: #26382d;
   --canvas-shadow: #00000055;
   --canvas-backdrop: #09080db8;
+
+  /* Ordered canvas stacking scale: paper -> chrome -> popovers -> assistant -> modals. */
+  --z-paper-lineage: 0;
+  --z-paper-ambient: 1;
+  --z-paper-row: 1;
+  --z-paper-card: 2;
+  --z-paper-selected: 5;
+  --z-paper-proposed: 6;
+  --z-region-actions: 9;
+  --z-starter-gallery: 25;
+  --z-selection-outline: 30;
+  --z-selection-marquee: 31;
+  --z-selection-bar: 32;
+  --z-floating-toolbar: 32;
+  --z-authoring-bar: 40;
+  --z-toast: 40;
+  --z-header: 50;
+  --z-command-panel: 60;
+  --z-assistant: 90;
+  --z-assistant-floating: 100;
+  --z-assistant-reading: 105;
 }
 
 .er-command-panel:has(> .er-theme-choices) {

@@ -505,8 +505,42 @@ try {
     );
     assert.equal(persistent.results[0].passed, false);
     assert.equal(persistent.results[0].attempts, 2);
+
+    // --keep-going runs every remaining check after a failure and persists failure artifacts.
+    const artifactsDir = join(directory, "failure-artifacts");
+    const keepGoingOutput = [];
+    const keepGoingFailure = await fails(
+      [
+        fake("first-fail", 'console.error("err-1"); process.exit(1)'),
+        fake("second-pass", 'console.log("ok-2"); process.exit(0)'),
+        fake("third-fail", 'console.error("err-3"); process.exit(2)'),
+      ],
+      {
+        keepGoing: true,
+        artifactsDir,
+        report: (text) => keepGoingOutput.push(text),
+      },
+    );
+    assert.equal(keepGoingFailure.results.length, 3);
+    assert.deepEqual(
+      keepGoingFailure.results.map((r) => [r.name, r.passed]),
+      [
+        ["first-fail.mjs", false],
+        ["second-pass.mjs", true],
+        ["third-fail.mjs", false],
+      ],
+    );
+    assert(
+      keepGoingOutput.some((text) => text.includes("1/3 passed, 2 failed")),
+      "keepGoing must emit a consolidated failure summary",
+    );
+    const savedArtifacts = (await readdir(artifactsDir)).sort();
+    assert.deepEqual(savedArtifacts, [
+      "first-fail.mjs.log",
+      "third-fail.mjs.log",
+    ]);
     console.log(
-      "Test runner: complete selection, sharding, bounded retries, mode/diagnostic gates, bounded isolated workers, grouped logs, failure propagation, hard timeout, sibling cancellation and cleanup passed.",
+      "Test runner: complete selection, sharding, bounded retries, keep-going, failure artifacts, mode/diagnostic gates, bounded isolated workers, grouped logs, failure propagation, hard timeout, sibling cancellation and cleanup passed.",
     );
   }
 } catch (error) {

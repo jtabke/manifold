@@ -778,7 +778,7 @@
   left: 50%;
   bottom: 58px;
   transform: translateX(-50%);
-  z-index: 25;
+  z-index: var(--z-starter-gallery, 25);
   width: min(920px, calc(100vw - 28px));
   padding: 9px 11px 10px;
   border-radius: 12px;
@@ -1883,7 +1883,7 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 1;
+  z-index: var(--z-paper-ambient, 1);
 }
 .cs-zone-frame {
   position: absolute;

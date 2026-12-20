@@ -82,14 +82,14 @@
   height: 100%;
   overflow: visible;
   pointer-events: none;
-  z-index: 0;
+  z-index: var(--z-paper-lineage, 0);
 }
 .er-paper > .er-region {
-  z-index: 1;
+  z-index: var(--z-paper-row, 1);
 }
 .er-paper > .nm-object,
 .er-paper > .im-card {
-  z-index: 2;
+  z-index: var(--z-paper-card, 2);
 }
 .cs-lineage-edge {
   color: var(--canvas-muted);
@@ -116,7 +116,7 @@
   }
 }
 .er-app .cs-proposed-search {
-  z-index: 6;
+  z-index: var(--z-paper-proposed, 6);
   border: 2px dashed var(--canvas-accent);
   box-shadow: 0 8px 26px var(--canvas-shadow);
   & > .lv-head {

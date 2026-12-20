@@ -1,5 +1,6 @@
 import {
   appendFile,
+  copyFile,
   readFile,
   mkdir,
   mkdtemp,
@@ -473,6 +474,8 @@ export async function runChecks(
     env = process.env,
     jobs = 1,
     retries = 0,
+    keepGoing = false,
+    artifactsDir,
     timeoutMs,
     killGraceMs = 1000,
     signal,
@@ -499,6 +502,7 @@ export async function runChecks(
     throw Error("killGraceMs must be an integer from 1 to 1000");
   const githubActions = env.GITHUB_ACTIONS === "true";
   const logDir = await mkdtemp(join(tmpdir(), "manifold-checks-"));
+  if (artifactsDir) await mkdir(artifactsDir, { recursive: true });
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal?.addEventListener("abort", abort, { once: true });
@@ -524,7 +528,13 @@ export async function runChecks(
                   : `${check.name}.attempt-${attempt}.log`;
               result = await execute(check, {
                 cwd,
-                env,
+                env: {
+                  ...env,
+                  MANIFOLD_CHECK_NAME: check.name,
+                  ...(artifactsDir
+                    ? { MANIFOLD_FAILURE_ARTIFACTS_DIR: artifactsDir }
+                    : {}),
+                },
                 log: join(logDir, logName),
                 signal: controller.signal,
                 timeoutMs,
@@ -546,7 +556,17 @@ export async function runChecks(
             results.push(result);
             if (!result.passed) {
               failed = true;
-              controller.abort();
+              if (artifactsDir) {
+                try {
+                  await copyFile(
+                    result.log,
+                    join(artifactsDir, `${result.name}.log`),
+                  );
+                } catch {
+                  /* Best-effort failure artifact copy. */
+                }
+              }
+              if (!keepGoing) controller.abort();
             }
             const suffix = result.flaky
               ? ` [FLAKY: passed on attempt ${attempt}/${maxAttempts}]`
@@ -572,8 +592,20 @@ export async function runChecks(
       }),
     );
     if (failed || controller.signal.aborted) {
-      const failures = results
-        .filter((result) => !result.passed)
+      const failedResults = results.filter((result) => !result.passed);
+      const passedCount = results.length - failedResults.length;
+      if (keepGoing && failedResults.length) {
+        report(
+          `\nSummary: ${passedCount}/${results.length} passed, ${failedResults.length} failed:\n` +
+            failedResults
+              .map(
+                (r) =>
+                  `  - ${r.name} (${r.reason ?? r.error ?? r.signal ?? `exit ${r.code}`}, ${r.ms} ms)`,
+              )
+              .join("\n"),
+        );
+      }
+      const failures = failedResults
         .map(
           (result) =>
             `${result.name}: ${result.reason ?? result.error ?? result.signal ?? `exit ${result.code}`}`,
@@ -664,6 +696,8 @@ async function main() {
     diagnostic = false,
     jobs = 1,
     retries = 0,
+    keepGoing = false,
+    artifactsDir = process.env.MANIFOLD_FAILURE_ARTIFACTS_DIR,
     shard,
     list = false;
   const seen = new Set();
@@ -679,6 +713,8 @@ async function main() {
     if (arg === "--browser") mode = "browser";
     else if (arg === "--diagnostic") diagnostic = true;
     else if (arg === "--list") list = true;
+    else if (arg === "--keep-going") keepGoing = true;
+    else if (arg === "--artifacts-dir") artifactsDir = args[++i];
     else if (arg === "--jobs") jobs = Number(args[++i]);
     else if (arg === "--retries") retries = Number(args[++i]);
     else if (arg === "--shard") shard = args[++i];
@@ -790,6 +826,8 @@ async function main() {
       runResults = await runChecks(files, {
         jobs,
         retries,
+        keepGoing,
+        artifactsDir,
         signal: controller.signal,
         timeoutMs,
         env: {

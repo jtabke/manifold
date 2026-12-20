@@ -1,4 +1,4 @@
-.PHONY: dev doctor setup-browser setup canvas canvas-dev build check check-repo check-docs check-docs-worktree check-python check-canvas check-browser check-foundation-package check-foundation-package-browser foundation verify verify-application-foundation
+.PHONY: dev doctor setup-browser setup canvas canvas-dev build check check-repo check-docs check-docs-worktree check-python check-canvas check-browser check-browser-fast check-ui-smoke check-foundation-package check-foundation-package-browser foundation verify verify-application-foundation
 
 PYTHON ?= python3
 export PYTHON
@@ -72,6 +72,16 @@ check-tools:
 check-browser:
 	npm --prefix apps/canvas run build
 	npm --prefix apps/canvas run test:all-browser
+
+# Fast local browser verification: 10 high-signal UI/CSS/interaction canaries in parallel (~20s).
+check-ui-smoke:
+	npm --prefix apps/canvas run build
+	npm --prefix apps/canvas run test:ui-smoke
+
+# Full 121-test browser suite locally across 4 parallel ephemeral-port shards (~2.5 min).
+check-browser-fast:
+	npm --prefix apps/canvas run build
+	npm --prefix apps/canvas run test:browser-fast
 
 check-foundation-package:
 	node_modules/.bin/prettier --check packages/foundation/src/*.ts packages/foundation/workbench/*.ts packages/foundation/workbench/*.html packages/foundation/workbench/*.css packages/foundation/test/*.mjs packages/foundation/package.json packages/foundation/tsconfig.json packages/foundation/vite.config.mjs

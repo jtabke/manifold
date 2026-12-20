@@ -21,7 +21,7 @@
   box-sizing: border-box;
   background: var(--canvas-surface);
   border-bottom: 1px solid var(--canvas-border);
-  z-index: 50;
+  z-index: var(--z-header, 50);
   & > .er-command-menu > button {
     padding-inline: 6px;
     gap: 4px;
@@ -186,7 +186,7 @@
     right: 0;
     width: fit-content;
     margin-inline: auto;
-    z-index: 32;
+    z-index: var(--z-floating-toolbar, 32);
     padding: 4px 6px;
     border-radius: 999px;
     background: rgba(15, 19, 27, 0.94);

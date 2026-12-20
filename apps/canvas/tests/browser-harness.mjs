@@ -3,7 +3,10 @@
  */
 import { mkdir } from "node:fs/promises";
 import { chromium } from "@playwright/test";
-import { launchBrowser } from "../../../scripts/browser.mjs";
+import {
+  captureBrowserFailure,
+  launchBrowser,
+} from "../../../scripts/browser.mjs";
 
 export const STORAGE_KEY = "manifold.artifact-experiment.v1";
 export const EVIDENCE_DIR = new URL(
@@ -28,6 +31,9 @@ export async function withCanvasBrowser(fn, options = {}) {
   const browser = await openCanvasBrowser(options);
   try {
     return await fn(browser);
+  } catch (error) {
+    await captureBrowserFailure(browser, { error });
+    throw error;
   } finally {
     await browser.close();
   }
