@@ -3,6 +3,7 @@
 PYTHON ?= python3
 export PYTHON
 OPTIMIZER_PYTHON ?= python3.12
+JOBS ?= 4
 
 # Optional numerical profile only: CPython 3.12 on Linux x86_64.
 .PHONY: setup-optimizer check-optimizer check-optimizer-browser
@@ -16,6 +17,10 @@ check-optimizer:
 	MANIFOLD_REQUIRE_OPTIMIZER=1 PYTHON=$(CURDIR)/.venv/optimizer/bin/python node apps/canvas/tests/check-model-optimizations.mjs
 
 check-optimizer-browser: build
+	$(MAKE) check-optimizer-browser-prebuilt
+
+.PHONY: check-optimizer-browser-prebuilt
+check-optimizer-browser-prebuilt:
 	MANIFOLD_REQUIRE_OPTIMIZER=1 PYTHON=$(CURDIR)/.venv/optimizer/bin/python npm --prefix apps/canvas run test:all-browser -- check-model-optimizations-browser
 
 setup:
@@ -56,7 +61,7 @@ check-python:
 check-canvas:
 	npm --prefix apps/canvas run format:check
 	npm --prefix apps/canvas run build
-	npm --prefix apps/canvas test
+	npm --prefix apps/canvas test -- --jobs $(JOBS)
 
 .PHONY: check-assistant
 check-assistant:

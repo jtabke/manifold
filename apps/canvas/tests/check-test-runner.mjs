@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { checks, selectChecks, runChecks } from "../tools/run-checks.mjs";
+import {
+  checks,
+  packChecks,
+  selectChecks,
+  runChecks,
+} from "../tools/run-checks.mjs";
 import { browserOptions, launchBrowser } from "../../../scripts/browser.mjs";
 
 assert.deepEqual(browserOptions({}), { channel: "chromium" });
@@ -188,6 +193,22 @@ try {
       sharded.map((c) => c.name).sort(),
       allBrowser.map((c) => c.name).sort(),
       "Shards must partition every browser check with no duplicates or omissions",
+    );
+    const packed = packChecks(
+      [
+        { name: "a.mjs", mode: "local", weight: 25 },
+        { name: "b.mjs", mode: "local", weight: 22 },
+        { name: "c.mjs", mode: "local", weight: 19 },
+        { name: "d.mjs", mode: "local", weight: 10 },
+        { name: "e.mjs", mode: "local", weight: 8 },
+        { name: "f.mjs", mode: "local", weight: 8 },
+      ],
+      3,
+    );
+    assert.deepEqual(
+      packed.map((bin) => bin.reduce((sum, item) => sum + item.weight, 0)),
+      [33, 30, 29],
+      "LPT bin packing must balance heavy checks across shards",
     );
     const names = checks.map((check) => check.name);
     assert.equal(new Set(names).size, names.length);

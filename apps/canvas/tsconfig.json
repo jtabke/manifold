@@ -8,6 +8,7 @@
     "jsx": "react-jsx",
     "strict": true,
     "skipLibCheck": true,
+    "incremental": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "noUnusedLocals": true,

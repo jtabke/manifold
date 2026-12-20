@@ -1,12 +1,17 @@
 /** Run browser checks in parallel across isolated ephemeral-port servers.
  * Supports:
- *   --smoke       Run the high-signal UI/CSS/interaction canary suite (~20s).
- *   --shards <n>  Run all browser checks across N parallel shards (default 4).
+ *   --smoke                Run the high-signal UI/CSS/interaction canary suite (~20s).
+ *   --shards <n>           Run all browser checks across N parallel local workers (default 4).
+ *   --shard <i/n>          Run one CI shard (LPT-balanced) across --workers parallel workers.
+ *   --workers <w>          Number of parallel ephemeral-port browser workers (1..8).
+ *   --retries <r>          Retry count per check (0..2, default 1).
+ *   --artifacts-dir <dir>  Capture screenshots, DOM state, and logs for failed checks.
  */
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { checks, packChecks, selectChecks } from "./run-checks.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const python = process.env.PYTHON || "python3";
@@ -103,34 +108,73 @@ async function main() {
   const args = process.argv.slice(2);
   let smoke = false;
   let shards = 4;
+  let shard;
+  let workers;
   let retries = 1;
+  let artifactsDir = process.env.MANIFOLD_FAILURE_ARTIFACTS_DIR;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--smoke") smoke = true;
     else if (args[i] === "--shards") shards = Number(args[++i]);
+    else if (args[i] === "--shard") shard = args[++i];
+    else if (args[i] === "--workers") workers = Number(args[++i]);
     else if (args[i] === "--retries") retries = Number(args[++i]);
+    else if (args[i] === "--artifacts-dir") artifactsDir = args[++i];
     else throw Error(`Unknown option: ${args[i]}`);
   }
+  if (smoke && shard) throw Error("Cannot combine --smoke with --shard");
   if (!Number.isInteger(shards) || shards < 1 || shards > 8)
     throw Error("--shards must be an integer from 1 to 8");
+  const workerCount = workers ?? (shard ? 2 : shards);
+  if (!Number.isInteger(workerCount) || workerCount < 1 || workerCount > 8)
+    throw Error("--workers must be an integer from 1 to 8");
   if (!Number.isInteger(retries) || retries < 0 || retries > 2)
     throw Error("--retries must be an integer from 0 to 2");
 
-  const groups = smoke
-    ? Array.from(
-        { length: Math.min(shards, UI_SMOKE_CHECKS.length) },
-        (_, i) => ({
-          label: `smoke-${i + 1}`,
-          args: [
-            "--retries",
-            String(retries),
-            ...UI_SMOKE_CHECKS.filter((_, idx) => idx % shards === i),
-          ],
-        }),
-      )
-    : Array.from({ length: shards }, (_, i) => ({
-        label: `shard ${i + 1}/${shards}`,
-        args: ["--shard", `${i + 1}/${shards}`, "--retries", String(retries)],
-      }));
+  const commonArgs = [
+    "--retries",
+    String(retries),
+    ...(artifactsDir ? ["--artifacts-dir", artifactsDir] : []),
+  ];
+
+  let groups;
+  let headline;
+  if (smoke) {
+    const smokeChecks = selectChecks(checks, {
+      mode: "browser",
+      requested: UI_SMOKE_CHECKS,
+    });
+    const bins = packChecks(
+      smokeChecks,
+      Math.min(workerCount, smokeChecks.length),
+    ).filter((bin) => bin.length);
+    groups = bins.map((bin, i) => ({
+      label: `smoke-${i + 1}`,
+      args: [...commonArgs, ...bin.map((c) => c.name)],
+    }));
+    headline = `Running ${smokeChecks.length} UI smoke browser checks across ${groups.length} parallel workers...`;
+  } else if (shard) {
+    const shardChecks = selectChecks(checks, { mode: "browser", shard });
+    const bins = packChecks(
+      shardChecks,
+      Math.min(workerCount, shardChecks.length),
+    ).filter((bin) => bin.length);
+    groups = bins.map((bin, i) => ({
+      label: `shard ${shard} worker ${i + 1}/${bins.length} (${bin.length} checks)`,
+      args: [...commonArgs, ...bin.map((c) => c.name)],
+    }));
+    headline = `Running ${shardChecks.length} browser checks for shard ${shard} across ${groups.length} parallel workers...`;
+  } else {
+    const allChecks = selectChecks(checks, { mode: "browser" });
+    const bins = packChecks(
+      allChecks,
+      Math.min(workerCount, allChecks.length),
+    ).filter((bin) => bin.length);
+    groups = bins.map((bin, i) => ({
+      label: `worker ${i + 1}/${bins.length} (${bin.length} checks)`,
+      args: [...commonArgs, ...bin.map((c) => c.name)],
+    }));
+    headline = `Running ${allChecks.length} browser checks across ${groups.length} parallel workers...`;
+  }
 
   const servers = [];
   const cleanup = () => {
@@ -157,11 +201,7 @@ async function main() {
     const launched = await Promise.all(ports.map((port) => startServer(port)));
     servers.push(...launched);
 
-    console.log(
-      smoke
-        ? `Running ${UI_SMOKE_CHECKS.length} UI smoke browser checks across ${groups.length} parallel workers...`
-        : `Running all browser checks across ${shards} parallel shards...`,
-    );
+    console.log(headline);
 
     const results = await Promise.all(
       groups.map((group, idx) =>
@@ -180,6 +220,10 @@ async function main() {
         if (r.stdout.trim()) console.log(r.stdout.trim());
         if (r.stderr.trim()) console.error(r.stderr.trim());
       } else {
+        for (const line of r.stdout.split("\n")) {
+          if (line.startsWith("::warning") || line.startsWith("::error"))
+            console.log(line);
+        }
         const lastLine = r.stdout.trim().split("\n").filter(Boolean).at(-1);
         if (lastLine) console.log(`  ${lastLine}`);
       }

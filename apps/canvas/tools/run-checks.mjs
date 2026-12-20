@@ -314,6 +314,55 @@ const names = [
   "check-data-units-browser.mjs",
   "check-models-browser.mjs",
 ];
+// Empirical duration weights (seconds) for LPT shard and worker bin-packing.
+const checkWeights = {
+  // Local unit & CLI checks (default weight: 1)
+  "check-design-problem-cli.mjs": 25,
+  "check-agent-cli.mjs": 22,
+  "check-design-space-cli.mjs": 19,
+  "check-agent-recovery.mjs": 10,
+  "check-agent-compact.mjs": 8,
+  "check-agent-conduction.mjs": 8,
+  "check-agent-skill.mjs": 6,
+  "check-component-agent.mjs": 5,
+  "check-canvas-capacity.mjs": 4,
+  "check-design-architecture-agent.mjs": 3,
+  "check-assistant-exploration.mjs": 3,
+  "check-design-combinations-agent.mjs": 3,
+  "check-system-understanding-agent.mjs": 3,
+  "check-test-runner.mjs": 3,
+  "check-agent.mjs": 2,
+  "check-system-synthesis-agent.mjs": 2,
+  "check-architecture-search-agent.mjs": 2,
+  "check-indexed-row-engine.mjs": 2,
+  // Browser checks (default weight: 5)
+  "check-robustness-browser.mjs": 23,
+  "check-canvas-interaction-browser.mjs": 21,
+  "check-exploration-input-browser.mjs": 20,
+  "check-linked-workspace-browser.mjs": 20,
+  "check-layout-gestures-browser.mjs": 19,
+  "check-agent-handoff-browser.mjs": 16,
+  "check-assistant-exploration-browser.mjs": 15,
+  "check-canvas-capacity-browser.mjs": 15,
+  "check-drawing-regularization-browser.mjs": 14,
+  "check-canvas-search-browser.mjs": 13,
+  "check-canvas-mcp-browser.mjs": 13,
+  "check-selection-png-browser.mjs": 13,
+  "check-command-consistency-browser.mjs": 13,
+  "check-canvas-assistant-browser.mjs": 13,
+  "check-focus-workspace-browser.mjs": 12,
+  "check-candidate-shelf-browser.mjs": 11,
+  "check-response-presentation-browser.mjs": 10,
+  "check-models-browser.mjs": 10,
+  "check-drawing-browser.mjs": 10,
+  "check-boundary-browser.mjs": 10,
+  "check-indexed-row-browser.mjs": 10,
+  "check-assistant-settings-browser.mjs": 10,
+  "check-data-units-browser.mjs": 9,
+  "check-canvas-navigation-browser.mjs": 9,
+  "check-indexed-links-browser.mjs": 9,
+};
+
 export const checks = names.map((name) => {
   const mode =
     name.endsWith("-browser.mjs") || name === "check-equation-editing.mjs"
@@ -332,6 +381,7 @@ export const checks = names.map((name) => {
     name,
     mode,
     diagnostic,
+    weight: checkWeights[name] ?? (mode === "browser" ? 5 : 1),
     timeoutMs: diagnostic
       ? 900000
       : mode === "browser"
@@ -341,6 +391,30 @@ export const checks = names.map((name) => {
           : 60000,
   };
 });
+
+/** Deterministic LPT (Longest Processing Time first) bin packing for balanced shards/workers. */
+export function packChecks(files, binCount) {
+  const bins = Array.from({ length: binCount }, () => ({
+    load: 0,
+    items: [],
+  }));
+  const ordered = files
+    .map((check, idx) => ({
+      check,
+      idx,
+      weight: check.weight ?? (check.mode === "browser" ? 5 : 1),
+    }))
+    .sort((a, b) => b.weight - a.weight || a.idx - b.idx);
+  for (const entry of ordered) {
+    let best = bins[0];
+    for (let i = 1; i < bins.length; i++) {
+      if (bins[i].load < best.load) best = bins[i];
+    }
+    best.items.push(entry.check);
+    best.load += entry.weight;
+  }
+  return bins.map((bin) => bin.items);
+}
 
 export function parseShard(value) {
   if (typeof value === "object" && value !== null) {
@@ -397,9 +471,7 @@ export function selectChecks(
       (!selected.length || selected.includes(check.name)),
   );
   if (parsedShard)
-    files = files.filter(
-      (_, i) => i % parsedShard.total === parsedShard.index - 1,
-    );
+    files = packChecks(files, parsedShard.total)[parsedShard.index - 1] ?? [];
   if (!files.length) throw Error("No matching checks");
   return files;
 }
@@ -509,14 +581,20 @@ export async function runChecks(
   if (signal?.aborted) abort();
   const results = [],
     workerErrors = [];
+  const queue =
+    jobs > 1 && files.some((check) => typeof check.weight === "number")
+      ? [...files].sort((a, b) => (b.weight ?? 1) - (a.weight ?? 1))
+      : files;
+  const compileCacheDir =
+    env.NODE_COMPILE_CACHE ?? join(tmpdir(), "manifold-node-compile-cache");
   let index = 0,
     failed = false;
   try {
     await Promise.all(
-      Array.from({ length: Math.min(jobs, files.length) }, async () => {
+      Array.from({ length: Math.min(jobs, queue.length) }, async () => {
         try {
-          while (!controller.signal.aborted && index < files.length) {
-            const check = files[index++];
+          while (!controller.signal.aborted && index < queue.length) {
+            const check = queue[index++];
             let result;
             let attempt = 0;
             const maxAttempts = retries + 1;
@@ -530,6 +608,7 @@ export async function runChecks(
                 cwd,
                 env: {
                   ...env,
+                  NODE_COMPILE_CACHE: compileCacheDir,
                   MANIFOLD_CHECK_NAME: check.name,
                   ...(artifactsDir
                     ? { MANIFOLD_FAILURE_ARTIFACTS_DIR: artifactsDir }

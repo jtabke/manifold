@@ -28,7 +28,11 @@ const paths = {
     [200, 160],
   ],
 };
-async function run(test) {
+const scenarios = [];
+const run = (test) => {
+  scenarios.push(test);
+};
+async function executeScenario(test) {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 950 },
     hasTouch: true,
@@ -336,6 +340,16 @@ try {
     assert.equal(raw.kind, "pen");
     assert(new Set(raw.points.map((p) => p.pressure)).size > 2);
   });
+  // Run the isolated browser contexts with bounded concurrency to cut serial reload latency.
+  let nextScenario = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(4, scenarios.length) }, async () => {
+      while (nextScenario < scenarios.length) {
+        const current = scenarios[nextScenario++];
+        await executeScenario(current);
+      }
+    }),
+  );
   assert.deepEqual(errors, []);
   console.log(
     `${checks} pen hold/selection regularization browser scenarios passed: controlled dwell, preview bytes, exact acceptance, ink Undo/Redo, native pressure, pointer ownership, cancellation, staleness and exclusions.`,

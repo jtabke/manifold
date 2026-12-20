@@ -8,6 +8,17 @@ const { apiPort, devPort } = config();
 
 export default defineConfig({
   plugins: [react(), offlineReport()],
+  build: {
+    reportCompressedSize: !process.env.CI,
+  },
+  resolve: {
+    alias: {
+      // Mermaid's default core entry fans out to ~4,000 raw node_modules files
+      // (elk, cytoscape, d3, lodash-es) on every Rollup build; its pre-bundled
+      // ESM entry preserves lazy diagram chunks while cutting build time ~4x.
+      mermaid: "mermaid/dist/mermaid.esm.min.mjs",
+    },
+  },
   server: {
     host: "127.0.0.1",
     port: devPort,
