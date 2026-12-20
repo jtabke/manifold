@@ -6,7 +6,59 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE="$PR_BASE"
+          else
+            BASE="$PUSH_BEFORE"
+          fi
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED="$(git diff --name-only "$BASE" "$HEAD_SHA")"
+          if [ -z "$CHANGED" ] || printf '%s\n' "$CHANGED" | grep -vqE '^(docs/|[^/]+\.md$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+  build-canvas:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: make setup
+      - run: npm --prefix apps/canvas run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canvas-dist
+          path: apps/canvas/dist
+          retention-days: 1
   checks:
+    needs: [changes]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -14,19 +66,28 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
+      - run: make check-docs
       - uses: actions/setup-node@v6
+        if: needs.changes.outputs.code == 'true'
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: make setup
-      - run: make check-repo check-docs check-python check-foundation-package check-assistant check-tools
-      - run: npm --prefix apps/canvas run format:check
-      - run: npm --prefix apps/canvas run build
-      - run: npm --prefix apps/canvas test -- --jobs 2
+      - if: needs.changes.outputs.code == 'true'
+        run: make setup
+      - if: needs.changes.outputs.code == 'true'
+        run: make check-repo check-python check-foundation-package check-assistant check-tools
+      - if: needs.changes.outputs.code == 'true'
+        run: npm --prefix apps/canvas run format:check
+      - if: needs.changes.outputs.code == 'true'
+        run: npm --prefix apps/canvas run build
+      - if: needs.changes.outputs.code == 'true'
+        run: npm --prefix apps/canvas test -- --jobs 2
   # Ubuntu 24.04 runners include Chromium runtime libraries. Install the pinned
   # browser without refreshing unrelated third-party apt repositories.
   browser-platform:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     # Playwright 1.56 supports Ubuntu 24.04, not the newer ubuntu-latest image.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -53,6 +114,8 @@ jobs:
       - run: node packages/cli/test/preview-browser.mjs
       - run: npm run test:dev:browser
   browser-canvas:
+    needs: [changes, build-canvas]
+    if: needs.changes.outputs.code == 'true'
     # Playwright 1.56 supports Ubuntu 24.04, not the newer ubuntu-latest image.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -71,6 +134,10 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: make setup
+      - uses: actions/download-artifact@v4
+        with:
+          name: canvas-dist
+          path: apps/canvas/dist
       - id: playwright
         run: echo "version=$(node -p "require('./node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v5
@@ -78,25 +145,44 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - run: npx --no-install playwright install chromium
-      - run: npm --prefix apps/canvas run build
-      - run: npm --prefix apps/canvas run test:all-browser -- --shard ${{ matrix.shard }}/4 --retries 1
+      - run: npm --prefix apps/canvas run test:all-browser -- --shard ${{ matrix.shard }}/4 --retries 1 --keep-going --artifacts-dir /tmp/browser-artifacts-${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-canvas-failures-shard-${{ matrix.shard }}
+          path: /tmp/browser-artifacts-${{ matrix.shard }}
+          if-no-files-found: ignore
+          retention-days: 7
   verify:
     if: always()
-    needs: [checks, browser-platform, browser-canvas]
+    needs: [changes, build-canvas, checks, browser-platform, browser-canvas]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Confirm verification jobs passed
         env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE_CHANGED: ${{ needs.changes.outputs.code }}
+          BUILD: ${{ needs.build-canvas.result }}
           CHECKS: ${{ needs.checks.result }}
           PLATFORM: ${{ needs.browser-platform.result }}
           CANVAS: ${{ needs.browser-canvas.result }}
         run: |
-          echo "checks=$CHECKS browser-platform=$PLATFORM browser-canvas=$CANVAS"
+          echo "changes=$CHANGES code=$CODE_CHANGED build-canvas=$BUILD checks=$CHECKS browser-platform=$PLATFORM browser-canvas=$CANVAS"
+          test "$CHANGES" = "success"
           test "$CHECKS" = "success"
-          test "$PLATFORM" = "success"
-          test "$CANVAS" = "success"
+          if [ "$CODE_CHANGED" = "true" ]; then
+            test "$BUILD" = "success"
+            test "$PLATFORM" = "success"
+            test "$CANVAS" = "success"
+          else
+            test "$BUILD" = "skipped"
+            test "$PLATFORM" = "skipped"
+            test "$CANVAS" = "skipped"
+          fi
   numerical:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
