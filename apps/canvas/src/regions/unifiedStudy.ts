@@ -8,14 +8,40 @@
  *   - `closures`: Simultaneous coupled Newton-Raphson sizing closure loops
  *   - `pareto`:   Deterministic Halton QMC multi-objective Pareto frontier + knee + extremes
  *   - `yield`:    Deterministic Box-Muller / Uniform Monte Carlo yield & Cpk analysis
- *   - `bom`:      Hybrid discrete CSV catalog × continuous sizing trade synthesis
- *   - `variants`: Polymorphic SubsystemVariant sweep & feasibility ranking
- *   - `bode`:     Transfer-function Bode magnitude/phase sweep & stability margins */
+ *   - `bom`:          Hybrid discrete CSV catalog × continuous sizing trade synthesis
+ *   - `variants`:     Polymorphic SubsystemVariant sweep & feasibility ranking
+ *   - `bode`:         Transfer-function Bode magnitude/phase sweep & stability margins
+ *   - `acausal`:      Bidirectional acausal worksheet equation inversion & sensitivities
+ *   - `uncertainty`:  Compiled FOSM + affine arithmetic uncertainty propagation & Cpk
+ *   - `rbdo`:         Reliability-based design optimization (RBDO) with MC verification
+ *   - `radar`:        KKT shadow-price breakthrough radar & technology lever sensitivities
+ *   - `topologies`:   Multi-topology architecture synthesis, Pareto frontier & crossovers
+ *   - `assimilate`:   Bayesian MAP parameter assimilation & missing-physics discrepancy detection
+ *   - `conservation`: Typed multi-domain bond-graph / MNA conservation network solver */
 import type { Quantity } from "../notebook/math.ts";
 import {
   MAX_STRUCTURED_DIM,
   bodeResponse,
 } from "../notebook/structuredMath.ts";
+import {
+  solvePageAcausal,
+  type AcausalPageSolveOptions,
+  type AcausalPin,
+  type AcausalSolveResult,
+} from "./acausalSolver.ts";
+import {
+  assimilateBenchTelemetry,
+  type BayesianAssimilationRequest,
+  type BayesianAssimilationResult,
+} from "./bayesianAssimilation.ts";
+import {
+  analyzeBreakthroughRadar,
+  synthesizeTopologies,
+  type BreakthroughRadarRequest,
+  type BreakthroughRadarResult,
+  type TopologySynthesisRequest,
+  type TopologySynthesisResult,
+} from "./breakthroughRadar.ts";
 import {
   evaluateCatalogSynthesizer,
   validateSynthesizerSpec,
@@ -28,6 +54,11 @@ import {
   type CausalLeversResult,
 } from "./causalLevers.ts";
 import { compileDagKernel } from "./compiledKernel.ts";
+import {
+  compileAndSolveConservationNetwork,
+  type ConservationNetworkSolution,
+  type ConservationNetworkSpec,
+} from "./conservationPorts.ts";
 import type { Page } from "./document.ts";
 import { canVaryInput } from "./exploration.ts";
 import {
@@ -57,6 +88,14 @@ import {
   resolveSymbolReferenceStrict,
 } from "./systemDsl.ts";
 import {
+  propagateUncertainty,
+  solveReliableDesign,
+  type InputUncertaintySpec,
+  type RbdoRequest,
+  type RbdoResult,
+  type UncertaintyPropagationResult,
+} from "./uncertaintyEngine.ts";
+import {
   createUnifiedEvaluator,
   type UnifiedEvalSummary,
   type UnifiedGate,
@@ -77,7 +116,14 @@ export type UnifiedStudyOperation =
   | "yield"
   | "bom"
   | "variants"
-  | "bode";
+  | "bode"
+  | "acausal"
+  | "uncertainty"
+  | "rbdo"
+  | "radar"
+  | "topologies"
+  | "assimilate"
+  | "conservation";
 
 export type UnifiedGatesRequest = {
   includeGeometry?: boolean;
@@ -322,6 +368,28 @@ export type UnifiedBodeResult = {
   gainMarginDb: number | null;
 };
 
+export type UnifiedAcausalPin = number | { value: number; unit?: string };
+
+export type UnifiedAcausalRequest = {
+  pinned: Record<string, UnifiedAcausalPin>;
+  unpin?: string[];
+  initialGuesses?: Record<string, UnifiedAcausalPin>;
+  tolerance?: number;
+  maxIterations?: number;
+  computeSensitivities?: boolean;
+};
+
+export type UnifiedUncertaintyRequest = {
+  inputs: InputUncertaintySpec[];
+  outputIds?: string[];
+  targetYieldPct?: number;
+  targetCpk?: number;
+  includeGeometry?: boolean;
+  includeTransient?: boolean;
+  allScenarios?: boolean;
+  overrides?: Record<string, number>;
+};
+
 export type UnifiedStudyRequest = {
   gates?: boolean | UnifiedGatesRequest;
   levers?: UnifiedLeversRequest;
@@ -332,6 +400,13 @@ export type UnifiedStudyRequest = {
   bom?: CatalogSynthesizerSpec;
   variants?: boolean | UnifiedVariantsRequest;
   bode?: UnifiedBodeRequest;
+  acausal?: UnifiedAcausalRequest;
+  uncertainty?: UnifiedUncertaintyRequest;
+  rbdo?: RbdoRequest;
+  radar?: BreakthroughRadarRequest;
+  topologies?: TopologySynthesisRequest;
+  assimilate?: BayesianAssimilationRequest;
+  conservation?: ConservationNetworkSpec;
 };
 
 export type UnifiedStudyResult = {
@@ -345,6 +420,13 @@ export type UnifiedStudyResult = {
   bom?: CatalogSynthesizerEvaluation;
   variants?: UnifiedVariantsResult;
   bode?: UnifiedBodeResult;
+  acausal?: AcausalSolveResult;
+  uncertainty?: UncertaintyPropagationResult;
+  rbdo?: RbdoResult;
+  radar?: BreakthroughRadarResult;
+  topologies?: TopologySynthesisResult;
+  assimilate?: BayesianAssimilationResult;
+  conservation?: ConservationNetworkSolution;
 };
 
 function assertPlainObject(
@@ -2129,6 +2211,901 @@ function runBodeStudy(page: Page, cfg: UnifiedBodeRequest): UnifiedBodeResult {
   };
 }
 
+function validateAcausalPin(
+  value: unknown,
+  label: string,
+): number | AcausalPin {
+  if (typeof value === "number") {
+    return assertFiniteNumber(value, label);
+  }
+  const obj = assertPlainObject(value, label, ["value", "unit"]);
+  const num = assertFiniteNumber(obj.value, `${label}.value`);
+  if (obj.unit !== undefined) {
+    return {
+      value: num,
+      unit: assertNonEmptyString(obj.unit, `${label}.unit`),
+    };
+  }
+  return { value: num };
+}
+
+function validateUncertaintySpec(
+  raw: unknown,
+  label: string,
+): InputUncertaintySpec {
+  const obj = assertPlainObject(raw, label, [
+    "id",
+    "sigmaPct",
+    "sigmaAbs",
+    "halfWidth",
+    "halfWidthPct",
+    "distribution",
+  ]);
+  const id = assertNonEmptyString(obj.id, `${label}.id`);
+  const spec: InputUncertaintySpec = { id };
+  if (obj.sigmaPct !== undefined) {
+    spec.sigmaPct = assertFiniteNumber(obj.sigmaPct, `${label}.sigmaPct`);
+  }
+  if (obj.sigmaAbs !== undefined) {
+    spec.sigmaAbs = assertFiniteNumber(obj.sigmaAbs, `${label}.sigmaAbs`);
+  }
+  if (obj.halfWidth !== undefined) {
+    spec.halfWidth = assertFiniteNumber(obj.halfWidth, `${label}.halfWidth`);
+  }
+  if (obj.halfWidthPct !== undefined) {
+    spec.halfWidthPct = assertFiniteNumber(
+      obj.halfWidthPct,
+      `${label}.halfWidthPct`,
+    );
+  }
+  if (obj.distribution !== undefined) {
+    if (
+      obj.distribution !== "normal" &&
+      obj.distribution !== "uniform" &&
+      obj.distribution !== "interval"
+    ) {
+      throw Error(
+        `${label}.distribution must be 'normal', 'uniform', or 'interval'.`,
+      );
+    }
+    spec.distribution = obj.distribution;
+  }
+  return spec;
+}
+
+function runAcausalStudy(
+  page: Page,
+  cfg: UnifiedAcausalRequest,
+): AcausalSolveResult {
+  assertPlainObject(cfg, "acausal", [
+    "pinned",
+    "unpin",
+    "initialGuesses",
+    "tolerance",
+    "maxIterations",
+    "computeSensitivities",
+  ]);
+  if (
+    !cfg.pinned ||
+    typeof cfg.pinned !== "object" ||
+    Array.isArray(cfg.pinned)
+  ) {
+    throw Error(
+      "acausal.pinned must be a plain object mapping symbol -> value.",
+    );
+  }
+  const pinned: Record<string, number | AcausalPin> = {};
+  for (const [rawRef, rawVal] of Object.entries(cfg.pinned)) {
+    const id = resolveRegionRef(page, rawRef, `acausal.pinned["${rawRef}"]`);
+    if (Object.hasOwn(pinned, id)) {
+      throw Error(
+        `Duplicate target in acausal.pinned for resolved region (${id}).`,
+      );
+    }
+    pinned[id] = validateAcausalPin(rawVal, `acausal.pinned["${rawRef}"]`);
+  }
+
+  let unpin: string[] | undefined;
+  if (cfg.unpin !== undefined) {
+    if (!Array.isArray(cfg.unpin) || cfg.unpin.length > 64) {
+      throw Error("acausal.unpin must be an array of up to 64 references.");
+    }
+    unpin = cfg.unpin.map((ref, i) =>
+      resolveRegionRef(page, ref, `acausal.unpin[${i}]`),
+    );
+  }
+
+  let initialGuesses: Record<string, number | AcausalPin> | undefined;
+  if (cfg.initialGuesses !== undefined) {
+    if (
+      !cfg.initialGuesses ||
+      typeof cfg.initialGuesses !== "object" ||
+      Array.isArray(cfg.initialGuesses)
+    ) {
+      throw Error("acausal.initialGuesses must be a plain object.");
+    }
+    initialGuesses = {};
+    for (const [rawRef, rawVal] of Object.entries(cfg.initialGuesses)) {
+      const id = resolveRegionRef(
+        page,
+        rawRef,
+        `acausal.initialGuesses["${rawRef}"]`,
+      );
+      if (Object.hasOwn(initialGuesses, id)) {
+        throw Error(
+          `Duplicate target in acausal.initialGuesses for resolved region (${id}).`,
+        );
+      }
+      initialGuesses[id] = validateAcausalPin(
+        rawVal,
+        `acausal.initialGuesses["${rawRef}"]`,
+      );
+    }
+  }
+
+  let tolerance: number | undefined;
+  if (cfg.tolerance !== undefined) {
+    const tol = assertFiniteNumber(cfg.tolerance, "acausal.tolerance");
+    if (tol <= 0 || tol > 1) {
+      throw Error("acausal.tolerance must be in (0, 1].");
+    }
+    tolerance = tol;
+  }
+
+  const maxIterations =
+    cfg.maxIterations !== undefined
+      ? assertIntInRange(cfg.maxIterations, 1, 200, "acausal.maxIterations")
+      : undefined;
+  const computeSensitivities = assertOptionalBoolean(
+    cfg.computeSensitivities,
+    "acausal.computeSensitivities",
+  );
+
+  const opts: AcausalPageSolveOptions = {
+    ...(unpin !== undefined ? { unpin } : {}),
+    ...(initialGuesses !== undefined ? { initialGuesses } : {}),
+    ...(tolerance !== undefined ? { tolerance } : {}),
+    ...(maxIterations !== undefined ? { maxIterations } : {}),
+    ...(computeSensitivities !== undefined ? { computeSensitivities } : {}),
+  };
+  return solvePageAcausal(page, pinned, opts);
+}
+
+function runUncertaintyStudy(
+  page: Page,
+  cfg: UnifiedUncertaintyRequest,
+): UncertaintyPropagationResult {
+  assertPlainObject(cfg, "uncertainty", [
+    "inputs",
+    "outputIds",
+    "targetYieldPct",
+    "targetCpk",
+    "includeGeometry",
+    "includeTransient",
+    "allScenarios",
+    "overrides",
+  ]);
+  if (
+    !Array.isArray(cfg.inputs) ||
+    cfg.inputs.length < 1 ||
+    cfg.inputs.length > 64
+  ) {
+    throw Error(
+      "uncertainty.inputs must be an array of 1 to 64 InputUncertaintySpec entries.",
+    );
+  }
+  const specs = cfg.inputs.map((item, i) =>
+    validateUncertaintySpec(item, `uncertainty.inputs[${i}]`),
+  );
+
+  let outputIds: string[] | undefined;
+  if (cfg.outputIds !== undefined) {
+    if (!Array.isArray(cfg.outputIds) || cfg.outputIds.length > 64) {
+      throw Error("uncertainty.outputIds must be an array of up to 64 refs.");
+    }
+    outputIds = cfg.outputIds.map((ref, i) =>
+      assertNonEmptyString(ref, `uncertainty.outputIds[${i}]`),
+    );
+  }
+
+  const targetYieldPct =
+    cfg.targetYieldPct !== undefined
+      ? assertFiniteNumber(cfg.targetYieldPct, "uncertainty.targetYieldPct")
+      : undefined;
+  const targetCpk =
+    cfg.targetCpk !== undefined
+      ? assertFiniteNumber(cfg.targetCpk, "uncertainty.targetCpk")
+      : undefined;
+  const includeGeometry = assertOptionalBoolean(
+    cfg.includeGeometry,
+    "uncertainty.includeGeometry",
+  );
+  const includeTransient = assertOptionalBoolean(
+    cfg.includeTransient,
+    "uncertainty.includeTransient",
+  );
+  const allScenarios = assertOptionalBoolean(
+    cfg.allScenarios,
+    "uncertainty.allScenarios",
+  );
+
+  let overrides: Record<string, number> | undefined;
+  if (cfg.overrides !== undefined) {
+    if (
+      !cfg.overrides ||
+      typeof cfg.overrides !== "object" ||
+      Array.isArray(cfg.overrides)
+    ) {
+      throw Error("uncertainty.overrides must be a plain object.");
+    }
+    overrides = {};
+    for (const [k, v] of Object.entries(cfg.overrides)) {
+      overrides[assertNonEmptyString(k, "uncertainty.overrides key")] =
+        assertFiniteNumber(v, `uncertainty.overrides["${k}"]`);
+    }
+  }
+
+  return propagateUncertainty(page, specs, {
+    ...(outputIds !== undefined ? { outputIds } : {}),
+    ...(targetYieldPct !== undefined ? { targetYieldPct } : {}),
+    ...(targetCpk !== undefined ? { targetCpk } : {}),
+    ...(includeGeometry !== undefined ? { includeGeometry } : {}),
+    ...(includeTransient !== undefined ? { includeTransient } : {}),
+    ...(allScenarios !== undefined ? { allScenarios } : {}),
+    ...(overrides !== undefined ? { overrides } : {}),
+  });
+}
+
+function runRbdoStudy(page: Page, cfg: RbdoRequest): RbdoResult {
+  assertPlainObject(cfg, "rbdo", [
+    "uncertainties",
+    "designInputs",
+    "bounds",
+    "boundsScale",
+    "objectiveId",
+    "objectiveMode",
+    "objectiveWeight",
+    "targetYieldPct",
+    "targetCpk",
+    "includeGeometry",
+    "includeTransient",
+    "allScenarios",
+    "maxIterations",
+    "mcSamples",
+    "mcSeed",
+  ]);
+  if (
+    !Array.isArray(cfg.uncertainties) ||
+    cfg.uncertainties.length < 1 ||
+    cfg.uncertainties.length > 64
+  ) {
+    throw Error(
+      "rbdo.uncertainties must be an array of 1 to 64 InputUncertaintySpec entries.",
+    );
+  }
+  const uncertainties = cfg.uncertainties.map((item, i) =>
+    validateUncertaintySpec(item, `rbdo.uncertainties[${i}]`),
+  );
+
+  let designInputs: string[] | undefined;
+  if (cfg.designInputs !== undefined) {
+    if (!Array.isArray(cfg.designInputs) || cfg.designInputs.length > 32) {
+      throw Error("rbdo.designInputs must be an array of up to 32 references.");
+    }
+    designInputs = cfg.designInputs.map((ref, i) =>
+      assertNonEmptyString(ref, `rbdo.designInputs[${i}]`),
+    );
+  }
+
+  let bounds: Record<string, [number, number]> | undefined;
+  if (cfg.bounds !== undefined) {
+    if (
+      !cfg.bounds ||
+      typeof cfg.bounds !== "object" ||
+      Array.isArray(cfg.bounds)
+    ) {
+      throw Error("rbdo.bounds must be a map of symbol -> [low, high].");
+    }
+    bounds = {};
+    for (const [rawRef, tuple] of Object.entries(cfg.bounds)) {
+      const ref = assertNonEmptyString(rawRef, "rbdo.bounds key");
+      if (!Array.isArray(tuple) || tuple.length !== 2) {
+        throw Error(
+          `rbdo.bounds["${rawRef}"] must be a [low, high] 2-element array.`,
+        );
+      }
+      const lo = assertFiniteNumber(tuple[0], `rbdo.bounds["${rawRef}"][0]`);
+      const hi = assertFiniteNumber(tuple[1], `rbdo.bounds["${rawRef}"][1]`);
+      if (lo >= hi) {
+        throw Error(
+          `rbdo.bounds["${rawRef}"] requires low < high (got [${lo}, ${hi}]).`,
+        );
+      }
+      bounds[ref] = [lo, hi];
+    }
+  }
+
+  const objectiveId =
+    cfg.objectiveId !== undefined
+      ? assertNonEmptyString(cfg.objectiveId, "rbdo.objectiveId")
+      : undefined;
+  if (
+    cfg.objectiveMode !== undefined &&
+    cfg.objectiveMode !== "min" &&
+    cfg.objectiveMode !== "max"
+  ) {
+    throw Error("rbdo.objectiveMode must be 'min' or 'max'.");
+  }
+  const includeGeometry = assertOptionalBoolean(
+    cfg.includeGeometry,
+    "rbdo.includeGeometry",
+  );
+  const includeTransient = assertOptionalBoolean(
+    cfg.includeTransient,
+    "rbdo.includeTransient",
+  );
+  const allScenarios = assertOptionalBoolean(
+    cfg.allScenarios,
+    "rbdo.allScenarios",
+  );
+  if (cfg.mcSeed !== undefined) {
+    assertIntInRange(cfg.mcSeed, 0, 2147483647, "rbdo.mcSeed");
+  }
+
+  return solveReliableDesign(page, {
+    uncertainties,
+    ...(designInputs !== undefined ? { designInputs } : {}),
+    ...(bounds !== undefined ? { bounds } : {}),
+    ...(cfg.boundsScale !== undefined ? { boundsScale: cfg.boundsScale } : {}),
+    ...(objectiveId !== undefined ? { objectiveId } : {}),
+    ...(cfg.objectiveMode !== undefined
+      ? { objectiveMode: cfg.objectiveMode }
+      : {}),
+    ...(cfg.objectiveWeight !== undefined
+      ? { objectiveWeight: cfg.objectiveWeight }
+      : {}),
+    ...(cfg.targetYieldPct !== undefined
+      ? { targetYieldPct: cfg.targetYieldPct }
+      : {}),
+    ...(cfg.targetCpk !== undefined ? { targetCpk: cfg.targetCpk } : {}),
+    ...(includeGeometry !== undefined ? { includeGeometry } : {}),
+    ...(includeTransient !== undefined ? { includeTransient } : {}),
+    ...(allScenarios !== undefined ? { allScenarios } : {}),
+    ...(cfg.maxIterations !== undefined
+      ? { maxIterations: cfg.maxIterations }
+      : {}),
+    ...(cfg.mcSamples !== undefined ? { mcSamples: cfg.mcSamples } : {}),
+    ...(cfg.mcSeed !== undefined ? { mcSeed: cfg.mcSeed } : {}),
+  });
+}
+
+function runRadarStudy(
+  page: Page,
+  cfg: BreakthroughRadarRequest,
+): BreakthroughRadarResult {
+  assertPlainObject(cfg, "radar", [
+    "objective",
+    "objectiveMode",
+    "designInputs",
+    "technologyParameters",
+    "includeGeometry",
+    "includeTransient",
+    "allScenarios",
+    "boundsScale",
+    "perturbationFraction",
+  ]);
+  const objective = assertNonEmptyString(cfg.objective, "radar.objective");
+  if (cfg.objectiveMode !== "min" && cfg.objectiveMode !== "max") {
+    throw Error("radar.objectiveMode must be 'min' or 'max'.");
+  }
+  let designInputs: string[] | undefined;
+  if (cfg.designInputs !== undefined) {
+    if (!Array.isArray(cfg.designInputs) || cfg.designInputs.length > 32) {
+      throw Error("radar.designInputs must be an array of up to 32 refs.");
+    }
+    designInputs = cfg.designInputs.map((ref, i) =>
+      assertNonEmptyString(ref, `radar.designInputs[${i}]`),
+    );
+  }
+  let technologyParameters: string[] | undefined;
+  if (cfg.technologyParameters !== undefined) {
+    if (
+      !Array.isArray(cfg.technologyParameters) ||
+      cfg.technologyParameters.length > 32
+    ) {
+      throw Error(
+        "radar.technologyParameters must be an array of up to 32 refs.",
+      );
+    }
+    technologyParameters = cfg.technologyParameters.map((ref, i) =>
+      assertNonEmptyString(ref, `radar.technologyParameters[${i}]`),
+    );
+  }
+  const includeGeometry = assertOptionalBoolean(
+    cfg.includeGeometry,
+    "radar.includeGeometry",
+  );
+  const includeTransient = assertOptionalBoolean(
+    cfg.includeTransient,
+    "radar.includeTransient",
+  );
+  const allScenarios = assertOptionalBoolean(
+    cfg.allScenarios,
+    "radar.allScenarios",
+  );
+
+  return analyzeBreakthroughRadar(page, {
+    objective,
+    objectiveMode: cfg.objectiveMode,
+    ...(designInputs !== undefined ? { designInputs } : {}),
+    ...(technologyParameters !== undefined ? { technologyParameters } : {}),
+    ...(includeGeometry !== undefined ? { includeGeometry } : {}),
+    ...(includeTransient !== undefined ? { includeTransient } : {}),
+    ...(allScenarios !== undefined ? { allScenarios } : {}),
+    ...(cfg.boundsScale !== undefined ? { boundsScale: cfg.boundsScale } : {}),
+    ...(cfg.perturbationFraction !== undefined
+      ? { perturbationFraction: cfg.perturbationFraction }
+      : {}),
+  });
+}
+
+function runTopologiesStudy(
+  page: Page,
+  cfg: TopologySynthesisRequest,
+): TopologySynthesisResult {
+  assertPlainObject(cfg, "topologies", [
+    "slots",
+    "rules",
+    "objective",
+    "objectiveMode",
+    "secondary",
+    "secondaryMode",
+    "designInputs",
+    "optimizeContinuous",
+    "maxTopologies",
+    "includeGeometry",
+    "includeTransient",
+    "allScenarios",
+    "boundsScale",
+    "crossoverSweep",
+  ]);
+  if (
+    !Array.isArray(cfg.slots) ||
+    cfg.slots.length < 1 ||
+    cfg.slots.length > 16
+  ) {
+    throw Error("topologies.slots must contain between 1 and 16 slots.");
+  }
+  const slots = cfg.slots.map((slot, si) => {
+    assertPlainObject(slot, `topologies.slots[${si}]`, [
+      "id",
+      "name",
+      "options",
+    ]);
+    const id = assertNonEmptyString(slot.id, `topologies.slots[${si}].id`);
+    const name = assertNonEmptyString(
+      slot.name,
+      `topologies.slots[${si}].name`,
+    );
+    if (!Array.isArray(slot.options) || slot.options.length < 1) {
+      throw Error(
+        `topologies.slots[${si}].options must contain at least one option.`,
+      );
+    }
+    const options = slot.options.map((opt, oi) => {
+      assertPlainObject(opt, `topologies.slots[${si}].options[${oi}]`, [
+        "id",
+        "label",
+        "modelId",
+        "variantId",
+        "overrides",
+      ]);
+      const optId = assertNonEmptyString(
+        opt.id,
+        `topologies.slots[${si}].options[${oi}].id`,
+      );
+      const label = assertNonEmptyString(
+        opt.label,
+        `topologies.slots[${si}].options[${oi}].label`,
+      );
+      let overrides: Record<string, number> | undefined;
+      if (opt.overrides !== undefined) {
+        if (
+          !opt.overrides ||
+          typeof opt.overrides !== "object" ||
+          Array.isArray(opt.overrides)
+        ) {
+          throw Error(
+            `topologies.slots[${si}].options[${oi}].overrides must be a plain object.`,
+          );
+        }
+        overrides = {};
+        for (const [k, v] of Object.entries(opt.overrides)) {
+          overrides[k] = assertFiniteNumber(
+            v,
+            `topologies.slots[${si}].options[${oi}].overrides["${k}"]`,
+          );
+        }
+      }
+      return {
+        id: optId,
+        label,
+        ...(opt.modelId !== undefined
+          ? {
+              modelId: assertNonEmptyString(
+                opt.modelId,
+                `topologies.slots[${si}].options[${oi}].modelId`,
+              ),
+            }
+          : {}),
+        ...(opt.variantId !== undefined
+          ? {
+              variantId: assertNonEmptyString(
+                opt.variantId,
+                `topologies.slots[${si}].options[${oi}].variantId`,
+              ),
+            }
+          : {}),
+        ...(overrides !== undefined ? { overrides } : {}),
+      };
+    });
+    return { id, name, options };
+  });
+
+  if (cfg.rules !== undefined) {
+    if (!Array.isArray(cfg.rules)) {
+      throw Error("topologies.rules must be an array.");
+    }
+    for (let i = 0; i < cfg.rules.length; i++) {
+      const rule = cfg.rules[i];
+      assertPlainObject(rule, `topologies.rules[${i}]`, [
+        "kind",
+        "ifSlot",
+        "ifOption",
+        "targetSlot",
+        "targetOption",
+      ]);
+      if (rule.kind !== "requires" && rule.kind !== "excludes") {
+        throw Error(
+          `topologies.rules[${i}].kind must be 'requires' or 'excludes'.`,
+        );
+      }
+      assertNonEmptyString(rule.ifSlot, `topologies.rules[${i}].ifSlot`);
+      assertNonEmptyString(rule.ifOption, `topologies.rules[${i}].ifOption`);
+      assertNonEmptyString(
+        rule.targetSlot,
+        `topologies.rules[${i}].targetSlot`,
+      );
+      assertNonEmptyString(
+        rule.targetOption,
+        `topologies.rules[${i}].targetOption`,
+      );
+    }
+  }
+
+  if (cfg.crossoverSweep !== undefined) {
+    assertPlainObject(cfg.crossoverSweep, "topologies.crossoverSweep", [
+      "parameter",
+      "low",
+      "high",
+      "steps",
+    ]);
+    assertNonEmptyString(
+      cfg.crossoverSweep.parameter,
+      "topologies.crossoverSweep.parameter",
+    );
+    const lo = assertFiniteNumber(
+      cfg.crossoverSweep.low,
+      "topologies.crossoverSweep.low",
+    );
+    const hi = assertFiniteNumber(
+      cfg.crossoverSweep.high,
+      "topologies.crossoverSweep.high",
+    );
+    if (lo >= hi) {
+      throw Error("topologies.crossoverSweep requires low < high.");
+    }
+    if (cfg.crossoverSweep.steps !== undefined) {
+      assertIntInRange(
+        cfg.crossoverSweep.steps,
+        2,
+        200,
+        "topologies.crossoverSweep.steps",
+      );
+    }
+  }
+
+  const optimizeContinuous = assertOptionalBoolean(
+    cfg.optimizeContinuous,
+    "topologies.optimizeContinuous",
+  );
+  const includeGeometry = assertOptionalBoolean(
+    cfg.includeGeometry,
+    "topologies.includeGeometry",
+  );
+  const includeTransient = assertOptionalBoolean(
+    cfg.includeTransient,
+    "topologies.includeTransient",
+  );
+  const allScenarios = assertOptionalBoolean(
+    cfg.allScenarios,
+    "topologies.allScenarios",
+  );
+
+  return synthesizeTopologies(page, {
+    slots,
+    ...(cfg.rules !== undefined ? { rules: cfg.rules } : {}),
+    objective: assertNonEmptyString(cfg.objective, "topologies.objective"),
+    objectiveMode: cfg.objectiveMode,
+    ...(cfg.secondary !== undefined
+      ? {
+          secondary: assertNonEmptyString(
+            cfg.secondary,
+            "topologies.secondary",
+          ),
+        }
+      : {}),
+    ...(cfg.secondaryMode !== undefined
+      ? { secondaryMode: cfg.secondaryMode }
+      : {}),
+    ...(cfg.designInputs !== undefined
+      ? { designInputs: cfg.designInputs }
+      : {}),
+    ...(optimizeContinuous !== undefined ? { optimizeContinuous } : {}),
+    ...(cfg.maxTopologies !== undefined
+      ? { maxTopologies: cfg.maxTopologies }
+      : {}),
+    ...(includeGeometry !== undefined ? { includeGeometry } : {}),
+    ...(includeTransient !== undefined ? { includeTransient } : {}),
+    ...(allScenarios !== undefined ? { allScenarios } : {}),
+    ...(cfg.boundsScale !== undefined ? { boundsScale: cfg.boundsScale } : {}),
+    ...(cfg.crossoverSweep !== undefined
+      ? { crossoverSweep: cfg.crossoverSweep }
+      : {}),
+  });
+}
+
+function runAssimilateStudy(
+  page: Page,
+  cfg: BayesianAssimilationRequest,
+): BayesianAssimilationResult {
+  assertPlainObject(cfg, "assimilate", [
+    "outputId",
+    "parameters",
+    "observations",
+    "dataset",
+    "measurementSigma",
+    "maxIterations",
+    "tolerance",
+    "discrepancyInputIds",
+  ]);
+  const outputId = assertNonEmptyString(cfg.outputId, "assimilate.outputId");
+  if (
+    !Array.isArray(cfg.parameters) ||
+    cfg.parameters.length < 1 ||
+    cfg.parameters.length > 32
+  ) {
+    throw Error(
+      "assimilate.parameters must contain between 1 and 32 parameter priors.",
+    );
+  }
+  const parameters = cfg.parameters.map((param, i) => {
+    assertPlainObject(param, `assimilate.parameters[${i}]`, [
+      "id",
+      "priorMean",
+      "priorSigma",
+      "low",
+      "high",
+    ]);
+    return {
+      id: assertNonEmptyString(param.id, `assimilate.parameters[${i}].id`),
+      ...(param.priorMean !== undefined
+        ? {
+            priorMean: assertFiniteNumber(
+              param.priorMean,
+              `assimilate.parameters[${i}].priorMean`,
+            ),
+          }
+        : {}),
+      priorSigma: assertFiniteNumber(
+        param.priorSigma,
+        `assimilate.parameters[${i}].priorSigma`,
+      ),
+      ...(param.low !== undefined
+        ? {
+            low: assertFiniteNumber(
+              param.low,
+              `assimilate.parameters[${i}].low`,
+            ),
+          }
+        : {}),
+      ...(param.high !== undefined
+        ? {
+            high: assertFiniteNumber(
+              param.high,
+              `assimilate.parameters[${i}].high`,
+            ),
+          }
+        : {}),
+    };
+  });
+
+  if (cfg.observations !== undefined) {
+    if (!Array.isArray(cfg.observations)) {
+      throw Error("assimilate.observations must be an array.");
+    }
+    for (let i = 0; i < cfg.observations.length; i++) {
+      const obs = cfg.observations[i];
+      assertPlainObject(obs, `assimilate.observations[${i}]`, [
+        "inputs",
+        "observed",
+        "measurementSigma",
+      ]);
+      if (
+        !obs.inputs ||
+        typeof obs.inputs !== "object" ||
+        Array.isArray(obs.inputs)
+      ) {
+        throw Error(
+          `assimilate.observations[${i}].inputs must be a plain object.`,
+        );
+      }
+      for (const [k, v] of Object.entries(obs.inputs)) {
+        assertFiniteNumber(v, `assimilate.observations[${i}].inputs["${k}"]`);
+      }
+      assertFiniteNumber(
+        obs.observed,
+        `assimilate.observations[${i}].observed`,
+      );
+      if (obs.measurementSigma !== undefined) {
+        assertFiniteNumber(
+          obs.measurementSigma,
+          `assimilate.observations[${i}].measurementSigma`,
+        );
+      }
+    }
+  }
+
+  let dataset = cfg.dataset;
+  if (cfg.dataset !== undefined) {
+    assertPlainObject(cfg.dataset, "assimilate.dataset", [
+      "datasetId",
+      "inputColumns",
+      "outputColumn",
+      "measurementSigma",
+      "sigmaColumn",
+      "inputUnits",
+      "outputUnit",
+    ]);
+    const datasetId = resolveDatasetRef(
+      page,
+      cfg.dataset.datasetId,
+      "assimilate.dataset.datasetId",
+    );
+    dataset = { ...cfg.dataset, datasetId };
+  }
+
+  let discrepancyInputIds: string[] | undefined;
+  if (cfg.discrepancyInputIds !== undefined) {
+    if (
+      !Array.isArray(cfg.discrepancyInputIds) ||
+      cfg.discrepancyInputIds.length > 32
+    ) {
+      throw Error(
+        "assimilate.discrepancyInputIds must be an array of up to 32 refs.",
+      );
+    }
+    discrepancyInputIds = cfg.discrepancyInputIds.map((ref, i) =>
+      assertNonEmptyString(ref, `assimilate.discrepancyInputIds[${i}]`),
+    );
+  }
+
+  return assimilateBenchTelemetry(page, {
+    outputId,
+    parameters,
+    ...(cfg.observations !== undefined
+      ? { observations: cfg.observations }
+      : {}),
+    ...(dataset !== undefined ? { dataset } : {}),
+    ...(cfg.measurementSigma !== undefined
+      ? { measurementSigma: cfg.measurementSigma }
+      : {}),
+    ...(cfg.maxIterations !== undefined
+      ? { maxIterations: cfg.maxIterations }
+      : {}),
+    ...(cfg.tolerance !== undefined ? { tolerance: cfg.tolerance } : {}),
+    ...(discrepancyInputIds !== undefined ? { discrepancyInputIds } : {}),
+  });
+}
+
+function runConservationStudy(
+  cfg: ConservationNetworkSpec,
+): ConservationNetworkSolution {
+  assertPlainObject(cfg, "conservation", [
+    "id",
+    "name",
+    "components",
+    "connections",
+    "autoSpatialCoupling",
+  ]);
+  if (
+    !Array.isArray(cfg.components) ||
+    cfg.components.length < 1 ||
+    cfg.components.length > 256
+  ) {
+    throw Error(
+      "conservation.components must contain between 1 and 256 components.",
+    );
+  }
+  const kindKeys: Record<string, readonly string[]> = {
+    "effort-source": ["id", "label", "kind", "ports", "body", "value"],
+    "flow-source": ["id", "label", "kind", "ports", "body", "value"],
+    resistor: ["id", "label", "kind", "ports", "body", "resistance"],
+    transformer: ["id", "label", "kind", "ports", "body", "ratio"],
+    ground: ["id", "label", "kind", "ports", "body", "referenceValue"],
+  };
+  for (let i = 0; i < cfg.components.length; i++) {
+    const comp = cfg.components[i];
+    if (!comp || typeof comp !== "object" || Array.isArray(comp)) {
+      throw Error(`conservation.components[${i}] must be a plain object.`);
+    }
+    const allowed = kindKeys[comp.kind];
+    if (!allowed) {
+      throw Error(
+        `Unsupported component kind "${String((comp as { kind?: unknown }).kind)}" in conservation.components[${i}].`,
+      );
+    }
+    assertPlainObject(comp, `conservation.components[${i}]`, allowed);
+    if (!Array.isArray(comp.ports) || comp.ports.length < 1) {
+      throw Error(
+        `conservation.components[${i}].ports must contain at least one port.`,
+      );
+    }
+    for (let j = 0; j < comp.ports.length; j++) {
+      assertPlainObject(
+        comp.ports[j],
+        `conservation.components[${i}].ports[${j}]`,
+        ["id", "domain", "label"],
+      );
+    }
+    if (comp.body !== undefined) {
+      assertPlainObject(comp.body, `conservation.components[${i}].body`, [
+        "x",
+        "y",
+        "z",
+        "width",
+        "height",
+        "depth",
+        "densityKgM3",
+        "specificHeatJKgK",
+        "thermalConductivityWMK",
+      ]);
+    }
+  }
+  if (!Array.isArray(cfg.connections)) {
+    throw Error("conservation.connections must be an array.");
+  }
+  for (let i = 0; i < cfg.connections.length; i++) {
+    assertPlainObject(cfg.connections[i], `conservation.connections[${i}]`, [
+      "from",
+      "to",
+    ]);
+  }
+  if (cfg.autoSpatialCoupling !== undefined) {
+    assertPlainObject(
+      cfg.autoSpatialCoupling,
+      "conservation.autoSpatialCoupling",
+      [
+        "enabled",
+        "maxCouplingDistanceM",
+        "airConductivityWMK",
+        "minClearanceM",
+      ],
+    );
+  }
+  return compileAndSolveConservationNetwork(cfg);
+}
+
 /** Run one or more composable multi-domain engineering studies on a Manifold `Page`.
  * Accepts semantic symbol references (`@symbol`, `subsystem.symbol`, bare symbol
  * names, or raw region IDs) for every ID field. Defaults to `{ gates: true }` when
@@ -2147,6 +3124,13 @@ export function runUnifiedStudy(
     "bom",
     "variants",
     "bode",
+    "acausal",
+    "uncertainty",
+    "rbdo",
+    "radar",
+    "topologies",
+    "assimilate",
+    "conservation",
   ]);
 
   const anySpecified =
@@ -2158,7 +3142,14 @@ export function runUnifiedStudy(
     request.yield !== undefined ||
     request.bom !== undefined ||
     request.variants !== undefined ||
-    request.bode !== undefined;
+    request.bode !== undefined ||
+    request.acausal !== undefined ||
+    request.uncertainty !== undefined ||
+    request.rbdo !== undefined ||
+    request.radar !== undefined ||
+    request.topologies !== undefined ||
+    request.assimilate !== undefined ||
+    request.conservation !== undefined;
 
   const effectiveGates = anySpecified ? request.gates : true;
   const operations: UnifiedStudyOperation[] = [];
@@ -2199,6 +3190,34 @@ export function runUnifiedStudy(
   if (request.bode !== undefined) {
     operations.push("bode");
     result.bode = runBodeStudy(page, request.bode);
+  }
+  if (request.acausal !== undefined) {
+    operations.push("acausal");
+    result.acausal = runAcausalStudy(page, request.acausal);
+  }
+  if (request.uncertainty !== undefined) {
+    operations.push("uncertainty");
+    result.uncertainty = runUncertaintyStudy(page, request.uncertainty);
+  }
+  if (request.rbdo !== undefined) {
+    operations.push("rbdo");
+    result.rbdo = runRbdoStudy(page, request.rbdo);
+  }
+  if (request.radar !== undefined) {
+    operations.push("radar");
+    result.radar = runRadarStudy(page, request.radar);
+  }
+  if (request.topologies !== undefined) {
+    operations.push("topologies");
+    result.topologies = runTopologiesStudy(page, request.topologies);
+  }
+  if (request.assimilate !== undefined) {
+    operations.push("assimilate");
+    result.assimilate = runAssimilateStudy(page, request.assimilate);
+  }
+  if (request.conservation !== undefined) {
+    operations.push("conservation");
+    result.conservation = runConservationStudy(request.conservation);
   }
 
   return result;

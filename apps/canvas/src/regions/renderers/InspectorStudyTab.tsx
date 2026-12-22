@@ -8,6 +8,8 @@ import {
   GitBranch,
   Layers,
   Play,
+  Radar,
+  ShieldCheck,
   Sparkles,
   TrendingUp,
   Zap,
@@ -26,8 +28,16 @@ import {
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { project } from "../worksheetProjection";
 import { InspectorBodeSection } from "./InspectorBodeSection";
+import { InspectorRadarSection } from "./InspectorRadarSection";
+import { InspectorUncertaintySection } from "./InspectorUncertaintySection";
 
-type StudyMode = "pareto" | "yield" | "variants" | "bode";
+type StudyMode =
+  | "pareto"
+  | "yield"
+  | "uncertainty"
+  | "radar"
+  | "variants"
+  | "bode";
 
 type Props = {
   page: Page;
@@ -44,8 +54,8 @@ const DOMAIN_TAG = {
 } as const;
 
 /** Unified Study Studio Tab inside EngineeringInspectorDock.
- * Runs Pareto Frontier, Monte Carlo Yield & Cpk, and Polymorphic Variant Sweep
- * on demand via `runUnifiedStudy(page, ...)`. */
+ * Runs Pareto Frontier, Monte Carlo Yield & Cpk, Compiled Uncertainty & RBDO,
+ * Shadow-Price Breakthrough Radar, Polymorphic Variant Sweep, and Bode plots. */
 export function InspectorStudyTab({
   page,
   onPreviewInputs,
@@ -303,6 +313,24 @@ export function InspectorStudyTab({
           onClick={() => setMode("yield")}
         >
           <Activity size={11} /> Yield &amp; Cpk
+        </button>
+        <button
+          type="button"
+          className="js-scope-pill"
+          aria-pressed={mode === "uncertainty"}
+          data-study-mode="uncertainty"
+          onClick={() => setMode("uncertainty")}
+        >
+          <ShieldCheck size={11} /> Uncertainty
+        </button>
+        <button
+          type="button"
+          className="js-scope-pill"
+          aria-pressed={mode === "radar"}
+          data-study-mode="radar"
+          onClick={() => setMode("radar")}
+        >
+          <Radar size={11} /> Radar
         </button>
         <button
           type="button"
@@ -882,6 +910,38 @@ export function InspectorStudyTab({
             </>
           )}
         </div>
+      )}
+
+      {/* ==================== UNCERTAINTY / RBDO ==================== */}
+      {mode === "uncertainty" && (
+        <InspectorUncertaintySection
+          page={page}
+          editableInputs={editableInputs}
+          resolvedEquations={resolvedEquations}
+          includeGeometry={includeGeometry}
+          includeTransient={includeTransient}
+          allScenarios={hasMultipleCorners && allScenarios}
+          onPreviewInputs={onPreviewInputs}
+          onCommitInputs={onCommitInputs}
+          onHoverObject={onHoverObject}
+          onFrameObject={onFrameObject}
+        />
+      )}
+
+      {/* ==================== BREAKTHROUGH RADAR ==================== */}
+      {mode === "radar" && (
+        <InspectorRadarSection
+          page={page}
+          resolvedEquations={resolvedEquations}
+          editableInputCount={editableInputs.length}
+          includeGeometry={includeGeometry}
+          includeTransient={includeTransient}
+          allScenarios={hasMultipleCorners && allScenarios}
+          onPreviewInputs={onPreviewInputs}
+          onCommitInputs={onCommitInputs}
+          onHoverObject={onHoverObject}
+          onFrameObject={onFrameObject}
+        />
       )}
 
       {/* ==================== BODE MAGNITUDE/PHASE & STABILITY MARGINS ==================== */}

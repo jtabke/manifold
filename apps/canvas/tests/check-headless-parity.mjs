@@ -10,6 +10,16 @@ import {
   createWorkspaceFromDsl,
   openHeadlessWorkspace,
   HeadlessError,
+  solvePageAcausal,
+  propagateUncertainty,
+  solveReliableDesign,
+  compileAndSolveConservationNetwork,
+  analyzeBreakthroughRadar,
+  synthesizeTopologies,
+  fitDiscrepancySurrogate,
+  runMultiFidelityOptimization,
+  assimilateBenchTelemetry,
+  detectModelDiscrepancy,
 } from "manifold-canvas/headless";
 import {
   AGENT_PROTOCOL_VERSION,
@@ -248,6 +258,30 @@ try {
     assert(schemaOps.includes(op), `editSchema missing ${op}`);
   }
   assert(typeof caps.discovery.study === "string");
+  for (const opName of [
+    "acausal",
+    "uncertainty",
+    "rbdo",
+    "radar",
+    "topologies",
+    "assimilate",
+    "conservation",
+  ]) {
+    assert(
+      caps.discovery.study.includes(opName),
+      `capabilities.discovery.study missing "${opName}"`,
+    );
+  }
+  assert.equal(typeof solvePageAcausal, "function");
+  assert.equal(typeof propagateUncertainty, "function");
+  assert.equal(typeof solveReliableDesign, "function");
+  assert.equal(typeof compileAndSolveConservationNetwork, "function");
+  assert.equal(typeof analyzeBreakthroughRadar, "function");
+  assert.equal(typeof synthesizeTopologies, "function");
+  assert.equal(typeof fitDiscrepancySurrogate, "function");
+  assert.equal(typeof runMultiFidelityOptimization, "function");
+  assert.equal(typeof assimilateBenchTelemetry, "function");
+  assert.equal(typeof detectModelDiscrepancy, "function");
   assert(typeof caps.discovery.dsl === "string");
   assert(typeof caps.discovery.scopedInstances === "string");
   assert(typeof caps.discovery.symbolAddressing === "string");
@@ -762,6 +796,55 @@ eq t_budget = dt + margin_k
       ["study", file("system.manifold"), "--request", file("bad-study.json")],
       2,
     );
+
+    // CLI study with Wave-1 engines (acausal, uncertainty, radar) on a .manifold workspace
+    await writeFile(
+      file("wave1-study-req.json"),
+      JSON.stringify({
+        uncertainty: {
+          inputs: [
+            { id: "@p_loss", sigmaPct: 5, distribution: "normal" },
+            { id: "@thermal.r_th", sigmaPct: 4, distribution: "normal" },
+          ],
+          outputIds: ["@thermal.t_j"],
+          allScenarios: false,
+        },
+        radar: {
+          objective: "@thermal.t_j",
+          objectiveMode: "min",
+          designInputs: ["@thermal.r_th"],
+          technologyParameters: ["@p_loss"],
+          allScenarios: true,
+        },
+        acausal: {
+          pinned: { "@thermal.t_j": { value: 91, unit: "K" } },
+          unpin: ["@thermal.r_th"],
+          computeSensitivities: true,
+        },
+      }),
+    );
+    const wave1Cli = runCli([
+      "study",
+      file("system.manifold"),
+      "--request",
+      file("wave1-study-req.json"),
+    ]);
+    assert.deepEqual(wave1Cli.operations, ["acausal", "uncertainty", "radar"]);
+    // Uncertainty propagation check: nominal t_j = 25 + 60 * 1.2 = 97 K
+    assert.equal(wave1Cli.uncertainty.outputs.length, 1);
+    assert(Math.abs(wave1Cli.uncertainty.outputs[0].nominal - 97) < 1e-6);
+    assert(wave1Cli.uncertainty.outputs[0].sigma > 0);
+    // Breakthrough radar check
+    assert.equal(wave1Cli.radar.feasible, true);
+    assert(wave1Cli.radar.technologyLevers.length === 1);
+    // Acausal inversion check: t_j = 25 + 60 * r_th = 91 => r_th = 66 / 60 = 1.1 K/W
+    assert.equal(wave1Cli.acausal.converged, true);
+    assert.equal(wave1Cli.acausal.status, "solved");
+    assert(
+      Math.abs(wave1Cli.acausal.values.r_th.value - 1.1) < 1e-6,
+      `Expected CLI acausal r_th = 1.1 K/W, got ${wave1Cli.acausal.values.r_th.value}`,
+    );
+    assert(Math.abs(wave1Cli.acausal.sensitivities.r_th.t_j - 1 / 60) < 1e-5);
 
     // CLI dsl FILE --patch FILE --output FILE
     const beforeSystemBytes = await readFile(file("system.manifold"), "utf8");

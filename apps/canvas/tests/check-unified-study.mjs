@@ -1163,6 +1163,383 @@ check fc_rc >= 1000 Hz
   }
 }
 
+// ============================================================================
+// 7. WAVE-1 FIRST-PRINCIPLES ENGINES VIA UNIFIED STUDY
+//    (acausal, uncertainty, rbdo, radar, topologies, assimilate, conservation)
+// ============================================================================
+{
+  const { session, symbols } = buildPageFromDsl(`
+workspace "Wave-1 First-Principles Thermal Power Stage"
+
+input i_load = 20 A
+input r_on = 15 mOhm
+input t_amb = 25 K
+input r_th = 1.1 K/W
+input k_mass = 0.2 kg
+
+subsystem cooling "Cooling Architecture" {
+  input fin_factor = 1.0
+  eq r_eff = r_th / fin_factor
+  eq m_sink = 0.2 kg + k_mass * fin_factor
+
+  variant passive "Passive Sink" active {
+    eq fin_factor = 1.0
+  }
+  variant forced "Forced Air" {
+    eq fin_factor = 1.8
+  }
+}
+
+eq p_loss = i_load^2 * r_on
+eq t_j = t_amb + p_loss * r_eff
+eq cost = 20 + 80 * (m_sink / (1 kg))
+
+check t_j <= 35 K
+check m_sink <= 0.9 kg
+`);
+
+  try {
+    const page = session.state;
+
+    // 7A. Acausal inversion: pin target t_j = 31 K and unpin r_th -> solve exact r_th & sensitivities!
+    // Nominal: p_loss = 400 * 0.015 = 6 W, fin_factor = 1.0 -> t_j = 25 + 6 * r_th = 31 => r_th = 1.0 K/W
+    const acausalStudy = runUnifiedStudy(page, {
+      acausal: {
+        pinned: {
+          "@t_j": { value: 31, unit: "K" },
+        },
+        unpin: ["@r_th"],
+        initialGuesses: { "@r_th": 1.2 },
+        computeSensitivities: true,
+      },
+    });
+    assert.deepEqual(acausalStudy.operations, ["acausal"]);
+    assert.equal(acausalStudy.acausal.converged, true);
+    assert.equal(acausalStudy.acausal.status, "solved");
+    assert(
+      Math.abs(acausalStudy.acausal.values.r_th.value - 1.0) < 1e-6,
+      `Expected acausal r_th = 1.0 K/W, got ${acausalStudy.acausal.values.r_th.value}`,
+    );
+    assert(
+      Math.abs(acausalStudy.acausal.sensitivities.r_th.t_j - 1 / 6) < 1e-5,
+      "Expected dr_th/dt_j = 1/p_loss = 1/6",
+    );
+
+    // 7B. Compiled Uncertainty Propagation (FOSM + Affine + Cpk)
+    const uncStudy = runUnifiedStudy(page, {
+      uncertainty: {
+        inputs: [
+          { id: "@i_load", sigmaPct: 5, distribution: "normal" },
+          { id: "@r_on", halfWidthPct: 6, distribution: "uniform" },
+          { id: "@r_th", sigmaPct: 4, distribution: "normal" },
+        ],
+        outputIds: ["@p_loss", "@t_j"],
+        targetYieldPct: 99.73,
+        includeGeometry: false,
+        includeTransient: false,
+        allScenarios: false,
+      },
+    });
+    assert.deepEqual(uncStudy.operations, ["uncertainty"]);
+    const unc = uncStudy.uncertainty;
+    assert.equal(unc.outputs.length, 2);
+    const tjSummary = unc.outputs.find((o) => o.id === symbols.t_j);
+    assert.ok(tjSummary);
+    assert(Math.abs(tjSummary.nominal - 31.6) < 1e-6);
+    assert(tjSummary.sigma > 0 && Number.isFinite(tjSummary.sigma));
+    assert(tjSummary.intervalHigh > tjSummary.nominal);
+    assert(tjSummary.intervalLow < tjSummary.nominal);
+    assert(unc.gates.length >= 2);
+    assert(Number.isFinite(unc.minCpk));
+
+    // 7C. Reliability-Based Design Optimization (RBDO) with MC verification
+    const rbdoStudy = runUnifiedStudy(page, {
+      rbdo: {
+        uncertainties: [
+          { id: "@i_load", sigmaPct: 8, distribution: "normal" },
+          { id: "@r_on", sigmaPct: 5, distribution: "normal" },
+        ],
+        designInputs: ["@r_th"],
+        bounds: { "@r_th": [0.2, 2.0] },
+        objectiveId: "@m_sink",
+        objectiveMode: "min",
+        targetYieldPct: 99.73,
+        includeGeometry: false,
+        includeTransient: false,
+        allScenarios: false,
+        mcSamples: 200,
+        mcSeed: 77,
+      },
+    });
+    assert.deepEqual(rbdoStudy.operations, ["rbdo"]);
+    const rbdo = rbdoStudy.rbdo;
+    assert(
+      rbdo.status === "solved" || rbdo.status === "already-reliable",
+      `Unexpected RBDO status: ${rbdo.status}`,
+    );
+    assert.equal(rbdo.solved, true);
+    assert(
+      rbdo.after.minCpk >= 0.98,
+      `Expected after minCpk >= 1, got ${rbdo.after.minCpk}`,
+    );
+    assert.equal(rbdo.monteCarlo.samples, 200);
+    assert(rbdo.monteCarlo.empiricalYieldPct >= 97);
+
+    // 7D. Breakthrough Radar (KKT shadow prices & technology lever sensitivities)
+    const radarStudy = runUnifiedStudy(page, {
+      radar: {
+        objective: "@m_sink",
+        objectiveMode: "min",
+        designInputs: ["@fin_factor"],
+        technologyParameters: ["@r_on", "@i_load"],
+        includeGeometry: false,
+        includeTransient: false,
+        allScenarios: false,
+      },
+    });
+    assert.deepEqual(radarStudy.operations, ["radar"]);
+    const radar = radarStudy.radar;
+    assert.equal(radar.feasible, true);
+    assert(radar.constraintShadowPrices.length >= 1);
+    assert(radar.technologyLevers.length === 2);
+    assert(
+      typeof radar.topBottleneck === "string" && radar.topBottleneck.length > 0,
+    );
+
+    // 7E. Multi-Topology Architecture Synthesis + Regime Crossover Sweep
+    const coolingModelId = page.models[0].id;
+    const topoStudy = runUnifiedStudy(page, {
+      topologies: {
+        slots: [
+          {
+            id: "cooling",
+            name: "Cooling Mode",
+            options: [
+              {
+                id: "passive",
+                label: "Passive Sink",
+                modelId: coolingModelId,
+                variantId: "passive",
+              },
+              {
+                id: "forced",
+                label: "Forced Air",
+                modelId: coolingModelId,
+                variantId: "forced",
+              },
+            ],
+          },
+          {
+            id: "mosfet",
+            name: "MOSFET Class",
+            options: [
+              { id: "si", label: "Si MOSFET", overrides: { "@r_on": 0.018 } },
+              { id: "sic", label: "SiC MOSFET", overrides: { "@r_on": 0.008 } },
+            ],
+          },
+        ],
+        rules: [
+          {
+            kind: "excludes",
+            ifSlot: "cooling",
+            ifOption: "passive",
+            targetSlot: "mosfet",
+            targetOption: "si",
+          },
+        ],
+        objective: "@cost",
+        objectiveMode: "min",
+        secondary: "@t_j",
+        secondaryMode: "min",
+        optimizeContinuous: false,
+        includeGeometry: false,
+        includeTransient: false,
+        allScenarios: false,
+        crossoverSweep: {
+          parameter: "@i_load",
+          low: 15,
+          high: 35,
+          steps: 9,
+        },
+      },
+    });
+    assert.deepEqual(topoStudy.operations, ["topologies"]);
+    const topo = topoStudy.topologies;
+    assert.equal(topo.totalCombinations, 4);
+    assert.equal(topo.prunedByRules, 1);
+    assert.equal(topo.evaluatedCount, 3);
+    assert(topo.feasibleCount >= 1);
+    assert(topo.paretoFrontier.length >= 1);
+    assert.ok(topo.crossover);
+    assert.equal(topo.crossover.samples.length, 9);
+
+    // 7F. Bayesian Parameter Assimilation & Missing-Physics Discrepancy Detection
+    // True r_on = 0.020 ohm, true r_th = 1.4 K/W; priors centered at nominal (0.015, 1.1)
+    const obsCurrents = [10, 15, 20, 25, 30, 35];
+    const observations = obsCurrents.map((cur) => ({
+      inputs: { "@i_load": cur },
+      observed: 25 + cur * cur * 0.02 * 1.4,
+      measurementSigma: 0.05,
+    }));
+    const assimStudy = runUnifiedStudy(page, {
+      assimilate: {
+        outputId: "@t_j",
+        parameters: [
+          { id: "@r_th", priorMean: 1.1, priorSigma: 0.8, low: 0.1 },
+        ],
+        observations: obsCurrents.map((cur) => ({
+          inputs: { "@i_load": cur },
+          observed: 25 + cur * cur * 0.015 * 1.45,
+          measurementSigma: 0.05,
+        })),
+      },
+    });
+    assert.deepEqual(assimStudy.operations, ["assimilate"]);
+    const assim = assimStudy.assimilate;
+    assert.equal(assim.converged, true);
+    assert.equal(assim.observationCount, observations.length);
+    assert(
+      Math.abs(assim.posteriors[0].posteriorMean - 1.45) < 0.02,
+      `Expected posterior r_th ≈ 1.45, got ${assim.posteriors[0].posteriorMean}`,
+    );
+    assert(assim.posteriorRmse < assim.priorRmse);
+    assert.equal(assim.discrepancy.structuralErrorDetected, false);
+
+    // 7G. Typed Physical Conservation Network (Bond-Graph / MNA)
+    const consStudy = runUnifiedStudy(page, {
+      conservation: {
+        id: "thermal_divider",
+        name: "Thermal Series Divider",
+        components: [
+          {
+            id: "heater",
+            kind: "flow-source",
+            value: 100,
+            ports: [{ id: "out", domain: "thermal" }],
+          },
+          {
+            id: "r_tim",
+            kind: "resistor",
+            resistance: 0.2,
+            ports: [
+              { id: "a", domain: "thermal" },
+              { id: "b", domain: "thermal" },
+            ],
+          },
+          {
+            id: "r_sink",
+            kind: "resistor",
+            resistance: 0.8,
+            ports: [
+              { id: "a", domain: "thermal" },
+              { id: "b", domain: "thermal" },
+            ],
+          },
+          {
+            id: "amb",
+            kind: "ground",
+            referenceValue: 300,
+            ports: [{ id: "gnd", domain: "thermal" }],
+          },
+        ],
+        connections: [
+          { from: "heater.out", to: "r_tim.a" },
+          { from: "r_tim.b", to: "r_sink.a" },
+          { from: "r_sink.b", to: "amb.gnd" },
+        ],
+      },
+    });
+    assert.deepEqual(consStudy.operations, ["conservation"]);
+    const cons = consStudy.conservation;
+    assert(cons.maxFlowResidual < 1e-10);
+    assert(cons.effortLawMaxResidual < 1e-10);
+    // T_junction = 300 + 100 * (0.2 + 0.8) = 400 K; T_mid = 300 + 100 * 0.8 = 380 K
+    assert(Math.abs(cons.ports["heater.out"].effort - 400) < 1e-9);
+    assert(Math.abs(cons.ports["r_sink.a"].effort - 380) < 1e-9);
+    assert(cons.synthesizedEquations.length > 0);
+
+    // 7H. Strict validation rejects unknown keys across all 7 new operations
+    assert.throws(
+      () =>
+        runUnifiedStudy(page, {
+          acausal: { pinned: { "@t_j": 31 }, extraKey: 1 },
+        }),
+      /Unknown key\(s\) in acausal/,
+    );
+    assert.throws(
+      () =>
+        runUnifiedStudy(page, {
+          uncertainty: {
+            inputs: [{ id: "@i_load", sigmaPct: 5 }],
+            extraKey: 1,
+          },
+        }),
+      /Unknown key\(s\) in uncertainty/,
+    );
+    assert.throws(
+      () =>
+        runUnifiedStudy(page, {
+          rbdo: {
+            uncertainties: [{ id: "@i_load", sigmaPct: 5 }],
+            extraKey: 1,
+          },
+        }),
+      /Unknown key\(s\) in rbdo/,
+    );
+    assert.throws(
+      () =>
+        runUnifiedStudy(page, {
+          radar: { objective: "@m_sink", objectiveMode: "min", extraKey: 1 },
+        }),
+      /Unknown key\(s\) in radar/,
+    );
+    assert.throws(
+      () =>
+        runUnifiedStudy(page, {
+          topologies: {
+            slots: [{ id: "s", name: "S", options: [{ id: "a", label: "A" }] }],
+            objective: "@cost",
+            objectiveMode: "min",
+            extraKey: 1,
+          },
+        }),
+      /Unknown key\(s\) in topologies/,
+    );
+    assert.throws(
+      () =>
+        runUnifiedStudy(page, {
+          assimilate: {
+            outputId: "@t_j",
+            parameters: [{ id: "@r_th", priorSigma: 0.5 }],
+            extraKey: 1,
+          },
+        }),
+      /Unknown key\(s\) in assimilate/,
+    );
+    assert.throws(
+      () =>
+        runUnifiedStudy(page, {
+          conservation: {
+            id: "c",
+            name: "C",
+            components: [
+              {
+                id: "g",
+                kind: "ground",
+                ports: [{ id: "p", domain: "thermal" }],
+              },
+            ],
+            connections: [],
+            extraKey: 1,
+          },
+        }),
+      /Unknown key\(s\) in conservation/,
+    );
+  } finally {
+    session.dispose();
+  }
+}
+
 console.log(
-  "UnifiedStudy facade (gates, levers, solve, IIS, closures, pareto, yield, bom, variants, bode) and Wave-1 LiveView schemas pass.",
+  "UnifiedStudy facade (gates, levers, solve, IIS, closures, pareto, yield, bom, variants, bode, acausal, uncertainty, rbdo, radar, topologies, assimilate, conservation) and Wave-1 LiveView schemas pass.",
 );

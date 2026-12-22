@@ -437,6 +437,25 @@ or general arbitrary-code execution service.
 The high-level authoring helpers cover scalar models and plain worksheet text; other installed canvas schemas
 can be manipulated through validated command batches rather than duplicated domain logic.
 
+## First-principles physics, uncertainty, and external compute APIs
+
+In addition to workspace authoring and Design Space studies, `manifold-canvas/headless`
+exports standalone TypeScript APIs for first-principles physics, uncertainty quantification,
+multi-fidelity optimization, structured math, and explicit external compute integration.
+All read/analysis calls are pure and side-effect-free; external adapter execution requires
+explicit opt-in (`allowExecution: true`).
+
+| Export | Behavior |
+| --- | --- |
+| `solveAcausalSystem(relations, pinned, options?)` / `solvePageAcausal(page, pinned, options?)` | Undirected relational physics solver using Hopcroft-Karp bipartite matching, Dulmage-Mendelsohn DOF checks, Tarjan BLT decomposition, symbolic SI dimensional inference, damped Newton-Raphson, and implicit-function sensitivities. `solvePageAcausal` inverts any existing worksheet without equation rewrites (accepting `@symbol` or region IDs in `pinned` and `options.unpin`). |
+| `propagateUncertainty(page, specs, options?)` / `solveReliableDesign(page, request)` | Sub-millisecond uncertainty propagation via forward-mode dual-number autodiff (FOSM 1σ, variance share breakdown, analytic Cpk/yield) and affine-arithmetic worst-case intervals across worksheet, 2D blueprint, and transient ODE gates. `solveReliableDesign` performs Reliability-Based Design Optimization (RBDO) over `margin - z_target * sigma >= 0` with deterministic Monte Carlo verification. |
+| `compileAndSolveConservationNetwork(spec, prefix?)` / `materializeConservationNetwork(session, spec, options?)` | Typed multi-domain bond-graph / MNA conservation network compiler (`thermal`, `electrical`, `mechanical`, `rotational`, `fluid`) with automatic Kirchhoff equation synthesis, solid-body mass/inertia/thermal-capacitance derivation, spatial-proximity thermal auto-coupling, and clearance checks. `materializeConservationNetwork` writes the compiled network into a live `RegionSession` as a validated `NestedModel` in one Undo step. |
+| `analyzeBreakthroughRadar(page, request)` / `synthesizeTopologies(page, request)` | `analyzeBreakthroughRadar` computes KKT Lagrange constraint shadow prices and Envelope-Theorem / finite-perturbation technology-lever sensitivities across active gates. `synthesizeTopologies` enumerates multi-slot subsystem grammars obeying `requires`/`excludes` rules, optimizes continuous sizing per topology, and returns the global Pareto frontier and regime crossover intervals. |
+| `runMultiFidelityOptimization(request)` | Async Trust-Region Surrogate-Corrected Multi-Fidelity Optimizer (`L0` analytical + `L2` authoritative oracle) using augmented Multiquadric or Thin-Plate-Spline RBF discrepancy surrogates (`fitDiscrepancySurrogate`). Supports both direct L0/L2 oracles and Manifold `Page` + `ExternalComputeRegistry` workflows (strictly requiring `allowExecution: true` for L2 execution). |
+| `assimilateBenchTelemetry(page, request)` / `detectModelDiscrepancy(input)` | Live Bayesian MAP parameter assimilation and Laplace posterior covariance / 95% credible intervals from inline bench observations or imported CSV datasets using autodiff Jacobians. `detectModelDiscrepancy` runs Rao-score basis projection over post-assimilation residuals to distinguish unmodeled physics (bias, nonlinearities, cross-terms, thermal feedback) from white sensor noise. |
+| Structured math (`structuredMath`) | Units-aware immutable complex, impedance, frequency-response, vector, and matrix primitives (`complexQuantity`, `polarQuantity`, `fromRealQuantity`, `cadd`/`csub`/`cmul`/`cdiv`/`cneg`/`cconj`/`cabs`/`carg`/`cpow`/`cparallel`, `impedanceR`/`impedanceL`/`impedanceC`, `bodeResponse`, `vectorQuantity`, `matrixQuantity`, `vadd`/`vsub`/`vscale`/`vdot`/`vcross`/`vnorm`/`vunit`, `madd`/`msub`/`mscale`/`mtranspose`/`mmul`/`mvec`/`mdet`/`minv`/`mlinsolve`, `MAX_STRUCTURED_DIM`). |
+| `ExternalComputeRegistry` | Host-owned registry for sanctioned, unit-checked external compute adapters (`EXTERNAL_COMPUTE_PROTOCOL_VERSION`, `createLocalBuiltinAdapters`, `createSubprocessPythonExecutor`, `validateAdapterSpec`, `validateExternalInputs`, `validateExternalOutputs`). Enforces explicit `allowExecution: true` opt-in, SI dimension validation, SHA-256 content-addressed LRU receipt caching, and `physicalValidity: "not-assessed"`. |
+
 ## Agent JSON helpers
 
 The `manifold-canvas/agent` entry point provides versioned, immutable JSON-facing contracts

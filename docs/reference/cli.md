@@ -64,7 +64,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `architecture` | `FILE --problem ID --search FILE` | Optimize separate systems or combinations of component changes across shared goals. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. Supports raw IDs, `$alias`, and `@symbol` / `@subsystem.symbol` references. |
-| `study` | `FILE [--request JSON_FILE]` | Run a composable unified study (`gates`, `levers`, `solve`, `closures`, `pareto`, `yield`, `bom`, `variants`, `bode`) over all active worksheet, 2D blueprint, transient ODE, and corner gates. |
+| `study` | `FILE [--request JSON_FILE]` | Run a composable unified study (`gates`, `levers`, `solve`, `closures`, `pareto`, `yield`, `bom`, `variants`, `bode`, `acausal`, `uncertainty`, `rbdo`, `radar`, `topologies`, `assimilate`, `conservation`) over all active worksheet, 2D blueprint, transient ODE, and corner gates. |
 | `dsl` | `FILE --export [--include-ids] [--include-layout]` \| `--from-dsl FILE --output FILE` \| `FILE --patch FILE --output FILE` | Export a deterministic, lossless multi-domain `.msys` declarative text representation (`subsystem`, `variant`, `corner`, `closure`, `blueprint`, `ode`, `catalog`, `bom`, `external`), build a fresh native workspace from DSL source, or patch an existing workspace atomically by symbol name. |
 | `ci-check` | `FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--yield-seed N] [--report FILE] [--format json\|markdown]` | Verify all multi-domain gates, validation status, and optional Monte Carlo yield on a `.manifold` or `.msys` file and optionally write a Markdown PR report (exit 0 on pass, 3 on failure). |
 | `validate` | `FILE [--strict]` | Admission/content report; strict mode exits 3 when issues exist. |
@@ -1038,10 +1038,23 @@ or engineering safety. This operation creates no execution receipt.
 
 `study FILE [--request JSON_FILE]` executes one or more composable read-only analyses in a
 single invocation (`gates`, `levers`, `solve`, `closures`, `pareto`, `yield`, `bom`,
-`variants`, and `bode`) across active worksheet equations, 2D blueprint clearances,
+`variants`, `bode`, `acausal`, `uncertainty`, `rbdo`, `radar`, `topologies`, `assimilate`,
+and `conservation`) across active worksheet equations, 2D blueprint clearances,
 transient ODE limits, and operating corners. Without `--request`, it defaults to
 `{"gates": true}`. Targets accept opaque IDs as well as semantic `@symbol` and
 `@subsystem.symbol` references.
+
+First-principles composable study modes:
+
+| Mode | Purpose |
+| --- | --- |
+| `acausal` | Invert worksheet equations in any direction with zero rewrites via Dulmage-Mendelsohn DOF analysis, Tarjan BLT block decomposition, symbolic SI dimensional inference, damped Newton-Raphson, and implicit sensitivities (`pinned`, optional `unpin`, `initialGuesses`). |
+| `uncertainty` | Propagate input tolerances (`normal`, `uniform`, `interval`) via dual-number autodiff FOSM + affine-arithmetic worst-case intervals across worksheet, 2D blueprint, and transient ODE gates, returning variance breakdowns, Cpk, and yield. |
+| `rbdo` | Reliability-based design optimization over reliability-shifted margins (`margin - z_target * sigma >= 0`) with an optional objective and independent deterministic Monte Carlo verification. |
+| `radar` | Shadow-price breakthrough radar computing KKT Lagrange multipliers on active constraints and Envelope-Theorem / finite-perturbation technology-lever sensitivities for a target `objective` and `objectiveMode`. |
+| `topologies` | Multi-slot grammar architecture synthesis enforcing `requires`/`excludes` compatibility rules, optimizing continuous sizing per topology, and extracting the global Pareto frontier and regime crossover intervals. |
+| `assimilate` | Live Bayesian MAP parameter assimilation and Laplace 95% credible intervals from inline bench observations or imported CSV datasets, paired with Rao-score structural discrepancy / missing-physics detection. |
+| `conservation` | Compile and solve typed multi-domain bond-graph / MNA conservation networks (`thermal`, `electrical`, `mechanical`, `rotational`, `fluid`) with optional spatial-proximity thermal auto-coupling, clearance checks, and synthesized v3 equations. |
 
 For transfer-function frequency response and stability margins, pass a `bode` block in
 the study request:

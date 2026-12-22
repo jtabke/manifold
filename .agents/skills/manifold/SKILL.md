@@ -31,10 +31,17 @@ or recovering errors. For TypeScript integrations use the
 Prefer these high-leverage entry points before dropping to low-level per-region queries:
 
 - **Unified multi-domain `study`**: Run `study FILE [--request FILE]` (or MCP `run_study`)
-  to evaluate `gates`, `levers`, `solve` (joint solver + IIS breakthroughs), `closures`,
-  `pareto`, `yield`, `bom`, `variants`, and `bode` (transfer-function magnitude/phase &
-  gain/phase margins) in one read-only call across worksheet, 2D blueprint, transient ODE,
-  and corner gates.
+  to compose read-only analyses in one call across worksheet, 2D blueprint, transient ODE,
+  and corner gates: `gates`, `levers`, `solve` (joint solver + IIS breakthroughs),
+  `closures`, `pareto`, `yield`, `bom`, `variants`, `bode` (transfer-function response &
+  gain/phase margins), plus first-principles modes `acausal` (bidirectional equation
+  inversion), `uncertainty` (FOSM + affine-interval propagation & Cpk), `rbdo`
+  (reliability-based design optimization), `radar` (KKT constraint & technology-lever
+  shadow prices), `topologies` (multi-slot architecture synthesis & regime crossovers),
+  `assimilate` (Bayesian telemetry assimilation & missing-physics detection), and
+  `conservation` (typed multi-domain bond-graph / MNA networks). For L0+L2 trust-region
+  `multiFidelity` optimization over an explicit `ExternalComputeRegistry`, use the
+  [headless TypeScript API](../../../docs/reference/headless-api.md#first-principles-physics-uncertainty-and-external-compute-apis).
 - **Lossless multi-domain `.msys` DSL**: Use `dsl FILE --export [--include-ids] [--include-layout]`,
   `dsl --from-dsl FILE --output FILE`, `dsl FILE --patch FILE --output FILE`, or MCP
   `export_dsl` / `apply_dsl` to read and patch inputs, equations, v3 user-defined
@@ -218,9 +225,9 @@ Prefer these high-leverage entry points before dropping to low-level per-region 
    On the live canvas, use MCP `inspect_canvas` with `{"xray":{"id":"OBJECT_ID"}}`
    to follow dependencies and checks through folded math. Pass a returned row ID to
    continue. These values describe the active worksheet scenario, not a plot probe.
-   For unified multi-domain studies (gates, causal levers, joint feasibility/objective
-   optimization + IIS breakthroughs, coupled closures, Pareto frontiers, Monte Carlo yield,
-   discrete BOM synthesis, polymorphic variant sweeps, and `bode` transfer-function sweeps),
+   For unified multi-domain studies (`gates`, `levers`, `solve`, `closures`, `pareto`,
+   `yield`, `bom`, `variants`, `bode`, `acausal`, `uncertainty`, `rbdo`, `radar`,
+   `topologies`, `assimilate`, and `conservation`),
    use CLI `study FILE [--request FILE]` or MCP `run_study`. For lossless Git-diffable
    multi-domain `.msys` authoring and patching (`blueprint`, `ode`, `catalog`, `bom`,
    `external`, `fn ...`), use CLI `dsl FILE --export`, `dsl --from-dsl FILE --output FILE`,
