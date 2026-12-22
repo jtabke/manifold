@@ -92,7 +92,10 @@ export function InspectorRadarSection({
       setRadarState({ data, error: "" });
       setCommittedRadar(false);
     } catch (e) {
-      setRadarState({ data: null, error: (e as Error).message });
+      setRadarState({
+        data: null,
+        error: e instanceof Error ? e.message : String(e),
+      });
     }
   };
 
@@ -170,28 +173,32 @@ export function InspectorRadarSection({
         </div>
       )}
 
-      {radarState?.data && (
-        <RadarResultsView
-          data={radarState.data}
-          committed={committedRadar}
-          onPreview={() =>
-            onPreviewInputs(
-              "Breakthrough Radar Optimum",
-              radarState.data!.optimalInputs,
-            )
-          }
-          onCommit={() => {
-            onCommitInputs(
-              radarState.data!.optimalInputs,
-              "Breakthrough Radar Optimum",
-            );
-            setCommittedRadar(true);
-            setTimeout(() => setCommittedRadar(false), 1400);
-          }}
-          onHoverObject={onHoverObject}
-          onFrameObject={onFrameObject}
-        />
-      )}
+      {radarState?.data &&
+        (() => {
+          const radarData = radarState.data;
+          return (
+            <RadarResultsView
+              data={radarData}
+              committed={committedRadar}
+              onPreview={() =>
+                onPreviewInputs(
+                  "Breakthrough Radar Optimum",
+                  radarData.optimalInputs,
+                )
+              }
+              onCommit={() => {
+                onCommitInputs(
+                  radarData.optimalInputs,
+                  "Breakthrough Radar Optimum",
+                );
+                setCommittedRadar(true);
+                setTimeout(() => setCommittedRadar(false), 1400);
+              }}
+              onHoverObject={onHoverObject}
+              onFrameObject={onFrameObject}
+            />
+          );
+        })()}
     </div>
   );
 }

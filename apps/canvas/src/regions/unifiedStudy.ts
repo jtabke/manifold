@@ -19,35 +19,21 @@
  *   - `assimilate`:   Bayesian MAP parameter assimilation & missing-physics discrepancy detection
  *   - `conservation`: Typed multi-domain bond-graph / MNA conservation network solver */
 import type { Quantity } from "../notebook/math.ts";
-import {
-  MAX_STRUCTURED_DIM,
-  bodeResponse,
-} from "../notebook/structuredMath.ts";
-import {
-  solvePageAcausal,
-  type AcausalPageSolveOptions,
-  type AcausalPin,
-  type AcausalSolveResult,
-} from "./acausalSolver.ts";
+import { bodeResponse } from "../notebook/structuredMath.ts";
+import { solvePageAcausal, type AcausalSolveResult } from "./acausalSolver.ts";
 import {
   assimilateBenchTelemetry,
-  type BayesianAssimilationRequest,
   type BayesianAssimilationResult,
 } from "./bayesianAssimilation.ts";
 import {
   analyzeBreakthroughRadar,
   synthesizeTopologies,
-  type BreakthroughRadarRequest,
   type BreakthroughRadarResult,
-  type TopologySynthesisRequest,
   type TopologySynthesisResult,
 } from "./breakthroughRadar.ts";
 import {
   evaluateCatalogSynthesizer,
-  validateSynthesizerSpec,
-  type CatalogSourceSpec,
   type CatalogSynthesizerEvaluation,
-  type CatalogSynthesizerSpec,
 } from "./catalogSynthesizer.ts";
 import {
   analyzeCausalLevers,
@@ -57,22 +43,15 @@ import { compileDagKernel } from "./compiledKernel.ts";
 import {
   compileAndSolveConservationNetwork,
   type ConservationNetworkSolution,
-  type ConservationNetworkSpec,
 } from "./conservationPorts.ts";
 import type { Page } from "./document.ts";
-import { canVaryInput } from "./exploration.ts";
-import {
-  solveJointSystem,
-  type JointSolveRequest,
-  type JointSolveResult,
-} from "./jointSolver.ts";
+import { solveJointSystem, type JointSolveResult } from "./jointSolver.ts";
 import type { NestedModel } from "./models.ts";
 import { responseQuantity } from "./responsePlot.ts";
 import {
   compileSizingClosures,
   convergeSizingClosures,
   solveCoupledClosures,
-  type CoupledClosureOptions,
   type CoupledClosureResult,
 } from "./sizingClosure.ts";
 import {
@@ -84,109 +63,67 @@ import {
   sampleStandardNormal,
 } from "./solverMath.ts";
 import {
-  resolveSymbolReference,
-  resolveSymbolReferenceStrict,
-} from "./systemDsl.ts";
-import {
   propagateUncertainty,
   solveReliableDesign,
-  type InputUncertaintySpec,
-  type RbdoRequest,
   type RbdoResult,
   type UncertaintyPropagationResult,
 } from "./uncertaintyEngine.ts";
+import {
+  validateAcausalRequest,
+  validateAssimilateRequest,
+  validateBodeRequest,
+  validateBomRequest,
+  validateClosuresRequest,
+  validateConservationRequest,
+  validateGatesRequest,
+  validateLeversRequest,
+  validateParetoRequest,
+  validateRadarRequest,
+  validateRbdoRequest,
+  validateSolveRequest,
+  validateTopologiesRequest,
+  validateUncertaintyRequest,
+  validateUnifiedStudyRequest,
+  validateVariantsRequest,
+  validateYieldRequest,
+  type UnifiedBodeRequest,
+  type UnifiedParetoRequest,
+  type UnifiedStudyOperation,
+  type UnifiedStudyRequest,
+  type UnifiedVariantsRequest,
+  type UnifiedYieldRequest,
+} from "./unifiedStudyValidation.ts";
 import {
   createUnifiedEvaluator,
   type UnifiedEvalSummary,
   type UnifiedGate,
 } from "./unifiedSystem.ts";
-import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import {
   project,
   worksheetProjection,
   type Projection,
 } from "./worksheetProjection.ts";
 
-export type UnifiedStudyOperation =
-  | "gates"
-  | "levers"
-  | "solve"
-  | "closures"
-  | "pareto"
-  | "yield"
-  | "bom"
-  | "variants"
-  | "bode"
-  | "acausal"
-  | "uncertainty"
-  | "rbdo"
-  | "radar"
-  | "topologies"
-  | "assimilate"
-  | "conservation";
-
-export type UnifiedGatesRequest = {
-  includeGeometry?: boolean;
-  includeTransient?: boolean;
-  allScenarios?: boolean;
-  requirementIds?: string[];
-};
-
-export type UnifiedLeversRequest = {
-  target: string;
-  targetValue?: number;
-  limit?: number;
-  allScenarios?: boolean;
-};
-
-export type UnifiedSolveRequest = {
-  inputs?: string[];
-  objective?: string;
-  objectiveMode?: "min" | "max";
-  objectiveWeight?: number;
-  boundsScale?: number;
-  bounds?: Record<string, [number, number]>;
-  maxIterations?: number;
-  includeGeometry?: boolean;
-  includeTransient?: boolean;
-  allScenarios?: boolean;
-};
-
-export type UnifiedClosureLoopSpec = {
-  input: string;
-  target: string;
-  tolerance?: number;
-  maxIterations?: number;
-  damping?: number;
-};
-
-export type UnifiedClosuresRequest = {
-  loops?: UnifiedClosureLoopSpec[];
-  tolerance?: number;
-  maxIterations?: number;
-  damping?: number;
-};
-
-export type UnifiedParetoInputSpec = {
-  id: string;
-  low: number;
-  high: number;
-};
-
-export type UnifiedParetoObjectiveSpec = {
-  id: string;
-  mode: "min" | "max";
-};
-
-export type UnifiedParetoRequest = {
-  inputs: UnifiedParetoInputSpec[];
-  objectives: UnifiedParetoObjectiveSpec[];
-  budget?: number;
-  seed?: number;
-  includeGeometry?: boolean;
-  includeTransient?: boolean;
-  allScenarios?: boolean;
-};
+export type {
+  UnifiedStudyOperation,
+  UnifiedGatesRequest,
+  UnifiedLeversRequest,
+  UnifiedSolveRequest,
+  UnifiedClosureLoopSpec,
+  UnifiedClosuresRequest,
+  UnifiedParetoInputSpec,
+  UnifiedParetoObjectiveSpec,
+  UnifiedParetoRequest,
+  UnifiedYieldDistributionSpec,
+  UnifiedYieldRequest,
+  UnifiedVariantsRequest,
+  UnifiedBodeCoeff,
+  UnifiedBodeRequest,
+  UnifiedAcausalPin,
+  UnifiedAcausalRequest,
+  UnifiedUncertaintyRequest,
+  UnifiedStudyRequest,
+} from "./unifiedStudyValidation.ts";
 
 export type UnifiedParetoCandidate = {
   index: number;
@@ -228,23 +165,6 @@ export type UnifiedParetoResult = {
   knee: UnifiedParetoCandidate | null;
   extremes: UnifiedParetoExtreme[];
   counts: UnifiedEvalSummary["counts"];
-};
-
-export type UnifiedYieldDistributionSpec = {
-  input: string;
-  sigmaPct?: number;
-  sigmaAbs?: number;
-  low?: number;
-  high?: number;
-};
-
-export type UnifiedYieldRequest = {
-  distributions: UnifiedYieldDistributionSpec[];
-  samples?: number;
-  seed?: number;
-  includeGeometry?: boolean;
-  includeTransient?: boolean;
-  allScenarios?: boolean;
 };
 
 export type UnifiedYieldGateStats = {
@@ -297,15 +217,6 @@ export type UnifiedYieldResult = {
   counts: UnifiedEvalSummary["counts"];
 };
 
-export type UnifiedVariantsRequest = {
-  model?: string;
-  objective?: string;
-  objectiveMode?: "min" | "max";
-  includeGeometry?: boolean;
-  includeTransient?: boolean;
-  allScenarios?: boolean;
-};
-
 export type UnifiedVariantRow = {
   rank: number;
   modelId: string;
@@ -337,16 +248,6 @@ export type UnifiedVariantsResult = {
   rows: UnifiedVariantRow[];
 };
 
-export type UnifiedBodeCoeff = number | string;
-
-export type UnifiedBodeRequest = {
-  numerator: readonly UnifiedBodeCoeff[];
-  denominator: readonly UnifiedBodeCoeff[];
-  fMinHz: number;
-  fMaxHz: number;
-  points?: number;
-};
-
 export type UnifiedBodePoint = {
   freqHz: number;
   magnitude: number;
@@ -368,47 +269,6 @@ export type UnifiedBodeResult = {
   gainMarginDb: number | null;
 };
 
-export type UnifiedAcausalPin = number | { value: number; unit?: string };
-
-export type UnifiedAcausalRequest = {
-  pinned: Record<string, UnifiedAcausalPin>;
-  unpin?: string[];
-  initialGuesses?: Record<string, UnifiedAcausalPin>;
-  tolerance?: number;
-  maxIterations?: number;
-  computeSensitivities?: boolean;
-};
-
-export type UnifiedUncertaintyRequest = {
-  inputs: InputUncertaintySpec[];
-  outputIds?: string[];
-  targetYieldPct?: number;
-  targetCpk?: number;
-  includeGeometry?: boolean;
-  includeTransient?: boolean;
-  allScenarios?: boolean;
-  overrides?: Record<string, number>;
-};
-
-export type UnifiedStudyRequest = {
-  gates?: boolean | UnifiedGatesRequest;
-  levers?: UnifiedLeversRequest;
-  solve?: boolean | UnifiedSolveRequest;
-  closures?: boolean | UnifiedClosuresRequest;
-  pareto?: UnifiedParetoRequest;
-  yield?: UnifiedYieldRequest;
-  bom?: CatalogSynthesizerSpec;
-  variants?: boolean | UnifiedVariantsRequest;
-  bode?: UnifiedBodeRequest;
-  acausal?: UnifiedAcausalRequest;
-  uncertainty?: UnifiedUncertaintyRequest;
-  rbdo?: RbdoRequest;
-  radar?: BreakthroughRadarRequest;
-  topologies?: TopologySynthesisRequest;
-  assimilate?: BayesianAssimilationRequest;
-  conservation?: ConservationNetworkSpec;
-};
-
 export type UnifiedStudyResult = {
   operations: UnifiedStudyOperation[];
   gates?: UnifiedEvalSummary;
@@ -428,138 +288,6 @@ export type UnifiedStudyResult = {
   assimilate?: BayesianAssimilationResult;
   conservation?: ConservationNetworkSolution;
 };
-
-function assertPlainObject(
-  value: unknown,
-  label: string,
-  allowedKeys: readonly string[],
-): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw Error(`${label} must be a plain object.`);
-  }
-  const obj = value as Record<string, unknown>;
-  const unknown = Object.keys(obj).filter((k) => !allowedKeys.includes(k));
-  if (unknown.length > 0) {
-    throw Error(
-      `Unknown key(s) in ${label}: ${unknown.join(", ")}. Allowed keys: ${allowedKeys.join(", ")}.`,
-    );
-  }
-  return obj;
-}
-
-function assertOptionalBoolean(
-  value: unknown,
-  label: string,
-): boolean | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "boolean") {
-    throw Error(`${label} must be a boolean.`);
-  }
-  return value;
-}
-
-function assertFiniteNumber(value: unknown, label: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw Error(`${label} must be a finite number.`);
-  }
-  return value;
-}
-
-function assertIntInRange(
-  value: unknown,
-  min: number,
-  max: number,
-  label: string,
-): number {
-  if (
-    typeof value !== "number" ||
-    !Number.isSafeInteger(value) ||
-    value < min ||
-    value > max
-  ) {
-    throw Error(`${label} must be an integer between ${min} and ${max}.`);
-  }
-  return value;
-}
-
-function assertNonEmptyString(value: unknown, label: string): string {
-  if (typeof value !== "string" || !value.trim()) {
-    throw Error(`${label} must be a non-empty string.`);
-  }
-  return value.trim();
-}
-
-function slugifyModel(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^[^a-z]+|_+$/g, "");
-}
-
-function findMatchingModels(page: Page, ref: string): NestedModel[] {
-  const trimmed = ref.trim();
-  const clean = trimmed.startsWith("@") ? trimmed.slice(1).trim() : trimmed;
-  if (!clean) return [];
-  const low = clean.toLowerCase();
-  const hyphen = low.replace(/_/g, "-");
-  const slug = slugifyModel(clean);
-  return (page.models ?? []).filter((m) => {
-    if (m.id === clean || m.id === hyphen || m.id === `model-${hyphen}`)
-      return true;
-    if (m.componentOrigin?.instance?.toLowerCase() === low) return true;
-    if (m.name.toLowerCase() === low) return true;
-    if (slug && slugifyModel(m.name) === slug) return true;
-    return false;
-  });
-}
-
-function resolveModelRef(page: Page, ref: string, label: string): NestedModel {
-  const clean = assertNonEmptyString(ref, label);
-  const matches = findMatchingModels(page, clean);
-  if (matches.length === 1) return matches[0];
-  if (matches.length > 1) {
-    throw Error(
-      `Ambiguous subsystem reference "${clean}" matches ${matches.length} models: ${matches.map((m) => `${m.name} (${m.id})`).join(", ")}.`,
-    );
-  }
-  throw Error(`Unresolved subsystem reference "${clean}" on workspace.`);
-}
-
-function resolveRegionRef(page: Page, ref: unknown, label: string): string {
-  const clean = assertNonEmptyString(ref, label);
-  return resolveSymbolReferenceStrict(page, clean);
-}
-
-function resolveLeversTarget(page: Page, ref: unknown): string {
-  const clean = assertNonEmptyString(ref, "levers.target");
-  const direct = resolveSymbolReference(page, clean);
-  if (direct) return direct;
-  const models = findMatchingModels(page, clean);
-  if (models.length === 1) return models[0].id;
-  return resolveSymbolReferenceStrict(page, clean);
-}
-
-function resolveDatasetRef(page: Page, ref: unknown, label: string): string {
-  const clean = assertNonEmptyString(ref, label);
-  const direct = resolveSymbolReference(page, clean);
-  if (direct) return direct;
-  const stripped = clean.startsWith("@") ? clean.slice(1).trim() : clean;
-  const low = stripped.toLowerCase();
-  const csvMatches = page.regions.filter(
-    (r) =>
-      r.data &&
-      ((r.data.name && r.data.name.trim().toLowerCase() === low) ||
-        (r.label && r.label.trim().toLowerCase() === low)),
-  );
-  if (csvMatches.length === 1) return csvMatches[0].id;
-  if (csvMatches.length > 1) {
-    throw Error(
-      `Ambiguous CSV dataset reference "${clean}" matches ${csvMatches.length} datasets: ${csvMatches.map((r) => `${r.data?.name ?? r.label ?? r.id} (${r.id})`).join(", ")}.`,
-    );
-  }
-  return resolveSymbolReferenceStrict(page, clean);
-}
 
 /** Build a fast compiled multi-output evaluator (falling back to studySolver + sizing closures). */
 function createObjectiveEvaluator(
@@ -614,487 +342,20 @@ function createObjectiveEvaluator(
   };
 }
 
-function runGatesStudy(
-  page: Page,
-  cfg: boolean | UnifiedGatesRequest,
-): UnifiedEvalSummary {
-  let includeGeometry = true;
-  let includeTransient = true;
-  let allScenarios = true;
-  let requirementIds: string[] | undefined;
-
-  if (typeof cfg !== "boolean") {
-    assertPlainObject(cfg, "gates", [
-      "includeGeometry",
-      "includeTransient",
-      "allScenarios",
-      "requirementIds",
-    ]);
-    includeGeometry =
-      assertOptionalBoolean(cfg.includeGeometry, "gates.includeGeometry") ??
-      true;
-    includeTransient =
-      assertOptionalBoolean(cfg.includeTransient, "gates.includeTransient") ??
-      true;
-    allScenarios =
-      assertOptionalBoolean(cfg.allScenarios, "gates.allScenarios") ?? true;
-    if (cfg.requirementIds !== undefined) {
-      if (
-        !Array.isArray(cfg.requirementIds) ||
-        cfg.requirementIds.length > 64
-      ) {
-        throw Error("gates.requirementIds must be an array of up to 64 refs.");
-      }
-      requirementIds = cfg.requirementIds.map((ref, i) =>
-        resolveRegionRef(page, ref, `gates.requirementIds[${i}]`),
-      );
-    }
-  }
-
-  return createUnifiedEvaluator(page, {
-    includeGeometry,
-    includeTransient,
-    allScenarios,
-    ...(requirementIds !== undefined ? { requirementIds } : {}),
-  }).evaluate();
-}
-
-function runLeversStudy(
-  page: Page,
-  cfg: UnifiedLeversRequest,
-): CausalLeversResult {
-  assertPlainObject(cfg, "levers", [
-    "target",
-    "targetValue",
-    "limit",
-    "allScenarios",
-  ]);
-  const target = resolveLeversTarget(page, cfg.target);
-  const targetValue =
-    cfg.targetValue !== undefined
-      ? assertFiniteNumber(cfg.targetValue, "levers.targetValue")
-      : undefined;
-  const limit =
-    cfg.limit !== undefined
-      ? assertIntInRange(cfg.limit, 1, 12, "levers.limit")
-      : undefined;
-  const allScenarios = assertOptionalBoolean(
-    cfg.allScenarios,
-    "levers.allScenarios",
-  );
-  return analyzeCausalLevers(page, {
-    target,
-    ...(targetValue !== undefined ? { targetValue } : {}),
-    ...(limit !== undefined ? { limit } : {}),
-    ...(allScenarios !== undefined ? { allScenarios } : {}),
-  });
-}
-
-function runSolveStudy(
-  page: Page,
-  cfg: boolean | UnifiedSolveRequest,
-): JointSolveResult {
-  if (typeof cfg === "boolean") {
-    return solveJointSystem(page, {});
-  }
-  assertPlainObject(cfg, "solve", [
-    "inputs",
-    "objective",
-    "objectiveMode",
-    "objectiveWeight",
-    "boundsScale",
-    "bounds",
-    "maxIterations",
-    "includeGeometry",
-    "includeTransient",
-    "allScenarios",
-  ]);
-
-  const includeGeometry = assertOptionalBoolean(
-    cfg.includeGeometry,
-    "solve.includeGeometry",
-  );
-  const includeTransient = assertOptionalBoolean(
-    cfg.includeTransient,
-    "solve.includeTransient",
-  );
-  const allScenarios = assertOptionalBoolean(
-    cfg.allScenarios,
-    "solve.allScenarios",
-  );
-
-  let inputIds: string[] | undefined;
-  if (cfg.inputs !== undefined) {
-    if (!Array.isArray(cfg.inputs) || cfg.inputs.length > 32) {
-      throw Error("solve.inputs must be an array of up to 32 references.");
-    }
-    inputIds = cfg.inputs.map((ref, i) =>
-      resolveRegionRef(page, ref, `solve.inputs[${i}]`),
-    );
-  }
-
-  let objectiveId: string | undefined;
-  if (cfg.objective !== undefined) {
-    objectiveId = resolveRegionRef(page, cfg.objective, "solve.objective");
-  }
-  if (
-    cfg.objectiveMode !== undefined &&
-    cfg.objectiveMode !== "min" &&
-    cfg.objectiveMode !== "max"
-  ) {
-    throw Error("solve.objectiveMode must be 'min' or 'max'.");
-  }
-  if (
-    objectiveId === undefined &&
-    (cfg.objectiveMode !== undefined || cfg.objectiveWeight !== undefined)
-  ) {
-    throw Error(
-      "Specify solve.objective when setting solve.objectiveMode or solve.objectiveWeight.",
-    );
-  }
-  if (cfg.objectiveWeight !== undefined) {
-    const w = assertFiniteNumber(cfg.objectiveWeight, "solve.objectiveWeight");
-    if (w <= 0 || w > 1e6) {
-      throw Error("solve.objectiveWeight must be positive and at most 1e6.");
-    }
-  }
-  if (cfg.boundsScale !== undefined) {
-    const bs = assertFiniteNumber(cfg.boundsScale, "solve.boundsScale");
-    if (bs < 1.05 || bs > 25) {
-      throw Error("solve.boundsScale must be between 1.05 and 25.");
-    }
-  }
-  if (cfg.maxIterations !== undefined) {
-    assertIntInRange(cfg.maxIterations, 1, 200, "solve.maxIterations");
-  }
-
-  let bounds: Record<string, [number, number]> | undefined;
-  if (cfg.bounds !== undefined) {
-    if (
-      !cfg.bounds ||
-      typeof cfg.bounds !== "object" ||
-      Array.isArray(cfg.bounds)
-    ) {
-      throw Error("solve.bounds must be a map of symbol -> [low, high].");
-    }
-    bounds = {};
-    for (const [rawRef, tuple] of Object.entries(cfg.bounds)) {
-      const id = resolveRegionRef(page, rawRef, `solve.bounds["${rawRef}"]`);
-      if (Object.hasOwn(bounds, id)) {
-        throw Error(
-          `Duplicate bound target in solve.bounds for resolved region (${id}).`,
-        );
-      }
-      if (!Array.isArray(tuple) || tuple.length !== 2) {
-        throw Error(
-          `solve.bounds["${rawRef}"] must be a [low, high] 2-element array.`,
-        );
-      }
-      const lo = assertFiniteNumber(tuple[0], `solve.bounds["${rawRef}"][0]`);
-      const hi = assertFiniteNumber(tuple[1], `solve.bounds["${rawRef}"][1]`);
-      if (lo >= hi) {
-        throw Error(
-          `solve.bounds["${rawRef}"] requires low < high (got [${lo}, ${hi}]).`,
-        );
-      }
-      bounds[id] = [lo, hi];
-    }
-  }
-
-  const jointReq: JointSolveRequest = {
-    ...(inputIds !== undefined ? { inputIds } : {}),
-    ...(objectiveId !== undefined ? { objectiveId } : {}),
-    ...(cfg.objectiveMode !== undefined
-      ? { objectiveMode: cfg.objectiveMode }
-      : {}),
-    ...(cfg.objectiveWeight !== undefined
-      ? { objectiveWeight: cfg.objectiveWeight }
-      : {}),
-    ...(cfg.boundsScale !== undefined ? { boundsScale: cfg.boundsScale } : {}),
-    ...(bounds !== undefined ? { bounds } : {}),
-    ...(cfg.maxIterations !== undefined
-      ? { maxIterations: cfg.maxIterations }
-      : {}),
-    ...(includeGeometry !== undefined ? { includeGeometry } : {}),
-    ...(includeTransient !== undefined ? { includeTransient } : {}),
-    ...(allScenarios !== undefined ? { allScenarios } : {}),
-  };
-
-  return solveJointSystem(page, jointReq);
-}
-
-function runClosuresStudy(
-  page: Page,
-  cfg: boolean | UnifiedClosuresRequest,
-): CoupledClosureResult {
-  const opts: CoupledClosureOptions = {};
-  let resolvedLoops: { inputId: string; targetId: string }[];
-
-  if (typeof cfg === "boolean") {
-    const enabled = (page.closures ?? []).filter((c) => c.enabled !== false);
-    if (!enabled.length) {
-      throw Error(
-        "No enabled sizing closure loops found on page; provide closures.loops explicitly.",
-      );
-    }
-    resolvedLoops = enabled.map((c) => ({
-      inputId: c.inputId,
-      targetId: c.targetId,
-    }));
-    const tols = enabled
-      .map((c) => c.tolerance)
-      .filter((v): v is number => v !== undefined);
-    const iters = enabled
-      .map((c) => c.maxIterations)
-      .filter((v): v is number => v !== undefined);
-    const damps = enabled
-      .map((c) => c.damping)
-      .filter((v): v is number => v !== undefined);
-    if (tols.length) opts.tolerance = Math.min(...tols);
-    if (iters.length) opts.maxIterations = Math.min(60, Math.max(...iters));
-    if (damps.length) opts.damping = Math.min(...damps);
-    return solveCoupledClosures(page, resolvedLoops, opts);
-  }
-
-  assertPlainObject(cfg, "closures", [
-    "loops",
-    "tolerance",
-    "maxIterations",
-    "damping",
-  ]);
-  if (cfg.tolerance !== undefined) {
-    const t = assertFiniteNumber(cfg.tolerance, "closures.tolerance");
-    if (t <= 0 || t > 1) {
-      throw Error("closures.tolerance must be in (0, 1].");
-    }
-    opts.tolerance = t;
-  }
-  if (cfg.maxIterations !== undefined) {
-    opts.maxIterations = assertIntInRange(
-      cfg.maxIterations,
-      1,
-      60,
-      "closures.maxIterations",
-    );
-  }
-  if (cfg.damping !== undefined) {
-    const d = assertFiniteNumber(cfg.damping, "closures.damping");
-    if (d <= 0 || d > 1) {
-      throw Error("closures.damping must be in (0, 1].");
-    }
-    opts.damping = d;
-  }
-
-  if (cfg.loops !== undefined) {
-    if (
-      !Array.isArray(cfg.loops) ||
-      cfg.loops.length < 1 ||
-      cfg.loops.length > 32
-    ) {
-      throw Error("closures.loops must contain between 1 and 32 loops.");
-    }
-    const loopTols: number[] = [];
-    const loopIters: number[] = [];
-    const loopDamps: number[] = [];
-    resolvedLoops = cfg.loops.map((loop, idx) => {
-      assertPlainObject(loop, `closures.loops[${idx}]`, [
-        "input",
-        "target",
-        "tolerance",
-        "maxIterations",
-        "damping",
-      ]);
-      const inputId = resolveRegionRef(
-        page,
-        loop.input,
-        `closures.loops[${idx}].input`,
-      );
-      const targetId = resolveRegionRef(
-        page,
-        loop.target,
-        `closures.loops[${idx}].target`,
-      );
-      if (loop.tolerance !== undefined) {
-        const t = assertFiniteNumber(
-          loop.tolerance,
-          `closures.loops[${idx}].tolerance`,
-        );
-        if (t <= 0 || t > 1) {
-          throw Error(`closures.loops[${idx}].tolerance must be in (0, 1].`);
-        }
-        loopTols.push(t);
-      }
-      if (loop.maxIterations !== undefined) {
-        loopIters.push(
-          assertIntInRange(
-            loop.maxIterations,
-            1,
-            60,
-            `closures.loops[${idx}].maxIterations`,
-          ),
-        );
-      }
-      if (loop.damping !== undefined) {
-        const d = assertFiniteNumber(
-          loop.damping,
-          `closures.loops[${idx}].damping`,
-        );
-        if (d <= 0 || d > 1) {
-          throw Error(`closures.loops[${idx}].damping must be in (0, 1].`);
-        }
-        loopDamps.push(d);
-      }
-      return { inputId, targetId };
-    });
-    if (opts.tolerance === undefined && loopTols.length) {
-      opts.tolerance = Math.min(...loopTols);
-    }
-    if (opts.maxIterations === undefined && loopIters.length) {
-      opts.maxIterations = Math.max(...loopIters);
-    }
-    if (opts.damping === undefined && loopDamps.length) {
-      opts.damping = Math.min(...loopDamps);
-    }
-  } else {
-    const enabled = (page.closures ?? []).filter((c) => c.enabled !== false);
-    if (!enabled.length) {
-      throw Error(
-        "No enabled sizing closure loops found on page; provide closures.loops explicitly.",
-      );
-    }
-    resolvedLoops = enabled.map((c) => ({
-      inputId: c.inputId,
-      targetId: c.targetId,
-    }));
-    if (opts.tolerance === undefined) {
-      const tols = enabled
-        .map((c) => c.tolerance)
-        .filter((v): v is number => v !== undefined);
-      if (tols.length) opts.tolerance = Math.min(...tols);
-    }
-    if (opts.maxIterations === undefined) {
-      const iters = enabled
-        .map((c) => c.maxIterations)
-        .filter((v): v is number => v !== undefined);
-      if (iters.length) opts.maxIterations = Math.min(60, Math.max(...iters));
-    }
-    if (opts.damping === undefined) {
-      const damps = enabled
-        .map((c) => c.damping)
-        .filter((v): v is number => v !== undefined);
-      if (damps.length) opts.damping = Math.min(...damps);
-    }
-  }
-
-  return solveCoupledClosures(page, resolvedLoops, opts);
-}
-
 function runParetoStudy(
   page: Page,
   cfg: UnifiedParetoRequest,
 ): UnifiedParetoResult {
-  assertPlainObject(cfg, "pareto", [
-    "inputs",
-    "objectives",
-    "budget",
-    "seed",
-    "includeGeometry",
-    "includeTransient",
-    "allScenarios",
-  ]);
-  const includeGeometry =
-    assertOptionalBoolean(cfg.includeGeometry, "pareto.includeGeometry") ??
-    true;
-  const includeTransient =
-    assertOptionalBoolean(cfg.includeTransient, "pareto.includeTransient") ??
-    true;
-  const allScenarios =
-    assertOptionalBoolean(cfg.allScenarios, "pareto.allScenarios") ?? true;
-
-  const budget =
-    cfg.budget !== undefined
-      ? assertIntInRange(cfg.budget, 4, 5000, "pareto.budget")
-      : 256;
-  const seed =
-    cfg.seed !== undefined
-      ? assertIntInRange(cfg.seed, 0, 2147483647, "pareto.seed")
-      : 1;
-
-  if (
-    !Array.isArray(cfg.inputs) ||
-    cfg.inputs.length < 1 ||
-    cfg.inputs.length > 16
-  ) {
-    throw Error("pareto.inputs must contain between 1 and 16 decision inputs.");
-  }
-  if (
-    !Array.isArray(cfg.objectives) ||
-    cfg.objectives.length < 2 ||
-    cfg.objectives.length > 4
-  ) {
-    throw Error("pareto.objectives must contain between 2 and 4 objectives.");
-  }
-
-  const p = project(page);
-  const seenInputs = new Set<string>();
-  const inputDefs = cfg.inputs.map((inp, idx) => {
-    assertPlainObject(inp, `pareto.inputs[${idx}]`, ["id", "low", "high"]);
-    const id = resolveRegionRef(page, inp.id, `pareto.inputs[${idx}].id`);
-    if (seenInputs.has(id)) {
-      throw Error(`Duplicate input (${id}) in pareto.inputs.`);
-    }
-    seenInputs.add(id);
-    if (!canVaryInput(page, p, id)) {
-      throw Error(
-        `pareto.inputs[${idx}] (${id}) must be an editable quantity.`,
-      );
-    }
-    const low = assertFiniteNumber(inp.low, `pareto.inputs[${idx}].low`);
-    const high = assertFiniteNumber(inp.high, `pareto.inputs[${idx}].high`);
-    if (low >= high) {
-      throw Error(
-        `pareto.inputs[${idx}] requires low < high (got [${low}, ${high}]).`,
-      );
-    }
-    const st = p.statements.get(id)!;
-    const q = responseQuantity(p, id)!;
-    const u = worksheetInputUnit(st, q);
-    return {
-      id,
-      name: st.name || id,
-      unit: u.label && u.label !== "1" ? u.label : "",
-      low,
-      high,
-    };
-  });
-
-  const seenObjs = new Set<string>();
-  const objDefs = cfg.objectives.map((obj, idx) => {
-    assertPlainObject(obj, `pareto.objectives[${idx}]`, ["id", "mode"]);
-    const id = resolveRegionRef(page, obj.id, `pareto.objectives[${idx}].id`);
-    if (seenObjs.has(id)) {
-      throw Error(`Duplicate objective (${id}) in pareto.objectives.`);
-    }
-    seenObjs.add(id);
-    if (obj.mode !== "min" && obj.mode !== "max") {
-      throw Error(`pareto.objectives[${idx}].mode must be 'min' or 'max'.`);
-    }
-    const q = responseQuantity(p, id);
-    if (!q || !Number.isFinite(q.value)) {
-      throw Error(
-        `pareto.objectives[${idx}] (${id}) must be a resolved finite numeric quantity.`,
-      );
-    }
-    const meta = displayQuantityMeta(page, p, id);
-    return {
-      id,
-      name: meta.name,
-      unit: meta.unit,
-      toDisp: meta.toDisp,
-      mode: obj.mode,
-      sign: obj.mode === "min" ? 1 : -1,
-    };
-  });
+  const {
+    projection: p,
+    inputDefs,
+    objDefs,
+    budget,
+    seed,
+    includeGeometry,
+    includeTransient,
+    allScenarios,
+  } = validateParetoRequest(page, cfg);
 
   const sweptSet = new Set<string>(inputDefs.map((d) => d.id));
   const evaluator = createUnifiedEvaluator(page, {
@@ -1292,126 +553,14 @@ function runYieldStudy(
   page: Page,
   cfg: UnifiedYieldRequest,
 ): UnifiedYieldResult {
-  assertPlainObject(cfg, "yield", [
-    "distributions",
-    "samples",
-    "seed",
-    "includeGeometry",
-    "includeTransient",
-    "allScenarios",
-  ]);
-  const includeGeometry =
-    assertOptionalBoolean(cfg.includeGeometry, "yield.includeGeometry") ?? true;
-  const includeTransient =
-    assertOptionalBoolean(cfg.includeTransient, "yield.includeTransient") ??
-    true;
-  const allScenarios =
-    assertOptionalBoolean(cfg.allScenarios, "yield.allScenarios") ?? true;
-
-  const samples =
-    cfg.samples !== undefined
-      ? assertIntInRange(cfg.samples, 10, 5000, "yield.samples")
-      : 1000;
-  const seed =
-    cfg.seed !== undefined
-      ? assertIntInRange(cfg.seed, 0, 2147483647, "yield.seed")
-      : 42;
-
-  if (
-    !Array.isArray(cfg.distributions) ||
-    cfg.distributions.length < 1 ||
-    cfg.distributions.length > 32
-  ) {
-    throw Error(
-      "yield.distributions must contain between 1 and 32 input distributions.",
-    );
-  }
-
-  const p = project(page);
-  const seen = new Set<string>();
-  const distDefs = cfg.distributions.map((d, idx) => {
-    assertPlainObject(d, `yield.distributions[${idx}]`, [
-      "input",
-      "sigmaPct",
-      "sigmaAbs",
-      "low",
-      "high",
-    ]);
-    const id = resolveRegionRef(
-      page,
-      d.input,
-      `yield.distributions[${idx}].input`,
-    );
-    if (seen.has(id)) {
-      throw Error(`Duplicate input (${id}) in yield.distributions.`);
-    }
-    seen.add(id);
-    if (!canVaryInput(page, p, id)) {
-      throw Error(
-        `yield.distributions[${idx}] (${id}) must be an editable quantity.`,
-      );
-    }
-    const q = responseQuantity(p, id);
-    if (!q || !Number.isFinite(q.value)) {
-      throw Error(
-        `yield.distributions[${idx}] (${id}) must have a finite nominal value.`,
-      );
-    }
-    const nominal = q.value;
-    if (d.sigmaPct !== undefined && d.sigmaAbs !== undefined) {
-      throw Error(
-        `yield.distributions[${idx}] cannot specify both sigmaPct and sigmaAbs.`,
-      );
-    }
-    let sigma: number | undefined;
-    if (d.sigmaPct !== undefined) {
-      const pct = assertFiniteNumber(
-        d.sigmaPct,
-        `yield.distributions[${idx}].sigmaPct`,
-      );
-      if (pct <= 0 || pct > 100) {
-        throw Error(
-          `yield.distributions[${idx}].sigmaPct must be in (0, 100].`,
-        );
-      }
-      if (Math.abs(nominal) <= 1e-12) {
-        throw Error(
-          `yield.distributions[${idx}] nominal value is 0; use sigmaAbs or [low, high] instead of sigmaPct.`,
-        );
-      }
-      sigma = Math.abs(nominal) * (pct / 100);
-    } else if (d.sigmaAbs !== undefined) {
-      const abs = assertFiniteNumber(
-        d.sigmaAbs,
-        `yield.distributions[${idx}].sigmaAbs`,
-      );
-      if (abs <= 0) {
-        throw Error(`yield.distributions[${idx}].sigmaAbs must be positive.`);
-      }
-      sigma = abs;
-    }
-
-    const low =
-      d.low !== undefined
-        ? assertFiniteNumber(d.low, `yield.distributions[${idx}].low`)
-        : undefined;
-    const high =
-      d.high !== undefined
-        ? assertFiniteNumber(d.high, `yield.distributions[${idx}].high`)
-        : undefined;
-
-    if (low !== undefined && high !== undefined && low >= high) {
-      throw Error(
-        `yield.distributions[${idx}] requires low < high (got [${low}, ${high}]).`,
-      );
-    }
-    if (sigma === undefined && (low === undefined || high === undefined)) {
-      throw Error(
-        `yield.distributions[${idx}] requires sigmaPct, sigmaAbs, or both low and high.`,
-      );
-    }
-    return { id, nominal, sigma, low, high };
-  });
+  const {
+    distDefs,
+    samples,
+    seed,
+    includeGeometry,
+    includeTransient,
+    allScenarios,
+  } = validateYieldRequest(page, cfg);
 
   const sweptSet = new Set<string>(distDefs.map((d) => d.id));
   const evaluator = createUnifiedEvaluator(page, {
@@ -1587,121 +736,6 @@ function runYieldStudy(
   };
 }
 
-function runBomStudy(
-  page: Page,
-  cfg: CatalogSynthesizerSpec,
-): CatalogSynthesizerEvaluation {
-  assertPlainObject(cfg, "bom", [
-    "objectiveId",
-    "objectiveMode",
-    "secondaryId",
-    "secondaryMode",
-    "catalogs",
-    "continuousInputIds",
-    "requirementIds",
-    "optimizeContinuous",
-    "includeLiveConstraints",
-    "maxCombos",
-  ]);
-  if (
-    !Array.isArray(cfg.catalogs) ||
-    cfg.catalogs.length < 1 ||
-    cfg.catalogs.length > 6
-  ) {
-    throw Error("bom.catalogs requires 1 to 6 CSV catalog sources.");
-  }
-
-  const resolvedCatalogs: CatalogSourceSpec[] = cfg.catalogs.map((cat, idx) => {
-    assertPlainObject(cat, `bom.catalogs[${idx}]`, [
-      "datasetId",
-      "labelColumn",
-      "columnBindings",
-    ]);
-    const datasetId = resolveDatasetRef(
-      page,
-      cat.datasetId,
-      `bom.catalogs[${idx}].datasetId`,
-    );
-    if (
-      !cat.columnBindings ||
-      typeof cat.columnBindings !== "object" ||
-      Array.isArray(cat.columnBindings) ||
-      Object.keys(cat.columnBindings).length === 0
-    ) {
-      throw Error(
-        `bom.catalogs[${idx}].columnBindings must map at least one CSV header to a symbol or region ID.`,
-      );
-    }
-    const columnBindings: Record<string, string> = {};
-    for (const [header, targetRef] of Object.entries(cat.columnBindings)) {
-      columnBindings[header] = resolveRegionRef(
-        page,
-        targetRef,
-        `bom.catalogs[${idx}].columnBindings["${header}"]`,
-      );
-    }
-    return {
-      datasetId,
-      ...(cat.labelColumn !== undefined
-        ? { labelColumn: cat.labelColumn }
-        : {}),
-      columnBindings,
-    };
-  });
-
-  const resolvedSpec: CatalogSynthesizerSpec = {
-    objectiveId: resolveRegionRef(page, cfg.objectiveId, "bom.objectiveId"),
-    objectiveMode: cfg.objectiveMode,
-    ...(cfg.secondaryId !== undefined
-      ? {
-          secondaryId: resolveRegionRef(
-            page,
-            cfg.secondaryId,
-            "bom.secondaryId",
-          ),
-        }
-      : {}),
-    ...(cfg.secondaryMode !== undefined
-      ? { secondaryMode: cfg.secondaryMode }
-      : {}),
-    catalogs: resolvedCatalogs,
-    ...(cfg.continuousInputIds !== undefined
-      ? {
-          continuousInputIds: (() => {
-            if (!Array.isArray(cfg.continuousInputIds)) {
-              throw Error("bom.continuousInputIds must be an array.");
-            }
-            return cfg.continuousInputIds.map((ref, i) =>
-              resolveRegionRef(page, ref, `bom.continuousInputIds[${i}]`),
-            );
-          })(),
-        }
-      : {}),
-    ...(cfg.requirementIds !== undefined
-      ? {
-          requirementIds: (() => {
-            if (!Array.isArray(cfg.requirementIds)) {
-              throw Error("bom.requirementIds must be an array.");
-            }
-            return cfg.requirementIds.map((ref, i) =>
-              resolveRegionRef(page, ref, `bom.requirementIds[${i}]`),
-            );
-          })(),
-        }
-      : {}),
-    ...(cfg.optimizeContinuous !== undefined
-      ? { optimizeContinuous: cfg.optimizeContinuous }
-      : {}),
-    ...(cfg.includeLiveConstraints !== undefined
-      ? { includeLiveConstraints: cfg.includeLiveConstraints }
-      : {}),
-    ...(cfg.maxCombos !== undefined ? { maxCombos: cfg.maxCombos } : {}),
-  };
-
-  validateSynthesizerSpec(page, resolvedSpec);
-  return evaluateCatalogSynthesizer(page, resolvedSpec);
-}
-
 function applyVariantToPage(
   page: Page,
   model: NestedModel,
@@ -1737,74 +771,14 @@ function runVariantsStudy(
   page: Page,
   cfg: boolean | UnifiedVariantsRequest,
 ): UnifiedVariantsResult {
-  let modelRef: string | undefined;
-  let objectiveRef: string | undefined;
-  let objectiveMode: "min" | "max" | undefined;
-  let includeGeometry = true;
-  let includeTransient = true;
-  let allScenarios = true;
-
-  if (typeof cfg !== "boolean") {
-    assertPlainObject(cfg, "variants", [
-      "model",
-      "objective",
-      "objectiveMode",
-      "includeGeometry",
-      "includeTransient",
-      "allScenarios",
-    ]);
-    if (cfg.model !== undefined) {
-      modelRef = assertNonEmptyString(cfg.model, "variants.model");
-    }
-    if (cfg.objective !== undefined) {
-      objectiveRef = assertNonEmptyString(cfg.objective, "variants.objective");
-    }
-    if (
-      cfg.objectiveMode !== undefined &&
-      cfg.objectiveMode !== "min" &&
-      cfg.objectiveMode !== "max"
-    ) {
-      throw Error("variants.objectiveMode must be 'min' or 'max'.");
-    }
-    if (cfg.objectiveMode !== undefined && objectiveRef === undefined) {
-      throw Error(
-        "Specify variants.objective when setting variants.objectiveMode.",
-      );
-    }
-    objectiveMode = cfg.objectiveMode;
-    includeGeometry =
-      assertOptionalBoolean(cfg.includeGeometry, "variants.includeGeometry") ??
-      true;
-    includeTransient =
-      assertOptionalBoolean(
-        cfg.includeTransient,
-        "variants.includeTransient",
-      ) ?? true;
-    allScenarios =
-      assertOptionalBoolean(cfg.allScenarios, "variants.allScenarios") ?? true;
-  }
-
-  let targetModels: NestedModel[];
-  if (modelRef !== undefined) {
-    const model = resolveModelRef(page, modelRef, "variants.model");
-    if (!model.variants?.length) {
-      throw Error(
-        `Subsystem "${model.name}" (${model.id}) has no defined variants to sweep.`,
-      );
-    }
-    targetModels = [model];
-  } else {
-    targetModels = (page.models ?? []).filter(
-      (m) => Array.isArray(m.variants) && m.variants.length > 0,
-    );
-  }
-
-  const objectiveId =
-    objectiveRef !== undefined
-      ? resolveRegionRef(page, objectiveRef, "variants.objective")
-      : undefined;
-  const resolvedMode: "min" | "max" | undefined =
-    objectiveId !== undefined ? (objectiveMode ?? "min") : undefined;
+  const {
+    targetModels,
+    objectiveId,
+    objectiveMode: resolvedMode,
+    includeGeometry,
+    includeTransient,
+    allScenarios,
+  } = validateVariantsRequest(page, cfg);
 
   const baseProj = project(page);
   const baseObjMeta =
@@ -1923,51 +897,6 @@ function unwrapPhaseNear(rawDeg: number, refDeg: number): number {
   return v;
 }
 
-function resolveBodeCoeffs(
-  page: Page,
-  raw: unknown,
-  label: string,
-  projectionRef: { current: Projection | null },
-): number[] {
-  if (
-    !Array.isArray(raw) ||
-    raw.length < 1 ||
-    raw.length > MAX_STRUCTURED_DIM
-  ) {
-    throw Error(
-      `${label} must be an array of 1 to ${MAX_STRUCTURED_DIM} finite numbers or symbol references.`,
-    );
-  }
-  const out = new Array<number>(raw.length);
-  for (let i = 0; i < raw.length; i++) {
-    const item = raw[i];
-    const itemLabel = `${label}[${i}]`;
-    if (typeof item === "number") {
-      out[i] = assertFiniteNumber(item, itemLabel);
-    } else if (typeof item === "string") {
-      const regionId = resolveRegionRef(page, item, itemLabel);
-      const p = (projectionRef.current ??= project(page));
-      if (p.errors.has(regionId)) {
-        throw Error(
-          `${itemLabel} ("${item}") failed to evaluate: ${p.errors.get(regionId)}`,
-        );
-      }
-      const q = responseQuantity(p, regionId);
-      if (!q || !Number.isFinite(q.value)) {
-        throw Error(
-          `${itemLabel} ("${item}") did not resolve to a finite scalar quantity.`,
-        );
-      }
-      out[i] = q.value;
-    } else {
-      throw Error(
-        `${itemLabel} must be a finite number or worksheet symbol reference.`,
-      );
-    }
-  }
-  return out;
-}
-
 function refineLogCrossing(
   logF0: number,
   v0: number,
@@ -2006,41 +935,8 @@ function refineLogCrossing(
 }
 
 function runBodeStudy(page: Page, cfg: UnifiedBodeRequest): UnifiedBodeResult {
-  assertPlainObject(cfg, "bode", [
-    "numerator",
-    "denominator",
-    "fMinHz",
-    "fMaxHz",
-    "points",
-  ]);
-  const projectionRef: { current: Projection | null } = { current: null };
-  const numerator = resolveBodeCoeffs(
-    page,
-    cfg.numerator,
-    "bode.numerator",
-    projectionRef,
-  );
-  const denominator = resolveBodeCoeffs(
-    page,
-    cfg.denominator,
-    "bode.denominator",
-    projectionRef,
-  );
-  if (denominator.every((c) => c === 0)) {
-    throw Error("bode.denominator must contain at least one non-zero entry.");
-  }
-  const fMinHz = assertFiniteNumber(cfg.fMinHz, "bode.fMinHz");
-  const fMaxHz = assertFiniteNumber(cfg.fMaxHz, "bode.fMaxHz");
-  if (fMinHz <= 0) {
-    throw Error("bode.fMinHz must be strictly positive.");
-  }
-  if (fMaxHz <= fMinHz) {
-    throw Error("bode.fMaxHz must be greater than bode.fMinHz.");
-  }
-  const pointCount =
-    cfg.points !== undefined
-      ? assertIntInRange(cfg.points, 2, 2000, "bode.points")
-      : 200;
+  const { numerator, denominator, fMinHz, fMaxHz, pointCount } =
+    validateBodeRequest(page, cfg);
 
   // Evaluate DC gain at f = 0 Hz when no integrator pole sits at s = 0
   let dcGainDb: number | null = null;
@@ -2211,901 +1107,6 @@ function runBodeStudy(page: Page, cfg: UnifiedBodeRequest): UnifiedBodeResult {
   };
 }
 
-function validateAcausalPin(
-  value: unknown,
-  label: string,
-): number | AcausalPin {
-  if (typeof value === "number") {
-    return assertFiniteNumber(value, label);
-  }
-  const obj = assertPlainObject(value, label, ["value", "unit"]);
-  const num = assertFiniteNumber(obj.value, `${label}.value`);
-  if (obj.unit !== undefined) {
-    return {
-      value: num,
-      unit: assertNonEmptyString(obj.unit, `${label}.unit`),
-    };
-  }
-  return { value: num };
-}
-
-function validateUncertaintySpec(
-  raw: unknown,
-  label: string,
-): InputUncertaintySpec {
-  const obj = assertPlainObject(raw, label, [
-    "id",
-    "sigmaPct",
-    "sigmaAbs",
-    "halfWidth",
-    "halfWidthPct",
-    "distribution",
-  ]);
-  const id = assertNonEmptyString(obj.id, `${label}.id`);
-  const spec: InputUncertaintySpec = { id };
-  if (obj.sigmaPct !== undefined) {
-    spec.sigmaPct = assertFiniteNumber(obj.sigmaPct, `${label}.sigmaPct`);
-  }
-  if (obj.sigmaAbs !== undefined) {
-    spec.sigmaAbs = assertFiniteNumber(obj.sigmaAbs, `${label}.sigmaAbs`);
-  }
-  if (obj.halfWidth !== undefined) {
-    spec.halfWidth = assertFiniteNumber(obj.halfWidth, `${label}.halfWidth`);
-  }
-  if (obj.halfWidthPct !== undefined) {
-    spec.halfWidthPct = assertFiniteNumber(
-      obj.halfWidthPct,
-      `${label}.halfWidthPct`,
-    );
-  }
-  if (obj.distribution !== undefined) {
-    if (
-      obj.distribution !== "normal" &&
-      obj.distribution !== "uniform" &&
-      obj.distribution !== "interval"
-    ) {
-      throw Error(
-        `${label}.distribution must be 'normal', 'uniform', or 'interval'.`,
-      );
-    }
-    spec.distribution = obj.distribution;
-  }
-  return spec;
-}
-
-function runAcausalStudy(
-  page: Page,
-  cfg: UnifiedAcausalRequest,
-): AcausalSolveResult {
-  assertPlainObject(cfg, "acausal", [
-    "pinned",
-    "unpin",
-    "initialGuesses",
-    "tolerance",
-    "maxIterations",
-    "computeSensitivities",
-  ]);
-  if (
-    !cfg.pinned ||
-    typeof cfg.pinned !== "object" ||
-    Array.isArray(cfg.pinned)
-  ) {
-    throw Error(
-      "acausal.pinned must be a plain object mapping symbol -> value.",
-    );
-  }
-  const pinned: Record<string, number | AcausalPin> = {};
-  for (const [rawRef, rawVal] of Object.entries(cfg.pinned)) {
-    const id = resolveRegionRef(page, rawRef, `acausal.pinned["${rawRef}"]`);
-    if (Object.hasOwn(pinned, id)) {
-      throw Error(
-        `Duplicate target in acausal.pinned for resolved region (${id}).`,
-      );
-    }
-    pinned[id] = validateAcausalPin(rawVal, `acausal.pinned["${rawRef}"]`);
-  }
-
-  let unpin: string[] | undefined;
-  if (cfg.unpin !== undefined) {
-    if (!Array.isArray(cfg.unpin) || cfg.unpin.length > 64) {
-      throw Error("acausal.unpin must be an array of up to 64 references.");
-    }
-    unpin = cfg.unpin.map((ref, i) =>
-      resolveRegionRef(page, ref, `acausal.unpin[${i}]`),
-    );
-  }
-
-  let initialGuesses: Record<string, number | AcausalPin> | undefined;
-  if (cfg.initialGuesses !== undefined) {
-    if (
-      !cfg.initialGuesses ||
-      typeof cfg.initialGuesses !== "object" ||
-      Array.isArray(cfg.initialGuesses)
-    ) {
-      throw Error("acausal.initialGuesses must be a plain object.");
-    }
-    initialGuesses = {};
-    for (const [rawRef, rawVal] of Object.entries(cfg.initialGuesses)) {
-      const id = resolveRegionRef(
-        page,
-        rawRef,
-        `acausal.initialGuesses["${rawRef}"]`,
-      );
-      if (Object.hasOwn(initialGuesses, id)) {
-        throw Error(
-          `Duplicate target in acausal.initialGuesses for resolved region (${id}).`,
-        );
-      }
-      initialGuesses[id] = validateAcausalPin(
-        rawVal,
-        `acausal.initialGuesses["${rawRef}"]`,
-      );
-    }
-  }
-
-  let tolerance: number | undefined;
-  if (cfg.tolerance !== undefined) {
-    const tol = assertFiniteNumber(cfg.tolerance, "acausal.tolerance");
-    if (tol <= 0 || tol > 1) {
-      throw Error("acausal.tolerance must be in (0, 1].");
-    }
-    tolerance = tol;
-  }
-
-  const maxIterations =
-    cfg.maxIterations !== undefined
-      ? assertIntInRange(cfg.maxIterations, 1, 200, "acausal.maxIterations")
-      : undefined;
-  const computeSensitivities = assertOptionalBoolean(
-    cfg.computeSensitivities,
-    "acausal.computeSensitivities",
-  );
-
-  const opts: AcausalPageSolveOptions = {
-    ...(unpin !== undefined ? { unpin } : {}),
-    ...(initialGuesses !== undefined ? { initialGuesses } : {}),
-    ...(tolerance !== undefined ? { tolerance } : {}),
-    ...(maxIterations !== undefined ? { maxIterations } : {}),
-    ...(computeSensitivities !== undefined ? { computeSensitivities } : {}),
-  };
-  return solvePageAcausal(page, pinned, opts);
-}
-
-function runUncertaintyStudy(
-  page: Page,
-  cfg: UnifiedUncertaintyRequest,
-): UncertaintyPropagationResult {
-  assertPlainObject(cfg, "uncertainty", [
-    "inputs",
-    "outputIds",
-    "targetYieldPct",
-    "targetCpk",
-    "includeGeometry",
-    "includeTransient",
-    "allScenarios",
-    "overrides",
-  ]);
-  if (
-    !Array.isArray(cfg.inputs) ||
-    cfg.inputs.length < 1 ||
-    cfg.inputs.length > 64
-  ) {
-    throw Error(
-      "uncertainty.inputs must be an array of 1 to 64 InputUncertaintySpec entries.",
-    );
-  }
-  const specs = cfg.inputs.map((item, i) =>
-    validateUncertaintySpec(item, `uncertainty.inputs[${i}]`),
-  );
-
-  let outputIds: string[] | undefined;
-  if (cfg.outputIds !== undefined) {
-    if (!Array.isArray(cfg.outputIds) || cfg.outputIds.length > 64) {
-      throw Error("uncertainty.outputIds must be an array of up to 64 refs.");
-    }
-    outputIds = cfg.outputIds.map((ref, i) =>
-      assertNonEmptyString(ref, `uncertainty.outputIds[${i}]`),
-    );
-  }
-
-  const targetYieldPct =
-    cfg.targetYieldPct !== undefined
-      ? assertFiniteNumber(cfg.targetYieldPct, "uncertainty.targetYieldPct")
-      : undefined;
-  const targetCpk =
-    cfg.targetCpk !== undefined
-      ? assertFiniteNumber(cfg.targetCpk, "uncertainty.targetCpk")
-      : undefined;
-  const includeGeometry = assertOptionalBoolean(
-    cfg.includeGeometry,
-    "uncertainty.includeGeometry",
-  );
-  const includeTransient = assertOptionalBoolean(
-    cfg.includeTransient,
-    "uncertainty.includeTransient",
-  );
-  const allScenarios = assertOptionalBoolean(
-    cfg.allScenarios,
-    "uncertainty.allScenarios",
-  );
-
-  let overrides: Record<string, number> | undefined;
-  if (cfg.overrides !== undefined) {
-    if (
-      !cfg.overrides ||
-      typeof cfg.overrides !== "object" ||
-      Array.isArray(cfg.overrides)
-    ) {
-      throw Error("uncertainty.overrides must be a plain object.");
-    }
-    overrides = {};
-    for (const [k, v] of Object.entries(cfg.overrides)) {
-      overrides[assertNonEmptyString(k, "uncertainty.overrides key")] =
-        assertFiniteNumber(v, `uncertainty.overrides["${k}"]`);
-    }
-  }
-
-  return propagateUncertainty(page, specs, {
-    ...(outputIds !== undefined ? { outputIds } : {}),
-    ...(targetYieldPct !== undefined ? { targetYieldPct } : {}),
-    ...(targetCpk !== undefined ? { targetCpk } : {}),
-    ...(includeGeometry !== undefined ? { includeGeometry } : {}),
-    ...(includeTransient !== undefined ? { includeTransient } : {}),
-    ...(allScenarios !== undefined ? { allScenarios } : {}),
-    ...(overrides !== undefined ? { overrides } : {}),
-  });
-}
-
-function runRbdoStudy(page: Page, cfg: RbdoRequest): RbdoResult {
-  assertPlainObject(cfg, "rbdo", [
-    "uncertainties",
-    "designInputs",
-    "bounds",
-    "boundsScale",
-    "objectiveId",
-    "objectiveMode",
-    "objectiveWeight",
-    "targetYieldPct",
-    "targetCpk",
-    "includeGeometry",
-    "includeTransient",
-    "allScenarios",
-    "maxIterations",
-    "mcSamples",
-    "mcSeed",
-  ]);
-  if (
-    !Array.isArray(cfg.uncertainties) ||
-    cfg.uncertainties.length < 1 ||
-    cfg.uncertainties.length > 64
-  ) {
-    throw Error(
-      "rbdo.uncertainties must be an array of 1 to 64 InputUncertaintySpec entries.",
-    );
-  }
-  const uncertainties = cfg.uncertainties.map((item, i) =>
-    validateUncertaintySpec(item, `rbdo.uncertainties[${i}]`),
-  );
-
-  let designInputs: string[] | undefined;
-  if (cfg.designInputs !== undefined) {
-    if (!Array.isArray(cfg.designInputs) || cfg.designInputs.length > 32) {
-      throw Error("rbdo.designInputs must be an array of up to 32 references.");
-    }
-    designInputs = cfg.designInputs.map((ref, i) =>
-      assertNonEmptyString(ref, `rbdo.designInputs[${i}]`),
-    );
-  }
-
-  let bounds: Record<string, [number, number]> | undefined;
-  if (cfg.bounds !== undefined) {
-    if (
-      !cfg.bounds ||
-      typeof cfg.bounds !== "object" ||
-      Array.isArray(cfg.bounds)
-    ) {
-      throw Error("rbdo.bounds must be a map of symbol -> [low, high].");
-    }
-    bounds = {};
-    for (const [rawRef, tuple] of Object.entries(cfg.bounds)) {
-      const ref = assertNonEmptyString(rawRef, "rbdo.bounds key");
-      if (!Array.isArray(tuple) || tuple.length !== 2) {
-        throw Error(
-          `rbdo.bounds["${rawRef}"] must be a [low, high] 2-element array.`,
-        );
-      }
-      const lo = assertFiniteNumber(tuple[0], `rbdo.bounds["${rawRef}"][0]`);
-      const hi = assertFiniteNumber(tuple[1], `rbdo.bounds["${rawRef}"][1]`);
-      if (lo >= hi) {
-        throw Error(
-          `rbdo.bounds["${rawRef}"] requires low < high (got [${lo}, ${hi}]).`,
-        );
-      }
-      bounds[ref] = [lo, hi];
-    }
-  }
-
-  const objectiveId =
-    cfg.objectiveId !== undefined
-      ? assertNonEmptyString(cfg.objectiveId, "rbdo.objectiveId")
-      : undefined;
-  if (
-    cfg.objectiveMode !== undefined &&
-    cfg.objectiveMode !== "min" &&
-    cfg.objectiveMode !== "max"
-  ) {
-    throw Error("rbdo.objectiveMode must be 'min' or 'max'.");
-  }
-  const includeGeometry = assertOptionalBoolean(
-    cfg.includeGeometry,
-    "rbdo.includeGeometry",
-  );
-  const includeTransient = assertOptionalBoolean(
-    cfg.includeTransient,
-    "rbdo.includeTransient",
-  );
-  const allScenarios = assertOptionalBoolean(
-    cfg.allScenarios,
-    "rbdo.allScenarios",
-  );
-  if (cfg.mcSeed !== undefined) {
-    assertIntInRange(cfg.mcSeed, 0, 2147483647, "rbdo.mcSeed");
-  }
-
-  return solveReliableDesign(page, {
-    uncertainties,
-    ...(designInputs !== undefined ? { designInputs } : {}),
-    ...(bounds !== undefined ? { bounds } : {}),
-    ...(cfg.boundsScale !== undefined ? { boundsScale: cfg.boundsScale } : {}),
-    ...(objectiveId !== undefined ? { objectiveId } : {}),
-    ...(cfg.objectiveMode !== undefined
-      ? { objectiveMode: cfg.objectiveMode }
-      : {}),
-    ...(cfg.objectiveWeight !== undefined
-      ? { objectiveWeight: cfg.objectiveWeight }
-      : {}),
-    ...(cfg.targetYieldPct !== undefined
-      ? { targetYieldPct: cfg.targetYieldPct }
-      : {}),
-    ...(cfg.targetCpk !== undefined ? { targetCpk: cfg.targetCpk } : {}),
-    ...(includeGeometry !== undefined ? { includeGeometry } : {}),
-    ...(includeTransient !== undefined ? { includeTransient } : {}),
-    ...(allScenarios !== undefined ? { allScenarios } : {}),
-    ...(cfg.maxIterations !== undefined
-      ? { maxIterations: cfg.maxIterations }
-      : {}),
-    ...(cfg.mcSamples !== undefined ? { mcSamples: cfg.mcSamples } : {}),
-    ...(cfg.mcSeed !== undefined ? { mcSeed: cfg.mcSeed } : {}),
-  });
-}
-
-function runRadarStudy(
-  page: Page,
-  cfg: BreakthroughRadarRequest,
-): BreakthroughRadarResult {
-  assertPlainObject(cfg, "radar", [
-    "objective",
-    "objectiveMode",
-    "designInputs",
-    "technologyParameters",
-    "includeGeometry",
-    "includeTransient",
-    "allScenarios",
-    "boundsScale",
-    "perturbationFraction",
-  ]);
-  const objective = assertNonEmptyString(cfg.objective, "radar.objective");
-  if (cfg.objectiveMode !== "min" && cfg.objectiveMode !== "max") {
-    throw Error("radar.objectiveMode must be 'min' or 'max'.");
-  }
-  let designInputs: string[] | undefined;
-  if (cfg.designInputs !== undefined) {
-    if (!Array.isArray(cfg.designInputs) || cfg.designInputs.length > 32) {
-      throw Error("radar.designInputs must be an array of up to 32 refs.");
-    }
-    designInputs = cfg.designInputs.map((ref, i) =>
-      assertNonEmptyString(ref, `radar.designInputs[${i}]`),
-    );
-  }
-  let technologyParameters: string[] | undefined;
-  if (cfg.technologyParameters !== undefined) {
-    if (
-      !Array.isArray(cfg.technologyParameters) ||
-      cfg.technologyParameters.length > 32
-    ) {
-      throw Error(
-        "radar.technologyParameters must be an array of up to 32 refs.",
-      );
-    }
-    technologyParameters = cfg.technologyParameters.map((ref, i) =>
-      assertNonEmptyString(ref, `radar.technologyParameters[${i}]`),
-    );
-  }
-  const includeGeometry = assertOptionalBoolean(
-    cfg.includeGeometry,
-    "radar.includeGeometry",
-  );
-  const includeTransient = assertOptionalBoolean(
-    cfg.includeTransient,
-    "radar.includeTransient",
-  );
-  const allScenarios = assertOptionalBoolean(
-    cfg.allScenarios,
-    "radar.allScenarios",
-  );
-
-  return analyzeBreakthroughRadar(page, {
-    objective,
-    objectiveMode: cfg.objectiveMode,
-    ...(designInputs !== undefined ? { designInputs } : {}),
-    ...(technologyParameters !== undefined ? { technologyParameters } : {}),
-    ...(includeGeometry !== undefined ? { includeGeometry } : {}),
-    ...(includeTransient !== undefined ? { includeTransient } : {}),
-    ...(allScenarios !== undefined ? { allScenarios } : {}),
-    ...(cfg.boundsScale !== undefined ? { boundsScale: cfg.boundsScale } : {}),
-    ...(cfg.perturbationFraction !== undefined
-      ? { perturbationFraction: cfg.perturbationFraction }
-      : {}),
-  });
-}
-
-function runTopologiesStudy(
-  page: Page,
-  cfg: TopologySynthesisRequest,
-): TopologySynthesisResult {
-  assertPlainObject(cfg, "topologies", [
-    "slots",
-    "rules",
-    "objective",
-    "objectiveMode",
-    "secondary",
-    "secondaryMode",
-    "designInputs",
-    "optimizeContinuous",
-    "maxTopologies",
-    "includeGeometry",
-    "includeTransient",
-    "allScenarios",
-    "boundsScale",
-    "crossoverSweep",
-  ]);
-  if (
-    !Array.isArray(cfg.slots) ||
-    cfg.slots.length < 1 ||
-    cfg.slots.length > 16
-  ) {
-    throw Error("topologies.slots must contain between 1 and 16 slots.");
-  }
-  const slots = cfg.slots.map((slot, si) => {
-    assertPlainObject(slot, `topologies.slots[${si}]`, [
-      "id",
-      "name",
-      "options",
-    ]);
-    const id = assertNonEmptyString(slot.id, `topologies.slots[${si}].id`);
-    const name = assertNonEmptyString(
-      slot.name,
-      `topologies.slots[${si}].name`,
-    );
-    if (!Array.isArray(slot.options) || slot.options.length < 1) {
-      throw Error(
-        `topologies.slots[${si}].options must contain at least one option.`,
-      );
-    }
-    const options = slot.options.map((opt, oi) => {
-      assertPlainObject(opt, `topologies.slots[${si}].options[${oi}]`, [
-        "id",
-        "label",
-        "modelId",
-        "variantId",
-        "overrides",
-      ]);
-      const optId = assertNonEmptyString(
-        opt.id,
-        `topologies.slots[${si}].options[${oi}].id`,
-      );
-      const label = assertNonEmptyString(
-        opt.label,
-        `topologies.slots[${si}].options[${oi}].label`,
-      );
-      let overrides: Record<string, number> | undefined;
-      if (opt.overrides !== undefined) {
-        if (
-          !opt.overrides ||
-          typeof opt.overrides !== "object" ||
-          Array.isArray(opt.overrides)
-        ) {
-          throw Error(
-            `topologies.slots[${si}].options[${oi}].overrides must be a plain object.`,
-          );
-        }
-        overrides = {};
-        for (const [k, v] of Object.entries(opt.overrides)) {
-          overrides[k] = assertFiniteNumber(
-            v,
-            `topologies.slots[${si}].options[${oi}].overrides["${k}"]`,
-          );
-        }
-      }
-      return {
-        id: optId,
-        label,
-        ...(opt.modelId !== undefined
-          ? {
-              modelId: assertNonEmptyString(
-                opt.modelId,
-                `topologies.slots[${si}].options[${oi}].modelId`,
-              ),
-            }
-          : {}),
-        ...(opt.variantId !== undefined
-          ? {
-              variantId: assertNonEmptyString(
-                opt.variantId,
-                `topologies.slots[${si}].options[${oi}].variantId`,
-              ),
-            }
-          : {}),
-        ...(overrides !== undefined ? { overrides } : {}),
-      };
-    });
-    return { id, name, options };
-  });
-
-  if (cfg.rules !== undefined) {
-    if (!Array.isArray(cfg.rules)) {
-      throw Error("topologies.rules must be an array.");
-    }
-    for (let i = 0; i < cfg.rules.length; i++) {
-      const rule = cfg.rules[i];
-      assertPlainObject(rule, `topologies.rules[${i}]`, [
-        "kind",
-        "ifSlot",
-        "ifOption",
-        "targetSlot",
-        "targetOption",
-      ]);
-      if (rule.kind !== "requires" && rule.kind !== "excludes") {
-        throw Error(
-          `topologies.rules[${i}].kind must be 'requires' or 'excludes'.`,
-        );
-      }
-      assertNonEmptyString(rule.ifSlot, `topologies.rules[${i}].ifSlot`);
-      assertNonEmptyString(rule.ifOption, `topologies.rules[${i}].ifOption`);
-      assertNonEmptyString(
-        rule.targetSlot,
-        `topologies.rules[${i}].targetSlot`,
-      );
-      assertNonEmptyString(
-        rule.targetOption,
-        `topologies.rules[${i}].targetOption`,
-      );
-    }
-  }
-
-  if (cfg.crossoverSweep !== undefined) {
-    assertPlainObject(cfg.crossoverSweep, "topologies.crossoverSweep", [
-      "parameter",
-      "low",
-      "high",
-      "steps",
-    ]);
-    assertNonEmptyString(
-      cfg.crossoverSweep.parameter,
-      "topologies.crossoverSweep.parameter",
-    );
-    const lo = assertFiniteNumber(
-      cfg.crossoverSweep.low,
-      "topologies.crossoverSweep.low",
-    );
-    const hi = assertFiniteNumber(
-      cfg.crossoverSweep.high,
-      "topologies.crossoverSweep.high",
-    );
-    if (lo >= hi) {
-      throw Error("topologies.crossoverSweep requires low < high.");
-    }
-    if (cfg.crossoverSweep.steps !== undefined) {
-      assertIntInRange(
-        cfg.crossoverSweep.steps,
-        2,
-        200,
-        "topologies.crossoverSweep.steps",
-      );
-    }
-  }
-
-  const optimizeContinuous = assertOptionalBoolean(
-    cfg.optimizeContinuous,
-    "topologies.optimizeContinuous",
-  );
-  const includeGeometry = assertOptionalBoolean(
-    cfg.includeGeometry,
-    "topologies.includeGeometry",
-  );
-  const includeTransient = assertOptionalBoolean(
-    cfg.includeTransient,
-    "topologies.includeTransient",
-  );
-  const allScenarios = assertOptionalBoolean(
-    cfg.allScenarios,
-    "topologies.allScenarios",
-  );
-
-  return synthesizeTopologies(page, {
-    slots,
-    ...(cfg.rules !== undefined ? { rules: cfg.rules } : {}),
-    objective: assertNonEmptyString(cfg.objective, "topologies.objective"),
-    objectiveMode: cfg.objectiveMode,
-    ...(cfg.secondary !== undefined
-      ? {
-          secondary: assertNonEmptyString(
-            cfg.secondary,
-            "topologies.secondary",
-          ),
-        }
-      : {}),
-    ...(cfg.secondaryMode !== undefined
-      ? { secondaryMode: cfg.secondaryMode }
-      : {}),
-    ...(cfg.designInputs !== undefined
-      ? { designInputs: cfg.designInputs }
-      : {}),
-    ...(optimizeContinuous !== undefined ? { optimizeContinuous } : {}),
-    ...(cfg.maxTopologies !== undefined
-      ? { maxTopologies: cfg.maxTopologies }
-      : {}),
-    ...(includeGeometry !== undefined ? { includeGeometry } : {}),
-    ...(includeTransient !== undefined ? { includeTransient } : {}),
-    ...(allScenarios !== undefined ? { allScenarios } : {}),
-    ...(cfg.boundsScale !== undefined ? { boundsScale: cfg.boundsScale } : {}),
-    ...(cfg.crossoverSweep !== undefined
-      ? { crossoverSweep: cfg.crossoverSweep }
-      : {}),
-  });
-}
-
-function runAssimilateStudy(
-  page: Page,
-  cfg: BayesianAssimilationRequest,
-): BayesianAssimilationResult {
-  assertPlainObject(cfg, "assimilate", [
-    "outputId",
-    "parameters",
-    "observations",
-    "dataset",
-    "measurementSigma",
-    "maxIterations",
-    "tolerance",
-    "discrepancyInputIds",
-  ]);
-  const outputId = assertNonEmptyString(cfg.outputId, "assimilate.outputId");
-  if (
-    !Array.isArray(cfg.parameters) ||
-    cfg.parameters.length < 1 ||
-    cfg.parameters.length > 32
-  ) {
-    throw Error(
-      "assimilate.parameters must contain between 1 and 32 parameter priors.",
-    );
-  }
-  const parameters = cfg.parameters.map((param, i) => {
-    assertPlainObject(param, `assimilate.parameters[${i}]`, [
-      "id",
-      "priorMean",
-      "priorSigma",
-      "low",
-      "high",
-    ]);
-    return {
-      id: assertNonEmptyString(param.id, `assimilate.parameters[${i}].id`),
-      ...(param.priorMean !== undefined
-        ? {
-            priorMean: assertFiniteNumber(
-              param.priorMean,
-              `assimilate.parameters[${i}].priorMean`,
-            ),
-          }
-        : {}),
-      priorSigma: assertFiniteNumber(
-        param.priorSigma,
-        `assimilate.parameters[${i}].priorSigma`,
-      ),
-      ...(param.low !== undefined
-        ? {
-            low: assertFiniteNumber(
-              param.low,
-              `assimilate.parameters[${i}].low`,
-            ),
-          }
-        : {}),
-      ...(param.high !== undefined
-        ? {
-            high: assertFiniteNumber(
-              param.high,
-              `assimilate.parameters[${i}].high`,
-            ),
-          }
-        : {}),
-    };
-  });
-
-  if (cfg.observations !== undefined) {
-    if (!Array.isArray(cfg.observations)) {
-      throw Error("assimilate.observations must be an array.");
-    }
-    for (let i = 0; i < cfg.observations.length; i++) {
-      const obs = cfg.observations[i];
-      assertPlainObject(obs, `assimilate.observations[${i}]`, [
-        "inputs",
-        "observed",
-        "measurementSigma",
-      ]);
-      if (
-        !obs.inputs ||
-        typeof obs.inputs !== "object" ||
-        Array.isArray(obs.inputs)
-      ) {
-        throw Error(
-          `assimilate.observations[${i}].inputs must be a plain object.`,
-        );
-      }
-      for (const [k, v] of Object.entries(obs.inputs)) {
-        assertFiniteNumber(v, `assimilate.observations[${i}].inputs["${k}"]`);
-      }
-      assertFiniteNumber(
-        obs.observed,
-        `assimilate.observations[${i}].observed`,
-      );
-      if (obs.measurementSigma !== undefined) {
-        assertFiniteNumber(
-          obs.measurementSigma,
-          `assimilate.observations[${i}].measurementSigma`,
-        );
-      }
-    }
-  }
-
-  let dataset = cfg.dataset;
-  if (cfg.dataset !== undefined) {
-    assertPlainObject(cfg.dataset, "assimilate.dataset", [
-      "datasetId",
-      "inputColumns",
-      "outputColumn",
-      "measurementSigma",
-      "sigmaColumn",
-      "inputUnits",
-      "outputUnit",
-    ]);
-    const datasetId = resolveDatasetRef(
-      page,
-      cfg.dataset.datasetId,
-      "assimilate.dataset.datasetId",
-    );
-    dataset = { ...cfg.dataset, datasetId };
-  }
-
-  let discrepancyInputIds: string[] | undefined;
-  if (cfg.discrepancyInputIds !== undefined) {
-    if (
-      !Array.isArray(cfg.discrepancyInputIds) ||
-      cfg.discrepancyInputIds.length > 32
-    ) {
-      throw Error(
-        "assimilate.discrepancyInputIds must be an array of up to 32 refs.",
-      );
-    }
-    discrepancyInputIds = cfg.discrepancyInputIds.map((ref, i) =>
-      assertNonEmptyString(ref, `assimilate.discrepancyInputIds[${i}]`),
-    );
-  }
-
-  return assimilateBenchTelemetry(page, {
-    outputId,
-    parameters,
-    ...(cfg.observations !== undefined
-      ? { observations: cfg.observations }
-      : {}),
-    ...(dataset !== undefined ? { dataset } : {}),
-    ...(cfg.measurementSigma !== undefined
-      ? { measurementSigma: cfg.measurementSigma }
-      : {}),
-    ...(cfg.maxIterations !== undefined
-      ? { maxIterations: cfg.maxIterations }
-      : {}),
-    ...(cfg.tolerance !== undefined ? { tolerance: cfg.tolerance } : {}),
-    ...(discrepancyInputIds !== undefined ? { discrepancyInputIds } : {}),
-  });
-}
-
-function runConservationStudy(
-  cfg: ConservationNetworkSpec,
-): ConservationNetworkSolution {
-  assertPlainObject(cfg, "conservation", [
-    "id",
-    "name",
-    "components",
-    "connections",
-    "autoSpatialCoupling",
-  ]);
-  if (
-    !Array.isArray(cfg.components) ||
-    cfg.components.length < 1 ||
-    cfg.components.length > 256
-  ) {
-    throw Error(
-      "conservation.components must contain between 1 and 256 components.",
-    );
-  }
-  const kindKeys: Record<string, readonly string[]> = {
-    "effort-source": ["id", "label", "kind", "ports", "body", "value"],
-    "flow-source": ["id", "label", "kind", "ports", "body", "value"],
-    resistor: ["id", "label", "kind", "ports", "body", "resistance"],
-    transformer: ["id", "label", "kind", "ports", "body", "ratio"],
-    ground: ["id", "label", "kind", "ports", "body", "referenceValue"],
-  };
-  for (let i = 0; i < cfg.components.length; i++) {
-    const comp = cfg.components[i];
-    if (!comp || typeof comp !== "object" || Array.isArray(comp)) {
-      throw Error(`conservation.components[${i}] must be a plain object.`);
-    }
-    const allowed = kindKeys[comp.kind];
-    if (!allowed) {
-      throw Error(
-        `Unsupported component kind "${String((comp as { kind?: unknown }).kind)}" in conservation.components[${i}].`,
-      );
-    }
-    assertPlainObject(comp, `conservation.components[${i}]`, allowed);
-    if (!Array.isArray(comp.ports) || comp.ports.length < 1) {
-      throw Error(
-        `conservation.components[${i}].ports must contain at least one port.`,
-      );
-    }
-    for (let j = 0; j < comp.ports.length; j++) {
-      assertPlainObject(
-        comp.ports[j],
-        `conservation.components[${i}].ports[${j}]`,
-        ["id", "domain", "label"],
-      );
-    }
-    if (comp.body !== undefined) {
-      assertPlainObject(comp.body, `conservation.components[${i}].body`, [
-        "x",
-        "y",
-        "z",
-        "width",
-        "height",
-        "depth",
-        "densityKgM3",
-        "specificHeatJKgK",
-        "thermalConductivityWMK",
-      ]);
-    }
-  }
-  if (!Array.isArray(cfg.connections)) {
-    throw Error("conservation.connections must be an array.");
-  }
-  for (let i = 0; i < cfg.connections.length; i++) {
-    assertPlainObject(cfg.connections[i], `conservation.connections[${i}]`, [
-      "from",
-      "to",
-    ]);
-  }
-  if (cfg.autoSpatialCoupling !== undefined) {
-    assertPlainObject(
-      cfg.autoSpatialCoupling,
-      "conservation.autoSpatialCoupling",
-      [
-        "enabled",
-        "maxCouplingDistanceM",
-        "airConductivityWMK",
-        "minClearanceM",
-      ],
-    );
-  }
-  return compileAndSolveConservationNetwork(cfg);
-}
-
 /** Run one or more composable multi-domain engineering studies on a Manifold `Page`.
  * Accepts semantic symbol references (`@symbol`, `subsystem.symbol`, bare symbol
  * names, or raw region IDs) for every ID field. Defaults to `{ gates: true }` when
@@ -3114,24 +1115,7 @@ export function runUnifiedStudy(
   page: Page,
   request: UnifiedStudyRequest = {},
 ): UnifiedStudyResult {
-  assertPlainObject(request, "UnifiedStudyRequest", [
-    "gates",
-    "levers",
-    "solve",
-    "closures",
-    "pareto",
-    "yield",
-    "bom",
-    "variants",
-    "bode",
-    "acausal",
-    "uncertainty",
-    "rbdo",
-    "radar",
-    "topologies",
-    "assimilate",
-    "conservation",
-  ]);
+  validateUnifiedStudyRequest(request);
 
   const anySpecified =
     request.gates !== undefined ||
@@ -3157,19 +1141,29 @@ export function runUnifiedStudy(
 
   if (effectiveGates !== undefined && effectiveGates !== false) {
     operations.push("gates");
-    result.gates = runGatesStudy(page, effectiveGates);
+    result.gates = createUnifiedEvaluator(
+      page,
+      validateGatesRequest(page, effectiveGates),
+    ).evaluate();
   }
   if (request.levers !== undefined) {
     operations.push("levers");
-    result.levers = runLeversStudy(page, request.levers);
+    result.levers = analyzeCausalLevers(
+      page,
+      validateLeversRequest(page, request.levers),
+    );
   }
   if (request.solve !== undefined && request.solve !== false) {
     operations.push("solve");
-    result.solve = runSolveStudy(page, request.solve);
+    result.solve = solveJointSystem(
+      page,
+      validateSolveRequest(page, request.solve),
+    );
   }
   if (request.closures !== undefined && request.closures !== false) {
     operations.push("closures");
-    result.closures = runClosuresStudy(page, request.closures);
+    const { loops, opts } = validateClosuresRequest(page, request.closures);
+    result.closures = solveCoupledClosures(page, loops, opts);
   }
   if (request.pareto !== undefined) {
     operations.push("pareto");
@@ -3181,7 +1175,10 @@ export function runUnifiedStudy(
   }
   if (request.bom !== undefined) {
     operations.push("bom");
-    result.bom = runBomStudy(page, request.bom);
+    result.bom = evaluateCatalogSynthesizer(
+      page,
+      validateBomRequest(page, request.bom),
+    );
   }
   if (request.variants !== undefined && request.variants !== false) {
     operations.push("variants");
@@ -3193,31 +1190,44 @@ export function runUnifiedStudy(
   }
   if (request.acausal !== undefined) {
     operations.push("acausal");
-    result.acausal = runAcausalStudy(page, request.acausal);
+    const { pinned, opts } = validateAcausalRequest(page, request.acausal);
+    result.acausal = solvePageAcausal(page, pinned, opts);
   }
   if (request.uncertainty !== undefined) {
     operations.push("uncertainty");
-    result.uncertainty = runUncertaintyStudy(page, request.uncertainty);
+    const { specs, opts } = validateUncertaintyRequest(request.uncertainty);
+    result.uncertainty = propagateUncertainty(page, specs, opts);
   }
   if (request.rbdo !== undefined) {
     operations.push("rbdo");
-    result.rbdo = runRbdoStudy(page, request.rbdo);
+    result.rbdo = solveReliableDesign(page, validateRbdoRequest(request.rbdo));
   }
   if (request.radar !== undefined) {
     operations.push("radar");
-    result.radar = runRadarStudy(page, request.radar);
+    result.radar = analyzeBreakthroughRadar(
+      page,
+      validateRadarRequest(request.radar),
+    );
   }
   if (request.topologies !== undefined) {
     operations.push("topologies");
-    result.topologies = runTopologiesStudy(page, request.topologies);
+    result.topologies = synthesizeTopologies(
+      page,
+      validateTopologiesRequest(request.topologies),
+    );
   }
   if (request.assimilate !== undefined) {
     operations.push("assimilate");
-    result.assimilate = runAssimilateStudy(page, request.assimilate);
+    result.assimilate = assimilateBenchTelemetry(
+      page,
+      validateAssimilateRequest(page, request.assimilate),
+    );
   }
   if (request.conservation !== undefined) {
     operations.push("conservation");
-    result.conservation = runConservationStudy(request.conservation);
+    result.conservation = compileAndSolveConservationNetwork(
+      validateConservationRequest(request.conservation),
+    );
   }
 
   return result;

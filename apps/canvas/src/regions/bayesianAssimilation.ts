@@ -21,9 +21,11 @@ import {
   convergeSizingClosures,
 } from "./sizingClosure.ts";
 import {
+  clamp,
   formatCompactNumber,
+  invertMatrix,
   solveDampedLinearSystem,
-  solveLinearSystem,
+  vectorNorm,
 } from "./solverMath.ts";
 import { resolveSymbolReferenceStrict } from "./systemDslSymbols.ts";
 import { project, worksheetProjection } from "./worksheetProjection.ts";
@@ -186,13 +188,6 @@ function canonicalUnitLabel(q: Quantity): string {
   return ul === "1" ? "" : ul;
 }
 
-function clampParam(value: number, low?: number, high?: number): number {
-  let out = value;
-  if (low !== undefined && out < low) out = low;
-  if (high !== undefined && out > high) out = high;
-  return out;
-}
-
 function convertCsvValue(rawValue: number, unit?: string): number {
   if (!unit || !unit.trim()) return rawValue;
   const one = measurementUnit(unit.trim());
@@ -236,12 +231,6 @@ function sampleStd(values: readonly number[]): number {
     sumSq += d * d;
   }
   return Math.sqrt(sumSq / (n - 1));
-}
-
-function vectorNorm(v: readonly number[]): number {
-  let sumSq = 0;
-  for (let i = 0; i < v.length; i++) sumSq += v[i] * v[i];
-  return Math.sqrt(sumSq);
 }
 
 /** Build an orthonormal basis for the column space of weighted Jacobian `W^(1/2) J`
@@ -1052,7 +1041,9 @@ export function assimilateBenchTelemetry(
   const priorRmse = computeRmse(priorEval.residuals);
 
   // Initialize parameter vector (clamped to optional bounds)
-  let theta = params.map((p) => clampParam(p.priorMean, p.low, p.high));
+  let theta = params.map((p) =>
+    clamp(p.priorMean, p.low ?? -Infinity, p.high ?? Infinity),
+  );
   let curEval = evalObjectiveOnly(theta);
   if (!curEval) {
     throw Error(
@@ -1103,20 +1094,13 @@ export function assimilateBenchTelemetry(
     const negZ = z.map((v) => -v);
 
     // Check projected optimality condition in whitened coordinates
-    const gradZ = new Array<number>(pCount);
     let maxProjGrad = 0;
     for (let j = 0; j < pCount; j++) {
       let g = z[j]; // ∂L/∂z_j = z_j - sum_k wJ[k][j] * wE[k]
       for (let k = 0; k < m; k++) g -= sys.wJ[k][j] * sys.wE[k];
-      gradZ[j] = g;
-      const atLow =
-        params[j].low !== undefined &&
-        theta[j] <= params[j].low! + 1e-12 &&
-        g > 0;
-      const atHigh =
-        params[j].high !== undefined &&
-        theta[j] >= params[j].high! - 1e-12 &&
-        g < 0;
+      const { low, high } = params[j];
+      const atLow = low !== undefined && theta[j] <= low + 1e-12 && g > 0;
+      const atHigh = high !== undefined && theta[j] >= high - 1e-12 && g < 0;
       if (!atLow && !atHigh) {
         maxProjGrad = Math.max(maxProjGrad, Math.abs(g));
       }
@@ -1138,7 +1122,11 @@ export function assimilateBenchTelemetry(
         for (let j = 0; j < pCount; j++) {
           const rawNext =
             params[j].priorMean + (z[j] + dz[j]) * params[j].priorSigma;
-          const clamped = clampParam(rawNext, params[j].low, params[j].high);
+          const clamped = clamp(
+            rawNext,
+            params[j].low ?? -Infinity,
+            params[j].high ?? Infinity,
+          );
           nextTheta[j] = clamped;
           const actualDz = Math.abs(clamped - theta[j]) / params[j].priorSigma;
           if (actualDz > maxStepZ) maxStepZ = actualDz;
@@ -1210,23 +1198,13 @@ export function assimilateBenchTelemetry(
     }
   }
 
-  // Invert H_z via solveLinearSystem column-by-column, then un-whiten:
+  // Invert H_z via Gauss-Jordan elimination, then un-whiten:
   //   Sigma_post = D * H_z^{-1} * D, where D = diag(priorSigma)
-  const covZ: number[][] = Array.from({ length: pCount }, () =>
-    new Array<number>(pCount).fill(0),
-  );
-  for (let col = 0; col < pCount; col++) {
-    const e = new Array<number>(pCount).fill(0);
-    e[col] = 1;
-    const sol = solveLinearSystem(Hz, e);
-    if (!sol) {
-      throw Error(
-        "Failed to invert Laplace posterior precision matrix (ill-conditioned system).",
-      );
-    }
-    for (let row = 0; row < pCount; row++) {
-      covZ[row][col] = sol[row];
-    }
+  const covZ = invertMatrix(Hz);
+  if (!covZ) {
+    throw Error(
+      "Failed to invert Laplace posterior precision matrix (ill-conditioned system).",
+    );
   }
 
   const covarianceMatrix: number[][] = Array.from({ length: pCount }, () =>

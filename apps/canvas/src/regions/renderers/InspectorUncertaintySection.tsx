@@ -130,7 +130,7 @@ export function InspectorUncertaintySection({
       });
       return { data, error: "" };
     } catch (e) {
-      return { data: null, error: (e as Error).message };
+      return { data: null, error: e instanceof Error ? e.message : String(e) };
     }
   }, [
     page,
@@ -161,7 +161,10 @@ export function InspectorUncertaintySection({
       setRbdoState({ data, error: "" });
       setCommittedRbdo(false);
     } catch (e) {
-      setRbdoState({ data: null, error: (e as Error).message });
+      setRbdoState({
+        data: null,
+        error: e instanceof Error ? e.message : String(e),
+      });
     }
   };
 
@@ -488,22 +491,26 @@ export function InspectorUncertaintySection({
       )}
 
       {/* RBDO Optimization Result */}
-      {rbdoState?.data && (
-        <RbdoResultCard
-          data={rbdoState.data}
-          committed={committedRbdo}
-          onPreview={() =>
-            onPreviewInputs("RBDO Reliable Design", rbdoState.data!.inputs)
-          }
-          onCommit={() => {
-            onCommitInputs(rbdoState.data!.inputs, "RBDO Reliable Design");
-            setCommittedRbdo(true);
-            setTimeout(() => setCommittedRbdo(false), 1400);
-          }}
-          onHoverObject={onHoverObject}
-          onFrameObject={onFrameObject}
-        />
-      )}
+      {rbdoState?.data &&
+        (() => {
+          const rbdoData = rbdoState.data;
+          return (
+            <RbdoResultCard
+              data={rbdoData}
+              committed={committedRbdo}
+              onPreview={() =>
+                onPreviewInputs("RBDO Reliable Design", rbdoData.inputs)
+              }
+              onCommit={() => {
+                onCommitInputs(rbdoData.inputs, "RBDO Reliable Design");
+                setCommittedRbdo(true);
+                setTimeout(() => setCommittedRbdo(false), 1400);
+              }}
+              onHoverObject={onHoverObject}
+              onFrameObject={onFrameObject}
+            />
+          );
+        })()}
     </div>
   );
 }

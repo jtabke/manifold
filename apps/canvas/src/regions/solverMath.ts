@@ -1,7 +1,8 @@
-/** Shared numerical, QMC/PRNG, Pareto, formatting, and display-unit helpers
- * used across Manifold's solver stack (jointSolver, sizingClosure, causalLevers,
- * catalogSynthesizer, unifiedStudy, and UI renderers). */
-import { same, unitLabel } from "../notebook/math.ts";
+/** Shared numerical, matrix, QMC/PRNG, Pareto, formatting, and display-unit helpers
+ * used across Manifold's solver stack (acausalSolver, conservationPorts, multiFidelity,
+ * bayesianAssimilation, jointSolver, sizingClosure, causalLevers, catalogSynthesizer,
+ * unifiedStudy, and UI renderers). */
+import { same, unitLabel, type Quantity } from "../notebook/math.ts";
 import { measurementUnit } from "./dataSources.ts";
 import type { Page } from "./document.ts";
 import { responseQuantity } from "./responsePlot.ts";
@@ -94,6 +95,86 @@ export function solveDampedLinearSystem(
   const mu = damping ?? 1e-6 * Math.max(1, frobSq);
   for (let i = 0; i < n; i++) JTJ[i][i] += mu;
   return solveLinearSystem(JTJ, normalRhs, pivotEps);
+}
+
+/** Invert an N×N matrix via single-pass Gauss-Jordan elimination with partial pivoting.
+ * Returns `null` if the matrix is singular (pivot < `pivotEps`) or yields non-finite values. */
+export function invertMatrix(
+  A: readonly (readonly number[])[],
+  pivotEps = 1e-14,
+): number[][] | null {
+  const n = A.length;
+  if (n === 0) return [];
+  if (A.some((row) => row.length !== n)) return null;
+  const M: number[][] = A.map((row, i) => {
+    const aug = new Array<number>(2 * n).fill(0);
+    for (let j = 0; j < n; j++) aug[j] = row[j];
+    aug[n + i] = 1;
+    return aug;
+  });
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    let maxAbs = Math.abs(M[col][col]);
+    for (let r = col + 1; r < n; r++) {
+      const a = Math.abs(M[r][col]);
+      if (a > maxAbs) {
+        maxAbs = a;
+        pivot = r;
+      }
+    }
+    if (maxAbs < pivotEps || !Number.isFinite(maxAbs)) return null;
+    if (pivot !== col) {
+      const tmp = M[col];
+      M[col] = M[pivot];
+      M[pivot] = tmp;
+    }
+    const diag = M[col][col];
+    for (let c = col; c < 2 * n; c++) M[col][c] /= diag;
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const factor = M[r][col];
+      if (Math.abs(factor) < 1e-16) continue;
+      for (let c = col; c < 2 * n; c++) M[r][c] -= factor * M[col][c];
+    }
+  }
+  const inv: number[][] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const row = M[i].slice(n);
+    if (!row.every((v) => Number.isFinite(v))) return null;
+    inv[i] = row;
+  }
+  return inv;
+}
+
+/** Clamp a scalar value into `[lo, hi]`. */
+export function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+/** Squared Euclidean norm `sum_i v_i^2`. */
+export function vectorNormSq(v: readonly number[]): number {
+  let sumSq = 0;
+  for (let i = 0; i < v.length; i++) sumSq += v[i] * v[i];
+  return sumSq;
+}
+
+/** Euclidean L2 norm `||v||_2`. */
+export function vectorNorm(v: readonly number[]): number {
+  return Math.sqrt(vectorNormSq(v));
+}
+
+/** Runtime type guard identifying a Manifold `Quantity` object. */
+export function isQuantityValue(value: unknown): value is Quantity {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    "value" in value &&
+    typeof value.value === "number" &&
+    "dimension" in value &&
+    Array.isArray(value.dimension) &&
+    value.dimension.length >= 4
+  );
 }
 
 /** Format a numeric scalar compactly for summaries, tables, and chart labels. */
@@ -196,9 +277,10 @@ export function displayQuantityMeta(
 ): { name: string; unit: string; toDisp: (v: number) => number } {
   const st = projection.statements.get(id);
   const q = responseQuantity(projection, id);
-  const name = st?.name || page.regions.find((r) => r.id === id)?.label || id;
+  const region = page.regions.find((r) => r.id === id);
+  const name = st?.name || region?.label || id;
   if (!q) return { name, unit: "", toDisp: (v) => v };
-  const raw = page.regions.find((r) => r.id === id)?.displayUnit?.trim();
+  const raw = region?.displayUnit?.trim();
   if (raw) {
     try {
       const u = measurementUnit(raw);

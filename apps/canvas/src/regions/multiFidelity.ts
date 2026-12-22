@@ -36,7 +36,13 @@ import {
   type ExternalComputeValue,
 } from "./externalCompute.ts";
 import { responseQuantity } from "./responsePlot.ts";
-import { PRIMES, haltonValue, solveDampedLinearSystem } from "./solverMath.ts";
+import {
+  PRIMES,
+  clamp,
+  haltonValue,
+  isQuantityValue,
+  solveDampedLinearSystem,
+} from "./solverMath.ts";
 import { resolveSymbolReferenceStrict } from "./systemDslSymbols.ts";
 import {
   createUnifiedEvaluator,
@@ -259,10 +265,6 @@ export type MultiFidelityResult = Readonly<{
 // ---------------------------------------------------------------------------
 // Internal Math & RBF Discrepancy Surrogate
 // ---------------------------------------------------------------------------
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 function euclideanDistance(a: readonly number[], b: readonly number[]): number {
   let sum = 0;
@@ -957,16 +959,6 @@ function normalizeUnitAlias(unit: string): string {
   if (unit === "H") return "ohm*s";
   if (unit === "F") return "s/ohm";
   return unit;
-}
-
-function isQuantityValue(value: unknown): value is Quantity {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const candidate = value as { value?: unknown; dimension?: unknown };
-  return (
-    typeof candidate.value === "number" &&
-    Array.isArray(candidate.dimension) &&
-    candidate.dimension.length >= 4
-  );
 }
 
 type ResolvedPageBridge = {

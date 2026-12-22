@@ -459,17 +459,13 @@ export function derivePhysicalBody(
     massKg !== undefined && specificHeat !== undefined
       ? massKg * specificHeat
       : undefined;
-  const Ixx =
+  const inertia =
     massKg !== undefined
-      ? (massKg * (height * height + depth * depth)) / 12
-      : undefined;
-  const Iyy =
-    massKg !== undefined
-      ? (massKg * (width * width + depth * depth)) / 12
-      : undefined;
-  const Izz =
-    massKg !== undefined
-      ? (massKg * (width * width + height * height)) / 12
+      ? {
+          Ixx: (massKg * (height * height + depth * depth)) / 12,
+          Iyy: (massKg * (width * width + depth * depth)) / 12,
+          Izz: (massKg * (width * width + height * height)) / 12,
+        }
       : undefined;
   return {
     bounds: {
@@ -489,7 +485,7 @@ export function derivePhysicalBody(
     surfaceAreaM2,
     ...(massKg !== undefined ? { massKg } : {}),
     ...(thermalCapJK !== undefined ? { thermalCapJK } : {}),
-    ...(Ixx !== undefined ? { Ixx, Iyy, Izz } : {}),
+    ...(inertia ?? {}),
     quantities: {
       volume: scientificQuantity(volumeM3, "m^3"),
       ...(massKg !== undefined
@@ -498,11 +494,11 @@ export function derivePhysicalBody(
       ...(thermalCapJK !== undefined
         ? { thermalCap: scientificQuantity(thermalCapJK, "J/K") }
         : {}),
-      ...(Ixx !== undefined
+      ...(inertia !== undefined
         ? {
-            Ixx: scientificQuantity(Ixx, "kg*m^2"),
-            Iyy: scientificQuantity(Iyy!, "kg*m^2"),
-            Izz: scientificQuantity(Izz!, "kg*m^2"),
+            Ixx: scientificQuantity(inertia.Ixx, "kg*m^2"),
+            Iyy: scientificQuantity(inertia.Iyy, "kg*m^2"),
+            Izz: scientificQuantity(inertia.Izz, "kg*m^2"),
           }
         : {}),
     },
@@ -608,7 +604,7 @@ export function validateConservationNetwork(
 
     if (!VALID_KINDS.has(comp.kind))
       throw Error(
-        `Unsupported component kind "${String((comp as { kind?: unknown }).kind)}" on "${comp.id}".`,
+        `Unsupported component kind "${String(comp.kind)}" on "${comp.id}".`,
       );
     if (!Array.isArray(comp.ports) || comp.ports.length === 0)
       throw Error(`Component "${comp.id}" must define at least one port.`);
@@ -1394,10 +1390,7 @@ function synthesizeManifoldEquations(
   }
 
   // Track signed symbolic flow terms entering each junction node for KCL checks.
-  const nodeFlowTerms = new Map<
-    string,
-    { sign: 1 | -1; expr: string; domain: PhysicalDomain }[]
-  >();
+  const nodeFlowTerms = new Map<string, { sign: 1 | -1; expr: string }[]>();
   for (const node of nodes) nodeFlowTerms.set(node.id, []);
 
   // Track Watt-denominated supplied and dissipated power symbols for global balance.
@@ -1431,8 +1424,8 @@ function synthesizeManifoldEquations(
         `${rSym} := ${formatNum(comp.resistance)} ${unitExprForResistance(domain)}`,
       );
       eqs.push(`${fSym} := (${e0} - ${e1}) / ${rSym}`);
-      nodeFlowTerms.get(p0.nodeId)!.push({ sign: 1, expr: fSym, domain });
-      nodeFlowTerms.get(p1.nodeId)!.push({ sign: -1, expr: fSym, domain });
+      nodeFlowTerms.get(p0.nodeId)!.push({ sign: 1, expr: fSym });
+      nodeFlowTerms.get(p1.nodeId)!.push({ sign: -1, expr: fSym });
 
       if (domain !== "thermal") {
         const pExpr = powerExprForDomain(domain, `${e0} - ${e1}`, fSym);
@@ -1456,9 +1449,8 @@ function synthesizeManifoldEquations(
         `${vSym} := ${formatNum(comp.value)} ${unitExprForEffort(domain)}`,
       );
       eqs.push(`${fSym} := ${formatNum(fOut)} ${unitExprForFlow(domain)}`);
-      nodeFlowTerms.get(p0.nodeId)!.push({ sign: -1, expr: fSym, domain });
-      if (p1)
-        nodeFlowTerms.get(p1.nodeId)!.push({ sign: 1, expr: fSym, domain });
+      nodeFlowTerms.get(p0.nodeId)!.push({ sign: -1, expr: fSym });
+      if (p1) nodeFlowTerms.get(p1.nodeId)!.push({ sign: 1, expr: fSym });
 
       const deltaE = p1
         ? `${nodeSym.get(p0.nodeId)!} - ${nodeSym.get(p1.nodeId)!}`
@@ -1483,9 +1475,8 @@ function synthesizeManifoldEquations(
       eqs.push(
         `${fSym} := ${formatNum(comp.value)} ${unitExprForFlow(domain)}`,
       );
-      nodeFlowTerms.get(p0.nodeId)!.push({ sign: -1, expr: fSym, domain });
-      if (p1)
-        nodeFlowTerms.get(p1.nodeId)!.push({ sign: 1, expr: fSym, domain });
+      nodeFlowTerms.get(p0.nodeId)!.push({ sign: -1, expr: fSym });
+      if (p1) nodeFlowTerms.get(p1.nodeId)!.push({ sign: 1, expr: fSym });
 
       if (domain === "thermal") {
         if (solved.powerW < 0) suppliedPowerSyms.push(fSym);
@@ -1508,7 +1499,7 @@ function synthesizeManifoldEquations(
       const p0 = solved.ports[comp.ports[0].id];
       const fSym = `${prefix}_${cid}_${dom.flow}`;
       eqs.push(`${fSym} := ${formatNum(p0.flow)} ${unitExprForFlow(domain)}`);
-      nodeFlowTerms.get(p0.nodeId)!.push({ sign: 1, expr: fSym, domain });
+      nodeFlowTerms.get(p0.nodeId)!.push({ sign: 1, expr: fSym });
       if (domain === "thermal") {
         if (solved.powerW > 0) dissipatedPowerSyms.push(fSym);
         else if (solved.powerW < 0) suppliedPowerSyms.push(`(-(${fSym}))`);
@@ -1542,20 +1533,12 @@ function synthesizeManifoldEquations(
       eqs.push(`${f1Sym} := ${formatNum(p1Pos.flow)} ${unitExprForFlow(d1)}`);
       eqs.push(`${f2Sym} := ${formatNum(-p2Pos.flow)} ${unitExprForFlow(d2)}`);
 
-      nodeFlowTerms
-        .get(p1Pos.nodeId)!
-        .push({ sign: 1, expr: f1Sym, domain: d1 });
+      nodeFlowTerms.get(p1Pos.nodeId)!.push({ sign: 1, expr: f1Sym });
       if (p1Neg)
-        nodeFlowTerms
-          .get(p1Neg.nodeId)!
-          .push({ sign: -1, expr: f1Sym, domain: d1 });
-      nodeFlowTerms
-        .get(p2Pos.nodeId)!
-        .push({ sign: -1, expr: f2Sym, domain: d2 });
+        nodeFlowTerms.get(p1Neg.nodeId)!.push({ sign: -1, expr: f1Sym });
+      nodeFlowTerms.get(p2Pos.nodeId)!.push({ sign: -1, expr: f2Sym });
       if (p2Neg)
-        nodeFlowTerms
-          .get(p2Neg.nodeId)!
-          .push({ sign: 1, expr: f2Sym, domain: d2 });
+        nodeFlowTerms.get(p2Neg.nodeId)!.push({ sign: 1, expr: f2Sym });
 
       const dE1 = p1Neg
         ? `${nodeSym.get(p1Pos.nodeId)!} - ${nodeSym.get(p1Neg.nodeId)!}`
@@ -1626,12 +1609,8 @@ function synthesizeManifoldEquations(
       `${rSym} := (${formatNum(coupling.effectiveGapM)} [m]) / ((${formatNum(coupling.airConductivityWMK)} [W] / ([m] * [K])) * (${formatNum(coupling.facingAreaM2)} [m]^2))`,
     );
     eqs.push(`${qSym} := (${eA} - ${eB}) / ${rSym}`);
-    nodeFlowTerms
-      .get(coupling.fromNodeId)!
-      .push({ sign: 1, expr: qSym, domain: "thermal" });
-    nodeFlowTerms
-      .get(coupling.toNodeId)!
-      .push({ sign: -1, expr: qSym, domain: "thermal" });
+    nodeFlowTerms.get(coupling.fromNodeId)!.push({ sign: 1, expr: qSym });
+    nodeFlowTerms.get(coupling.toNodeId)!.push({ sign: -1, expr: qSym });
   }
 
   // 4. Kirchhoff flow-conservation check on every junction node.
