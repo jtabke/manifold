@@ -20,18 +20,23 @@ const math = create(
   { number: "number", predictable: true, matrix: "Array" },
 );
 
-// A fixed unit on this private Math.js instance. No document can register units.
+// Fixed units on this private Math.js instance. No document can register units.
 math.createUnit("nmi", "1852 m");
+math.createUnit("mOhm", "0.001 ohm");
+math.createUnit("kOhm", "1000 ohm");
+math.createUnit("MOhm", "1000000 ohm");
+math.createUnit("rpm", math.unit(Math.PI / 30, "rad/s"));
+math.createUnit("Nm", "1 N*m");
 
 /** First four entries preserve the historical plain-data quantity contract; trailing zeros are omitted. */
 const bases = ["kg", "m", "s", "K", "A", "mol", "cd", "rad"] as const;
 const indices = bases.map((name) =>
   math.unit(1, name).dimensions.findIndex((n) => n === 1),
 );
-const scalarDimension: Dimension = Object.freeze([0, 0, 0, 0]) as Dimension;
-const radDimension: Dimension = Object.freeze([
+const scalarDimension: Dimension = Object.freeze<Dimension>([0, 0, 0, 0]);
+const radDimension: Dimension = Object.freeze<Dimension>([
   0, 0, 0, 0, 0, 0, 0, 1,
-]) as unknown as Dimension;
+]);
 export const scientificUnits = new Set([
   "W",
   "kW",
@@ -64,6 +69,47 @@ export const scientificUnits = new Set([
   "ohm",
   "mol",
   "cd",
+  // Expanded v3 electrical units
+  "mOhm",
+  "kOhm",
+  "MOhm",
+  "uF",
+  "nF",
+  "pF",
+  "mF",
+  "uH",
+  "nH",
+  "mH",
+  "mA",
+  "uA",
+  "mV",
+  "kV",
+  "kHz",
+  "MHz",
+  "GHz",
+  "Ah",
+  "mAh",
+  "C",
+  // Expanded v3 mechanical, thermal, pressure, energy, length, and time units
+  "bar",
+  "mbar",
+  "psi",
+  "kPa",
+  "kN",
+  "MN",
+  "kJ",
+  "MJ",
+  "mW",
+  "uW",
+  "MW",
+  "km",
+  "um",
+  "nm",
+  "rpm",
+  "us",
+  "ns",
+  "kWh",
+  "Nm",
 ]);
 export const scientificFunctions: Readonly<
   Record<string, readonly [number, number]>
@@ -94,6 +140,17 @@ export const v3ScalarFunctions = Object.freeze({
   round: true,
   cbrt: true,
 });
+export const v3PiecewiseFunctions: Readonly<
+  Record<string, readonly [number, number]>
+> = Object.freeze({
+  step: [1, 1],
+  select: [3, 3],
+  if_lt: [4, 4],
+  if_le: [4, 4],
+  if_gt: [4, 4],
+  if_ge: [4, 4],
+  smoothstep: [3, 3],
+});
 
 export const scientificConstants: Readonly<Record<string, number>> =
   Object.freeze({ pi: Math.PI, e: Math.E });
@@ -121,7 +178,7 @@ function normalizeDimension(raw: number[]): Dimension {
   for (let i = 0; i < raw.length; i++)
     if (Math.abs(raw[i]!) < 1e-12) raw[i] = 0;
   while (raw.length > 4 && raw[raw.length - 1] === 0) raw.pop();
-  return raw as unknown as Dimension;
+  return [raw[0] ?? 0, raw[1] ?? 0, raw[2] ?? 0, raw[3] ?? 0, ...raw.slice(4)];
 }
 function sameDimensions(a: Dimension, b: Dimension): boolean {
   for (let i = 0; i < 8; i++)
@@ -412,6 +469,104 @@ export function scientificCall(
       name as keyof typeof v3ScalarFunctions,
       args[0],
     );
+  if (version === 3 && Object.hasOwn(v3PiecewiseFunctions, name)) {
+    if (name === "step") {
+      const x = args[0];
+      if (x.absolute)
+        throw Error(
+          "Use temperature differences in functions, not absolute Celsius temperatures.",
+        );
+      return {
+        value: finite(x.value) < 0 ? 0 : 1,
+        dimension: scalarDimension,
+      };
+    }
+    if (name === "select") {
+      const [cond, a, b] = args;
+      if (cond.absolute)
+        throw Error(
+          "Use temperature differences in functions, not absolute Celsius temperatures.",
+        );
+      if (!sameDimensions(a.dimension, b.dimension))
+        throw Error("select branches must share the same units.");
+      if (!!a.absolute !== !!b.absolute)
+        throw Error(
+          "select branches must use matching temperature conventions.",
+        );
+      finite(cond.value);
+      finite(a.value);
+      finite(b.value);
+      const chosen = cond.value > 0 ? a : b;
+      return {
+        value: chosen.value,
+        dimension: chosen.dimension,
+        ...(chosen.absolute ? { absolute: true } : {}),
+      };
+    }
+    if (
+      name === "if_lt" ||
+      name === "if_le" ||
+      name === "if_gt" ||
+      name === "if_ge"
+    ) {
+      const [x, y, a, b] = args;
+      if (!sameDimensions(x.dimension, y.dimension))
+        throw Error(`${name} compared values must share the same units.`);
+      if (!!x.absolute !== !!y.absolute)
+        throw Error(
+          `${name} compared values must use matching temperature conventions.`,
+        );
+      if (!sameDimensions(a.dimension, b.dimension))
+        throw Error(`${name} branches must share the same units.`);
+      if (!!a.absolute !== !!b.absolute)
+        throw Error(
+          `${name} branches must use matching temperature conventions.`,
+        );
+      const xv = finite(x.value);
+      const yv = finite(y.value);
+      finite(a.value);
+      finite(b.value);
+      const takeA =
+        name === "if_lt"
+          ? xv < yv
+          : name === "if_le"
+            ? xv <= yv
+            : name === "if_gt"
+              ? xv > yv
+              : xv >= yv;
+      const chosen = takeA ? a : b;
+      return {
+        value: chosen.value,
+        dimension: chosen.dimension,
+        ...(chosen.absolute ? { absolute: true } : {}),
+      };
+    }
+    if (name === "smoothstep") {
+      const [edge0, edge1, x] = args;
+      if (
+        !sameDimensions(edge0.dimension, edge1.dimension) ||
+        !sameDimensions(edge0.dimension, x.dimension)
+      )
+        throw Error("smoothstep needs arguments with matching units.");
+      if (
+        !!edge0.absolute !== !!edge1.absolute ||
+        !!edge0.absolute !== !!x.absolute
+      )
+        throw Error("smoothstep needs matching temperature conventions.");
+      const e0 = finite(edge0.value);
+      const e1 = finite(edge1.value);
+      const xv = finite(x.value);
+      const span = e1 - e0;
+      if (span === 0)
+        throw Error("smoothstep requires edge0 and edge1 to be distinct.");
+      const raw = (xv - e0) / span;
+      const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw;
+      return {
+        value: finite(t * t * (3 - 2 * t)),
+        dimension: scalarDimension,
+      };
+    }
+  }
   if (args.some((q) => q.absolute))
     throw Error(
       "Use temperature differences in functions, not absolute Celsius temperatures.",
@@ -452,10 +607,13 @@ export function scientificCall(
       !sameDimensions(x.dimension, hi.dimension)
     )
       throw Error("clamp needs arguments with matching units.");
-    if (lo.value > hi.value)
+    const xv = finite(x.value);
+    const lov = finite(lo.value);
+    const hiv = finite(hi.value);
+    if (lov > hiv)
       throw Error("clamp lower bound must not exceed upper bound.");
     return {
-      value: finite(Math.min(hi.value, Math.max(lo.value, x.value))),
+      value: finite(Math.min(hiv, Math.max(lov, xv))),
       dimension: x.dimension,
     };
   }
@@ -465,6 +623,7 @@ export function scientificCall(
         "interp needs x followed by 2–16 (x_i, y_i) datasheet curve pairs.",
       );
     const x = args[0];
+    const xv = finite(x.value);
     const xDim = x.dimension;
     const yDim = args[2].dimension;
     const nKnots = (args.length - 1) / 2;
@@ -476,11 +635,12 @@ export function scientificCall(
         throw Error("interp x-knots must share the same units as x.");
       if (!sameDimensions(yi.dimension, yDim))
         throw Error("interp y-knots must share matching units.");
-      if (xi.value <= prevX)
+      const xiv = finite(xi.value);
+      finite(yi.value);
+      if (xiv <= prevX)
         throw Error("interp x-knots must be strictly increasing.");
-      prevX = xi.value;
+      prevX = xiv;
     }
-    const xv = x.value;
     if (xv <= args[1].value)
       return { value: finite(args[2].value), dimension: yDim };
     const lastIdx = 1 + 2 * (nKnots - 1);
@@ -549,6 +709,7 @@ const v3Functions = Object.freeze({
   ...Object.fromEntries(
     Object.keys(v3ScalarFunctions).map((name) => [name, [1, 1] as const]),
   ),
+  ...v3PiecewiseFunctions,
 });
 export const functionsForVersion = (
   version: number,

@@ -22,19 +22,43 @@ const oldUnits = new Set([
   "K",
   "degC",
 ]);
-// Suffixes added after v3 use explicit source tokens. Do not reinterpret
-// historical "2 lb" (a product with the variable lb) when reading a file.
-const legacySuffix = (name: string) =>
-  scientificUnits.has(name) && name !== "lb" && name !== "nmi";
+// v2 bare suffixes remain frozen for historical saved equations.
+const v2SuffixUnits = new Set([
+  "W",
+  "kW",
+  "N",
+  "J",
+  "Pa",
+  "MPa",
+  "GPa",
+  "Wh",
+  "m",
+  "cm",
+  "mm",
+  "s",
+  "kg",
+  "K",
+  "rad",
+  "deg",
+  "in",
+  "ft",
+  "lbf",
+  "Hz",
+  "ms",
+  "min",
+  "h",
+  "g",
+  "A",
+  "V",
+  "ohm",
+  "mol",
+  "cd",
+]);
+// Collision-prone symbols stay bracket-only ([lb], [nmi], [C]) in raw source
+// so existing user variables named lb, nmi, or C are never reinterpreted.
+const bracketOnlyUnits = new Set(["lb", "nmi", "C"]);
 const number = (e: Expression): boolean =>
   e.kind === "number" || (e.kind === "unary" && number(e.expression));
-const unitTree = (e: Expression): boolean =>
-  e.kind === "unit" ||
-  (e.kind === "name" && (legacySuffix(e.name) || e.name === "degC")) ||
-  (e.kind === "binary" &&
-    (e.op === "^"
-      ? unitTree(e.left) && number(e.right)
-      : ["*", "/"].includes(e.op) && unitTree(e.left) && unitTree(e.right)));
 const markUnits = (e: Expression): Expression =>
   e.kind === "name"
     ? { kind: "unit", name: e.name }
@@ -45,16 +69,36 @@ const markUnits = (e: Expression): Expression =>
           right: e.op === "^" ? e.right : markUnits(e.right),
         }
       : e;
-const literal = (e: Expression): boolean =>
-  number(e) ||
-  e.kind === "constant" ||
-  (e.kind === "binary" &&
-    ["*", "/"].includes(e.op) &&
-    literal(e.left) &&
-    unitTree(e.right));
 export function parseScientific(text: string, version: 2 | 3 = 2): Statement {
   const scientificFunctions = functionsForVersion(version);
-  const raw = text
+  const suffixUnit = (name: string) =>
+    version >= 3
+      ? scientificUnits.has(name) && !bracketOnlyUnits.has(name)
+      : v2SuffixUnits.has(name);
+  const unitTree = (e: Expression): boolean =>
+    e.kind === "unit" ||
+    (e.kind === "name" &&
+      (suffixUnit(e.name) ||
+        e.name === "degC" ||
+        (version >= 3 && e.name === "degF"))) ||
+    (e.kind === "binary" &&
+      (e.op === "^"
+        ? unitTree(e.left) && number(e.right)
+        : ["*", "/"].includes(e.op) && unitTree(e.left) && unitTree(e.right)));
+  const literal = (e: Expression): boolean =>
+    number(e) ||
+    e.kind === "constant" ||
+    (e.kind === "binary" &&
+      ["*", "/"].includes(e.op) &&
+      literal(e.left) &&
+      unitTree(e.right));
+  const trailingLiteral = (e: Expression): boolean =>
+    literal(e) ||
+    (version >= 3 &&
+      e.kind === "binary" &&
+      e.op === "*" &&
+      trailingLiteral(e.right));
+  let raw = text
     .trim()
     .replaceAll("≤", "<=")
     .replaceAll("≥", ">=")
@@ -65,6 +109,7 @@ export function parseScientific(text: string, version: 2 | 3 = 2): Statement {
     .replaceAll("·", "*")
     .replaceAll("−", "-")
     .replaceAll("°C", "degC");
+  if (version >= 3) raw = raw.replaceAll("°F", "degF");
   if (raw.length > 1200)
     throw Error("Keep each calculation under 1,200 characters.");
   const statement = raw.match(
@@ -83,7 +128,7 @@ export function parseScientific(text: string, version: 2 | 3 = 2): Statement {
     throw Error(`${name} is reserved for scientific mathematics.`);
   const tokens: string[] = [];
   const pattern =
-    /\s*(?:(\d*\.\d+|\d+(?:\.\d*)?)(?:[eE]([+-]?\d+))?|([A-Za-z_][A-Za-z_0-9]*)|([(),+\-*/^]|\[(?:lb|nmi)\]))/gy;
+    /\s*(?:(\d*\.\d+|\d+(?:\.\d*)?)(?:[eE]([+-]?\d+))?|([A-Za-z_][A-Za-z_0-9]*)|([(),+\-*/^]|\[[A-Za-z_][A-Za-z_0-9]*\]))/gy;
   let cursor = 0;
   while (cursor < body.length) {
     pattern.lastIndex = cursor;
@@ -114,8 +159,16 @@ export function parseScientific(text: string, version: 2 | 3 = 2): Statement {
     }
     if (token && /^\d|^\./.test(token))
       return { kind: "number", value: Number(token) };
-    if (version === 3 && token?.startsWith("["))
-      return { kind: "unit", name: token.slice(1, -1) };
+    if (version === 3 && token?.startsWith("[")) {
+      const unitName = token.slice(1, -1);
+      if (
+        !scientificUnits.has(unitName) &&
+        unitName !== "degC" &&
+        unitName !== "degF"
+      )
+        throw Error("Unsupported engineering unit.");
+      return { kind: "unit", name: unitName };
+    }
     if (token && /^[A-Za-z_]/.test(token)) {
       if (["__proto__", "constructor", "prototype"].includes(token))
         throw Error("That name is reserved.");
@@ -188,8 +241,8 @@ export function parseScientific(text: string, version: 2 | 3 = 2): Statement {
       } else break;
       let right = power();
       if (
-        (implicit || (deferredFunction && hasFunctionUnit(right))) &&
-        literal(left) &&
+        ((implicit && trailingLiteral(left)) ||
+          (deferredFunction && hasFunctionUnit(right) && literal(left))) &&
         unitTree(right)
       )
         right = markUnits(right);

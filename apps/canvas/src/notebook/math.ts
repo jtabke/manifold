@@ -8,6 +8,7 @@ import {
   scientificBinary,
   scientificCall,
   scientificUnit,
+  scientificUnits,
   scientificQuantity,
   functionsForVersion,
   scientificConstants,
@@ -111,7 +112,11 @@ export function expressionBody(
     return body;
   if (!/^[\d.(+\-−]/.test(body)) return;
   const plainBody =
-    mathVersion === 3 ? body.replace(/\[(lb|nmi)\]/g, "$1") : body;
+    mathVersion === 3
+      ? body.replace(/\[([A-Za-z_][A-Za-z_0-9]*)\]/g, (m, u) =>
+          scientificUnits.has(u) || u === "degC" || u === "degF" ? u : m,
+        )
+      : body;
   if (!/^[A-Za-z_0-9\s.+*/^×·()−-]+$/.test(plainBody)) return;
   // Adjacent prose words are not an implicit product. A trailing '=' can still
   // explicitly request mathematical interpretation of an ambiguous expression.
@@ -259,6 +264,8 @@ export function evaluate(
   if (expression.kind === "unit") {
     if (mathVersion < 2 || expression.name === "degC")
       throw Error("Write an absolute temperature as a number followed by °C.");
+    if (expression.name === "degF")
+      throw Error("Write an absolute temperature as a number followed by °F.");
     return scientificUnit(expression.name);
   }
   if (expression.kind === "constant") {
@@ -309,6 +316,21 @@ export function evaluate(
     if (!same(n.dimension, scalar) || n.absolute)
       throw Error("°C needs a plain numeric value.");
     return { value: n.value + 273.15, dimension: temperature, absolute: true };
+  }
+  if (
+    mathVersion >= 3 &&
+    op === "*" &&
+    right.kind === "unit" &&
+    right.name === "degF"
+  ) {
+    const n = child(left);
+    if (!same(n.dimension, scalar) || n.absolute)
+      throw Error("°F needs a plain numeric value.");
+    return {
+      value: ((n.value - 32) * 5) / 9 + 273.15,
+      dimension: temperature,
+      absolute: true,
+    };
   }
   if (
     mathVersion >= 2 &&
@@ -450,7 +472,7 @@ export function prepareCalculation(
     return immutable({
       id,
       text,
-      error: (error as Error).message,
+      error: error instanceof Error ? error.message : String(error),
       dependencies: [],
     });
   }
@@ -679,7 +701,10 @@ function runPrepared(
         );
       }
     } catch (error) {
-      (errors ??= new Map(initialErrors)).set(id, (error as Error).message);
+      (errors ??= new Map(initialErrors)).set(
+        id,
+        error instanceof Error ? error.message : String(error),
+      );
     }
   }
   return Object.freeze({
@@ -770,7 +795,11 @@ export function unitLabel(q: Quantity): string {
 export function readingUnit(q: Quantity) {
   if (same(q.dimension, [1, 2, -3, 0, -1])) return "V";
   if (same(q.dimension, [1, 2, -3, 0, -2])) return "Ω";
+  if (same(q.dimension, [-1, -2, 4, 0, 2])) return "F";
+  if (same(q.dimension, [1, 2, -2, 0, -2])) return "H";
+  if (same(q.dimension, [0, 0, 1, 0, 1])) return "C";
   if (same(q.dimension, [0, 0, -1, 0])) return "Hz";
+  if (same(q.dimension, [0, 0, -1, 0, 0, 0, 0, 1])) return "rad/s";
   if (same(q.dimension, [-1, -2, 3, 1])) return "K/W";
   if (same(q.dimension, [1, 2, -3, -1])) return "W/K";
   if (same(q.dimension, [1, 1, -3, -1])) return "W/(m·K)";

@@ -47,6 +47,19 @@ const OP_ROUND = 22;
 const OP_HYPOT = 23;
 const OP_COPY = 24;
 const OP_INTERP = 25;
+const OP_SINH = 26;
+const OP_COSH = 27;
+const OP_TANH = 28;
+const OP_CBRT = 29;
+const OP_ATAN2 = 30;
+const OP_STEP = 31;
+const OP_CLAMP = 32;
+const OP_SELECT = 33;
+const OP_IF_LT = 34;
+const OP_IF_LE = 35;
+const OP_IF_GT = 36;
+const OP_IF_GE = 37;
+const OP_SMOOTHSTEP = 38;
 
 // Relation codes for requirement checks
 const REL_LE = 1; // <=
@@ -81,7 +94,6 @@ type CompiledLoop = {
   maxIterations: number;
   damping: number;
   positiveOnly: boolean;
-  startVal: number;
 };
 
 export type CompiledKernelEval = {
@@ -123,6 +135,11 @@ const CALL_UNARY: Record<string, number> = {
   asin: OP_ASIN,
   acos: OP_ACOS,
   atan: OP_ATAN,
+  sinh: OP_SINH,
+  cosh: OP_COSH,
+  tanh: OP_TANH,
+  cbrt: OP_CBRT,
+  step: OP_STEP,
   exp: OP_EXP,
   ln: OP_LN,
   log: OP_LN,
@@ -137,6 +154,14 @@ const CALL_BINARY: Record<string, number> = {
   max: OP_MAX,
   pow: OP_POW,
   hypot: OP_HYPOT,
+  atan2: OP_ATAN2,
+};
+
+const CALL_IF: Record<string, number> = {
+  if_lt: OP_IF_LT,
+  if_le: OP_IF_LE,
+  if_gt: OP_IF_GT,
+  if_ge: OP_IF_GE,
 };
 
 /** Attempt to compile a worksheet slice into a flat, zero-allocation Float64
@@ -197,18 +222,16 @@ export function compileDagKernel(
     }
   }
 
-  // Guard: reject absolute temperature quantities (offset Celsius math)
-  for (const id of ordered) {
-    const q = responseQuantity(p, id);
-    if (q?.absolute) return null;
-  }
-
   // Register allocator
   const baseValues: number[] = [];
   const ops: number[] = [];
   const regById = new Map<string, number>();
+  const absById = new Map<string, boolean>();
   const constRegMap = new Map<number, number>();
   const interpTables: { xs: Int32Array; ys: Int32Array }[] = [];
+  const clampTables: { x: number; lo: number; hi: number }[] = [];
+  const condTables: { x: number; y: number; a: number; b: number }[] = [];
+  const smoothstepTables: { e0: number; e1: number; x: number }[] = [];
   const allocReg = (initial = 0) => {
     const idx = baseValues.length;
     baseValues.push(initial);
@@ -226,26 +249,31 @@ export function compileDagKernel(
     ops.push(op, dst, a, b);
   };
 
-  // Pre-allocate registers for all rows in dependency order so names resolve
+  // Pre-allocate registers for all rows in dependency order so names resolve.
+  // Absolute temperatures (°C / °F) are stored directly in Kelvin so affine
+  // additions, subtractions, and bounds compile cleanly to Float64 ops.
   for (const id of ordered) {
     const stmt = p.statements.get(id)!;
     const q =
       stmt.relation === "="
         ? responseQuantity(p, id)
         : p.solved.constraints.get(id)?.bound;
-    if (!q || !Number.isFinite(q.value) || q.absolute) return null;
+    if (!q || !Number.isFinite(q.value)) return null;
     regById.set(id, allocReg(q.value));
+    absById.set(id, !!q.absolute);
   }
 
-  // Lower an AST Expression into register ops
+  type Lowered = { reg: number; absolute: boolean };
+
+  // Lower an AST Expression into register ops while enforcing affine-temperature rules
   const lowerExpr = (
     expr: Expression,
     rowBindings: Record<string, string>,
     mathVersion: 1 | 2 | 3,
-  ): number | null => {
+  ): Lowered | null => {
     switch (expr.kind) {
       case "number":
-        return constReg(expr.value);
+        return { reg: constReg(expr.value), absolute: false };
       case "unit":
       case "constant": {
         try {
@@ -257,7 +285,7 @@ export function compileDagKernel(
             mathVersion,
           );
           if (!Number.isFinite(q.value) || q.absolute) return null;
-          return constReg(q.value);
+          return { reg: constReg(q.value), absolute: false };
         } catch {
           return null;
         }
@@ -266,7 +294,9 @@ export function compileDagKernel(
         const depId = rowBindings[expr.name];
         if (depId) {
           const reg = regById.get(depId);
-          return reg !== undefined ? reg : null;
+          return reg !== undefined
+            ? { reg, absolute: !!absById.get(depId) }
+            : null;
         }
         // Built-in unit symbol or mathematical constant (e.g. N, m, s, kg, kW, Wh, pi)
         try {
@@ -278,60 +308,182 @@ export function compileDagKernel(
             mathVersion,
           );
           if (!Number.isFinite(q.value) || q.absolute) return null;
-          return constReg(q.value);
+          return { reg: constReg(q.value), absolute: false };
         } catch {
           return null;
         }
       }
       case "unary": {
         const sub = lowerExpr(expr.expression, rowBindings, mathVersion);
-        if (sub === null) return null;
+        if (sub === null || sub.absolute) return null;
         const dst = allocReg(0);
-        emit(OP_NEG, dst, sub, 0);
-        return dst;
+        emit(OP_NEG, dst, sub.reg, 0);
+        return { reg: dst, absolute: false };
       }
       case "binary": {
+        // Affine Celsius: (n) °C => n + 273.15 K (absolute)
+        if (
+          expr.op === "*" &&
+          (expr.right.kind === "name" || expr.right.kind === "unit") &&
+          expr.right.name === "degC"
+        ) {
+          const l = lowerExpr(expr.left, rowBindings, mathVersion);
+          if (l === null || l.absolute) return null;
+          const dst = allocReg(0);
+          emit(OP_ADD, dst, l.reg, constReg(273.15));
+          return { reg: dst, absolute: true };
+        }
+        // Affine Fahrenheit (v3): (n) °F => ((n - 32) * 5) / 9 + 273.15 K (absolute)
+        if (
+          mathVersion >= 3 &&
+          expr.op === "*" &&
+          expr.right.kind === "unit" &&
+          expr.right.name === "degF"
+        ) {
+          const l = lowerExpr(expr.left, rowBindings, mathVersion);
+          if (l === null || l.absolute) return null;
+          const t1 = allocReg(0);
+          const t2 = allocReg(0);
+          const t3 = allocReg(0);
+          const dst = allocReg(0);
+          emit(OP_SUB, t1, l.reg, constReg(32));
+          emit(OP_MUL, t2, t1, constReg(5));
+          emit(OP_DIV, t3, t2, constReg(9));
+          emit(OP_ADD, dst, t3, constReg(273.15));
+          return { reg: dst, absolute: true };
+        }
         const l = lowerExpr(expr.left, rowBindings, mathVersion);
         const r = lowerExpr(expr.right, rowBindings, mathVersion);
         if (l === null || r === null) return null;
         let op = 0;
-        if (expr.op === "+") op = OP_ADD;
-        else if (expr.op === "-") op = OP_SUB;
-        else if (expr.op === "*") op = OP_MUL;
-        else if (expr.op === "/") op = OP_DIV;
-        else if (expr.op === "^") op = OP_POW;
-        else return null;
+        let absolute = false;
+        if (expr.op === "+") {
+          if (l.absolute && r.absolute) return null;
+          op = OP_ADD;
+          absolute = l.absolute || r.absolute;
+        } else if (expr.op === "-") {
+          if (!l.absolute && r.absolute) return null;
+          op = OP_SUB;
+          absolute = l.absolute && !r.absolute;
+        } else {
+          if (l.absolute || r.absolute) return null;
+          if (expr.op === "*") op = OP_MUL;
+          else if (expr.op === "/") op = OP_DIV;
+          else if (expr.op === "^") op = OP_POW;
+          else return null;
+        }
         const dst = allocReg(0);
-        emit(op, dst, l, r);
-        return dst;
+        emit(op, dst, l.reg, r.reg);
+        return { reg: dst, absolute };
       }
       case "call": {
         const fn = expr.name.toLowerCase();
         if (expr.args.length === 1 && Object.hasOwn(CALL_UNARY, fn)) {
           const a = lowerExpr(expr.args[0], rowBindings, mathVersion);
-          if (a === null) return null;
+          if (a === null || a.absolute) return null;
           const dst = allocReg(0);
-          emit(CALL_UNARY[fn], dst, a, 0);
-          return dst;
+          emit(CALL_UNARY[fn], dst, a.reg, 0);
+          return { reg: dst, absolute: false };
+        }
+        if (
+          (fn === "min" || fn === "max") &&
+          expr.args.length >= 2 &&
+          expr.args.length <= 16
+        ) {
+          let acc = lowerExpr(expr.args[0], rowBindings, mathVersion);
+          if (acc === null || acc.absolute) return null;
+          const op = fn === "min" ? OP_MIN : OP_MAX;
+          for (let k = 1; k < expr.args.length; k++) {
+            const next = lowerExpr(expr.args[k], rowBindings, mathVersion);
+            if (next === null || next.absolute) return null;
+            const dst = allocReg(0);
+            emit(op, dst, acc.reg, next.reg);
+            acc = { reg: dst, absolute: false };
+          }
+          return acc;
         }
         if (expr.args.length === 2 && Object.hasOwn(CALL_BINARY, fn)) {
           const a = lowerExpr(expr.args[0], rowBindings, mathVersion);
           const b = lowerExpr(expr.args[1], rowBindings, mathVersion);
-          if (a === null || b === null) return null;
+          if (a === null || b === null || a.absolute || b.absolute) return null;
           const dst = allocReg(0);
-          emit(CALL_BINARY[fn], dst, a, b);
-          return dst;
+          emit(CALL_BINARY[fn], dst, a.reg, b.reg);
+          return { reg: dst, absolute: false };
         }
         if (fn === "clamp" && expr.args.length === 3) {
           const x = lowerExpr(expr.args[0], rowBindings, mathVersion);
           const lo = lowerExpr(expr.args[1], rowBindings, mathVersion);
           const hi = lowerExpr(expr.args[2], rowBindings, mathVersion);
-          if (x === null || lo === null || hi === null) return null;
-          const tmp = allocReg(0);
+          if (
+            x === null ||
+            lo === null ||
+            hi === null ||
+            x.absolute ||
+            lo.absolute ||
+            hi.absolute
+          )
+            return null;
+          const idx = clampTables.length;
+          clampTables.push({ x: x.reg, lo: lo.reg, hi: hi.reg });
           const dst = allocReg(0);
-          emit(OP_MIN, tmp, x, hi);
-          emit(OP_MAX, dst, tmp, lo);
-          return dst;
+          emit(OP_CLAMP, dst, idx, 0);
+          return { reg: dst, absolute: false };
+        }
+        if (fn === "select" && expr.args.length === 3) {
+          const cond = lowerExpr(expr.args[0], rowBindings, mathVersion);
+          const a = lowerExpr(expr.args[1], rowBindings, mathVersion);
+          const b = lowerExpr(expr.args[2], rowBindings, mathVersion);
+          if (
+            cond === null ||
+            a === null ||
+            b === null ||
+            cond.absolute ||
+            a.absolute !== b.absolute
+          )
+            return null;
+          const idx = condTables.length;
+          condTables.push({ x: cond.reg, y: 0, a: a.reg, b: b.reg });
+          const dst = allocReg(0);
+          emit(OP_SELECT, dst, idx, 0);
+          return { reg: dst, absolute: a.absolute };
+        }
+        if (expr.args.length === 4 && Object.hasOwn(CALL_IF, fn)) {
+          const x = lowerExpr(expr.args[0], rowBindings, mathVersion);
+          const y = lowerExpr(expr.args[1], rowBindings, mathVersion);
+          const a = lowerExpr(expr.args[2], rowBindings, mathVersion);
+          const b = lowerExpr(expr.args[3], rowBindings, mathVersion);
+          if (
+            x === null ||
+            y === null ||
+            a === null ||
+            b === null ||
+            x.absolute !== y.absolute ||
+            a.absolute !== b.absolute
+          )
+            return null;
+          const idx = condTables.length;
+          condTables.push({ x: x.reg, y: y.reg, a: a.reg, b: b.reg });
+          const dst = allocReg(0);
+          emit(CALL_IF[fn], dst, idx, 0);
+          return { reg: dst, absolute: a.absolute };
+        }
+        if (fn === "smoothstep" && expr.args.length === 3) {
+          const e0 = lowerExpr(expr.args[0], rowBindings, mathVersion);
+          const e1 = lowerExpr(expr.args[1], rowBindings, mathVersion);
+          const x = lowerExpr(expr.args[2], rowBindings, mathVersion);
+          if (
+            e0 === null ||
+            e1 === null ||
+            x === null ||
+            e0.absolute !== e1.absolute ||
+            e0.absolute !== x.absolute
+          )
+            return null;
+          const idx = smoothstepTables.length;
+          smoothstepTables.push({ e0: e0.reg, e1: e1.reg, x: x.reg });
+          const dst = allocReg(0);
+          emit(OP_SMOOTHSTEP, dst, idx, 0);
+          return { reg: dst, absolute: false };
         }
         if (
           fn === "interp" &&
@@ -339,7 +491,7 @@ export function compileDagKernel(
           expr.args.length % 2 === 1
         ) {
           const x = lowerExpr(expr.args[0], rowBindings, mathVersion);
-          if (x === null) return null;
+          if (x === null || x.absolute) return null;
           const nKnots = (expr.args.length - 1) / 2;
           const xs = new Int32Array(nKnots);
           const ys = new Int32Array(nKnots);
@@ -354,15 +506,16 @@ export function compileDagKernel(
               rowBindings,
               mathVersion,
             );
-            if (xr === null || yr === null) return null;
-            xs[k] = xr;
-            ys[k] = yr;
+            if (xr === null || yr === null || xr.absolute || yr.absolute)
+              return null;
+            xs[k] = xr.reg;
+            ys[k] = yr.reg;
           }
           const tableIdx = interpTables.length;
           interpTables.push({ xs, ys });
           const dst = allocReg(0);
-          emit(OP_INTERP, dst, x, tableIdx);
-          return dst;
+          emit(OP_INTERP, dst, x.reg, tableIdx);
+          return { reg: dst, absolute: false };
         }
         return null;
       }
@@ -384,17 +537,18 @@ export function compileDagKernel(
     if (stmt.relation === "=") {
       const hasDeps = Object.keys(rowBindings).length > 0;
       if (!hasDeps) continue; // Leaf input quantity: already initialized in baseValues!
-      const resReg = lowerExpr(stmt.expression, rowBindings, mv);
-      if (resReg === null) return null;
-      if (resReg !== dst) emit(OP_COPY, dst, resReg, 0);
+      const res = lowerExpr(stmt.expression, rowBindings, mv);
+      if (res === null || res.absolute !== !!absById.get(id)) return null;
+      if (res.reg !== dst) emit(OP_COPY, dst, res.reg, 0);
     } else if (reqSet.has(id)) {
       const subjectId = rowBindings[stmt.name];
       if (!subjectId) return null;
       const subjectReg = regById.get(subjectId);
       if (subjectReg === undefined) return null;
-      const boundExprReg = lowerExpr(stmt.expression, rowBindings, mv);
-      if (boundExprReg === null) return null;
-      if (boundExprReg !== dst) emit(OP_COPY, dst, boundExprReg, 0);
+      const boundExpr = lowerExpr(stmt.expression, rowBindings, mv);
+      if (boundExpr === null || boundExpr.absolute !== !!absById.get(subjectId))
+        return null;
+      if (boundExpr.reg !== dst) emit(OP_COPY, dst, boundExpr.reg, 0);
       const code = RELATION_CODE[stmt.relation];
       if (!code) return null;
       const checkQ = p.solved.constraints.get(id)?.bound;
@@ -426,7 +580,6 @@ export function compileDagKernel(
       maxIterations: c.maxIterations,
       damping: c.damping,
       positiveOnly: c.initial.value > 0,
-      startVal: c.initial.value,
     });
   }
 
@@ -468,10 +621,10 @@ export function compileDagKernel(
           regs[dst] = Math.abs(regs[a]);
           break;
         case OP_MIN:
-          regs[dst] = regs[a] <= regs[b] ? regs[a] : regs[b];
+          regs[dst] = Math.min(regs[a], regs[b]);
           break;
         case OP_MAX:
-          regs[dst] = regs[a] >= regs[b] ? regs[a] : regs[b];
+          regs[dst] = Math.max(regs[a], regs[b]);
           break;
         case OP_SIN:
           regs[dst] = Math.sin(regs[a]);
@@ -515,11 +668,113 @@ export function compileDagKernel(
         case OP_COPY:
           regs[dst] = regs[a];
           break;
+        case OP_SINH:
+          regs[dst] = Math.sinh(regs[a]);
+          break;
+        case OP_COSH:
+          regs[dst] = Math.cosh(regs[a]);
+          break;
+        case OP_TANH:
+          regs[dst] = Math.tanh(regs[a]);
+          break;
+        case OP_CBRT:
+          regs[dst] = Math.cbrt(regs[a]);
+          break;
+        case OP_ATAN2:
+          regs[dst] =
+            regs[a] === 0 && regs[b] === 0 ? NaN : Math.atan2(regs[a], regs[b]);
+          break;
+        case OP_STEP:
+          regs[dst] = Number.isFinite(regs[a]) ? (regs[a] < 0 ? 0 : 1) : NaN;
+          break;
+        case OP_CLAMP: {
+          const { x, lo, hi } = clampTables[a];
+          const xv = regs[x];
+          const lov = regs[lo];
+          const hiv = regs[hi];
+          regs[dst] =
+            !Number.isFinite(xv) ||
+            !Number.isFinite(lov) ||
+            !Number.isFinite(hiv) ||
+            lov > hiv
+              ? NaN
+              : xv < lov
+                ? lov
+                : xv > hiv
+                  ? hiv
+                  : xv;
+          break;
+        }
+        case OP_SELECT: {
+          const t = condTables[a];
+          regs[dst] = !Number.isFinite(regs[t.x])
+            ? NaN
+            : regs[t.x] > 0
+              ? regs[t.a]
+              : regs[t.b];
+          break;
+        }
+        case OP_IF_LT: {
+          const t = condTables[a];
+          regs[dst] =
+            !Number.isFinite(regs[t.x]) || !Number.isFinite(regs[t.y])
+              ? NaN
+              : regs[t.x] < regs[t.y]
+                ? regs[t.a]
+                : regs[t.b];
+          break;
+        }
+        case OP_IF_LE: {
+          const t = condTables[a];
+          regs[dst] =
+            !Number.isFinite(regs[t.x]) || !Number.isFinite(regs[t.y])
+              ? NaN
+              : regs[t.x] <= regs[t.y]
+                ? regs[t.a]
+                : regs[t.b];
+          break;
+        }
+        case OP_IF_GT: {
+          const t = condTables[a];
+          regs[dst] =
+            !Number.isFinite(regs[t.x]) || !Number.isFinite(regs[t.y])
+              ? NaN
+              : regs[t.x] > regs[t.y]
+                ? regs[t.a]
+                : regs[t.b];
+          break;
+        }
+        case OP_IF_GE: {
+          const t = condTables[a];
+          regs[dst] =
+            !Number.isFinite(regs[t.x]) || !Number.isFinite(regs[t.y])
+              ? NaN
+              : regs[t.x] >= regs[t.y]
+                ? regs[t.a]
+                : regs[t.b];
+          break;
+        }
+        case OP_SMOOTHSTEP: {
+          const { e0, e1, x } = smoothstepTables[a];
+          const v0 = regs[e0];
+          const v1 = regs[e1];
+          const span = v1 - v0;
+          if (span === 0) {
+            regs[dst] = NaN;
+          } else {
+            const raw = (regs[x] - v0) / span;
+            const u = raw <= 0 ? 0 : raw >= 1 ? 1 : raw;
+            regs[dst] = u * u * (3 - 2 * u);
+          }
+          break;
+        }
         case OP_INTERP: {
           const { xs, ys } = interpTables[b];
           const n = xs.length;
           const xv = regs[a];
-          if (xv <= regs[xs[0]]) {
+          if (!Number.isFinite(xv)) {
+            regs[dst] = NaN;
+          } else if (xv <= regs[xs[0]]) {
             regs[dst] = regs[ys[0]];
           } else if (xv >= regs[xs[n - 1]]) {
             regs[dst] = regs[ys[n - 1]];
@@ -528,6 +783,10 @@ export function compileDagKernel(
             for (let k = 0; k < n - 1; k++) {
               const x0 = regs[xs[k]];
               const x1 = regs[xs[k + 1]];
+              if (x1 <= x0) {
+                out = NaN;
+                break;
+              }
               if (xv <= x1) {
                 const t = (xv - x0) / (x1 - x0);
                 out = regs[ys[k]] + t * (regs[ys[k + 1]] - regs[ys[k]]);
@@ -578,7 +837,7 @@ export function compileDagKernel(
           dregs[dst] = -da;
           break;
         case OP_SQRT:
-          dregs[dst] = da / (2 * regs[dst]);
+          dregs[dst] = da === 0 ? 0 : da / (2 * regs[dst]);
           break;
         case OP_ABS:
           dregs[dst] = va >= 0 ? da : -da;
@@ -597,14 +856,14 @@ export function compileDagKernel(
           break;
         case OP_TAN: {
           const c = Math.cos(va);
-          dregs[dst] = da / (c * c);
+          dregs[dst] = da === 0 ? 0 : da / (c * c);
           break;
         }
         case OP_ASIN:
-          dregs[dst] = da / Math.sqrt(1 - va * va);
+          dregs[dst] = da === 0 ? 0 : da / Math.sqrt(1 - va * va);
           break;
         case OP_ACOS:
-          dregs[dst] = -da / Math.sqrt(1 - va * va);
+          dregs[dst] = da === 0 ? 0 : -da / Math.sqrt(1 - va * va);
           break;
         case OP_ATAN:
           dregs[dst] = da / (1 + va * va);
@@ -613,10 +872,10 @@ export function compileDagKernel(
           dregs[dst] = regs[dst] * da;
           break;
         case OP_LN:
-          dregs[dst] = da / va;
+          dregs[dst] = da === 0 ? 0 : da / va;
           break;
         case OP_LOG10:
-          dregs[dst] = da / (va * Math.LN10);
+          dregs[dst] = da === 0 ? 0 : da / (va * Math.LN10);
           break;
         case OP_FLOOR:
         case OP_CEIL:
@@ -631,11 +890,96 @@ export function compileDagKernel(
         case OP_COPY:
           dregs[dst] = da;
           break;
+        case OP_SINH:
+          dregs[dst] = Math.cosh(va) * da;
+          break;
+        case OP_COSH:
+          dregs[dst] = Math.sinh(va) * da;
+          break;
+        case OP_TANH: {
+          const t = regs[dst];
+          dregs[dst] = (1 - t * t) * da;
+          break;
+        }
+        case OP_CBRT: {
+          const c = regs[dst];
+          dregs[dst] = c !== 0 ? da / (3 * c * c) : da === 0 ? 0 : Infinity;
+          break;
+        }
+        case OP_ATAN2: {
+          const r2 = va * va + vb * vb;
+          dregs[dst] = r2 > 0 ? (vb * da - va * db) / r2 : NaN;
+          break;
+        }
+        case OP_STEP:
+          dregs[dst] = 0;
+          break;
+        case OP_CLAMP: {
+          const { x, lo, hi } = clampTables[a];
+          const xv = regs[x];
+          const lov = regs[lo];
+          const hiv = regs[hi];
+          dregs[dst] =
+            lov > hiv
+              ? NaN
+              : xv < lov
+                ? dregs[lo]
+                : xv > hiv
+                  ? dregs[hi]
+                  : dregs[x];
+          break;
+        }
+        case OP_SELECT: {
+          const t = condTables[a];
+          dregs[dst] = regs[t.x] > 0 ? dregs[t.a] : dregs[t.b];
+          break;
+        }
+        case OP_IF_LT: {
+          const t = condTables[a];
+          dregs[dst] = regs[t.x] < regs[t.y] ? dregs[t.a] : dregs[t.b];
+          break;
+        }
+        case OP_IF_LE: {
+          const t = condTables[a];
+          dregs[dst] = regs[t.x] <= regs[t.y] ? dregs[t.a] : dregs[t.b];
+          break;
+        }
+        case OP_IF_GT: {
+          const t = condTables[a];
+          dregs[dst] = regs[t.x] > regs[t.y] ? dregs[t.a] : dregs[t.b];
+          break;
+        }
+        case OP_IF_GE: {
+          const t = condTables[a];
+          dregs[dst] = regs[t.x] >= regs[t.y] ? dregs[t.a] : dregs[t.b];
+          break;
+        }
+        case OP_SMOOTHSTEP: {
+          const { e0, e1, x } = smoothstepTables[a];
+          const v0 = regs[e0];
+          const v1 = regs[e1];
+          const span = v1 - v0;
+          if (span === 0) {
+            dregs[dst] = NaN;
+          } else {
+            const raw = (regs[x] - v0) / span;
+            if (raw <= 0 || raw >= 1) {
+              dregs[dst] = 0;
+            } else {
+              const du =
+                (dregs[x] - dregs[e0] - raw * (dregs[e1] - dregs[e0])) / span;
+              dregs[dst] = 6 * raw * (1 - raw) * du;
+            }
+          }
+          break;
+        }
         case OP_INTERP: {
           const { xs, ys } = interpTables[b];
           const n = xs.length;
           const xv = va;
-          if (xv <= regs[xs[0]]) {
+          if (!Number.isFinite(xv)) {
+            dregs[dst] = NaN;
+          } else if (xv <= regs[xs[0]]) {
             dregs[dst] = dregs[ys[0]];
           } else if (xv >= regs[xs[n - 1]]) {
             dregs[dst] = dregs[ys[n - 1]];
@@ -646,10 +990,14 @@ export function compileDagKernel(
               const x1r = xs[k + 1];
               const x0 = regs[x0r];
               const x1 = regs[x1r];
+              const dx = x1 - x0;
+              if (dx <= 0) {
+                dout = NaN;
+                break;
+              }
               if (xv <= x1) {
                 const y0r = ys[k];
                 const y1r = ys[k + 1];
-                const dx = x1 - x0;
                 const t = (xv - x0) / dx;
                 const slope = (regs[y1r] - regs[y0r]) / dx;
                 dout =
@@ -838,6 +1186,23 @@ export function compileDagKernel(
     const diff = Math.abs(regs[reg] - ref.value);
     const tol = Math.max(1e-9, Math.abs(ref.value) * 1e-9);
     if (!Number.isFinite(regs[reg]) || diff > tol) return null;
+  }
+  for (const req of compiledReqs) {
+    const refBound = p.solved.constraints.get(req.id)?.bound;
+    const stmt = p.statements.get(req.id);
+    const refSubj = stmt ? p.solved.values.get(stmt.name) : undefined;
+    if (!refBound || !refSubj) return null;
+    const bDiff = Math.abs(regs[req.boundReg] - refBound.value);
+    const sDiff = Math.abs(regs[req.subjectReg] - refSubj.value);
+    const bTol = Math.max(1e-9, Math.abs(refBound.value) * 1e-9);
+    const sTol = Math.max(1e-9, Math.abs(refSubj.value) * 1e-9);
+    if (
+      !Number.isFinite(regs[req.boundReg]) ||
+      !Number.isFinite(regs[req.subjectReg]) ||
+      bDiff > bTol ||
+      sDiff > sTol
+    )
+      return null;
   }
 
   return {

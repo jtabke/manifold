@@ -215,6 +215,392 @@ function sample(
   }
   return immutable(series.map(({ points, unit }) => ({ points, unit })));
 }
+type StateSpaceExportMission = Extract<
+  NonNullable<Region["liveView"]>["panels"][number],
+  { kind: "mission" }
+>["mission"];
+
+function collectStateSpaceExportMissions(
+  page: Page,
+): StateSpaceExportMission[] | undefined {
+  let result: StateSpaceExportMission[] | undefined;
+  for (const r of page.regions) {
+    const panels = r.liveView?.panels;
+    if (!panels) continue;
+    for (const panel of panels) {
+      if (
+        panel.kind === "mission" &&
+        panel.mission.mode === "state-space" &&
+        panel.mission.exportBindings?.length
+      ) {
+        (result ??= []).push(panel.mission);
+      }
+    }
+  }
+  return result;
+}
+
+function missionInputRegionIds(spec: StateSpaceExportMission): string[] {
+  const ids: string[] = [];
+  for (const st of spec.states ?? []) {
+    if (st.initialId) ids.push(st.initialId);
+    if (st.minId) ids.push(st.minId);
+    if (st.maxId) ids.push(st.maxId);
+  }
+  for (const ph of spec.phases ?? []) {
+    if (ph.durationId) ids.push(ph.durationId);
+    for (const r of Object.values(ph.rates ?? {})) {
+      if (r.rateId) ids.push(r.rateId);
+      if (r.decayId) ids.push(r.decayId);
+      if (r.eqId) ids.push(r.eqId);
+      if (r.stepDeltaId) ids.push(r.stepDeltaId);
+      for (const cp of r.couplings ?? []) {
+        if (cp.coeffId) ids.push(cp.coeffId);
+      }
+    }
+  }
+  return ids;
+}
+
+/** Self-contained, zero-cycle state-space RK4 evaluator that computes requested
+ * `exportBindings` (min | max | end | delta) from a base worksheet projection.
+ * Skips any export target that is an upstream ancestor of mission inputs. */
+export function evaluateStateSpaceExportBindings(
+  page: Page,
+  baseProjection: Projection,
+): Readonly<Record<string, Quantity>> {
+  const missions = collectStateSpaceExportMissions(page);
+  if (!missions) return Object.freeze({});
+  return evaluateMissionsExportBindings(missions, baseProjection);
+}
+
+function evaluateMissionsExportBindings(
+  missions: readonly StateSpaceExportMission[],
+  baseProjection: Projection,
+): Record<string, Quantity> {
+  const overrides: Record<string, Quantity> = Object.create(null);
+  const protectedUpstreamIds = new Set<string>();
+  const { statements, solved, errors, sources } = baseProjection;
+  const values = solved.values;
+
+  const readRaw = (id: string | undefined, fallback: number): number => {
+    if (!id) return fallback;
+    const st = statements.get(id);
+    const q = st ? values.get(st.name) : undefined;
+    return q && Number.isFinite(q.value) ? q.value : fallback;
+  };
+
+  for (const spec of missions) {
+    const stateDefs = spec.states ?? [];
+    const phaseDefs = spec.phases ?? [];
+    const bindings = spec.exportBindings ?? [];
+    if (!stateDefs.length || !phaseDefs.length || !bindings.length) continue;
+
+    // Cycle guard: never export to any region that feeds (directly or transitively)
+    // this mission's inputs or any previously evaluated mission's inputs.
+    const missionUpstreamIds = new Set<string>(protectedUpstreamIds);
+    for (const inputId of missionInputRegionIds(spec)) {
+      missionUpstreamIds.add(inputId);
+      protectedUpstreamIds.add(inputId);
+      for (const anc of ancestors(baseProjection, inputId)) {
+        missionUpstreamIds.add(anc);
+        protectedUpstreamIds.add(anc);
+      }
+    }
+
+    const activeBindings = bindings.filter(
+      (ex) => !missionUpstreamIds.has(ex.regionId),
+    );
+    if (!activeBindings.length) continue;
+
+    const nStates = stateDefs.length;
+    const idxById = new Map<string, number>();
+    const cur = new Float64Array(nStates);
+    const init = new Float64Array(nStates);
+    const mins = new Float64Array(nStates);
+    const maxs = new Float64Array(nStates);
+
+    for (let i = 0; i < nStates; i++) {
+      const s = stateDefs[i];
+      idxById.set(s.id, i);
+      const v0 = readRaw(s.initialId, s.initial ?? 0);
+      cur[i] = init[i] = mins[i] = maxs[i] = v0;
+    }
+
+    const dynRate = new Float64Array(nStates);
+    const dynDecay = new Float64Array(nStates);
+    const dynEq = new Float64Array(nStates);
+    const dynClampMin = new Float64Array(nStates);
+    const dynClampMax = new Float64Array(nStates);
+    const k1 = new Float64Array(nStates);
+    const k2 = new Float64Array(nStates);
+    const k3 = new Float64Array(nStates);
+    const k4 = new Float64Array(nStates);
+    const yTmp = new Float64Array(nStates);
+    const yFull = new Float64Array(nStates);
+    const yMid = new Float64Array(nStates);
+    const yHalf = new Float64Array(nStates);
+    const yNext = new Float64Array(nStates);
+
+    const clampState = (arr: Float64Array): boolean => {
+      let hit = false;
+      for (let i = 0; i < nStates; i++) {
+        let v = arr[i];
+        if (v < dynClampMin[i]) {
+          v = dynClampMin[i];
+          hit = true;
+        } else if (v > dynClampMax[i]) {
+          v = dynClampMax[i];
+          hit = true;
+        }
+        arr[i] = v;
+      }
+      return hit;
+    };
+
+    const recordExtremes = (arr: Float64Array) => {
+      for (let i = 0; i < nStates; i++) {
+        const v = arr[i];
+        if (v < mins[i]) mins[i] = v;
+        if (v > maxs[i]) maxs[i] = v;
+      }
+    };
+
+    for (const ph of phaseDefs) {
+      const durationS = Math.max(0, readRaw(ph.durationId, ph.durationS ?? 60));
+      const dynCouplings: { srcIdx: number; coeff: number; power: number }[][] =
+        Array.from({ length: nStates }, () => []);
+
+      for (let i = 0; i < nStates; i++) {
+        const s = stateDefs[i];
+        const r = ph.rates[s.id];
+        const loC = r?.clampMin !== undefined ? r.clampMin : -Infinity;
+        const hiC = r?.clampMax !== undefined ? r.clampMax : Infinity;
+        dynClampMin[i] = loC;
+        dynClampMax[i] = hiC;
+        if (r) {
+          const delta = readRaw(r.stepDeltaId, r.stepDelta ?? 0);
+          if (delta !== 0) {
+            cur[i] = Math.max(loC, Math.min(hiC, cur[i] + delta));
+            if (cur[i] < mins[i]) mins[i] = cur[i];
+            if (cur[i] > maxs[i]) maxs[i] = cur[i];
+          }
+          dynRate[i] = readRaw(r.rateId, r.rate ?? 0) * (r.rateScale ?? 1);
+          dynDecay[i] = Math.max(0, readRaw(r.decayId, r.decay ?? 0));
+          dynEq[i] = readRaw(r.eqId, r.eq ?? init[i]);
+          for (const cp of r.couplings ?? []) {
+            const srcIdx = idxById.get(cp.stateId);
+            if (srcIdx === undefined) continue;
+            const coeff = readRaw(cp.coeffId, cp.coeff ?? 1);
+            const power = cp.power ?? 1;
+            if (coeff !== 0) dynCouplings[i].push({ srcIdx, coeff, power });
+          }
+        } else {
+          dynRate[i] = 0;
+          dynDecay[i] = 0;
+          dynEq[i] = init[i];
+        }
+        if (cur[i] < loC || cur[i] > hiC) {
+          cur[i] = Math.max(loC, Math.min(hiC, cur[i]));
+          if (cur[i] < mins[i]) mins[i] = cur[i];
+          if (cur[i] > maxs[i]) maxs[i] = cur[i];
+        }
+      }
+
+      if (durationS <= 0) continue;
+
+      const evalDeriv = (state: Float64Array, out: Float64Array) => {
+        for (let i = 0; i < nStates; i++) {
+          let d = dynRate[i] - dynDecay[i] * (state[i] - dynEq[i]);
+          const cList = dynCouplings[i];
+          for (let c = 0; c < cList.length; c++) {
+            const cp = cList[c];
+            const xk = state[cp.srcIdx];
+            let term: number;
+            if (cp.power === 1) term = xk;
+            else if (cp.power === 2) term = xk * xk;
+            else if (cp.power === 0) term = 1;
+            else if (xk === 0) term = 0;
+            else if (Number.isInteger(cp.power)) term = Math.pow(xk, cp.power);
+            else term = Math.sign(xk) * Math.pow(Math.abs(xk), cp.power);
+            d += cp.coeff * term;
+          }
+          if (state[i] <= dynClampMin[i] && d < 0) d = 0;
+          else if (state[i] >= dynClampMax[i] && d > 0) d = 0;
+          out[i] = d;
+        }
+      };
+
+      const rk4Step = (
+        src: Float64Array,
+        h: number,
+        dst: Float64Array,
+      ): boolean => {
+        evalDeriv(src, k1);
+        for (let i = 0; i < nStates; i++) yTmp[i] = src[i] + 0.5 * h * k1[i];
+        let clamped = clampState(yTmp);
+        evalDeriv(yTmp, k2);
+        for (let i = 0; i < nStates; i++) yTmp[i] = src[i] + 0.5 * h * k2[i];
+        clamped = clampState(yTmp) || clamped;
+        evalDeriv(yTmp, k3);
+        for (let i = 0; i < nStates; i++) yTmp[i] = src[i] + h * k3[i];
+        clamped = clampState(yTmp) || clamped;
+        evalDeriv(yTmp, k4);
+        const h6 = h / 6;
+        for (let i = 0; i < nStates; i++)
+          dst[i] = src[i] + h6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
+        return clampState(dst) || clamped;
+      };
+
+      let maxRateEst = 0;
+      for (let i = 0; i < nStates; i++) {
+        let rowSum = dynDecay[i];
+        for (const cp of dynCouplings[i]) {
+          const mag = Math.max(1, Math.abs(cur[cp.srcIdx]));
+          const derivEst =
+            cp.power === 1
+              ? 1
+              : Math.abs(cp.power) * Math.pow(mag, Math.max(0, cp.power - 1));
+          rowSum += Math.abs(cp.coeff) * Math.min(1e6, derivEst);
+        }
+        if (rowSum > maxRateEst) maxRateEst = rowSum;
+      }
+
+      const minSubSteps = 12;
+      const maxSubSteps = 400;
+      const initSteps = Math.min(
+        maxSubSteps,
+        Math.max(minSubSteps, Math.ceil(durationS * maxRateEst * 4)),
+      );
+      const maxDt = durationS / minSubSteps;
+      const minDt = durationS / maxSubSteps;
+      let dt = durationS / initSteps;
+      let elapsed = 0;
+      let acceptedSteps = 0;
+
+      while (elapsed < durationS - 1e-12 && acceptedSteps < maxSubSteps) {
+        const rem = durationS - elapsed;
+        const stepsLeft = maxSubSteps - acceptedSteps;
+        const floorH = rem / stepsLeft;
+        let h = stepsLeft <= 1 ? rem : Math.min(rem, Math.max(dt, floorH));
+
+        let accepted = false;
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const cFull = rk4Step(cur, h, yFull);
+          const cHalf1 = rk4Step(cur, 0.5 * h, yMid);
+          const cHalf2 = rk4Step(yMid, 0.5 * h, yHalf);
+          const anyClamped = cFull || cHalf1 || cHalf2;
+
+          let errNorm = 0;
+          for (let i = 0; i < nStates; i++) {
+            const scale =
+              1e-7 + 1e-6 * Math.max(Math.abs(cur[i]), Math.abs(yHalf[i]));
+            const e = Math.abs(yHalf[i] - yFull[i]) / scale;
+            if (e > errNorm) errNorm = e;
+          }
+
+          if (
+            !Number.isFinite(errNorm) ||
+            (errNorm > 1.0 &&
+              stepsLeft > 1 &&
+              h > Math.max(minDt, floorH) * 1.01 &&
+              attempt < 7)
+          ) {
+            const shrink = Number.isFinite(errNorm)
+              ? Math.max(0.25, 0.9 * Math.pow(errNorm, -0.2))
+              : 0.25;
+            h = Math.max(minDt, floorH, h * shrink);
+            continue;
+          }
+
+          for (let i = 0; i < nStates; i++) {
+            const v = anyClamped
+              ? yHalf[i]
+              : yHalf[i] + (yHalf[i] - yFull[i]) / 15;
+            yNext[i] = Number.isFinite(v)
+              ? v
+              : Number.isFinite(yHalf[i])
+                ? yHalf[i]
+                : cur[i];
+          }
+          clampState(yNext);
+          recordExtremes(yMid);
+          recordExtremes(yNext);
+          cur.set(yNext);
+          elapsed += h;
+          acceptedSteps++;
+
+          if (errNorm < 0.05) dt = Math.min(maxDt, h * 1.5);
+          else if (errNorm > 0.5) dt = Math.max(minDt, h * 0.85);
+          else dt = h;
+          accepted = true;
+          break;
+        }
+
+        if (!accepted) {
+          rk4Step(cur, 0.5 * h, yMid);
+          rk4Step(yMid, 0.5 * h, yHalf);
+          recordExtremes(yMid);
+          recordExtremes(yHalf);
+          for (let i = 0; i < nStates; i++) {
+            cur[i] = Number.isFinite(yHalf[i]) ? yHalf[i] : cur[i];
+          }
+          elapsed += h;
+          acceptedSteps++;
+        }
+      }
+    }
+
+    for (const ex of activeBindings) {
+      const idx = idxById.get(ex.stateId);
+      if (idx === undefined) continue;
+      const st = statements.get(ex.regionId);
+      if (!st || st.relation !== "=") continue;
+      if (errors.has(ex.regionId)) continue;
+      if (sources[st.name]?.length !== 1) continue;
+      const baseQ = values.get(st.name);
+      if (!baseQ) continue;
+      const metric = ex.metric ?? "max";
+      let exported =
+        metric === "min"
+          ? mins[idx]
+          : metric === "end"
+            ? cur[idx]
+            : metric === "delta"
+              ? cur[idx] - init[idx]
+              : maxs[idx];
+      if (!Number.isFinite(exported)) continue;
+
+      // If target region uses absolute Celsius (°C stored as K) and the state was
+      // authored in literal Celsius (not via an absolute-temperature initialId),
+      // offset by 273.15 K to match math.ts's internal absolute temperature convention.
+      const stateDef = stateDefs[idx];
+      const initStmt = stateDef.initialId
+        ? statements.get(stateDef.initialId)
+        : undefined;
+      const initQ = initStmt ? values.get(initStmt.name) : undefined;
+      if (
+        baseQ.absolute &&
+        metric !== "delta" &&
+        !initQ?.absolute &&
+        (stateDef.unit === "°C" || stateDef.unit === "degC")
+      ) {
+        exported += 273.15;
+      }
+
+      overrides[st.name] = Object.freeze({
+        ...baseQ,
+        value: exported,
+        dimension: Object.isFrozen(baseQ.dimension)
+          ? baseQ.dimension
+          : Object.freeze([...baseQ.dimension] as Quantity["dimension"]),
+      });
+    }
+  }
+
+  return overrides;
+}
+
 export function createWorksheetProjection() {
   const snapshots = new Map<string, Snapshot>(),
     prepared = new Map<string, { row: Row; weight: number }>();
@@ -343,8 +729,11 @@ export function createWorksheetProjection() {
       excluded: !!(r.data || r.indexedCsv || r.external || r.liveView),
       mathVersion: (r.mathVersion ?? 1) as MathVersion,
     }));
+    const exportMissions = collectStateSpaceExportMissions(page);
     scannedRows += selected.length;
-    const key = JSON.stringify([selected, page.links || {}]),
+    const key = exportMissions
+        ? JSON.stringify([selected, page.links || {}, exportMissions])
+        : JSON.stringify([selected, page.links || {}]),
       old = snapshots.get(key);
     if (old) {
       hits++;
@@ -429,16 +818,57 @@ export function createWorksheetProjection() {
         );
       else if (row.calculation) calculations.push(row.calculation);
     }
-    const state = solvePrepared(calculations, {}, before?.state),
-      projection: Projection = Object.freeze({
-        solved: state.solved,
-        errors: readMap([...state.solved.errors, ...errors]),
-        statements: readMap(statements),
-        kinds: immutable(Object.fromEntries(Object.entries(kinds))),
-        sources: immutable(Object.fromEntries(Object.entries(sources))),
-        texts: immutable(Object.fromEntries(Object.entries(texts))),
-        bindings: immutable(Object.fromEntries(Object.entries(bindings))),
-      });
+    const state = solvePrepared(calculations, {}, before?.state);
+    const frozenKinds = immutable(Object.fromEntries(Object.entries(kinds)));
+    const frozenSources = immutable(
+      Object.fromEntries(Object.entries(sources)),
+    );
+    const frozenTexts = immutable(Object.fromEntries(Object.entries(texts)));
+    const frozenBindings = immutable(
+      Object.fromEntries(Object.entries(bindings)),
+    );
+    const frozenStatements = readMap(statements);
+    let projection: Projection = Object.freeze({
+      solved: state.solved,
+      errors: readMap([...state.solved.errors, ...errors]),
+      statements: frozenStatements,
+      kinds: frozenKinds,
+      sources: frozenSources,
+      texts: frozenTexts,
+      bindings: frozenBindings,
+    });
+    if (exportMissions) {
+      const transientOverrides = evaluateMissionsExportBindings(
+        exportMissions,
+        projection,
+      );
+      if (Object.keys(transientOverrides).length > 0) {
+        const finalState = solvePrepared(
+          calculations,
+          transientOverrides,
+          state,
+        );
+        const mergedValues = new Map(finalState.solved.values);
+        for (const [name, q] of Object.entries(transientOverrides)) {
+          mergedValues.set(name, q);
+        }
+        const mergedSolved: Solved = Object.freeze({
+          statements: finalState.solved.statements,
+          values: readMap(mergedValues),
+          errors: finalState.solved.errors,
+          constraints: finalState.solved.constraints,
+        });
+        projection = Object.freeze({
+          solved: mergedSolved,
+          errors: readMap([...mergedSolved.errors, ...errors]),
+          statements: frozenStatements,
+          kinds: frozenKinds,
+          sources: frozenSources,
+          texts: frozenTexts,
+          bindings: frozenBindings,
+        });
+      }
+    }
     const weight =
       1024 +
       key.length * 4 +
