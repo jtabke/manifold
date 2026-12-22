@@ -6,6 +6,7 @@ import {
   type CatalogSynthesizerSpec,
   type SynthesizedBomRow,
 } from "../catalogSynthesizer";
+import { formatCompactNumber } from "../solverMath";
 import { SearchActions } from "./CanvasSearch";
 
 type Props = {
@@ -13,16 +14,6 @@ type Props = {
   spec: CatalogSynthesizerSpec;
   onChangeSpec?: (next: CatalogSynthesizerSpec) => void;
 };
-
-function fmtNum(n: number): string {
-  if (!Number.isFinite(n)) return "—";
-  if (Math.abs(n) < 1e-12) return "0";
-  const abs = Math.abs(n);
-  if (abs >= 1000) return n.toFixed(0);
-  if (abs >= 100) return n.toFixed(1);
-  if (abs >= 10) return n.toFixed(2);
-  return Number(n.toPrecision(3)).toString();
-}
 
 export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
   const actions = useContext(SearchActions);
@@ -159,7 +150,8 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
           {data.best && (
             <span className="cs-mission-kpi">
               Best <b>{data.best.label}</b> (
-              {fmtNum(data.best.objectiveDisplay)} {data.objectiveUnit})
+              {formatCompactNumber(data.best.objectiveDisplay)}{" "}
+              {data.objectiveUnit})
             </span>
           )}
         </div>
@@ -221,8 +213,9 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
           {hoveredRow && (
             <span className="cs-mission-readout">
               <b>{hoveredRow.label}</b> · {data.objectiveName}{" "}
-              {fmtNum(hoveredRow.objectiveDisplay)} {data.objectiveUnit} ·{" "}
-              {data.secondaryName} {fmtNum(hoveredRow.secondaryDisplay)}{" "}
+              {formatCompactNumber(hoveredRow.objectiveDisplay)}{" "}
+              {data.objectiveUnit} · {data.secondaryName}{" "}
+              {formatCompactNumber(hoveredRow.secondaryDisplay)}{" "}
               {data.secondaryUnit}
             </span>
           )}
@@ -333,10 +326,11 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
                   </g>
                 )}
                 <title>
-                  {r.label}: {data.objectiveName} = {fmtNum(r.objectiveDisplay)}{" "}
-                  {data.objectiveUnit} | {data.secondaryName} ={" "}
-                  {fmtNum(r.secondaryDisplay)} {data.secondaryUnit} (Click to
-                  preview)
+                  {r.label}: {data.objectiveName} ={" "}
+                  {formatCompactNumber(r.objectiveDisplay)} {data.objectiveUnit}{" "}
+                  | {data.secondaryName} ={" "}
+                  {formatCompactNumber(r.secondaryDisplay)} {data.secondaryUnit}{" "}
+                  (Click to preview)
                 </title>
               </g>
             );
@@ -359,7 +353,7 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
             textAnchor="end"
             className="cs-mission-axis-lbl"
           >
-            {fmtNum(yHi)}
+            {formatCompactNumber(yHi)}
           </text>
           <text
             x={padL - 6}
@@ -367,7 +361,7 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
             textAnchor="end"
             className="cs-mission-axis-lbl"
           >
-            {fmtNum(yLo)}
+            {formatCompactNumber(yLo)}
           </text>
           <text
             x={padL + 2}
@@ -424,14 +418,18 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
                   />
                   {row.label}
                 </td>
-                <td className="cs-synth-num">{fmtNum(row.objectiveDisplay)}</td>
-                <td className="cs-synth-num">{fmtNum(row.secondaryDisplay)}</td>
+                <td className="cs-synth-num">
+                  {formatCompactNumber(row.objectiveDisplay)}
+                </td>
+                <td className="cs-synth-num">
+                  {formatCompactNumber(row.secondaryDisplay)}
+                </td>
                 <td className="cs-synth-cont">
                   {row.continuousSummary.length
                     ? row.continuousSummary
                         .map(
                           (c) =>
-                            `${c.name}=${fmtNum(c.displayValue)}${c.unit ? c.unit : ""}`,
+                            `${c.name}=${formatCompactNumber(c.displayValue)}${c.unit ? c.unit : ""}`,
                         )
                         .join(", ")
                     : "—"}

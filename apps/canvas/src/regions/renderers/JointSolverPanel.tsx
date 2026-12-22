@@ -12,6 +12,9 @@ import {
 } from "lucide-react";
 import type { Page } from "../document";
 import { solveJointSystem } from "../jointSolver";
+import { responseQuantity } from "../responsePlot";
+import { formatCompactNumber } from "../solverMath";
+import { project } from "../worksheetProjection";
 
 type Props = {
   page: Page;
@@ -19,16 +22,6 @@ type Props = {
   onPreviewInputs: (source: string, inputs: Record<string, number>) => void;
   onCommitInputs: (inputs: Record<string, number>, label: string) => void;
 };
-
-function fmtVal(n: number): string {
-  if (!Number.isFinite(n)) return "—";
-  if (Math.abs(n) < 1e-12) return "0";
-  const abs = Math.abs(n);
-  if (abs >= 1000) return n.toFixed(0);
-  if (abs >= 100) return n.toFixed(1);
-  if (abs >= 10) return n.toFixed(2);
-  return Number(n.toPrecision(3)).toString();
-}
 
 const DOMAIN_TAG = {
   worksheet: "MATH",
@@ -50,7 +43,28 @@ export function JointSolverPanel({
   const [includeGeometry, setIncludeGeometry] = useState(true);
   const [includeTransient, setIncludeTransient] = useState(true);
   const [allScenarios, setAllScenarios] = useState(true);
+  const [objectiveId, setObjectiveId] = useState("");
+  const [objectiveMode, setObjectiveMode] = useState<"min" | "max">("min");
   const [committed, setCommitted] = useState(false);
+
+  const proj = useMemo(() => project(page), [page]);
+  const resolvedEquations = useMemo(
+    () =>
+      page.regions
+        .filter((r) => {
+          if (proj.kinds[r.id] !== "equation" || proj.errors.has(r.id))
+            return false;
+          const st = proj.statements.get(r.id);
+          const q = responseQuantity(proj, r.id);
+          return !!st?.name && !!q && Number.isFinite(q.value);
+        })
+        .map((r) => ({
+          id: r.id,
+          name: proj.statements.get(r.id)!.name,
+        })),
+    [page, proj],
+  );
+  const activeObjective = resolvedEquations.find((e) => e.id === objectiveId);
 
   const result = useMemo(() => {
     try {
@@ -59,6 +73,9 @@ export function JointSolverPanel({
           includeGeometry,
           includeTransient,
           allScenarios: hasMultipleCorners && allScenarios,
+          ...(activeObjective
+            ? { objectiveId: activeObjective.id, objectiveMode }
+            : {}),
         }),
         error: "",
       };
@@ -71,6 +88,8 @@ export function JointSolverPanel({
     includeTransient,
     hasMultipleCorners,
     allScenarios,
+    activeObjective,
+    objectiveMode,
   ]);
 
   const data = result.data;
@@ -141,9 +160,59 @@ export function JointSolverPanel({
         )}
       </div>
 
+      {/* Optional Objective Optimization Bar */}
+      {resolvedEquations.length > 0 && (
+        <div
+          className="js-scope-bar"
+          style={{ marginTop: 4, gap: 6, padding: "4px 6px" }}
+          data-joint-objective-bar=""
+        >
+          <select
+            className="ei-inline-select"
+            style={{ marginLeft: 0, flex: "1 1 150px", maxWidth: "none" }}
+            aria-label="Optimization objective"
+            data-joint-objective=""
+            value={activeObjective ? activeObjective.id : ""}
+            onChange={(e) => setObjectiveId(e.target.value)}
+          >
+            <option value="">Feasibility only (Solve to Pass)</option>
+            {resolvedEquations.map((eq) => (
+              <option key={eq.id} value={eq.id}>
+                Optimize: {eq.name}
+              </option>
+            ))}
+          </select>
+          {activeObjective && (
+            <div
+              className="cl-corners-toggle"
+              role="group"
+              aria-label="Objective direction"
+            >
+              <button
+                type="button"
+                aria-pressed={objectiveMode === "min"}
+                data-joint-objective-mode="min"
+                onClick={() => setObjectiveMode("min")}
+              >
+                Min
+              </button>
+              <button
+                type="button"
+                aria-pressed={objectiveMode === "max"}
+                data-joint-objective-mode="max"
+                onClick={() => setObjectiveMode("max")}
+              >
+                Max
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {result.error ? (
         <div className="cl-empty">{result.error}</div>
-      ) : !data || data.totalGates === 0 ? (
+      ) : !data ||
+        (data.totalGates === 0 && data.objectiveAfter === undefined) ? (
         <div className="cl-empty">
           Add constraints, 2D Blueprint clearances, or Duty-Cycle limits to run
           joint feasibility solving.
@@ -170,8 +239,9 @@ export function JointSolverPanel({
                 <Sparkles size={15} />
                 <div>
                   <strong>
-                    Joint fix found ({data.beforePassCount} →{" "}
-                    {data.afterPassCount}/{data.totalGates} pass)
+                    {activeObjective
+                      ? `Optimized ${activeObjective.name} (${data.afterPassCount}/${data.totalGates} pass)`
+                      : `Joint fix found (${data.beforePassCount} → ${data.afterPassCount}/${data.totalGates} pass)`}
                   </strong>
                   <small>
                     Converged in {data.iterations} Levenberg-Marquardt{" "}
@@ -195,6 +265,31 @@ export function JointSolverPanel({
               </>
             )}
           </div>
+
+          {/* Objective Improvement Chip */}
+          {activeObjective &&
+            data.objectiveBefore !== undefined &&
+            data.objectiveAfter !== undefined && (
+              <div className="js-var-list" data-joint-objective-chip="">
+                <div className="js-var-row">
+                  <strong>
+                    {objectiveMode === "min" ? "Min" : "Max"}{" "}
+                    {activeObjective.name}
+                  </strong>
+                  <span className="js-var-vals">
+                    {formatCompactNumber(data.objectiveBefore)} →{" "}
+                    <b>
+                      {formatCompactNumber(data.objectiveAfter)}
+                      {data.objectiveUnit ? ` ${data.objectiveUnit}` : ""}
+                    </b>
+                  </span>
+                  <em className="js-var-delta">
+                    {(data.objectiveDeltaPct ?? 0) >= 0 ? "+" : ""}
+                    {(data.objectiveDeltaPct ?? 0).toFixed(1)}%
+                  </em>
+                </div>
+              </div>
+            )}
 
           {/* Joint Variable Changes + Preview / Commit */}
           {data.changes.length > 0 && (
@@ -245,9 +340,9 @@ export function JointSolverPanel({
                   <div key={c.id} className="js-var-row">
                     <strong>{c.name}</strong>
                     <span className="js-var-vals">
-                      {fmtVal(c.displayCurrent)} →{" "}
+                      {formatCompactNumber(c.displayCurrent)} →{" "}
                       <b>
-                        {fmtVal(c.displaySolved)} {c.unit}
+                        {formatCompactNumber(c.displaySolved)} {c.unit}
                       </b>
                     </span>
                     <em
@@ -350,7 +445,7 @@ export function JointSolverPanel({
                     )}
                   </div>
                   <span className="js-gate-val">
-                    {fmtVal(g.afterValue)}
+                    {formatCompactNumber(g.afterValue)}
                     {g.unit ? ` ${g.unit}` : ""}
                   </span>
                   <span

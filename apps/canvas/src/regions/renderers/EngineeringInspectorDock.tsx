@@ -2,9 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  BarChart3,
   Check,
   CheckCircle2,
+  Code2,
   Compass,
+  Cpu,
   Crosshair,
   Database,
   Layers,
@@ -29,10 +32,14 @@ import {
   type ModelCalibrationResult,
 } from "../modelCalibration";
 import { responseQuantity } from "../responsePlot";
+import { formatCompactNumber } from "../solverMath";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { project } from "../worksheetProjection";
+import { InspectorComputeTab } from "./InspectorComputeTab";
+import { InspectorDslTab } from "./InspectorDslTab";
+import { InspectorStudyTab } from "./InspectorStudyTab";
 
-export type InspectorTab = "system" | "selection";
+export type InspectorTab = "system" | "selection" | "study" | "dsl" | "compute";
 
 type Props = {
   page: Page;
@@ -52,17 +59,13 @@ type Props = {
   onAddSynthesizer?: () => void;
   onHoverObject?: (id?: string) => void;
   onFrameObject?: (id: string) => void;
+  onApplyDsl?: (source: string) => {
+    updated: string[];
+    added: string[];
+    unchanged: number;
+  };
+  onInsertEquation?: (text: string) => void;
 };
-
-function fmtVal(n: number): string {
-  if (!Number.isFinite(n)) return "—";
-  if (Math.abs(n) < 1e-12) return "0";
-  const abs = Math.abs(n);
-  if (abs >= 1000) return n.toFixed(0);
-  if (abs >= 100) return n.toFixed(1);
-  if (abs >= 10) return n.toFixed(2);
-  return Number(n.toPrecision(3)).toString();
-}
 
 const DOMAIN_TAG = {
   worksheet: "MATH",
@@ -86,6 +89,8 @@ export function EngineeringInspectorDock({
   onAddSynthesizer,
   onHoverObject,
   onFrameObject,
+  onApplyDsl,
+  onInsertEquation,
 }: Props) {
   const [tab, setTab] = useState<InspectorTab>(initialTab);
   useEffect(() => {
@@ -97,6 +102,8 @@ export function EngineeringInspectorDock({
   const [includeGeometry, setIncludeGeometry] = useState(true);
   const [includeTransient, setIncludeTransient] = useState(true);
   const [allScenarios, setAllScenarios] = useState(true);
+  const [objectiveId, setObjectiveId] = useState("");
+  const [objectiveMode, setObjectiveMode] = useState<"min" | "max">("min");
   const [committed, setCommitted] = useState(false);
 
   // Causal levers state
@@ -173,6 +180,11 @@ export function EngineeringInspectorDock({
     }
   }, [editableInputs, resolvedEquations, csvInput, csvOutput]);
 
+  const activeObjective = useMemo(
+    () => resolvedEquations.find((eq) => eq.id === objectiveId),
+    [resolvedEquations, objectiveId],
+  );
+
   // Unified Joint Solver (computed when on System tab)
   const jointRes = useMemo(() => {
     if (tab !== "system") return null;
@@ -182,6 +194,9 @@ export function EngineeringInspectorDock({
           includeGeometry,
           includeTransient,
           allScenarios: hasMultipleCorners && allScenarios,
+          ...(activeObjective
+            ? { objectiveId: activeObjective.id, objectiveMode }
+            : {}),
         }),
         error: "",
       };
@@ -195,6 +210,8 @@ export function EngineeringInspectorDock({
     includeTransient,
     hasMultipleCorners,
     allScenarios,
+    activeObjective,
+    objectiveMode,
   ]);
 
   // Selection categorization
@@ -319,6 +336,7 @@ export function EngineeringInspectorDock({
             role="tab"
             aria-selected={tab === "system"}
             data-inspector-tab="system"
+            title="System Health & Joint Solve"
             onClick={() => setTab("system")}
           >
             <Zap size={13} />
@@ -329,10 +347,47 @@ export function EngineeringInspectorDock({
             role="tab"
             aria-selected={tab === "selection"}
             data-inspector-tab="selection"
+            title="Context-aware Selection Inspector"
             onClick={() => setTab("selection")}
           >
             <Sliders size={13} />
             <span>{selectionKind === "none" ? "Inspect" : selectionTitle}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "study"}
+            data-inspector-tab="study"
+            title="Pareto Frontier, Monte Carlo Yield & Variant Sweep"
+            style={{ flex: "0 1 auto", padding: "5px 6px" }}
+            onClick={() => setTab("study")}
+          >
+            <BarChart3 size={12} />
+            <span>Study</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "dsl"}
+            data-inspector-tab="dsl"
+            title="Bidirectional Live System DSL"
+            style={{ flex: "0 1 auto", padding: "5px 6px" }}
+            onClick={() => setTab("dsl")}
+          >
+            <Code2 size={12} />
+            <span>DSL</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "compute"}
+            data-inspector-tab="compute"
+            title="Opt-In External Compute Runner"
+            style={{ flex: "0 1 auto", padding: "5px 6px" }}
+            onClick={() => setTab("compute")}
+          >
+            <Cpu size={12} />
+            <span>Compute</span>
           </button>
         </div>
         <button
@@ -377,9 +432,58 @@ export function EngineeringInspectorDock({
             )}
           </div>
 
+          {resolvedEquations.length > 0 && (
+            <div
+              className="js-scope-bar"
+              style={{ marginTop: 4, gap: 6, padding: "4px 6px" }}
+              data-joint-objective-bar=""
+            >
+              <select
+                className="ei-inline-select"
+                style={{ marginLeft: 0, flex: "1 1 150px", maxWidth: "none" }}
+                aria-label="Optimization objective"
+                data-joint-objective=""
+                value={activeObjective ? activeObjective.id : ""}
+                onChange={(e) => setObjectiveId(e.target.value)}
+              >
+                <option value="">Feasibility only (Solve to Pass)</option>
+                {resolvedEquations.map((eq) => (
+                  <option key={eq.id} value={eq.id}>
+                    Optimize: {eq.name}
+                  </option>
+                ))}
+              </select>
+              {activeObjective && (
+                <div
+                  className="cl-corners-toggle"
+                  role="group"
+                  aria-label="Objective direction"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={objectiveMode === "min"}
+                    data-joint-objective-mode="min"
+                    onClick={() => setObjectiveMode("min")}
+                  >
+                    Min
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={objectiveMode === "max"}
+                    data-joint-objective-mode="max"
+                    onClick={() => setObjectiveMode("max")}
+                  >
+                    Max
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {jointRes?.error ? (
             <div className="cl-empty">{jointRes.error}</div>
-          ) : !data || data.totalGates === 0 ? (
+          ) : !data ||
+            (data.totalGates === 0 && data.objectiveAfter === undefined) ? (
             <div className="cl-empty">
               Add constraints, 2D Blueprint clearances, or Duty-Cycle limits to
               run unified multi-domain verification & solving.
@@ -414,8 +518,9 @@ export function EngineeringInspectorDock({
                     <Sparkles size={15} />
                     <div>
                       <strong>
-                        Joint fix found ({data.beforePassCount} →{" "}
-                        {data.afterPassCount}/{data.totalGates} pass)
+                        {activeObjective
+                          ? `Optimized ${activeObjective.name} (${data.afterPassCount}/${data.totalGates} pass)`
+                          : `Joint fix found (${data.beforePassCount} → ${data.afterPassCount}/${data.totalGates} pass)`}
                       </strong>
                       <small>
                         {(() => {
@@ -447,6 +552,30 @@ export function EngineeringInspectorDock({
                   </>
                 )}
               </div>
+
+              {activeObjective &&
+                data.objectiveBefore !== undefined &&
+                data.objectiveAfter !== undefined && (
+                  <div className="js-var-list" data-joint-objective-chip="">
+                    <div className="js-var-row">
+                      <strong>
+                        {objectiveMode === "min" ? "Min" : "Max"}{" "}
+                        {activeObjective.name}
+                      </strong>
+                      <span className="js-var-vals">
+                        {formatCompactNumber(data.objectiveBefore)} →{" "}
+                        <b>
+                          {formatCompactNumber(data.objectiveAfter)}
+                          {data.objectiveUnit ? ` ${data.objectiveUnit}` : ""}
+                        </b>
+                      </span>
+                      <em className="js-var-delta">
+                        {(data.objectiveDeltaPct ?? 0) >= 0 ? "+" : ""}
+                        {(data.objectiveDeltaPct ?? 0).toFixed(1)}%
+                      </em>
+                    </div>
+                  </div>
+                )}
 
               {data.changes.length > 0 && (
                 <section className="js-section">
@@ -503,9 +632,9 @@ export function EngineeringInspectorDock({
                       >
                         <strong>{c.name}</strong>
                         <span className="js-var-vals">
-                          {fmtVal(c.displayCurrent)} →{" "}
+                          {formatCompactNumber(c.displayCurrent)} →{" "}
                           <b>
-                            {fmtVal(c.displaySolved)} {c.unit}
+                            {formatCompactNumber(c.displaySolved)} {c.unit}
                           </b>
                         </span>
                         <em
@@ -632,7 +761,7 @@ export function EngineeringInspectorDock({
                           )}
                         </div>
                         <span className="js-gate-val">
-                          {fmtVal(g.afterValue)}
+                          {formatCompactNumber(g.afterValue)}
                           {g.unit ? ` ${g.unit}` : ""}
                         </span>
                         <span
@@ -676,7 +805,8 @@ export function EngineeringInspectorDock({
                   <strong>{leverRes.data?.name ?? selectionTitle}</strong>
                   {leverRes.data && (
                     <span>
-                      {fmtVal(leverRes.data.displayValue)} {leverRes.data.unit}
+                      {formatCompactNumber(leverRes.data.displayValue)}{" "}
+                      {leverRes.data.unit}
                       {leverRes.data.kind === "constraint" && (
                         <em data-pass={leverRes.data.pass ? "true" : "false"}>
                           {leverRes.data.pass ? " ✓ Pass" : " ✗ Fail"}
@@ -758,11 +888,14 @@ export function EngineeringInspectorDock({
                           <span className="cl-rank">#{idx + 1}</span>
                           <strong title={lever.name}>{lever.name}</strong>
                           <small>
-                            {fmtVal(lever.displayValue)} {lever.unit}
+                            {formatCompactNumber(lever.displayValue)}{" "}
+                            {lever.unit}
                           </small>
                           <span className="cl-impact" data-tone={tone}>
                             +10% → {sign}
-                            {fmtVal(lever.deltaAtPlus10PctDisplay)}{" "}
+                            {formatCompactNumber(
+                              lever.deltaAtPlus10PctDisplay,
+                            )}{" "}
                             {leverRes.data!.unit}
                           </span>
                         </div>
@@ -835,7 +968,7 @@ export function EngineeringInspectorDock({
                   <span>
                     Current:{" "}
                     <b>
-                      {fmtVal(
+                      {formatCompactNumber(
                         selectedInputMeta.fromBase(selectedInputMeta.base),
                       )}{" "}
                       {selectedInputMeta.unit}
@@ -847,7 +980,7 @@ export function EngineeringInspectorDock({
                 <div className="js-sec-head">
                   <span>60fps Live Cross-Card Scrubber</span>
                   <b>
-                    {fmtVal(
+                    {formatCompactNumber(
                       selectedInputMeta.fromBase(
                         scrubVal ?? selectedInputMeta.base,
                       ),
@@ -876,11 +1009,15 @@ export function EngineeringInspectorDock({
                 />
                 <div className="ei-range-bounds">
                   <span>
-                    {fmtVal(selectedInputMeta.fromBase(selectedInputMeta.lo))}{" "}
+                    {formatCompactNumber(
+                      selectedInputMeta.fromBase(selectedInputMeta.lo),
+                    )}{" "}
                     {selectedInputMeta.unit}
                   </span>
                   <span>
-                    {fmtVal(selectedInputMeta.fromBase(selectedInputMeta.hi))}{" "}
+                    {formatCompactNumber(
+                      selectedInputMeta.fromBase(selectedInputMeta.hi),
+                    )}{" "}
                     {selectedInputMeta.unit}
                   </span>
                 </div>
@@ -1059,9 +1196,9 @@ export function EngineeringInspectorDock({
                           <div key={pr.id} className="js-var-row">
                             <strong>{pr.name}</strong>
                             <span className="js-var-vals">
-                              {fmtVal(pr.displayBefore)} →{" "}
+                              {formatCompactNumber(pr.displayBefore)} →{" "}
                               <b>
-                                {fmtVal(pr.displayAfter)} {pr.unit}
+                                {formatCompactNumber(pr.displayAfter)} {pr.unit}
                               </b>
                             </span>
                             <em className="js-var-delta">
@@ -1609,6 +1746,25 @@ export function EngineeringInspectorDock({
               </div>
             )}
         </div>
+      )}
+
+      {/* ==================== TAB 3: UNIFIED STUDY STUDIO ==================== */}
+      {tab === "study" && (
+        <InspectorStudyTab
+          page={page}
+          onPreviewInputs={onPreviewInputs}
+          onCommitInputs={onCommitInputs}
+          onHoverObject={onHoverObject}
+          onFrameObject={onFrameObject}
+        />
+      )}
+
+      {/* ==================== TAB 4: BIDIRECTIONAL SYSTEM DSL ==================== */}
+      {tab === "dsl" && <InspectorDslTab page={page} onApplyDsl={onApplyDsl} />}
+
+      {/* ==================== TAB 5: OPT-IN EXTERNAL COMPUTE ==================== */}
+      {tab === "compute" && (
+        <InspectorComputeTab onInsertEquation={onInsertEquation} />
       )}
     </aside>
   );

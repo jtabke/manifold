@@ -1,5 +1,8 @@
 import {
   Activity,
+  Code2,
+  Compass,
+  Cpu,
   Database,
   GitBranch,
   LayoutGrid,
@@ -24,6 +27,9 @@ export type StudioPaletteActions = {
   onTidyCanvas?: () => void;
   onToggleReview?: () => void;
   onSwitchScenario?: (id: string) => void;
+  onOpenDsl?: () => void;
+  onOpenStudy?: () => void;
+  onOpenCompute?: () => void;
   reviewMode?: boolean;
 };
 
@@ -79,6 +85,39 @@ export function CommandPalette({
             hint: "Verify Math + 2D + ODE + Corners and compute minimum-norm fix",
             icon: <Zap size={13} />,
             run: studioActions.onJointSolve,
+          },
+        ]
+      : []),
+    ...(studioActions?.onOpenDsl
+      ? [
+          {
+            id: "studio.dsl",
+            label: "Open Live System DSL (Code ↔ Canvas)",
+            hint: "Inspect, edit, and round-trip declarative System DSL directly with the canvas",
+            icon: <Code2 size={13} />,
+            run: studioActions.onOpenDsl,
+          },
+        ]
+      : []),
+    ...(studioActions?.onOpenStudy
+      ? [
+          {
+            id: "studio.study",
+            label: "Open Unified Study (Pareto / Yield / Variants)",
+            hint: "Run multi-objective Pareto sweeps, Monte Carlo yield, and variant trade studies",
+            icon: <Compass size={13} />,
+            run: studioActions.onOpenStudy,
+          },
+        ]
+      : []),
+    ...(studioActions?.onOpenCompute
+      ? [
+          {
+            id: "studio.compute",
+            label: "Open External Compute Adapters",
+            hint: "Run verified external compute adapters (FEA/CFD/Python/SPICE) into live equations",
+            icon: <Cpu size={13} />,
+            run: studioActions.onOpenCompute,
           },
         ]
       : []),

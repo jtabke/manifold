@@ -305,6 +305,26 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
                     width={len(gs.width)}
                     height={len(gs.height)}
                     rx="3"
+                    transform={
+                      Math.abs(gs.rotationDeg) > 1e-6
+                        ? `rotate(${gs.rotationDeg}, ${px(gs.x)}, ${py(gs.y)})`
+                        : undefined
+                    }
+                    fill="none"
+                    stroke="rgba(148, 163, 184, 0.55)"
+                    strokeWidth="1.2"
+                    strokeDasharray="4 3"
+                  />
+                ) : gs.kind === "polygon" &&
+                  gs.points &&
+                  gs.points.length >= 3 ? (
+                  <polygon
+                    key={`ghost-${gs.id}`}
+                    points={gs.points
+                      .map(
+                        (pt) => `${px(pt.x).toFixed(2)},${py(pt.y).toFixed(2)}`,
+                      )
+                      .join(" ")}
                     fill="none"
                     stroke="rgba(148, 163, 184, 0.55)"
                     strokeWidth="1.2"
@@ -338,6 +358,7 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
                 rawShape.widthId,
                 rawShape.heightId,
                 rawShape.radiusId,
+                rawShape.rotationDegId,
                 rawShape.dragVarId,
               ].includes(highlightedId);
             const stroke = s.collision
@@ -359,6 +380,20 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
             );
             const sx = px(s.x);
             const sy = py(s.y);
+            const isPolygon =
+              s.kind === "polygon" && !!s.points && s.points.length >= 3;
+            const labelX = isPolygon
+              ? px(
+                  s.points!.reduce((acc, pt) => acc + pt.x, 0) /
+                    s.points!.length,
+                )
+              : sx;
+            const labelY = isPolygon
+              ? py(
+                  s.points!.reduce((acc, pt) => acc + pt.y, 0) /
+                    s.points!.length,
+                )
+              : sy;
             let hx = sx;
             let hy = sy;
             if (s.kind === "circle") {
@@ -370,6 +405,13 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
             } else if (s.dragProp === "width") {
               hx = sx + len(s.width / 2);
               hy = sy;
+            }
+            if (s.kind === "rect" && Math.abs(s.rotationDeg) > 1e-6) {
+              const rad = (s.rotationDeg * Math.PI) / 180;
+              const dx = hx - sx;
+              const dy = hy - sy;
+              hx = sx + dx * Math.cos(rad) - dy * Math.sin(rad);
+              hy = sy + dx * Math.sin(rad) + dy * Math.cos(rad);
             }
             const startDrag = (e: React.PointerEvent<SVGElement>) => {
               if (!canDrag) return;
@@ -399,11 +441,30 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
                     width={len(s.width)}
                     height={len(s.height)}
                     rx="3"
+                    transform={
+                      Math.abs(s.rotationDeg) > 1e-6
+                        ? `rotate(${s.rotationDeg}, ${sx}, ${sy})`
+                        : undefined
+                    }
                     fill={fill}
                     stroke={stroke}
                     strokeWidth={s.collision || isHighlighted ? "2.4" : "1.5"}
                     strokeDasharray={s.role === "keepout" ? "5 3" : undefined}
                     data-bp-highlighted={isHighlighted ? "true" : undefined}
+                  />
+                ) : isPolygon ? (
+                  <polygon
+                    points={s
+                      .points!.map(
+                        (pt) => `${px(pt.x).toFixed(2)},${py(pt.y).toFixed(2)}`,
+                      )
+                      .join(" ")}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={s.collision || isHighlighted ? "2.4" : "1.5"}
+                    strokeDasharray={s.role === "keepout" ? "5 3" : undefined}
+                    data-bp-highlighted={isHighlighted ? "true" : undefined}
+                    data-bp-shape-kind="polygon"
                   />
                 ) : (
                   <circle
@@ -418,8 +479,8 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
                   />
                 )}
                 <text
-                  x={sx}
-                  y={sy + 3}
+                  x={labelX}
+                  y={labelY + 3}
                   textAnchor="middle"
                   className="cs-bp-cg-lbl"
                   fill={stroke}
