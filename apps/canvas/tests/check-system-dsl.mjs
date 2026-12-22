@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
+import { inspectLiveView } from "../src/regions/assistantLiveViews.ts";
+import { canvasRelations } from "../src/regions/canvasRelations.ts";
+import { evaluateCatalogSynthesizer } from "../src/regions/catalogSynthesizer.ts";
 import { RegionSession, project } from "../src/regions/document.ts";
+import { evaluateExternalNodeStatus } from "../src/regions/externalCompute.ts";
+import { evaluateMissionProfile } from "../src/regions/missionProfile.ts";
+import { evaluateBlueprint } from "../src/regions/parametricBlueprint.ts";
 import { solveSizingClosure } from "../src/regions/sizingClosure.ts";
 import {
   SystemDslError,
@@ -759,6 +765,864 @@ subsystem thermal "Thermal Path" {
     ) < 1e-6,
   );
   assert.equal(pReverted.solved.values.has("pod1_t_margin"), false);
+}
+
+// ============================================================================
+// 6. MULTI-DOMAIN PARSER DIAGNOSTICS (`catalog`, `blueprint`, `ode`, `bom`)
+// ============================================================================
+{
+  const expectDslError = (source, expectedLine, expectedPattern, label) => {
+    let caught;
+    try {
+      parseSystemDsl(source);
+    } catch (err) {
+      caught = err;
+    }
+    assert(
+      caught instanceof SystemDslError,
+      `${label}: expected SystemDslError, got ${caught}`,
+    );
+    assert.equal(
+      caught.line,
+      expectedLine,
+      `${label}: expected line ${expectedLine}, got ${caught.line} (${caught.message})`,
+    );
+    assert(
+      expectedPattern.test(caught.message),
+      `${label}: message "${caught.message}" did not match ${expectedPattern}`,
+    );
+  };
+
+  expectDslError(
+    `catalog bad "Bad CSV" {\n  row "a,1"\n}`,
+    2,
+    /headers/,
+    "catalog row without headers",
+  );
+  expectDslError(
+    `catalog unclosed "Unclosed" {\n  csv """\n    a,b\n    1,2\n}`,
+    2,
+    /Unclosed csv/,
+    "unclosed triple-quoted CSV",
+  );
+  expectDslError(
+    `blueprint bp "Bad Preset" {\n  preset spaceship\n}`,
+    2,
+    /Invalid blueprint preset/,
+    "invalid blueprint preset",
+  );
+  expectDslError(
+    `blueprint bp "Bad Poly" {\n  polygon p1 "Tri" x 0 y 0 points [(0, 0), (10, 0)]\n}`,
+    2,
+    /3 to 64 vertices/,
+    "polygon with < 3 vertices",
+  );
+  expectDslError(
+    `blueprint bp "Missing Env" {\n  rect r1 "Box" x 0 y 0 width 10 height 10\n  clearance c1 "Fit" r1 <-> envelope min 2\n}`,
+    3,
+    /no envelope is defined/,
+    "clearance targeting missing envelope",
+  );
+  expectDslError(
+    `ode th "Bad ODE" {\n  state t1 "T1" unit "°C" init 25\n  phase p1 "P1" duration 10 {\n    rate t1 1 clamp 100..50\n  }\n}`,
+    4,
+    /cannot exceed/,
+    "ode inverted clamp range",
+  );
+  expectDslError(
+    `ode th "Unknown State" {\n  state t1 "T1" unit "°C" init 25\n  phase p1 "P1" duration 10 {\n    couple t1 += 0.1 * ghost\n  }\n}`,
+    4,
+    /unknown source state "ghost"/,
+    "ode coupling unknown source state",
+  );
+  expectDslError(
+    `ode th "Bad Export" {\n  state t1 "T1" unit "°C" init 25\n  phase p1 "P1" duration 10 {\n    rate t1 1\n  }\n  export t1.median -> @x\n}`,
+    6,
+    /Invalid export metric/,
+    "ode invalid export metric",
+  );
+  expectDslError(
+    `bom b1 "Missing Obj" {\n  use motors { "mass" -> @m }\n}`,
+    1,
+    /requires an "objective/,
+    "bom missing objective",
+  );
+  expectDslError(
+    `bom b1 "Bad Max" {\n  objective min @cost\n  use motors { "mass" -> @m }\n  max_combos 99999\n}`,
+    4,
+    /<= 10000/,
+    "bom max_combos out of range",
+  );
+}
+
+// ============================================================================
+// 7. LOSSLESS ROUND-TRIP: 2D CAD `blueprint` (ROTATED RECT + POLYGON + ENVELOPE + PRESETS)
+// ============================================================================
+{
+  const bpDsl = `
+workspace "2D CAD Packaging Round-Trip"
+
+input w_mod = 40 mm
+input h_mod = 30 mm
+input rot_deg = 15
+input r_fan = 12 mm
+input gap_min = 4 mm
+input b_beam = 80 mm
+input h_beam = 120 mm
+input sf_beam = 2.4
+input a_disk = 1.6 m^2
+input b_wing = 2.8 m
+input m_gross = 18 kg
+input m_pay = 4 kg
+
+blueprint pkg "Module Packaging" {
+  preset parametric
+  unit "mm" scale 1000
+  envelope width 130 height 100 "Chassis"
+  rect mod "Power Module" x -22 y 0 width @w_mod height @h_mod rot @rot_deg role part color "#38bdf8" drag width @w_mod
+  circle fan "Blower" x -22 y 34 radius @r_fan role keepout color "#10b981"
+  polygon baffle "Polygon Baffle" x 36 y 0 rot 10 points [(-10, -15), (10, -10), (10, 10), (-10, 15)] role obstacle color "#f59e0b"
+  clearance clr-mod-baffle "Module to Baffle" mod <-> baffle min 5
+  clearance clr-mod-env "Module in Chassis" mod <-> envelope min @gap_min
+}
+
+blueprint spar "Main Spar" {
+  preset beam-section
+  width @b_beam
+  height @h_beam
+  safety_factor @sf_beam
+  wall_fraction 0.12
+}
+
+blueprint airframe "Quad Airframe" {
+  preset aircraft-top
+  disk_area @a_disk
+  wingspan @b_wing
+  gross_mass @m_gross
+  payload_mass @m_pay
+  rotors 4
+  fuselage_width 0.35
+  fuselage_length 1.2
+  box_width 2.9
+  box_length 1.8
+  min_clearance 0.05
+}
+`;
+
+  const built1 = buildPageFromDsl(bpDsl);
+  assert.equal(built1.warnings.length, 0, built1.warnings.join("; "));
+  const page1 = built1.session.state;
+
+  const findBpPanel = (page, panelId) => {
+    for (const r of page.regions) {
+      const p = r.liveView?.panels.find(
+        (panel) => panel.kind === "blueprint" && panel.id === panelId,
+      );
+      if (p && p.kind === "blueprint") return p.blueprint;
+    }
+    return null;
+  };
+
+  const pkgSpec1 = findBpPanel(page1, "pkg");
+  const sparSpec1 = findBpPanel(page1, "spar");
+  const airSpec1 = findBpPanel(page1, "airframe");
+  assert(pkgSpec1 && sparSpec1 && airSpec1, "Expected all 3 blueprint panels");
+
+  const pkgEval1 = evaluateBlueprint(page1, pkgSpec1);
+  const sparEval1 = evaluateBlueprint(page1, sparSpec1);
+  const airEval1 = evaluateBlueprint(page1, airSpec1);
+  assert.equal(pkgEval1.pass, true, "Parametric blueprint should pass");
+  assert.equal(pkgEval1.parametric.shapes.length, 3);
+  assert.equal(pkgEval1.parametric.clearances.length, 2);
+  assert(pkgEval1.parametric.clearances[0].gap > 5);
+  assert(pkgEval1.parametric.clearances[1].gap > 4);
+
+  const exported1 = exportPageToDsl(page1);
+  assert(
+    !/region-[0-9a-f]{8}-/i.test(exported1),
+    "Exported DSL must use @symbols, not opaque UUIDs",
+  );
+  assert(exported1.includes("width @w_mod height @h_mod rot @rot_deg"));
+  assert(exported1.includes("drag width @w_mod"));
+  assert(
+    exported1.includes("points [(-10, -15), (10, -10), (10, 10), (-10, 15)]"),
+  );
+  assert(exported1.includes("mod <-> envelope min @gap_min"));
+
+  const built2 = buildPageFromDsl(exported1);
+  assert.equal(built2.warnings.length, 0, built2.warnings.join("; "));
+  const page2 = built2.session.state;
+  const exported2 = exportPageToDsl(page2);
+  assert.equal(
+    exported1,
+    exported2,
+    "Blueprint DSL export must be byte-for-byte deterministic",
+  );
+
+  const pkgEval2 = evaluateBlueprint(page2, findBpPanel(page2, "pkg"));
+  const sparEval2 = evaluateBlueprint(page2, findBpPanel(page2, "spar"));
+  const airEval2 = evaluateBlueprint(page2, findBpPanel(page2, "airframe"));
+
+  assert.equal(pkgEval2.pass, pkgEval1.pass);
+  for (let i = 0; i < pkgEval1.parametric.clearances.length; i++) {
+    const c1 = pkgEval1.parametric.clearances[i];
+    const c2 = pkgEval2.parametric.clearances[i];
+    assert.equal(c2.id, c1.id);
+    assert.equal(c2.pass, c1.pass);
+    assert(Math.abs(c2.gap - c1.gap) < 1e-9);
+    assert(Math.abs(c2.minGap - c1.minGap) < 1e-9);
+  }
+  assert(
+    Math.abs(
+      sparEval2.beam.momentOfInertiaMm4 - sparEval1.beam.momentOfInertiaMm4,
+    ) < 1e-9,
+  );
+  assert(
+    Math.abs(airEval2.aircraft.rotorGapM - airEval1.aircraft.rotorGapM) < 1e-9,
+  );
+}
+
+// ============================================================================
+// 8. LOSSLESS ROUND-TRIP: COUPLED 2-STATE `ode` WITH `couple`, `clamp`, AND `export`
+// ============================================================================
+{
+  const odeDsl = `
+workspace "Coupled Thermal ODE Round-Trip"
+
+input q_boost = 2.4
+input k_couple = 0.025
+input t_boost = 50
+input t_peak_die = 40
+eq t_margin = 130 - t_peak_die
+check t_peak_die <= 130
+
+ode thermal_sim "Coupled Thermal Transient" {
+  state tdie "Die Temp" unit "°C" init 35 min 0 max 130 color "#f59e0b"
+  state tcase "Case Temp" unit "°C" init 28 min 0 max 95 color "#38bdf8"
+
+  phase boost "Peak Pulse" duration @t_boost {
+    rate tdie @q_boost scale 1.1 decay 0.03 eq 25 step 2 clamp 20..125
+    couple tdie += -0.015 * tcase
+    rate tcase 0.1 decay 0.02 eq 25 clamp 20..100
+    couple tcase += @k_couple * tdie
+    couple tcase += -0.00005 * tcase^2
+  }
+
+  phase cooldown "Passive Cooldown" duration 80 {
+    rate tdie 0 decay 0.05 eq 25 clamp 20..125
+    couple tdie += 0.01 * tcase
+    rate tcase 0 decay 0.03 eq 25 clamp 20..100
+    couple tcase += 0.015 * tdie
+  }
+
+  export tdie.max -> @t_peak_die
+}
+`;
+
+  const built1 = buildPageFromDsl(odeDsl);
+  assert.equal(built1.warnings.length, 0, built1.warnings.join("; "));
+  const page1 = built1.session.state;
+
+  const findOdeSpec = (page) => {
+    for (const r of page.regions) {
+      const p = r.liveView?.panels.find(
+        (panel) =>
+          panel.kind === "mission" && panel.mission.mode === "state-space",
+      );
+      if (p && p.kind === "mission") return p.mission;
+    }
+    return null;
+  };
+
+  const odeSpec1 = findOdeSpec(page1);
+  assert(odeSpec1, "Expected state-space ODE panel");
+  const eval1 = evaluateMissionProfile(page1, odeSpec1);
+  assert.equal(eval1.mode, "state-space");
+  assert.equal(eval1.stateSpace.states.length, 2);
+  assert.equal(eval1.stateSpace.phases.length, 2);
+  assert.equal(eval1.exportValues.length, 1);
+
+  const die1 = eval1.stateSpace.states.find((s) => s.id === "tdie");
+  const case1 = eval1.stateSpace.states.find((s) => s.id === "tcase");
+  assert(die1.max > 70 && die1.max <= 125, `Unexpected die peak: ${die1.max}`);
+  assert(case1.max > 35, `Coupled case temp should rise, got ${case1.max}`);
+
+  // Verify live ODE export feedback into worksheet projection!
+  const proj1 = project(page1, "original");
+  const fedPeak1 = proj1.solved.values.get("t_peak_die").value;
+  assert(
+    Math.abs(fedPeak1 - die1.max) < 1e-6,
+    `ODE export feedback should feed t_peak_die=${die1.max}, got ${fedPeak1}`,
+  );
+  assert(
+    Math.abs(proj1.solved.values.get("t_margin").value - (130 - die1.max)) <
+      1e-6,
+  );
+
+  // Round-trip: export -> rebuild -> re-export -> evaluate
+  const exported1 = exportPageToDsl(page1);
+  assert(
+    !/region-[0-9a-f]{8}-/i.test(exported1),
+    "Exported ODE DSL must use @symbols, not opaque UUIDs",
+  );
+  assert(exported1.includes("export tdie.max -> @t_peak_die"));
+  assert(exported1.includes("couple tcase += @k_couple * tdie"));
+  assert(exported1.includes("couple tcase += -0.00005 * tcase^2"));
+  assert(exported1.includes("clamp 20..125"));
+
+  const built2 = buildPageFromDsl(exported1);
+  assert.equal(built2.warnings.length, 0, built2.warnings.join("; "));
+  const page2 = built2.session.state;
+  const exported2 = exportPageToDsl(page2);
+  assert.equal(
+    exported1,
+    exported2,
+    "ODE DSL export must be byte-for-byte deterministic",
+  );
+
+  const eval2 = evaluateMissionProfile(page2, findOdeSpec(page2));
+  assert.equal(eval2.pass, eval1.pass);
+  for (let i = 0; i < eval1.stateSpace.states.length; i++) {
+    const s1 = eval1.stateSpace.states[i];
+    const s2 = eval2.stateSpace.states[i];
+    assert.equal(s2.id, s1.id);
+    assert.equal(s2.pass, s1.pass);
+    assert(Math.abs(s2.min - s1.min) < 1e-9);
+    assert(Math.abs(s2.max - s1.max) < 1e-9);
+    assert(Math.abs(s2.end - s1.end) < 1e-9);
+    assert(Math.abs(s2.delta - s1.delta) < 1e-9);
+  }
+  const proj2 = project(page2, "original");
+  assert(
+    Math.abs(proj2.solved.values.get("t_peak_die").value - fedPeak1) < 1e-9,
+  );
+}
+
+// ============================================================================
+// 9. LOSSLESS ROUND-TRIP: MULTI-CATALOG `catalog` + `bom` SYNTHESIZER
+// ============================================================================
+{
+  const bomDsl = `
+workspace "Multi-Catalog BOM Round-Trip"
+
+input m_motor = 0.5 kg
+input p_motor = 400 W
+input c_motor = 100
+input m_batt = 0.8 kg
+input e_batt = 120 Wh
+input c_batt = 110
+input w_fin = 50 mm
+
+eq mass_total = m_motor + m_batt + 0.004 (kg/mm) * w_fin @unit(kg)
+eq cost_total = c_motor + c_batt + 0.4 * (w_fin / (1 mm))
+eq t_endurance = e_batt / p_motor @unit(min)
+eq t_rise = 0.08 * (p_motor / (1 W)) * (50 mm / w_fin)
+
+check mass_total <= 1.8 kg
+check t_endurance >= 18 min
+check t_rise <= 38
+
+catalog motors "Drive Motors" {
+  csv """
+    model,mass_kg,power_w,cost_usd
+    M100,0.42,320,85
+    M200,0.58,410,115
+    M300,0.75,540,160
+  """
+}
+
+catalog batteries "Battery Packs" {
+  headers "pack", "mass_kg", "energy_wh", "cost_usd"
+  row "B120", "0.65", "110", "95"
+  row "B180", "0.92", "175", "145"
+  row "B240", "1.25", "240", "210"
+}
+
+bom propulsion_bom "Propulsion BOM Synthesizer" {
+  objective min @cost_total
+  secondary min @mass_total
+  use motors label "model" { "mass_kg" -> @m_motor, "power_w" -> @p_motor, "cost_usd" -> @c_motor }
+  use batteries label "pack" {
+    "mass_kg" -> @m_batt
+    "energy_wh" -> @e_batt
+    "cost_usd" -> @c_batt
+  }
+  continuous @w_fin
+  require @mass_total, @t_endurance, @t_rise
+  max_combos 500
+  live_constraints true
+  optimize_continuous true
+}
+`;
+
+  const built1 = buildPageFromDsl(bomDsl);
+  assert.equal(built1.warnings.length, 0, built1.warnings.join("; "));
+  const page1 = built1.session.state;
+
+  const findBomSpec = (page) => {
+    for (const r of page.regions) {
+      const p = r.liveView?.panels.find(
+        (panel) => panel.kind === "synthesizer",
+      );
+      if (p && p.kind === "synthesizer") return p.synthesizer;
+    }
+    return null;
+  };
+
+  const bomSpec1 = findBomSpec(page1);
+  assert(bomSpec1, "Expected synthesizer BOM panel");
+  const eval1 = evaluateCatalogSynthesizer(page1, bomSpec1);
+  assert.equal(eval1.totalCombos, 9);
+  assert(eval1.feasibleCount > 0, "Expected feasible BOM combinations");
+  assert(eval1.paretoCount > 0, "Expected Pareto-optimal BOM combinations");
+  assert(eval1.best && eval1.best.pass, "Expected passing best BOM");
+
+  // Export -> rebuild -> re-export -> evaluate
+  const exported1 = exportPageToDsl(page1);
+  assert(
+    !/region-[0-9a-f]{8}-/i.test(exported1),
+    "Exported BOM DSL must use catalog slugs and @symbols, not opaque UUIDs",
+  );
+  assert(exported1.includes('catalog drive_motors "Drive Motors"'));
+  assert(exported1.includes('catalog battery_packs "Battery Packs"'));
+  assert(exported1.includes('use drive_motors label "model"'));
+  assert(exported1.includes("objective min @cost_total"));
+  assert(exported1.includes("require @mass_total, @t_endurance, @t_rise"));
+
+  const built2 = buildPageFromDsl(exported1);
+  assert.equal(built2.warnings.length, 0, built2.warnings.join("; "));
+  const page2 = built2.session.state;
+  const exported2 = exportPageToDsl(page2);
+  assert.equal(
+    exported1,
+    exported2,
+    "Catalog + BOM DSL export must be byte-for-byte deterministic",
+  );
+
+  const eval2 = evaluateCatalogSynthesizer(page2, findBomSpec(page2));
+  assert.equal(eval2.totalCombos, eval1.totalCombos);
+  assert.equal(eval2.feasibleCount, eval1.feasibleCount);
+  assert.equal(eval2.paretoCount, eval1.paretoCount);
+  assert.equal(eval2.best.label, eval1.best.label);
+  assert(Math.abs(eval2.best.objective - eval1.best.objective) < 1e-9);
+  assert(Math.abs(eval2.best.secondary - eval1.best.secondary) < 1e-9);
+  assert.equal(eval2.rows.length, eval1.rows.length);
+  for (let i = 0; i < eval1.rows.length; i++) {
+    assert.equal(eval2.rows[i].label, eval1.rows[i].label);
+    assert.equal(eval2.rows[i].pass, eval1.rows[i].pass);
+    assert.equal(eval2.rows[i].pareto, eval1.rows[i].pareto);
+    assert(Math.abs(eval2.rows[i].objective - eval1.rows[i].objective) < 1e-9);
+  }
+}
+
+// ============================================================================
+// 10. `applyDslPatch` FOR BLUEPRINT, ODE, CATALOG & BOM WITH ATOMIC UNDO
+// ============================================================================
+{
+  const baseDsl = `
+workspace "Multi-Domain Patch Test"
+
+input w_box = 40 mm
+input h_box = 30 mm
+input m_part = 0.5 kg
+input c_part = 100
+eq total_cost = c_part + 20 * (m_part / (1 kg))
+check m_part <= 1.0 kg
+
+catalog parts "Parts Catalog" {
+  csv """
+    sku,mass_kg,cost_usd
+    P1,0.8,90
+    P2,0.4,130
+  """
+}
+
+blueprint layout "Enclosure Layout" {
+  preset parametric
+  unit "mm" scale 1000
+  envelope width 100 height 80 "Box"
+  rect unit "Unit" x 0 y 0 width @w_box height @h_box role part
+  clearance fit "Wall Clearance" unit <-> envelope min 10
+}
+
+ode transient "Thermal Step" {
+  state temp "Temp" unit "°C" init 25 max 100
+  phase run "Active" duration 20 {
+    rate temp 2.0 decay 0.01 eq 25
+  }
+}
+
+bom part_bom "Part Selection" {
+  objective min @total_cost
+  use parts label "sku" { "mass_kg" -> @m_part, "cost_usd" -> @c_part }
+}
+`;
+
+  const { session, symbols } = buildPageFromDsl(baseDsl);
+  const plotId = session.addPlot(symbols.total_cost, symbols.m_part);
+
+  const getPanel = (page, kind) => {
+    for (const r of page.regions) {
+      const p = r.liveView?.panels.find((panel) => panel.kind === kind);
+      if (p) return { regionId: r.id, panel: p };
+    }
+    return null;
+  };
+
+  const bpBefore = getPanel(session.state, "blueprint");
+  const odeBefore = getPanel(session.state, "mission");
+  const bomBefore = getPanel(session.state, "synthesizer");
+
+  const bpEvalBefore = evaluateBlueprint(
+    session.state,
+    bpBefore.panel.blueprint,
+  );
+  const odeEvalBefore = evaluateMissionProfile(
+    session.state,
+    odeBefore.panel.mission,
+  );
+  const bomEvalBefore = evaluateCatalogSynthesizer(
+    session.state,
+    bomBefore.panel.synthesizer,
+  );
+  assert.equal(bpEvalBefore.pass, true); // wall gap = 25 mm >= 10 mm
+  const peakTempBefore = odeEvalBefore.stateSpace.states[0].max;
+  assert.equal(bomEvalBefore.best.label, "P1");
+  assert.equal(bomEvalBefore.totalCombos, 2);
+
+  // Patch blueprint clearance min 10 -> 30 (fails 25 mm wall gap),
+  // ODE phase duration 20 -> 60 (higher peak temp),
+  // and Parts Catalog adding cheaper/lighter P3 (auto-remaps BOM synthesizer)!
+  const patchRes = applyDslPatch(
+    session,
+    `
+catalog parts "Parts Catalog" {
+  csv """
+    sku,mass_kg,cost_usd
+    P1,0.8,90
+    P2,0.4,130
+    P3,0.3,60
+  """
+}
+
+blueprint layout "Enclosure Layout" {
+  preset parametric
+  unit "mm" scale 1000
+  envelope width 100 height 80 "Box"
+  rect unit "Unit" x 0 y 0 width @w_box height @h_box role part
+  clearance fit "Wall Clearance" unit <-> envelope min 30
+}
+
+ode transient "Thermal Step" {
+  state temp "Temp" unit "°C" init 25 max 100
+  phase run "Active" duration 60 {
+    rate temp 2.0 decay 0.01 eq 25
+  }
+}
+`,
+  );
+
+  assert(patchRes.updated.includes("catalog:parts"));
+  assert(patchRes.updated.includes("blueprint:layout"));
+  assert(patchRes.updated.includes("ode:transient"));
+
+  // Existing liveView region IDs and plot are preserved!
+  const bpAfter = getPanel(session.state, "blueprint");
+  const odeAfter = getPanel(session.state, "mission");
+  const bomAfter = getPanel(session.state, "synthesizer");
+  assert.equal(bpAfter.regionId, bpBefore.regionId);
+  assert.equal(odeAfter.regionId, odeBefore.regionId);
+  assert.equal(bomAfter.regionId, bomBefore.regionId);
+  assert.equal(session.state.plots.length, 1);
+  assert.equal(session.state.plots[0].id, plotId);
+
+  // Physics updated cleanly!
+  const bpEvalAfter = evaluateBlueprint(session.state, bpAfter.panel.blueprint);
+  const odeEvalAfter = evaluateMissionProfile(
+    session.state,
+    odeAfter.panel.mission,
+  );
+  const bomEvalAfter = evaluateCatalogSynthesizer(
+    session.state,
+    bomAfter.panel.synthesizer,
+  );
+  assert.equal(bpEvalAfter.pass, false); // 25 mm < 30 mm min gap
+  assert(
+    odeEvalAfter.stateSpace.states[0].max > peakTempBefore + 20,
+    "Longer phase duration should raise peak temp",
+  );
+  assert.equal(bomEvalAfter.totalCombos, 3);
+  assert.equal(bomEvalAfter.best.label, "P3");
+
+  // Single atomic Undo reverts blueprint clearance, ODE duration, and catalog + BOM remapping!
+  session.undo();
+  const bpUndone = getPanel(session.state, "blueprint");
+  const odeUndone = getPanel(session.state, "mission");
+  const bomUndone = getPanel(session.state, "synthesizer");
+  const bpEvalUndone = evaluateBlueprint(
+    session.state,
+    bpUndone.panel.blueprint,
+  );
+  const odeEvalUndone = evaluateMissionProfile(
+    session.state,
+    odeUndone.panel.mission,
+  );
+  const bomEvalUndone = evaluateCatalogSynthesizer(
+    session.state,
+    bomUndone.panel.synthesizer,
+  );
+  assert.equal(bpEvalUndone.pass, true);
+  assert(
+    Math.abs(odeEvalUndone.stateSpace.states[0].max - peakTempBefore) < 1e-9,
+  );
+  assert.equal(bomEvalUndone.totalCombos, 2);
+  assert.equal(bomEvalUndone.best.label, "P1");
+}
+
+// ============================================================================
+// 11. LOSSLESS ROUND-TRIP & PATCHING: REACTIVE `external` COMPUTE NODE BLOCK
+// ============================================================================
+{
+  const expectDslError = (source, expectedLine, expectedPattern, label) => {
+    let caught;
+    try {
+      parseSystemDsl(source);
+    } catch (err) {
+      caught = err;
+    }
+    assert(
+      caught instanceof SystemDslError,
+      `${label}: expected SystemDslError, got ${caught}`,
+    );
+    assert.equal(
+      caught.line,
+      expectedLine,
+      `${label}: expected line ${expectedLine}, got ${caught.line} (${caught.message})`,
+    );
+    assert(
+      expectedPattern.test(caught.message),
+      `${label}: message "${caught.message}" did not match ${expectedPattern}`,
+    );
+  };
+
+  // Strict line-numbered parser diagnostics for `external` blocks
+  expectDslError(
+    `external isa "ISA" {\n  in altitude = @h\n}`,
+    1,
+    /requires an 'adapter/,
+    "external missing adapter",
+  );
+  expectDslError(
+    `external isa "ISA" {\n  adapter "atmosphere.isa" version "1.0.0"\n  adapter "other" version "1.0.0"\n}`,
+    3,
+    /Duplicate "adapter"/,
+    "external duplicate adapter",
+  );
+  expectDslError(
+    `external isa "ISA" {\n  adapter "atmosphere.isa" version "1.0.0"\n  in altitude = @h\n  in altitude = @h2\n}`,
+    4,
+    /Duplicate input port/,
+    "external duplicate input port",
+  );
+  expectDslError(
+    `external isa "ISA" {\n  adapter "atmosphere.isa" version "1.0.0"\n  out density = @rho\n}`,
+    3,
+    /Invalid external output binding/,
+    "external output using = instead of ->",
+  );
+  expectDslError(
+    `external isa "ISA" {\n  adapter "atmosphere.isa" version "1.0.0"\n  opt fluid = not_json\n}`,
+    3,
+    /Invalid JSON value/,
+    "external invalid JSON option",
+  );
+  expectDslError(
+    `external isa "ISA" {\n  adapter "atmosphere.isa" version "1.0.0"\n`,
+    1,
+    /Unclosed external block/,
+    "external unclosed block",
+  );
+
+  // Lossless round-trip: build -> verify uncomputed (never auto-executes!) -> export -> rebuild -> re-export
+  const extDsl = `
+workspace "ISA Atmosphere External Node"
+
+input h_cruise = 11000 m
+input rho_air = 1.225 kg/m^3
+input p_air = 101325 Pa
+input v_tas = 220 m/s
+eq q_dyn = 0.5 * rho_air * v_tas^2 @unit(Pa)
+check q_dyn <= 35000 Pa
+
+external isa_node "ISA Atmosphere" {
+  adapter "atmosphere.isa" version "1.0.0"
+  in altitude = @h_cruise
+  out density -> @rho_air
+  out pressure -> @p_air
+  opt fluid = "Air"
+  opt tol = 0.0001
+}
+`;
+
+  const built1 = buildPageFromDsl(extDsl);
+  assert.equal(built1.warnings.length, 0, built1.warnings.join("; "));
+  const page1 = built1.session.state;
+
+  const findExternalPanel = (page) => {
+    for (const r of page.regions) {
+      const p = r.liveView?.panels.find((panel) => panel.kind === "external");
+      if (p && p.kind === "external") return { regionId: r.id, panel: p };
+    }
+    return null;
+  };
+
+  const ext1 = findExternalPanel(page1);
+  assert(ext1, "Expected external LivePanel");
+  assert.equal(ext1.panel.id, "isa_node");
+  assert.equal(ext1.panel.external.adapterId, "atmosphere.isa");
+  assert.equal(ext1.panel.external.adapterVersion, "1.0.0");
+  assert.equal(ext1.panel.external.cachedReceipt, undefined);
+  assert.deepEqual(ext1.panel.external.options, {
+    fluid: "Air",
+    tol: 0.0001,
+  });
+
+  // Trust boundary: MUST start as uncomputed (never auto-executes on build!)
+  const status1 = evaluateExternalNodeStatus(page1, ext1.panel.external);
+  assert.equal(status1.state, "uncomputed");
+  assert.equal(status1.resolvedInputs.altitude, 11000);
+
+  // Verify agent-facing LiveView inspection & directional canvasRelations dataflow
+  const inspected = inspectLiveView(
+    page1,
+    ext1.regionId,
+    "isa_node",
+    undefined,
+    0,
+    20,
+  );
+  assert.equal(inspected.external.adapterId, "atmosphere.isa");
+  assert.equal(inspected.external.status, "uncomputed");
+  assert.equal(inspected.external.executionRequiresHumanApproval, true);
+  assert.equal(inspected.external.inputBindings.altitude.symbol, "h_cruise");
+  assert.equal(inspected.external.outputBindings.density.symbol, "rho_air");
+  assert.equal(inspected.external.outputBindings.pressure.symbol, "p_air");
+
+  const rels = canvasRelations(page1)(ext1.regionId);
+  assert(
+    rels.some((r) => r.id === built1.symbols.h_cruise && r.role === "source"),
+    "External node input binding should appear as upstream source",
+  );
+  assert(
+    rels.some((r) => r.id === built1.symbols.rho_air && r.role === "dependent"),
+    "External node output binding should appear as downstream dependent",
+  );
+  assert(
+    rels.some((r) => r.id === built1.symbols.q_dyn && r.role === "dependent"),
+    "Downstream equation consuming bound output should appear as dependent",
+  );
+
+  // Export uses @sym names (zero UUIDs) and is byte-for-byte deterministic
+  const exported1 = exportPageToDsl(page1);
+  assert(
+    !/region-[0-9a-f]{8}-/i.test(exported1),
+    "Exported external DSL must use @symbols, not opaque UUIDs",
+  );
+  assert(exported1.includes('external isa_node "ISA Atmosphere" {'));
+  assert(exported1.includes('adapter "atmosphere.isa" version "1.0.0"'));
+  assert(exported1.includes("in altitude = @h_cruise"));
+  assert(exported1.includes("out density -> @rho_air"));
+  assert(exported1.includes("out pressure -> @p_air"));
+  assert(exported1.includes('opt fluid = "Air"'));
+  assert(exported1.includes("opt tol = 0.0001"));
+
+  const built2 = buildPageFromDsl(exported1);
+  assert.equal(built2.warnings.length, 0, built2.warnings.join("; "));
+  const exported2 = exportPageToDsl(built2.session.state);
+  assert.equal(
+    exported1,
+    exported2,
+    "External DSL export must be byte-for-byte deterministic",
+  );
+
+  // Patching preserves regionId and cachedReceipt when declarative spec is unchanged,
+  // clears receipt and updates cleanly when options/version change, and Undo reverts atomically!
+  const session = built1.session;
+  const lvBefore = session.state.regions.find(
+    (r) => r.id === ext1.regionId,
+  ).liveView;
+  session.setLiveView(ext1.regionId, {
+    ...lvBefore,
+    panels: [
+      {
+        ...ext1.panel,
+        external: {
+          ...ext1.panel.external,
+          cachedReceipt: {
+            requestKey: status1.currentKey,
+            adapterDigest: "a".repeat(64),
+            outputs: { density: 0.363918, pressure: 22632.06 },
+            executedAt: "2026-01-01T00:00:00.000Z",
+            elapsedMs: 0.4,
+          },
+        },
+      },
+    ],
+  });
+
+  // Unchanged external block patch preserves cachedReceipt
+  const noopPatch = applyDslPatch(
+    session,
+    `
+external isa_node "ISA Atmosphere" {
+  adapter "atmosphere.isa" version "1.0.0"
+  in altitude = @h_cruise
+  out density -> @rho_air
+  out pressure -> @p_air
+  opt fluid = "Air"
+  opt tol = 0.0001
+}
+`,
+  );
+  assert.equal(noopPatch.updated.length, 0);
+  assert.equal(noopPatch.unchanged, 1);
+  assert(
+    findExternalPanel(session.state).panel.external.cachedReceipt,
+    "Unchanged external patch should preserve cachedReceipt",
+  );
+
+  // Updating option updates in-place (same LiveView regionId) and clears stale receipt
+  const updatePatch = applyDslPatch(
+    session,
+    `
+external isa_node "ISA Atmosphere" {
+  adapter "atmosphere.isa" version "1.1.0"
+  in altitude = @h_cruise
+  out density -> @rho_air
+  out pressure -> @p_air
+  opt fluid = "DryAir"
+}
+`,
+  );
+  assert(updatePatch.updated.includes("external:isa_node"));
+  const extUpdated = findExternalPanel(session.state);
+  assert.equal(extUpdated.regionId, ext1.regionId);
+  assert.equal(extUpdated.panel.external.adapterVersion, "1.1.0");
+  assert.deepEqual(extUpdated.panel.external.options, { fluid: "DryAir" });
+  assert.equal(extUpdated.panel.external.cachedReceipt, undefined);
+  assert.equal(
+    evaluateExternalNodeStatus(session.state, extUpdated.panel.external).state,
+    "uncomputed",
+  );
+
+  // Undo restores previous version + cachedReceipt atomically
+  session.undo();
+  const extUndone = findExternalPanel(session.state);
+  assert.equal(extUndone.panel.external.adapterVersion, "1.0.0");
+  assert.equal(
+    evaluateExternalNodeStatus(session.state, extUndone.panel.external).state,
+    "current",
+  );
 }
 
 console.log("system-dsl and scoped-instances checks passed");

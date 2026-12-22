@@ -1,10 +1,16 @@
 /** Canonical, deterministic exporter from a Manifold Page to Declarative System DSL. */
+import type { CatalogSynthesizerSpec } from "./catalogSynthesizer.ts";
+import { readCsv } from "./dataSources.ts";
 import type { Page, Point, Region } from "./document.ts";
+import type { ExternalComputeNodeSpec } from "./externalCompute.ts";
+import type { MissionProfileSpec } from "./missionProfile.ts";
 import { modelContents, modelParent, type NestedModel } from "./models.ts";
 import { positions } from "./pageLayout.ts";
+import type { BlueprintSpec } from "./parametricBlueprint.ts";
 import {
   DSL_IDENT_RE,
   escapeDslString,
+  formatCsvCell,
   isExportableRegion,
   normalizeMathText,
   slugifyId,
@@ -22,6 +28,23 @@ const UUID_MODEL_RE =
   /^model-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UUID_CLOSURE_RE =
   /^closure-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_ANY_RE =
+  /^(?:[a-z]+-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function panelSlugBase(
+  panelId: string,
+  title: string,
+  fallback: string,
+): string {
+  if (!UUID_ANY_RE.test(panelId) && DSL_IDENT_RE.test(panelId)) {
+    return panelId;
+  }
+  return slugifyId(title, fallback);
+}
+
+function formatDslNum(n: number): string {
+  return String(Object.is(n, -0) ? 0 : n);
+}
 
 function modelSlugForExport(
   model: NestedModel,
@@ -146,6 +169,37 @@ export function exportPageToDsl(
       return `${modelSlug.get(parentId)}.${stmt.name}`;
     }
     return rid;
+  };
+
+  const atSymbolRef = (rid: string): string => `@${regionSymbolRef(rid)}`;
+
+  const constraintSymbolRef = (rid: string): string => {
+    const stmt = proj.statements.get(rid);
+    if (!stmt || stmt.relation === "=") return `@${rid}`;
+    const allMatching = origRegions.filter((r) => {
+      const s = proj.statements.get(r.id);
+      return s && s.relation !== "=" && s.name === stmt.name;
+    });
+    if (allMatching.length === 1) return `@${stmt.name}`;
+    const parentId = modelParent(page, rid);
+    if (parentId && modelSlug.has(parentId)) {
+      const inParent = allMatching.filter(
+        (r) => modelParent(page, r.id) === parentId,
+      );
+      if (inParent.length === 1) {
+        return `@${modelSlug.get(parentId)}.${stmt.name}`;
+      }
+    }
+    return `@${rid}`;
+  };
+
+  const formatValOrRef = (
+    id: string | undefined,
+    num: number | undefined,
+  ): string | undefined => {
+    if (id !== undefined) return atSymbolRef(id);
+    if (num !== undefined) return formatDslNum(num);
+    return undefined;
   };
 
   const compareBySymbolText = (a: Region, b: Region) =>
@@ -417,6 +471,456 @@ export function exportPageToDsl(
       [
         `closure ${slug}${namePart}${disabledPart}${ann} {`,
         `  guess ${regionSymbolRef(loop.inputId)} -> target ${regionSymbolRef(loop.targetId)}${optTail}`,
+        "}",
+      ].join("\n"),
+    );
+  }
+
+  // Embedded CSV catalogs (`region.data`)
+  const csvRegions = origRegions
+    .filter(
+      (r): r is Region & { data: NonNullable<Region["data"]> } => !!r.data,
+    )
+    .sort(
+      (a, b) =>
+        slugifyId(a.data.name, "catalog").localeCompare(
+          slugifyId(b.data.name, "catalog"),
+        ) ||
+        a.data.name.localeCompare(b.data.name) ||
+        a.id.localeCompare(b.id),
+    );
+  const usedCatalogSlugs = new Set<string>();
+  const catalogSlugById = new Map<string, string>();
+  for (const r of csvRegions) {
+    const slug = uniqueSlug(
+      slugifyId(r.data.name, "catalog"),
+      usedCatalogSlugs,
+    );
+    catalogSlugById.set(r.id, slug);
+    const table = readCsv(r.data);
+    const ann = formatAnnotations(undefined, r.id, pos[r.id], options);
+    const allCells = [table.headers, ...table.rows];
+    const canTripleQuote =
+      allCells.every((row) =>
+        row.every((c) => !/[\r\n]/.test(c) && !c.includes('"""')),
+      ) && allCells.every((row) => !/^\s/.test(formatCsvCell(row[0] ?? "")));
+
+    if (canTripleQuote) {
+      const csvLines = [
+        table.headers.map(formatCsvCell).join(","),
+        ...table.rows.map((row) => row.map(formatCsvCell).join(",")),
+      ];
+      sections.push(
+        [
+          `catalog ${slug} ${escapeDslString(r.data.name)}${ann} {`,
+          '  csv """',
+          ...csvLines.map((l) => `    ${l}`),
+          '  """',
+          "}",
+        ].join("\n"),
+      );
+    } else {
+      sections.push(
+        [
+          `catalog ${slug} ${escapeDslString(r.data.name)}${ann} {`,
+          `  headers ${table.headers.map(escapeDslString).join(", ")}`,
+          ...table.rows.map(
+            (row) => `  row ${row.map(escapeDslString).join(", ")}`,
+          ),
+          "}",
+        ].join("\n"),
+      );
+    }
+  }
+
+  // LiveView multi-domain panels: blueprint, state-space ode, synthesizer bom
+  type PanelEntry<T> = {
+    region: Region;
+    panelId: string;
+    title: string;
+    slugBase: string;
+    spec: T;
+  };
+  const blueprintPanels: PanelEntry<BlueprintSpec>[] = [];
+  const odePanels: PanelEntry<MissionProfileSpec>[] = [];
+  const bomPanels: PanelEntry<CatalogSynthesizerSpec>[] = [];
+  const externalPanels: PanelEntry<ExternalComputeNodeSpec>[] = [];
+
+  for (const r of origRegions) {
+    if (!r.liveView) continue;
+    for (const panel of r.liveView.panels) {
+      const panelTitle = (panel.title ?? r.liveView.title).trim();
+      if (panel.kind === "blueprint") {
+        blueprintPanels.push({
+          region: r,
+          panelId: panel.id,
+          title: panelTitle,
+          slugBase: panelSlugBase(panel.id, panelTitle, "blueprint"),
+          spec: panel.blueprint,
+        });
+      } else if (
+        panel.kind === "mission" &&
+        panel.mission.mode === "state-space"
+      ) {
+        odePanels.push({
+          region: r,
+          panelId: panel.id,
+          title: panelTitle,
+          slugBase: panelSlugBase(panel.id, panelTitle, "ode"),
+          spec: panel.mission,
+        });
+      } else if (panel.kind === "synthesizer") {
+        bomPanels.push({
+          region: r,
+          panelId: panel.id,
+          title: panelTitle,
+          slugBase: panelSlugBase(panel.id, panelTitle, "bom"),
+          spec: panel.synthesizer,
+        });
+      } else if (panel.kind === "external") {
+        externalPanels.push({
+          region: r,
+          panelId: panel.id,
+          title: panelTitle,
+          slugBase: panelSlugBase(panel.id, panelTitle, "external"),
+          spec: panel.external,
+        });
+      }
+    }
+  }
+
+  const sortPanels = <T>(entries: PanelEntry<T>[]) =>
+    entries.sort(
+      (a, b) =>
+        a.slugBase.localeCompare(b.slugBase) ||
+        a.title.localeCompare(b.title) ||
+        a.panelId.localeCompare(b.panelId) ||
+        a.region.id.localeCompare(b.region.id),
+    );
+
+  // Blueprints (2D parametric / aircraft-top / beam-section CAD)
+  const usedBpSlugs = new Set<string>();
+  for (const entry of sortPanels(blueprintPanels)) {
+    const slug = uniqueSlug(entry.slugBase, usedBpSlugs);
+    const ann = formatAnnotations(
+      undefined,
+      entry.region.id,
+      pos[entry.region.id],
+      options,
+    );
+    const spec = entry.spec;
+    const body: string[] = [`  preset ${spec.preset}`];
+
+    if (spec.preset === "parametric") {
+      if (spec.unitLabel !== undefined) {
+        const scalePart =
+          spec.unitScale !== undefined
+            ? ` scale ${formatDslNum(spec.unitScale)}`
+            : "";
+        body.push(`  unit ${escapeDslString(spec.unitLabel)}${scalePart}`);
+      }
+      if (spec.envelope) {
+        const parts = ["envelope"];
+        const w = formatValOrRef(spec.envelope.widthId, spec.envelope.width);
+        const h = formatValOrRef(spec.envelope.heightId, spec.envelope.height);
+        if (w !== undefined) parts.push(`width ${w}`);
+        if (h !== undefined) parts.push(`height ${h}`);
+        if (spec.envelope.label !== undefined) {
+          parts.push(escapeDslString(spec.envelope.label));
+        }
+        body.push(`  ${parts.join(" ")}`);
+      }
+      for (const s of spec.shapes ?? []) {
+        const parts = [s.kind, s.id, escapeDslString(s.label)];
+        const x = formatValOrRef(s.xId, s.x);
+        const y = formatValOrRef(s.yId, s.y);
+        if (x !== undefined) parts.push(`x ${x}`);
+        if (y !== undefined) parts.push(`y ${y}`);
+        if (s.kind === "rect") {
+          const w = formatValOrRef(s.widthId, s.width);
+          const h = formatValOrRef(s.heightId, s.height);
+          if (w !== undefined) parts.push(`width ${w}`);
+          if (h !== undefined) parts.push(`height ${h}`);
+        } else if (s.kind === "circle") {
+          const rad = formatValOrRef(s.radiusId, s.radius);
+          if (rad !== undefined) parts.push(`radius ${rad}`);
+        }
+        if (s.kind !== "circle") {
+          const rot = formatValOrRef(s.rotationDegId, s.rotationDeg);
+          if (rot !== undefined) parts.push(`rot ${rot}`);
+        }
+        if (s.kind === "polygon" && s.points?.length) {
+          const pts = s.points
+            .map((p) => `(${formatDslNum(p.x)}, ${formatDslNum(p.y)})`)
+            .join(", ");
+          parts.push(`points [${pts}]`);
+        }
+        if (s.role !== undefined) parts.push(`role ${s.role}`);
+        if (s.color !== undefined)
+          parts.push(`color ${escapeDslString(s.color)}`);
+        if (s.dragProp !== undefined && s.dragVarId !== undefined) {
+          parts.push(`drag ${s.dragProp} ${atSymbolRef(s.dragVarId)}`);
+        }
+        body.push(`  ${parts.join(" ")}`);
+      }
+      for (const c of spec.clearances ?? []) {
+        const parts = [
+          "clearance",
+          c.id,
+          escapeDslString(c.label),
+          c.aId,
+          "<->",
+          c.bId,
+        ];
+        const minGap = formatValOrRef(c.minGapId, c.minGap);
+        if (minGap !== undefined) parts.push(`min ${minGap}`);
+        body.push(`  ${parts.join(" ")}`);
+      }
+    } else if (spec.preset === "aircraft-top") {
+      if (spec.diskAreaId)
+        body.push(`  disk_area ${atSymbolRef(spec.diskAreaId)}`);
+      if (spec.wingspanId)
+        body.push(`  wingspan ${atSymbolRef(spec.wingspanId)}`);
+      if (spec.wingspanM !== undefined) {
+        body.push(
+          spec.wingspanId
+            ? `  wingspan_m ${formatDslNum(spec.wingspanM)}`
+            : `  wingspan ${formatDslNum(spec.wingspanM)}`,
+        );
+      }
+      if (spec.ldId) body.push(`  ld ${atSymbolRef(spec.ldId)}`);
+      if (spec.grossMassId)
+        body.push(`  gross_mass ${atSymbolRef(spec.grossMassId)}`);
+      if (spec.payloadMassId)
+        body.push(`  payload_mass ${atSymbolRef(spec.payloadMassId)}`);
+      if (spec.rotorCount !== undefined)
+        body.push(`  rotors ${spec.rotorCount}`);
+      if (spec.fuselageWidthM !== undefined)
+        body.push(`  fuselage_width ${formatDslNum(spec.fuselageWidthM)}`);
+      if (spec.fuselageLengthM !== undefined)
+        body.push(`  fuselage_length ${formatDslNum(spec.fuselageLengthM)}`);
+      if (spec.boxWidthM !== undefined)
+        body.push(`  box_width ${formatDslNum(spec.boxWidthM)}`);
+      if (spec.boxLengthM !== undefined)
+        body.push(`  box_length ${formatDslNum(spec.boxLengthM)}`);
+      if (spec.minClearanceM !== undefined)
+        body.push(`  min_clearance ${formatDslNum(spec.minClearanceM)}`);
+    } else if (spec.preset === "beam-section") {
+      if (spec.widthId) body.push(`  width ${atSymbolRef(spec.widthId)}`);
+      if (spec.heightId) body.push(`  height ${atSymbolRef(spec.heightId)}`);
+      if (spec.safetyFactorId)
+        body.push(`  safety_factor ${atSymbolRef(spec.safetyFactorId)}`);
+      if (spec.wallFraction !== undefined)
+        body.push(`  wall_fraction ${formatDslNum(spec.wallFraction)}`);
+    }
+
+    sections.push(
+      [
+        `blueprint ${slug} ${escapeDslString(entry.title)}${ann} {`,
+        ...body,
+        "}",
+      ].join("\n"),
+    );
+  }
+
+  // Coupled State-Space ODEs (`mission` panels with `mode: "state-space"`)
+  const usedOdeSlugs = new Set<string>();
+  for (const entry of sortPanels(odePanels)) {
+    const slug = uniqueSlug(entry.slugBase, usedOdeSlugs);
+    const ann = formatAnnotations(
+      undefined,
+      entry.region.id,
+      pos[entry.region.id],
+      options,
+    );
+    const spec = entry.spec;
+    const body: string[] = [];
+
+    for (const s of spec.states ?? []) {
+      const parts = [
+        "state",
+        s.id,
+        escapeDslString(s.name),
+        `unit ${escapeDslString(s.unit)}`,
+      ];
+      const init = formatValOrRef(s.initialId, s.initial);
+      const min = formatValOrRef(s.minId, s.min);
+      const max = formatValOrRef(s.maxId, s.max);
+      if (init !== undefined) parts.push(`init ${init}`);
+      if (min !== undefined) parts.push(`min ${min}`);
+      if (max !== undefined) parts.push(`max ${max}`);
+      if (s.color !== undefined)
+        parts.push(`color ${escapeDslString(s.color)}`);
+      body.push(`  ${parts.join(" ")}`);
+    }
+
+    const stateOrder = (spec.states ?? []).map((s) => s.id);
+    for (const ph of spec.phases ?? []) {
+      const dur = formatValOrRef(ph.durationId, ph.durationS);
+      const durPart = dur !== undefined ? ` duration ${dur}` : "";
+      body.push(`  phase ${ph.id} ${escapeDslString(ph.name)}${durPart} {`);
+
+      const orderedRateKeys = [
+        ...stateOrder.filter((sid) => Object.hasOwn(ph.rates, sid)),
+        ...Object.keys(ph.rates)
+          .filter((sid) => !stateOrder.includes(sid))
+          .sort(),
+      ];
+      for (const sid of orderedRateKeys) {
+        const r = ph.rates[sid];
+        if (!r) continue;
+        const rateVal = formatValOrRef(r.rateId, r.rate);
+        const decayVal = formatValOrRef(r.decayId, r.decay);
+        const eqVal = formatValOrRef(r.eqId, r.eq);
+        const stepVal = formatValOrRef(r.stepDeltaId, r.stepDelta);
+        const hasClamp = r.clampMin !== undefined || r.clampMax !== undefined;
+        const hasRateRule =
+          rateVal !== undefined ||
+          r.rateScale !== undefined ||
+          decayVal !== undefined ||
+          eqVal !== undefined ||
+          stepVal !== undefined ||
+          hasClamp;
+
+        if (hasRateRule) {
+          const rParts = ["rate", sid];
+          if (rateVal !== undefined) rParts.push(rateVal);
+          if (r.rateScale !== undefined)
+            rParts.push(`scale ${formatDslNum(r.rateScale)}`);
+          if (decayVal !== undefined) rParts.push(`decay ${decayVal}`);
+          if (eqVal !== undefined) rParts.push(`eq ${eqVal}`);
+          if (stepVal !== undefined) rParts.push(`step ${stepVal}`);
+          if (hasClamp) {
+            const lo = r.clampMin !== undefined ? formatDslNum(r.clampMin) : "";
+            const hi = r.clampMax !== undefined ? formatDslNum(r.clampMax) : "";
+            rParts.push(`clamp ${lo}..${hi}`);
+          }
+          body.push(`    ${rParts.join(" ")}`);
+        }
+
+        for (const cp of r.couplings ?? []) {
+          const coeff = formatValOrRef(cp.coeffId, cp.coeff) ?? "1";
+          const pow =
+            cp.power !== undefined && cp.power !== 1
+              ? `^${formatDslNum(cp.power)}`
+              : "";
+          body.push(`    couple ${sid} += ${coeff} * ${cp.stateId}${pow}`);
+        }
+      }
+      body.push("  }");
+    }
+
+    for (const ex of spec.exportBindings ?? []) {
+      const metric = ex.metric ?? "max";
+      body.push(
+        `  export ${ex.stateId}.${metric} -> ${atSymbolRef(ex.regionId)}`,
+      );
+    }
+
+    sections.push(
+      [
+        `ode ${slug} ${escapeDslString(entry.title)}${ann} {`,
+        ...body,
+        "}",
+      ].join("\n"),
+    );
+  }
+
+  // Hybrid Discrete-Continuous BOM Synthesizers (`synthesizer` panels)
+  const usedBomSlugs = new Set<string>();
+  for (const entry of sortPanels(bomPanels)) {
+    const slug = uniqueSlug(entry.slugBase, usedBomSlugs);
+    const ann = formatAnnotations(
+      undefined,
+      entry.region.id,
+      pos[entry.region.id],
+      options,
+    );
+    const spec = entry.spec;
+    const body: string[] = [
+      `  objective ${spec.objectiveMode} ${atSymbolRef(spec.objectiveId)}`,
+    ];
+    if (spec.secondaryId !== undefined) {
+      body.push(
+        `  secondary ${spec.secondaryMode ?? "min"} ${atSymbolRef(spec.secondaryId)}`,
+      );
+    }
+    for (const cat of spec.catalogs) {
+      const catSlug = catalogSlugById.get(cat.datasetId) ?? cat.datasetId;
+      const labelPart = cat.labelColumn
+        ? ` label ${escapeDslString(cat.labelColumn)}`
+        : "";
+      const entries = Object.entries(cat.columnBindings)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([col, rid]) => `${escapeDslString(col)} -> ${atSymbolRef(rid)}`)
+        .join(", ");
+      body.push(`  use ${catSlug}${labelPart} { ${entries} }`);
+    }
+    if (spec.continuousInputIds?.length) {
+      body.push(
+        `  continuous ${spec.continuousInputIds.map(atSymbolRef).join(", ")}`,
+      );
+    }
+    if (spec.requirementIds?.length) {
+      body.push(
+        `  require ${spec.requirementIds.map(constraintSymbolRef).join(", ")}`,
+      );
+    }
+    if (spec.maxCombos !== undefined) {
+      body.push(`  max_combos ${spec.maxCombos}`);
+    }
+    if (spec.includeLiveConstraints !== undefined) {
+      body.push(`  live_constraints ${spec.includeLiveConstraints}`);
+    }
+    if (spec.optimizeContinuous !== undefined) {
+      body.push(`  optimize_continuous ${spec.optimizeContinuous}`);
+    }
+
+    sections.push(
+      [
+        `bom ${slug} ${escapeDslString(entry.title)}${ann} {`,
+        ...body,
+        "}",
+      ].join("\n"),
+    );
+  }
+
+  // Reactive External Compute Nodes (`external` panels)
+  const usedExternalSlugs = new Set<string>();
+  for (const entry of sortPanels(externalPanels)) {
+    const slug = uniqueSlug(entry.slugBase, usedExternalSlugs);
+    const ann = formatAnnotations(
+      undefined,
+      entry.region.id,
+      pos[entry.region.id],
+      options,
+    );
+    const spec = entry.spec;
+    const body: string[] = [
+      `  adapter ${escapeDslString(spec.adapterId)} version ${escapeDslString(spec.adapterVersion)}`,
+    ];
+    for (const [port, rid] of Object.entries(spec.inputBindings ?? {}).sort(
+      ([a], [b]) => a.localeCompare(b),
+    )) {
+      body.push(`  in ${port} = ${atSymbolRef(rid)}`);
+    }
+    for (const [port, rid] of Object.entries(spec.outputBindings ?? {}).sort(
+      ([a], [b]) => a.localeCompare(b),
+    )) {
+      body.push(`  out ${port} -> ${atSymbolRef(rid)}`);
+    }
+    if (spec.options) {
+      for (const key of Object.keys(spec.options).sort()) {
+        const val = spec.options[key];
+        if (val !== undefined) {
+          body.push(`  opt ${key} = ${JSON.stringify(val)}`);
+        }
+      }
+    }
+    sections.push(
+      [
+        `external ${slug} ${escapeDslString(entry.title)}${ann} {`,
+        ...body,
         "}",
       ].join("\n"),
     );

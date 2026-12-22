@@ -2,6 +2,7 @@
 
 import argparse
 import gzip
+import hashlib
 import json
 import math
 import mimetypes
@@ -10,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -44,6 +46,8 @@ _COMPRESSIBLE_TYPES = (
 )
 _MAX_GZIP_CACHE_ENTRIES = 64
 _MAX_GZIP_CACHE_ITEM_BYTES = 4 * 1024 * 1024
+_DSL_SYNC_MAX_READ_BYTES = 1_048_576
+_DSL_SYNC_MAX_REQUEST_BYTES = 1_100_000
 
 
 def _is_json_content_type(value: str | None) -> bool:
@@ -294,7 +298,212 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_json(data, 200)
 
+    def _read_watch_dsl_state(self, target: Path, *, include_text: bool) -> tuple[int, dict]:
+        try:
+            st = target.stat()
+        except FileNotFoundError:
+            if include_text:
+                return 404, {"error": "Watched DSL file does not exist on disk."}
+            return 200, {
+                "enabled": True,
+                "filename": target.name,
+                "exists": False,
+                "mtimeMs": None,
+                "sha256": None,
+            }
+        if not target.is_file():
+            return 404, {"error": "Configured watch path is not a regular file."}
+        mtime_ms = int(st.st_mtime_ns // 1_000_000)
+        if st.st_size > _DSL_SYNC_MAX_READ_BYTES:
+            if include_text:
+                return 413, {"error": "Watched DSL file exceeds 1 MiB limit."}
+            return 200, {
+                "enabled": True,
+                "filename": target.name,
+                "exists": True,
+                "mtimeMs": mtime_ms,
+                "sha256": None,
+            }
+        with target.open("rb") as stream:
+            raw = stream.read(_DSL_SYNC_MAX_READ_BYTES + 1)
+        if len(raw) > _DSL_SYNC_MAX_READ_BYTES:
+            if include_text:
+                return 413, {"error": "Watched DSL file exceeds 1 MiB limit."}
+            return 200, {
+                "enabled": True,
+                "filename": target.name,
+                "exists": True,
+                "mtimeMs": mtime_ms,
+                "sha256": None,
+            }
+        digest = hashlib.sha256(raw).hexdigest()
+        if not include_text:
+            return 200, {
+                "enabled": True,
+                "filename": target.name,
+                "exists": True,
+                "mtimeMs": mtime_ms,
+                "sha256": digest,
+            }
+        try:
+            dsl_text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return 400, {"error": "Watched DSL file is not valid UTF-8."}
+        return 200, {
+            "enabled": True,
+            "filename": target.name,
+            "mtimeMs": mtime_ms,
+            "sha256": digest,
+            "dsl": dsl_text,
+        }
+
+    def _hash_file_streaming(self, target: Path) -> str | None:
+        try:
+            if not target.is_file():
+                return None
+            hasher = hashlib.sha256()
+            with target.open("rb") as stream:
+                while True:
+                    chunk = stream.read(65536)
+                    if not chunk:
+                        break
+                    hasher.update(chunk)
+            return hasher.hexdigest()
+        except FileNotFoundError:
+            return None
+
+    def dsl_sync_request(self, action: str) -> None:
+        host = self.headers.get("Host", "")
+        allowed_hosts, origins = self._allowed_hosts_and_origins()
+        origin = self.headers.get("Origin")
+        if host not in allowed_hosts or (origin is not None and origin not in origins):
+            self.send_json({"error": "Use the local canvas origin"}, 403)
+            return
+        target: Path | None = self.server.watch_dsl_path
+        if action == "status":
+            if target is None:
+                self.send_json(
+                    {
+                        "enabled": False,
+                        "filename": None,
+                        "exists": False,
+                        "mtimeMs": None,
+                        "sha256": None,
+                    },
+                    200,
+                )
+                return
+            with self.server._dsl_sync_lock:
+                status, payload = self._read_watch_dsl_state(target, include_text=False)
+            self.send_json(payload, status)
+            return
+        if target is None:
+            self.send_json({"error": "Live DSL file watch is not enabled."}, 404)
+            return
+        if action == "pull":
+            with self.server._dsl_sync_lock:
+                status, payload = self._read_watch_dsl_state(target, include_text=True)
+            self.send_json(payload, status)
+            return
+        # action == "push"
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if (
+                not 0 < length <= _DSL_SYNC_MAX_REQUEST_BYTES
+                or not _is_json_content_type(self.headers.get("Content-Type"))
+                or self.headers.get("Transfer-Encoding")
+            ):
+                raise ValueError(
+                    f"Expected a bounded JSON request (1..{_DSL_SYNC_MAX_REQUEST_BYTES} bytes)"
+                )
+            self.connection.settimeout(5)
+            raw = self.rfile.read(length)
+            body = json.loads(raw, parse_constant=_reject_non_finite_json)
+            if not isinstance(body, dict):
+                raise ValueError("Request payload must be a JSON object")
+            extra_fields = sorted(set(body.keys()) - {"dsl", "expectedSha256"})
+            if extra_fields:
+                raise ValueError(f"Unsupported request field(s): {', '.join(extra_fields)}")
+            dsl = body.get("dsl")
+            if not isinstance(dsl, str):
+                raise ValueError("Field 'dsl' must be a string")
+            expected_sha = body.get("expectedSha256")
+            if expected_sha is not None and not isinstance(expected_sha, str):
+                raise ValueError("Field 'expectedSha256' must be a string")
+            encoded = dsl.encode("utf-8")
+        except TimeoutError:
+            self.send_json({"error": "DSL sync request body deadline exceeded"}, 408)
+            return
+        except (ValueError, TypeError, RecursionError, UnicodeDecodeError) as error:
+            self.send_json({"error": str(error)}, 400)
+            return
+
+        if len(encoded) > _DSL_SYNC_MAX_READ_BYTES:
+            self.send_json({"error": "DSL payload exceeds 1 MiB limit."}, 413)
+            return
+
+        with self.server._dsl_sync_lock:
+            current_sha = self._hash_file_streaming(target)
+            if expected_sha is not None and current_sha != expected_sha:
+                self.send_json(
+                    {
+                        "error": "File changed on disk since last sync",
+                        "currentSha256": current_sha,
+                    },
+                    409,
+                )
+                return
+            if not target.parent.is_dir():
+                self.send_json({"error": "Watched DSL parent directory does not exist."}, 500)
+                return
+            existing_mode = None
+            try:
+                existing_mode = target.stat().st_mode & 0o777
+            except FileNotFoundError:
+                pass
+            tmp_path: str | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="wb",
+                    dir=target.parent,
+                    prefix=f".{target.name}.",
+                    suffix=".tmp",
+                    delete=False,
+                ) as tmp_file:
+                    tmp_path = tmp_file.name
+                    tmp_file.write(encoded)
+                    tmp_file.flush()
+                    os.fsync(tmp_file.fileno())
+                if existing_mode is not None:
+                    os.chmod(tmp_path, existing_mode)
+                os.replace(tmp_path, target)
+                tmp_path = None
+                st = target.stat()
+            except OSError as error:
+                self.send_json({"error": f"Failed to write watched DSL file: {error}"}, 500)
+                return
+            finally:
+                if tmp_path is not None:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+            new_sha = hashlib.sha256(encoded).hexdigest()
+            mtime_ms = int(st.st_mtime_ns // 1_000_000)
+        self.send_json(
+            {
+                "written": True,
+                "filename": target.name,
+                "mtimeMs": mtime_ms,
+                "sha256": new_sha,
+            },
+            200,
+        )
+
     def do_POST(self) -> None:
+        if self.path == "/api/dsl-sync/push":
+            self.dsl_sync_request("push")
+            return
         if self.path == "/api/external-compute/execute":
             self.external_compute_request("execute")
             return
@@ -400,6 +609,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         requested = urlparse(self.path).path
+        if requested == "/api/dsl-sync/status":
+            self.dsl_sync_request("status")
+            return
+        if requested == "/api/dsl-sync/pull":
+            self.dsl_sync_request("pull")
+            return
         if requested == "/api/external-compute/capabilities":
             self.external_compute_request("capabilities")
             return
@@ -432,9 +647,20 @@ class CanvasServer(ThreadingHTTPServer):
             return
         super().handle_error(request, client_address)
 
-    def __init__(self, address, handler=Handler, *, dev_port=58311):
+    def __init__(
+        self,
+        address,
+        handler=Handler,
+        *,
+        dev_port=58311,
+        watch_dsl_path: Path | None = None,
+    ):
         super().__init__(address, handler)
         self.dev_port = dev_port
+        self.watch_dsl_path: Path | None = (
+            Path(watch_dsl_path).resolve() if watch_dsl_path is not None else None
+        )
+        self._dsl_sync_lock = threading.Lock()
         self.assistant = AssistantBridge(self.server_port, dev_port=dev_port)
         self.optimizer = OptimizerHost()
         self.sampler_slots = threading.BoundedSemaphore(4)
@@ -470,11 +696,29 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=58310)
     parser.add_argument("--dev-port", type=int, default=58311,
                         help="Exact local Vite port allowed by API origin checks")
+    parser.add_argument(
+        "--watch-dsl",
+        type=str,
+        default=None,
+        help="Opt-in local .msys/.dsl file path for live bidirectional canvas sync (env: MANIFOLD_WATCH_DSL)",
+    )
     args = parser.parse_args()
     if not 0 <= args.port <= 65535 or not 1 <= args.dev_port <= 65535:
         parser.error("Ports must be within 1..65535 (server port 0 selects an ephemeral port)")
-    server = CanvasServer(("127.0.0.1", args.port), dev_port=args.dev_port)
+    raw_watch_dsl = args.watch_dsl if args.watch_dsl is not None else os.environ.get("MANIFOLD_WATCH_DSL")
+    watch_dsl_path = (
+        Path(raw_watch_dsl).expanduser().resolve()
+        if raw_watch_dsl and raw_watch_dsl.strip()
+        else None
+    )
+    server = CanvasServer(
+        ("127.0.0.1", args.port),
+        dev_port=args.dev_port,
+        watch_dsl_path=watch_dsl_path,
+    )
     print(f"Manifold canvas: http://127.0.0.1:{server.server_port}", flush=True)
+    if server.watch_dsl_path is not None:
+        print(f"Live DSL watch: {server.watch_dsl_path}", flush=True)
     def stop(_signal, _frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)

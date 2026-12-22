@@ -41,6 +41,8 @@ Usage: manifold <command> [workspace.json] [options]
                                        Export workspace to deterministic Declarative System DSL
   dsl --from-dsl FILE --output FILE    Build a new native workspace from a System DSL file
   dsl FILE --patch FILE --output FILE  Patch a workspace from a System DSL file into a new candidate
+  ci-check FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--report FILE] [--format json|markdown]
+                                       Verify gates and optional Monte Carlo yield on .manifold or .msys; exits 3 on fail
   models FILE [--compact]              Discover models and public ports/requests
   model FILE --model ID [--compact]    Inspect one discovered model
   edit FILE --changes FILE --output FILE  Apply an atomic JSON edit batch
@@ -117,6 +119,14 @@ function parse(args) {
       "from-dsl",
       "patch",
       "output",
+    ],
+    "ci-check": [
+      "min-yield",
+      "yield-sigma",
+      "yield-samples",
+      "yield-seed",
+      "report",
+      "format",
     ],
     edit: ["changes", "output"],
     validate: ["strict"],
@@ -291,6 +301,57 @@ function parse(args) {
       Number(options["timeout-ms"]) > 2147483647)
   )
     fail("--timeout-ms must be an integer between 1 and 2147483647");
+  if (command === "ci-check") {
+    if (options.format !== undefined) {
+      if (options.format !== "json" && options.format !== "markdown")
+        fail("--format must be json or markdown");
+      if (options.format === "markdown" && options.json)
+        fail("Choose --format markdown or --json.");
+    }
+    if (options["min-yield"] !== undefined) {
+      if (
+        !/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(
+          options["min-yield"],
+        ) ||
+        !Number.isFinite(Number(options["min-yield"])) ||
+        Number(options["min-yield"]) < 0 ||
+        Number(options["min-yield"]) > 100
+      )
+        fail("--min-yield must be a finite percentage in [0, 100]");
+      options["min-yield"] = Number(options["min-yield"]);
+    }
+    if (options["yield-sigma"] !== undefined) {
+      if (
+        !/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(
+          options["yield-sigma"],
+        ) ||
+        !Number.isFinite(Number(options["yield-sigma"])) ||
+        Number(options["yield-sigma"]) <= 0 ||
+        Number(options["yield-sigma"]) > 100
+      )
+        fail("--yield-sigma must be a finite percentage in (0, 100]");
+      options["yield-sigma"] = Number(options["yield-sigma"]);
+    }
+    if (options["yield-samples"] !== undefined) {
+      if (
+        !/^\d+$/.test(options["yield-samples"]) ||
+        !Number.isSafeInteger(Number(options["yield-samples"])) ||
+        Number(options["yield-samples"]) < 10 ||
+        Number(options["yield-samples"]) > 5000
+      )
+        fail("--yield-samples must be an integer between 10 and 5000");
+      options["yield-samples"] = Number(options["yield-samples"]);
+    }
+    if (options["yield-seed"] !== undefined) {
+      if (
+        !/^\d+$/.test(options["yield-seed"]) ||
+        !Number.isSafeInteger(Number(options["yield-seed"])) ||
+        Number(options["yield-seed"]) > 2147483647
+      )
+        fail("--yield-seed must be an integer between 0 and 2147483647");
+      options["yield-seed"] = Number(options["yield-seed"]);
+    }
+  }
   return { command, options, paths };
 }
 function designPreview({
@@ -401,6 +462,7 @@ async function main() {
   process.on("SIGTERM", interrupt);
   try {
     if (options.output) await absent(resolve(options.output));
+    if (options.report) await absent(resolve(options.report));
     const [
       { MAX_CANVAS_FILE_BYTES },
       {
@@ -411,6 +473,7 @@ async function main() {
       },
       {
         agentCapabilities,
+        ciCheckWorkspace,
         inspectWorkspace,
         summarizeWorkspace,
         summarizeWorksheet,
@@ -439,7 +502,35 @@ async function main() {
       owners.push(workspace);
       return workspace;
     }
-    const workspace = paths.length ? await load(paths[0]) : undefined;
+    async function loadCiWorkspace(path) {
+      path = resolve(path);
+      const text = await readBoundedText(path, MAX_CANVAS_FILE_BYTES);
+      inputs.push({ path, text });
+      const lower = path.toLowerCase();
+      const isDslExtension = lower.endsWith(".msys") || lower.endsWith(".dsl");
+      let workspace;
+      if (isDslExtension) {
+        workspace = createWorkspaceFromDsl(text);
+      } else {
+        let isJson = false;
+        try {
+          JSON.parse(text);
+          isJson = true;
+        } catch {
+          isJson = false;
+        }
+        workspace = isJson
+          ? await openHeadlessWorkspace(text)
+          : createWorkspaceFromDsl(text);
+      }
+      owners.push(workspace);
+      return workspace;
+    }
+    const workspace = paths.length
+      ? command === "ci-check"
+        ? await loadCiWorkspace(paths[0])
+        : await load(paths[0])
+      : undefined;
     let data;
     switch (command) {
       case "capabilities":
@@ -613,6 +704,28 @@ async function main() {
         data = validateWorkspace(workspace);
         if (options.strict && !data.clean) process.exitCode = 3;
         break;
+      case "ci-check": {
+        const ciOptions = {
+          ...(options["min-yield"] !== undefined
+            ? { minYieldPct: options["min-yield"] }
+            : {}),
+          ...(options["yield-sigma"] !== undefined
+            ? { yieldSigmaPct: options["yield-sigma"] }
+            : {}),
+          ...(options["yield-samples"] !== undefined
+            ? { yieldSamples: options["yield-samples"] }
+            : {}),
+          ...(options["yield-seed"] !== undefined
+            ? { yieldSeed: options["yield-seed"] }
+            : {}),
+        };
+        data = ciCheckWorkspace(
+          workspace,
+          Object.keys(ciOptions).length ? ciOptions : undefined,
+        );
+        if (!data.pass) process.exitCode = 3;
+        break;
+      }
       case "diff":
         data = compareWorkspaces(workspace, await load(paths[1]));
         break;
@@ -697,9 +810,29 @@ async function main() {
       );
       data = { ...data, output };
     }
-    process.stdout.write(
-      JSON.stringify({ protocolVersion: 1, ...data }) + "\n",
-    );
+    if (options.report) {
+      const reportPath = resolve(options.report);
+      const markdownText = data.markdown.endsWith("\n")
+        ? data.markdown
+        : data.markdown + "\n";
+      await publish(
+        reportPath,
+        markdownText,
+        inputs,
+        checkInterrupted,
+        MAX_CANVAS_FILE_BYTES,
+      );
+      data = { ...data, report: reportPath };
+    }
+    if (command === "ci-check" && options.format === "markdown") {
+      process.stdout.write(
+        data.markdown.endsWith("\n") ? data.markdown : data.markdown + "\n",
+      );
+    } else {
+      process.stdout.write(
+        JSON.stringify({ protocolVersion: 1, ...data }) + "\n",
+      );
+    }
   } finally {
     for (const owner of owners) owner.dispose();
     process.off("SIGINT", interrupt);

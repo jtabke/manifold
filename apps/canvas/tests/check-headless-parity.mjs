@@ -14,6 +14,7 @@ import {
 import {
   AGENT_PROTOCOL_VERSION,
   agentCapabilities,
+  ciCheckWorkspace,
   editWorkspace,
   exportWorkspaceDsl,
   inspectWorkspace,
@@ -229,6 +230,8 @@ try {
   roundtrip(caps);
   assert(caps.commands.includes("study"));
   assert(caps.commands.includes("dsl"));
+  assert(caps.commands.includes("ci-check"));
+  assert(typeof caps.discovery.ciCheck === "string");
   const schemaOps = caps.editSchema.properties.edits.items.oneOf.map(
     (s) => s.properties.operation.const,
   );
@@ -646,11 +649,13 @@ eq t_budget = dt + margin_k
     assert(help.stdout.includes("study FILE [--request FILE]"));
     assert(help.stdout.includes("dsl --from-dsl FILE --output FILE"));
     assert(help.stdout.includes("dsl FILE --patch FILE --output FILE"));
+    assert(help.stdout.includes("ci-check FILE"));
 
     // CLI capabilities
     const cliCaps = runCli(["capabilities"]);
     assert(cliCaps.commands.includes("study"));
     assert(cliCaps.commands.includes("dsl"));
+    assert(cliCaps.commands.includes("ci-check"));
     const cliOps = cliCaps.editSchema.properties.edits.items.oneOf.map(
       (item) => item.properties.operation.const,
     );
@@ -869,6 +874,214 @@ input extra_margin = 5 K
       ],
     ]) {
       runCli(badArgs, 2);
+    }
+
+    // ========================================================================
+    // 4. Headless CI PR Verification Gate (ciCheckWorkspace & CLI ci-check)
+    // ========================================================================
+    const directPass = ciCheckWorkspace(ws);
+    roundtrip(directPass);
+    assert(Object.isFrozen(directPass));
+    assert.equal(directPass.protocolVersion, AGENT_PROTOCOL_VERSION);
+    assert.equal(directPass.documentId, ws.read().id);
+    assert.equal(directPass.pass, true);
+    assert.equal(directPass.summary.status, "PASS");
+    assert.equal(directPass.validation.clean, true);
+    assert.equal(directPass.gates.pass, true);
+    assert.equal(directPass.yield, null);
+    assert(directPass.markdown.includes("Manifold CI Gate: **PASS**"));
+    assert(
+      directPass.markdown.includes(
+        "| Gate | Domain | Corner | Value | Limit | Margin | Status |",
+      ),
+    );
+
+    // Direct ciCheckWorkspace with tight Monte Carlo yield threshold fails cleanly
+    const directYieldFail = ciCheckWorkspace(ws, {
+      minYieldPct: 99,
+      yieldSigmaPct: 15,
+      yieldSamples: 200,
+      yieldSeed: 42,
+    });
+    roundtrip(directYieldFail);
+    assert.equal(directYieldFail.pass, false);
+    assert.equal(directYieldFail.summary.status, "FAIL");
+    assert.equal(directYieldFail.summary.yieldPass, false);
+    assert.ok(directYieldFail.yield);
+    assert.equal(directYieldFail.yield.samples, 200);
+    assert(directYieldFail.yield.yieldPct < 99);
+    assert(directYieldFail.markdown.includes("Monte Carlo Yield"));
+    assert(directYieldFail.markdown.includes("**FAIL**"));
+
+    // Direct ciCheckWorkspace with tight sigma passes yield threshold
+    const directYieldPass = ciCheckWorkspace(ws, {
+      minYieldPct: 95,
+      yieldSigmaPct: 0.2,
+      yieldSamples: 50,
+      yieldSeed: 7,
+    });
+    roundtrip(directYieldPass);
+    assert.equal(directYieldPass.pass, true);
+    assert.equal(directYieldPass.summary.yieldPass, true);
+
+    // Invalid options throw INVALID_INPUT
+    assert.throws(
+      () => ciCheckWorkspace(ws, { minYieldPct: 101 }),
+      code("INVALID_INPUT"),
+    );
+    assert.throws(
+      () => ciCheckWorkspace(ws, { yieldSigmaPct: 0 }),
+      code("INVALID_INPUT"),
+    );
+    assert.throws(
+      () => ciCheckWorkspace(ws, { yieldSamples: 5 }),
+      code("INVALID_INPUT"),
+    );
+    assert.throws(
+      () => ciCheckWorkspace(ws, { unknownOpt: true }),
+      code("INVALID_INPUT"),
+    );
+
+    // Prepare passing and failing .msys files for CLI ci-check
+    await writeFile(file("passing.msys"), SYSTEM_DSL);
+    const FAILING_DSL = SYSTEM_DSL.replace(
+      "input p_loss = 60 W",
+      "input p_loss = 90 W",
+    );
+    await writeFile(file("failing.msys"), FAILING_DSL);
+    runCli([
+      "dsl",
+      "--from-dsl",
+      file("failing.msys"),
+      "--output",
+      file("failing.manifold"),
+    ]);
+
+    const runCiRaw = (args, expectedStatus) => {
+      const res = spawnSync(process.execPath, [cli, ...args], {
+        encoding: "utf8",
+        timeout: 30000,
+      });
+      assert.equal(res.error, undefined);
+      assert.equal(
+        res.status,
+        expectedStatus,
+        `${args.join(" ")}\nSTDOUT: ${res.stdout}\nSTDERR: ${res.stderr}`,
+      );
+      return res;
+    };
+
+    // CLI ci-check passing .manifold (exit 0)
+    const ciPassManifold = runCli(["ci-check", file("system.manifold")]);
+    assert.equal(ciPassManifold.pass, true);
+    assert.equal(ciPassManifold.summary.status, "PASS");
+    assert(ciPassManifold.gates.gates.length >= 2);
+    assert(ciPassManifold.markdown.includes("**PASS**"));
+
+    // CLI ci-check passing .msys (exit 0)
+    const ciPassMsys = runCli(["ci-check", file("passing.msys")]);
+    assert.equal(ciPassMsys.pass, true);
+    assert.equal(ciPassMsys.summary.status, "PASS");
+
+    // CLI ci-check failing constraint on .msys and .manifold (exit 3)
+    for (const targetFile of [file("failing.msys"), file("failing.manifold")]) {
+      const res = runCiRaw(["ci-check", targetFile], 3);
+      assert.equal(res.stderr, "");
+      const parsed = JSON.parse(res.stdout);
+      assert.equal(parsed.protocolVersion, 1);
+      assert.equal(parsed.pass, false);
+      assert.equal(parsed.summary.status, "FAIL");
+      assert(parsed.summary.failedGates >= 1);
+      assert(parsed.markdown.includes("**FAIL**"));
+    }
+
+    // CLI ci-check failing --min-yield 99 (exit 3)
+    const yieldFailRes = runCiRaw(
+      [
+        "ci-check",
+        file("passing.msys"),
+        "--min-yield",
+        "99",
+        "--yield-sigma",
+        "15",
+        "--yield-samples",
+        "200",
+      ],
+      3,
+    );
+    assert.equal(yieldFailRes.stderr, "");
+    const yieldFailJson = JSON.parse(yieldFailRes.stdout);
+    assert.equal(yieldFailJson.protocolVersion, 1);
+    assert.equal(yieldFailJson.pass, false);
+    assert.equal(yieldFailJson.summary.yieldPass, false);
+    assert(yieldFailJson.yield.yieldPct < 99);
+    assert(yieldFailJson.markdown.includes("Monte Carlo Yield"));
+
+    // CLI ci-check --format markdown (exit 0 on pass, exit 3 on fail)
+    const mdPassRes = runCiRaw(
+      ["ci-check", file("passing.msys"), "--format", "markdown"],
+      0,
+    );
+    assert.equal(mdPassRes.stderr, "");
+    assert(mdPassRes.stdout.startsWith("## Manifold CI Gate: **PASS**"));
+    assert(
+      mdPassRes.stdout.includes(
+        "| Gate | Domain | Corner | Value | Limit | Margin | Status |",
+      ),
+    );
+
+    const mdFailRes = runCiRaw(
+      ["ci-check", file("failing.msys"), "--format", "markdown"],
+      3,
+    );
+    assert.equal(mdFailRes.stderr, "");
+    assert(mdFailRes.stdout.startsWith("## Manifold CI Gate: **FAIL**"));
+
+    // CLI ci-check --report FILE writes Markdown atomically & refuses to overwrite (exit 5)
+    const reportPath = file("pr-gate-report.md");
+    const reported = runCli([
+      "ci-check",
+      file("passing.msys"),
+      "--report",
+      reportPath,
+    ]);
+    assert.equal(reported.pass, true);
+    assert.equal(reported.report, reportPath);
+    const writtenReport = await readFile(reportPath, "utf8");
+    assert(writtenReport.includes("## Manifold CI Gate: **PASS**"));
+    assert(
+      writtenReport.includes(
+        "| Gate | Domain | Corner | Value | Limit | Margin | Status |",
+      ),
+    );
+
+    // Refuses to overwrite existing report file (exit 5)
+    assert.equal(
+      runCli(["ci-check", file("passing.msys"), "--report", reportPath], 5)
+        .error.code,
+      "OUTPUT_EXISTS",
+    );
+
+    // Failing ci-check still writes --report FILE with exit 3
+    const failReportPath = file("fail-gate-report.md");
+    const failReportedRes = runCiRaw(
+      ["ci-check", file("failing.msys"), "--report", failReportPath],
+      3,
+    );
+    const failReportedJson = JSON.parse(failReportedRes.stdout);
+    assert.equal(failReportedJson.report, failReportPath);
+    const failReportText = await readFile(failReportPath, "utf8");
+    assert(failReportText.includes("## Manifold CI Gate: **FAIL**"));
+
+    // CLI ci-check invalid options exit 2
+    for (const badCiArgs of [
+      ["ci-check", file("passing.msys"), "--format", "xml"],
+      ["ci-check", file("passing.msys"), "--format", "markdown", "--json"],
+      ["ci-check", file("passing.msys"), "--min-yield", "105"],
+      ["ci-check", file("passing.msys"), "--yield-sigma", "0"],
+      ["ci-check", file("passing.msys"), "--yield-samples", "5"],
+    ]) {
+      runCli(badCiArgs, 2);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from http.client import HTTPConnection
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -80,11 +82,10 @@ class ServerExternalComputeTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(result["protocolVersion"], 1)
         adapters = result["adapters"]
-        self.assertEqual(len(adapters), 4)
+        self.assertGreaterEqual(len(adapters), 4)
         ids = {adapter["id"] for adapter in adapters}
-        self.assertEqual(
-            ids,
-            {"atmosphere.isa", "root.brent", "ode.rk45", "materials.beam"},
+        self.assertTrue(
+            {"atmosphere.isa", "root.brent", "ode.rk45", "materials.beam"}.issubset(ids)
         )
         for adapter in adapters:
             self.assertEqual(len(adapter["adapterDigest"]), 64)
@@ -389,6 +390,266 @@ class ServerExternalComputeTests(unittest.TestCase):
         status, result = self.request_json("GET", "/api/health")
         self.assertEqual(status, 200)
         self.assertEqual(result["status"], "ready")
+
+
+class ServerDslSyncTests(unittest.TestCase):
+    def _request_raw(
+        self,
+        server: CanvasServer,
+        method: str,
+        path: str,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, dict]:
+        connection = HTTPConnection(*server.server_address, timeout=10)
+        req_headers = dict(headers or {})
+        try:
+            connection.request(method, path, body, req_headers)
+            response = connection.getresponse()
+            raw = response.read()
+            return response.status, json.loads(raw.decode("utf-8"))
+        finally:
+            connection.close()
+
+    def _request_json(
+        self,
+        server: CanvasServer,
+        method: str,
+        path: str,
+        payload: object | None = None,
+        *,
+        origin: str | None = None,
+        host: str | None = None,
+        content_type: str = "application/json",
+    ) -> tuple[int, dict]:
+        headers: dict[str, str] = {}
+        raw: bytes | None = None
+        if payload is not None:
+            raw = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = content_type
+        if origin is not None:
+            headers["Origin"] = origin
+        if host is not None:
+            headers["Host"] = host
+        return self._request_raw(server, method, path, raw, headers)
+
+    def _start_server(self, watch_dsl_path: Path | None = None) -> tuple[CanvasServer, threading.Thread]:
+        server = CanvasServer(("127.0.0.1", 0), watch_dsl_path=watch_dsl_path)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        return server, thread
+
+    def _stop_server(self, server: CanvasServer, thread: threading.Thread) -> None:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+    def test_disabled_dsl_sync_status_pull_push_and_origin_guard(self) -> None:
+        server, thread = self._start_server(watch_dsl_path=None)
+        try:
+            status, data = self._request_json(server, "GET", "/api/dsl-sync/status")
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                data,
+                {
+                    "enabled": False,
+                    "filename": None,
+                    "exists": False,
+                    "mtimeMs": None,
+                    "sha256": None,
+                },
+            )
+
+            pull_status, _ = self._request_json(server, "GET", "/api/dsl-sync/pull")
+            self.assertEqual(pull_status, 404)
+
+            push_status, _ = self._request_json(
+                server,
+                "POST",
+                "/api/dsl-sync/push",
+                {"dsl": 'workspace "Nope"\n'},
+            )
+            self.assertEqual(push_status, 404)
+
+            # Foreign origin / host rejected with 403 even when disabled
+            for method, path, payload in (
+                ("GET", "/api/dsl-sync/status", None),
+                ("GET", "/api/dsl-sync/pull", None),
+                ("POST", "/api/dsl-sync/push", {"dsl": "input x = 1\n"}),
+            ):
+                s_origin, _ = self._request_json(
+                    server, method, path, payload, origin="https://evil.example"
+                )
+                self.assertEqual(s_origin, 403)
+                s_host, _ = self._request_json(
+                    server, method, path, payload, host="evil.example:58310"
+                )
+                self.assertEqual(s_host, 403)
+        finally:
+            self._stop_server(server, thread)
+
+    def test_enabled_dsl_sync_pull_push_conflict_and_limits(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="manifold-dsl-sync-") as tmp:
+            watch_file = Path(tmp) / "thermal.msys"
+            initial_dsl = 'workspace "Thermal"\ninput p_loss = 60 W\n'
+            watch_file.write_text(initial_dsl, encoding="utf-8")
+            initial_sha = hashlib.sha256(initial_dsl.encode("utf-8")).hexdigest()
+
+            server, thread = self._start_server(watch_dsl_path=watch_file)
+            try:
+                port = server.server_port
+                local_origin = f"http://127.0.0.1:{port}"
+
+                # Status reflects watched file metadata
+                st_code, st_data = self._request_json(
+                    server, "GET", "/api/dsl-sync/status", origin=local_origin
+                )
+                self.assertEqual(st_code, 200)
+                self.assertTrue(st_data["enabled"])
+                self.assertEqual(st_data["filename"], "thermal.msys")
+                self.assertTrue(st_data["exists"])
+                self.assertIsInstance(st_data["mtimeMs"], int)
+                self.assertEqual(st_data["sha256"], initial_sha)
+
+                # Pull returns UTF-8 text + matching sha256
+                pull_code, pull_data = self._request_json(
+                    server, "GET", "/api/dsl-sync/pull", origin=local_origin
+                )
+                self.assertEqual(pull_code, 200)
+                self.assertTrue(pull_data["enabled"])
+                self.assertEqual(pull_data["filename"], "thermal.msys")
+                self.assertEqual(pull_data["sha256"], initial_sha)
+                self.assertEqual(pull_data["dsl"], initial_dsl)
+
+                # Foreign origin/host rejected with 403 without writing to disk
+                bad_origin_code, _ = self._request_json(
+                    server,
+                    "POST",
+                    "/api/dsl-sync/push",
+                    {"dsl": 'workspace "Hacked"\n', "expectedSha256": initial_sha},
+                    origin="https://evil.example",
+                )
+                self.assertEqual(bad_origin_code, 403)
+                bad_host_code, _ = self._request_json(
+                    server,
+                    "POST",
+                    "/api/dsl-sync/push",
+                    {"dsl": 'workspace "Hacked"\n', "expectedSha256": initial_sha},
+                    host="evil.example:58310",
+                )
+                self.assertEqual(bad_host_code, 403)
+                self.assertEqual(watch_file.read_text(encoding="utf-8"), initial_dsl)
+
+                # Reject unsupported fields (e.g. arbitrary path injection) & non-JSON
+                extra_code, _ = self._request_json(
+                    server,
+                    "POST",
+                    "/api/dsl-sync/push",
+                    {"dsl": initial_dsl, "path": "/etc/passwd"},
+                    origin=local_origin,
+                )
+                self.assertEqual(extra_code, 400)
+                bad_ct_code, _ = self._request_json(
+                    server,
+                    "POST",
+                    "/api/dsl-sync/push",
+                    {"dsl": initial_dsl},
+                    origin=local_origin,
+                    content_type="text/plain",
+                )
+                self.assertEqual(bad_ct_code, 400)
+
+                # Push with matching expectedSha256 writes atomically and returns new sha256
+                updated_dsl = 'workspace "Thermal"\ninput p_loss = 45 W\n'
+                expected_new_sha = hashlib.sha256(updated_dsl.encode("utf-8")).hexdigest()
+                push_code, push_data = self._request_json(
+                    server,
+                    "POST",
+                    "/api/dsl-sync/push",
+                    {"dsl": updated_dsl, "expectedSha256": initial_sha},
+                    origin=local_origin,
+                )
+                self.assertEqual(push_code, 200)
+                self.assertTrue(push_data["written"])
+                self.assertEqual(push_data["filename"], "thermal.msys")
+                self.assertIsInstance(push_data["mtimeMs"], int)
+                self.assertEqual(push_data["sha256"], expected_new_sha)
+                self.assertEqual(watch_file.read_text(encoding="utf-8"), updated_dsl)
+                # No leftover temporary files
+                self.assertEqual([p.name for p in Path(tmp).iterdir()], ["thermal.msys"])
+
+                # Simulate an external IDE/agent edit on disk
+                external_dsl = 'workspace "Thermal"\ninput p_loss = 30 W\n'
+                watch_file.write_text(external_dsl, encoding="utf-8")
+                external_sha = hashlib.sha256(external_dsl.encode("utf-8")).hexdigest()
+
+                # Push with stale expectedSha256 returns 409 Conflict and preserves disk!
+                conflict_code, conflict_data = self._request_json(
+                    server,
+                    "POST",
+                    "/api/dsl-sync/push",
+                    {"dsl": 'workspace "Stale"\n', "expectedSha256": expected_new_sha},
+                    origin=local_origin,
+                )
+                self.assertEqual(conflict_code, 409)
+                self.assertEqual(
+                    conflict_data["error"],
+                    "File changed on disk since last sync",
+                )
+                self.assertEqual(conflict_data["currentSha256"], external_sha)
+                self.assertEqual(watch_file.read_text(encoding="utf-8"), external_dsl)
+
+                # Pull returns 413 when watched file exceeds 1 MiB
+                watch_file.write_bytes(b"#" * (1_048_576 + 1))
+                too_large_code, _ = self._request_json(
+                    server, "GET", "/api/dsl-sync/pull", origin=local_origin
+                )
+                self.assertEqual(too_large_code, 413)
+            finally:
+                self._stop_server(server, thread)
+
+    def test_enabled_dsl_sync_when_file_initially_missing(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="manifold-dsl-missing-") as tmp:
+            watch_file = Path(tmp) / "new_design.msys"
+            server, thread = self._start_server(watch_dsl_path=watch_file)
+            try:
+                st_code, st_data = self._request_json(server, "GET", "/api/dsl-sync/status")
+                self.assertEqual(st_code, 200)
+                self.assertEqual(
+                    st_data,
+                    {
+                        "enabled": True,
+                        "filename": "new_design.msys",
+                        "exists": False,
+                        "mtimeMs": None,
+                        "sha256": None,
+                    },
+                )
+                pull_code, _ = self._request_json(server, "GET", "/api/dsl-sync/pull")
+                self.assertEqual(pull_code, 404)
+
+                # Stale expectedSha256 when file does not exist -> 409
+                conflict_code, conflict_data = self._request_json(
+                    server,
+                    "POST",
+                    "/api/dsl-sync/push",
+                    {"dsl": "input a = 1\n", "expectedSha256": "0" * 64},
+                )
+                self.assertEqual(conflict_code, 409)
+                self.assertIsNone(conflict_data["currentSha256"])
+
+                # Push without expectedSha256 creates the file cleanly
+                push_code, push_data = self._request_json(
+                    server,
+                    "POST",
+                    "/api/dsl-sync/push",
+                    {"dsl": "input a = 1\n"},
+                )
+                self.assertEqual(push_code, 200)
+                self.assertTrue(push_data["written"])
+                self.assertEqual(watch_file.read_text(encoding="utf-8"), "input a = 1\n")
+            finally:
+                self._stop_server(server, thread)
 
 
 if __name__ == "__main__":

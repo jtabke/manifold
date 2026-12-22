@@ -377,6 +377,7 @@ export function agentCapabilities() {
       "design-space",
       "study",
       "dsl",
+      "ci-check",
       "models",
       "model",
       "edit",
@@ -388,6 +389,8 @@ export function agentCapabilities() {
       study:
         "Use study FILE [--request FILE] (defaults to {gates:true}) or studyWorkspace(workspace, request) to run composable multi-domain studies: gates, levers, solve, closures, pareto, yield, bom, and variants. All ID fields accept @symbol, @subsystem.symbol, bare symbol names, or raw region IDs.",
       dsl: "Use dsl FILE --export [--include-ids] [--include-layout] or exportWorkspaceDsl(workspace, options) to export deterministic Git-diffable System DSL, dsl --from-dsl FILE --output FILE (createWorkspaceFromDsl) to build a new workspace, and dsl FILE --patch FILE --output FILE or the applyDslPatch edit operation to patch an existing workspace atomically.",
+      ciCheck:
+        "Use ci-check FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--report FILE] [--format json|markdown] or ciCheckWorkspace(workspace, options) to verify all multi-domain gates, validation status, and optional Monte Carlo yield on a .manifold or .msys file and emit a Markdown PR report (exit 0 on pass, 3 on failure).",
       scopedInstances:
         "Use instantiateScopedSubsystem {template,prefix,name?,bindings?,at?,folded?,as?} to stamp definition-linked prefixed subsystems (binding $alias.inputs.PORT and $alias.outputs.PORT), syncScopedInstances {template,instanceIds?,preserveInputOverrides?} to propagate template updates while preserving overrides/bindings/variants, workspace.scopedInstances(definitionId?) to inspect revision and drift status, plus createWorksheetModel, setModelVariants, switchModelVariant, setSizingClosure and removeSizingClosure.",
       symbolAddressing:
@@ -1219,6 +1222,264 @@ export function exportWorkspaceDsl(
     protocolVersion: AGENT_PROTOCOL_VERSION,
     documentId: workspace.read().id,
     dsl,
+  });
+}
+
+export type CiCheckOptions = {
+  minYieldPct?: number;
+  yieldSigmaPct?: number;
+  yieldSamples?: number;
+  yieldSeed?: number;
+  includeGeometry?: boolean;
+  includeTransient?: boolean;
+  allScenarios?: boolean;
+};
+
+function escapeMarkdownCell(value: string): string {
+  return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim();
+}
+
+function formatCiNumber(value: number, signed = false): string {
+  if (!Number.isFinite(value)) return "—";
+  const rounded = Number(value.toPrecision(6));
+  const prefix = signed && rounded > 0 ? "+" : "";
+  return `${prefix}${rounded}`;
+}
+
+function formatCiMetric(value: number, unit: string, signed = false): string {
+  const num = formatCiNumber(value, signed);
+  return unit ? `${num} ${unit}` : num;
+}
+
+/** Headless CI PR verification gate: validation + multi-domain gates + optional Monte Carlo yield + Markdown PR report. */
+export function ciCheckWorkspace(
+  workspace: HeadlessWorkspace,
+  options?: CiCheckOptions,
+) {
+  let minYieldPct: number | undefined;
+  let yieldSigmaPct = 5;
+  let yieldSamples = 500;
+  let yieldSeed = 42;
+  let includeGeometry = true;
+  let includeTransient = true;
+  let allScenarios = true;
+
+  if (options !== undefined) {
+    try {
+      json(options);
+    } catch {
+      invalid(
+        "Expected a plain JSON ci-check options object with finite numbers",
+      );
+    }
+    const obj = record(options);
+    keys(obj, [
+      "minYieldPct",
+      "yieldSigmaPct",
+      "yieldSamples",
+      "yieldSeed",
+      "includeGeometry",
+      "includeTransient",
+      "allScenarios",
+    ]);
+    if (obj.minYieldPct !== undefined) {
+      if (
+        typeof obj.minYieldPct !== "number" ||
+        !Number.isFinite(obj.minYieldPct) ||
+        obj.minYieldPct < 0 ||
+        obj.minYieldPct > 100
+      )
+        invalid("Expected minYieldPct to be a finite number in [0, 100]");
+      minYieldPct = obj.minYieldPct;
+    }
+    if (obj.yieldSigmaPct !== undefined) {
+      if (
+        typeof obj.yieldSigmaPct !== "number" ||
+        !Number.isFinite(obj.yieldSigmaPct) ||
+        obj.yieldSigmaPct <= 0 ||
+        obj.yieldSigmaPct > 100
+      )
+        invalid("Expected yieldSigmaPct to be a finite number in (0, 100]");
+      yieldSigmaPct = obj.yieldSigmaPct;
+    }
+    if (obj.yieldSamples !== undefined) {
+      if (
+        typeof obj.yieldSamples !== "number" ||
+        !Number.isSafeInteger(obj.yieldSamples) ||
+        obj.yieldSamples < 10 ||
+        obj.yieldSamples > 5000
+      )
+        invalid("Expected yieldSamples to be an integer between 10 and 5000");
+      yieldSamples = obj.yieldSamples;
+    }
+    if (obj.yieldSeed !== undefined) {
+      if (
+        typeof obj.yieldSeed !== "number" ||
+        !Number.isSafeInteger(obj.yieldSeed) ||
+        obj.yieldSeed < 0 ||
+        obj.yieldSeed > 2147483647
+      )
+        invalid("Expected yieldSeed to be an integer between 0 and 2147483647");
+      yieldSeed = obj.yieldSeed;
+    }
+    if (obj.includeGeometry !== undefined) {
+      if (typeof obj.includeGeometry !== "boolean")
+        invalid("Expected a boolean includeGeometry option");
+      includeGeometry = obj.includeGeometry;
+    }
+    if (obj.includeTransient !== undefined) {
+      if (typeof obj.includeTransient !== "boolean")
+        invalid("Expected a boolean includeTransient option");
+      includeTransient = obj.includeTransient;
+    }
+    if (obj.allScenarios !== undefined) {
+      if (typeof obj.allScenarios !== "boolean")
+        invalid("Expected a boolean allScenarios option");
+      allScenarios = obj.allScenarios;
+    }
+  }
+
+  const validation = validateWorkspace(workspace);
+  const studyRequest: UnifiedStudyRequest = {
+    gates: {
+      includeGeometry,
+      includeTransient,
+      allScenarios,
+    },
+  };
+
+  if (minYieldPct !== undefined) {
+    const regions = workspace.worksheet().regions;
+    const nameCounts = new Map<string, number>();
+    for (const region of regions) {
+      if (region.name) {
+        nameCounts.set(region.name, (nameCounts.get(region.name) ?? 0) + 1);
+      }
+    }
+    const distributions = regions
+      .filter(
+        (region) =>
+          region.kind === "quantity" &&
+          region.editable &&
+          region.diagnostic === null &&
+          region.name !== null &&
+          nameCounts.get(region.name) === 1 &&
+          region.quantity !== null &&
+          Number.isFinite(region.quantity.value) &&
+          Math.abs(region.quantity.value) > 1e-12,
+      )
+      .slice(0, 32)
+      .map((region) => ({
+        input: region.id,
+        sigmaPct: yieldSigmaPct,
+      }));
+    if (!distributions.length) {
+      invalid(
+        "Monte Carlo yield check requires at least one non-zero editable worksheet input",
+      );
+    }
+    studyRequest.yield = {
+      distributions,
+      samples: yieldSamples,
+      seed: yieldSeed,
+      includeGeometry,
+      includeTransient,
+      allScenarios,
+    };
+  }
+
+  const studyResult = workspace.study(studyRequest);
+  const gates = jsonSafe(studyResult.gates!);
+  const yieldResult = studyResult.yield ? jsonSafe(studyResult.yield) : null;
+  const yieldPass =
+    minYieldPct === undefined
+      ? true
+      : yieldResult !== null && yieldResult.yieldPct >= minYieldPct;
+  const pass = validation.clean && gates.pass && yieldPass;
+  const documentId = workspace.read().id;
+
+  const totalGates = gates.gates.length;
+  const passedGates = gates.gates.filter((g) => g.pass).length;
+  const failedGates = gates.violatedCount;
+  const summary = {
+    status: pass ? ("PASS" as const) : ("FAIL" as const),
+    totalGates,
+    passedGates,
+    failedGates,
+    validationIssues: validation.issues.length,
+    counts: gates.counts,
+    worstMargin:
+      gates.worstMargin !== null && Number.isFinite(gates.worstMargin)
+        ? gates.worstMargin
+        : null,
+    minYieldPct: minYieldPct ?? null,
+    yieldPct: yieldResult ? yieldResult.yieldPct : null,
+    cpk: yieldResult ? yieldResult.cpk : null,
+    yieldPass,
+  };
+
+  const lines: string[] = [
+    `## Manifold CI Gate: **${summary.status}**`,
+    "",
+    `- **Document:** \`${documentId}\``,
+    `- **Validation:** ${validation.clean ? "Clean (0 issues)" : `Failed (${validation.issues.length} issue${validation.issues.length === 1 ? "" : "s"})`}`,
+    `- **Gates:** ${passedGates}/${totalGates} passed (${failedGates} failed) — Worksheet: ${gates.counts.worksheet}, Geometry: ${gates.counts.geometry}, Transient: ${gates.counts.transient}, Corners: ${gates.counts.scenarios}`,
+  ];
+  if (yieldResult !== null && minYieldPct !== undefined) {
+    const cpkLabel =
+      yieldResult.cpk !== null ? formatCiNumber(yieldResult.cpk) : "N/A";
+    lines.push(
+      `- **Monte Carlo Yield:** ${formatCiNumber(yieldResult.yieldPct)}% (threshold >= ${formatCiNumber(minYieldPct)}%, Cpk: ${cpkLabel}, ${yieldResult.samples} samples, ±${formatCiNumber(yieldSigmaPct)}% sigma) — **${yieldPass ? "PASS" : "FAIL"}**`,
+    );
+  }
+  lines.push("");
+  lines.push("### Multi-Domain Gates");
+  lines.push("");
+  if (gates.gates.length === 0) {
+    lines.push("_No engineering gates defined._");
+  } else {
+    lines.push("| Gate | Domain | Corner | Value | Limit | Margin | Status |");
+    lines.push("| --- | --- | --- | --- | --- | --- | --- |");
+    for (const gate of gates.gates) {
+      const label = escapeMarkdownCell(gate.label);
+      const domain = escapeMarkdownCell(gate.domain);
+      const corner = escapeMarkdownCell(gate.scenarioLabel);
+      const valueStr = escapeMarkdownCell(
+        formatCiMetric(gate.value, gate.unit),
+      );
+      const limitStr = escapeMarkdownCell(
+        formatCiMetric(gate.limit, gate.unit),
+      );
+      const marginStr = escapeMarkdownCell(
+        formatCiMetric(gate.margin, gate.unit, true),
+      );
+      const statusStr = gate.pass ? "PASS" : "FAIL";
+      lines.push(
+        `| ${label} | ${domain} | ${corner} | ${valueStr} | ${limitStr} | ${marginStr} | ${statusStr} |`,
+      );
+    }
+  }
+  if (!validation.clean) {
+    lines.push("");
+    lines.push("### Validation Issues");
+    lines.push("");
+    for (const issue of validation.issues) {
+      lines.push(
+        `- \`${escapeMarkdownCell(issue.kind)}\` (${escapeMarkdownCell(issue.target)}): ${escapeMarkdownCell(issue.message)}`,
+      );
+    }
+  }
+  const markdown = lines.join("\n");
+
+  return freeze({
+    protocolVersion: AGENT_PROTOCOL_VERSION,
+    documentId,
+    pass,
+    summary,
+    validation,
+    gates,
+    yield: yieldResult,
+    markdown,
   });
 }
 
