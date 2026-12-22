@@ -26,6 +26,31 @@ Read the [agent workflow](../../../docs/guides/agents.md) for the working loop. 
 or recovering errors. For TypeScript integrations use the
 [API reference](../../../docs/reference/headless-api.md), not application-internal imports.
 
+## Fast path: unified `study`, `.msys` DSL, `ci-check`, and `@symbol`
+
+Prefer these high-leverage entry points before dropping to low-level per-region queries:
+
+- **Unified multi-domain `study`**: Run `study FILE [--request FILE]` (or MCP `run_study`)
+  to evaluate `gates`, `levers`, `solve` (joint solver + IIS breakthroughs), `closures`,
+  `pareto`, `yield`, `bom`, `variants`, and `bode` (transfer-function magnitude/phase &
+  gain/phase margins) in one read-only call across worksheet, 2D blueprint, transient ODE,
+  and corner gates.
+- **Lossless multi-domain `.msys` DSL**: Use `dsl FILE --export [--include-ids] [--include-layout]`,
+  `dsl --from-dsl FILE --output FILE`, `dsl FILE --patch FILE --output FILE`, or MCP
+  `export_dsl` / `apply_dsl` to read and patch inputs, equations, v3 user-defined
+  `fn name(a, b) = ...` functions, v3 complex/vector functions (`z_mag`, `z_phase`,
+  `z_rlc_mag`, `z_rlc_phase`, `z_par_mag`, `db20`, `db10`, `norm2`, `norm3`, `dot2`,
+  `dot3`, `cross_z`), checks, `subsystem` / `variant`, `corner`, `closure`, `blueprint`,
+  `ode`, `catalog`, `bom`, and reactive `external` compute nodes (explicit opt-in execution
+  only, content-addressed cached receipts). For live file sync with the local canvas server,
+  pass `--watch-dsl path/to/system.msys` (or set `MANIFOLD_WATCH_DSL`).
+- **Automated CI verification (`ci-check`)**: Run `ci-check FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--yield-seed N] [--report FILE] [--format json|markdown]`
+  on a `.manifold` or `.msys` file to check validation, multi-domain gates, and optional
+  Monte Carlo yield (exit `0` on pass, `3` on failure).
+- **Semantic `@symbol` addressing**: In `edit` batches and `study` requests, target
+  equations and subsystem members with `@symbol` or `@subsystem.symbol` alongside `$alias`
+  and opaque region IDs.
+
 ## Working loop
 
 1. **Inspect before acting.** Prefer `inspect --compact`, `worksheet --compact` and
@@ -195,11 +220,13 @@ or recovering errors. For TypeScript integrations use the
    continue. These values describe the active worksheet scenario, not a plot probe.
    For unified multi-domain studies (gates, causal levers, joint feasibility/objective
    optimization + IIS breakthroughs, coupled closures, Pareto frontiers, Monte Carlo yield,
-   discrete BOM synthesis, and polymorphic variant sweeps), use CLI `study FILE [--request FILE]`
-   or MCP `run_study`. For clean Git-diffable authoring and patching by symbol name, use CLI
-   `dsl FILE --export`, `dsl --from-dsl FILE --output FILE`, `dsl FILE --patch FILE --output FILE`,
-   or MCP `export_dsl` and `apply_dsl`. In `edit`, targets also accept `@symbol` and
-   `@subsystem.symbol` alongside `$alias` and opaque IDs.
+   discrete BOM synthesis, polymorphic variant sweeps, and `bode` transfer-function sweeps),
+   use CLI `study FILE [--request FILE]` or MCP `run_study`. For lossless Git-diffable
+   multi-domain `.msys` authoring and patching (`blueprint`, `ode`, `catalog`, `bom`,
+   `external`, `fn ...`), use CLI `dsl FILE --export`, `dsl --from-dsl FILE --output FILE`,
+   `dsl FILE --patch FILE --output FILE`, or MCP `export_dsl` and `apply_dsl`. For
+   single-command gate and Monte Carlo yield verification, use `ci-check FILE`. In `edit`,
+   targets also accept `@symbol` and `@subsystem.symbol` alongside `$alias` and opaque IDs.
 2. **Bound the change.** Preserve unrelated objects, source and limits. Model inputs use
    their declared units; worksheet quantities may be normalized to base units. Equal labels
    or numbers do not connect independent worksheet/model inputs. If the requested unit or

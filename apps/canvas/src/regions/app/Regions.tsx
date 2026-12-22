@@ -181,6 +181,8 @@ import { findBalance, balanceInputs } from "../systemExploration";
 import { useCanvasNavigation } from "../interaction/useCanvasNavigation";
 import { useFrameTask } from "../interaction/frameTask";
 import { assessConstraint } from "../systemAssessment";
+import type { ExternalComputeNodeSpec } from "../externalCompute";
+import type { SubsystemTemplate } from "../scopedInstances";
 import { type NestedModel } from "../models";
 import "../styles/investigation.css";
 import { RegionsHeader } from "./regionsHeader";
@@ -195,6 +197,7 @@ import {
   createCanvasPointerHandlers,
   createCommitWorksheetInputsAction,
   createFileShortcutHandler,
+  createInspectorExternalNode,
   createLiveDesignActions,
   createOutcomeTrialBuilder,
   createRevealCanvasObjectAction,
@@ -203,6 +206,7 @@ import {
   createViewportFitActions,
   createWorkspaceFileActions,
   insertInspectorEquation,
+  syncInspectorTemplate,
   type InspectorTab,
 } from "./regionsActions";
 import { RegionsOverlays, RegionsTopModals } from "./regionsOverlays";
@@ -3231,6 +3235,24 @@ export default function Regions({
       revealCommandObject,
       setMessage,
     });
+  const syncTemplateFromInspector = (
+    template: SubsystemTemplate,
+    options?: { preserveInputOverrides?: boolean },
+  ) => syncInspectorTemplate(session, template, options, setMessage);
+  const createExternalNodeFromInspector = (
+    spec: ExternalComputeNodeSpec,
+    title?: string,
+  ) =>
+    createInspectorExternalNode({
+      session,
+      scope: hierarchy.scope,
+      spec,
+      title,
+      setSelected,
+      setCanvasSelection,
+      revealCommandObject,
+      setMessage,
+    });
   const commitLiveTrial = () => {
     if (!liveTrial) return;
     commitWorksheetInputs(liveTrial.inputs, liveTrial.source);
@@ -5423,6 +5445,8 @@ export default function Regions({
           openInspectorTab={openInspectorTab}
           onApplyDsl={applyDslSource}
           onInsertEquation={insertEquationFromInspector}
+          onSyncTemplate={syncTemplateFromInspector}
+          onCreateExternalNode={createExternalNodeFromInspector}
           setInspectorFocusId={setInspectorFocusId}
           liveTrial={liveTrial}
           setLiveTrial={setLiveTrial}

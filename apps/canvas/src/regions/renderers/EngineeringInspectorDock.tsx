@@ -10,7 +10,9 @@ import {
   Cpu,
   Crosshair,
   Database,
+  GitBranch,
   Layers,
+  RefreshCw,
   Rocket,
   Ruler,
   Shield,
@@ -25,13 +27,23 @@ import { analyzeCausalLevers } from "../causalLevers";
 import { numericCell, readCsv } from "../dataSources";
 import type { Page } from "../document";
 import { canVaryInput } from "../exploration";
+import type { ExternalComputeNodeSpec } from "../externalCompute";
 import { solveJointSystem } from "../jointSolver";
 import type { LiveView } from "../liveView";
 import {
   calibrateModelToCsv,
   type ModelCalibrationResult,
 } from "../modelCalibration";
+import type { NestedModel } from "../models";
 import { responseQuantity } from "../responsePlot";
+import {
+  listScopedInstances,
+  rewriteTemplateEquation,
+  type SubsystemTemplate,
+  type SubsystemTemplateEquation,
+  type SubsystemTemplateInput,
+  type SubsystemTemplateVariant,
+} from "../scopedInstances";
 import { formatCompactNumber } from "../solverMath";
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { project } from "../worksheetProjection";
@@ -65,6 +77,14 @@ type Props = {
     unchanged: number;
   };
   onInsertEquation?: (text: string) => void;
+  onSyncTemplate?: (
+    template: SubsystemTemplate,
+    options?: { preserveInputOverrides?: boolean },
+  ) => { synced: string[]; updatedRegions: number };
+  onCreateExternalNode?: (
+    spec: ExternalComputeNodeSpec,
+    title?: string,
+  ) => void;
 };
 
 const DOMAIN_TAG = {
@@ -91,6 +111,8 @@ export function EngineeringInspectorDock({
   onFrameObject,
   onApplyDsl,
   onInsertEquation,
+  onSyncTemplate,
+  onCreateExternalNode,
 }: Props) {
   const [tab, setTab] = useState<InspectorTab>(initialTab);
   useEffect(() => {
@@ -112,6 +134,15 @@ export function EngineeringInspectorDock({
   // Input scrubber state
   const [scrubVal, setScrubVal] = useState<number | null>(null);
   useEffect(() => setScrubVal(null), [selectedId]);
+
+  // Scoped Template Sync state (for definition-linked NestedModels)
+  const [templateEqDrafts, setTemplateEqDrafts] = useState<
+    Record<string, string>
+  >({});
+  const [templateSyncStatus, setTemplateSyncStatus] = useState<{
+    kind: "ok" | "error";
+    text: string;
+  } | null>(null);
 
   // CSV Datasheet Studio state
   const [csvSubTab, setCsvSubTab] = useState<"calibrate" | "curve">(
@@ -137,6 +168,38 @@ export function EngineeringInspectorDock({
   const selectedModel = selectedId
     ? page.models?.find((m) => m.id === selectedId)
     : undefined;
+
+  // Definition-linked scoped subsystem metadata & derived editable template
+  const scopedTemplateContext = useMemo(() => {
+    const defId = selectedModel?.componentOrigin?.definition;
+    if (!selectedModel || !defId) return null;
+    const instances = listScopedInstances(page, defId);
+    const derived = deriveTemplateFromModel(page, selectedModel);
+    return {
+      definition: defId,
+      revision: selectedModel.componentOrigin!.definitionRevision,
+      instances,
+      derived,
+    };
+  }, [page, selectedModel]);
+
+  useEffect(() => {
+    if (!scopedTemplateContext?.derived) {
+      setTemplateEqDrafts({});
+      setTemplateSyncStatus(null);
+      return;
+    }
+    const next: Record<string, string> = {};
+    for (const eq of scopedTemplateContext.derived.equations) {
+      next[eq.symbol] = eq.text;
+    }
+    setTemplateEqDrafts(next);
+    setTemplateSyncStatus(null);
+  }, [
+    selectedModel?.id,
+    scopedTemplateContext?.definition,
+    scopedTemplateContext?.revision,
+  ]);
 
   const editableInputs = useMemo(
     () =>
@@ -795,6 +858,238 @@ export function EngineeringInspectorDock({
               </p>
             </div>
           )}
+
+          {/* --- A0. SCOPED TEMPLATE SYNC (Definition-linked NestedModel) --- */}
+          {selectedModel?.componentOrigin?.definition &&
+            scopedTemplateContext && (
+              <div className="js-body" style={{ paddingBottom: 0 }}>
+                <section className="js-section" data-scoped-template-sync="">
+                  <div className="ei-obj-banner">
+                    <GitBranch size={14} />
+                    <div>
+                      <strong>Scoped Template Sync</strong>
+                      <span>
+                        <code
+                          data-template-definition={
+                            scopedTemplateContext.definition
+                          }
+                          style={{
+                            fontFamily:
+                              "ui-monospace, SFMono-Regular, Menlo, monospace",
+                          }}
+                        >
+                          {scopedTemplateContext.definition}
+                        </code>{" "}
+                        ·{" "}
+                        <i
+                          className="ei-pill-tag"
+                          title={`Definition revision: ${scopedTemplateContext.revision}`}
+                        >
+                          {scopedTemplateContext.revision}
+                        </i>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Linked Sibling Instances */}
+                  <div className="js-sec-head">
+                    <span>
+                      Linked Instances ({scopedTemplateContext.instances.length}
+                      )
+                    </span>
+                    <small className="ei-hint-muted">Click to frame</small>
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                    {scopedTemplateContext.instances.map((inst) => {
+                      const isCurrent = inst.modelId === selectedModel.id;
+                      const revDiff =
+                        inst.definitionRevision !==
+                        scopedTemplateContext.revision;
+                      return (
+                        <button
+                          key={inst.modelId}
+                          type="button"
+                          className="js-scope-pill"
+                          aria-pressed={isCurrent}
+                          data-template-instance={inst.prefix}
+                          style={{ flex: "0 0 auto", padding: "3px 8px" }}
+                          onMouseEnter={() => onHoverObject?.(inst.modelId)}
+                          onMouseLeave={() => onHoverObject?.(undefined)}
+                          onClick={() => onFrameObject?.(inst.modelId)}
+                          title={`${inst.name} · ${inst.definitionRevision}${inst.activeVariant ? ` · variant: ${inst.activeVariant}` : ""}`}
+                        >
+                          {inst.prefix}
+                          {revDiff ? " (drifted)" : ""}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Editable Shared Equations */}
+                  {scopedTemplateContext.derived && (
+                    <>
+                      <div className="js-sec-head">
+                        <span>
+                          Shared Equations (
+                          {scopedTemplateContext.derived.equations.length})
+                        </span>
+                        {scopedTemplateContext.derived.inputs.length > 0 && (
+                          <small className="ei-hint-muted">
+                            {scopedTemplateContext.derived.inputs.length} input
+                            {scopedTemplateContext.derived.inputs.length === 1
+                              ? ""
+                              : "s"}{" "}
+                            preserved
+                          </small>
+                        )}
+                      </div>
+                      <div
+                        className="ei-form-grid"
+                        style={{ gridTemplateColumns: "1fr" }}
+                      >
+                        {scopedTemplateContext.derived.equations.map((eq) => (
+                          <label key={eq.symbol}>
+                            <span>{eq.symbol}</span>
+                            <input
+                              type="text"
+                              spellCheck={false}
+                              data-template-eq={eq.symbol}
+                              value={templateEqDrafts[eq.symbol] ?? eq.text}
+                              style={{
+                                fontFamily:
+                                  "ui-monospace, SFMono-Regular, Menlo, monospace",
+                                fontSize: 11,
+                              }}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setTemplateEqDrafts((prev) => ({
+                                  ...prev,
+                                  [eq.symbol]: val,
+                                }));
+                                setTemplateSyncStatus(null);
+                              }}
+                            />
+                          </label>
+                        ))}
+                      </div>
+
+                      <div className="js-sec-acts" style={{ marginTop: 2 }}>
+                        <button
+                          type="button"
+                          className="cl-try-btn"
+                          onClick={() => {
+                            const reset: Record<string, string> = {};
+                            for (const eq of scopedTemplateContext.derived!
+                              .equations) {
+                              reset[eq.symbol] = eq.text;
+                            }
+                            setTemplateEqDrafts(reset);
+                            setTemplateSyncStatus(null);
+                          }}
+                          title="Reset draft equations to selected instance"
+                        >
+                          <RefreshCw size={11} /> Reset
+                        </button>
+                        <button
+                          type="button"
+                          className="cl-solve-btn"
+                          data-sync-template-btn=""
+                          disabled={!onSyncTemplate}
+                          onClick={() => {
+                            if (
+                              !onSyncTemplate ||
+                              !scopedTemplateContext.derived
+                            )
+                              return;
+                            try {
+                              const base = scopedTemplateContext.derived;
+                              const nextEquations: SubsystemTemplateEquation[] =
+                                base.equations.map((eq) => ({
+                                  ...eq,
+                                  text: (
+                                    templateEqDrafts[eq.symbol] ?? eq.text
+                                  ).trim(),
+                                }));
+                              const nextVariants = base.variants?.map((v) => {
+                                if (v.id !== selectedModel.activeVariant) {
+                                  return v;
+                                }
+                                const updatedVarEqs = { ...v.equations };
+                                for (const eq of nextEquations) {
+                                  if (Object.hasOwn(updatedVarEqs, eq.symbol)) {
+                                    updatedVarEqs[eq.symbol] = eq.text;
+                                  }
+                                }
+                                return { ...v, equations: updatedVarEqs };
+                              });
+                              const updatedTemplate: SubsystemTemplate = {
+                                ...base,
+                                equations: nextEquations,
+                                ...(nextVariants?.length
+                                  ? { variants: nextVariants }
+                                  : {}),
+                              };
+                              const res = onSyncTemplate(updatedTemplate, {
+                                preserveInputOverrides: true,
+                              });
+                              setTemplateSyncStatus({
+                                kind: "ok",
+                                text: `Synced ${res.synced.length} instance${res.synced.length === 1 ? "" : "s"} (${res.updatedRegions} region${res.updatedRegions === 1 ? "" : "s"} updated).`,
+                              });
+                            } catch (err) {
+                              setTemplateSyncStatus({
+                                kind: "error",
+                                text:
+                                  err instanceof Error
+                                    ? err.message
+                                    : String(err),
+                              });
+                            }
+                          }}
+                          title={
+                            onSyncTemplate
+                              ? "Propagate shared equations to all linked instances while preserving input overrides"
+                              : "Template sync handler unavailable"
+                          }
+                        >
+                          <Layers size={11} /> Sync All{" "}
+                          {scopedTemplateContext.instances.length} Instance
+                          {scopedTemplateContext.instances.length === 1
+                            ? ""
+                            : "s"}
+                        </button>
+                      </div>
+
+                      {templateSyncStatus && (
+                        <div
+                          className="js-banner"
+                          data-status={
+                            templateSyncStatus.kind === "ok"
+                              ? "already-feasible"
+                              : "infeasible"
+                          }
+                          data-sync-template-status={templateSyncStatus.kind}
+                        >
+                          {templateSyncStatus.kind === "ok" ? (
+                            <CheckCircle2 size={14} />
+                          ) : (
+                            <AlertTriangle size={14} />
+                          )}
+                          <div>
+                            <strong>
+                              {templateSyncStatus.kind === "ok"
+                                ? "Template Synced"
+                                : "Sync Failed"}
+                            </strong>
+                            <small>{templateSyncStatus.text}</small>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+              </div>
+            )}
 
           {/* --- A. CAUSAL LEVERS (Equation / Constraint / Model) --- */}
           {selectionKind === "levers" && leverRes && (
@@ -1764,8 +2059,127 @@ export function EngineeringInspectorDock({
 
       {/* ==================== TAB 5: OPT-IN EXTERNAL COMPUTE ==================== */}
       {tab === "compute" && (
-        <InspectorComputeTab onInsertEquation={onInsertEquation} />
+        <InspectorComputeTab
+          page={page}
+          onInsertEquation={onInsertEquation}
+          onCreateExternalNode={onCreateExternalNode}
+        />
       )}
     </aside>
   );
+}
+
+/** Derive an editable `SubsystemTemplate` from a definition-linked `NestedModel`
+ * by AST-rewriting its scoped member equations and variants back to local symbol names. */
+function deriveTemplateFromModel(
+  page: Page,
+  model: NestedModel,
+): SubsystemTemplate | null {
+  const origin = model.componentOrigin;
+  if (!origin?.definition) return null;
+  const proj = project(page, "original");
+  const regionById = new Map(page.regions.map((r) => [r.id, r]));
+  const rowsEntries = Object.entries(origin.rows);
+  if (rowsEntries.length === 0) return null;
+
+  // Infer actual prefix from scoped member statements if needed
+  let prefix = origin.instance;
+  for (const [localSym, rid] of rowsEntries) {
+    const stmt = proj.statements.get(rid);
+    if (stmt && stmt.name.endsWith(`_${localSym}`)) {
+      prefix = stmt.name.slice(0, -(localSym.length + 1));
+      break;
+    }
+  }
+
+  const reverseRename = new Map<string, string>();
+  const ridToLocal = new Map<string, string>();
+  for (const [localSym, rid] of rowsEntries) {
+    reverseRename.set(`${prefix}_${localSym}`, localSym);
+    const stmt = proj.statements.get(rid);
+    if (stmt?.name && stmt.name !== localSym) {
+      reverseRename.set(stmt.name, localSym);
+    }
+    ridToLocal.set(rid, localSym);
+  }
+
+  const unscopeText = (rawText: string): string => {
+    try {
+      return rewriteTemplateEquation(rawText, reverseRename, 3);
+    } catch {
+      return rawText;
+    }
+  };
+
+  const inputIdSet = new Set(model.inputs);
+  const outputIdSet = new Set(model.outputs);
+  const inputs: SubsystemTemplateInput[] = [];
+  const equations: SubsystemTemplateEquation[] = [];
+  const outputs: string[] = [];
+
+  for (const [localSym, rid] of rowsEntries) {
+    const region = regionById.get(rid);
+    if (!region) continue;
+    const stmt = proj.statements.get(rid);
+    const localText = unscopeText(region.text);
+    const isInput = inputIdSet.has(rid) && stmt?.relation === "=";
+    if (isInput) {
+      inputs.push({
+        symbol: localSym,
+        defaultText: localText,
+        ...(region.displayUnit ? { displayUnit: region.displayUnit } : {}),
+        ...(region.label ? { label: region.label } : {}),
+      });
+    } else {
+      equations.push({
+        symbol: localSym,
+        text: localText,
+        ...(region.displayUnit ? { displayUnit: region.displayUnit } : {}),
+        ...(region.label ? { label: region.label } : {}),
+      });
+    }
+    if (outputIdSet.has(rid)) {
+      outputs.push(localSym);
+    }
+  }
+
+  if (inputs.length + equations.length === 0) return null;
+  if (outputs.length === 0) {
+    const fallback =
+      equations[equations.length - 1]?.symbol ??
+      inputs[inputs.length - 1]?.symbol;
+    if (fallback) outputs.push(fallback);
+  }
+
+  const variants: SubsystemTemplateVariant[] = [];
+  for (const v of model.variants ?? []) {
+    const localVarEqs: Record<string, string> = {};
+    for (const [rid, scopedEq] of Object.entries(v.equations)) {
+      const localSym = ridToLocal.get(rid);
+      if (!localSym) continue;
+      localVarEqs[localSym] = unscopeText(scopedEq);
+    }
+    if (Object.keys(localVarEqs).length > 0) {
+      variants.push({
+        id: v.id,
+        name: v.name,
+        ...(v.description ? { description: v.description } : {}),
+        equations: localVarEqs,
+      });
+    }
+  }
+
+  const suffix = ` (${prefix})`;
+  const baseName = model.name.endsWith(suffix)
+    ? model.name.slice(0, -suffix.length).trim()
+    : model.name.trim();
+
+  return {
+    id: origin.definition,
+    name: (baseName || origin.definition).slice(0, 80),
+    inputs,
+    equations,
+    outputs,
+    ...(variants.length > 0 ? { variants } : {}),
+  };
 }

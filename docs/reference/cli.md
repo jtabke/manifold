@@ -64,8 +64,9 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `architecture` | `FILE --problem ID --search FILE` | Optimize separate systems or combinations of component changes across shared goals. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. Supports raw IDs, `$alias`, and `@symbol` / `@subsystem.symbol` references. |
-| `study` | `FILE [--request JSON_FILE]` | Run a composable unified study (`gates`, `levers`, `solve`, `closures`, `pareto`, `yield`, `bom`, `variants`) over all active worksheet, 2D blueprint, transient ODE, and corner gates. |
-| `dsl` | `FILE --export [--include-ids] [--include-layout]` \| `--from-dsl FILE --output FILE` \| `FILE --patch FILE --output FILE` | Export a deterministic declarative text representation, build a fresh native workspace from DSL source, or patch an existing workspace atomically by symbol name. |
+| `study` | `FILE [--request JSON_FILE]` | Run a composable unified study (`gates`, `levers`, `solve`, `closures`, `pareto`, `yield`, `bom`, `variants`, `bode`) over all active worksheet, 2D blueprint, transient ODE, and corner gates. |
+| `dsl` | `FILE --export [--include-ids] [--include-layout]` \| `--from-dsl FILE --output FILE` \| `FILE --patch FILE --output FILE` | Export a deterministic, lossless multi-domain `.msys` declarative text representation (`subsystem`, `variant`, `corner`, `closure`, `blueprint`, `ode`, `catalog`, `bom`, `external`), build a fresh native workspace from DSL source, or patch an existing workspace atomically by symbol name. |
+| `ci-check` | `FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--yield-seed N] [--report FILE] [--format json\|markdown]` | Verify all multi-domain gates, validation status, and optional Monte Carlo yield on a `.manifold` or `.msys` file and optionally write a Markdown PR report (exit 0 on pass, 3 on failure). |
 | `validate` | `FILE [--strict]` | Admission/content report; strict mode exits 3 when issues exist. |
 | `diff` | `BASELINE CANDIDATE` | Document IDs, shared-identity flag and semantic region, model, plot study and scenario changes. |
 | `compute` | `FILE --request ID --output FILE [--timeout-ms N]` | Request ID, document ID, completion/receipt summary and output path. |
@@ -100,6 +101,14 @@ nautical miles. New edits normalize `220 lb` and `8 nmi` to explicit `[lb]` and
 `[nmi]` units. Use brackets directly to disambiguate a variable with the same name.
 When rounding hides a comparison difference, read `constraint.boundary` alongside
 the unrounded quantity, bound and verdict.
+
+Version 3 worksheets also support bounded user-defined functions with dimensional
+checking and cycle detection (`fn name(a, b) = expr`) alongside built-in complex/impedance
+and vector helpers (`z_mag`, `z_phase`, `z_rlc_mag`, `z_rlc_phase`, `z_par_mag`, `db20`,
+`db10`, `norm2`, `norm3`, `dot2`, `dot3`, `cross_z`). Reactive external compute nodes
+(`kind: "external"` live view panels) bind worksheet inputs and outputs to registered
+adapters with content-addressed cached receipts; external execution is strictly opt-in
+and never runs implicitly during CLI reads or file opening.
 
 ### Compact discovery and focused details
 
@@ -1023,6 +1032,79 @@ A search is a live worksheet projection. Reopen and inspect the saved file to se
 current results. Grid coverage cannot establish global optimality, continuous feasibility
 or engineering safety. This operation creates no execution receipt.
 
+## Unified studies, System DSL and CI checks
+
+### Unified `study` and Bode frequency response
+
+`study FILE [--request JSON_FILE]` executes one or more composable read-only analyses in a
+single invocation (`gates`, `levers`, `solve`, `closures`, `pareto`, `yield`, `bom`,
+`variants`, and `bode`) across active worksheet equations, 2D blueprint clearances,
+transient ODE limits, and operating corners. Without `--request`, it defaults to
+`{"gates": true}`. Targets accept opaque IDs as well as semantic `@symbol` and
+`@subsystem.symbol` references.
+
+For transfer-function frequency response and stability margins, pass a `bode` block in
+the study request:
+
+```json
+{
+  "bode": {
+    "numerator": [1],
+    "denominator": [1e-6, 1.4e-3, 1],
+    "fMinHz": 1,
+    "fMaxHz": 10000,
+    "points": 200
+  }
+}
+```
+
+`bode` sweeps logarithmically from `fMinHz` to `fMaxHz` (`points` 2–2000) and reports
+magnitude (dB), phase (deg), DC gain, crossover frequencies, and gain/phase margins.
+
+### Lossless multi-domain `.msys` System DSL and live watch
+
+`dsl` converts between native `.manifold` workspaces and canonical, Git-diffable `.msys`
+text covering worksheet inputs, equations, v3 `fn ...` user-defined functions, checks,
+notes, `subsystem` / `variant`, `corner`, `closure`, and multi-domain blocks:
+
+- `blueprint`: parametric 2D envelopes, shapes, drag bindings, and clearance checks.
+- `ode`: multi-phase transient state-space models, couplings, limits, and scalar exports.
+- `catalog`: embedded hardware datasheet CSV tables.
+- `bom`: discrete catalog × continuous sizing synthesizer configurations.
+- `external`: reactive external compute node bindings (`adapterId`, `adapterVersion`,
+  input/output bindings, options, and cached receipt metadata; execution remains opt-in).
+
+Use `dsl FILE --export [--include-ids] [--include-layout]` to export, `dsl --from-dsl FILE --output FILE`
+to compile a fresh native workspace, or `dsl FILE --patch FILE --output FILE` to patch an
+existing workspace atomically by symbol/block name while preserving unaffected regions and views.
+
+For live bidirectional sync between a local `.msys` file and the browser canvas, start the
+local canvas server with the opt-in `--watch-dsl` flag (or `MANIFOLD_WATCH_DSL`):
+
+```sh
+python3 apps/canvas/server.py --watch-dsl path/to/system.msys
+```
+
+### Engineering CI gate (`ci-check`)
+
+`ci-check` verifies a `.manifold` archive or `.msys` DSL file in CI pipelines without
+mutating the input or running implicit external executors:
+
+```sh
+node apps/canvas/tools/manifold.mjs ci-check system.msys \
+  --min-yield 95 --yield-sigma 2 --yield-samples 200 --yield-seed 42 \
+  --report ci-report.md --format json
+```
+
+- Evaluates admission/validation status and all multi-domain gates (worksheet checks,
+  2D blueprint clearances, transient ODE limits, and operating corners).
+- When `--min-yield PCT` is supplied, runs seeded Monte Carlo yield verification
+  (`--yield-sigma`, `--yield-samples`, `--yield-seed`) and enforces the threshold.
+- `--format json` (default) writes structured JSON to stdout; `--format markdown` writes
+  a PR-ready Markdown summary. `--report FILE` writes the Markdown report using the same
+  non-overwriting publication guarantees as `--output`.
+- Exits `0` when all gates, validation, and optional yield checks pass; exits `3` on failure.
+
 ## Comparison and validation
 
 `diff` compares public semantic snapshots: changed source, positions, quantities, constraints,
@@ -1083,7 +1165,7 @@ or a canvas following it.
 | --- | --- |
 | 0 | Successful operation/report; inspect reported statuses. |
 | 2 | Invalid arguments, JSON payload, workspace, or rejected domain operation. |
-| 3 | `validate --strict` found issues. |
+| 3 | `validate --strict` found issues, or `ci-check` failed gates/yield. |
 | 4 | Computation did not retain a successful outcome. |
 | 5 | Filesystem/publication failure. |
 | 6 | Stale document or detected input-file change. |

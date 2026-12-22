@@ -53,6 +53,11 @@ import type { CanvasLens } from "../renderers/TacticalHud";
 import type { useWorksheetDensity } from "../renderers/WorkspaceModes";
 import { frameBounds, type CanvasFrame } from "../selection";
 import { zoomBand } from "../semanticZoom";
+import type { ExternalComputeNodeSpec } from "../externalCompute";
+import {
+  syncScopedInstances,
+  type SubsystemTemplate,
+} from "../scopedInstances";
 import { solveSizingClosure, type SizingClosureResult } from "../sizingClosure";
 import { applyDslPatch } from "../systemDsl";
 import {
@@ -83,8 +88,12 @@ import type { canvasWorkspace, WorkspaceEdits } from "./workspaceFiles";
 
 export type InspectorTab = "system" | "selection" | "study" | "dsl" | "compute";
 
-/** Find a clean, non-overlapping anchor in the given scope for inserting a new equation. */
-export function findFreeEquationSpot(page: Page, scopeModelId?: string): Point {
+/** Find a clean, non-overlapping anchor in the given scope for inserting a new equation or card. */
+export function findFreeEquationSpot(
+  page: Page,
+  scopeModelId?: string,
+  height = 76,
+): Point {
   const pos = positions(page);
   const scopeRegions = page.regions.filter(
     (r) => modelParent(page, r.id) === scopeModelId,
@@ -108,7 +117,73 @@ export function findFreeEquationSpot(page: Page, scopeModelId?: string): Point {
           ) + 16,
       }
     : { x: 48, y: 64 };
-  return freeRegionPosition(anchor, 76, obstacles);
+  return freeRegionPosition(anchor, height, obstacles);
+}
+
+/** Synchronize definition-linked subsystem instances of a template atomically with Undo support. */
+export function syncInspectorTemplate(
+  session: RegionSession,
+  template: SubsystemTemplate,
+  options: { preserveInputOverrides?: boolean } | undefined,
+  setMessage: (text: string) => void,
+): { synced: string[]; updatedRegions: number } {
+  const res = syncScopedInstances(session, template, options);
+  const instanceLabel = res.synced.length === 1 ? "instance" : "instances";
+  const regionLabel = res.updatedRegions === 1 ? "region" : "regions";
+  setMessage(
+    res.synced.length > 0
+      ? `Synced ${res.synced.length} ${instanceLabel} (${res.updatedRegions} ${regionLabel}). Undo reverts.`
+      : `Synced 0 instances (0 regions).`,
+  );
+  return {
+    synced: res.synced,
+    updatedRegions: res.updatedRegions,
+  };
+}
+
+/** Place a reactive External Compute Node live view card onto the canvas atomically with Undo support. */
+export function createInspectorExternalNode(deps: {
+  session: RegionSession;
+  scope: string | undefined;
+  spec: ExternalComputeNodeSpec;
+  title?: string;
+  setSelected: Dispatch<SetStateAction<string | undefined>>;
+  setCanvasSelection: Dispatch<SetStateAction<string[]>>;
+  revealCommandObject: (id: string) => void;
+  setMessage: (text: string) => void;
+}): void {
+  const cardTitle = (deps.title?.trim() || deps.spec.adapterId).slice(0, 160);
+  const freePos = findFreeEquationSpot(deps.session.state, deps.scope, 320);
+  try {
+    const createdId = deps.session.atomic((staged) =>
+      staged.createLiveView(
+        {
+          title: cardTitle,
+          width: 420,
+          height: 300,
+          columns: 1,
+          panels: [
+            {
+              id: "external-1",
+              title: cardTitle,
+              kind: "external",
+              external: deps.spec,
+            },
+          ],
+        },
+        freePos,
+        deps.scope,
+      ),
+    );
+    deps.setSelected(createdId);
+    deps.setCanvasSelection([createdId]);
+    requestAnimationFrame(() => deps.revealCommandObject(createdId));
+    deps.setMessage(
+      `Placed reactive external compute node "${cardTitle}". Undo reverts.`,
+    );
+  } catch (err) {
+    deps.setMessage((err as Error).message);
+  }
 }
 
 /** Apply declarative System DSL onto the live session atomically with Undo support. */

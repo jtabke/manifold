@@ -5,32 +5,35 @@ import {
   CheckCircle2,
   Clock,
   Cpu,
-  Database,
+  Layers,
   Play,
   Plus,
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
-import type { Quantity } from "../../notebook/math";
-import { scientificQuantity } from "../../notebook/scientific";
-import {
-  createLocalBuiltinAdapters,
-  ExternalComputeRegistry,
-  type ExternalAdapterSpec,
-  type ExternalComputeReceipt,
-  type ExternalComputeValue,
-  type ExternalPortSpec,
+import type { Page } from "../document";
+import type {
+  ExternalAdapterSpec,
+  ExternalComputeNodeSpec,
+  ExternalPortSpec,
+  ExternalRawValue,
 } from "../externalCompute";
+import {
+  executeExternalCompute,
+  fetchExternalComputeCapabilities,
+  type ExternalComputeServerResponse,
+  type ExternalComputeSource,
+} from "../externalComputeClient";
 import { formatCompactNumber } from "../solverMath";
+import { project } from "../worksheetProjection";
 
 type Props = {
+  page?: Page;
   onInsertEquation?: (text: string) => void;
-};
-
-type UiAdapterEntry = {
-  spec: ExternalAdapterSpec;
-  adapterDigest: string;
-  transport: string;
+  onCreateExternalNode?: (
+    spec: ExternalComputeNodeSpec,
+    title?: string,
+  ) => void;
 };
 
 type NormalizedOutput = {
@@ -43,32 +46,55 @@ type NormalizedOutput = {
 };
 
 type UiReceipt = {
-  status: ExternalComputeReceipt["status"];
-  requestKey: string;
+  status: ExternalComputeServerResponse["status"];
   adapterDigest: string;
-  cached: boolean;
   elapsedMs: number;
   diagnostics: readonly string[];
   outputs: NormalizedOutput[];
   physicalValidity: string;
-  source: "server" | "local";
+  source: ExternalComputeSource;
 };
 
-const MATERIAL_PRESETS = [
-  "Al-6061-T6",
-  "Al-7075-T6",
-  "Ti-6Al-4V",
-  "CFRP-UD",
-  "4130-Steel",
-  "Cu-C110",
-] as const;
+type AdapterPresetConfig = {
+  label: string;
+  optionKey: string;
+  choices: readonly string[];
+};
 
-const ODE_MODEL_PRESETS = [
-  "thermal_rc",
-  "damped_oscillator",
-  "rocket_ascent",
-  "battery_rc",
-] as const;
+const ADAPTER_PRESETS: Readonly<Record<string, AdapterPresetConfig>> = {
+  "materials.beam": {
+    label: "Material Preset",
+    optionKey: "material",
+    choices: [
+      "Al-6061-T6",
+      "Al-7075-T6",
+      "Ti-6Al-4V",
+      "CFRP-UD",
+      "4130-Steel",
+      "Cu-C110",
+    ],
+  },
+  "ode.rk45": {
+    label: "ODE Model Preset",
+    optionKey: "model",
+    choices: ["thermal_rc", "damped_oscillator", "rocket_ascent", "battery_rc"],
+  },
+  "thermo.fluid": {
+    label: "Working Fluid",
+    optionKey: "fluid",
+    choices: ["Air", "Water", "R134a", "Nitrogen", "Glycol50"],
+  },
+  "cad.solid": {
+    label: "3D Solid Shape",
+    optionKey: "shape",
+    choices: ["box", "cylinder", "tube", "i_beam", "enclosure"],
+  },
+  "circuit.ac": {
+    label: "Circuit Topology",
+    optionKey: "topology",
+    choices: ["buck", "rlc_series"],
+  },
+};
 
 function defaultInputString(adapterId: string, port: ExternalPortSpec): string {
   if (port.default !== undefined) {
@@ -77,9 +103,10 @@ function defaultInputString(adapterId: string, port: ExternalPortSpec): string {
       : String(port.default);
   }
   if (adapterId === "atmosphere.isa" && port.name === "altitude") return "1000";
-  if (adapterId === "root.brent" && port.name === "reynolds") return "100000";
-  if (adapterId === "root.brent" && port.name === "relative_roughness")
-    return "0.0002";
+  if (adapterId === "root.brent") {
+    if (port.name === "reynolds") return "100000";
+    if (port.name === "relative_roughness") return "0.0002";
+  }
   if (adapterId === "ode.rk45") {
     if (port.name === "t_start") return "0";
     if (port.name === "t_end") return "60";
@@ -92,32 +119,36 @@ function defaultInputString(adapterId: string, port: ExternalPortSpec): string {
     if (port.name === "length") return "1.0";
     if (port.name === "tip_load") return "500";
   }
+  if (adapterId === "thermo.fluid") {
+    if (port.name === "temperature") return "300";
+    if (port.name === "pressure") return "101325";
+  }
+  if (adapterId === "cad.solid") {
+    if (port.name === "length") return "0.2";
+    if (port.name === "width") return "0.1";
+    if (port.name === "height") return "0.05";
+    if (port.name === "wall") return "0.005";
+    if (port.name === "density") return "2700";
+  }
+  if (adapterId === "circuit.ac") {
+    if (port.name === "v_in") return "24";
+    if (port.name === "v_out") return "12";
+    if (port.name === "i_load") return "5";
+    if (port.name === "f_sw") return "100000";
+    if (port.name === "l_ind") return "0.000047";
+    if (port.name === "c_out") return "0.0001";
+    if (port.name === "r_ds") return "0.015";
+    if (port.name === "r_esr") return "0.01";
+  }
+  if (adapterId === "catalog.normalize") {
+    if (port.name === "values") return "12.5, 18.0, 24.9, 31.2";
+    if (port.name === "scale") return "1";
+    if (port.name === "offset") return "0";
+  }
   if (port.optional) return "";
   if (port.kind === "vector") return "0, 1";
   if (port.min !== undefined && port.min > 0) return String(port.min);
   return "1";
-}
-
-function isQuantityValue(v: unknown): v is Quantity {
-  return (
-    !!v &&
-    typeof v === "object" &&
-    !Array.isArray(v) &&
-    typeof (v as Quantity).value === "number" &&
-    Array.isArray((v as Quantity).dimension)
-  );
-}
-
-function quantityToPortScalar(q: Quantity, unit: string): number {
-  try {
-    const unitQ = scientificQuantity(1, unit);
-    if (Number.isFinite(unitQ.value) && Math.abs(unitQ.value) > 1e-30) {
-      return q.value / unitQ.value;
-    }
-  } catch {
-    // Fall back to raw value
-  }
-  return q.value;
 }
 
 function formatEquationLiteral(val: number): string {
@@ -136,55 +167,52 @@ function sanitizeEquationSymbol(adapterId: string, portName: string): string {
   return /^[A-Za-z]/.test(candidate) ? candidate : `ext_${candidate}`;
 }
 
-function normalizeCapabilitiesResponse(raw: unknown): UiAdapterEntry[] {
-  if (!raw || typeof raw !== "object") return [];
-  const obj = raw as { adapters?: unknown[] };
-  if (!Array.isArray(obj.adapters)) return [];
-  const list: UiAdapterEntry[] = [];
-  for (const item of obj.adapters) {
-    if (!item || typeof item !== "object") continue;
-    const rec = item as Record<string, unknown>;
-    if (rec.spec && typeof rec.spec === "object") {
-      list.push({
-        spec: rec.spec as ExternalAdapterSpec,
-        adapterDigest:
-          typeof rec.adapterDigest === "string" ? rec.adapterDigest : "",
-        transport: typeof rec.transport === "string" ? rec.transport : "server",
-      });
-    } else if (typeof rec.id === "string" && Array.isArray(rec.inputs)) {
-      const { adapterDigest, transport, ...specFields } = rec;
-      list.push({
-        spec: specFields as unknown as ExternalAdapterSpec,
-        adapterDigest: typeof adapterDigest === "string" ? adapterDigest : "",
-        transport:
-          typeof transport === "string" ? transport : "subprocess-python",
+function normalizeResponseOutputs(
+  spec: ExternalAdapterSpec,
+  rawOut: Readonly<Record<string, ExternalRawValue>> | undefined,
+): NormalizedOutput[] {
+  if (!rawOut) return [];
+  const rows: NormalizedOutput[] = [];
+  for (const port of spec.outputs) {
+    const val = rawOut[port.name];
+    if (val === undefined) continue;
+    if (port.kind === "vector" || Array.isArray(val)) {
+      if (Array.isArray(val)) {
+        rows.push({
+          name: port.name,
+          unit: port.unit,
+          kind: "vector",
+          vectorValue: val.filter((x): x is number => typeof x === "number"),
+          description: port.description,
+        });
+      }
+    } else if (typeof val === "number") {
+      rows.push({
+        name: port.name,
+        unit: port.unit,
+        kind: "scalar",
+        scalarValue: val,
+        description: port.description,
       });
     }
   }
-  return list;
+  return rows;
 }
 
 /** Opt-in External Compute Runner Studio Tab.
- * Discovers registered adapters from `GET /api/external-compute/capabilities`
- * (falling back gracefully to local `createLocalBuiltinAdapters()` when offline),
- * never auto-executes, requires explicit human click (`allowExecution: true`),
- * shows SHA-256 cache/timing receipts, and offers 1-click Insert as Equation. */
-export function InspectorComputeTab({ onInsertEquation }: Props) {
-  const localRegistryRef = useRef<ExternalComputeRegistry | null>(null);
-  const getLocalRegistry = useCallback(() => {
-    if (!localRegistryRef.current) {
-      const reg = new ExternalComputeRegistry();
-      for (const adapter of createLocalBuiltinAdapters()) {
-        reg.register(adapter);
-      }
-      localRegistryRef.current = reg;
-    }
-    return localRegistryRef.current;
-  }, []);
-
-  const [adapters, setAdapters] = useState<UiAdapterEntry[]>([]);
+ * Discovers registered adapters via `fetchExternalComputeCapabilities`
+ * (falling back gracefully to pure-TS built-ins when offline), supports option
+ * presets for all 8 adapters, executes only on explicit human click via
+ * `executeExternalCompute`, offers 1-click Insert as Equation, and can spawn a
+ * reactive `ExternalComputeNodeSpec` card pre-bound to matching worksheet symbols. */
+export function InspectorComputeTab({
+  page,
+  onInsertEquation,
+  onCreateExternalNode,
+}: Props) {
+  const [adapters, setAdapters] = useState<ExternalAdapterSpec[]>([]);
   const [backendMode, setBackendMode] = useState<
-    "loading" | "server" | "local"
+    "loading" | ExternalComputeSource
   >("loading");
   const [selectedKey, setSelectedKey] = useState("");
   const [inputDrafts, setInputDrafts] = useState<Record<string, string>>({});
@@ -194,71 +222,130 @@ export function InspectorComputeTab({ onInsertEquation }: Props) {
   const [receipt, setReceipt] = useState<UiReceipt | null>(null);
   const [clientError, setClientError] = useState("");
   const [insertedPort, setInsertedPort] = useState<string | null>(null);
+  const [nodeCreated, setNodeCreated] = useState(false);
+
+  const capAbortRef = useRef<AbortController | null>(null);
 
   const loadCapabilities = useCallback(async () => {
+    capAbortRef.current?.abort();
+    const controller = new AbortController();
+    capAbortRef.current = controller;
     setBackendMode("loading");
     setClientError("");
     try {
-      const resp = await fetch("/api/external-compute/capabilities", {
-        method: "GET",
-        headers: { Accept: "application/json" },
-      });
-      if (resp.ok) {
-        const json = await resp.json();
-        const remote = normalizeCapabilitiesResponse(json);
-        if (remote.length > 0) {
-          setAdapters(remote);
-          setBackendMode("server");
-          return;
-        }
-      }
-    } catch {
-      // Offline or endpoint not enabled; fall back seamlessly to local TS adapters
+      const caps = await fetchExternalComputeCapabilities(controller.signal);
+      if (controller.signal.aborted) return;
+      setAdapters(caps.adapters);
+      setBackendMode(caps.source);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setClientError(err instanceof Error ? err.message : String(err));
+      setBackendMode("local-builtin");
     }
-    const localSnap = await getLocalRegistry().inspectCapabilities();
-    setAdapters(
-      localSnap.adapters.map((a) => ({
-        spec: a.spec,
-        adapterDigest: a.adapterDigest,
-        transport: a.transport,
-      })),
-    );
-    setBackendMode("local");
-  }, [getLocalRegistry]);
+  }, []);
 
   useEffect(() => {
     void loadCapabilities();
+    return () => {
+      capAbortRef.current?.abort();
+    };
   }, [loadCapabilities]);
 
   const selected = useMemo(() => {
     if (!adapters.length) return null;
     return (
-      adapters.find((a) => `${a.spec.id}@${a.spec.version}` === selectedKey) ??
+      adapters.find((a) => `${a.id}@${a.version}` === selectedKey) ??
       adapters[0]
     );
   }, [adapters, selectedKey]);
 
+  const activePreset = selected ? ADAPTER_PRESETS[selected.id] : undefined;
+
   // Reset input form defaults whenever selected adapter changes
   useEffect(() => {
     if (!selected) return;
-    const key = `${selected.spec.id}@${selected.spec.version}`;
+    const key = `${selected.id}@${selected.version}`;
     if (selectedKey !== key) setSelectedKey(key);
     const nextDrafts: Record<string, string> = {};
-    for (const port of selected.spec.inputs) {
-      nextDrafts[port.name] = defaultInputString(selected.spec.id, port);
+    for (const port of selected.inputs) {
+      nextDrafts[port.name] = defaultInputString(selected.id, port);
     }
     setInputDrafts(nextDrafts);
-    if (selected.spec.id === "materials.beam") {
-      setPresetOption(MATERIAL_PRESETS[0]);
-    } else if (selected.spec.id === "ode.rk45") {
-      setPresetOption(ODE_MODEL_PRESETS[0]);
-    } else {
-      setPresetOption("");
-    }
+    const presetCfg = ADAPTER_PRESETS[selected.id];
+    setPresetOption(presetCfg ? presetCfg.choices[0] : "");
     setOptionsJson("");
     setReceipt(null);
     setClientError("");
-  }, [selected?.spec.id, selected?.spec.version]);
+  }, [selected?.id, selected?.version]);
+
+  // Pre-match worksheet symbols for reactive External Compute Node creation
+  const matchedBindings = useMemo(() => {
+    const inputBindings: Record<string, string> = {};
+    const outputBindings: Record<string, string> = {};
+    if (!page || !selected) {
+      return { inputBindings, outputBindings };
+    }
+    const proj = project(page);
+    const regionByLowerName = new Map<string, string>();
+    for (const r of page.regions) {
+      if (r.data || r.liveView) continue;
+      const st = proj.statements.get(r.id);
+      if (!st?.name || proj.errors.has(r.id)) continue;
+      const key = st.name.toLowerCase();
+      if (!regionByLowerName.has(key)) {
+        regionByLowerName.set(key, r.id);
+      }
+    }
+    const usedRegions = new Set<string>();
+    const prefix =
+      selected.id.split(".")[0]?.replace(/[^A-Za-z0-9_]/g, "") || "ext";
+
+    for (const port of selected.inputs) {
+      if (port.kind === "vector") continue;
+      const exact = regionByLowerName.get(port.name.toLowerCase());
+      const prefixed = regionByLowerName.get(
+        `${prefix}_${port.name}`.toLowerCase(),
+      );
+      const rid = exact ?? prefixed;
+      if (rid) {
+        inputBindings[port.name] = rid;
+        usedRegions.add(rid);
+      }
+    }
+    for (const port of selected.outputs) {
+      if (port.kind === "vector") continue;
+      const exact = regionByLowerName.get(port.name.toLowerCase());
+      const prefixed = regionByLowerName.get(
+        `${prefix}_${port.name}`.toLowerCase(),
+      );
+      const rid =
+        exact && !usedRegions.has(exact)
+          ? exact
+          : prefixed && !usedRegions.has(prefixed)
+            ? prefixed
+            : undefined;
+      if (rid) {
+        outputBindings[port.name] = rid;
+        usedRegions.add(rid);
+      }
+    }
+    return { inputBindings, outputBindings };
+  }, [page, selected]);
+
+  const buildCurrentOptions = useCallback((): Record<string, unknown> => {
+    let parsedOpts: Record<string, unknown> = {};
+    if (activePreset && presetOption) {
+      parsedOpts[activePreset.optionKey] = presetOption;
+    }
+    if (optionsJson.trim()) {
+      const extra = JSON.parse(optionsJson);
+      if (!extra || typeof extra !== "object" || Array.isArray(extra)) {
+        throw new Error("Options JSON must be a plain object.");
+      }
+      parsedOpts = { ...parsedOpts, ...(extra as Record<string, unknown>) };
+    }
+    return parsedOpts;
+  }, [activePreset, presetOption, optionsJson]);
 
   const handleRun = async () => {
     if (!selected || running) return;
@@ -266,9 +353,8 @@ export function InspectorComputeTab({ onInsertEquation }: Props) {
     setClientError("");
     try {
       const rawInputs: Record<string, number | number[]> = {};
-      const qtyInputs: Record<string, ExternalComputeValue> = {};
 
-      for (const port of selected.spec.inputs) {
+      for (const port of selected.inputs) {
         const text = (inputDrafts[port.name] ?? "").trim();
         if (!text) {
           if (port.optional) continue;
@@ -287,148 +373,34 @@ export function InspectorComputeTab({ onInsertEquation }: Props) {
             );
           }
           rawInputs[port.name] = vals;
-          qtyInputs[port.name] = vals;
         } else {
           const num = Number(text);
           if (!Number.isFinite(num)) {
             throw new Error(`Input "${port.name}" must be a finite number.`);
           }
           rawInputs[port.name] = num;
-          qtyInputs[port.name] = scientificQuantity(num, port.unit);
         }
       }
 
-      let parsedOpts: Record<string, unknown> = {};
-      if (selected.spec.id === "materials.beam" && presetOption) {
-        parsedOpts.material = presetOption;
-      } else if (selected.spec.id === "ode.rk45" && presetOption) {
-        parsedOpts.model = presetOption;
-      }
-      if (optionsJson.trim()) {
-        const extra = JSON.parse(optionsJson);
-        if (!extra || typeof extra !== "object" || Array.isArray(extra)) {
-          throw new Error("Options JSON must be a plain object.");
-        }
-        parsedOpts = { ...parsedOpts, ...(extra as Record<string, unknown>) };
-      }
+      const parsedOpts = buildCurrentOptions();
 
-      const normalizeOutputs = (
-        rawOut: Record<string, unknown> | undefined,
-      ): NormalizedOutput[] => {
-        if (!rawOut) return [];
-        const rows: NormalizedOutput[] = [];
-        for (const port of selected.spec.outputs) {
-          const val = rawOut[port.name];
-          if (val === undefined) continue;
-          if (port.kind === "vector" || Array.isArray(val)) {
-            if (Array.isArray(val)) {
-              rows.push({
-                name: port.name,
-                unit: port.unit,
-                kind: "vector",
-                vectorValue: val.filter(
-                  (x): x is number => typeof x === "number",
-                ),
-                description: port.description,
-              });
-            }
-          } else if (typeof val === "number") {
-            rows.push({
-              name: port.name,
-              unit: port.unit,
-              kind: "scalar",
-              scalarValue: val,
-              description: port.description,
-            });
-          } else if (isQuantityValue(val)) {
-            rows.push({
-              name: port.name,
-              unit: port.unit,
-              kind: "scalar",
-              scalarValue: quantityToPortScalar(val, port.unit),
-              description: port.description,
-            });
-          }
-        }
-        return rows;
-      };
+      const res = await executeExternalCompute({
+        adapterId: selected.id,
+        adapterVersion: selected.version,
+        inputs: rawInputs,
+        options: parsedOpts,
+        allowExecution: true,
+      });
 
-      if (backendMode === "server") {
-        const resp = await fetch("/api/external-compute/execute", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json",
-          },
-          body: JSON.stringify({
-            adapterId: selected.spec.id,
-            adapterVersion: selected.spec.version,
-            inputs: rawInputs,
-            options: parsedOpts,
-            allowExecution: true,
-          }),
-        });
-        const payload = (await resp.json()) as Record<string, unknown>;
-        if (!resp.ok && !payload.status) {
-          throw new Error(
-            typeof payload.error === "string"
-              ? payload.error
-              : `Server returned HTTP ${resp.status}`,
-          );
-        }
-        setReceipt({
-          status:
-            (payload.status as ExternalComputeReceipt["status"]) ??
-            (resp.ok ? "ok" : "error"),
-          requestKey:
-            typeof payload.requestKey === "string" ? payload.requestKey : "",
-          adapterDigest:
-            typeof payload.adapterDigest === "string"
-              ? payload.adapterDigest
-              : selected.adapterDigest,
-          cached: payload.cached === true,
-          elapsedMs:
-            typeof payload.elapsedMs === "number" ? payload.elapsedMs : 0,
-          diagnostics: Array.isArray(payload.diagnostics)
-            ? payload.diagnostics.filter(
-                (d): d is string => typeof d === "string",
-              )
-            : typeof payload.error === "string"
-              ? [payload.error]
-              : [],
-          outputs: normalizeOutputs(
-            payload.outputs as Record<string, unknown> | undefined,
-          ),
-          physicalValidity:
-            typeof payload.physicalValidity === "string"
-              ? payload.physicalValidity
-              : "not-assessed",
-          source: "server",
-        });
-      } else {
-        const localReceipt = await getLocalRegistry().execute(
-          {
-            adapterId: selected.spec.id,
-            adapterVersion: selected.spec.version,
-            inputs: qtyInputs,
-            options: parsedOpts,
-          },
-          { allowExecution: true },
-        );
-        setReceipt({
-          status: localReceipt.status,
-          requestKey: localReceipt.requestKey,
-          adapterDigest: localReceipt.adapterDigest,
-          cached: localReceipt.cached,
-          elapsedMs: localReceipt.elapsedMs,
-          diagnostics: localReceipt.diagnostics ?? [],
-          outputs: normalizeOutputs(
-            localReceipt.outputs as Record<string, unknown> | undefined,
-          ),
-          physicalValidity: localReceipt.physicalValidity,
-          source: "local",
-        });
-      }
+      setReceipt({
+        status: res.status,
+        adapterDigest: res.adapterDigest,
+        elapsedMs: res.elapsedMs,
+        diagnostics: res.diagnostics ?? [],
+        outputs: normalizeResponseOutputs(selected, res.outputs),
+        physicalValidity: res.physicalValidity,
+        source: res.source,
+      });
     } catch (err) {
       setClientError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -436,9 +408,29 @@ export function InspectorComputeTab({ onInsertEquation }: Props) {
     }
   };
 
+  const handleCreateNode = () => {
+    if (!selected || !onCreateExternalNode) return;
+    setClientError("");
+    try {
+      const parsedOpts = buildCurrentOptions();
+      const spec: ExternalComputeNodeSpec = {
+        adapterId: selected.id,
+        adapterVersion: selected.version,
+        inputBindings: { ...matchedBindings.inputBindings },
+        outputBindings: { ...matchedBindings.outputBindings },
+        ...(Object.keys(parsedOpts).length > 0 ? { options: parsedOpts } : {}),
+      };
+      onCreateExternalNode(spec, selected.label);
+      setNodeCreated(true);
+      setTimeout(() => setNodeCreated(false), 1400);
+    } catch (err) {
+      setClientError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleInsert = (out: NormalizedOutput) => {
     if (!onInsertEquation || !selected || out.scalarValue === undefined) return;
-    const sym = sanitizeEquationSymbol(selected.spec.id, out.name);
+    const sym = sanitizeEquationSymbol(selected.id, out.name);
     const valStr = formatEquationLiteral(out.scalarValue);
     const eqText =
       out.unit && out.unit !== "1"
@@ -448,6 +440,9 @@ export function InspectorComputeTab({ onInsertEquation }: Props) {
     setInsertedPort(out.name);
     setTimeout(() => setInsertedPort(null), 1200);
   };
+
+  const matchedInputCount = Object.keys(matchedBindings.inputBindings).length;
+  const matchedOutputCount = Object.keys(matchedBindings.outputBindings).length;
 
   return (
     <div className="ei-scroll" data-inspector-compute="">
@@ -459,9 +454,9 @@ export function InspectorComputeTab({ onInsertEquation }: Props) {
             <ShieldCheck size={11} />
             Opt-in execution ·{" "}
             {backendMode === "server"
-              ? "Host API connected"
-              : backendMode === "local"
-                ? "Local TS fallback"
+              ? `Host API (${adapters.length} adapters)`
+              : backendMode === "local-builtin"
+                ? `Local TS fallback (${adapters.length})`
                 : "Discovering adapters…"}
           </span>
         </div>
@@ -495,22 +490,22 @@ export function InspectorComputeTab({ onInsertEquation }: Props) {
                 <label>
                   Registered Adapter
                   <select
-                    value={`${selected.spec.id}@${selected.spec.version}`}
+                    value={`${selected.id}@${selected.version}`}
                     data-compute-adapter=""
                     onChange={(e) => setSelectedKey(e.target.value)}
                   >
                     {adapters.map((a) => {
-                      const k = `${a.spec.id}@${a.spec.version}`;
+                      const k = `${a.id}@${a.version}`;
                       return (
                         <option key={k} value={k}>
-                          {a.spec.id} — {a.spec.label} (v{a.spec.version})
+                          {a.id} — {a.label} (v{a.version})
                         </option>
                       );
                     })}
                   </select>
                 </label>
               </div>
-              {selected.spec.description && (
+              {selected.description && (
                 <small
                   style={{
                     fontSize: 10.5,
@@ -518,51 +513,28 @@ export function InspectorComputeTab({ onInsertEquation }: Props) {
                     lineHeight: 1.4,
                   }}
                 >
-                  {selected.spec.description}
+                  {selected.description}
                 </small>
               )}
             </section>
 
-            {/* Preset Option Selector for materials.beam / ode.rk45 */}
-            {selected.spec.id === "materials.beam" && (
+            {/* Adapter Option Preset Picker (materials.beam, ode.rk45, thermo.fluid, cad.solid, circuit.ac) */}
+            {activePreset && (
               <section className="js-section">
                 <div
                   className="ei-form-grid"
                   style={{ gridTemplateColumns: "1fr" }}
                 >
                   <label>
-                    Material Preset
+                    {activePreset.label}
                     <select
                       value={presetOption}
                       data-compute-preset=""
                       onChange={(e) => setPresetOption(e.target.value)}
                     >
-                      {MATERIAL_PRESETS.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              </section>
-            )}
-            {selected.spec.id === "ode.rk45" && (
-              <section className="js-section">
-                <div
-                  className="ei-form-grid"
-                  style={{ gridTemplateColumns: "1fr" }}
-                >
-                  <label>
-                    ODE Model Preset
-                    <select
-                      value={presetOption}
-                      data-compute-preset=""
-                      onChange={(e) => setPresetOption(e.target.value)}
-                    >
-                      {ODE_MODEL_PRESETS.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
+                      {activePreset.choices.map((choice) => (
+                        <option key={choice} value={choice}>
+                          {choice}
                         </option>
                       ))}
                     </select>
@@ -574,11 +546,13 @@ export function InspectorComputeTab({ onInsertEquation }: Props) {
             {/* Typed Unit-Labeled Inputs */}
             <section className="js-section">
               <div className="js-sec-head">
-                <span>Input Ports ({selected.spec.inputs.length})</span>
-                <small className="ei-hint-muted">{selected.transport}</small>
+                <span>Input Ports ({selected.inputs.length})</span>
+                <small className="ei-hint-muted">
+                  {backendMode === "server" ? "host-api" : "builtin-ts"}
+                </small>
               </div>
               <div className="ei-form-grid">
-                {selected.spec.inputs.map((port) => (
+                {selected.inputs.map((port) => (
                   <label
                     key={port.name}
                     title={port.description}
@@ -630,18 +604,65 @@ export function InspectorComputeTab({ onInsertEquation }: Props) {
                 </label>
               </div>
 
-              {/* Explicit Human-Clicked Run Button */}
-              <button
-                type="button"
-                className="cl-solve-btn"
-                style={{ marginLeft: 0, justifyContent: "center" }}
-                data-compute-run=""
-                disabled={running}
-                onClick={() => void handleRun()}
+              {/* Explicit Human-Clicked Run + Optional Reactive Node Creation */}
+              <div
+                style={{
+                  display: "flex",
+                  gap: 6,
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                }}
               >
-                <Play size={12} />{" "}
-                {running ? "Executing Adapter…" : "Run Adapter (Opt-In)"}
-              </button>
+                <button
+                  type="button"
+                  className="cl-solve-btn"
+                  style={{
+                    marginLeft: 0,
+                    flex: "1 1 150px",
+                    justifyContent: "center",
+                  }}
+                  data-compute-run=""
+                  disabled={running}
+                  onClick={() => void handleRun()}
+                >
+                  <Play size={12} />{" "}
+                  {running ? "Executing Adapter…" : "Run Adapter (Opt-In)"}
+                </button>
+                {onCreateExternalNode && (
+                  <button
+                    type="button"
+                    className="cl-try-btn"
+                    style={{
+                      flex: "0 1 auto",
+                      justifyContent: "center",
+                      padding: "6px 10px",
+                    }}
+                    data-compute-create-node=""
+                    onClick={handleCreateNode}
+                    title={`Spawn a live External Compute Node on the canvas (${matchedInputCount} matched input${matchedInputCount === 1 ? "" : "s"}, ${matchedOutputCount} matched output${matchedOutputCount === 1 ? "" : "s"})`}
+                  >
+                    {nodeCreated ? (
+                      <>
+                        <Check size={11} /> Node Added
+                      </>
+                    ) : (
+                      <>
+                        <Layers size={11} /> Add Reactive Node
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+              {onCreateExternalNode &&
+                (matchedInputCount > 0 || matchedOutputCount > 0) && (
+                  <small className="ei-hint-muted">
+                    Auto-binds {matchedInputCount} input
+                    {matchedInputCount === 1 ? "" : "s"} and{" "}
+                    {matchedOutputCount} output
+                    {matchedOutputCount === 1 ? "" : "s"} from matching
+                    worksheet symbols.
+                  </small>
+                )}
             </section>
 
             {clientError && (
@@ -671,7 +692,7 @@ export function InspectorComputeTab({ onInsertEquation }: Props) {
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <strong>
                       {receipt.status === "ok"
-                        ? `${selected.spec.id} completed`
+                        ? `${selected.id} completed`
                         : `Execution ${receipt.status}`}
                     </strong>
                     <small
@@ -685,10 +706,9 @@ export function InspectorComputeTab({ onInsertEquation }: Props) {
                     >
                       <span
                         className="ei-pill-tag"
-                        data-compute-cache={receipt.cached ? "hit" : "miss"}
+                        data-compute-source={receipt.source}
                       >
-                        <Database size={9} />{" "}
-                        {receipt.cached ? "SHA-256 Cache Hit" : "Fresh Run"}
+                        {receipt.source === "server" ? "Host API" : "Local TS"}
                       </span>
                       <span
                         style={{
@@ -699,15 +719,15 @@ export function InspectorComputeTab({ onInsertEquation }: Props) {
                       >
                         <Clock size={10} /> {receipt.elapsedMs.toFixed(1)} ms
                       </span>
-                      {receipt.requestKey && (
+                      {receipt.adapterDigest && (
                         <span
-                          title={`SHA-256 request key: ${receipt.requestKey}`}
+                          title={`Adapter digest: ${receipt.adapterDigest}`}
                           style={{
                             fontFamily:
                               "ui-monospace, SFMono-Regular, Menlo, monospace",
                           }}
                         >
-                          #{receipt.requestKey.slice(0, 10)}
+                          #{receipt.adapterDigest.slice(0, 10)}
                         </span>
                       )}
                     </small>

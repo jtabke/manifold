@@ -75,6 +75,8 @@ import { PngBackgroundDialog } from "../renderers/PngBackgroundDialog";
 import { RelationshipLens } from "../renderers/RelationshipLens";
 import type { PngBackground } from "../renderers/selectionPng";
 import { responseQuantity } from "../responsePlot";
+import type { ExternalComputeNodeSpec } from "../externalCompute";
+import type { SubsystemTemplate } from "../scopedInstances";
 import { populateStarterWorkbench } from "../starterWorkbenches";
 import { systemGraph } from "../systemGraph";
 import type { WorkspacePlan } from "../workspaceLayout";
@@ -540,6 +542,11 @@ export interface RegionsOverlaysProps {
     unchanged: number;
   };
   onInsertEquation: (text: string) => void;
+  onSyncTemplate: (
+    template: SubsystemTemplate,
+    options?: { preserveInputOverrides?: boolean },
+  ) => { synced: string[]; updatedRegions: number };
+  onCreateExternalNode: (spec: ExternalComputeNodeSpec, title?: string) => void;
   setInspectorFocusId: Dispatch<SetStateAction<string | undefined>>;
   liveTrial: { source: string; inputs: Record<string, number> } | undefined;
   setLiveTrial: Dispatch<
@@ -719,6 +726,8 @@ export function RegionsOverlays({
   openInspectorTab,
   onApplyDsl,
   onInsertEquation,
+  onSyncTemplate,
+  onCreateExternalNode,
   setInspectorFocusId,
   liveTrial,
   setLiveTrial,
@@ -1068,6 +1077,8 @@ export function RegionsOverlays({
             }}
             onApplyDsl={onApplyDsl}
             onInsertEquation={onInsertEquation}
+            onSyncTemplate={onSyncTemplate}
+            onCreateExternalNode={onCreateExternalNode}
             onPreviewInputs={(source, inputs) =>
               setLiveTrial((prev) => ({
                 source,

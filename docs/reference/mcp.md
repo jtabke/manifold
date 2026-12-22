@@ -42,7 +42,9 @@ The default canvas URL is `http://127.0.0.1:58310/`. Set `MANIFOLD_CANVAS_URL` i
 client's server environment to use an existing canvas URL (including its query parameters)
 or the development frontend. Only local HTTP URLs are accepted, and the browser's exact
 Origin must match. Independent canvases use independent MCP processes and saved workspace
-URLs; do not operate another tab on the same saved workspace concurrently.
+URLs; do not operate another tab on the same saved workspace concurrently. When running
+the local canvas server directly, passing `--watch-dsl path/to/system.msys` (or setting
+`MANIFOLD_WATCH_DSL`) opts into bidirectional live `.msys` file sync with the open tab.
 
 ## Connect and grant permissions
 
@@ -118,9 +120,9 @@ reconnect after a reload; a reload creates a **new recovery session**.
 | `inspect_workspace`    | Full worksheet/model inspection and exact computation request references. Use `compact: true` for concise discovery; focused model inspection supplies exact references.                                                                                                                        |
 | `inspect_model`        | One discovered model `id`, its units, input/output bindings, projections and exact computation requests.                                                                                                                                                                                        |
 | `inspect_equation`     | One worksheet region `id`, including source, quantity, units, diagnostic and constraint.                                                                                                                                                                                                        |
-| `run_study`            | Read-only composable unified study (`gates`, `levers`, `solve`, `closures`, `pareto`, `yield`, `bom`, `variants`) over worksheet, 2D blueprint, transient ODE, and operating corner gates. Supports `@symbol` and `subsystem.symbol` addressing.                                                   |
-| `export_dsl`           | Read-only canonical bidirectional declarative System DSL export of the live canvas (`includeIds`, `includeLayout` optional).                                                                                                                                                                   |
-| `apply_dsl`            | Mutation (`edit` / `full-control` scopes) applying a declarative DSL patch atomically by symbol name while preserving shared Undo/Redo and unaffected regions/views.                                                                                                                           |
+| `run_study`            | Read-only composable unified study (`gates`, `levers`, `solve`, `closures`, `pareto`, `yield`, `bom`, `variants`, `bode`) over worksheet, 2D blueprint, transient ODE, and operating corner gates. Supports `@symbol` and `subsystem.symbol` addressing, v3 `fn ...` functions, complex/vector helpers, and transfer-function `bode` frequency sweeps with gain/phase margins. |
+| `export_dsl`           | Read-only canonical, lossless multi-domain `.msys` declarative System DSL export of the live canvas (inputs, equations, `fn ...` functions, checks, `subsystem`, `variant`, `corner`, `closure`, `blueprint`, `ode`, `catalog`, `bom`, `external`; `includeIds`, `includeLayout` optional).                                                                                    |
+| `apply_dsl`            | Mutation (`edit` / `full-control` scopes) applying a multi-domain `.msys` declarative DSL patch atomically by symbol/block name (`subsystem`, `corner`, `closure`, `blueprint`, `ode`, `catalog`, `bom`, `external`) while preserving shared Undo/Redo and unaffected regions/views.                                                                                          |
 | `inspect_dependencies` | Bounded graph for region/semantic item `id`; `direction` is upstream (default) or downstream, `depth` 1–8 (default 2), `limit` 1–100 (default 50). Reports truncation; at most 500 edges.                                                                                                       |
 | `inspect_selection`    | Focused facts for explicit `ids` (at most 50), or the human's current canvas selection if omitted. Missing selections are reported per object.                                                                                                                                                  |
 | `inspect_canvas`       | Paged objects, drawings, plots, groups, worksheet models and viewport/selection/frame context. `offset` and `limit` (1–100); long strokes retain full point counts but only 64 preview points. Optional `deletionIds` (1–128 object IDs) lists references that block deleting those objects.    |
@@ -1449,6 +1451,11 @@ probe. Use [goal inspection](#solve-for-a-worksheet-input) to try a target.
 Sharing and downloading an HTML copy remain user actions.
 
 See [canvas search panels](#canvas-search-panels) to compare live problem searches.
+Live views also support reactive external compute node panels (`kind: "external"`)
+binding worksheet inputs and outputs to a registered adapter (`adapterId`,
+`adapterVersion`, `inputBindings`, `outputBindings`, optional `options` and
+content-addressed `cachedReceipt`); external execution always requires explicit opt-in
+and never runs automatically during read/inspection calls.
 
 A live view is a movable worksheet region containing panels that refer to existing
 sources. Read `capabilities.canvas.liveViews` and the `createLiveView`,
