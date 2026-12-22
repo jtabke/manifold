@@ -41,7 +41,7 @@ export type Quantity = Readonly<{
 }>;
 export type Expression = Readonly<
   | { kind: "number"; value: number }
-  | { kind: "name"; name: string }
+  | { kind: "name"; name: string; param?: true }
   | { kind: "unit"; name: string }
   | { kind: "constant"; name: string }
   | { kind: "call"; name: string; args: readonly Expression[] }
@@ -55,7 +55,12 @@ export type Statement = Readonly<{
   relation: "=" | "<=" | ">=" | "<" | ">";
   anonymous?: boolean;
   mathVersion?: 2 | 3;
+  params?: readonly string[];
 }>;
+export type FunctionInvoker = (
+  name: string,
+  args: readonly Quantity[],
+) => Quantity | undefined;
 const scalar: Dimension = [0, 0, 0, 0];
 const temperature: Dimension = [0, 0, 0, 1];
 const units: Record<string, Quantity> = {
@@ -77,12 +82,15 @@ const units: Record<string, Quantity> = {
 immutable(units);
 immutable(scalar);
 const unitEntries = Object.entries(units);
+const v3BuiltInFunctions = functionsForVersion(3);
 const v2CallPattern = new RegExp(
   `^(?:${Object.keys(functionsForVersion(2)).join("|")})\\s*\\(`,
 );
 const v3CallPattern = new RegExp(
-  `^(?:${Object.keys(functionsForVersion(3)).join("|")})\\s*\\(`,
+  `^(?:${Object.keys(v3BuiltInFunctions).join("|")})\\s*\\(`,
 );
+const functionDefStart =
+  /^fn\s+[A-Za-z_][A-Za-z_0-9]*\s*\([^()]*\)\s*(?::=|<=|>=|<|>|=|≤|≥)/;
 const mapDimension = (
   d: Dimension,
   map: (value: number, index: number) => number,
@@ -100,6 +108,7 @@ export function expressionBody(
   mathVersion: MathVersion = 3,
 ): string | undefined {
   const value = text.trim();
+  if (mathVersion >= 3 && functionDefStart.test(value)) return value;
   if (/^[A-Za-z_][A-Za-z_0-9]*\s*(?::=|<=|>=|<|>|=|≤|≥)/.test(value)) return;
   const explicit = value.endsWith("="),
     body = (explicit ? value.slice(0, -1) : value).trim();
@@ -145,9 +154,17 @@ export function parse(
   mathVersion: MathVersion = 1,
 ): Statement {
   work.parses++;
+  const allowUserCalls = expressionId !== undefined;
+  if (mathVersion >= 3 && functionDefStart.test(text.trim())) {
+    const statement = parseScientific(text, mathVersion as 2 | 3, true);
+    if (statement.name.startsWith("__expr_"))
+      throw Error("That name is reserved for an unnamed expression.");
+    return statement;
+  }
   const named =
     mathVersion >= 2
-      ? (text: string) => parseScientific(text, mathVersion as 2 | 3)
+      ? (source: string) =>
+          parseScientific(source, mathVersion as 2 | 3, allowUserCalls)
       : parseNamed;
   const body = expressionBody(text, mathVersion);
   if (body !== undefined && expressionId !== undefined) {
@@ -258,9 +275,10 @@ export function evaluate(
   expression: Expression,
   resolve: (name: string) => Quantity,
   mathVersion: MathVersion = 1,
+  invoke?: FunctionInvoker,
 ): Quantity {
   work.expressions++;
-  const child = (e: Expression) => evaluate(e, resolve, mathVersion);
+  const child = (e: Expression) => evaluate(e, resolve, mathVersion, invoke);
   if (expression.kind === "unit") {
     if (mathVersion < 2 || expression.name === "degC")
       throw Error("Write an absolute temperature as a number followed by °C.");
@@ -276,11 +294,30 @@ export function evaluate(
   if (expression.kind === "call") {
     if (mathVersion < 2)
       throw Error("Scientific functions require mathematics version 2.");
-    return scientificCall(
-      expression.name,
-      expression.args.map(child),
-      mathVersion as 2 | 3,
-    );
+    const builtIns = functionsForVersion(mathVersion);
+    if (Object.hasOwn(builtIns, expression.name)) {
+      return scientificCall(
+        expression.name,
+        expression.args.map(child),
+        mathVersion as 2 | 3,
+      );
+    }
+    if (mathVersion >= 3) {
+      const evaluatedArgs = expression.args.map(child);
+      if (invoke) {
+        const userResult = invoke(expression.name, evaluatedArgs);
+        if (userResult !== undefined) return userResult;
+      }
+      if (evaluatedArgs.length === 1) {
+        const lhs = resolve(expression.name);
+        if (lhs.absolute || evaluatedArgs[0].absolute)
+          throw Error(
+            "Use temperature differences in K in products and quotients.",
+          );
+        return scientificBinary("*", lhs, evaluatedArgs[0]);
+      }
+    }
+    throw Error(`Unsupported scientific function ${expression.name}.`);
   }
   if (expression.kind === "number") {
     if (!Number.isFinite(expression.value))
@@ -290,11 +327,12 @@ export function evaluate(
   if (expression.kind === "name") {
     if (expression.name === "degC")
       throw Error("Write an absolute temperature as a number followed by °C.");
-    const quantity = Object.hasOwn(units, expression.name)
-      ? mathVersion >= 2
-        ? scientificUnit(expression.name)
-        : units[expression.name]
-      : resolve(expression.name);
+    const quantity =
+      !expression.param && Object.hasOwn(units, expression.name)
+        ? mathVersion >= 2
+          ? scientificUnit(expression.name)
+          : units[expression.name]
+        : resolve(expression.name);
     if (mathVersion === 1 && quantity.dimension.slice(4).some((n) => n !== 0))
       throw Error(
         "Enable scientific math for this equation to use angles or additional SI dimensions.",
@@ -616,9 +654,10 @@ function statementValue(
   s: Statement,
   resolve: (name: string) => Quantity,
   role: "assignment" | "bound",
+  invoke?: FunctionInvoker,
 ): Quantity {
   if (role === "assignment") work.assignments++;
-  const q = evaluate(s.expression, resolve, s.mathVersion ?? 1);
+  const q = evaluate(s.expression, resolve, s.mathVersion ?? 1, invoke);
   if (Object.isFrozen(q) && Object.isFrozen(q.dimension)) return q;
   return Object.freeze({
     ...q,
@@ -626,6 +665,23 @@ function statementValue(
       ? q.dimension
       : Object.freeze([...q.dimension] as Dimension),
   });
+}
+
+function collectDirectFunctionCalls(e: Expression, out: Set<string>): void {
+  if (e.kind === "call") {
+    if (!Object.hasOwn(v3BuiltInFunctions, e.name)) out.add(e.name);
+    for (let i = 0; i < e.args.length; i++)
+      collectDirectFunctionCalls(e.args[i], out);
+    return;
+  }
+  if (e.kind === "unary") {
+    collectDirectFunctionCalls(e.expression, out);
+    return;
+  }
+  if (e.kind === "binary") {
+    collectDirectFunctionCalls(e.left, out);
+    collectDirectFunctionCalls(e.right, out);
+  }
 }
 
 function runPrepared(
@@ -641,7 +697,65 @@ function runPrepared(
   let errors: Map<string, string> | undefined;
   const values = new Map<string, Quantity>(),
     constraints = new Map<string, CheckedConstraint>(),
-    visiting = new Set<string>();
+    visiting = new Set<string>(),
+    callStack = new Set<string>();
+  let callDepth = 0;
+
+  const hasFunctionCycle = (startName: string): boolean => {
+    const seen = new Set<string>();
+    const dfs = (fnName: string): boolean => {
+      const fnId = byName.get(fnName);
+      if (!fnId) return false;
+      const fnStmt = statements.get(fnId);
+      if (!fnStmt?.params) return false;
+      const calls = new Set<string>();
+      collectDirectFunctionCalls(fnStmt.expression, calls);
+      for (const callee of calls) {
+        if (callee === startName) return true;
+        if (!seen.has(callee)) {
+          seen.add(callee);
+          if (dfs(callee)) return true;
+        }
+      }
+      return false;
+    };
+    return dfs(startName);
+  };
+
+  const invoke: FunctionInvoker = (name, args) => {
+    const fnId = byName.get(name);
+    if (!fnId) return undefined;
+    const fnStmt = statements.get(fnId);
+    if (!fnStmt?.params) return undefined;
+    const knownErrors = errors ?? initialErrors;
+    if (knownErrors.has(fnId)) throw Error(knownErrors.get(fnId));
+    if (args.length !== fnStmt.params.length)
+      throw Error(
+        `Function ${name} expects ${fnStmt.params.length} argument${fnStmt.params.length === 1 ? "" : "s"}, got ${args.length}.`,
+      );
+    if (callStack.has(name))
+      throw Error(`Circular function call involving ${name}.`);
+    if (callDepth >= 8) throw Error("Function call nesting exceeds 8 levels.");
+    const locals = new Map<string, Quantity>();
+    for (let i = 0; i < fnStmt.params.length; i++)
+      locals.set(fnStmt.params[i], args[i]);
+    const scopedResolve = (sym: string): Quantity =>
+      locals.has(sym) ? locals.get(sym)! : resolve(sym);
+    callStack.add(name);
+    callDepth++;
+    try {
+      return evaluate(
+        fnStmt.expression,
+        scopedResolve,
+        fnStmt.mathVersion ?? 3,
+        invoke,
+      );
+    } finally {
+      callDepth--;
+      callStack.delete(name);
+    }
+  };
+
   const resolve = (name: string): Quantity => {
     if (Object.hasOwn(overrides, name)) return overrides[name];
     if (values.has(name)) return values.get(name)!;
@@ -649,6 +763,11 @@ function runPrepared(
     if (!id) throw Error(`Define ${name} with a value and units.`);
     const knownErrors = errors ?? initialErrors;
     if (knownErrors.has(id)) throw Error(knownErrors.get(id));
+    const stmt = statements.get(id)!;
+    if (stmt.params)
+      throw Error(
+        `Call ${name}(${stmt.params.join(", ")}) with ${stmt.params.length} argument${stmt.params.length === 1 ? "" : "s"}.`,
+      );
     if (visiting.has(name))
       throw Error(`Circular dependency involving ${name}.`);
     const cached =
@@ -659,7 +778,7 @@ function runPrepared(
     }
     visiting.add(name);
     try {
-      const value = valueOf(statements.get(id)!, resolve, "assignment");
+      const value = valueOf(stmt, resolve, "assignment", invoke);
       values.set(name, value);
       return value;
     } finally {
@@ -669,6 +788,11 @@ function runPrepared(
   for (const [id, s] of statements) {
     if ((errors ?? initialErrors).has(id)) continue;
     try {
+      if (s.params) {
+        if (hasFunctionCycle(s.name))
+          throw Error(`Circular function definition involving ${s.name}.`);
+        continue;
+      }
       if (s.relation === "=") resolve(s.name);
       else {
         const cached =
@@ -679,7 +803,7 @@ function runPrepared(
         }
         work.constraints++;
         const actual = resolve(s.name),
-          bound = valueOf(s, resolve, "bound");
+          bound = valueOf(s, resolve, "bound", invoke);
         if (!same(actual.dimension, bound.dimension))
           throw Error(
             `The result ${s.name} has units ${unitLabel(actual) || "1"}, but its limit has units ${unitLabel(bound) || "1"}. Check the units of ${s.name} and its inputs.`,
@@ -737,13 +861,17 @@ export function compileRowCalculation(
         s.relation === "=" ? dependencies : references(s.expression),
     });
   }
-  const valueOf: typeof statementValue = (s, resolve, role) => {
+  const valueOf: typeof statementValue = (s, resolve, role, invoke) => {
     const entry = invariants.get(s);
-    if (!entry) return statementValue(s, resolve, role);
+    if (!entry) return statementValue(s, resolve, role, invoke);
     if (entry.value) {
       // Preserve cold first-use order in values, including forward references.
-      for (const name of entry.dependencies) resolve(name);
-    } else entry.value = statementValue(s, resolve, role);
+      for (const name of entry.dependencies) {
+        const depId = index.byName.get(name);
+        if (depId && index.statements.get(depId)?.params) continue;
+        resolve(name);
+      }
+    } else entry.value = statementValue(s, resolve, role, invoke);
     return entry.value;
   };
   return (overrides = {}) => {
@@ -824,10 +952,12 @@ export function display(q?: Quantity, format?: NumberFormat): string {
 }
 function collectReferences(e: Expression, out: Set<string>): void {
   if (e.kind === "name") {
-    if (!Object.hasOwn(units, e.name) && e.name !== "degC") out.add(e.name);
+    if (!e.param && !Object.hasOwn(units, e.name) && e.name !== "degC")
+      out.add(e.name);
     return;
   }
   if (e.kind === "call") {
+    if (!Object.hasOwn(v3BuiltInFunctions, e.name)) out.add(e.name);
     for (let i = 0; i < e.args.length; i++) collectReferences(e.args[i], out);
     return;
   }

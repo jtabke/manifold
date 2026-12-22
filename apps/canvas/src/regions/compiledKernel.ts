@@ -254,6 +254,7 @@ export function compileDagKernel(
   // additions, subtractions, and bounds compile cleanly to Float64 ops.
   for (const id of ordered) {
     const stmt = p.statements.get(id)!;
+    if (stmt.params) continue;
     const q =
       stmt.relation === "="
         ? responseQuantity(p, id)
@@ -270,7 +271,12 @@ export function compileDagKernel(
     expr: Expression,
     rowBindings: Record<string, string>,
     mathVersion: 1 | 2 | 3,
+    localScope?: ReadonlyMap<string, Lowered>,
+    callDepth = 0,
+    callStack?: ReadonlySet<string>,
   ): Lowered | null => {
+    const subLower = (e: Expression) =>
+      lowerExpr(e, rowBindings, mathVersion, localScope, callDepth, callStack);
     switch (expr.kind) {
       case "number":
         return { reg: constReg(expr.value), absolute: false };
@@ -291,6 +297,8 @@ export function compileDagKernel(
         }
       }
       case "name": {
+        const local = localScope?.get(expr.name);
+        if (local !== undefined) return local;
         const depId = rowBindings[expr.name];
         if (depId) {
           const reg = regById.get(depId);
@@ -314,7 +322,7 @@ export function compileDagKernel(
         }
       }
       case "unary": {
-        const sub = lowerExpr(expr.expression, rowBindings, mathVersion);
+        const sub = subLower(expr.expression);
         if (sub === null || sub.absolute) return null;
         const dst = allocReg(0);
         emit(OP_NEG, dst, sub.reg, 0);
@@ -327,7 +335,7 @@ export function compileDagKernel(
           (expr.right.kind === "name" || expr.right.kind === "unit") &&
           expr.right.name === "degC"
         ) {
-          const l = lowerExpr(expr.left, rowBindings, mathVersion);
+          const l = subLower(expr.left);
           if (l === null || l.absolute) return null;
           const dst = allocReg(0);
           emit(OP_ADD, dst, l.reg, constReg(273.15));
@@ -340,7 +348,7 @@ export function compileDagKernel(
           expr.right.kind === "unit" &&
           expr.right.name === "degF"
         ) {
-          const l = lowerExpr(expr.left, rowBindings, mathVersion);
+          const l = subLower(expr.left);
           if (l === null || l.absolute) return null;
           const t1 = allocReg(0);
           const t2 = allocReg(0);
@@ -352,8 +360,8 @@ export function compileDagKernel(
           emit(OP_ADD, dst, t3, constReg(273.15));
           return { reg: dst, absolute: true };
         }
-        const l = lowerExpr(expr.left, rowBindings, mathVersion);
-        const r = lowerExpr(expr.right, rowBindings, mathVersion);
+        const l = subLower(expr.left);
+        const r = subLower(expr.right);
         if (l === null || r === null) return null;
         let op = 0;
         let absolute = false;
@@ -377,12 +385,49 @@ export function compileDagKernel(
         return { reg: dst, absolute };
       }
       case "call": {
+        // Inline user-defined pure functions defined on the worksheet
+        const fnDepId = rowBindings[expr.name];
+        const fnStmt = fnDepId ? p.statements.get(fnDepId) : undefined;
+        if (fnStmt?.params) {
+          if (
+            expr.args.length !== fnStmt.params.length ||
+            callDepth >= 8 ||
+            callStack?.has(fnStmt.name)
+          )
+            return null;
+          const fnLocals = new Map<string, Lowered>();
+          for (let k = 0; k < expr.args.length; k++) {
+            const argLowered = subLower(expr.args[k]);
+            if (argLowered === null) return null;
+            fnLocals.set(fnStmt.params[k], argLowered);
+          }
+          const nextStack = new Set(callStack);
+          nextStack.add(fnStmt.name);
+          return lowerExpr(
+            fnStmt.expression,
+            p.bindings[fnDepId!] ?? {},
+            (fnStmt.mathVersion ?? 3) as 1 | 2 | 3,
+            fnLocals,
+            callDepth + 1,
+            nextStack,
+          );
+        }
+
         const fn = expr.name.toLowerCase();
         if (expr.args.length === 1 && Object.hasOwn(CALL_UNARY, fn)) {
-          const a = lowerExpr(expr.args[0], rowBindings, mathVersion);
+          const a = subLower(expr.args[0]);
           if (a === null || a.absolute) return null;
           const dst = allocReg(0);
           emit(CALL_UNARY[fn], dst, a.reg, 0);
+          return { reg: dst, absolute: false };
+        }
+        if ((fn === "db20" || fn === "db10") && expr.args.length === 1) {
+          const a = subLower(expr.args[0]);
+          if (a === null || a.absolute) return null;
+          const logReg = allocReg(0);
+          const dst = allocReg(0);
+          emit(OP_LOG10, logReg, a.reg, 0);
+          emit(OP_MUL, dst, constReg(fn === "db20" ? 20 : 10), logReg);
           return { reg: dst, absolute: false };
         }
         if (
@@ -390,11 +435,11 @@ export function compileDagKernel(
           expr.args.length >= 2 &&
           expr.args.length <= 16
         ) {
-          let acc = lowerExpr(expr.args[0], rowBindings, mathVersion);
+          let acc = subLower(expr.args[0]);
           if (acc === null || acc.absolute) return null;
           const op = fn === "min" ? OP_MIN : OP_MAX;
           for (let k = 1; k < expr.args.length; k++) {
-            const next = lowerExpr(expr.args[k], rowBindings, mathVersion);
+            const next = subLower(expr.args[k]);
             if (next === null || next.absolute) return null;
             const dst = allocReg(0);
             emit(op, dst, acc.reg, next.reg);
@@ -403,17 +448,183 @@ export function compileDagKernel(
           return acc;
         }
         if (expr.args.length === 2 && Object.hasOwn(CALL_BINARY, fn)) {
-          const a = lowerExpr(expr.args[0], rowBindings, mathVersion);
-          const b = lowerExpr(expr.args[1], rowBindings, mathVersion);
+          const a = subLower(expr.args[0]);
+          const b = subLower(expr.args[1]);
           if (a === null || b === null || a.absolute || b.absolute) return null;
           const dst = allocReg(0);
           emit(CALL_BINARY[fn], dst, a.reg, b.reg);
           return { reg: dst, absolute: false };
         }
+        if ((fn === "z_mag" || fn === "norm2") && expr.args.length === 2) {
+          const a = subLower(expr.args[0]);
+          const b = subLower(expr.args[1]);
+          if (a === null || b === null || a.absolute || b.absolute) return null;
+          const dst = allocReg(0);
+          emit(OP_HYPOT, dst, a.reg, b.reg);
+          return { reg: dst, absolute: false };
+        }
+        if (fn === "z_phase" && expr.args.length === 2) {
+          const re = subLower(expr.args[0]);
+          const im = subLower(expr.args[1]);
+          if (re === null || im === null || re.absolute || im.absolute)
+            return null;
+          const dst = allocReg(0);
+          emit(OP_ATAN2, dst, im.reg, re.reg);
+          return { reg: dst, absolute: false };
+        }
+        if (fn === "norm3" && expr.args.length === 3) {
+          const x = subLower(expr.args[0]);
+          const y = subLower(expr.args[1]);
+          const z = subLower(expr.args[2]);
+          if (
+            x === null ||
+            y === null ||
+            z === null ||
+            x.absolute ||
+            y.absolute ||
+            z.absolute
+          )
+            return null;
+          const xy = allocReg(0);
+          const dst = allocReg(0);
+          emit(OP_HYPOT, xy, x.reg, y.reg);
+          emit(OP_HYPOT, dst, xy, z.reg);
+          return { reg: dst, absolute: false };
+        }
+        if (
+          (fn === "z_rlc_mag" || fn === "z_rlc_phase") &&
+          expr.args.length === 4
+        ) {
+          const R = subLower(expr.args[0]);
+          const L = subLower(expr.args[1]);
+          const C = subLower(expr.args[2]);
+          const f = subLower(expr.args[3]);
+          if (
+            R === null ||
+            L === null ||
+            C === null ||
+            f === null ||
+            R.absolute ||
+            L.absolute ||
+            C.absolute ||
+            f.absolute
+          )
+            return null;
+          const w = allocReg(0);
+          const xl = allocReg(0);
+          const wc = allocReg(0);
+          const xc = allocReg(0);
+          const x = allocReg(0);
+          const dst = allocReg(0);
+          emit(OP_MUL, w, constReg(2 * Math.PI), f.reg);
+          emit(OP_MUL, xl, w, L.reg);
+          emit(OP_MUL, wc, w, C.reg);
+          emit(OP_DIV, xc, constReg(1), wc);
+          emit(OP_SUB, x, xl, xc);
+          if (fn === "z_rlc_mag") emit(OP_HYPOT, dst, R.reg, x);
+          else emit(OP_ATAN2, dst, x, R.reg);
+          return { reg: dst, absolute: false };
+        }
+        if (fn === "z_par_mag" && expr.args.length === 4) {
+          const r1 = subLower(expr.args[0]);
+          const x1 = subLower(expr.args[1]);
+          const r2 = subLower(expr.args[2]);
+          const x2 = subLower(expr.args[3]);
+          if (
+            r1 === null ||
+            x1 === null ||
+            r2 === null ||
+            x2 === null ||
+            r1.absolute ||
+            x1.absolute ||
+            r2.absolute ||
+            x2.absolute
+          )
+            return null;
+          const m1 = allocReg(0);
+          const m2 = allocReg(0);
+          const sr = allocReg(0);
+          const sx = allocReg(0);
+          const ms = allocReg(0);
+          const prod = allocReg(0);
+          const dst = allocReg(0);
+          emit(OP_HYPOT, m1, r1.reg, x1.reg);
+          emit(OP_HYPOT, m2, r2.reg, x2.reg);
+          emit(OP_ADD, sr, r1.reg, r2.reg);
+          emit(OP_ADD, sx, x1.reg, x2.reg);
+          emit(OP_HYPOT, ms, sr, sx);
+          emit(OP_MUL, prod, m1, m2);
+          emit(OP_DIV, dst, prod, ms);
+          return { reg: dst, absolute: false };
+        }
+        if ((fn === "dot2" || fn === "cross_z") && expr.args.length === 4) {
+          const ax = subLower(expr.args[0]);
+          const ay = subLower(expr.args[1]);
+          const bx = subLower(expr.args[2]);
+          const by = subLower(expr.args[3]);
+          if (
+            ax === null ||
+            ay === null ||
+            bx === null ||
+            by === null ||
+            ax.absolute ||
+            ay.absolute ||
+            bx.absolute ||
+            by.absolute
+          )
+            return null;
+          const p1 = allocReg(0);
+          const p2 = allocReg(0);
+          const dst = allocReg(0);
+          if (fn === "dot2") {
+            emit(OP_MUL, p1, ax.reg, bx.reg);
+            emit(OP_MUL, p2, ay.reg, by.reg);
+            emit(OP_ADD, dst, p1, p2);
+          } else {
+            emit(OP_MUL, p1, ax.reg, by.reg);
+            emit(OP_MUL, p2, ay.reg, bx.reg);
+            emit(OP_SUB, dst, p1, p2);
+          }
+          return { reg: dst, absolute: false };
+        }
+        if (fn === "dot3" && expr.args.length === 6) {
+          const ax = subLower(expr.args[0]);
+          const ay = subLower(expr.args[1]);
+          const az = subLower(expr.args[2]);
+          const bx = subLower(expr.args[3]);
+          const by = subLower(expr.args[4]);
+          const bz = subLower(expr.args[5]);
+          if (
+            ax === null ||
+            ay === null ||
+            az === null ||
+            bx === null ||
+            by === null ||
+            bz === null ||
+            ax.absolute ||
+            ay.absolute ||
+            az.absolute ||
+            bx.absolute ||
+            by.absolute ||
+            bz.absolute
+          )
+            return null;
+          const p1 = allocReg(0);
+          const p2 = allocReg(0);
+          const p3 = allocReg(0);
+          const s1 = allocReg(0);
+          const dst = allocReg(0);
+          emit(OP_MUL, p1, ax.reg, bx.reg);
+          emit(OP_MUL, p2, ay.reg, by.reg);
+          emit(OP_MUL, p3, az.reg, bz.reg);
+          emit(OP_ADD, s1, p1, p2);
+          emit(OP_ADD, dst, s1, p3);
+          return { reg: dst, absolute: false };
+        }
         if (fn === "clamp" && expr.args.length === 3) {
-          const x = lowerExpr(expr.args[0], rowBindings, mathVersion);
-          const lo = lowerExpr(expr.args[1], rowBindings, mathVersion);
-          const hi = lowerExpr(expr.args[2], rowBindings, mathVersion);
+          const x = subLower(expr.args[0]);
+          const lo = subLower(expr.args[1]);
+          const hi = subLower(expr.args[2]);
           if (
             x === null ||
             lo === null ||
@@ -430,9 +641,9 @@ export function compileDagKernel(
           return { reg: dst, absolute: false };
         }
         if (fn === "select" && expr.args.length === 3) {
-          const cond = lowerExpr(expr.args[0], rowBindings, mathVersion);
-          const a = lowerExpr(expr.args[1], rowBindings, mathVersion);
-          const b = lowerExpr(expr.args[2], rowBindings, mathVersion);
+          const cond = subLower(expr.args[0]);
+          const a = subLower(expr.args[1]);
+          const b = subLower(expr.args[2]);
           if (
             cond === null ||
             a === null ||
@@ -448,10 +659,10 @@ export function compileDagKernel(
           return { reg: dst, absolute: a.absolute };
         }
         if (expr.args.length === 4 && Object.hasOwn(CALL_IF, fn)) {
-          const x = lowerExpr(expr.args[0], rowBindings, mathVersion);
-          const y = lowerExpr(expr.args[1], rowBindings, mathVersion);
-          const a = lowerExpr(expr.args[2], rowBindings, mathVersion);
-          const b = lowerExpr(expr.args[3], rowBindings, mathVersion);
+          const x = subLower(expr.args[0]);
+          const y = subLower(expr.args[1]);
+          const a = subLower(expr.args[2]);
+          const b = subLower(expr.args[3]);
           if (
             x === null ||
             y === null ||
@@ -468,9 +679,9 @@ export function compileDagKernel(
           return { reg: dst, absolute: a.absolute };
         }
         if (fn === "smoothstep" && expr.args.length === 3) {
-          const e0 = lowerExpr(expr.args[0], rowBindings, mathVersion);
-          const e1 = lowerExpr(expr.args[1], rowBindings, mathVersion);
-          const x = lowerExpr(expr.args[2], rowBindings, mathVersion);
+          const e0 = subLower(expr.args[0]);
+          const e1 = subLower(expr.args[1]);
+          const x = subLower(expr.args[2]);
           if (
             e0 === null ||
             e1 === null ||
@@ -490,22 +701,14 @@ export function compileDagKernel(
           expr.args.length >= 5 &&
           expr.args.length % 2 === 1
         ) {
-          const x = lowerExpr(expr.args[0], rowBindings, mathVersion);
+          const x = subLower(expr.args[0]);
           if (x === null || x.absolute) return null;
           const nKnots = (expr.args.length - 1) / 2;
           const xs = new Int32Array(nKnots);
           const ys = new Int32Array(nKnots);
           for (let k = 0; k < nKnots; k++) {
-            const xr = lowerExpr(
-              expr.args[1 + 2 * k],
-              rowBindings,
-              mathVersion,
-            );
-            const yr = lowerExpr(
-              expr.args[2 + 2 * k],
-              rowBindings,
-              mathVersion,
-            );
+            const xr = subLower(expr.args[1 + 2 * k]);
+            const yr = subLower(expr.args[2 + 2 * k]);
             if (xr === null || yr === null || xr.absolute || yr.absolute)
               return null;
             xs[k] = xr.reg;
@@ -516,6 +719,22 @@ export function compileDagKernel(
           const dst = allocReg(0);
           emit(OP_INTERP, dst, x.reg, tableIdx);
           return { reg: dst, absolute: false };
+        }
+        // 1-arg juxtaposition fallback when callee is an ordinary variable (e.g. x(y+1))
+        if (expr.args.length === 1) {
+          const lhs =
+            localScope?.get(expr.name) ??
+            (fnDepId && regById.has(fnDepId)
+              ? { reg: regById.get(fnDepId)!, absolute: !!absById.get(fnDepId) }
+              : undefined);
+          if (lhs && !lhs.absolute) {
+            const rhs = subLower(expr.args[0]);
+            if (rhs !== null && !rhs.absolute) {
+              const dst = allocReg(0);
+              emit(OP_MUL, dst, lhs.reg, rhs.reg);
+              return { reg: dst, absolute: false };
+            }
+          }
         }
         return null;
       }
@@ -530,6 +749,7 @@ export function compileDagKernel(
 
   for (const id of ordered) {
     const stmt = p.statements.get(id)!;
+    if (stmt.params) continue;
     const rowBindings = p.bindings[id] ?? {};
     const mv = (stmt.mathVersion ?? 1) as 1 | 2 | 3;
     const dst = regById.get(id)!;

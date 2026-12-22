@@ -69,12 +69,19 @@ const markUnits = (e: Expression): Expression =>
           right: e.op === "^" ? e.right : markUnits(e.right),
         }
       : e;
-export function parseScientific(text: string, version: 2 | 3 = 2): Statement {
+export function parseScientific(
+  text: string,
+  version: 2 | 3 = 2,
+  allowUserCalls = false,
+): Statement {
   const scientificFunctions = functionsForVersion(version);
+  let params: string[] | undefined;
+  const paramSet = new Set<string>();
   const suffixUnit = (name: string) =>
-    version >= 3
+    !paramSet.has(name) &&
+    (version >= 3
       ? scientificUnits.has(name) && !bracketOnlyUnits.has(name)
-      : v2SuffixUnits.has(name);
+      : v2SuffixUnits.has(name));
   const unitTree = (e: Expression): boolean =>
     e.kind === "unit" ||
     (e.kind === "name" &&
@@ -112,15 +119,53 @@ export function parseScientific(text: string, version: 2 | 3 = 2): Statement {
   if (version >= 3) raw = raw.replaceAll("°F", "degF");
   if (raw.length > 1200)
     throw Error("Keep each calculation under 1,200 characters.");
-  const statement = raw.match(
-    /^([A-Za-z_][A-Za-z_0-9]*)\s*(<=|>=|<|>|=)\s*(.+)$/,
-  );
-  if (!statement)
-    throw Error("Write a named equation, for example Q := 800 W.");
-  const [, name, relation, body] = statement;
+  let name: string;
+  let relation: string;
+  let body: string;
+  if (version >= 3 && /^fn\s+[A-Za-z_]/.test(raw)) {
+    const fnMatch = raw.match(
+      /^fn\s+([A-Za-z_][A-Za-z_0-9]*)\s*\(([^()]*)\)\s*(<=|>=|<|>|=)\s*(.+)$/,
+    );
+    if (!fnMatch)
+      throw Error("Write a function definition like fn f(x, y) = x + y.");
+    [, name, , relation, body] = fnMatch;
+    if (relation !== "=") throw Error("Function definitions must use = or :=.");
+    if (name === "fn") throw Error("That name is reserved.");
+    const rawParamList = fnMatch[2].trim();
+    if (!rawParamList)
+      throw Error("Function definitions need 1 to 8 parameters.");
+    const parsedParams = rawParamList.split(",").map((p) => p.trim());
+    if (parsedParams.length > 8)
+      throw Error("Keep function definitions within 8 parameters.");
+    for (const p of parsedParams) {
+      if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(p))
+        throw Error("Use valid ASCII parameter names in function definitions.");
+      if (
+        ["__proto__", "constructor", "prototype"].includes(p) ||
+        oldUnits.has(p) ||
+        p === "degF" ||
+        Object.hasOwn(scientificConstants, p) ||
+        Object.hasOwn(scientificFunctions, p)
+      )
+        throw Error(`${p} is reserved and cannot be used as a parameter name.`);
+      if (paramSet.has(p))
+        throw Error(`Duplicate parameter ${p} in function ${name}.`);
+      paramSet.add(p);
+    }
+    params = parsedParams;
+  } else {
+    const statement = raw.match(
+      /^([A-Za-z_][A-Za-z_0-9]*)\s*(<=|>=|<|>|=)\s*(.+)$/,
+    );
+    if (!statement)
+      throw Error("Write a named equation, for example Q := 800 W.");
+    [, name, relation, body] = statement;
+  }
+  const canCallUserFunctions = version >= 3 && (allowUserCalls || !!params);
   if (["__proto__", "constructor", "prototype"].includes(name))
     throw Error("That name is reserved.");
-  if (oldUnits.has(name)) throw Error(`${name} is reserved for a unit.`);
+  if (oldUnits.has(name) || (version >= 3 && name === "degF"))
+    throw Error(`${name} is reserved for a unit.`);
   if (
     Object.hasOwn(scientificConstants, name) ||
     Object.hasOwn(scientificFunctions, name)
@@ -198,18 +243,52 @@ export function parseScientific(text: string, version: 2 | 3 = 2): Statement {
       }
       if (version === 3 && tokens[i] === "(") {
         // Empty/multi-argument adjacency cannot be a scalar product. A single
-        // grouped expression remains ordinary juxtaposition, including x(y+1).
+        // grouped expression remains ordinary juxtaposition, including x(y+1),
+        // unless user-defined function calls are active.
+        if (tokens[i + 1] === ")")
+          throw Error(`Unsupported scientific function ${token}.`);
         let nesting = 0;
+        let hasComma = false;
         for (let j = i; j < tokens.length; j++) {
           if (tokens[j] === "(") nesting++;
           if (tokens[j] === ")" && --nesting === 0) break;
-          if ((tokens[j] === "," && nesting === 1) || tokens[i + 1] === ")")
+          if (tokens[j] === "," && nesting === 1) hasComma = true;
+        }
+        const canBeUserFn =
+          canCallUserFunctions &&
+          !paramSet.has(token) &&
+          !oldUnits.has(token) &&
+          token !== "degF" &&
+          !Object.hasOwn(scientificConstants, token);
+        const precededByNumber = i >= 2 && /^\d|^\./.test(tokens[i - 2]);
+        if (hasComma) {
+          if (!canBeUserFn)
             throw Error(`Unsupported scientific function ${token}.`);
+          i++;
+          const args: Expression[] = [sum()];
+          while (tokens[i] === ",") {
+            i++;
+            args.push(sum());
+          }
+          if (tokens[i++] !== ")")
+            throw Error("A closing parenthesis is missing.");
+          if (args.length > 8)
+            throw Error("Keep function calls within 8 arguments.");
+          return { kind: "call", name: token, args };
+        }
+        if (canBeUserFn && !(suffixUnit(token) && precededByNumber)) {
+          i++;
+          const args: Expression[] = [sum()];
+          if (tokens[i++] !== ")")
+            throw Error("A closing parenthesis is missing.");
+          return { kind: "call", name: token, args };
         }
       }
       if (Object.hasOwn(scientificConstants, token))
         return { kind: "constant", name: token };
-      return { kind: "name", name: token };
+      return paramSet.has(token)
+        ? { kind: "name", name: token, param: true }
+        : { kind: "name", name: token };
     }
     throw Error("Expected a number, variable, or parenthesis.");
   };
@@ -282,6 +361,7 @@ export function parseScientific(text: string, version: 2 | 3 = 2): Statement {
     expression,
     raw: text,
     mathVersion: version,
+    ...(params ? { params: Object.freeze(params) } : {}),
   };
 }
 

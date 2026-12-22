@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { bodeResponse } from "../src/notebook/structuredMath.ts";
 import { buildPageFromDsl } from "../src/regions/systemDsl.ts";
 import {
   liveViewReferences,
@@ -970,6 +971,198 @@ check c <= 40
   }
 }
 
+// ============================================================================
+// 6. BODE MAGNITUDE/PHASE & STABILITY MARGIN STUDY MODE (LIVE @SYMBOL COEFFS)
+// ============================================================================
+{
+  // 6A. 1st-Order RC Low-Pass Filter with live @symbol resolution:
+  // H(s) = 1 / (R*C*s + 1), R = 1 kOhm, C = 100 nF => tau = 1e-4 s, fc = 1/(2*pi*R*C) ≈ 1591.55 Hz
+  const { session } = buildPageFromDsl(`
+workspace "RC Low-Pass & Control Loop Bode"
+input r_filt = 1000 ohm
+input c_filt = 100 nF
+eq tau_rc = r_filt * c_filt
+eq fc_rc = 1 / (2 * pi * tau_rc)
+
+input k_loop = 4
+input tau_p = 1
+eq a3 = tau_p^3
+eq a2 = 3 * tau_p^2
+eq a1 = 3 * tau_p
+
+check fc_rc >= 1000 Hz
+`);
+  try {
+    const page = session.state;
+    const fcExpected = 1 / (2 * Math.PI * 1000 * 100e-9);
+    const fMinus3DbExact = fcExpected * Math.sqrt(Math.pow(10, 0.3) - 1);
+
+    const rcStudy = runUnifiedStudy(page, {
+      gates: true,
+      bode: {
+        numerator: [1],
+        denominator: ["@tau_rc", 1],
+        fMinHz: 10,
+        fMaxHz: 100000,
+        points: 201,
+      },
+    });
+    assert.deepEqual(rcStudy.operations, ["gates", "bode"]);
+    assert.equal(rcStudy.gates.pass, true);
+    const rc = rcStudy.bode;
+    assert.equal(rc.points.length, 201);
+    assert.deepEqual(rc.numerator, [1]);
+    assert(Math.abs(rc.denominator[0] - 1e-4) < 1e-12);
+    assert.equal(rc.denominator[1], 1);
+    assert(Math.abs(rc.dcGainDb - 0) < 1e-12);
+    // Exact -3 dB cutoff interpolation & proximity to 1/(2*pi*R*C)
+    assert.ok(rc.bandwidthHz !== null);
+    assert(
+      Math.abs(rc.bandwidthHz - fMinus3DbExact) / fMinus3DbExact < 1e-7,
+      `RC bandwidth ${rc.bandwidthHz} != ${fMinus3DbExact}`,
+    );
+    assert(
+      Math.abs(rc.bandwidthHz - fcExpected) / fcExpected < 0.003,
+      `RC -3 dB cutoff should match 1/(2*pi*R*C) within 0.3%`,
+    );
+    assert(
+      Math.abs(
+        bodeResponse(rc.numerator, rc.denominator, rc.bandwidthHz).magnitudeDb -
+          -3,
+      ) < 1e-8,
+    );
+    assert.equal(rc.phaseCrossoverHz, null);
+    assert.equal(rc.gainMarginDb, null);
+
+    // 6B. 3rd-Order Feedback Loop L(s) = K / (s + 1)^3 = K / (s^3 + 3 s^2 + 3 s + 1)
+    // Resolved live from worksheet symbols ["@k_loop"] and ["@a3", "@a2", "@a1", 1]
+    const loopRes = runUnifiedStudy(page, {
+      bode: {
+        numerator: ["@k_loop"],
+        denominator: ["@a3", "@a2", "@a1", 1],
+        fMinHz: 0.01,
+        fMaxHz: 10,
+        points: 250,
+      },
+    }).bode;
+
+    // Analytical stability margins for K = 4:
+    //   DC gain = 20 log10(4) = 12.0411998 dB
+    //   w_gc = sqrt(4^(2/3) - 1), f_gc = w_gc / (2*pi)
+    //   PM = 180 - 3 * atan(w_gc) * 180 / pi ≈ +27.136 deg
+    //   w_pc = sqrt(3), f_pc = sqrt(3) / (2*pi)
+    //   GM = -20 log10(4 / 8) = +6.0205999 dB
+    const wGc4 = Math.sqrt(Math.pow(4, 2 / 3) - 1);
+    const fGc4 = wGc4 / (2 * Math.PI);
+    const pm4 = 180 - (3 * Math.atan(wGc4) * 180) / Math.PI;
+    const fPc = Math.sqrt(3) / (2 * Math.PI);
+    const gm4 = 20 * Math.log10(8 / 4);
+
+    assert(Math.abs(loopRes.dcGainDb - 20 * Math.log10(4)) < 1e-10);
+    assert(Math.abs(loopRes.gainCrossoverHz - fGc4) < 1e-8);
+    assert(Math.abs(loopRes.phaseMarginDeg - pm4) < 1e-6);
+    assert(Math.abs(loopRes.phaseCrossoverHz - fPc) < 1e-8);
+    assert(Math.abs(loopRes.gainMarginDb - gm4) < 1e-6);
+    // Unwrapped phase must be strictly decreasing past -180 deg (no +180 wrap jump!)
+    assert(loopRes.points[loopRes.points.length - 1].phaseDeg < -240);
+
+    // 6C. Unstable 3rd-Order Feedback Loop L(s) = 10 / (s + 1)^3 -> negative PM & negative GM!
+    const unstable = runUnifiedStudy(page, {
+      bode: {
+        numerator: [10],
+        denominator: [1, 3, 3, 1],
+        fMinHz: 0.01,
+        fMaxHz: 10,
+        points: 200,
+      },
+    }).bode;
+    const wGc10 = Math.sqrt(Math.pow(10, 2 / 3) - 1);
+    const pm10 = 180 - (3 * Math.atan(wGc10) * 180) / Math.PI;
+    const gm10 = 20 * Math.log10(8 / 10);
+    assert(pm10 < 0 && gm10 < 0);
+    assert(Math.abs(unstable.gainCrossoverHz - wGc10 / (2 * Math.PI)) < 1e-8);
+    assert(Math.abs(unstable.phaseMarginDeg - pm10) < 1e-6);
+    assert(Math.abs(unstable.phaseCrossoverHz - fPc) < 1e-8);
+    assert(Math.abs(unstable.gainMarginDb - gm10) < 1e-6);
+
+    // 6D. 2nd-Order Integrator + Lag L(s) = 2 / (s * (0.5 s + 1)) = 2 / (0.5 s^2 + s + 0)
+    // Pole at origin => dcGainDb = null, bandwidthHz = null, exact PM > 0, no phase crossover
+    const intLoop = runUnifiedStudy(page, {
+      bode: {
+        numerator: [2],
+        denominator: [0.5, 1, 0],
+        fMinHz: 0.01,
+        fMaxHz: 20,
+        points: 200,
+      },
+    }).bode;
+    // |L(jw)| = 2 / (w * sqrt(0.25 w^2 + 1)) = 1 => 0.25 w^4 + w^2 - 4 = 0 => w^2 = 2*(sqrt(5) - 1)
+    const wGcInt = Math.sqrt(2 * (Math.sqrt(5) - 1));
+    const pmInt = 90 - (Math.atan(0.5 * wGcInt) * 180) / Math.PI;
+    assert.equal(intLoop.dcGainDb, null);
+    assert.equal(intLoop.bandwidthHz, null);
+    assert(Math.abs(intLoop.gainCrossoverHz - wGcInt / (2 * Math.PI)) < 1e-8);
+    assert(Math.abs(intLoop.phaseMarginDeg - pmInt) < 1e-6);
+    assert.equal(intLoop.phaseCrossoverHz, null);
+    assert.equal(intLoop.gainMarginDb, null);
+
+    // 6E. Bode validation rejects malformed inputs
+    assert.throws(
+      () =>
+        runUnifiedStudy(page, {
+          bode: { numerator: [1], denominator: [0, 0], fMinHz: 1, fMaxHz: 10 },
+        }),
+      /non-zero/,
+    );
+    assert.throws(
+      () =>
+        runUnifiedStudy(page, {
+          bode: { numerator: [1], denominator: [1, 1], fMinHz: 0, fMaxHz: 10 },
+        }),
+      /strictly positive/,
+    );
+    assert.throws(
+      () =>
+        runUnifiedStudy(page, {
+          bode: {
+            numerator: [1],
+            denominator: [1, 1],
+            fMinHz: 100,
+            fMaxHz: 10,
+          },
+        }),
+      /greater than bode\.fMinHz/,
+    );
+    assert.throws(
+      () =>
+        runUnifiedStudy(page, {
+          bode: {
+            numerator: ["@no_such_symbol"],
+            denominator: [1, 1],
+            fMinHz: 1,
+            fMaxHz: 100,
+          },
+        }),
+      /Unresolved symbol reference/,
+    );
+    assert.throws(
+      () =>
+        runUnifiedStudy(page, {
+          bode: {
+            numerator: [1],
+            denominator: [1, 1],
+            fMinHz: 1,
+            fMaxHz: 100,
+            bogusKey: 1,
+          },
+        }),
+      /Unknown key\(s\) in bode/,
+    );
+  } finally {
+    session.dispose();
+  }
+}
+
 console.log(
-  "UnifiedStudy facade (gates, levers, solve, IIS, closures, pareto, yield, bom, variants) and Wave-1 LiveView schemas pass.",
+  "UnifiedStudy facade (gates, levers, solve, IIS, closures, pareto, yield, bom, variants, bode) and Wave-1 LiveView schemas pass.",
 );

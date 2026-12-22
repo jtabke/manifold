@@ -9,8 +9,13 @@
  *   - `pareto`:   Deterministic Halton QMC multi-objective Pareto frontier + knee + extremes
  *   - `yield`:    Deterministic Box-Muller / Uniform Monte Carlo yield & Cpk analysis
  *   - `bom`:      Hybrid discrete CSV catalog × continuous sizing trade synthesis
- *   - `variants`: Polymorphic SubsystemVariant sweep & feasibility ranking */
+ *   - `variants`: Polymorphic SubsystemVariant sweep & feasibility ranking
+ *   - `bode`:     Transfer-function Bode magnitude/phase sweep & stability margins */
 import type { Quantity } from "../notebook/math.ts";
+import {
+  MAX_STRUCTURED_DIM,
+  bodeResponse,
+} from "../notebook/structuredMath.ts";
 import {
   evaluateCatalogSynthesizer,
   validateSynthesizerSpec,
@@ -71,7 +76,8 @@ export type UnifiedStudyOperation =
   | "pareto"
   | "yield"
   | "bom"
-  | "variants";
+  | "variants"
+  | "bode";
 
 export type UnifiedGatesRequest = {
   includeGeometry?: boolean;
@@ -285,6 +291,37 @@ export type UnifiedVariantsResult = {
   rows: UnifiedVariantRow[];
 };
 
+export type UnifiedBodeCoeff = number | string;
+
+export type UnifiedBodeRequest = {
+  numerator: readonly UnifiedBodeCoeff[];
+  denominator: readonly UnifiedBodeCoeff[];
+  fMinHz: number;
+  fMaxHz: number;
+  points?: number;
+};
+
+export type UnifiedBodePoint = {
+  freqHz: number;
+  magnitude: number;
+  magnitudeDb: number;
+  phaseDeg: number;
+};
+
+export type UnifiedBodeResult = {
+  numerator: number[];
+  denominator: number[];
+  fMinHz: number;
+  fMaxHz: number;
+  points: UnifiedBodePoint[];
+  dcGainDb: number | null;
+  bandwidthHz: number | null;
+  gainCrossoverHz: number | null;
+  phaseMarginDeg: number | null;
+  phaseCrossoverHz: number | null;
+  gainMarginDb: number | null;
+};
+
 export type UnifiedStudyRequest = {
   gates?: boolean | UnifiedGatesRequest;
   levers?: UnifiedLeversRequest;
@@ -294,6 +331,7 @@ export type UnifiedStudyRequest = {
   yield?: UnifiedYieldRequest;
   bom?: CatalogSynthesizerSpec;
   variants?: boolean | UnifiedVariantsRequest;
+  bode?: UnifiedBodeRequest;
 };
 
 export type UnifiedStudyResult = {
@@ -306,6 +344,7 @@ export type UnifiedStudyResult = {
   yield?: UnifiedYieldResult;
   bom?: CatalogSynthesizerEvaluation;
   variants?: UnifiedVariantsResult;
+  bode?: UnifiedBodeResult;
 };
 
 function assertPlainObject(
@@ -1795,6 +1834,301 @@ function runVariantsStudy(
   };
 }
 
+function unwrapPhaseNear(rawDeg: number, refDeg: number): number {
+  let v = rawDeg;
+  while (v - refDeg > 180) v -= 360;
+  while (v - refDeg <= -180) v += 360;
+  return v;
+}
+
+function resolveBodeCoeffs(
+  page: Page,
+  raw: unknown,
+  label: string,
+  projectionRef: { current: Projection | null },
+): number[] {
+  if (
+    !Array.isArray(raw) ||
+    raw.length < 1 ||
+    raw.length > MAX_STRUCTURED_DIM
+  ) {
+    throw Error(
+      `${label} must be an array of 1 to ${MAX_STRUCTURED_DIM} finite numbers or symbol references.`,
+    );
+  }
+  const out = new Array<number>(raw.length);
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    const itemLabel = `${label}[${i}]`;
+    if (typeof item === "number") {
+      out[i] = assertFiniteNumber(item, itemLabel);
+    } else if (typeof item === "string") {
+      const regionId = resolveRegionRef(page, item, itemLabel);
+      const p = (projectionRef.current ??= project(page));
+      if (p.errors.has(regionId)) {
+        throw Error(
+          `${itemLabel} ("${item}") failed to evaluate: ${p.errors.get(regionId)}`,
+        );
+      }
+      const q = responseQuantity(p, regionId);
+      if (!q || !Number.isFinite(q.value)) {
+        throw Error(
+          `${itemLabel} ("${item}") did not resolve to a finite scalar quantity.`,
+        );
+      }
+      out[i] = q.value;
+    } else {
+      throw Error(
+        `${itemLabel} must be a finite number or worksheet symbol reference.`,
+      );
+    }
+  }
+  return out;
+}
+
+function refineLogCrossing(
+  logF0: number,
+  v0: number,
+  logF1: number,
+  v1: number,
+  target: number,
+  evalAt: (freqHz: number, hint: number) => number,
+): number {
+  if (v0 === target) return Math.pow(10, logF0);
+  if (v1 === target) return Math.pow(10, logF1);
+  let lo = logF0;
+  let hi = logF1;
+  let fLo = v0 - target;
+  let fHi = v1 - target;
+  let hint = target;
+  for (let iter = 0; iter < 40; iter++) {
+    const mid = 0.5 * (lo + hi);
+    const val = evalAt(Math.pow(10, mid), hint);
+    if (!Number.isFinite(val)) break;
+    const fMid = val - target;
+    if (Math.abs(fMid) <= 1e-12) return Math.pow(10, mid);
+    if ((fLo <= 0 && fMid <= 0) || (fLo >= 0 && fMid >= 0)) {
+      lo = mid;
+      fLo = fMid;
+    } else {
+      hi = mid;
+      fHi = fMid;
+    }
+    hint = val;
+    if (Math.abs(hi - lo) <= 1e-13) break;
+  }
+  const denom = fHi - fLo;
+  const frac = Math.abs(denom) > 1e-15 ? -fLo / denom : 0.5;
+  const clamped = Math.max(0, Math.min(1, frac));
+  return Math.pow(10, lo + clamped * (hi - lo));
+}
+
+function runBodeStudy(page: Page, cfg: UnifiedBodeRequest): UnifiedBodeResult {
+  assertPlainObject(cfg, "bode", [
+    "numerator",
+    "denominator",
+    "fMinHz",
+    "fMaxHz",
+    "points",
+  ]);
+  const projectionRef: { current: Projection | null } = { current: null };
+  const numerator = resolveBodeCoeffs(
+    page,
+    cfg.numerator,
+    "bode.numerator",
+    projectionRef,
+  );
+  const denominator = resolveBodeCoeffs(
+    page,
+    cfg.denominator,
+    "bode.denominator",
+    projectionRef,
+  );
+  if (denominator.every((c) => c === 0)) {
+    throw Error("bode.denominator must contain at least one non-zero entry.");
+  }
+  const fMinHz = assertFiniteNumber(cfg.fMinHz, "bode.fMinHz");
+  const fMaxHz = assertFiniteNumber(cfg.fMaxHz, "bode.fMaxHz");
+  if (fMinHz <= 0) {
+    throw Error("bode.fMinHz must be strictly positive.");
+  }
+  if (fMaxHz <= fMinHz) {
+    throw Error("bode.fMaxHz must be greater than bode.fMinHz.");
+  }
+  const pointCount =
+    cfg.points !== undefined
+      ? assertIntInRange(cfg.points, 2, 2000, "bode.points")
+      : 200;
+
+  // Evaluate DC gain at f = 0 Hz when no integrator pole sits at s = 0
+  let dcGainDb: number | null = null;
+  try {
+    const dc = bodeResponse(numerator, denominator, 0);
+    if (Number.isFinite(dc.magnitudeDb)) {
+      dcGainDb = dc.magnitudeDb;
+    }
+  } catch {
+    dcGainDb = null;
+  }
+
+  const logMin = Math.log10(fMinHz);
+  const logMax = Math.log10(fMaxHz);
+  const logFreqs = new Float64Array(pointCount);
+  const points: UnifiedBodePoint[] = new Array<UnifiedBodePoint>(pointCount);
+
+  let prevRawPhase = 0;
+  let unwrappedPhase = 0;
+  for (let i = 0; i < pointCount; i++) {
+    const t = pointCount > 1 ? i / (pointCount - 1) : 0;
+    const logF = logMin + t * (logMax - logMin);
+    const freqHz =
+      i === 0 ? fMinHz : i === pointCount - 1 ? fMaxHz : Math.pow(10, logF);
+    logFreqs[i] = Math.log10(freqHz);
+    const pt = bodeResponse(numerator, denominator, freqHz);
+    if (i === 0) {
+      unwrappedPhase = pt.phaseDeg;
+    } else {
+      let delta = pt.phaseDeg - prevRawPhase;
+      while (delta > 180) delta -= 360;
+      while (delta <= -180) delta += 360;
+      unwrappedPhase += delta;
+    }
+    prevRawPhase = pt.phaseDeg;
+    points[i] = {
+      freqHz: pt.freqHz,
+      magnitude: pt.magnitude,
+      magnitudeDb: pt.magnitudeDb,
+      phaseDeg: unwrappedPhase,
+    };
+  }
+
+  const evalMagDb = (freqHz: number): number =>
+    bodeResponse(numerator, denominator, freqHz).magnitudeDb;
+  const evalUnwrappedPhase = (freqHz: number, hintDeg: number): number =>
+    unwrapPhaseNear(
+      bodeResponse(numerator, denominator, freqHz).phaseDeg,
+      hintDeg,
+    );
+
+  // -3 dB bandwidth relative to DC gain
+  let bandwidthHz: number | null = null;
+  if (dcGainDb !== null) {
+    const targetDb = dcGainDb - 3;
+    for (let i = 0; i < pointCount - 1; i++) {
+      const m0 = points[i].magnitudeDb;
+      const m1 = points[i + 1].magnitudeDb;
+      if (!Number.isFinite(m0) || !Number.isFinite(m1)) continue;
+      if (m0 >= targetDb && m1 <= targetDb) {
+        bandwidthHz = refineLogCrossing(
+          logFreqs[i],
+          m0,
+          logFreqs[i + 1],
+          m1,
+          targetDb,
+          (f) => evalMagDb(f),
+        );
+        break;
+      }
+    }
+  }
+
+  // Gain crossover (0 dB) & Phase margin (180 + phaseDeg at gain crossover)
+  let gainCrossoverHz: number | null = null;
+  let phaseMarginDeg: number | null = null;
+  let gcBracket = -1;
+  for (let i = 0; i < pointCount - 1; i++) {
+    const m0 = points[i].magnitudeDb;
+    const m1 = points[i + 1].magnitudeDb;
+    if (!Number.isFinite(m0) || !Number.isFinite(m1)) continue;
+    if (m0 >= 0 && m1 <= 0) {
+      gcBracket = i;
+      break;
+    }
+  }
+  if (gcBracket < 0) {
+    for (let i = 0; i < pointCount - 1; i++) {
+      const m0 = points[i].magnitudeDb;
+      const m1 = points[i + 1].magnitudeDb;
+      if (!Number.isFinite(m0) || !Number.isFinite(m1)) continue;
+      if (m0 <= 0 && m1 >= 0) {
+        gcBracket = i;
+        break;
+      }
+    }
+  }
+  if (gcBracket >= 0) {
+    const i = gcBracket;
+    gainCrossoverHz = refineLogCrossing(
+      logFreqs[i],
+      points[i].magnitudeDb,
+      logFreqs[i + 1],
+      points[i + 1].magnitudeDb,
+      0,
+      (f) => evalMagDb(f),
+    );
+    const span = logFreqs[i + 1] - logFreqs[i];
+    const frac =
+      span > 0 ? (Math.log10(gainCrossoverHz) - logFreqs[i]) / span : 0.5;
+    const phaseHint =
+      points[i].phaseDeg + frac * (points[i + 1].phaseDeg - points[i].phaseDeg);
+    const phaseAtGc = evalUnwrappedPhase(gainCrossoverHz, phaseHint);
+    phaseMarginDeg = 180 + phaseAtGc;
+  }
+
+  // Phase crossover (-180 deg) & Gain margin (-magnitudeDb at phase crossover)
+  let phaseCrossoverHz: number | null = null;
+  let gainMarginDb: number | null = null;
+  let pcBracket = -1;
+  let pcTarget = -180;
+  for (let i = 0; i < pointCount - 1; i++) {
+    const p0 = points[i].phaseDeg;
+    const p1 = points[i + 1].phaseDeg;
+    if ((p0 >= -180 && p1 <= -180) || (p0 <= -180 && p1 >= -180)) {
+      pcBracket = i;
+      pcTarget = -180;
+      break;
+    }
+  }
+  if (pcBracket < 0) {
+    for (let i = 0; i < pointCount - 1; i++) {
+      const p0 = points[i].phaseDeg;
+      const p1 = points[i + 1].phaseDeg;
+      if ((p0 >= 180 && p1 <= 180) || (p0 <= 180 && p1 >= 180)) {
+        pcBracket = i;
+        pcTarget = 180;
+        break;
+      }
+    }
+  }
+  if (pcBracket >= 0) {
+    const i = pcBracket;
+    phaseCrossoverHz = refineLogCrossing(
+      logFreqs[i],
+      points[i].phaseDeg,
+      logFreqs[i + 1],
+      points[i + 1].phaseDeg,
+      pcTarget,
+      evalUnwrappedPhase,
+    );
+    const magAtPc = evalMagDb(phaseCrossoverHz);
+    gainMarginDb = Number.isFinite(magAtPc) ? -magAtPc : null;
+  }
+
+  return {
+    numerator,
+    denominator,
+    fMinHz,
+    fMaxHz,
+    points,
+    dcGainDb,
+    bandwidthHz,
+    gainCrossoverHz,
+    phaseMarginDeg,
+    phaseCrossoverHz,
+    gainMarginDb,
+  };
+}
+
 /** Run one or more composable multi-domain engineering studies on a Manifold `Page`.
  * Accepts semantic symbol references (`@symbol`, `subsystem.symbol`, bare symbol
  * names, or raw region IDs) for every ID field. Defaults to `{ gates: true }` when
@@ -1812,6 +2146,7 @@ export function runUnifiedStudy(
     "yield",
     "bom",
     "variants",
+    "bode",
   ]);
 
   const anySpecified =
@@ -1822,7 +2157,8 @@ export function runUnifiedStudy(
     request.pareto !== undefined ||
     request.yield !== undefined ||
     request.bom !== undefined ||
-    request.variants !== undefined;
+    request.variants !== undefined ||
+    request.bode !== undefined;
 
   const effectiveGates = anySpecified ? request.gates : true;
   const operations: UnifiedStudyOperation[] = [];
@@ -1859,6 +2195,10 @@ export function runUnifiedStudy(
   if (request.variants !== undefined && request.variants !== false) {
     operations.push("variants");
     result.variants = runVariantsStudy(page, request.variants);
+  }
+  if (request.bode !== undefined) {
+    operations.push("bode");
+    result.bode = runBodeStudy(page, request.bode);
   }
 
   return result;

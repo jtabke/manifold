@@ -37,6 +37,14 @@ const scalarDimension: Dimension = Object.freeze<Dimension>([0, 0, 0, 0]);
 const radDimension: Dimension = Object.freeze<Dimension>([
   0, 0, 0, 0, 0, 0, 0, 1,
 ]);
+const ohmDimension: Dimension = Object.freeze<Dimension>([1, 2, -3, 0, -2]);
+const inductanceDimension: Dimension = Object.freeze<Dimension>([
+  1, 2, -2, 0, -2,
+]);
+const capacitanceDimension: Dimension = Object.freeze<Dimension>([
+  -1, -2, 4, 0, 2,
+]);
+const hzDimension: Dimension = Object.freeze<Dimension>([0, 0, -1, 0]);
 export const scientificUnits = new Set([
   "W",
   "kW",
@@ -150,6 +158,22 @@ export const v3PiecewiseFunctions: Readonly<
   if_gt: [4, 4],
   if_ge: [4, 4],
   smoothstep: [3, 3],
+});
+export const v3ComplexVectorFunctions: Readonly<
+  Record<string, readonly [number, number]>
+> = Object.freeze({
+  z_mag: [2, 2],
+  z_phase: [2, 2],
+  z_rlc_mag: [4, 4],
+  z_rlc_phase: [4, 4],
+  z_par_mag: [4, 4],
+  db20: [1, 1],
+  db10: [1, 1],
+  norm2: [2, 2],
+  norm3: [3, 3],
+  dot2: [4, 4],
+  dot3: [6, 6],
+  cross_z: [4, 4],
 });
 
 export const scientificConstants: Readonly<Record<string, number>> =
@@ -576,6 +600,157 @@ export function scientificCall(
       throw Error(`${name} needs a dimensionless argument.`);
     return q.value;
   };
+  if (version === 3 && Object.hasOwn(v3ComplexVectorFunctions, name)) {
+    const addDimensions = (a: Dimension, b: Dimension): Dimension => {
+      const dim = new Array<number>(8);
+      for (let i = 0; i < 8; i++) dim[i] = (a[i] ?? 0) + (b[i] ?? 0);
+      return normalizeDimension(dim);
+    };
+    if (name === "z_mag" || name === "norm2") {
+      const [a, b] = args;
+      if (!sameDimensions(a.dimension, b.dimension))
+        throw Error(`${name} needs arguments with matching units.`);
+      return {
+        value: finite(Math.hypot(finite(a.value), finite(b.value))),
+        dimension: a.dimension,
+      };
+    }
+    if (name === "z_phase") {
+      const [re, im] = args;
+      if (!sameDimensions(re.dimension, im.dimension))
+        throw Error("z_phase needs arguments with matching units.");
+      const rv = finite(re.value);
+      const iv = finite(im.value);
+      if (rv === 0 && iv === 0)
+        throw Error("z_phase is undefined when both arguments are zero.");
+      return {
+        value: finite(Math.atan2(iv, rv)),
+        dimension: radDimension,
+      };
+    }
+    if (name === "z_rlc_mag" || name === "z_rlc_phase") {
+      const [R, L, C, f] = args;
+      if (!sameDimensions(R.dimension, ohmDimension))
+        throw Error(`${name} requires R in ohm.`);
+      if (!sameDimensions(L.dimension, inductanceDimension))
+        throw Error(`${name} requires L in H.`);
+      if (!sameDimensions(C.dimension, capacitanceDimension))
+        throw Error(`${name} requires C in F.`);
+      if (!sameDimensions(f.dimension, hzDimension))
+        throw Error(`${name} requires f in Hz (1/s).`);
+      const rv = finite(R.value);
+      const lv = finite(L.value);
+      const cv = finite(C.value);
+      const fv = finite(f.value);
+      if (fv <= 0) throw Error(`${name} requires positive frequency.`);
+      if (cv <= 0) throw Error(`${name} requires positive capacitance.`);
+      const w = 2 * Math.PI * fv;
+      const X = finite(w * lv - 1 / (w * cv));
+      if (name === "z_rlc_mag") {
+        return { value: finite(Math.hypot(rv, X)), dimension: ohmDimension };
+      }
+      if (rv === 0 && X === 0)
+        throw Error("z_rlc_phase is undefined when total impedance is zero.");
+      return { value: finite(Math.atan2(X, rv)), dimension: radDimension };
+    }
+    if (name === "z_par_mag") {
+      const [r1, x1, r2, x2] = args;
+      if (
+        !sameDimensions(r1.dimension, x1.dimension) ||
+        !sameDimensions(r1.dimension, r2.dimension) ||
+        !sameDimensions(r1.dimension, x2.dimension)
+      )
+        throw Error("z_par_mag needs arguments with matching units.");
+      const a = finite(r1.value);
+      const b = finite(x1.value);
+      const c = finite(r2.value);
+      const d = finite(x2.value);
+      if ((a === 0 && b === 0) || (c === 0 && d === 0)) {
+        return { value: 0, dimension: r1.dimension };
+      }
+      const sr = a + c;
+      const sx = b + d;
+      const mSum = Math.hypot(sr, sx);
+      if (mSum === 0)
+        throw Error(
+          "z_par_mag is singular when z1 + z2 = 0 (parallel resonance).",
+        );
+      return {
+        value: finite((Math.hypot(a, b) * Math.hypot(c, d)) / mSum),
+        dimension: r1.dimension,
+      };
+    }
+    if (name === "db20" || name === "db10") {
+      const n = bare(args[0]);
+      if (n <= 0) throw Error(`${name} needs a positive argument.`);
+      return {
+        value: finite((name === "db20" ? 20 : 10) * Math.log10(n)),
+        dimension: scalarDimension,
+      };
+    }
+    if (name === "norm3") {
+      const [x, y, z] = args;
+      if (
+        !sameDimensions(x.dimension, y.dimension) ||
+        !sameDimensions(x.dimension, z.dimension)
+      )
+        throw Error("norm3 needs arguments with matching units.");
+      return {
+        value: finite(
+          Math.hypot(finite(x.value), finite(y.value), finite(z.value)),
+        ),
+        dimension: x.dimension,
+      };
+    }
+    if (name === "dot2") {
+      const [ax, ay, bx, by] = args;
+      if (
+        !sameDimensions(ax.dimension, ay.dimension) ||
+        !sameDimensions(bx.dimension, by.dimension)
+      )
+        throw Error("dot2 needs matching units within each vector.");
+      return {
+        value: finite(
+          finite(ax.value) * finite(bx.value) +
+            finite(ay.value) * finite(by.value),
+        ),
+        dimension: addDimensions(ax.dimension, bx.dimension),
+      };
+    }
+    if (name === "dot3") {
+      const [ax, ay, az, bx, by, bz] = args;
+      if (
+        !sameDimensions(ax.dimension, ay.dimension) ||
+        !sameDimensions(ax.dimension, az.dimension) ||
+        !sameDimensions(bx.dimension, by.dimension) ||
+        !sameDimensions(bx.dimension, bz.dimension)
+      )
+        throw Error("dot3 needs matching units within each vector.");
+      return {
+        value: finite(
+          finite(ax.value) * finite(bx.value) +
+            finite(ay.value) * finite(by.value) +
+            finite(az.value) * finite(bz.value),
+        ),
+        dimension: addDimensions(ax.dimension, bx.dimension),
+      };
+    }
+    if (name === "cross_z") {
+      const [ax, ay, bx, by] = args;
+      if (
+        !sameDimensions(ax.dimension, ay.dimension) ||
+        !sameDimensions(bx.dimension, by.dimension)
+      )
+        throw Error("cross_z needs matching units within each vector.");
+      return {
+        value: finite(
+          finite(ax.value) * finite(by.value) -
+            finite(ay.value) * finite(bx.value),
+        ),
+        dimension: addDimensions(ax.dimension, bx.dimension),
+      };
+    }
+  }
   if (name === "ln" || name === "log10") {
     const n = bare(args[0]);
     if (n <= 0) throw Error(`${name} needs a positive argument.`);
@@ -710,6 +885,7 @@ const v3Functions = Object.freeze({
     Object.keys(v3ScalarFunctions).map((name) => [name, [1, 1] as const]),
   ),
   ...v3PiecewiseFunctions,
+  ...v3ComplexVectorFunctions,
 });
 export const functionsForVersion = (
   version: number,
