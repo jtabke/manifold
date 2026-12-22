@@ -4,51 +4,32 @@ import {
   FILE_LINK_NOTICES,
   computeAttachmentAt,
   computeCanvasSize,
-  computeClosureCandidate,
-  computeConnectionNodes,
-  computeConnectionPreview,
   computeDataRelationsState,
   computeEffectivePlaces,
   computeFlowPlaces,
-  computeGestureHint,
   computeInternalInvestigationPlacement,
-  computeLeaderRegion,
-  computeLinkReview,
   computeModelPlacement,
-  computeSystemHealth,
-  findLinkTargetAt,
-  findRequestedLink,
   fitSystemZoom,
   formatObjectLabel,
-  noSelection,
-  type LinkTarget,
+  type LinkMenuState,
 } from "./regionsHelpers";
 import { useCanvasRelations } from "./useCanvasRelations";
 import type { SearchMetric } from "../renderers/SeekOnCanvas";
 import "../styles/studyAttention.css";
-import {
-  editCanvasSearch,
-  pickQuickDesignSource,
-  placeCanvasView,
-  quickDesignSpace,
-  type SearchEdit,
-} from "../canvasSearchEdits";
 import { useCandidateShelf } from "./useCandidateShelf";
 import type { TrialDisplay } from "../renderers/FocusTrial";
 import "../styles/focusWorkspace.css";
 import "../styles/documentBar.css";
 import type { LiveRequest } from "../liveDesign";
 import type { EngineeringProblem } from "../engineeringProblems";
-import { constraintSearchSource, liveDesignSource } from "../liveDesignSource";
+import { liveDesignSource } from "../liveDesignSource";
 import type { BranchPeel } from "../renderers/CanvasSpatialHud";
 import { TacticalHud, type CanvasLens } from "../renderers/TacticalHud";
 import type { LiveAttention, LiveControls } from "../renderers/LiveDesign";
 import { queryIndexedCsv } from "../indexedCsvStore";
-import { applyGoal } from "../goalSeek";
 import { PullAttention } from "../renderers/OutcomeGrip";
 import type { TrialTargetRequest } from "../assistantExploration";
-import type { AcceptGoal } from "../renderers/GoalSeek";
-import { viewFromSelection, type LiveView } from "../liveView";
+import type { LiveView } from "../liveView";
 import "../styles/semanticZoom.css";
 import {
   ShortcutBindingsContext,
@@ -62,10 +43,6 @@ import {
   type DesignPair,
 } from "../renderers/DesignComparison";
 import { scenarioPage } from "../designScenarios";
-import {
-  exportSelectionPng,
-  type PngBackground,
-} from "../renderers/selectionPng";
 import { useCsvImport } from "./useCsvImport";
 import { CanvasMcp } from "./CanvasMcp";
 import {
@@ -77,7 +54,6 @@ import {
 import type { PlotReview } from "../renderers/PlotModelReview";
 import { plotMath } from "../plotMath";
 import { measureCanvasObjects } from "./canvasMeasurements";
-import { useDrawingActions } from "../renderers/DrawingCanvas";
 import {
   documentTitle,
   titleFromFilename,
@@ -92,17 +68,14 @@ import {
   selectionDeletionBlockers,
 } from "../selectionOperations";
 import { DeletionBlocked, type DeletionBlocker } from "../deletionReferences";
-import { dispatchCanvasCommand } from "./dispatchCanvasCommand";
 import type { ModelSource } from "../authoredModels";
 import { useCanvasExploration } from "./useCanvasExploration";
-import { presentCommand } from "../renderers/commandPresentation";
 import { MathLine } from "../renderers/MathLine";
 import type { RegionEditorDraft } from "../renderers/RegionEditor";
 import {
   canvasScroll as viewportScroll,
   canvasZoom,
   scrollCanvasTo,
-  recenterCanvas,
   SCROLL_SURFACE,
   revealCanvasElement,
 } from "../interaction/canvasViewport";
@@ -116,8 +89,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { planWorkspace, type WorkspacePlan } from "../workspaceLayout";
-import { Layers, MoreHorizontal, MessageSquare, Undo2 } from "lucide-react";
+import type { WorkspacePlan } from "../workspaceLayout";
+import { Undo2 } from "lucide-react";
 import { usePortWireDrag } from "../renderers/CanvasWireOverlay";
 import type { SizingClosureResult } from "../sizingClosure";
 import {
@@ -135,31 +108,14 @@ import "../styles/regions.css";
 import "../styles/canvasTheme.css";
 import type { CanvasTheme } from "../canvasTheme";
 import type { ActionMenuLocation } from "../renderers/CanvasActionMenu";
-import {
-  commandTarget,
-  commandSubject,
-  resolveCommands,
-  markingCommands,
-  toolbarCommands,
-  searchCommands,
-  requestedPlotCommand,
-  workspaceCommands as resolveWorkspaceCommands,
-  type CanvasCommand,
-  type CommandContext,
-  type CommandSelection,
-  type CommandRequest,
-  type CommandTarget,
-} from "../interaction/commands";
+import type { CommandSelection, CommandTarget } from "../interaction/commands";
 import { workspaceStorage } from "../workspaceStorage";
 import {
   canvasWorkspace,
   createEditBuffers,
   type WorkspaceEdits,
 } from "./workspaceFiles";
-import {
-  workspaceSavePicker,
-  type WorkspaceFileHandle,
-} from "./workspaceFileLink";
+import { workspaceSavePicker } from "./workspaceFileLink";
 import { useLinkedWorkspaceFile } from "./useLinkedWorkspaceFile";
 import { type InitialWorkspace } from "./canvasBootstrap";
 import { ArtifactComputationProvider } from "./artifactRuntime";
@@ -167,7 +123,6 @@ import { regionAdvance, freeRegionPosition } from "../pageLayout";
 import type { DataSelection } from "../renderers/DatasetViews";
 import { useDatasetStates } from "./useDatasetStates";
 import { worksheetTrace, type TraceRequest } from "../worksheetTrace";
-import { linkedPosition } from "../indexedLinks";
 import { useRelationshipNavigation } from "../interaction/useRelationshipNavigation";
 import { MEMORY_STORAGE, restoreMemory } from "../workspaceMemory";
 import { useWorkspaceMemory } from "./useWorkspaceMemory";
@@ -179,36 +134,31 @@ import type {
 import "../styles/system-exploration.css";
 import { findBalance, balanceInputs } from "../systemExploration";
 import { useCanvasNavigation } from "../interaction/useCanvasNavigation";
-import { useFrameTask } from "../interaction/frameTask";
 import { assessConstraint } from "../systemAssessment";
-import type { ExternalComputeNodeSpec } from "../externalCompute";
-import type { SubsystemTemplate } from "../scopedInstances";
 import { type NestedModel } from "../models";
 import "../styles/investigation.css";
 import { RegionsHeader } from "./regionsHeader";
 import {
-  applyInspectorDsl,
   createAgentCanvasPort,
   createArtifactAction,
   createBranchForAction,
-  createBranchPeelHandler,
   createCanvasActionTargetHelpers,
-  createCanvasKeyHandler,
-  createCanvasPointerHandlers,
-  createCommitWorksheetInputsAction,
-  createFileShortcutHandler,
-  createInspectorExternalNode,
   createLiveDesignActions,
   createOutcomeTrialBuilder,
   createRevealCanvasObjectAction,
-  createSocketGestureHandler,
   createSystemInputWriter,
   createViewportFitActions,
   createWorkspaceFileActions,
-  insertInspectorEquation,
-  syncInspectorTemplate,
   type InspectorTab,
 } from "./regionsActions";
+import {
+  useRegionsCanvasEvents,
+  type DataGesture,
+  type DataReviewState,
+  type LinkGesture,
+  type MarqueeGesture,
+} from "./useRegionsCanvasEvents";
+import { useRegionsCommands, type RegionsFeedback } from "./useRegionsCommands";
 import { RegionsOverlays, RegionsTopModals } from "./regionsOverlays";
 import { RegionsSelectionToolbar } from "./regionsSelectionToolbar";
 import { RegionsWorldOverlays } from "./regionsWorldOverlays";
@@ -240,15 +190,7 @@ import {
   withCalculationRow,
   type CalculationCursor,
 } from "../calculationEntry";
-import { connectionChoices, plotChoices } from "../linking";
-import {
-  frameBounds,
-  organizeFrames,
-  selectionRect,
-  touches,
-  type CanvasFrame,
-  type CanvasRect,
-} from "../selection";
+import { frameBounds, organizeFrames, type CanvasFrame } from "../selection";
 import { STORAGE, type Artifact, type ArtifactFocus } from "../artifacts";
 
 export default function Regions({
@@ -718,7 +660,6 @@ export default function Regions({
   const [actionMenu, setActionMenu] = useState<ActionMenuLocation>();
   const [choosingOverlap, setChoosingOverlap] = useState(false);
   const [selectionDetail, setSelectionDetail] = useState<CommandSelection>();
-  const [recentCommands, setRecentCommands] = useState<string[]>([]);
   const actionPointer = useRef<Point | undefined>(undefined);
   const lastCanvasPress = useRef<{ id?: string; point: Point } | undefined>(
     undefined,
@@ -726,61 +667,8 @@ export default function Regions({
   const [dataSelection, setDataSelection] = useState<DataSelection>();
   const [showAnalysis, setShowAnalysis] = useState<{ dataset: string }>();
   const [collapsedData, setCollapsedData] = useState<string[]>([]);
-  const [dataReview, setDataReview] = useState<{
-    dataset: string;
-    columns: number[];
-    rows: number[];
-    output?: string;
-    at: Point;
-    kind?: DataSelection["kind"];
-  }>();
-  const dataGesture = useRef<
-    | {
-        pointer: number;
-        dataset: string;
-        columns: number[];
-        start: Point;
-        client: Point;
-        moved: boolean;
-      }
-    | undefined
-  >(undefined);
-  const [dataDrag, setDataDrag] = useState<{
-    start: Point;
-    end: Point;
-    target?: string;
-  }>();
-  const openDataReview = (
-    dataset: string,
-    columns: number[],
-    rows: number[],
-    output?: string,
-    at?: Point,
-  ) => {
-    // Prefer an open side of the source so the selected cell remains visible.
-    const node = canvas.current,
-      camera = viewportScroll(node),
-      scale = canvasZoom(node, zoom),
-      left = camera.x / scale + 16,
-      right = (camera.x + (node?.clientWidth || 0)) / scale - 420 - 16,
-      source = readCanvasFrames(new Set([dataset]))[0],
-      beside =
-        source &&
-        [source.x + source.width + 28, source.x - 420 - 28].find(
-          (x) => x >= left && x <= right,
-        );
-    setDataReview({
-      dataset,
-      columns,
-      rows,
-      output,
-      kind: dataSelection?.kind,
-      at: at || {
-        x: beside ?? Math.max(left, right),
-        y: camera.y / scale + 20,
-      },
-    });
-  };
+  const [dataReview, setDataReview] = useState<DataReviewState>();
+  const dataGesture = useRef<DataGesture | undefined>(undefined);
   const chooseData = (selection: DataSelection) => {
     setDataSelection(selection);
     setSelected(selection.view || selection.dataset);
@@ -794,47 +682,11 @@ export default function Regions({
     );
     setAreaSelection(bound?.id);
   };
-  const linkGesture = useRef<
-    | {
-        pointer: number;
-        source: string;
-        start: Point;
-        client: Point;
-        moved: boolean;
-      }
-    | undefined
-  >(undefined);
-  const [linkDrag, setLinkDrag] = useState<{
-    source: string;
-    start: Point;
-    end: Point;
-    target?: LinkTarget;
-  }>();
-  const [linkMenu, setLinkMenu] = useState<{
-    source: string;
-    at: Point;
-    mode: "actions" | "inspect" | "review" | "choose" | "plot";
-    target?: LinkTarget;
-  }>();
+  const linkGesture = useRef<LinkGesture | undefined>(undefined);
+  const [linkMenu, setLinkMenu] = useState<LinkMenuState>();
   const [selectedFrames, setSelectedFrames] = useState<CanvasFrame[]>([]);
   const [marquee, setMarquee] = useState(false);
-  const marqueeRect = useRef<CanvasRect | undefined>(undefined);
-  const marqueeElement = useRef<HTMLDivElement>(null);
-  const marqueeGesture = useRef<
-    | {
-        start: Point;
-        client: Point;
-        pointerId: number;
-        moved: boolean;
-        previous: string[];
-        additive: boolean;
-        frames?: CanvasFrame[];
-        areaIds?: Set<string>;
-      }
-    | undefined
-  >(undefined);
-  const suppressCanvasClick = useRef(false);
-  const tracePress = useRef<Element | null>(null);
+  const marqueeGesture = useRef<MarqueeGesture | undefined>(undefined);
   const directDrag = useRef<number | undefined>(undefined);
   const [term, setTerm] = useState<string>(),
     [overlay, setOverlay] = useState<"none" | "dependencies" | "requirements">(
@@ -845,17 +697,7 @@ export default function Regions({
     [query, setQuery] = useState(""),
     [concept, setConcept] = useState<string>(),
     [history, setHistory] = useState(false),
-    [feedback, setFeedback] = useState<{
-      text: string;
-      at?: Point;
-      transient?: true;
-      deletion?: {
-        workspace: string;
-        ids: string[];
-        blockers: readonly DeletionBlocker[];
-        note?: string;
-      };
-    }>({ text: "" });
+    [feedback, setFeedback] = useState<RegionsFeedback>({ text: "" });
   const deletion =
     feedback.deletion?.workspace === session.document.document
       ? feedback.deletion
@@ -959,7 +801,6 @@ export default function Regions({
       : undefined);
   const [canvasLens, setCanvasLens] = useState<CanvasLens>("design");
   const [showMinimap, setShowMinimap] = useState(false);
-  const [altHeld, setAltHeld] = useState(false);
   const [sizingClosure, setSizingClosure] = useState<SizingClosureResult>();
   const [socketWire, setSocketWire] = useState<{
     x1: number;
@@ -968,23 +809,6 @@ export default function Regions({
     y2: number;
   }>();
   const [branchPeel, setBranchPeel] = useState<BranchPeel>();
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Alt") setAltHeld(true);
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "Alt") setAltHeld(false);
-    };
-    const onBlur = () => setAltHeld(false);
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("keyup", onKeyUp, true);
-    window.addEventListener("blur", onBlur);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("keyup", onKeyUp, true);
-      window.removeEventListener("blur", onBlur);
-    };
-  }, []);
   const selectedSearchPanel = useMemo(() => {
     if (!selected) return;
     const view = page.regions.find((r) => r.id === selected)?.liveView;
@@ -1177,67 +1001,6 @@ export default function Regions({
       }
     return frames;
   };
-  function updateMarquee(clientX: number, clientY: number, pointerId: number) {
-    const gesture = marqueeGesture.current;
-    if (
-      !gesture ||
-      gesture.pointerId !== pointerId ||
-      (!gesture.moved &&
-        Math.hypot(clientX - gesture.client.x, clientY - gesture.client.y) < 5)
-    )
-      return;
-    if (!gesture.moved) {
-      // Measure once, after any writer commit has rendered, not on every move.
-      gesture.frames = readCanvasFrames();
-      gesture.areaIds = new Set(
-        drawingEntries.filter((e) => e.mark.kind === "area").map((e) => e.id),
-      );
-      setMarquee(true);
-      setSelected(undefined);
-      setArtifactFocus(undefined);
-      setTerm(undefined);
-      setOverlay("none");
-    }
-    gesture.moved = true;
-    suppressCanvasClick.current = true;
-    const rect = selectionRect(gesture.start, canvasPoint(clientX, clientY));
-    marqueeRect.current = rect;
-    paintMarquee();
-    // A marquee inside an area selects its contents, not the entire physical area.
-    const areaIds = gesture.areaIds!;
-    const hits = gesture
-      .frames!.filter(
-        (f) =>
-          touches(rect, f) &&
-          (!areaIds.has(f.id) ||
-            (rect.x <= f.x &&
-              rect.y <= f.y &&
-              rect.x + rect.width >= f.x + f.width &&
-              rect.y + rect.height >= f.y + f.height)),
-      )
-      .map((f) => f.id);
-    const ids = [
-      ...new Set([...(gesture.additive ? gesture.previous : []), ...hits]),
-    ];
-    setCanvasSelection((previous) =>
-      previous.length === ids.length && previous.every((id, i) => id === ids[i])
-        ? previous
-        : ids,
-    );
-  }
-  function paintMarquee() {
-    const node = marqueeElement.current,
-      rect = marqueeRect.current;
-    if (!node || !rect) return;
-    node.style.transform = `translate(${rect.x}px, ${rect.y}px)`;
-    node.style.width = `${rect.width}px`;
-    node.style.height = `${rect.height}px`;
-  }
-  useLayoutEffect(paintMarquee, [marquee]);
-  const marqueeFrame = useFrameTask(
-    (event: { clientX: number; clientY: number; pointerId: number }) =>
-      updateMarquee(event.clientX, event.clientY, event.pointerId),
-  );
   const overlaps = useCanvasOverlaps({
     canvas,
     zoom,
@@ -1499,36 +1262,6 @@ export default function Regions({
   useEffect(() => {
     if (traceRequest && !valueTrace) setTraceRequest(undefined);
   }, [traceRequest, valueTrace]);
-  const xrayAvailable =
-    traceAvailable &&
-    !dashboard &&
-    !valueTrace &&
-    !exploration &&
-    !investigation &&
-    !explorer;
-  const [xray, setXray] = useState<{ temporary: boolean; initial?: string }>();
-  useEffect(() => {
-    setXray(undefined);
-  }, [tabs.active]);
-  const xrayKey = !Object.values(shortcutPreferences.bindings).some((keys) =>
-    keys.includes("F8"),
-  );
-  useEffect(() => {
-    if (!xrayAvailable) setXray(undefined);
-  }, [xrayAvailable]);
-  useEffect(() => {
-    if (!xray?.temporary) return;
-    const release = () => setXray(undefined);
-    const up = (event: KeyboardEvent) => {
-      if (event.key === "F8") release();
-    };
-    window.addEventListener("keyup", up, true);
-    window.addEventListener("blur", release);
-    return () => {
-      window.removeEventListener("keyup", up, true);
-      window.removeEventListener("blur", release);
-    };
-  }, [xray?.temporary]);
   const math = useMemo(
     () => plotMath(page, spatial.scene),
     [page, spatial.scene],
@@ -2149,19 +1882,6 @@ export default function Regions({
     setQuery("");
     setConcept(undefined);
   };
-  const fileActionRef = useRef<(event: KeyboardEvent) => void>(() => {});
-  useEffect(() => {
-    // Capture document actions before editors consume their own key events.
-    const onKey = (event: KeyboardEvent) => fileActionRef.current(event);
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
-  const keyListenerRef = useRef<(event: KeyboardEvent) => void>(() => {});
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => keyListenerRef.current(event);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
   const tabViews = useCanvasTabs({
     tabs,
     setTabs,
@@ -2335,195 +2055,6 @@ export default function Regions({
   const localCsv = page.regions.some((r) => r.indexedCsv);
   const csvBackupNote = CSV_BACKUP_NOTE;
   const savePicker = workspaceSavePicker();
-  const targetAt = findLinkTargetAt;
-  const linkPreviewFrame = useFrameTask<
-    Pick<globalThis.PointerEvent, "pointerId" | "clientX" | "clientY">
-  >(({ pointerId, clientX, clientY }) => {
-    const data = dataGesture.current,
-      link = linkGesture.current,
-      gesture = data || link;
-    if (gesture?.pointer !== pointerId || !gesture.moved) return;
-    const end = canvasPoint(clientX, clientY),
-      target = targetAt(clientX, clientY);
-    if (data) setDataDrag({ start: data.start, end, target: target?.region });
-    else if (link)
-      setLinkDrag({ source: link.source, start: link.start, end, target });
-  });
-  const pointerHandlersRef = useRef({
-    move: (_event: globalThis.PointerEvent) => {},
-    up: (_event: globalThis.PointerEvent) => {},
-    cancel: (_event: Event) => {},
-  });
-  pointerHandlersRef.current = createCanvasPointerHandlers({
-    dataGesture,
-    linkGesture,
-    setCanvasSelection,
-    setSelected,
-    setTerm,
-    setOverlay,
-    suppressCanvasClick,
-    linkPreviewFrame,
-    setDataDrag,
-    setLinkDrag,
-    setLinkMenu,
-    accepted,
-    dataSelection,
-    openDataReview,
-    setMessage,
-    canvasPoint,
-  });
-  useEffect(() => {
-    const onMove = (event: globalThis.PointerEvent) =>
-      pointerHandlersRef.current.move(event);
-    const onUp = (event: globalThis.PointerEvent) =>
-      pointerHandlersRef.current.up(event);
-    const onCancel = (event: Event) => pointerHandlersRef.current.cancel(event);
-    window.addEventListener("pointermove", onMove, { passive: false });
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
-    window.addEventListener("blur", onCancel);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      window.removeEventListener("blur", onCancel);
-    };
-  }, []);
-  const linkingSource =
-    linkDrag?.source ||
-    (linkMenu?.mode !== "plot" && linkMenu?.source) ||
-    undefined;
-  const linkingTarget = linkDrag?.target || linkMenu?.target;
-  const linkReview = useMemo(
-    () =>
-      computeLinkReview(
-        page,
-        accepted,
-        artifacts,
-        linkingSource,
-        linkingTarget,
-      ),
-    [
-      page,
-      artifacts,
-      linkingSource,
-      linkingTarget?.region,
-      linkingTarget?.artifact,
-      linkingTarget?.symbol,
-      linkingTarget?.unsupported,
-      accepted,
-    ],
-  );
-  const connectionPreview = useMemo(
-    () =>
-      computeConnectionPreview(page, session.document, artifacts, linkReview),
-    [page, linkReview],
-  );
-  const acceptConnection = () => {
-    if (!linkReview || linkReview.error) return;
-    const nextArtifact = linkReview.artifact;
-    try {
-      session.atomic((staged) => {
-        if (linkReview.edit) {
-          const result = staged.connect(linkReview.edit);
-          if (!result.ok)
-            throw Error(result.error || "The connection could not be made.");
-        }
-        if (nextArtifact)
-          staged.setArtifacts((items) =>
-            items.map((a) =>
-              a.id === nextArtifact.id
-                ? { ...nextArtifact, receipt: undefined }
-                : a,
-            ),
-          );
-      });
-    } catch (error) {
-      setMessage((error as Error).message);
-      return;
-    }
-    setLinkMenu(undefined);
-    setArtifactFocus(
-      nextArtifact
-        ? {
-            id: nextArtifact.id,
-            target: nextArtifact.requirement ? "requirement" : "input",
-            view: linkingTarget?.view,
-          }
-        : undefined,
-    );
-  };
-  const inspectConnections = (source: string, at?: Point) => {
-    setTraceRequest(undefined);
-    revealAreaCanvas.current?.();
-    setSelected(source);
-    setTerm(undefined);
-    setArtifactFocus(undefined);
-    setOverlay("none");
-    setLinkMenu({
-      source,
-      at: at || {
-        x: (places[source]?.x || 110) + 140,
-        y: (places[source]?.y || 110) + 80,
-      },
-      mode: "inspect",
-    });
-  };
-  const navigateLink = (source: string) => {
-    if (spatial.revealMember(source))
-      requestAnimationFrame(() => revealCommandObject(source));
-    else revealCommandObject(source);
-    inspectConnections(source);
-  };
-  const connectionNodes = computeConnectionNodes(page, accepted, linkMenu);
-  const linkFrameId = linkDrag?.target?.region || linkDrag?.target?.view;
-  const linkFrame =
-    linkFrameId && canvas.current
-      ? measureCanvasObjects(
-          canvas.current,
-          zoom,
-          canvas.current.querySelectorAll<HTMLElement>(
-            canvasSelectorFor(linkFrameId),
-          ),
-        )[0]
-      : undefined;
-  const menuSource = linkMenu && accepted.statements.get(linkMenu.source);
-  const menuChoices =
-    linkMenu?.mode === "actions" || linkMenu?.mode === "plot"
-      ? plotChoices(page, linkMenu.source)
-      : [];
-  const pickConnection = (source?: string, target?: string) => {
-    const id =
-      source ||
-      canvasSelection.find(
-        (id) =>
-          accepted.statements.get(id)?.relation === "=" &&
-          !accepted.errors.has(id),
-      ) ||
-      selectedId;
-    if (!id) {
-      setMessage("Select a quantity to connect.");
-      return;
-    }
-    setPalette(undefined);
-    setLinkMenu({
-      source: id,
-      at: {
-        x: (viewportScroll(canvas.current).x + 180) / zoom,
-        y: (viewportScroll(canvas.current).y + 120) / zoom,
-      },
-      mode: "choose",
-      target: target ? { region: target } : undefined,
-    });
-  };
-  const connectChoices =
-    linkMenu?.mode === "choose"
-      ? connectionChoices(page, linkMenu.source, linkMenu.target?.region)
-      : [];
-  const requestedLink = useMemo(
-    () => findRequestedLink(palette, query, page, accepted),
-    [palette, query, page, accepted],
-  );
   const workspaceFile = useRef<HTMLInputElement>(null);
   const openGuard = useRef(editing);
   const [editBuffers] = useState(createEditBuffers);
@@ -2817,35 +2348,6 @@ export default function Regions({
       anchor,
     });
   };
-  const commandContextFor = (
-    id?: string,
-    detail = selectionDetail,
-    ids: string[] = [],
-  ): CommandContext => {
-    const target = commandTarget(
-      accepted,
-      id,
-      detail,
-      ids,
-      page.regions.some((r) => r.id === id && (r.data || r.indexedCsv)),
-      !!page.models?.some((m) => m.id === id),
-    );
-    return {
-      page,
-      projection: accepted,
-      target,
-      artifacts,
-      columns:
-        dataSelection && dataSelection.dataset === id
-          ? dataSelection.columns
-          : [],
-      previewActive: !!exploration,
-      canVary: !!target.id && !!scrubFor(target.id),
-      collapsed: !!id && collapsedData.includes(id),
-      canUndo: session.canUndo || !!exploration,
-      supportsArtifacts: artifactMode,
-    };
-  };
   const revealCommandObject = (id: string) => {
     if (dashboard) {
       tabViews.openWorksheet(hierarchy.owner(id), id);
@@ -2917,10 +2419,6 @@ export default function Regions({
     revertExploration();
     return true;
   };
-  const toggleDataset = (id: string) =>
-    setCollapsedData((ids) =>
-      ids.includes(id) ? ids.filter((v) => v !== id) : [...ids, id],
-    );
   const revealWorksheetObject = (id: string) =>
     revealCanvasElement(
       canvas.current?.querySelector(
@@ -2956,505 +2454,141 @@ export default function Regions({
       values: old?.values ?? false,
     }));
   };
-  const pinResult = (id: string) => {
-    if (!accepted.statements.has(id)) return;
-    const side = panelSide(chrome.preferences.layout, "response"),
-      group = side && chrome.preferences.layout.groups[side];
-    if (
-      (!group || group.collapsed || group.active !== "response") &&
-      !chrome.show("response", true)
-    )
-      return;
-    setPinnedResults((ids) =>
-      ids.includes(id)
-        ? ids
-        : [...ids.filter((key) => page.regions.some((r) => r.id === key)), id],
-    );
-  };
-  const toggleModelFold = (id: string) => {
-    const model = page.models?.find((m) => m.id === id);
-    if (!model || !finishCommandEdit()) return;
-    if (exploration) {
-      setMessage("Finish the current preview before changing the model view.");
-      return;
-    }
-    const expand = !!model.presentation?.folded;
-    try {
-      session.setWorksheetModelFolded(id, !expand);
-      setModelTrace(undefined);
-      setCanvasSelection([]);
-      setSelected(id);
-      if (expand && hierarchy.level(id) === "compact")
-        hierarchy.chooseDetail(id, "interface");
-      else requestAnimationFrame(() => revealCommandObject(id));
-    } catch (error) {
-      setMessage((error as Error).message);
-    }
-  };
-  const togglePlotMath = (id: string) => {
-    const plot = page.plots.find((p) => p.id === id);
-    if (exploration) {
-      setMessage(
-        "Accept or revert the current preview before changing plot math.",
-      );
-      return;
-    }
-    if (!plot || !finishCommandEdit()) return;
-    try {
-      session.setPlotMathFolded(id, !plot.mathFolded);
-    } catch (error) {
-      setMessage((error as Error).message);
-      return;
-    }
-    setTraceRequest(undefined);
-    setSelectionDetail(undefined);
-    setCanvasSelection([id]);
-    setSelected(id);
-    if (plot.mathFolded)
-      requestAnimationFrame(() => revealCommandObject(plot.output));
-  };
-  const createLivePlot = (output: string, input: string, at?: Point) => {
-    if (exploration) {
-      setMessage("Accept or revert the current preview before plotting.");
-      return;
-    }
-    if (!finishCommandEdit()) return;
-    try {
-      const id = session.atomic((staged) => {
-        const plot = staged.addPlot(output, input);
-        if (at) staged.move(plot, at);
-        return plot;
-      });
-      setLinkMenu(undefined);
-      setTerm(undefined);
-      setSelectionDetail(undefined);
-      setCanvasSelection([id]);
-      setSelected(id);
-      revealAreaCanvas.current?.();
-      requestAnimationFrame(() => revealCommandObject(id));
-    } catch (error) {
-      setMessage((error as Error).message);
-    }
-  };
-  const choosePlot = (source: string) => {
-    const choices = plotChoices(session.state, source);
-    if (choices.length === 1) {
-      createLivePlot(choices[0].output, choices[0].input);
-      return;
-    }
-    if (!choices.length) {
-      setMessage("Select an equation with a resolved assigned input.");
-      return;
-    }
-    const camera = viewportScroll(canvas.current);
-    setTerm(undefined);
-    revealAreaCanvas.current?.();
-    setLinkMenu({
-      source,
-      mode: "plot",
-      at: actionMenu?.world || {
-        x: (camera.x + 180) / zoom,
-        y: (camera.y + 120) / zoom,
-      },
-    });
-  };
-  const exportPng = (target: CommandTarget, background?: PngBackground) => {
-    if (!canvas.current) return;
-    void exportSelectionPng(canvas.current, target, zoom, background).then(
-      (text) => setFeedback({ text, transient: true }),
-      (error: unknown) =>
-        setMessage(
-          `PNG export failed: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-    );
-  };
-  const organizeWorkspace = () => {
-    if (dashboard) {
-      setMessage("Choose a worksheet tab to organize its layout.");
-      return;
-    }
-    if (exploration || gestureActive || spatial.moving()) {
-      setMessage("Finish the current preview or move before organizing.");
-      return;
-    }
-    if (systemActive || spatial.focus || relationshipNav.focus) {
-      setMessage("Return to the worksheet before organizing this workspace.");
-      return;
-    }
-    if (!finishCommandEdit()) return;
-    try {
-      setLayoutReview({
-        document: session.document,
-        plan: planWorkspace(session, {
-          scope: hierarchy.scope,
-          context: agentCanvas.inspect(),
-        }),
-      });
-    } catch (error) {
-      setMessage((error as Error).message);
-    }
-  };
-  const acceptGoal: AcceptGoal = (plot, target, near) => {
-    if (
-      exploration ||
-      !beforeModelAction() ||
-      session.document !== acceptedDocument ||
-      trialPage !== session.state
-    )
-      throw Error(
-        "The worksheet changed. Finish any edits and set the target again.",
-      );
-    applyGoal(session, plot, target, near);
-  };
-  function requireIndexedEdit() {
-    if (
-      exploration ||
-      !beforeModelAction() ||
-      session.document !== acceptedDocument
-    )
-      throw Error(
-        "Finish the current edit or preview before changing the analysis.",
-      );
-  }
-  function indexedPlacement(id: string) {
-    const left = viewportScroll(canvas.current).x / zoom;
-    return linkedPosition(page, id, readCanvasFrames(), {
-      left,
-      right: left + (canvas.current?.clientWidth || 1200) / zoom,
-    });
-  }
-  function changeIndexedLinks(change: () => void) {
-    try {
-      requireIndexedEdit();
-      change();
-    } catch (error) {
-      setMessage((error as Error).message);
-    }
-  }
-  const placeLiveView = (view: LiveView, beside?: string) =>
-    placeCanvasView(readCanvasFrames(), view, beside, {
-      x: viewportScroll(canvas.current).x / zoom + 80,
-      y: viewportScroll(canvas.current).y / zoom + 110,
-    });
-  const focusCreatedObject = (id: string, compareWith?: string) => {
-    setCanvasSelection([]);
-    setSelected(id);
-    setAreaSelection(id);
-    revealAreaCanvas.current?.();
-    requestAnimationFrame(() => {
-      if (compareWith && fitSelection([compareWith, id], true)) return;
-      void revealCanvasObject(id, undefined, true);
-    });
-  };
-  const commitSearch = (edit: SearchEdit) => {
-    if (
-      exploration ||
-      !beforeModelAction() ||
-      session.document !== acceptedDocument ||
-      page !== session.state
-    )
-      throw Error("Finish the active edit or trial before saving this search.");
-    const id = editCanvasSearch(session, edit, placeLiveView, hierarchy.scope);
-    if (edit.kind !== "save") {
-      setLive(undefined);
-      if (dashboard) tabViews.openWorksheet(hierarchy.scope);
-      focusCreatedObject(
-        id,
-        edit.kind === "fork" ? edit.origin.region : undefined,
-      );
-    }
-  };
-  const placeSearch = (
-    source: string | EngineeringProblem,
-    trial?: Extract<SearchEdit, { kind: "place" }>["trial"],
-  ) => {
-    try {
-      const problem =
-        typeof source === "string"
-          ? accepted.kinds[source] === "constraint"
-            ? (() => {
-                const derived = constraintSearchSource(page, source);
-                if (!derived)
-                  throw Error(
-                    "Choose a resolved check driven by editable worksheet inputs.",
-                  );
-                return derived;
-              })()
-            : liveDesignSource(page, source)
-          : source;
-      commitSearch({
-        kind: "place",
-        problem,
-        trial,
-      });
-    } catch (e) {
-      setMessage((e as Error).message);
-    }
-  };
-  const dropQuickDesignSpace = (explicitAt?: Point) => {
-    try {
-      const preferredSource =
-        selected &&
-        (accepted.kinds[selected] === "equation" ||
-          page.models?.some((m) => m.id === selected))
-          ? selected
-          : undefined;
-      const res = quickDesignSpace(
-        session,
-        {
-          ...(preferredSource ? { source: preferredSource } : {}),
-          ...(explicitAt ? { at: explicitAt } : {}),
-          scope: hierarchy.scope,
-        },
-        (view, beside) => placeLiveView(view, beside),
-      );
-      setSelected(res.viewId);
-      requestAnimationFrame(() => fitAll());
-      setMessage(
-        `Placed 2D Design Space Map "${res.name}" — drag the probe to update the entire canvas live.`,
-      );
-    } catch (err) {
-      setMessage((err as Error).message);
-    }
-  };
-  const commitWorksheetInputs = createCommitWorksheetInputsAction({
+  const {
+    altHeld,
+    setAltHeld,
+    xrayAvailable,
+    xray,
+    setXray,
+    xrayKey,
+    dataDrag,
+    linkDrag,
+    marqueeElement,
+    openDataReview,
+    linkReview,
+    connectionPreview,
+    acceptConnection,
+    inspectConnections,
+    navigateLink,
+    connectionNodes,
+    linkFrame,
+    menuSource,
+    menuChoices,
+    pickConnection,
+    connectChoices,
+    canvasHandlers,
+  } = useRegionsCanvasEvents({
     session,
+    page,
     accepted,
-    setLiveTrial,
+    artifacts,
+    artifactMode,
+    canvas,
+    zoom,
+    places,
+    drawingEntries,
+    activeTabId: tabs.active,
+    traceAvailable,
+    dashboard,
+    valueTrace,
+    exploration,
+    investigation,
+    explorer,
+    shortcutPreferences,
+    performShortcut,
+    actionPointer,
+    lastCanvasPress,
+    skipBlur,
+    revealAreaCanvas,
+    dataGesture,
+    linkGesture,
+    marqueeGesture,
+    directDrag,
+    marquee,
+    setMarquee,
+    dataSelection,
+    setDataSelection,
+    dataRelatedIds,
+    dataReview,
+    setDataReview,
+    linkMenu,
+    setLinkMenu,
+    canvasSelection,
+    setCanvasSelection,
+    selected,
+    setSelected,
+    selectedId,
+    viewSelection,
+    setAreaSelection,
+    setSelectionDetail,
+    artifactFocus,
+    setArtifactFocus,
+    term,
+    setTerm,
+    overlay,
+    setOverlay,
+    editing,
+    commit,
+    fresh,
+    begin,
+    writingPoint,
+    palette,
+    setPalette,
+    paletteOpen,
+    actionMenu,
+    openActionMenu,
+    fitObjectId,
+    actionTarget,
+    actionDetail,
+    overlaps,
+    spatial,
+    hierarchy,
+    navigation,
+    relationshipNav,
+    canvasPoint,
+    readCanvasFrames,
+    revealCommandObject,
     setMessage,
+    saveWorkspaceFile,
+    pickWorkspace,
+    openWorkspace,
+    importCsv,
+    lensId,
+    presenting,
+    setCanvasLens,
+    setShowMinimap,
+    duplicateSelected,
+    gestureActive,
+    deleteSelected,
+    nudgeSelection,
+    concept,
+    setConcept,
+    referenceEditor,
+    history,
+    setHistory,
+    systemActive,
+    reviewMode,
+    setReviewMode,
+    linked,
+    setCanvasLink,
+    liveTrial,
+    setLiveTrial,
+    causalTarget,
+    setCausalTarget,
+    jointSolverOpen,
+    setJointSolverOpen,
+    inspectorOpen,
+    setInspectorOpen,
+    setInspectorTab,
+    setInspectorFocusId,
+    setTraceRequest,
+    closeValueTrace,
+    trialState,
+    setTrialDisplay,
+    shelfBack: shelf.back,
+    revertExploration,
+    trialsExpand: trials.expand,
   });
-  const applyDslSource = (source: string) =>
-    applyInspectorDsl(session, source, setMessage);
-  const insertEquationFromInspector = (text: string) =>
-    insertInspectorEquation({
-      session,
-      scope: hierarchy.scope,
-      text,
-      setSelected,
-      setCanvasSelection,
-      revealCommandObject,
-      setMessage,
-    });
-  const syncTemplateFromInspector = (
-    template: SubsystemTemplate,
-    options?: { preserveInputOverrides?: boolean },
-  ) => syncInspectorTemplate(session, template, options, setMessage);
-  const createExternalNodeFromInspector = (
-    spec: ExternalComputeNodeSpec,
-    title?: string,
-  ) =>
-    createInspectorExternalNode({
-      session,
-      scope: hierarchy.scope,
-      spec,
-      title,
-      setSelected,
-      setCanvasSelection,
-      revealCommandObject,
-      setMessage,
-    });
-  const commitLiveTrial = () => {
-    if (!liveTrial) return;
-    commitWorksheetInputs(liveTrial.inputs, liveTrial.source);
-    setLiveTrial(undefined);
-  };
-  const systemHealth = useMemo(
-    () => computeSystemHealth(page, liveTrial?.inputs),
-    [page, liveTrial?.inputs],
-  );
-  const quickDesignAvailable = useMemo(
-    () => !!pickQuickDesignSource(page),
-    [page],
-  );
-  const hasBlueprintOrMission = useMemo(
-    () =>
-      page.regions.some((r) =>
-        r.liveView?.panels.some(
-          (pn) =>
-            pn.kind === "blueprint" ||
-            pn.kind === "mission" ||
-            pn.kind === "matrix" ||
-            pn.kind === "crossover",
-        ),
-      ),
-    [page.regions],
-  );
-  const createLiveView = (ids: readonly string[]) => {
-    if (exploration || !beforeModelAction()) {
-      setMessage(
-        "Finish the active edit or exploration before creating a live view.",
-      );
-      return;
-    }
-    try {
-      const view = viewFromSelection(session.state, ids);
-      if (ids.length && !view.panels.length)
-        throw Error("Choose a worksheet source, dataset or live plot.");
-      if (dashboard) tabViews.openWorksheet(hierarchy.scope);
-      const id = session.createLiveView(
-        view,
-        placeLiveView(view),
-        hierarchy.scope,
-      );
-      focusCreatedObject(id);
-    } catch (e) {
-      setMessage((e as Error).message);
-    }
-  };
-  const dispatchCommand = (command: CommandRequest) =>
-    dispatchCanvasCommand(command, {
-      liveDesign: (source) => openLiveDesign(undefined, source),
-      createLiveView,
-      session,
-      accepted,
-      canvas,
-      zoom,
-      menu: actionMenu,
-      writingPoint,
-      message: setMessage,
-      reveal: revealCommandObject,
-      worksheet: {
-        edit: begin,
-        vary: (id) => {
-          setSelected(id);
-          setSelectionDetail(undefined);
-          revealCommandObject(id);
-          startVariation(id);
-        },
-        trace: inspectConnections,
-        traceValues: openValueTrace,
-        pinResult,
-        compare: branchFor,
-        reviewLink: (source, region, symbol, at) =>
-          setLinkMenu({
-            source,
-            mode: "review",
-            at,
-            target: { region, symbol },
-          }),
-        pickLink: pickConnection,
-        write: fresh,
-      },
-      plots: {
-        toggleMath: togglePlotMath,
-        createModel: (id) => {
-          if (exploration || gestureActive || spatial.moving()) {
-            setMessage("Finish the preview or move before creating a model.");
-            return;
-          }
-          if (!finishCommandEdit()) return;
-          const plan = session.planModelFromPlot(id);
-          setPlotReview({
-            plan,
-            document: session.document,
-            page: session.state,
-          });
-        },
-        choose: choosePlot,
-        live: createLivePlot,
-        checked: createArtifact,
-        reopen: (view) =>
-          spatial.setScene((scene) => ({
-            ...scene,
-            closed: (scene.closed || []).filter((id) => id !== view),
-          })),
-        code: (output, artifact) =>
-          spatial.openTool("python", output, artifact),
-      },
-      datasets: {
-        selection: dataSelection,
-        choose: chooseData,
-        expand: (id) => setCollapsedData((ids) => ids.filter((v) => v !== id)),
-        collapse: toggleDataset,
-        review: (id, columns, rows, at) =>
-          openDataReview(id, columns, rows, undefined, at),
-      },
-      models: {
-        beforeCreate: beforeModelAction,
-        selected: canvasSelection,
-        views: independentViews,
-        author: (source, at) => setAuthoringModel({ source, at }),
-        enter: (id) =>
-          dashboard
-            ? tabViews.openWorksheet(id)
-            : navigateAfterEditing(() => hierarchy.go(id)),
-        openTab: (id) => tabViews.add(id),
-        detail: (id) => hierarchy.setDetail((d) => ({ ...d, [id]: "detail" })),
-        toggleFold: toggleModelFold,
-        group: prepareModel,
-      },
-      fitSelection,
-      selectionPng: (target, copy) => {
-        if (copy) setPngTarget(target);
-        else exportPng(target);
-      },
-      shell: {
-        "selection.organize": organizeSelection,
-        "workspace.organize": organizeWorkspace,
-        "workspace.dashboard": tabViews.openDashboard,
-        "workspace.new-tab": () => tabViews.add(),
-        "workspace.compare-tabs": () => tabViews.split(),
-        "selection.group": groupSelection,
-        "canvas.fit": fitAll,
-        "canvas.new": newCanvas,
-        "data.import": () => csvFile.current?.click(),
-        "reference.add": () => setReferenceEditor("new"),
-        "canvas.undo": undo,
-        "help.shortcuts": openShortcuts,
-        "search.open": () => paletteOpen("search"),
-        "overlay.dependencies": () => setOverlay("dependencies"),
-        "overlay.requirements": () => setOverlay("requirements"),
-        "history.open": () => {
-          if (finishCommandEdit()) setHistory(true);
-        },
-        "workspace.open": () => void pickWorkspace(),
-        "workspace.export": () => void saveWorkspaceFile(),
-        "workspace.download": () => void saveWorkspaceFile("download"),
-        "workspace.export-json-canvas": downloadJsonCanvas,
-        "workspace.cleanup": () => {
-          if (finishCommandEdit()) setCleanupOpen(true);
-        },
-        "system.explore": openSystem,
-        "marking.open": () => {
-          const rect = canvas.current?.getBoundingClientRect();
-          if (!rect) return;
-          const point = actionPointer.current || {
-            x: rect.left + rect.width / 2,
-            y: rect.top + rect.height / 2,
-          };
-          openActionMenu(point.x, point.y, selected, "pie");
-        },
-      },
-    });
-  const executeCommand = (command: CanvasCommand) => {
-    if (command.unavailable) {
-      setMessage(command.unavailable);
-      return;
-    }
-    const fit = command.id === "selection.fit" || command.id === "canvas.fit";
-    if (palette && fit) closePalette();
-    else setPalette(undefined);
-    setActionMenu(undefined);
-    if (!fit && command.id !== "quantity.trace-values")
-      setTraceRequest(undefined);
-    try {
-      command.run();
-      setRecentCommands((recent) =>
-        [command.key, ...recent.filter((key) => key !== command.key)].slice(
-          0,
-          12,
-        ),
-      );
-    } catch (error) {
-      setMessage((error as Error).message);
-    }
-  };
-  const showSelectionTools =
-    !editing && !variation && !marquee && !spatial.moving();
-  const single =
-    selectionBounds && showSelectionTools && canvasSelection.length === 1
-      ? canvasSelection[0]
-      : undefined;
   useCanvasRelations(
     canvas,
     page,
@@ -3468,130 +2602,200 @@ export default function Regions({
       areaCanvasVisible,
     hierarchy.scope,
   );
-  const leaderRegion = useMemo(
-    () => computeLeaderRegion(canvasProbes.current),
-    [page, canvasLens, selected, linked],
-  );
-  const startBranchPeel = createBranchPeelHandler({
-    page,
-    canvasProbes,
-    canvas,
-    zoom,
-    setBranchPeel,
-  });
-  const startSocketGesture = createSocketGestureHandler({
-    page,
-    canvas,
-    zoom,
-    setSocketWire,
-    setSizingClosure,
-    setMessage,
+  const {
+    recentCommands,
+    commandContextFor,
+    toggleDataset,
+    pinResult,
+    toggleModelFold,
+    togglePlotMath,
+    createLivePlot,
+    choosePlot,
+    exportPng,
+    organizeWorkspace,
+    acceptGoal,
+    requireIndexedEdit,
+    indexedPlacement,
+    changeIndexedLinks,
+    placeLiveView,
+    focusCreatedObject,
+    commitSearch,
     placeSearch,
-  });
-  const closureCandidate = useMemo(
-    () => computeClosureCandidate(canvasSelection, accepted),
-    [canvasSelection, accepted],
-  );
-  const searchesSelected =
-    canLink &&
-    canvasSelection.length > 1 &&
-    canvasSelection.every((id) => {
-      const view = page.regions.find((r) => r.id === id)?.liveView;
-      return view?.panels.length === 1 && view.panels[0].kind === "search";
-    });
-  const singleSearch = single
-    ? (() => {
-        const view = page.regions.find((r) => r.id === single)?.liveView;
-        if (view?.panels.length !== 1 || view.panels[0].kind !== "search")
-          return undefined;
-        return {
-          id: single,
-          title: view.title,
-          probe: canvasProbes.current.get(single),
-        };
-      })()
-    : undefined;
-  const pinnedRedlinePair: [string, string] | undefined = searchesSelected
-    ? [canvasSelection[0], canvasSelection[1]]
-    : undefined;
-  const wasSearchesSelected = useRef(false);
-  useEffect(() => {
-    const entered = searchesSelected && !wasSearchesSelected.current;
-    wasSearchesSelected.current = searchesSelected;
-    if (!entered) return;
-    const [source, ...rest] = canvasSelection.map((id) =>
-      canvasProbes.current.get(id),
-    );
-    if (!source || rest.some((item) => !item)) return;
-    const sourceIds = Object.keys(source.inputs);
-    if (
-      sourceIds.length &&
-      rest.every(
-        (item) =>
-          item && sourceIds.some((id) => Object.hasOwn(item.inputs, id)),
-      )
-    ) {
-      setCanvasLink(source);
-    }
-  }, [searchesSelected, canvasSelection]);
-  const hasSearchViews = page.regions.some((r) =>
-    r.liveView?.panels.some((p) => p.kind === "search"),
-  );
-  const gestureHint = computeGestureHint({
+    dropQuickDesignSpace,
+    commitWorksheetInputs,
+    applyDslSource,
+    insertEquationFromInspector,
+    syncTemplateFromInspector,
+    createExternalNodeFromInspector,
+    commitLiveTrial,
+    systemHealth,
+    quickDesignAvailable,
+    hasBlueprintOrMission,
+    createLiveView,
+    dispatchCommand,
+    executeCommand,
+    showSelectionTools,
+    single,
+    leaderRegion,
+    startBranchPeel,
+    startSocketGesture,
+    closureCandidate,
+    searchesSelected,
+    singleSearch,
+    pinnedRedlinePair,
+    hasSearchViews,
+    gestureHint,
+    linkSelected,
+    quickPlot,
+    quickContext,
+    quickCommands,
+    arrangeCommand,
+    selectedContext,
+    selectedCommands,
+    menuContext,
+    globalCommands,
+    paletteCommands,
+    requestedPlot,
+    requestedConnection,
+    menuSubject,
+    overlapActions,
+    overlapChoices,
+    listActions,
+    primaryMenuItems,
+    addPalette,
+    setAddPalette,
+    selectedDrawings,
+    drawingActions,
+  } = useRegionsCommands({
+    session,
+    page,
+    accepted,
+    acceptedDocument,
+    trialPage,
+    artifacts,
+    artifactMode,
+    canvas,
+    csvFile,
+    zoom,
     dashboard,
     systemActive,
     presenting,
-    branchPeel,
+    reviewMode,
+    setReviewMode,
+    canvasLens,
     altHeld,
-    hasSearchViews,
-    searchesSelected,
-    singleSearch,
+    branchPeel,
+    setBranchPeel,
+    setSocketWire,
+    setSizingClosure,
+    chrome,
+    spatial,
+    hierarchy,
+    navigation,
+    relationshipNav,
+    overlaps,
+    tabViews,
+    agentCanvas,
+    drawing,
+    independentViews,
+    canvasProbes,
+    actionPointer,
+    skipBlur,
+    revealAreaCanvas,
+    editing,
+    commit,
+    exploration,
+    variation,
+    gestureActive,
+    marquee,
+    selectionBounds,
+    canvasSelection,
+    setCanvasSelection,
     selected,
-    probes: canvasProbes.current,
-    canvasSelectionCount: canvasSelection.length,
+    setSelected,
+    selectedId,
+    selectedPlot,
+    selectionDetail,
+    setSelectionDetail,
+    setAreaSelection,
+    setArtifactFocus,
+    setTerm,
+    setOverlay,
+    dataSelection,
+    setDataSelection,
+    collapsedData,
+    setCollapsedData,
+    canLink,
+    linked,
+    setCanvasLink,
+    liveTrial,
+    setLiveTrial,
+    setLive,
+    setLinkMenu,
+    setTraceRequest,
+    setPinnedResults,
+    setModelTrace,
+    setPlotReview,
+    setLayoutReview,
+    setAuthoringModel,
+    setReferenceEditor,
+    setPngTarget,
+    setCleanupOpen,
+    setHistory,
+    palette,
+    setPalette,
+    query,
+    closePalette,
+    paletteOpen,
+    actionMenu,
+    setActionMenu,
+    openActionMenu,
+    choosingOverlap,
+    setChoosingOverlap,
+    pickOverlap,
+    objectLabel,
+    fitSelectionIds,
+    visibleFitIds,
+    fitAll,
+    fitSelection,
+    canvasPoint,
+    readCanvasFrames,
+    revealCommandObject,
+    revealCanvasObject,
+    finishCommandEdit,
+    navigateAfterEditing,
+    beforeModelAction,
+    scrubFor,
+    openLiveDesign,
+    openAssistant,
+    begin,
+    startVariation,
+    inspectConnections,
+    openValueTrace,
+    branchFor,
+    pickConnection,
+    fresh,
+    writingPoint,
+    createArtifact,
+    chooseData,
+    openDataReview,
+    prepareModel,
+    organizeSelection,
+    groupSelection,
+    duplicateSelected,
+    deleteSelected,
+    nudgeSelection,
+    undo,
+    openShortcuts,
+    performShortcut,
+    newCanvas,
+    pickWorkspace,
+    saveWorkspaceFile,
+    downloadJsonCanvas,
+    openSystem,
+    setMessage,
+    setFeedback,
   });
-  function linkSelected() {
-    const [source, ...rest] = canvasSelection.map((id) =>
-      canvasProbes.current.get(id),
-    );
-    if (!source || rest.some((item) => !item)) {
-      setMessage("Bring the selected searches into view to load their probes.");
-      return;
-    }
-    const sourceIds = Object.keys(source.inputs);
-    if (
-      !sourceIds.length ||
-      rest.some(
-        (item) =>
-          item && !sourceIds.some((id) => Object.hasOwn(item.inputs, id)),
-      )
-    ) {
-      setMessage(
-        "Choose searches that share at least one held input to compare their probes.",
-      );
-      return;
-    }
-    setCanvasLink(source);
-    fitSelection(canvasSelection, true);
-    setSelected(source.source.region);
-    setCanvasSelection([]);
-  }
-  const quickPlot = single && page.plots.find((plot) => plot.id === single);
-  const quickContext = quickPlot
-    ? commandContextFor(quickPlot.output, {
-        owner: quickPlot.output,
-        kind: "plot",
-        view: quickPlot.id,
-      })
-    : single && page.regions.some((r) => r.id === single && !r.liveView)
-      ? commandContextFor(single)
-      : undefined;
-  const quickCommands = quickContext
-    ? toolbarCommands(
-        resolveCommands(quickContext, dispatchCommand),
-        quickContext.target.kind,
-      )
-    : [];
   const selectionDelete = (
     <button
       title={
@@ -3618,13 +2822,6 @@ export default function Regions({
       Duplicate
     </button>
   );
-  const arrangeCommand =
-    canvasSelection.length > 1
-      ? resolveCommands(
-          commandContextFor(undefined, selectionDetail, canvasSelection),
-          dispatchCommand,
-        ).find((command) => command.id === "selection.arrange-calculation")
-      : undefined;
   const selectionEdits = (
     <>
       {arrangeCommand && (
@@ -3657,242 +2854,6 @@ export default function Regions({
       {selectionDelete}
     </>
   );
-  const selectedContext = palette
-    ? {
-        ...commandContextFor(
-          selectedPlot?.output || selected || selectedId,
-          selectedPlot
-            ? {
-                owner: selectedPlot.output,
-                kind: "plot",
-                view: selectedPlot.id,
-              }
-            : selectionDetail,
-          canvasSelection,
-        ),
-        fitSelectionIds,
-      }
-    : undefined;
-  const selectedCommands = selectedContext
-    ? resolveCommands(selectedContext, dispatchCommand)
-    : [];
-  const menuContext = actionMenu
-    ? {
-        ...commandContextFor(
-          actionMenu.target,
-          selectionDetail,
-          canvasSelection,
-        ),
-        fitSelectionIds: visibleFitIds(
-          canvasSelection.length > 1
-            ? canvasSelection
-            : actionMenu.frameObject
-              ? [actionMenu.frameObject]
-              : actionMenu.target
-                ? [actionMenu.target]
-                : [],
-        ),
-      }
-    : undefined;
-  const workspaceContext = selectedContext || menuContext;
-  const globalCommands = workspaceContext
-    ? resolveWorkspaceCommands(workspaceContext, dispatchCommand)
-    : [];
-  const availableCommands = [
-    ...selectedCommands,
-    ...globalCommands.filter(
-      (global) => !selectedCommands.some((command) => command.id === global.id),
-    ),
-  ];
-  const paletteCommands = palette
-    ? searchCommands(availableCommands, query, recentCommands)
-    : [];
-  const requestedPlot = selectedContext
-    ? requestedPlotCommand(selectedContext, query, dispatchCommand)
-    : undefined;
-  const requestedConnectionBase =
-    requestedLink &&
-    resolveCommands(
-      commandContextFor(
-        requestedLink.edit.kind === "constrain"
-          ? requestedLink.edit.target
-          : requestedLink.edit.source,
-        undefined,
-      ),
-      dispatchCommand,
-    ).find((command) => command.id === "quantity.connect");
-  const requestedConnection =
-    requestedLink && requestedConnectionBase
-      ? {
-          ...requestedConnectionBase,
-          label: "Review connection",
-          preview: requestedLink.edit.label,
-          key: `${requestedConnectionBase.key}:${requestedLink.edit.key}`,
-          parameters: {
-            ...requestedConnectionBase.parameters,
-            source: requestedLink.edit.source,
-            target: requestedLink.edit.target,
-            symbol: requestedLink.symbol || requestedLink.edit.alias,
-          },
-          run: () =>
-            dispatchCommand({
-              operation: "quantity.connect",
-              target: requestedConnectionBase.target,
-              connection: requestedLink.edit,
-              symbol: requestedLink.symbol || requestedLink.edit.alias,
-            }),
-        }
-      : undefined;
-  const menuCommands = menuContext
-    ? resolveCommands(menuContext, dispatchCommand)
-    : [];
-  const menuSubject = menuContext ? commandSubject(menuContext) : "Canvas";
-  const overlapActions =
-    actionMenu && overlaps.ids.length > 1
-      ? [
-          {
-            id: "overlap.next",
-            key: "overlap.next",
-            label: "Select underneath",
-            icon: <Layers />,
-            run: () => pickOverlap(overlaps.underneath()),
-          },
-          {
-            id: "overlap.choose",
-            key: "overlap.choose",
-            label: "Choose overlapping item…",
-            icon: <Layers />,
-            run: () => {
-              setActionMenu(actionMenu);
-              setChoosingOverlap(true);
-            },
-          },
-        ]
-      : [];
-  const overlapChoices = overlaps.ids.map((id) => ({
-    id: `overlap.pick:${id}`,
-    key: `overlap.pick:${id}`,
-    label: objectLabel(id),
-    icon: <Layers />,
-    run: () => pickOverlap(id),
-  }));
-  useEffect(() => {
-    if (choosingOverlap && overlaps.ids.length < 2) {
-      setActionMenu(undefined);
-      setChoosingOverlap(false);
-    }
-  }, [choosingOverlap, overlaps.ids]);
-  const actionMenuItems = [
-    // Keep the numbered Undo and All actions shortcuts in their usual slots.
-    ...menuCommands.filter((command) => command.id !== "view.create"),
-    ...globalCommands.filter(
-      (command) =>
-        ["canvas.fit", "canvas.undo", "search.open", "help.shortcuts"].includes(
-          command.id,
-        ) && !menuCommands.some((item) => item.id === command.id),
-    ),
-    ...menuCommands.filter((command) => command.id === "view.create"),
-  ].map((command) => presentCommand(command, executeCommand));
-  const listActions = [
-    ...actionMenuItems,
-    {
-      id: "ask-agent",
-      key: "ask-agent",
-      label: "Ask agent",
-      icon: <MessageSquare />,
-      run: () => {
-        if (!actionMenu) return;
-        const ids =
-          canvasSelection.length > 1
-            ? canvasSelection
-            : [actionMenu.frameObject ?? actionMenu.target].filter(
-                (key): key is string => !!key,
-              );
-        openAssistant(
-          actionMenu,
-          ids.length
-            ? ids.map(
-                (id) => session.document.views.get(id)?.reference.item ?? id,
-              )
-            : undefined,
-        );
-      },
-    },
-  ];
-  const primaryMenuItems = markingCommands(menuCommands).map(
-    (command, index) =>
-      command
-        ? presentCommand(
-            command,
-            executeCommand,
-            ["Edit", "Explore", "Connect", "Inspect"][index],
-          )
-        : {
-            id: "unavailable",
-            key: `unavailable:${index}`,
-            label: ["Edit", "Explore", "Connect", "Inspect"][index],
-            icon: <MoreHorizontal />,
-            unavailable:
-              "This selection has no supported operation in this category.",
-            run: () => {},
-          },
-  );
-  const selectedDrawings = useMemo(() => {
-    const ids = hierarchy.scope
-      ? []
-      : canvasSelection.filter(
-          (id) => drawing.byId.has(id) && !spatial.hidden.has(id),
-        );
-    return ids.length ? ids : noSelection;
-  }, [canvasSelection, drawing, hierarchy.scope, spatial.hidden]);
-  const drawingActions = useDrawingActions({
-    allIds: () => canvasSelection,
-    report: setMessage,
-    onChooseTool: () => navigation.setHand(false),
-    onInsert: (id) => {
-      if (id === "palette.open") {
-        setAddPalette({
-          open: true,
-          at: {
-            x: Math.round(window.innerWidth / 2),
-            y: 110,
-          },
-        });
-        return;
-      }
-      const command = resolveCommands(
-        commandContextFor(),
-        dispatchCommand,
-      ).find((item) => item.id === id);
-      if (command) executeCommand(command);
-    },
-    onShortcut: performShortcut,
-    point: canvasPoint,
-    activate: () => {
-      if (editing) {
-        skipBlur.current = true;
-        if (!commit()) {
-          skipBlur.current = false;
-          return false;
-        }
-      }
-      setSelected(undefined);
-      setArtifactFocus(undefined);
-      setAreaSelection(undefined);
-      setDataSelection(undefined);
-      setTerm(undefined);
-      setLinkMenu(undefined);
-      return true;
-    },
-    select: setCanvasSelection,
-    move: nudgeSelection,
-    duplicate: duplicateSelected,
-    remove: deleteSelected,
-    startMove: (e, id, ids) => {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      spatial.start(id, e, false, ids);
-    },
-  });
   const historyButtons = (
     <>
       <button
@@ -3920,180 +2881,8 @@ export default function Regions({
     session,
     setMessage,
   );
-  const [addPalette, setAddPalette] = useState<{
-    open: boolean;
-    at: { x: number; y: number };
-  }>({ open: false, at: { x: 400, y: 240 } });
   const fitAllRef = useRef(fitAll);
   fitAllRef.current = fitAll;
-  const revealCommandObjectRef = useRef(revealCommandObject);
-  revealCommandObjectRef.current = revealCommandObject;
-  const studioKeyRef = useRef({
-    canvasSelection,
-    selected,
-    presenting,
-    reviewMode,
-    editing: !!editing,
-    palette: !!palette,
-    hasContent: page.regions.length > 0 || (page.models?.length ?? 0) > 0,
-  });
-  studioKeyRef.current = {
-    canvasSelection,
-    selected,
-    presenting,
-    reviewMode,
-    editing: !!editing,
-    palette: !!palette,
-    hasContent: page.regions.length > 0 || (page.models?.length ?? 0) > 0,
-  };
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = document.activeElement as HTMLElement | null;
-      if (
-        el &&
-        (el.tagName === "INPUT" ||
-          el.tagName === "TEXTAREA" ||
-          el.tagName === "SELECT" ||
-          el.isContentEditable)
-      )
-        return;
-      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
-      const cur = studioKeyRef.current;
-      if (cur.editing || cur.palette) return;
-      const focusId = cur.canvasSelection[0] ?? cur.selected;
-      if (
-        e.shiftKey &&
-        e.key.toLowerCase() === "a" &&
-        (cur.hasContent || !!focusId)
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        const pt = actionPointer.current ?? {
-          x: window.innerWidth / 2,
-          y: window.innerHeight / 3,
-        };
-        setAddPalette({ open: true, at: pt });
-      } else if (
-        !e.shiftKey &&
-        e.key === "p" &&
-        !cur.presenting &&
-        (cur.reviewMode || !!focusId)
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        setReviewMode((v) => !v);
-      } else if (!e.shiftKey && e.key === "f" && focusId) {
-        e.preventDefault();
-        e.stopPropagation();
-        revealCommandObjectRef.current(focusId);
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
-  fileActionRef.current = createFileShortcutHandler({
-    lensId,
-    presenting,
-    actionMenu,
-    saveWorkspaceFile,
-    pickWorkspace,
-  });
-  keyListenerRef.current = createCanvasKeyHandler({
-    actionMenu,
-    xrayAvailable,
-    xray,
-    setXray,
-    xrayKey,
-    actionPointer,
-    canvas,
-    canvasSelection,
-    setCanvasSelection,
-    viewSelection,
-    selected,
-    setSelected,
-    selectedId,
-    dashboard,
-    shortcutPreferences,
-    performShortcut,
-    fitObjectId,
-    overlaps,
-    actionTarget,
-    actionDetail,
-    setSelectionDetail,
-    openActionMenu,
-    paletteOpen,
-    editing,
-    palette,
-    setPalette,
-    presenting,
-    setCanvasLens,
-    setShowMinimap,
-    navigation,
-    duplicateSelected,
-    gestureActive,
-    marqueeGesture,
-    marqueeFrame,
-    setMarquee,
-    spatial,
-    deleteSelected,
-    nudgeSelection,
-    concept,
-    setConcept,
-    referenceEditor,
-    history,
-    setHistory,
-    systemActive,
-    exploration,
-    dataReview,
-    setDataReview,
-    dataDrag,
-    setDataDrag,
-    dataSelection,
-    setDataSelection,
-    dataGesture,
-    linkGesture,
-    linkDrag,
-    setLinkDrag,
-    linkMenu,
-    setLinkMenu,
-    linkPreviewFrame,
-    suppressCanvasClick,
-    fresh,
-    writingPoint,
-    session,
-    relationshipNav,
-    reviewMode,
-    setReviewMode,
-    linked,
-    setCanvasLink,
-    liveTrial,
-    setLiveTrial,
-    causalTarget,
-    setCausalTarget,
-    jointSolverOpen,
-    setJointSolverOpen,
-    inspectorOpen,
-    setInspectorOpen,
-    setInspectorTab,
-    setInspectorFocusId,
-    term,
-    setTerm,
-    valueTrace,
-    closeValueTrace,
-    trialState,
-    setTrialDisplay,
-    shelfBack: shelf.back,
-    revertExploration,
-    artifactFocus,
-    setArtifactFocus,
-    trialsExpand: trials.expand,
-    overlay,
-    setOverlay,
-    page,
-    hierarchy,
-    begin,
-    places,
-  });
   const renderCard = (model: NestedModel, inDashboard: boolean) => (
     <RegionsModelCard
       key={model.id}
@@ -4543,429 +3332,7 @@ export default function Regions({
               tabIndex={-1}
               className={`er-canvas ${relationshipNav.focus?.mode === "arrange" ? "is-relationship-focused" : ""} ${marquee ? "is-box-selecting" : ""} ${navigation.className}`}
               aria-label="Empty engineering page"
-              onContextMenu={(e) => {
-                if (
-                  !(e.target as Element).closest(
-                    "input,textarea,select,[contenteditable=true]",
-                  )
-                )
-                  e.preventDefault();
-              }}
-              onScroll={(e) => {
-                recenterCanvas(e.currentTarget);
-              }}
-              onPointerMoveCapture={(e) => {
-                actionPointer.current = { x: e.clientX, y: e.clientY };
-                if (navigation.move(e)) return;
-                spatial.move(e);
-                if (
-                  spatial.moving() &&
-                  directDrag.current === e.pointerId &&
-                  !e.currentTarget.hasPointerCapture(e.pointerId)
-                )
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                if (spatial.moving()) suppressCanvasClick.current = true;
-                if (spatial.movingSelection()) e.stopPropagation();
-              }}
-              onPointerUpCapture={(e) => {
-                if (directDrag.current === e.pointerId)
-                  directDrag.current = undefined;
-                if (!navigation.up(e)) spatial.finishPointer(e);
-              }}
-              onPointerCancelCapture={(e) => {
-                if (directDrag.current === e.pointerId)
-                  directDrag.current = undefined;
-                if (!navigation.up(e)) spatial.cancel(e);
-              }}
-              onLostPointerCapture={(e) => {
-                const gesture = marqueeGesture.current;
-                if (gesture?.pointerId === e.pointerId) {
-                  marqueeFrame.cancel();
-                  marqueeGesture.current = undefined;
-                  setCanvasSelection(gesture.previous);
-                  setMarquee(false);
-                  suppressCanvasClick.current = true;
-                }
-                navigation.end();
-                spatial.lostCapture(e);
-              }}
-              onAuxClickCapture={navigation.click}
-              onPointerDownCapture={(e) => {
-                // Cancelling a scrub releases capture. A later pointer-up on the
-                // paper can retarget its click to the canvas, not to the control.
-                tracePress.current = (e.target as Element).closest(
-                  ".er-trace-tray, [data-trace-row] math",
-                );
-                // Portalled toolbars are React descendants, not canvas gestures.
-                if (
-                  !e.currentTarget.contains(e.target as Node) ||
-                  (e.target as Element).closest(".er-trace-tray, .xr-card")
-                )
-                  return;
-                // Connection input is idle or owned by exactly one pointer, across both kinds.
-                if (dataGesture.current || linkGesture.current) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  return;
-                }
-                actionPointer.current = { x: e.clientX, y: e.clientY };
-                const object = canvasObjectId(e.target as Element);
-                const press = {
-                  id: object,
-                  point: { x: e.clientX, y: e.clientY },
-                };
-                if (
-                  (e.button === 2 || (e.button === 0 && e.ctrlKey)) &&
-                  !(e.target as Element).closest(
-                    "input,textarea,select,[contenteditable=true],.cs-search",
-                  )
-                ) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  lastCanvasPress.current = press;
-                  if (overlaps.picked && object !== overlaps.picked)
-                    overlaps.clear();
-                  setSelectionDetail(
-                    actionDetail(
-                      e.target as Element,
-                      actionTarget(e.target as Element),
-                    ),
-                  );
-                  openActionMenu(
-                    e.clientX,
-                    e.clientY,
-                    actionTarget(e.target as Element),
-                    "context",
-                  );
-                  return;
-                }
-                if (
-                  e.pointerType === "touch" &&
-                  e.currentTarget.querySelector("[data-drawing-active]")
-                ) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  return;
-                }
-                if (
-                  !(
-                    e.pointerType === "touch" &&
-                    (e.target as Element).closest(
-                      "[data-trace-use],[data-trace-origin]",
-                    )
-                  ) &&
-                  navigation.down(e)
-                )
-                  return;
-                lastCanvasPress.current = press;
-                if (overlaps.picked && object !== overlaps.picked)
-                  overlaps.clear();
-                if (
-                  (e.target as Element).closest(
-                    "[data-drawing-surface],[data-drawing-editor],.er-equation-resize,.er-equation-display",
-                  )
-                )
-                  return;
-                if (
-                  relationshipNav.focus?.mode === "arrange" &&
-                  (e.target as Element).closest('button[aria-label^="Move "]')
-                ) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  return;
-                }
-                const dataHandle = (e.target as Element).closest<HTMLElement>(
-                  "[data-dataset-link]",
-                );
-                if (dataHandle && e.button === 0) {
-                  e.preventDefault();
-                  if (editing) {
-                    skipBlur.current = true;
-                    if (!commit()) return;
-                  }
-                  dataGesture.current = {
-                    pointer: e.pointerId,
-                    dataset: dataHandle.dataset.datasetLink!,
-                    columns: dataHandle.dataset.columns!.split(",").map(Number),
-                    start: canvasPoint(e.clientX, e.clientY),
-                    client: { x: e.clientX, y: e.clientY },
-                    moved: false,
-                  };
-                  return;
-                }
-                const hitRegion = (e.target as Element).closest<HTMLElement>(
-                  "[data-region-id]",
-                )?.dataset.regionId;
-                if (
-                  dataSelection &&
-                  hitRegion &&
-                  !dataRelatedIds.has(hitRegion)
-                )
-                  setDataSelection(undefined);
-                if (spatial.captureStart(e, canvasSelection)) return;
-                const directObject = canvasObjectId(e.target as Element);
-                if (
-                  e.button === 0 &&
-                  !e.shiftKey &&
-                  directObject &&
-                  canvasSelection.includes(directObject) &&
-                  !(e.target as Element).closest(
-                    "button,a,summary,input,textarea,select,[role=button]:not(.er-note),[role=slider],[contenteditable],[data-link-source],[data-canvas-controls],.er-actions,.er-editable-math,.er-term,.er-note-reference,.er-result,.er-plot > svg,[data-plot-detail]",
-                  )
-                ) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  directDrag.current = e.pointerId;
-                  spatial.start(directObject, e, false, canvasSelection, true);
-                  return;
-                }
-                if (
-                  (e.target as Element).closest('button[aria-label^="Move "]')
-                ) {
-                  setSelected(undefined);
-                  setTerm(undefined);
-                  setLinkMenu(undefined);
-                }
-                if (e.button !== 0) return;
-                if (!marqueeGesture.current)
-                  suppressCanvasClick.current = false;
-                const target = e.target as Element;
-                const source = target
-                  .closest("[data-link-source]")
-                  ?.getAttribute("data-link-source");
-                if (
-                  source &&
-                  !e.shiftKey &&
-                  !target.closest(".er-editable-math")
-                ) {
-                  e.preventDefault();
-                  if (editing) {
-                    skipBlur.current = true;
-                    if (!commit()) return;
-                  }
-                  linkGesture.current = {
-                    pointer: e.pointerId,
-                    source,
-                    start: canvasPoint(e.clientX, e.clientY),
-                    client: { x: e.clientX, y: e.clientY },
-                    moved: false,
-                  };
-                  return;
-                }
-                if (
-                  target.closest(
-                    "[data-source-row],[data-measurement-row],[data-calculated-row]",
-                  )
-                )
-                  return;
-                if (!target.closest(".er-link-popover")) setLinkMenu(undefined);
-                if (
-                  target.closest("input,textarea,[contenteditable],.er-actions")
-                )
-                  return;
-                if (
-                  target.closest(
-                    "[data-region-id],[data-plot-id],[data-view-id],[data-tool-id],[data-data-relation-id],[data-model-id]",
-                  )
-                ) {
-                  if (
-                    e.shiftKey &&
-                    !target.closest("[data-trace-use],[data-trace-origin]")
-                  ) {
-                    e.preventDefault();
-                    if (editing) {
-                      skipBlur.current = true;
-                      commit();
-                    }
-                  } else setCanvasSelection([]);
-                }
-              }}
-              onClickCapture={(e) => {
-                const traceStart = tracePress.current;
-                tracePress.current = null;
-                if (
-                  e.detail &&
-                  traceStart &&
-                  !traceStart.contains(e.target as Node)
-                ) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  return;
-                }
-                if (navigation.click(e)) return;
-                if (suppressCanvasClick.current) {
-                  suppressCanvasClick.current = false;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  return;
-                }
-                if (
-                  !e.shiftKey ||
-                  (e.target as Element).closest(
-                    "input,textarea,[contenteditable],[data-source-row],[data-measurement-row],[data-calculated-row],[data-trace-use],[data-trace-origin]",
-                  )
-                )
-                  return;
-                const object = (e.target as Element).closest<HTMLElement>(
-                  "[data-region-id],[data-plot-id],[data-view-id],[data-tool-id],[data-data-relation-id],[data-model-id]",
-                );
-                if (!object) return;
-                e.preventDefault();
-                e.stopPropagation();
-                const id =
-                  object.dataset.regionId ||
-                  object.dataset.viewId ||
-                  object.dataset.toolId ||
-                  object.dataset.modelId ||
-                  object.dataset.dataRelationId ||
-                  object.dataset.plotId!;
-                setCanvasSelection((current) =>
-                  current.includes(id)
-                    ? current.filter((item) => item !== id)
-                    : [...current, id],
-                );
-                setSelected(undefined);
-                setArtifactFocus(undefined);
-                setTerm(undefined);
-              }}
-              onDragOver={(e) => {
-                if (e.dataTransfer.types.includes("Files")) {
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "copy";
-                }
-              }}
-              onDrop={(e) => {
-                if (!e.dataTransfer.files.length) return;
-                e.preventDefault();
-                if (e.dataTransfer.files.length !== 1) {
-                  setMessage("Drop one workspace or CSV at a time.");
-                  return;
-                }
-                const file = e.dataTransfer.files[0];
-                if (/\.(manifold|json)$/i.test(file.name)) {
-                  const item = e.dataTransfer.items[0] as
-                    | (DataTransferItem & {
-                        getAsFileSystemHandle?: () => Promise<FileSystemHandle | null>;
-                      })
-                    | undefined;
-                  if (
-                    artifactMode &&
-                    /\.manifold$/i.test(file.name) &&
-                    item?.getAsFileSystemHandle
-                  ) {
-                    void item
-                      .getAsFileSystemHandle()
-                      .catch(() => null)
-                      .then((handle) =>
-                        openWorkspace(
-                          file,
-                          handle?.kind === "file"
-                            ? (handle as WorkspaceFileHandle)
-                            : undefined,
-                        ),
-                      );
-                  } else void openWorkspace(file);
-                  return;
-                }
-                const rect = e.currentTarget.getBoundingClientRect();
-                void importCsv(file, {
-                  x:
-                    (e.clientX -
-                      rect.left +
-                      viewportScroll(e.currentTarget).x) /
-                    zoom,
-                  y:
-                    (e.clientY - rect.top + viewportScroll(e.currentTarget).y) /
-                    zoom,
-                });
-              }}
-              onPointerDown={(e) => {
-                if (
-                  e.button !== 0 ||
-                  (e.target as Element).closest(
-                    "button,input,textarea,.er-region,.er-plot,.er-popover,.er-investigation,.er-expansion-position,.er-spatial-compare,.er-selection-tools,.er-link-popover,.cs-tool,.cs-group,.cs-viewpoints,.er-data-result",
-                  )
-                )
-                  return;
-                if (marqueeGesture.current) return;
-                const committedEditing = !!editing;
-                if (editing) {
-                  skipBlur.current = true;
-                  if (!commit()) {
-                    skipBlur.current = false;
-                    return;
-                  }
-                  setSelected(undefined);
-                  setAreaSelection(undefined);
-                }
-                e.preventDefault();
-                e.currentTarget.focus({ preventScroll: true });
-                suppressCanvasClick.current = committedEditing;
-                marqueeGesture.current = {
-                  start: canvasPoint(e.clientX, e.clientY),
-                  client: { x: e.clientX, y: e.clientY },
-                  pointerId: e.pointerId,
-                  moved: false,
-                  previous: canvasSelection,
-                  additive: e.shiftKey,
-                };
-                e.currentTarget.setPointerCapture(e.pointerId);
-              }}
-              onPointerMove={(e) => {
-                if (marqueeGesture.current?.pointerId !== e.pointerId) return;
-                e.preventDefault();
-                marqueeFrame.schedule({
-                  clientX: e.clientX,
-                  clientY: e.clientY,
-                  pointerId: e.pointerId,
-                });
-              }}
-              onPointerUp={(e) => {
-                if (marqueeGesture.current?.pointerId !== e.pointerId) return;
-                marqueeFrame.cancel();
-                updateMarquee(e.clientX, e.clientY, e.pointerId);
-                marqueeGesture.current = undefined;
-                setMarquee(false);
-                if (e.currentTarget.hasPointerCapture(e.pointerId))
-                  e.currentTarget.releasePointerCapture(e.pointerId);
-              }}
-              onPointerCancel={(e) => {
-                const gesture = marqueeGesture.current;
-                if (gesture?.pointerId !== e.pointerId) return;
-                marqueeFrame.cancel();
-                setCanvasSelection(gesture.previous);
-                marqueeGesture.current = undefined;
-                suppressCanvasClick.current = true;
-                setMarquee(false);
-              }}
-              onClick={(e) => {
-                if (suppressCanvasClick.current) {
-                  suppressCanvasClick.current = false;
-                  return;
-                }
-                if (
-                  (e.target as Element).closest(
-                    "button,input,textarea,.er-region,.er-plot,.er-popover,.er-investigation,.er-expansion-position,.er-spatial-compare,.er-selection-tools,.er-link-popover,.cs-tool,.cs-group,.cs-viewpoints,.er-data-result",
-                  )
-                )
-                  return;
-                if (relationshipNav.focus?.mode === "arrange") {
-                  relationshipNav.restore();
-                  return;
-                }
-                if (systemActive) return;
-                const rect = e.currentTarget.getBoundingClientRect();
-                fresh({
-                  x:
-                    (e.clientX -
-                      rect.left +
-                      viewportScroll(e.currentTarget).x) /
-                    zoom,
-                  y:
-                    (e.clientY - rect.top + viewportScroll(e.currentTarget).y) /
-                    zoom,
-                });
-              }}
+              {...canvasHandlers}
             >
               <RegionsCanvasTopOverlays
                 page={page}
