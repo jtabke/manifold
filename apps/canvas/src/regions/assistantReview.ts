@@ -550,6 +550,15 @@ export function assistantReviewChanges(
               symbol(p.synthesizer.objectiveId) || p.synthesizer.objectiveId,
               `(${p.synthesizer.catalogs.length} catalog${p.synthesizer.catalogs.length === 1 ? "" : "s"})`,
             ].join(" ");
+          if (p.kind === "external") {
+            const inCount = Object.keys(p.external.inputBindings).length;
+            const outCount = Object.keys(p.external.outputBindings).length;
+            return [
+              "external",
+              `${p.external.adapterId}@${p.external.adapterVersion}`,
+              `(${inCount} in, ${outCount} out${p.external.cachedReceipt ? ", cached" : ""})`,
+            ].join(" ");
+          }
           const q = p.query;
           return [
             p.kind,

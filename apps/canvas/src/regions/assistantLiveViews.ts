@@ -14,6 +14,7 @@ import {
 import { evaluateMissionProfile } from "./missionProfile.ts";
 import { evaluateBlueprint } from "./parametricBlueprint.ts";
 import { evaluateCatalogSynthesizer } from "./catalogSynthesizer.ts";
+import { evaluateExternalNodeStatus } from "./externalCompute.ts";
 import {
   discoverCsvHardwareCatalogs,
   evaluateHardwareCatalog,
@@ -471,6 +472,51 @@ export function inspectLiveView(
           unavailable: (error as Error).message,
         };
       }
+    }
+    if (panel.kind === "external") {
+      const projection = project(page);
+      const status = evaluateExternalNodeStatus(
+        page,
+        panel.external,
+        projection,
+      );
+      const symbolFor = (regionId: string) =>
+        projection.statements.get(regionId)?.name ?? regionId;
+      return {
+        ...base,
+        panel: panel.id,
+        external: {
+          adapterId: panel.external.adapterId,
+          adapterVersion: panel.external.adapterVersion,
+          status: status.state,
+          currentKey: status.currentKey,
+          missingInputs: [...status.missingInputs],
+          resolvedInputs: { ...status.resolvedInputs },
+          inputBindings: Object.fromEntries(
+            Object.entries(panel.external.inputBindings).map(
+              ([port, regionId]) => [
+                port,
+                { regionId, symbol: symbolFor(regionId) },
+              ],
+            ),
+          ),
+          outputBindings: Object.fromEntries(
+            Object.entries(panel.external.outputBindings).map(
+              ([port, regionId]) => [
+                port,
+                { regionId, symbol: symbolFor(regionId) },
+              ],
+            ),
+          ),
+          ...(panel.external.options
+            ? { options: panel.external.options }
+            : {}),
+          ...(panel.external.cachedReceipt
+            ? { cachedReceipt: panel.external.cachedReceipt }
+            : {}),
+          executionRequiresHumanApproval: true,
+        },
+      };
     }
     if (panel.kind === "value") {
       const projection = project(page);

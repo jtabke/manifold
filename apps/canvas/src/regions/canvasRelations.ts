@@ -60,6 +60,11 @@ export function canvasRelations(page: Page) {
       } else if (panel.kind === "synthesizer") {
         for (const id of synthesizerSpecReferences(panel.synthesizer))
           bind(r.id, id);
+      } else if (panel.kind === "external") {
+        for (const id of Object.values(panel.external.inputBindings))
+          bind(r.id, id);
+        for (const id of Object.values(panel.external.outputBindings))
+          bind(id, r.id);
       } else observe(r.id, panel.source);
     }
   }

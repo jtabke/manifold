@@ -19,6 +19,11 @@ import {
   synthesizerSpecReferences,
   validateSynthesizerSpec,
 } from "./catalogSynthesizer.ts";
+import {
+  type ExternalComputeNodeSpec,
+  externalNodeReferences,
+  validateExternalNodeSpec,
+} from "./externalCompute.ts";
 import { sameJson } from "./immutableJson.ts";
 import type { Page } from "./document.ts";
 import { readCsv } from "./dataSources.ts";
@@ -46,6 +51,7 @@ export type LivePanel = { id: string; title?: string; span?: number } & (
   | { kind: "mission"; mission: MissionProfileSpec }
   | { kind: "blueprint"; blueprint: BlueprintSpec }
   | { kind: "synthesizer"; synthesizer: CatalogSynthesizerSpec }
+  | { kind: "external"; external: ExternalComputeNodeSpec }
   | { kind: "custom"; query: LiveQuery; visual: CustomVisualSpec }
   | {
       kind: "table" | "scatter" | "line" | "bar";
@@ -424,6 +430,41 @@ const synthesizerSchema = {
     },
   },
 };
+const externalSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["adapterId", "adapterVersion", "inputBindings", "outputBindings"],
+  properties: {
+    adapterId: idSchema,
+    adapterVersion: { ...idSchema, maxLength: 64 },
+    inputBindings: {
+      type: "object",
+      additionalProperties: idSchema,
+    },
+    options: {
+      type: "object",
+    },
+    outputBindings: {
+      type: "object",
+      additionalProperties: idSchema,
+    },
+    cachedReceipt: {
+      type: "object",
+      additionalProperties: false,
+      required: ["requestKey", "adapterDigest", "outputs", "executedAt"],
+      properties: {
+        requestKey: { ...idSchema, maxLength: 256 },
+        adapterDigest: { ...idSchema, maxLength: 256 },
+        outputs: {
+          type: "object",
+          additionalProperties: { type: "number" },
+        },
+        executedAt: idSchema,
+        elapsedMs: { type: "number", minimum: 0 },
+      },
+    },
+  },
+};
 export const liveViewSchema = {
   type: "object",
   additionalProperties: false,
@@ -462,6 +503,7 @@ export const liveViewSchema = {
             { synthesizer: synthesizerSchema },
             "synthesizer",
           ),
+          panelSchema(["external"], { external: externalSchema }, "external"),
           panelSchema(["table"], { query: liveQuerySchema }, "query"),
           {
             ...panelSchema(
@@ -578,6 +620,7 @@ export function liveViewReferences(view: LiveView) {
         if (p.kind === "blueprint") return blueprintSpecReferences(p.blueprint);
         if (p.kind === "synthesizer")
           return synthesizerSpecReferences(p.synthesizer);
+        if (p.kind === "external") return externalNodeReferences(p.external);
         return [p.source];
       }),
     ),
@@ -627,6 +670,7 @@ export function validateLiveView(
       "mission",
       "blueprint",
       "synthesizer",
+      "external",
       "query",
       "x",
       "y",
@@ -684,6 +728,9 @@ export function validateLiveView(
     } else if (panel.kind === "synthesizer") {
       fields(panel, [...common, "synthesizer"]);
       validateSynthesizerSpec(page, panel.synthesizer, structuralOnly);
+    } else if (panel.kind === "external") {
+      fields(panel, [...common, "external"]);
+      validateExternalNodeSpec(page, panel.external, structuralOnly);
     } else if ("query" in panel) {
       const table = panel.kind === "table";
       const custom = panel.kind === "custom";
@@ -881,6 +928,18 @@ export function remapLiveView(
         }
         cat.columnBindings = mapped;
       }
+    } else if (panel.kind === "external") {
+      const ext = panel.external;
+      const mappedInputs: Record<string, string> = {};
+      for (const [port, id] of Object.entries(ext.inputBindings)) {
+        mappedInputs[port] = next(id);
+      }
+      ext.inputBindings = mappedInputs;
+      const mappedOutputs: Record<string, string> = {};
+      for (const [port, id] of Object.entries(ext.outputBindings)) {
+        mappedOutputs[port] = next(id);
+      }
+      ext.outputBindings = mappedOutputs;
     } else if ("source" in panel) panel.source = next(panel.source);
     else {
       const q = panel.query;

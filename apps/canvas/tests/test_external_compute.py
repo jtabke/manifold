@@ -39,7 +39,16 @@ class CapabilitiesAndCliTests(unittest.TestCase):
         ids = {a["id"] for a in data["adapters"]}
         self.assertEqual(
             ids,
-            {"atmosphere.isa", "root.brent", "ode.rk45", "materials.beam"},
+            {
+                "atmosphere.isa",
+                "root.brent",
+                "ode.rk45",
+                "materials.beam",
+                "thermo.fluid",
+                "cad.solid",
+                "circuit.ac",
+                "catalog.normalize",
+            },
         )
         for adapter in data["adapters"]:
             self.assertEqual(len(adapter["adapterDigest"]), 64)
@@ -383,6 +392,326 @@ class MaterialsBeamTests(unittest.TestCase):
         self.assertAlmostEqual(
             out["safety_factor"], 276.0e6 / ((load * length) / section_mod), places=6
         )
+
+
+class ThermoFluidTests(unittest.TestCase):
+    def test_air_and_water_at_300k_1atm(self) -> None:
+        r_air = ec.execute_request(
+            {
+                "adapterId": "thermo.fluid",
+                "adapterVersion": "1.0.0",
+                "inputs": {"temperature": 300.0, "pressure": 101_325.0},
+                "options": {"fluid": "Air"},
+            }
+        )
+        self.assertEqual(r_air["status"], "ok")
+        out_air = r_air["outputs"]
+        self.assertAlmostEqual(out_air["density"], 1.177, delta=0.005)
+        self.assertAlmostEqual(out_air["cp"], 1005.0, delta=5.0)
+        self.assertAlmostEqual(out_air["viscosity"], 1.846e-5, delta=5e-7)
+        self.assertAlmostEqual(out_air["conductivity"], 0.02624, delta=0.001)
+        self.assertAlmostEqual(out_air["prandtl"], 0.707, delta=0.02)
+        self.assertAlmostEqual(out_air["speed_of_sound"], 347.3, delta=1.5)
+        self.assertTrue(any("backend:" in d for d in r_air["diagnostics"]))
+
+        r_water = ec.execute_request(
+            {
+                "adapterId": "thermo.fluid",
+                "adapterVersion": "1.0.0",
+                "inputs": {"temperature": 300.0, "pressure": 101_325.0},
+                "options": {"fluid": "Water"},
+            }
+        )
+        self.assertEqual(r_water["status"], "ok")
+        out_w = r_water["outputs"]
+        self.assertAlmostEqual(out_w["density"], 996.6, delta=1.5)
+        self.assertAlmostEqual(out_w["cp"], 4181.0, delta=15.0)
+        self.assertAlmostEqual(out_w["viscosity"], 8.54e-4, delta=3e-5)
+        self.assertAlmostEqual(out_w["conductivity"], 0.610, delta=0.015)
+        self.assertAlmostEqual(out_w["prandtl"], 5.85, delta=0.25)
+        self.assertAlmostEqual(out_w["speed_of_sound"], 1501.6, delta=5.0)
+
+    def test_nitrogen_r134a_glycol50_and_invalid_fluid(self) -> None:
+        for fluid, p_val in (
+            ("Nitrogen", 101_325.0),
+            ("R134a", 1_000_000.0),
+            ("R134a", 101_325.0),
+            ("Glycol50", 101_325.0),
+        ):
+            with self.subTest(fluid=fluid, pressure=p_val):
+                resp = ec.execute_request(
+                    {
+                        "adapterId": "thermo.fluid",
+                        "adapterVersion": "1.0.0",
+                        "inputs": {"temperature": 300.0, "pressure": p_val},
+                        "options": {"fluid": fluid},
+                    }
+                )
+                self.assertEqual(resp["status"], "ok")
+                for key in (
+                    "density",
+                    "cp",
+                    "viscosity",
+                    "conductivity",
+                    "prandtl",
+                    "speed_of_sound",
+                ):
+                    self.assertGreater(resp["outputs"][key], 0.0)
+
+        r_bad = ec.execute_request(
+            {
+                "adapterId": "thermo.fluid",
+                "adapterVersion": "1.0.0",
+                "inputs": {"temperature": 300.0, "pressure": 101_325.0},
+                "options": {"fluid": "Unobtanium"},
+            }
+        )
+        self.assertEqual(r_bad["status"], "rejected")
+
+
+class CadSolidTests(unittest.TestCase):
+    def test_solid_box_and_hollow_tube_analytical_inertia(self) -> None:
+        # Solid box: L=0.5 m, W=0.2 m, H=0.1 m, rho=2700 kg/m^3
+        length, width, height, rho = 0.5, 0.2, 0.1, 2700.0
+        r_box = ec.execute_request(
+            {
+                "adapterId": "cad.solid",
+                "adapterVersion": "1.0.0",
+                "inputs": {
+                    "length": length,
+                    "width": width,
+                    "height": height,
+                    "density": rho,
+                },
+                "options": {"shape": "box"},
+            }
+        )
+        self.assertEqual(r_box["status"], "ok")
+        out_b = r_box["outputs"]
+        vol = length * width * height
+        mass = rho * vol
+        self.assertAlmostEqual(out_b["volume"], vol, places=12)
+        self.assertAlmostEqual(out_b["mass"], mass, places=10)
+        self.assertAlmostEqual(
+            out_b["surface_area"],
+            2.0 * (length * width + length * height + width * height),
+            places=10,
+        )
+        self.assertAlmostEqual(
+            out_b["Ixx"], mass * (width**2 + height**2) / 12.0, places=10
+        )
+        self.assertAlmostEqual(
+            out_b["Iyy"], mass * (length**2 + height**2) / 12.0, places=10
+        )
+        self.assertAlmostEqual(
+            out_b["Izz"], mass * (length**2 + width**2) / 12.0, places=10
+        )
+        self.assertAlmostEqual(out_b["bbox_volume"], vol, places=12)
+
+        # Hollow tube: L=1.0 m, D_o=width=0.1 m (r_o=0.05), wall=0.01 (r_i=0.04)
+        l_t, w_t, wall_t = 1.0, 0.1, 0.01
+        r_o, r_i = 0.05, 0.04
+        r_tube = ec.execute_request(
+            {
+                "adapterId": "cad.solid",
+                "adapterVersion": "1.0.0",
+                "inputs": {
+                    "length": l_t,
+                    "width": w_t,
+                    "height": w_t,
+                    "wall": wall_t,
+                    "density": rho,
+                },
+                "options": {"shape": "tube"},
+            }
+        )
+        self.assertEqual(r_tube["status"], "ok")
+        out_t = r_tube["outputs"]
+        vol_t = math.pi * (r_o**2 - r_i**2) * l_t
+        mass_t = rho * vol_t
+        self.assertAlmostEqual(out_t["volume"], vol_t, places=12)
+        self.assertAlmostEqual(out_t["mass"], mass_t, places=10)
+        self.assertAlmostEqual(
+            out_t["Ixx"], 0.5 * mass_t * (r_o**2 + r_i**2), places=10
+        )
+        self.assertAlmostEqual(
+            out_t["Iyy"],
+            (mass_t / 12.0) * (3.0 * (r_o**2 + r_i**2) + l_t**2),
+            places=10,
+        )
+        self.assertAlmostEqual(out_t["Izz"], out_t["Iyy"], places=10)
+
+    def test_cylinder_ibeam_enclosure_and_bounds(self) -> None:
+        for shape in ("cylinder", "i_beam", "enclosure"):
+            with self.subTest(shape=shape):
+                resp = ec.execute_request(
+                    {
+                        "adapterId": "cad.solid",
+                        "adapterVersion": "1.0.0",
+                        "inputs": {
+                            "length": 0.4,
+                            "width": 0.12,
+                            "height": 0.10,
+                            "wall": 0.01,
+                            "density": 7850.0,
+                        },
+                        "options": {"shape": shape},
+                    }
+                )
+                self.assertEqual(resp["status"], "ok")
+                out = resp["outputs"]
+                self.assertGreater(out["volume"], 0.0)
+                self.assertLessEqual(out["volume"], out["bbox_volume"] + 1e-12)
+                self.assertGreater(out["Ixx"], 0.0)
+                self.assertGreater(out["Iyy"], 0.0)
+                self.assertGreater(out["Izz"], 0.0)
+
+        # Invalid tube wall >= radius rejected
+        r_bad = ec.execute_request(
+            {
+                "adapterId": "cad.solid",
+                "adapterVersion": "1.0.0",
+                "inputs": {
+                    "length": 0.5,
+                    "width": 0.1,
+                    "height": 0.1,
+                    "wall": 0.06,
+                    "density": 2700.0,
+                },
+                "options": {"shape": "tube"},
+            }
+        )
+        self.assertEqual(r_bad["status"], "rejected")
+
+
+class CircuitAcTests(unittest.TestCase):
+    def test_ccm_buck_ripple_loss_and_efficiency(self) -> None:
+        v_in, v_out, i_load = 24.0, 12.0, 5.0
+        f_sw, l_ind, c_out = 200_000.0, 22e-6, 100e-6
+        r_ds, r_esr = 0.02, 0.015
+        resp = ec.execute_request(
+            {
+                "adapterId": "circuit.ac",
+                "adapterVersion": "1.0.0",
+                "inputs": {
+                    "v_in": v_in,
+                    "v_out": v_out,
+                    "i_load": i_load,
+                    "f_sw": f_sw,
+                    "l_ind": l_ind,
+                    "c_out": c_out,
+                    "r_ds": r_ds,
+                    "r_esr": r_esr,
+                },
+                "options": {"topology": "buck"},
+            }
+        )
+        self.assertEqual(resp["status"], "ok")
+        out = resp["outputs"]
+        d_exp = v_out / v_in
+        di_exp = v_out * (1.0 - d_exp) / (l_ind * f_sw)
+        dv_exp = di_exp * (r_esr + 1.0 / (8.0 * c_out * f_sw))
+        p_cond_exp = (i_load**2 + (di_exp**2) / 12.0) * r_ds
+        p_loss_exp = p_cond_exp + ((di_exp**2) / 12.0) * r_esr
+        eta_exp = (v_out * i_load) / (v_out * i_load + p_loss_exp)
+        self.assertAlmostEqual(out["duty_cycle"], d_exp, places=12)
+        self.assertAlmostEqual(out["i_ripple"], di_exp, places=10)
+        self.assertAlmostEqual(out["v_ripple"], dv_exp, places=10)
+        self.assertAlmostEqual(out["p_cond"], p_cond_exp, places=10)
+        self.assertAlmostEqual(out["p_total_loss"], p_loss_exp, places=10)
+        self.assertAlmostEqual(out["efficiency"], eta_exp, places=10)
+        self.assertGreater(out["z_mag"], 0.0)
+        self.assertTrue(-90.0 <= out["z_phase_deg"] <= 90.0)
+
+    def test_rlc_series_resonance_and_invalid_buck(self) -> None:
+        l_ind, c_out = 10e-3, 10e-6
+        f0 = 1.0 / (2.0 * math.pi * math.sqrt(l_ind * c_out))
+        r_ds, r_esr = 60.0, 40.0
+        resp = ec.execute_request(
+            {
+                "adapterId": "circuit.ac",
+                "adapterVersion": "1.0.0",
+                "inputs": {
+                    "v_in": 10.0,
+                    "f_sw": f0,
+                    "l_ind": l_ind,
+                    "c_out": c_out,
+                    "r_ds": r_ds,
+                    "r_esr": r_esr,
+                },
+                "options": {"topology": "rlc_series"},
+            }
+        )
+        self.assertEqual(resp["status"], "ok")
+        out = resp["outputs"]
+        self.assertAlmostEqual(out["z_mag"], 100.0, places=8)
+        self.assertAlmostEqual(out["z_phase_deg"], 0.0, places=8)
+        self.assertAlmostEqual(out["i_ripple"], 0.1, places=8)
+        self.assertAlmostEqual(out["efficiency"], 1.0, places=8)
+
+        # Buck with v_out >= v_in must be rejected
+        r_bad = ec.execute_request(
+            {
+                "adapterId": "circuit.ac",
+                "adapterVersion": "1.0.0",
+                "inputs": {
+                    "v_in": 12.0,
+                    "v_out": 24.0,
+                    "i_load": 2.0,
+                    "f_sw": 100_000.0,
+                    "l_ind": 10e-6,
+                    "c_out": 47e-6,
+                },
+                "options": {"topology": "buck"},
+            }
+        )
+        self.assertEqual(r_bad["status"], "rejected")
+
+
+class CatalogNormalizeTests(unittest.TestCase):
+    def test_csv_currency_and_vector_unit_scaling(self) -> None:
+        csv_text = "part,cost,mass\nM1,$12.50,200 g\nM2,$18.00,150 g\nM3,$9.50,310 g\nM4,$14.00,180 g\n"
+        r_csv = ec.execute_request(
+            {
+                "adapterId": "catalog.normalize",
+                "adapterVersion": "1.0.0",
+                "inputs": {},
+                "options": {"csv_text": csv_text},
+            }
+        )
+        self.assertEqual(r_csv["status"], "ok")
+        out = r_csv["outputs"]
+        self.assertEqual(out["row_count"], 4.0)
+        self.assertAlmostEqual(out["min_cost"], 9.5, places=10)
+        self.assertAlmostEqual(out["max_cost"], 18.0, places=10)
+        self.assertAlmostEqual(out["median_cost"], 13.25, places=10)
+        self.assertAlmostEqual(out["mean_cost"], 13.5, places=10)
+        self.assertAlmostEqual(out["total_cost"], 54.0, places=10)
+
+        # Vector unit conversion: mm -> m
+        r_vec = ec.execute_request(
+            {
+                "adapterId": "catalog.normalize",
+                "adapterVersion": "1.0.0",
+                "inputs": {"values": [10.0, 25.0, 40.0]},
+                "options": {"unit_from": "mm", "unit_to": "m"},
+            }
+        )
+        self.assertEqual(r_vec["status"], "ok")
+        self.assertEqual(r_vec["outputs"]["row_count"], 3.0)
+        self.assertAlmostEqual(r_vec["outputs"]["min_cost"], 0.01, places=12)
+        self.assertAlmostEqual(r_vec["outputs"]["median_cost"], 0.025, places=12)
+        self.assertAlmostEqual(r_vec["outputs"]["max_cost"], 0.04, places=12)
+
+        # Missing both csv_text and values rejected
+        r_empty = ec.execute_request(
+            {
+                "adapterId": "catalog.normalize",
+                "adapterVersion": "1.0.0",
+                "inputs": {},
+            }
+        )
+        self.assertEqual(r_empty["status"], "rejected")
 
 
 class ValidationAndPluginHookTests(unittest.TestCase):

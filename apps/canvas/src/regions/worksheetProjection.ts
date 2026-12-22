@@ -220,6 +220,215 @@ type StateSpaceExportMission = Extract<
   { kind: "mission" }
 >["mission"];
 
+type ExternalComputeNodePanelSpec = Extract<
+  NonNullable<Region["liveView"]>["panels"][number],
+  { kind: "external" }
+>["external"];
+
+function normalizeExternalDim(dim: readonly number[]): number[] {
+  const out = Array.from(dim, (d) => (Math.abs(d) < 1e-12 ? 0 : d));
+  while (out.length > 4 && out[out.length - 1] === 0) out.pop();
+  return out;
+}
+
+function canonicalizeExternalValue(value: unknown, depth = 0): unknown {
+  if (depth > 32) return null;
+  if (
+    value === null ||
+    typeof value === "boolean" ||
+    typeof value === "string"
+  ) {
+    return value;
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return String(value);
+    return Object.is(value, -0) ? 0 : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeExternalValue(item, depth + 1));
+  }
+  if (typeof value === "object") {
+    const sorted: Record<string, unknown> = {};
+    for (const k of Object.keys(value as Record<string, unknown>).sort()) {
+      const v = (value as Record<string, unknown>)[k];
+      if (v !== undefined) {
+        sorted[k] = canonicalizeExternalValue(v, depth + 1);
+      }
+    }
+    return sorted;
+  }
+  return String(value);
+}
+
+/** Fast synchronous 128-bit FNV-1a digest for sub-millisecond staleness checks. */
+function fastSyncHash128(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  let h3 = 0x85ebca6b;
+  let h4 = 0xc2b2ae35;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x01000193);
+    h3 = Math.imul(h3 ^ (c ^ (i << 1)), 0x85ebca6b);
+    h4 = Math.imul(h4 ^ ((c << 3) ^ i), 0xc2b2ae35);
+  }
+  const hex = (n: number) => (n >>> 0).toString(16).padStart(8, "0");
+  return `ext1-${hex(h1)}${hex(h2)}${hex(h3)}${hex(h4)}`;
+}
+
+/** Pure, synchronous input signature resolver shared by projection and externalCompute.ts. */
+export function inspectExternalNodeProjection(
+  projection: Projection,
+  spec: ExternalComputeNodePanelSpec,
+): {
+  missingInputs: string[];
+  resolvedInputs: Record<string, number>;
+  currentKey: string;
+} {
+  const missingInputs: string[] = [];
+  const resolvedInputs: Record<string, number> = Object.create(null);
+  const signatureInputs: [string, number, number[], number][] = [];
+  const portNames = Object.keys(spec.inputBindings ?? {}).sort();
+
+  for (const portName of portNames) {
+    const regionId = spec.inputBindings[portName];
+    const st = regionId ? projection.statements.get(regionId) : undefined;
+    const q =
+      st && !projection.errors.has(regionId)
+        ? projection.solved.values.get(st.name)
+        : undefined;
+    if (!st || !q || !Number.isFinite(q.value)) {
+      missingInputs.push(portName);
+      continue;
+    }
+    const cleanVal = Object.is(q.value, -0) ? 0 : q.value;
+    resolvedInputs[portName] = cleanVal;
+    signatureInputs.push([
+      portName,
+      cleanVal,
+      normalizeExternalDim(q.dimension),
+      q.absolute ? 1 : 0,
+    ]);
+  }
+
+  const canonical = JSON.stringify({
+    v: 1,
+    adapterId: spec.adapterId,
+    adapterVersion: spec.adapterVersion,
+    inputs: signatureInputs,
+    missing: missingInputs,
+    options: canonicalizeExternalValue(spec.options ?? {}),
+  });
+
+  return {
+    missingInputs,
+    resolvedInputs,
+    currentKey: fastSyncHash128(canonical),
+  };
+}
+
+function collectExternalComputeNodes(
+  page: Page,
+): ExternalComputeNodePanelSpec[] | undefined {
+  let result: ExternalComputeNodePanelSpec[] | undefined;
+  for (const r of page.regions) {
+    const panels = r.liveView?.panels;
+    if (!panels) continue;
+    for (const panel of panels) {
+      if (
+        panel.kind === "external" &&
+        panel.external.cachedReceipt &&
+        Object.keys(panel.external.outputBindings ?? {}).length > 0
+      ) {
+        (result ??= []).push(panel.external);
+      }
+    }
+  }
+  return result;
+}
+
+/** Cycle-safe reactive external compute cached-receipt output injector.
+ * NEVER auto-executes adapters: only injects outputs when `cachedReceipt.requestKey`
+ * matches the current synchronous upstream input signature, skipping any output
+ * target that is an upstream input or ancestor of any bound input. */
+export function evaluateExternalComputeOutputBindings(
+  page: Page,
+  baseProjection: Projection,
+): Readonly<Record<string, Quantity>> {
+  const nodes = collectExternalComputeNodes(page);
+  if (!nodes) return Object.freeze({});
+  return evaluateExternalNodesBindings(nodes, baseProjection);
+}
+
+function evaluateExternalNodesBindings(
+  nodes: readonly ExternalComputeNodePanelSpec[],
+  baseProjection: Projection,
+  protectedUpstreamIds: Set<string> = new Set(),
+  appliedNodes?: Set<number>,
+): Record<string, Quantity> {
+  const overrides: Record<string, Quantity> = Object.create(null);
+  const { statements, solved, errors, sources } = baseProjection;
+  const values = solved.values;
+
+  for (let idx = 0; idx < nodes.length; idx++) {
+    if (appliedNodes?.has(idx)) continue;
+    const spec = nodes[idx];
+    const receipt = spec.cachedReceipt;
+    if (!receipt) continue;
+
+    const { missingInputs, currentKey } = inspectExternalNodeProjection(
+      baseProjection,
+      spec,
+    );
+    // Honest staleness / unresolved guard: NEVER inject stale or unresolved receipts.
+    if (missingInputs.length > 0 || receipt.requestKey !== currentKey) {
+      continue;
+    }
+
+    // Cycle guard: never inject into any input binding or transitive ancestor.
+    const nodeUpstreamIds = new Set<string>(protectedUpstreamIds);
+    for (const inputRegionId of Object.values(spec.inputBindings ?? {})) {
+      nodeUpstreamIds.add(inputRegionId);
+      protectedUpstreamIds.add(inputRegionId);
+      for (const anc of ancestors(baseProjection, inputRegionId)) {
+        nodeUpstreamIds.add(anc);
+        protectedUpstreamIds.add(anc);
+      }
+    }
+
+    let injectedAny = false;
+    for (const [portName, targetRegionId] of Object.entries(
+      spec.outputBindings ?? {},
+    )) {
+      if (nodeUpstreamIds.has(targetRegionId)) continue;
+      const rawVal = receipt.outputs[portName];
+      if (typeof rawVal !== "number" || !Number.isFinite(rawVal)) continue;
+      const st = statements.get(targetRegionId);
+      if (!st || st.relation !== "=") continue;
+      if (errors.has(targetRegionId)) continue;
+      if (sources[st.name]?.length !== 1) continue;
+      const baseQ = values.get(st.name);
+      if (!baseQ) continue;
+
+      overrides[st.name] = Object.freeze({
+        ...baseQ,
+        value: Object.is(rawVal, -0) ? 0 : rawVal,
+        dimension: Object.isFrozen(baseQ.dimension)
+          ? baseQ.dimension
+          : Object.freeze([...baseQ.dimension] as Quantity["dimension"]),
+      });
+      injectedAny = true;
+    }
+
+    if (injectedAny) {
+      appliedNodes?.add(idx);
+    }
+  }
+
+  return overrides;
+}
+
 function collectStateSpaceExportMissions(
   page: Page,
 ): StateSpaceExportMission[] | undefined {
@@ -730,10 +939,17 @@ export function createWorksheetProjection() {
       mathVersion: (r.mathVersion ?? 1) as MathVersion,
     }));
     const exportMissions = collectStateSpaceExportMissions(page);
+    const externalNodes = collectExternalComputeNodes(page);
     scannedRows += selected.length;
-    const key = exportMissions
-        ? JSON.stringify([selected, page.links || {}, exportMissions])
-        : JSON.stringify([selected, page.links || {}]),
+    const key =
+        exportMissions || externalNodes
+          ? JSON.stringify([
+              selected,
+              page.links || {},
+              exportMissions ?? null,
+              externalNodes ?? null,
+            ])
+          : JSON.stringify([selected, page.links || {}]),
       old = snapshots.get(key);
     if (old) {
       hits++;
@@ -837,36 +1053,68 @@ export function createWorksheetProjection() {
       texts: frozenTexts,
       bindings: frozenBindings,
     });
+    const applyTransientOverrides = (
+      baseState: CalculationState,
+      transientOverrides: Record<string, Quantity>,
+    ) => {
+      const finalState = solvePrepared(
+        calculations,
+        transientOverrides,
+        baseState,
+      );
+      const mergedValues = new Map(finalState.solved.values);
+      for (const [name, q] of Object.entries(transientOverrides)) {
+        mergedValues.set(name, q);
+      }
+      const mergedSolved: Solved = Object.freeze({
+        statements: finalState.solved.statements,
+        values: readMap(mergedValues),
+        errors: finalState.solved.errors,
+        constraints: finalState.solved.constraints,
+      });
+      projection = Object.freeze({
+        solved: mergedSolved,
+        errors: readMap([...mergedSolved.errors, ...errors]),
+        statements: frozenStatements,
+        kinds: frozenKinds,
+        sources: frozenSources,
+        texts: frozenTexts,
+        bindings: frozenBindings,
+      });
+    };
+
+    const cumulativeOverrides: Record<string, Quantity> = Object.create(null);
+    if (externalNodes) {
+      const protectedUpstreamIds = new Set<string>();
+      const appliedNodes = new Set<number>();
+      const maxPasses = Math.min(externalNodes.length, 4);
+      for (let pass = 0; pass < maxPasses; pass++) {
+        const nextOverrides = evaluateExternalNodesBindings(
+          externalNodes,
+          projection,
+          protectedUpstreamIds,
+          appliedNodes,
+        );
+        const addedKeys = Object.keys(nextOverrides);
+        if (!addedKeys.length) break;
+        for (const k of addedKeys) {
+          cumulativeOverrides[k] = nextOverrides[k];
+        }
+        applyTransientOverrides(state, cumulativeOverrides);
+        if (appliedNodes.size >= externalNodes.length) break;
+      }
+    }
     if (exportMissions) {
-      const transientOverrides = evaluateMissionsExportBindings(
+      const missionOverrides = evaluateMissionsExportBindings(
         exportMissions,
         projection,
       );
-      if (Object.keys(transientOverrides).length > 0) {
-        const finalState = solvePrepared(
-          calculations,
-          transientOverrides,
-          state,
-        );
-        const mergedValues = new Map(finalState.solved.values);
-        for (const [name, q] of Object.entries(transientOverrides)) {
-          mergedValues.set(name, q);
+      const missionKeys = Object.keys(missionOverrides);
+      if (missionKeys.length > 0) {
+        for (const k of missionKeys) {
+          cumulativeOverrides[k] = missionOverrides[k];
         }
-        const mergedSolved: Solved = Object.freeze({
-          statements: finalState.solved.statements,
-          values: readMap(mergedValues),
-          errors: finalState.solved.errors,
-          constraints: finalState.solved.constraints,
-        });
-        projection = Object.freeze({
-          solved: mergedSolved,
-          errors: readMap([...mergedSolved.errors, ...errors]),
-          statements: frozenStatements,
-          kinds: frozenKinds,
-          sources: frozenSources,
-          texts: frozenTexts,
-          bindings: frozenBindings,
-        });
+        applyTransientOverrides(state, cumulativeOverrides);
       }
     }
     const weight =

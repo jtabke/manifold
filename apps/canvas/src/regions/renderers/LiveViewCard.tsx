@@ -30,6 +30,11 @@ const CanvasSynthesizerCard = lazy(() =>
     default: m.CanvasSynthesizerCard,
   })),
 );
+const CanvasExternalComputeCard = lazy(() =>
+  import("./CanvasExternalComputeCard").then((m) => ({
+    default: m.CanvasExternalComputeCard,
+  })),
+);
 import {
   ArrowDown,
   ArrowUp,
@@ -567,6 +572,31 @@ export function LiveViewCard({
           />
         </Suspense>
       );
+    if (panel.kind === "external")
+      return (
+        <Suspense
+          fallback={<div className="cs-loading">Loading external compute…</div>}
+        >
+          <CanvasExternalComputeCard
+            page={trialBase ?? page}
+            spec={panel.external}
+            onTrace={readOnly ? undefined : onTrace}
+            onChangeSpec={
+              readOnly
+                ? undefined
+                : (nextExternal) =>
+                    commit({
+                      ...view,
+                      panels: view.panels.map((p) =>
+                        p.id === panel.id
+                          ? { ...panel, external: nextExternal }
+                          : p,
+                      ),
+                    })
+            }
+          />
+        </Suspense>
+      );
     const id = panel.source;
     if (panel.kind === "value")
       return (
@@ -676,7 +706,8 @@ export function LiveViewCard({
       panels[0].kind === "mission" ||
       panels[0].kind === "matrix" ||
       panels[0].kind === "crossover" ||
-      panels[0].kind === "synthesizer")
+      panels[0].kind === "synthesizer" ||
+      panels[0].kind === "external")
       ? panels[0].kind
       : undefined;
   return (
@@ -927,7 +958,8 @@ export function LiveViewCard({
                       panel.kind === "crossover" ||
                       panel.kind === "matrix" ||
                       panel.kind === "mission" ||
-                      panel.kind === "blueprint" ? (
+                      panel.kind === "blueprint" ||
+                      panel.kind === "external" ? (
                         <strong className="lv-name">{title}</strong>
                       ) : (
                         <button

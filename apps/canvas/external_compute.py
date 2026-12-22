@@ -15,14 +15,20 @@ Security posture:
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import inspect
+import io
 import json
 import math
 import os
 from pathlib import Path
 import re
+import shutil
+import statistics
+import subprocess
 import sys
+import tempfile
 import time
 from typing import Any, Callable
 
@@ -315,19 +321,23 @@ def _optional_runtime_versions() -> dict[str, str | None]:
         "python": sys.version.split()[0],
         "numpy": None,
         "scipy": None,
+        "coolprop": None,
+        "cadquery": None,
+        "ngspice": None,
     }
-    try:
-        import numpy  # type: ignore[import-not-found]
-
-        versions["numpy"] = str(getattr(numpy, "__version__", "unknown"))
-    except Exception:
-        pass
-    try:
-        import scipy  # type: ignore[import-not-found]
-
-        versions["scipy"] = str(getattr(scipy, "__version__", "unknown"))
-    except Exception:
-        pass
+    for key, mod_name in (
+        ("numpy", "numpy"),
+        ("scipy", "scipy"),
+        ("coolprop", "CoolProp"),
+        ("cadquery", "cadquery"),
+    ):
+        try:
+            mod = __import__(mod_name)
+            versions[key] = str(getattr(mod, "__version__", "installed"))
+        except Exception:
+            pass
+    if shutil.which("ngspice"):
+        versions["ngspice"] = "available"
     return versions
 
 
@@ -1282,6 +1292,879 @@ def _adapter_materials_beam(
     return outputs, diagnostics
 
 
+# ---------------------------------------------------------------------------
+# Built-in Adapter 5: thermo.fluid (CoolProp or NIST/Sutherland/handbook)
+# ---------------------------------------------------------------------------
+
+_SUPPORTED_FLUIDS = ("Air", "Water", "R134a", "Nitrogen", "Glycol50")
+_COOLPROP_FLUID_MAP: dict[str, str] = {
+    "Air": "Air",
+    "Water": "Water",
+    "R134a": "R134a",
+    "Nitrogen": "Nitrogen",
+    "Glycol50": "INCOMP::MEG[0.5]",
+}
+
+
+def _try_coolprop_fluid(
+    fluid: str, temperature: float, pressure: float
+) -> dict[str, float] | None:
+    try:
+        from CoolProp.CoolProp import PropsSI  # type: ignore[import-not-found]
+    except Exception:
+        return None
+    cp_name = _COOLPROP_FLUID_MAP[fluid]
+    try:
+        density = float(PropsSI("D", "T", temperature, "P", pressure, cp_name))
+        cp = float(PropsSI("C", "T", temperature, "P", pressure, cp_name))
+        viscosity = float(PropsSI("V", "T", temperature, "P", pressure, cp_name))
+        conductivity = float(PropsSI("L", "T", temperature, "P", pressure, cp_name))
+        try:
+            speed_of_sound = float(PropsSI("A", "T", temperature, "P", pressure, cp_name))
+        except Exception:
+            # Incompressible mixtures in CoolProp may not expose speed of sound
+            speed_of_sound = 1640.0 if fluid == "Glycol50" else 1500.0
+        prandtl = (viscosity * cp) / conductivity
+        vals = (density, cp, viscosity, conductivity, prandtl, speed_of_sound)
+        if not all(math.isfinite(v) and v > 0.0 for v in vals):
+            return None
+        return {
+            "density": density,
+            "cp": cp,
+            "viscosity": viscosity,
+            "conductivity": conductivity,
+            "prandtl": prandtl,
+            "speed_of_sound": speed_of_sound,
+        }
+    except Exception:
+        return None
+
+
+def _water_sat_temp_k(pressure_pa: float) -> float:
+    # Antoine inversion for water (valid ~600 Pa to 2e7 Pa)
+    p_mmhg = max(pressure_pa / 133.322368, 1e-3)
+    # Use high-T Antoine above 1 atm, low-T Antoine below
+    if pressure_pa >= 101_325.0:
+        a, b, c = 8.14019, 1810.94, 244.485
+    else:
+        a, b, c = 8.07131, 1730.63, 233.426
+    t_c = b / (a - math.log10(p_mmhg)) - c
+    return t_c + 273.15
+
+
+def _r134a_sat_pressure_pa(temperature_k: float) -> float:
+    # Vapor pressure correlation for R134a (NIST / Tillner-Roth)
+    t_c = temperature_k - 273.15
+    # Antoine coefficients for P in bar
+    a, b, c = 4.23406, 896.171, 238.3
+    denom = t_c + c
+    if denom <= 1.0:
+        return 1.0
+    return (10.0 ** (a - b / denom)) * 1e5
+
+
+def _handbook_thermo_fluid(
+    fluid: str, temperature: float, pressure: float
+) -> tuple[dict[str, float], str]:
+    if fluid == "Air":
+        if not 100.0 <= temperature <= 2500.0:
+            raise ExternalComputeError(
+                f"Air temperature {temperature} K outside handbook range [100, 2500] K",
+                status="rejected",
+            )
+        r_gas = 287.05287
+        t_k = temperature / 1000.0
+        cp = 1000.0 * (
+            1.04841
+            - 0.383719 * t_k
+            + 0.945378 * (t_k**2)
+            - 0.549031 * (t_k**3)
+            + 0.0792981 * (t_k**4)
+        )
+        cp = max(cp, 990.0)
+        density = pressure / (r_gas * temperature)
+        gamma = cp / (cp - r_gas)
+        speed_of_sound = math.sqrt(gamma * r_gas * temperature)
+        viscosity = 1.458e-6 * (temperature**1.5) / (temperature + 110.4)
+        conductivity = 2.495e-3 * (temperature**1.5) / (temperature + 194.0)
+        prandtl = (viscosity * cp) / conductivity
+        phase = "gas"
+    elif fluid == "Nitrogen":
+        if not 80.0 <= temperature <= 2500.0:
+            raise ExternalComputeError(
+                f"Nitrogen temperature {temperature} K outside handbook range [80, 2500] K",
+                status="rejected",
+            )
+        r_gas = 296.803
+        t_k = temperature / 1000.0
+        cp = 1000.0 * (
+            1.0566
+            - 0.1489 * t_k
+            + 0.4220 * (t_k**2)
+            - 0.1812 * (t_k**3)
+            + 0.0218 * (t_k**4)
+        )
+        cp = max(cp, 1020.0)
+        density = pressure / (r_gas * temperature)
+        gamma = cp / (cp - r_gas)
+        speed_of_sound = math.sqrt(gamma * r_gas * temperature)
+        viscosity = 1.4067e-6 * (temperature**1.5) / (temperature + 111.0)
+        conductivity = 2.41e-3 * (temperature**1.5) / (temperature + 185.0)
+        prandtl = (viscosity * cp) / conductivity
+        phase = "gas"
+    elif fluid == "Water":
+        t_sat = _water_sat_temp_k(pressure)
+        if temperature <= t_sat:
+            if temperature < 273.15 or temperature > 640.0:
+                raise ExternalComputeError(
+                    f"Liquid water temperature {temperature} K outside handbook range [273.15, 640] K",
+                    status="rejected",
+                )
+            tc = min(max(temperature - 273.15, 0.0), 360.0)
+            if tc <= 150.0:
+                # Kell (1975) high-accuracy liquid water density correlation
+                rho_0 = (
+                    999.83952
+                    + 16.945176 * tc
+                    - 7.9870401e-3 * (tc**2)
+                    - 46.170461e-6 * (tc**3)
+                    + 105.56302e-9 * (tc**4)
+                    - 280.54253e-12 * (tc**5)
+                ) / (1.0 + 16.879850e-3 * tc)
+            else:
+                rho_0 = max(550.0, 1000.0 - 0.12 * tc - 0.0029 * (tc**2))
+            density = rho_0 * (1.0 + 4.5e-10 * (pressure - 101_325.0))
+            x = (temperature - 300.0) / 100.0
+            cp = 4180.6 - 7.0 * x + 135.0 * (x**2) - 140.0 * (x**3) + 120.0 * (x**4)
+            cp = max(cp, 4150.0)
+            viscosity = 2.414e-5 * (10.0 ** (247.8 / (temperature - 140.0)))
+            tr = temperature / 298.15
+            conductivity = max(
+                0.35, 0.6065 * (-1.48445 + 4.12292 * tr - 1.63866 * (tr**2))
+            )
+            speed_of_sound = max(
+                800.0,
+                1402.38744
+                + 5.03821344 * tc
+                - 5.80539349e-2 * (tc**2)
+                + 3.34000870e-4 * (tc**3)
+                - 1.47800417e-6 * (tc**4)
+                + 3.14643091e-9 * (tc**5),
+            )
+            prandtl = (viscosity * cp) / conductivity
+            phase = "liquid"
+        else:
+            if temperature > 2000.0:
+                raise ExternalComputeError(
+                    f"Water vapor temperature {temperature} K outside handbook range [<= 2000 K]",
+                    status="rejected",
+                )
+            r_gas = 461.52
+            density = pressure / (r_gas * temperature)
+            cp = 1860.0 + 0.45 * (temperature - 373.15)
+            gamma = cp / (cp - r_gas)
+            speed_of_sound = math.sqrt(gamma * r_gas * temperature)
+            viscosity = 1.25e-5 * ((temperature / 373.15) ** 1.05)
+            conductivity = 0.0248 * ((temperature / 373.15) ** 1.25)
+            prandtl = (viscosity * cp) / conductivity
+            phase = "vapor"
+    elif fluid == "R134a":
+        if not 200.0 <= temperature <= 600.0:
+            raise ExternalComputeError(
+                f"R134a temperature {temperature} K outside handbook range [200, 600] K",
+                status="rejected",
+            )
+        p_sat = _r134a_sat_pressure_pa(temperature)
+        if pressure >= p_sat and temperature < 374.0:
+            # Compressed liquid R134a (NIST / ASHRAE correlations around 220-360 K)
+            dt = temperature - 300.0
+            density = max(700.0, 1199.7 - 3.68 * dt - 0.015 * (dt**2))
+            cp = max(1200.0, 1432.0 + 3.8 * dt + 0.035 * (dt**2))
+            viscosity = max(5e-5, 1.91e-4 * math.exp(-0.0125 * dt))
+            conductivity = max(0.04, 0.0803 - 4.3e-4 * dt)
+            speed_of_sound = max(220.0, 512.0 - 4.4 * dt)
+            prandtl = (viscosity * cp) / conductivity
+            phase = "liquid"
+        else:
+            # Superheated R134a vapor
+            r_gas = 81.489
+            dt = temperature - 300.0
+            density = pressure / (r_gas * temperature)
+            cp = max(700.0, 855.0 + 1.95 * dt)
+            gamma = cp / (cp - r_gas)
+            speed_of_sound = math.sqrt(gamma * r_gas * temperature)
+            viscosity = max(5e-6, 1.20e-5 * ((temperature / 300.0) ** 0.85))
+            conductivity = max(0.005, 0.0140 * ((temperature / 300.0) ** 1.35))
+            prandtl = (viscosity * cp) / conductivity
+            phase = "vapor"
+    elif fluid == "Glycol50":
+        if not 238.0 <= temperature <= 395.0:
+            raise ExternalComputeError(
+                f"Glycol50 temperature {temperature} K outside handbook liquid range [238, 395] K",
+                status="rejected",
+            )
+        dt = temperature - 300.0
+        # 50% ethylene glycol / 50% water by mass (ASHRAE Fundamentals)
+        density = 1063.0 - 0.56 * dt - 0.0012 * (dt**2)
+        cp = 3320.0 + 3.6 * dt
+        viscosity = 3.15e-3 * math.exp(-0.0275 * dt + 1.2e-4 * (dt**2))
+        conductivity = 0.398 + 0.00055 * dt - 3.0e-6 * (dt**2)
+        speed_of_sound = max(1200.0, 1640.0 - 2.1 * dt)
+        prandtl = (viscosity * cp) / conductivity
+        phase = "liquid"
+    else:
+        raise ExternalComputeError(
+            f"Unsupported fluid '{fluid}'. Choose from: {', '.join(_SUPPORTED_FLUIDS)}",
+            status="rejected",
+        )
+    return (
+        {
+            "density": density,
+            "cp": cp,
+            "viscosity": viscosity,
+            "conductivity": conductivity,
+            "prandtl": prandtl,
+            "speed_of_sound": speed_of_sound,
+        },
+        phase,
+    )
+
+
+def _adapter_thermo_fluid(
+    inputs: dict[str, float | list[float]], options: dict[str, Any]
+) -> tuple[dict[str, float], list[str]]:
+    temperature = _req_float(inputs, "temperature")
+    pressure = _req_float(inputs, "pressure")
+    raw_fluid = options.get("fluid", "Air")
+    if not isinstance(raw_fluid, str) or raw_fluid not in _SUPPORTED_FLUIDS:
+        raise ExternalComputeError(
+            f"options.fluid must be one of: {', '.join(_SUPPORTED_FLUIDS)}",
+            status="rejected",
+        )
+    cp_outputs = _try_coolprop_fluid(raw_fluid, temperature, pressure)
+    if cp_outputs is not None:
+        return (
+            cp_outputs,
+            [
+                f"backend: coolprop | fluid={raw_fluid} at T={temperature:.2f} K, P={pressure:.1f} Pa"
+            ],
+        )
+    outputs, phase = _handbook_thermo_fluid(raw_fluid, temperature, pressure)
+    return (
+        outputs,
+        [
+            f"backend: handbook | fluid={raw_fluid} ({phase}) at T={temperature:.2f} K, P={pressure:.1f} Pa"
+        ],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Built-in Adapter 6: cad.solid (CadQuery or exact analytical 3D mass props)
+# ---------------------------------------------------------------------------
+
+_SUPPORTED_SHAPES = ("box", "cylinder", "tube", "i_beam", "enclosure")
+
+
+def _try_cadquery_solid(
+    shape: str,
+    length: float,
+    width: float,
+    height: float,
+    wall: float,
+    density: float,
+) -> dict[str, float] | None:
+    try:
+        import cadquery as cq  # type: ignore[import-not-found]
+    except Exception:
+        return None
+    try:
+        if shape == "box":
+            wp = cq.Workplane("XY").box(length, width, height)
+        elif shape == "cylinder":
+            r_o = 0.5 * width
+            wp = cq.Workplane("YZ").circle(r_o).extrude(length / 2.0, both=True)
+        elif shape == "tube":
+            r_o = 0.5 * width
+            r_i = r_o - wall
+            wp = (
+                cq.Workplane("YZ")
+                .circle(r_o)
+                .circle(r_i)
+                .extrude(length / 2.0, both=True)
+            )
+        elif shape == "enclosure":
+            outer = cq.Workplane("XY").box(length, width, height)
+            inner = cq.Workplane("XY").box(
+                length - 2.0 * wall, width - 2.0 * wall, height - 2.0 * wall
+            )
+            wp = outer.cut(inner)
+        elif shape == "i_beam":
+            # Build symmetric I-beam centered at origin along X-axis
+            outer = cq.Workplane("XY").box(length, width, height)
+            cut_w = 0.5 * (width - wall)
+            cut_h = height - 2.0 * wall
+            y_off = 0.5 * (wall + cut_w)
+            cut_pos = cq.Workplane("XY").transformed(offset=(0, y_off, 0)).box(length + 1e-4, cut_w, cut_h)
+            cut_neg = cq.Workplane("XY").transformed(offset=(0, -y_off, 0)).box(length + 1e-4, cut_w, cut_h)
+            wp = outer.cut(cut_pos).cut(cut_neg)
+        else:
+            return None
+        solid = wp.val()
+        volume = float(solid.Volume())
+        surface_area = float(solid.Area())
+        mass = density * volume
+        moi = solid.MatrixOfInertia()
+        ixx = float(moi[0][0]) * density
+        iyy = float(moi[1][1]) * density
+        izz = float(moi[2][2]) * density
+        bb = solid.BoundingBox()
+        bbox_volume = float((bb.xmax - bb.xmin) * (bb.ymax - bb.ymin) * (bb.zmax - bb.zmin))
+        vals = (volume, mass, surface_area, ixx, iyy, izz, bbox_volume)
+        if not all(math.isfinite(v) and v > 0.0 for v in vals):
+            return None
+        return {
+            "volume": volume,
+            "mass": mass,
+            "surface_area": surface_area,
+            "Ixx": ixx,
+            "Iyy": iyy,
+            "Izz": izz,
+            "bbox_volume": bbox_volume,
+        }
+    except Exception:
+        return None
+
+
+def _analytical_cad_solid(
+    shape: str,
+    length: float,
+    width: float,
+    height: float,
+    wall: float,
+    density: float,
+) -> dict[str, float]:
+    if shape == "box":
+        volume = length * width * height
+        mass = density * volume
+        surface_area = 2.0 * (length * width + length * height + width * height)
+        ixx = (mass / 12.0) * (width**2 + height**2)
+        iyy = (mass / 12.0) * (length**2 + height**2)
+        izz = (mass / 12.0) * (length**2 + width**2)
+        bbox_volume = length * width * height
+    elif shape == "cylinder":
+        r = 0.5 * width
+        volume = math.pi * (r**2) * length
+        mass = density * volume
+        surface_area = 2.0 * math.pi * r * length + 2.0 * math.pi * (r**2)
+        ixx = 0.5 * mass * (r**2)
+        iyy = (mass / 12.0) * (3.0 * (r**2) + length**2)
+        izz = iyy
+        bbox_volume = length * width * width
+    elif shape == "tube":
+        r_o = 0.5 * width
+        if wall <= 0.0 or wall >= r_o:
+            raise ExternalComputeError(
+                f"Tube wall thickness ({wall} m) must satisfy 0 < wall < width/2 ({r_o} m)",
+                status="rejected",
+            )
+        r_i = r_o - wall
+        volume = math.pi * (r_o**2 - r_i**2) * length
+        mass = density * volume
+        surface_area = (
+            2.0 * math.pi * (r_o + r_i) * length
+            + 2.0 * math.pi * (r_o**2 - r_i**2)
+        )
+        ixx = 0.5 * mass * (r_o**2 + r_i**2)
+        iyy = (mass / 12.0) * (3.0 * (r_o**2 + r_i**2) + length**2)
+        izz = iyy
+        bbox_volume = length * width * width
+    elif shape == "i_beam":
+        if wall <= 0.0 or wall >= width or 2.0 * wall >= height:
+            raise ExternalComputeError(
+                "i_beam wall thickness must satisfy 0 < wall < width and 2*wall < height",
+                status="rejected",
+            )
+        h_web = height - 2.0 * wall
+        v_flange = length * width * wall
+        v_web = length * wall * h_web
+        volume = 2.0 * v_flange + v_web
+        m_flange = density * v_flange
+        m_web = density * v_web
+        mass = 2.0 * m_flange + m_web
+        z_f = 0.5 * (height - wall)
+        ixx = 2.0 * (
+            (m_flange / 12.0) * (width**2 + wall**2) + m_flange * (z_f**2)
+        ) + (m_web / 12.0) * (wall**2 + h_web**2)
+        iyy = 2.0 * (
+            (m_flange / 12.0) * (length**2 + wall**2) + m_flange * (z_f**2)
+        ) + (m_web / 12.0) * (length**2 + h_web**2)
+        izz = 2.0 * ((m_flange / 12.0) * (length**2 + width**2)) + (
+            m_web / 12.0
+        ) * (length**2 + wall**2)
+        a_section = 2.0 * width * wall + wall * h_web
+        p_section = 4.0 * width + 2.0 * height - 2.0 * wall
+        surface_area = p_section * length + 2.0 * a_section
+        bbox_volume = length * width * height
+    elif shape == "enclosure":
+        if wall <= 0.0 or 2.0 * wall >= min(length, width, height):
+            raise ExternalComputeError(
+                "enclosure wall thickness must satisfy 0 < 2*wall < min(length, width, height)",
+                status="rejected",
+            )
+        l_i = length - 2.0 * wall
+        w_i = width - 2.0 * wall
+        h_i = height - 2.0 * wall
+        v_o = length * width * height
+        v_i = l_i * w_i * h_i
+        volume = v_o - v_i
+        m_o = density * v_o
+        m_i = density * v_i
+        mass = m_o - m_i
+        ixx = (m_o / 12.0) * (width**2 + height**2) - (m_i / 12.0) * (
+            w_i**2 + h_i**2
+        )
+        iyy = (m_o / 12.0) * (length**2 + height**2) - (m_i / 12.0) * (
+            l_i**2 + h_i**2
+        )
+        izz = (m_o / 12.0) * (length**2 + width**2) - (m_i / 12.0) * (
+            l_i**2 + w_i**2
+        )
+        surface_area = 2.0 * (
+            length * width + length * height + width * height
+        ) + 2.0 * (l_i * w_i + l_i * h_i + w_i * h_i)
+        bbox_volume = v_o
+    else:
+        raise ExternalComputeError(
+            f"Unsupported shape '{shape}'. Choose from: {', '.join(_SUPPORTED_SHAPES)}",
+            status="rejected",
+        )
+    return {
+        "volume": volume,
+        "mass": mass,
+        "surface_area": surface_area,
+        "Ixx": ixx,
+        "Iyy": iyy,
+        "Izz": izz,
+        "bbox_volume": bbox_volume,
+    }
+
+
+def _adapter_cad_solid(
+    inputs: dict[str, float | list[float]], options: dict[str, Any]
+) -> tuple[dict[str, float], list[str]]:
+    length = _req_float(inputs, "length")
+    width = _req_float(inputs, "width")
+    height = _req_float(inputs, "height")
+    wall = _opt_float(inputs, "wall", 0.0)
+    density = _req_float(inputs, "density")
+    raw_shape = options.get("shape", "box")
+    if not isinstance(raw_shape, str) or raw_shape not in _SUPPORTED_SHAPES:
+        raise ExternalComputeError(
+            f"options.shape must be one of: {', '.join(_SUPPORTED_SHAPES)}",
+            status="rejected",
+        )
+    # Validate geometric constraints first so both backends reject identically
+    analytical = _analytical_cad_solid(raw_shape, length, width, height, wall, density)
+    cq_out = _try_cadquery_solid(raw_shape, length, width, height, wall, density)
+    if cq_out is not None:
+        return (
+            cq_out,
+            [f"backend: cadquery | shape={raw_shape} ({length:g} x {width:g} x {height:g} m)"],
+        )
+    return (
+        analytical,
+        [f"backend: analytical | shape={raw_shape} ({length:g} x {width:g} x {height:g} m)"],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Built-in Adapter 7: circuit.ac (ngspice or analytical CCM buck / RLC phasor)
+# ---------------------------------------------------------------------------
+
+_SUPPORTED_TOPOLOGIES = ("buck", "rlc_series")
+
+
+def _try_ngspice_rlc_ac(
+    v_in: float, f_sw: float, l_ind: float, c_out: float, r_tot: float
+) -> tuple[float, float] | None:
+    ngspice_bin = shutil.which("ngspice")
+    if not ngspice_bin:
+        return None
+    netlist = (
+        "* Manifold RLC series AC sweep\n"
+        f"V1 in 0 AC {v_in:.12g} 0\n"
+        f"R1 in n1 {max(r_tot, 1e-12):.12g}\n"
+        f"L1 n1 n2 {l_ind:.12g}\n"
+        f"C1 n2 0 {c_out:.12g}\n"
+        f".ac lin 1 {f_sw:.12g} {f_sw:.12g}\n"
+        ".control\n"
+        "run\n"
+        "let zre = real(-v(in)/i(v1))\n"
+        "let zim = imag(-v(in)/i(v1))\n"
+        "print zre zim\n"
+        "quit\n"
+        ".endc\n"
+        ".end\n"
+    )
+    try:
+        with tempfile.TemporaryDirectory(prefix="manifold_ngspice_") as tmpdir:
+            cir_path = Path(tmpdir) / "circuit.cir"
+            cir_path.write_text(netlist, encoding="utf-8")
+            proc = subprocess.run(
+                [ngspice_bin, "-b", str(cir_path)],
+                capture_output=True,
+                text=True,
+                timeout=4,
+                check=False,
+            )
+            if proc.returncode != 0:
+                return None
+            zre_match = re.search(r"zre\s*=\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)", proc.stdout)
+            zim_match = re.search(r"zim\s*=\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)", proc.stdout)
+            if not zre_match or not zim_match:
+                return None
+            z_re = float(zre_match.group(1))
+            z_im = float(zim_match.group(1))
+            if not (math.isfinite(z_re) and math.isfinite(z_im)):
+                return None
+            return math.hypot(z_re, z_im), math.degrees(math.atan2(z_im, z_re))
+    except Exception:
+        return None
+
+
+def _adapter_circuit_ac(
+    inputs: dict[str, float | list[float]], options: dict[str, Any]
+) -> tuple[dict[str, float], list[str]]:
+    v_in = _req_float(inputs, "v_in")
+    v_out = _opt_float(inputs, "v_out", 0.0)
+    i_load = _opt_float(inputs, "i_load", 0.0)
+    f_sw = _req_float(inputs, "f_sw")
+    l_ind = _req_float(inputs, "l_ind")
+    c_out = _req_float(inputs, "c_out")
+    r_ds = _opt_float(inputs, "r_ds", 0.01)
+    r_esr = _opt_float(inputs, "r_esr", 0.01)
+
+    raw_topology = options.get("topology", "buck")
+    if not isinstance(raw_topology, str) or raw_topology not in _SUPPORTED_TOPOLOGIES:
+        raise ExternalComputeError(
+            f"options.topology must be one of: {', '.join(_SUPPORTED_TOPOLOGIES)}",
+            status="rejected",
+        )
+    use_ngspice = options.get("use_ngspice", False)
+    if not isinstance(use_ngspice, bool):
+        raise ExternalComputeError(
+            "options.use_ngspice must be a boolean", status="rejected"
+        )
+    t_sw = _finite_number(
+        options.get("t_sw", 0.0), "options.t_sw", min_val=0.0, max_val=1e-3
+    )
+
+    omega = 2.0 * math.pi * f_sw
+    diagnostics: list[str] = []
+
+    if raw_topology == "buck":
+        if v_out <= 0.0 or v_out >= v_in:
+            raise ExternalComputeError(
+                f"Buck converter requires 0 < v_out ({v_out} V) < v_in ({v_in} V)",
+                status="rejected",
+            )
+        if i_load <= 0.0:
+            raise ExternalComputeError(
+                f"Buck converter requires i_load > 0 (received {i_load} A)",
+                status="rejected",
+            )
+        duty_cycle = v_out / v_in
+        i_ripple = (v_out * (1.0 - duty_cycle)) / (l_ind * f_sw)
+        v_ripple = i_ripple * (r_esr + 1.0 / (8.0 * c_out * f_sw))
+        i_rms_sq = (i_load**2) + (i_ripple**2) / 12.0
+        p_cond = i_rms_sq * r_ds
+        p_esr = ((i_ripple**2) / 12.0) * r_esr
+        p_sw = 0.5 * v_in * i_load * t_sw * f_sw
+        p_total_loss = p_cond + p_esr + p_sw
+        p_out = v_out * i_load
+        efficiency = p_out / (p_out + p_total_loss)
+
+        # Output LC filter input impedance at switching frequency f_sw
+        r_load = v_out / i_load
+        z_l = complex(r_ds, omega * l_ind)
+        z_c = complex(r_esr, -1.0 / (omega * c_out))
+        z_load = 1.0 / ((1.0 / r_load) + (1.0 / z_c))
+        z_tot = z_l + z_load
+        z_mag = abs(z_tot)
+        z_phase_deg = math.degrees(math.atan2(z_tot.imag, z_tot.real))
+
+        backend = "analytical"
+        if use_ngspice:
+            diagnostics.append("ngspice requested; using exact analytical CCM buck equations")
+        diagnostics.append(
+            f"backend: {backend} | CCM buck D={duty_cycle:.4f}, dI={i_ripple:.4g} A, eta={efficiency * 100.0:.2f}%"
+        )
+        if i_ripple > 2.0 * i_load:
+            diagnostics.append(
+                "Warning: dI > 2*I_load (converter approaching boundary/discontinuous conduction)"
+            )
+        return (
+            {
+                "duty_cycle": duty_cycle,
+                "i_ripple": i_ripple,
+                "v_ripple": v_ripple,
+                "p_cond": p_cond,
+                "p_total_loss": p_total_loss,
+                "efficiency": efficiency,
+                "z_mag": z_mag,
+                "z_phase_deg": z_phase_deg,
+            },
+            diagnostics,
+        )
+
+    # topology == "rlc_series"
+    r_tot = r_ds + r_esr
+    x_net = omega * l_ind - 1.0 / (omega * c_out)
+    z_mag = math.hypot(r_tot, x_net)
+    if z_mag <= 0.0:
+        raise ExternalComputeError(
+            "Series RLC impedance magnitude is zero (lossless resonance singularity)",
+            status="error",
+        )
+    z_phase_deg = math.degrees(math.atan2(x_net, r_tot))
+    backend = "analytical"
+    if use_ngspice:
+        ng_res = _try_ngspice_rlc_ac(v_in, f_sw, l_ind, c_out, r_tot)
+        if ng_res is not None:
+            z_mag, z_phase_deg = ng_res
+            backend = "ngspice"
+        else:
+            diagnostics.append("ngspice not installed; falling back to exact analytical AC phasor equations")
+    i_rms = v_in / z_mag
+    p_cond = (i_rms**2) * r_tot
+    v_cap = i_rms / (omega * c_out)
+    power_factor = min(1.0, max(0.0, r_tot / z_mag))
+    diagnostics.append(
+        f"backend: {backend} | series RLC |Z|={z_mag:.4g} ohm, phase={z_phase_deg:.2f} deg"
+    )
+    return (
+        {
+            "duty_cycle": 0.5,
+            "i_ripple": i_rms,
+            "v_ripple": v_cap,
+            "p_cond": p_cond,
+            "p_total_loss": p_cond,
+            "efficiency": power_factor,
+            "z_mag": z_mag,
+            "z_phase_deg": z_phase_deg,
+        },
+        diagnostics,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Built-in Adapter 8: catalog.normalize (Deterministic BOM / part-table normalizer)
+# ---------------------------------------------------------------------------
+
+_CATALOG_UNIT_TO_SI: dict[str, float] = {
+    "1": 1.0,
+    "USD": 1.0,
+    "EUR": 1.0,
+    "m": 1.0,
+    "cm": 1e-2,
+    "mm": 1e-3,
+    "um": 1e-6,
+    "in": 0.0254,
+    "ft": 0.3048,
+    "kg": 1.0,
+    "g": 1e-3,
+    "mg": 1e-6,
+    "lb": 0.45359237,
+    "ohm": 1.0,
+    "mOhm": 1e-3,
+    "kOhm": 1e3,
+    "MOhm": 1e6,
+    "F": 1.0,
+    "mF": 1e-3,
+    "uF": 1e-6,
+    "nF": 1e-9,
+    "pF": 1e-12,
+    "H": 1.0,
+    "mH": 1e-3,
+    "uH": 1e-6,
+    "nH": 1e-9,
+    "W": 1.0,
+    "mW": 1e-3,
+    "kW": 1e3,
+    "V": 1.0,
+    "mV": 1e-3,
+    "A": 1.0,
+    "mA": 1e-3,
+    "Hz": 1.0,
+    "kHz": 1e3,
+    "MHz": 1e6,
+}
+
+_NUMBER_CELL_RE = re.compile(
+    r"^\s*[$€£]?\s*([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*([A-Za-z_][A-Za-z0-9_]*)?\s*$"
+)
+
+
+def _parse_catalog_cell(raw_cell: str, default_unit_scale: float) -> float | None:
+    text = raw_cell.strip()
+    if not text:
+        return None
+    m = _NUMBER_CELL_RE.match(text)
+    if not m:
+        return None
+    num_str = m.group(1).replace(",", "")
+    unit_tok = m.group(2)
+    try:
+        val = float(num_str)
+    except ValueError:
+        return None
+    if not math.isfinite(val):
+        return None
+    if unit_tok is not None:
+        if unit_tok in _CATALOG_UNIT_TO_SI:
+            return val * _CATALOG_UNIT_TO_SI[unit_tok]
+        if unit_tok.upper() in ("USD", "EUR", "GBP"):
+            return val
+        return None
+    return val * default_unit_scale
+
+
+def _adapter_catalog_normalize(
+    inputs: dict[str, float | list[float]], options: dict[str, Any]
+) -> tuple[dict[str, float | list[float]], list[str]]:
+    scale = _opt_float(inputs, "scale", 1.0)
+    offset = _opt_float(inputs, "offset", 0.0)
+    raw_csv = options.get("csv_text")
+    raw_unit_from = options.get("unit_from")
+    raw_unit_to = options.get("unit_to")
+
+    unit_factor = 1.0
+    if raw_unit_from is not None or raw_unit_to is not None:
+        if not isinstance(raw_unit_from, str) or raw_unit_from not in _CATALOG_UNIT_TO_SI:
+            raise ExternalComputeError(
+                f"Unsupported options.unit_from: {raw_unit_from!r}", status="rejected"
+            )
+        target_unit = "1" if raw_unit_to is None else raw_unit_to
+        if not isinstance(target_unit, str) or target_unit not in _CATALOG_UNIT_TO_SI:
+            raise ExternalComputeError(
+                f"Unsupported options.unit_to: {target_unit!r}", status="rejected"
+            )
+        unit_factor = _CATALOG_UNIT_TO_SI[raw_unit_from] / _CATALOG_UNIT_TO_SI[target_unit]
+
+    diagnostics: list[str] = []
+    parsed_values: list[float] = []
+
+    if raw_csv is not None:
+        if not isinstance(raw_csv, str) or not raw_csv.strip():
+            raise ExternalComputeError(
+                "options.csv_text must be a non-empty CSV string", status="rejected"
+            )
+        if len(raw_csv.encode("utf-8")) > 512_000:
+            raise ExternalComputeError(
+                "options.csv_text exceeds 512 KB limit", status="rejected"
+            )
+        reader = csv.reader(io.StringIO(raw_csv.strip()))
+        rows = [row for row in reader if any(cell.strip() for cell in row)]
+        if len(rows) < 2:
+            raise ExternalComputeError(
+                "options.csv_text must contain a header row and at least one data row",
+                status="rejected",
+            )
+        headers = [h.strip() for h in rows[0]]
+        lower_headers = [h.lower() for h in headers]
+        requested_col = options.get("cost_column")
+        col_idx: int | None = None
+        if requested_col is not None:
+            if not isinstance(requested_col, str):
+                raise ExternalComputeError(
+                    "options.cost_column must be a string", status="rejected"
+                )
+            if requested_col in headers:
+                col_idx = headers.index(requested_col)
+            elif requested_col.lower() in lower_headers:
+                col_idx = lower_headers.index(requested_col.lower())
+            else:
+                raise ExternalComputeError(
+                    f"Column '{requested_col}' not found in CSV headers: {', '.join(headers)}",
+                    status="rejected",
+                )
+        else:
+            for candidate in ("cost", "unit_cost", "price", "unit_price", "value"):
+                if candidate in lower_headers:
+                    col_idx = lower_headers.index(candidate)
+                    break
+            if col_idx is None:
+                # Fall back to first column that parses numerically on row 1
+                for idx in range(len(headers)):
+                    if idx < len(rows[1]) and _parse_catalog_cell(rows[1][idx], 1.0) is not None:
+                        col_idx = idx
+                        break
+        if col_idx is None:
+            raise ExternalComputeError(
+                "No numeric cost/value column found in options.csv_text",
+                status="rejected",
+            )
+        skipped = 0
+        for data_row in rows[1:]:
+            if col_idx >= len(data_row):
+                skipped += 1
+                continue
+            val = _parse_catalog_cell(data_row[col_idx], unit_factor)
+            if val is None:
+                skipped += 1
+                continue
+            scaled = val * scale + offset
+            if not math.isfinite(scaled):
+                raise ExternalComputeError(
+                    "Normalized catalog value overflowed float64", status="error"
+                )
+            parsed_values.append(scaled)
+        if not parsed_values:
+            raise ExternalComputeError(
+                f"CSV column '{headers[col_idx]}' contained zero valid numeric rows",
+                status="rejected",
+            )
+        if len(parsed_values) > MAX_VECTOR_LENGTH:
+            raise ExternalComputeError(
+                f"Catalog row count {len(parsed_values)} exceeds vector limit {MAX_VECTOR_LENGTH}",
+                status="rejected",
+            )
+        diagnostics.append(
+            f"Normalized CSV column '{headers[col_idx]}' ({len(parsed_values)} valid rows, {skipped} skipped)"
+        )
+    else:
+        raw_vec = _opt_vec(inputs, "values")
+        if not raw_vec:
+            raise ExternalComputeError(
+                "Provide either options.csv_text or a non-empty 'values' input vector",
+                status="rejected",
+            )
+        parsed_values = [v * unit_factor * scale + offset for v in raw_vec]
+        diagnostics.append(
+            f"Normalized numeric vector ({len(parsed_values)} entries, factor={unit_factor * scale:g})"
+        )
+
+    row_count = float(len(parsed_values))
+    min_cost = min(parsed_values)
+    max_cost = max(parsed_values)
+    median_cost = float(statistics.median(parsed_values))
+    total_cost = sum(parsed_values)
+    mean_cost = total_cost / row_count
+
+    return (
+        {
+            "row_count": row_count,
+            "min_cost": min_cost,
+            "max_cost": max_cost,
+            "median_cost": median_cost,
+            "mean_cost": mean_cost,
+            "total_cost": total_cost,
+            "normalized_values": parsed_values,
+        },
+        diagnostics,
+    )
+
+
 def _register_builtin_adapters() -> None:
     register_adapter(
         {
@@ -1477,6 +2360,132 @@ def _register_builtin_adapters() -> None:
             ],
         },
         _adapter_materials_beam,
+        overwrite=True,
+    )
+
+    register_adapter(
+        {
+            "id": "thermo.fluid",
+            "version": "1.0.0",
+            "label": "Thermophysical Fluid Properties",
+            "description": "Fluid density, cp, viscosity, thermal conductivity, Prandtl number, and speed of sound for Air, Water, R134a, Nitrogen, and Glycol50 (CoolProp if installed, else NIST/Sutherland/ASHRAE handbook correlations).",
+            "deterministic": True,
+            "timeoutMs": 5_000,
+            "inputs": [
+                {
+                    "name": "temperature",
+                    "unit": "K",
+                    "min": 50,
+                    "max": 3000,
+                    "description": "Fluid static temperature",
+                },
+                {
+                    "name": "pressure",
+                    "unit": "Pa",
+                    "min": 100,
+                    "max": 1e9,
+                    "description": "Fluid static pressure",
+                },
+            ],
+            "outputs": [
+                {"name": "density", "unit": "kg/m^3", "description": "Mass density"},
+                {"name": "cp", "unit": "J/(kg*K)", "description": "Isobaric specific heat capacity"},
+                {"name": "viscosity", "unit": "Pa*s", "description": "Dynamic viscosity"},
+                {"name": "conductivity", "unit": "W/(m*K)", "description": "Thermal conductivity"},
+                {"name": "prandtl", "unit": "1", "description": "Prandtl number"},
+                {"name": "speed_of_sound", "unit": "m/s", "description": "Acoustic speed of sound"},
+            ],
+        },
+        _adapter_thermo_fluid,
+        overwrite=True,
+    )
+
+    register_adapter(
+        {
+            "id": "cad.solid",
+            "version": "1.0.0",
+            "label": "Parametric 3D Solid Mass Properties",
+            "description": "3D solid volume, mass, surface area, principal inertia tensor (Ixx, Iyy, Izz), and bounding-box volume for box, cylinder, tube, i_beam, and enclosure (CadQuery if installed, else exact analytical formulas).",
+            "deterministic": True,
+            "timeoutMs": 10_000,
+            "inputs": [
+                {"name": "length", "unit": "m", "min": 1e-6, "max": 1e4, "description": "Overall X-axis length"},
+                {"name": "width", "unit": "m", "min": 1e-6, "max": 1e4, "description": "Overall Y-axis width or outer diameter"},
+                {"name": "height", "unit": "m", "min": 1e-6, "max": 1e4, "description": "Overall Z-axis height"},
+                {"name": "wall", "unit": "m", "min": 0, "max": 1e3, "optional": True, "default": 0, "description": "Wall / flange thickness for hollow shapes"},
+                {"name": "density", "unit": "kg/m^3", "min": 1, "max": 1e5, "description": "Solid material density"},
+            ],
+            "outputs": [
+                {"name": "volume", "unit": "m^3", "description": "Solid volume"},
+                {"name": "mass", "unit": "kg", "description": "Total solid mass"},
+                {"name": "surface_area", "unit": "m^2", "description": "Total wetted surface area"},
+                {"name": "Ixx", "unit": "kg*m^2", "description": "Principal mass moment of inertia about X (length) axis"},
+                {"name": "Iyy", "unit": "kg*m^2", "description": "Principal mass moment of inertia about Y (width) axis"},
+                {"name": "Izz", "unit": "kg*m^2", "description": "Principal mass moment of inertia about Z (height) axis"},
+                {"name": "bbox_volume", "unit": "m^3", "description": "Axis-aligned bounding box volume"},
+            ],
+        },
+        _adapter_cad_solid,
+        overwrite=True,
+    )
+
+    register_adapter(
+        {
+            "id": "circuit.ac",
+            "version": "1.0.0",
+            "label": "Power Electronics & AC RLC Network Analyzer",
+            "description": "Continuous-conduction-mode (CCM) buck converter and AC series RLC phasor analyzer (optional ngspice when installed and requested, else exact analytical equations).",
+            "deterministic": True,
+            "timeoutMs": 10_000,
+            "inputs": [
+                {"name": "v_in", "unit": "V", "min": 1e-6, "max": 1e6, "description": "Input DC or AC source voltage"},
+                {"name": "v_out", "unit": "V", "min": 0, "max": 1e6, "optional": True, "default": 0, "description": "Regulated output voltage (buck topology)"},
+                {"name": "i_load", "unit": "A", "min": 0, "max": 1e6, "optional": True, "default": 0, "description": "DC load current (buck topology)"},
+                {"name": "f_sw", "unit": "Hz", "min": 1e-3, "max": 1e11, "description": "Switching or AC excitation frequency"},
+                {"name": "l_ind", "unit": "H", "min": 1e-12, "max": 1e3, "description": "Inductance L"},
+                {"name": "c_out", "unit": "F", "min": 1e-15, "max": 1e3, "description": "Capacitance C"},
+                {"name": "r_ds", "unit": "ohm", "min": 0, "max": 1e9, "optional": True, "default": 0.01, "description": "Switch/series on-resistance"},
+                {"name": "r_esr", "unit": "ohm", "min": 0, "max": 1e9, "optional": True, "default": 0.01, "description": "Capacitor equivalent series resistance"},
+            ],
+            "outputs": [
+                {"name": "duty_cycle", "unit": "1", "description": "Converter duty cycle D (or 0.5 for symmetric AC)"},
+                {"name": "i_ripple", "unit": "A", "description": "Peak-to-peak inductor ripple current (or AC RMS current)"},
+                {"name": "v_ripple", "unit": "V", "description": "Peak-to-peak output voltage ripple (or capacitor AC voltage)"},
+                {"name": "p_cond", "unit": "W", "description": "Conduction power loss"},
+                {"name": "p_total_loss", "unit": "W", "description": "Total power dissipation"},
+                {"name": "efficiency", "unit": "1", "description": "Converter efficiency (or AC power factor)"},
+                {"name": "z_mag", "unit": "ohm", "description": "Network impedance magnitude |Z| at f_sw"},
+                {"name": "z_phase_deg", "unit": "deg", "description": "Network impedance phase angle at f_sw"},
+            ],
+        },
+        _adapter_circuit_ac,
+        overwrite=True,
+    )
+
+    register_adapter(
+        {
+            "id": "catalog.normalize",
+            "version": "1.0.0",
+            "label": "Distributor BOM & Part-Table Normalizer",
+            "description": "Deterministic CSV or numeric vector unit/currency normalizer producing validated scalar summary statistics.",
+            "deterministic": True,
+            "timeoutMs": 5_000,
+            "inputs": [
+                {"name": "values", "unit": "1", "kind": "vector", "optional": True, "description": "Optional numeric vendor column vector"},
+                {"name": "scale", "unit": "1", "min": 1e-12, "max": 1e12, "optional": True, "default": 1.0, "description": "Scale multiplier"},
+                {"name": "offset", "unit": "1", "optional": True, "default": 0.0, "description": "Optional additive offset"},
+            ],
+            "outputs": [
+                {"name": "row_count", "unit": "1", "description": "Count of normalized valid rows"},
+                {"name": "min_cost", "unit": "1", "description": "Minimum normalized value"},
+                {"name": "max_cost", "unit": "1", "description": "Maximum normalized value"},
+                {"name": "median_cost", "unit": "1", "description": "Median normalized value"},
+                {"name": "mean_cost", "unit": "1", "description": "Arithmetic mean of normalized values"},
+                {"name": "total_cost", "unit": "1", "description": "Sum of normalized values"},
+                {"name": "normalized_values", "unit": "1", "kind": "vector", "optional": True, "description": "Normalized numeric vector"},
+            ],
+        },
+        _adapter_catalog_normalize,
         overwrite=True,
     )
 

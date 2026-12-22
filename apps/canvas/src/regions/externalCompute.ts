@@ -14,6 +14,12 @@
 import { immutable } from "../notebook/immutable.ts";
 import { same, type Dimension, type Quantity } from "../notebook/math.ts";
 import { canonicalUnit, scientificQuantity } from "../notebook/scientific.ts";
+import type { Page } from "./document.ts";
+import {
+  inspectExternalNodeProjection,
+  project,
+  type Projection,
+} from "./worksheetProjection.ts";
 
 export const EXTERNAL_COMPUTE_PROTOCOL_VERSION = 1 as const;
 export const DEFAULT_EXTERNAL_TIMEOUT_MS = 10_000;
@@ -132,6 +138,36 @@ export type ExternalCapabilitiesSnapshot = Readonly<{
     maxTimeoutMs: number;
   }>;
   adapters: readonly ExternalAdapterCapability[];
+}>;
+
+export type ExternalComputeCachedReceipt = {
+  requestKey: string;
+  adapterDigest: string;
+  outputs: Record<string, number>; // SI base scalar values
+  executedAt: string;
+  elapsedMs?: number;
+};
+
+export type ExternalComputeNodeSpec = {
+  adapterId: string;
+  adapterVersion: string;
+  inputBindings: Record<string, string>; // portName -> upstream regionId
+  options?: Record<string, unknown>;
+  outputBindings: Record<string, string>; // outputPortName -> target worksheet regionId
+  cachedReceipt?: ExternalComputeCachedReceipt;
+};
+
+export type ExternalNodeState =
+  | "uncomputed"
+  | "current"
+  | "stale"
+  | "unresolved";
+
+export type ExternalNodeStatus = Readonly<{
+  state: ExternalNodeState;
+  currentKey: string;
+  missingInputs: readonly string[];
+  resolvedInputs: Readonly<Record<string, number>>;
 }>;
 
 export type ValidationResult<T> =
@@ -279,9 +315,16 @@ export async function computeRequestKey(
 // Port & Adapter validation + unit conversion
 // ---------------------------------------------------------------------------
 
+function normalizeUnitAlias(unit: string): string {
+  // Base Henry (H) and Farad (F) aliases in terms of Manifold's scientific units.
+  if (unit === "H") return "ohm*s";
+  if (unit === "F") return "s/ohm";
+  return unit;
+}
+
 function resolvePortUnit(unit: string, portName: string): Quantity {
   try {
-    return scientificQuantity(1, unit);
+    return scientificQuantity(1, normalizeUnitAlias(unit));
   } catch (error) {
     throw new Error(
       `Invalid unit '${unit}' on port '${portName}': ${error instanceof Error ? error.message : String(error)}`,
@@ -588,7 +631,9 @@ function validateOutputsWithMeta(
         }
         portValue = raw;
         try {
-          quantity = freezeQuantity(scientificQuantity(raw, meta.spec.unit));
+          quantity = freezeQuantity(
+            scientificQuantity(raw, normalizeUnitAlias(meta.spec.unit)),
+          );
         } catch (error) {
           diagnostics.push(
             `Output "${name}" failed unit conversion: ${error instanceof Error ? error.message : String(error)}`,
@@ -1723,4 +1768,231 @@ export function createSubprocessPythonExecutor(
     probeCapabilities,
     createAdapterRegistrations,
   });
+}
+
+// ---------------------------------------------------------------------------
+// Reactive External Compute Panel helpers (synchronous staleness & validation)
+// ---------------------------------------------------------------------------
+
+const MAX_NODE_BINDINGS = 64;
+
+function isValidNodeId(s: unknown, max = 128): s is string {
+  return (
+    typeof s === "string" &&
+    !!s.trim() &&
+    s.length <= max &&
+    !/[\x00-\x1f\x7f]/.test(s)
+  );
+}
+
+function checkNodeFields(value: unknown, keys: readonly string[], msg: string) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.keys(value).some((k) => !keys.includes(k))
+  ) {
+    throw Error(msg);
+  }
+}
+
+/** Fast synchronous canonical input signature for a live external compute panel.
+ * Runs in <0.1ms without async Web Crypto and NEVER triggers execution. */
+export function computeNodeInputKey(
+  page: Page,
+  spec: ExternalComputeNodeSpec,
+  projection?: Projection,
+): string {
+  const proj = projection ?? project(page);
+  return inspectExternalNodeProjection(proj, spec).currentKey;
+}
+
+/** Evaluates live staleness status of an external compute panel synchronously. */
+export function evaluateExternalNodeStatus(
+  page: Page,
+  spec: ExternalComputeNodeSpec,
+  projection?: Projection,
+): ExternalNodeStatus {
+  const proj = projection ?? project(page);
+  const { missingInputs, resolvedInputs, currentKey } =
+    inspectExternalNodeProjection(proj, spec);
+  let state: ExternalNodeState;
+  if (missingInputs.length > 0) {
+    state = "unresolved";
+  } else if (!spec.cachedReceipt) {
+    state = "uncomputed";
+  } else if (spec.cachedReceipt.requestKey === currentKey) {
+    state = "current";
+  } else {
+    state = "stale";
+  }
+  return Object.freeze({
+    state,
+    currentKey,
+    missingInputs: Object.freeze(missingInputs),
+    resolvedInputs: Object.freeze({ ...resolvedInputs }),
+  });
+}
+
+/** Returns all unique worksheet region IDs referenced by an external compute panel. */
+export function externalNodeReferences(
+  spec: ExternalComputeNodeSpec,
+): string[] {
+  const refs: string[] = [];
+  for (const id of Object.values(spec.inputBindings ?? {})) {
+    if (id) refs.push(id);
+  }
+  for (const id of Object.values(spec.outputBindings ?? {})) {
+    if (id) refs.push(id);
+  }
+  return [...new Set(refs)];
+}
+
+/** Validates an ExternalComputeNodeSpec stored inside a LivePanel (`kind: "external"`). */
+export function validateExternalNodeSpec(
+  page: Page,
+  spec: ExternalComputeNodeSpec,
+  structuralOnly = false,
+): void {
+  checkNodeFields(
+    spec,
+    [
+      "adapterId",
+      "adapterVersion",
+      "inputBindings",
+      "options",
+      "outputBindings",
+      "cachedReceipt",
+    ],
+    "Check the external compute panel fields.",
+  );
+  if (
+    typeof spec.adapterId !== "string" ||
+    !ADAPTER_ID_PATTERN.test(spec.adapterId)
+  ) {
+    throw Error("Choose a valid external compute adapter ID.");
+  }
+  if (!isValidNodeId(spec.adapterVersion, 64)) {
+    throw Error("Choose a valid external compute adapter version.");
+  }
+  if (
+    !spec.inputBindings ||
+    typeof spec.inputBindings !== "object" ||
+    Array.isArray(spec.inputBindings)
+  ) {
+    throw Error("External compute inputBindings must be a port-to-region map.");
+  }
+  if (
+    !spec.outputBindings ||
+    typeof spec.outputBindings !== "object" ||
+    Array.isArray(spec.outputBindings)
+  ) {
+    throw Error(
+      "External compute outputBindings must be a port-to-region map.",
+    );
+  }
+  const inputEntries = Object.entries(spec.inputBindings);
+  const outputEntries = Object.entries(spec.outputBindings);
+  if (
+    inputEntries.length > MAX_NODE_BINDINGS ||
+    outputEntries.length > MAX_NODE_BINDINGS
+  ) {
+    throw Error(
+      `External compute panel supports at most ${MAX_NODE_BINDINGS} bindings per side.`,
+    );
+  }
+
+  const checkBindingEntries = (
+    entries: [string, string][],
+    role: "input" | "output",
+  ) => {
+    for (const [portName, regionId] of entries) {
+      if (!PORT_NAME_PATTERN.test(portName)) {
+        throw Error(
+          `Invalid external compute ${role} port name "${portName}".`,
+        );
+      }
+      if (!isValidNodeId(regionId)) {
+        throw Error(
+          `Invalid worksheet region ID for external compute ${role} port "${portName}".`,
+        );
+      }
+      if (!structuralOnly) {
+        const region = page.regions.find((r) => r.id === regionId);
+        if (!region || region.data || region.liveView) {
+          throw Error(
+            `External compute ${role} port "${portName}" must reference an existing worksheet region.`,
+          );
+        }
+      }
+    }
+  };
+  checkBindingEntries(inputEntries, "input");
+  checkBindingEntries(outputEntries, "output");
+
+  if (spec.options !== undefined) {
+    if (
+      !spec.options ||
+      typeof spec.options !== "object" ||
+      Array.isArray(spec.options)
+    ) {
+      throw Error("External compute options must be a JSON object.");
+    }
+    try {
+      const encoded = canonicalJson(spec.options);
+      if (
+        new TextEncoder().encode(encoded).byteLength >
+        MAX_EXTERNAL_PAYLOAD_BYTES
+      ) {
+        throw Error("External compute options exceed payload size limit.");
+      }
+    } catch (error) {
+      throw Error(
+        `Invalid external compute options: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  if (spec.cachedReceipt !== undefined) {
+    checkNodeFields(
+      spec.cachedReceipt,
+      ["requestKey", "adapterDigest", "outputs", "executedAt", "elapsedMs"],
+      "Check the external compute cachedReceipt fields.",
+    );
+    const rc = spec.cachedReceipt;
+    if (!isValidNodeId(rc.requestKey, 256)) {
+      throw Error("cachedReceipt.requestKey must be a non-empty string.");
+    }
+    if (!isValidNodeId(rc.adapterDigest, 256)) {
+      throw Error("cachedReceipt.adapterDigest must be a non-empty string.");
+    }
+    if (!isValidNodeId(rc.executedAt, 128)) {
+      throw Error("cachedReceipt.executedAt must be a non-empty timestamp.");
+    }
+    if (
+      rc.elapsedMs !== undefined &&
+      (typeof rc.elapsedMs !== "number" ||
+        !Number.isFinite(rc.elapsedMs) ||
+        rc.elapsedMs < 0)
+    ) {
+      throw Error("cachedReceipt.elapsedMs must be a non-negative number.");
+    }
+    if (
+      !rc.outputs ||
+      typeof rc.outputs !== "object" ||
+      Array.isArray(rc.outputs)
+    ) {
+      throw Error("cachedReceipt.outputs must be a port-to-number map.");
+    }
+    for (const [portName, value] of Object.entries(rc.outputs)) {
+      if (!PORT_NAME_PATTERN.test(portName)) {
+        throw Error(`Invalid cachedReceipt output port "${portName}".`);
+      }
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        throw Error(
+          `cachedReceipt output "${portName}" must be a finite scalar number.`,
+        );
+      }
+    }
+  }
 }

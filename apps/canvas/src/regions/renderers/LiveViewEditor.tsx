@@ -24,6 +24,7 @@ export const viewKinds = {
   mission: "Duty cycle",
   blueprint: "2D Blueprint",
   synthesizer: "BOM Synthesizer",
+  external: "External compute",
   instruments: "Components",
   goal: "Goal seek",
   custom: "Custom visual",
@@ -81,7 +82,11 @@ export const binding = (panel: LivePanel) =>
               panel.blueprint.preset)
             : panel.kind === "synthesizer"
               ? panel.synthesizer.objectiveId
-              : panel.source;
+              : panel.kind === "external"
+                ? (Object.values(panel.external.outputBindings)[0] ??
+                  Object.values(panel.external.inputBindings)[0] ??
+                  panel.external.adapterId)
+                : panel.source;
 export function sourceLabel(page: Page, id: string) {
   const problem = page.problems?.find((p) => p.id === id);
   if (problem) return problem.name;
@@ -132,9 +137,11 @@ export function LiveViewEditor({
   const kinds: LivePanel["kind"][] =
     panel && "query" in panel
       ? ["table", "scatter", "line", "bar", "custom"]
-      : plot
-        ? ["plot", "goal", "map", "space", "instruments"]
-        : ["value"];
+      : panel?.kind === "external"
+        ? ["external"]
+        : plot
+          ? ["plot", "goal", "map", "space", "instruments"]
+          : ["value"];
   const available = (kind: LivePanel["kind"]) =>
     kind === "space"
       ? !!plot?.study?.space
@@ -230,125 +237,141 @@ export function LiveViewEditor({
                   }
                 />
               </label>
-              <label>
-                Source
-                <select
-                  value={id}
-                  onChange={(e) => {
-                    const replacement = panelFor(page, e.target.value);
-                    if (panel.kind === "custom" && "query" in replacement) {
-                      setPanel({
-                        ...panel,
-                        query: { ...panel.query, source: e.target.value },
-                      });
-                      return;
-                    }
-                    if (panel.kind === "goal" && replacement.kind === "plot") {
-                      setPanel({ ...panel, source: e.target.value });
-                      return;
-                    }
-                    setPanel({
-                      ...replacement,
-                      id: panel.id,
-                      title: panel.title,
-                    });
-                  }}
-                >
-                  {panel.kind === "search" && !problem && (
-                    <option value={id} disabled>
-                      Study removed
-                    </option>
-                  )}
-                  {sources.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {"space" in s ? "Study · " : ""}
-                      {sourceLabel(page, s.id)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {panel.kind === "search" ? (
-                <label>
-                  Start from
-                  <select
-                    value={panel.entry ?? ""}
-                    disabled={!problem}
-                    onChange={(e) => {
-                      const { entry: _entry, ...base } = panel;
-                      setPanel(
-                        e.target.value
-                          ? { ...base, entry: e.target.value }
-                          : base,
-                      );
-                    }}
-                  >
-                    <option value="">Worksheet</option>
-                    {panel.entry &&
-                      !problem?.discoveries?.some(
-                        (entry) => entry.id === panel.entry,
-                      ) && (
-                        <option value={panel.entry} disabled>
-                          Discovery removed
-                        </option>
-                      )}
-                    {problem?.discoveries?.map((entry) => (
-                      <option key={entry.id} value={entry.id}>
-                        {entry.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              {panel.kind === "external" ? (
+                <small className="lv-wide">
+                  Adapter {panel.external.adapterId}@
+                  {panel.external.adapterVersion} ·{" "}
+                  {Object.keys(panel.external.inputBindings).length} inputs ·{" "}
+                  {Object.keys(panel.external.outputBindings).length} outputs
+                </small>
               ) : (
-                <label>
-                  Display
-                  <select
-                    value={panel.kind}
-                    onChange={(e) => {
-                      const kind = e.target.value;
-                      if ("query" in panel) {
-                        const base = {
-                          query: panel.query,
+                <>
+                  <label>
+                    Source
+                    <select
+                      value={id}
+                      onChange={(e) => {
+                        const replacement = panelFor(page, e.target.value);
+                        if (panel.kind === "custom" && "query" in replacement) {
+                          setPanel({
+                            ...panel,
+                            query: { ...panel.query, source: e.target.value },
+                          });
+                          return;
+                        }
+                        if (
+                          panel.kind === "goal" &&
+                          replacement.kind === "plot"
+                        ) {
+                          setPanel({ ...panel, source: e.target.value });
+                          return;
+                        }
+                        setPanel({
+                          ...replacement,
                           id: panel.id,
                           title: panel.title,
-                        };
-                        if (kind === "custom") {
-                          const visual = defaultCustomVisual(columns.length);
-                          if (chart && visual.layers[0]) {
-                            const first = visual.layers[0];
-                            first.x = chart.x ?? 0;
-                            first.y = chart.y ?? 1;
-                            first.mark =
-                              chart.kind === "bar" || chart.kind === "line"
-                                ? chart.kind
-                                : "point";
-                          }
-                          setPanel({ ...base, kind, visual });
-                        }
-                        if (kind === "table") setPanel({ ...base, kind });
-                        if (
-                          kind === "line" ||
-                          kind === "bar" ||
-                          kind === "scatter"
-                        )
-                          setPanel({ ...(chart ?? base), kind });
-                      } else if (
-                        "source" in panel &&
-                        (kind === "plot" ||
-                          kind === "goal" ||
-                          kind === "map" ||
-                          kind === "space" ||
-                          kind === "instruments")
-                      )
-                        setPanel({ ...panel, kind });
-                    }}
-                  >
-                    {kinds.map((k) => (
-                      <option disabled={!available(k)} value={k} key={k}>
-                        {viewKinds[k]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                        });
+                      }}
+                    >
+                      {panel.kind === "search" && !problem && (
+                        <option value={id} disabled>
+                          Study removed
+                        </option>
+                      )}
+                      {sources.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {"space" in s ? "Study · " : ""}
+                          {sourceLabel(page, s.id)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {panel.kind === "search" ? (
+                    <label>
+                      Start from
+                      <select
+                        value={panel.entry ?? ""}
+                        disabled={!problem}
+                        onChange={(e) => {
+                          const { entry: _entry, ...base } = panel;
+                          setPanel(
+                            e.target.value
+                              ? { ...base, entry: e.target.value }
+                              : base,
+                          );
+                        }}
+                      >
+                        <option value="">Worksheet</option>
+                        {panel.entry &&
+                          !problem?.discoveries?.some(
+                            (entry) => entry.id === panel.entry,
+                          ) && (
+                            <option value={panel.entry} disabled>
+                              Discovery removed
+                            </option>
+                          )}
+                        {problem?.discoveries?.map((entry) => (
+                          <option key={entry.id} value={entry.id}>
+                            {entry.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <label>
+                      Display
+                      <select
+                        value={panel.kind}
+                        onChange={(e) => {
+                          const kind = e.target.value;
+                          if ("query" in panel) {
+                            const base = {
+                              query: panel.query,
+                              id: panel.id,
+                              title: panel.title,
+                            };
+                            if (kind === "custom") {
+                              const visual = defaultCustomVisual(
+                                columns.length,
+                              );
+                              if (chart && visual.layers[0]) {
+                                const first = visual.layers[0];
+                                first.x = chart.x ?? 0;
+                                first.y = chart.y ?? 1;
+                                first.mark =
+                                  chart.kind === "bar" || chart.kind === "line"
+                                    ? chart.kind
+                                    : "point";
+                              }
+                              setPanel({ ...base, kind, visual });
+                            }
+                            if (kind === "table") setPanel({ ...base, kind });
+                            if (
+                              kind === "line" ||
+                              kind === "bar" ||
+                              kind === "scatter"
+                            )
+                              setPanel({ ...(chart ?? base), kind });
+                          } else if (
+                            "source" in panel &&
+                            (kind === "plot" ||
+                              kind === "goal" ||
+                              kind === "map" ||
+                              kind === "space" ||
+                              kind === "instruments")
+                          )
+                            setPanel({ ...panel, kind });
+                        }}
+                      >
+                        {kinds.map((k) => (
+                          <option disabled={!available(k)} value={k} key={k}>
+                            {viewKinds[k]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </>
               )}
               <label>
                 Panel span
