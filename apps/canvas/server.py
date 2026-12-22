@@ -3,10 +3,12 @@
 import argparse
 import gzip
 import json
+import math
 import mimetypes
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +18,13 @@ from urllib.parse import urlparse
 from artifact_sampler import SamplingUnavailable, sample
 from assistant_bridge import AssistantBridge, AssistantUnavailable
 from artifact_optimizer import BackendUnavailable
+from external_compute import (
+    MAX_REQUEST_BYTES as EXTERNAL_COMPUTE_MAX_REQUEST_BYTES,
+    MAX_RESPONSE_BYTES as EXTERNAL_COMPUTE_MAX_RESPONSE_BYTES,
+    PROTOCOL_VERSION as EXTERNAL_COMPUTE_PROTOCOL_VERSION,
+    THREAD_ENV as EXTERNAL_COMPUTE_THREAD_ENV,
+    list_capabilities as list_external_compute_capabilities,
+)
 from optimizer_transport import OptimizerHost, OptimizerBusy
 
 ROOT = Path(__file__).parent
@@ -41,6 +50,18 @@ def _is_json_content_type(value: str | None) -> bool:
     if not value:
         return False
     return value.split(";", 1)[0].strip().lower() == "application/json"
+
+
+def _reject_non_finite_json(token: str) -> None:
+    raise ValueError(f"Non-finite JSON constant '{token}' is not allowed")
+
+
+def _resolve_external_adapter_version(adapter_id: object) -> str:
+    if not isinstance(adapter_id, str):
+        return ""
+    caps = list_external_compute_capabilities()
+    matches = [adapter["version"] for adapter in caps["adapters"] if adapter["id"] == adapter_id]
+    return matches[-1] if matches else ""
 
 
 def _is_compressible(content_type: str) -> bool:
@@ -158,7 +179,125 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError, RecursionError) as error:
             self.send_json({"error": str(error)}, 400)
 
+    def external_compute_request(self, action: str) -> None:
+        host = self.headers.get("Host", "")
+        allowed_hosts, origins = self._allowed_hosts_and_origins()
+        origin = self.headers.get("Origin")
+        if host not in allowed_hosts or (origin is not None and origin not in origins):
+            self.send_json({"error": "Use the local canvas origin"}, 403)
+            return
+        if action == "capabilities":
+            self.send_json(list_external_compute_capabilities())
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if (not 0 < length <= EXTERNAL_COMPUTE_MAX_REQUEST_BYTES
+                    or not _is_json_content_type(self.headers.get("Content-Type"))
+                    or self.headers.get("Transfer-Encoding")):
+                raise ValueError(
+                    f"Expected a bounded JSON request (1..{EXTERNAL_COMPUTE_MAX_REQUEST_BYTES} bytes)"
+                )
+            self.connection.settimeout(5)
+            raw = self.rfile.read(length)
+            body = json.loads(raw, parse_constant=_reject_non_finite_json)
+            if not isinstance(body, dict):
+                raise ValueError("Request payload must be a JSON object")
+            allowed_fields = {
+                "protocolVersion",
+                "adapterId",
+                "adapterVersion",
+                "inputs",
+                "options",
+                "allowExecution",
+                "timeoutMs",
+            }
+            extra_fields = sorted(set(body.keys()) - allowed_fields)
+            if extra_fields:
+                raise ValueError(f"Unsupported request field(s): {', '.join(extra_fields)}")
+            if body.get("allowExecution") is not True:
+                self.send_json(
+                    {
+                        "error": "Explicit human execution approval (allowExecution: true) is required."
+                    },
+                    403,
+                )
+                return
+            timeout_s = 15.0
+            if "timeoutMs" in body and body["timeoutMs"] is not None:
+                raw_timeout = body["timeoutMs"]
+                if (
+                    type(raw_timeout) not in (int, float)
+                    or not math.isfinite(raw_timeout)
+                    or raw_timeout <= 0
+                ):
+                    raise ValueError("timeoutMs must be a positive finite number")
+                timeout_s = min(float(raw_timeout) / 1000.0, 15.0)
+            adapter_version = (
+                body["adapterVersion"]
+                if "adapterVersion" in body and body["adapterVersion"] is not None
+                else _resolve_external_adapter_version(body.get("adapterId"))
+            )
+            worker_payload = {
+                "protocolVersion": body.get("protocolVersion", EXTERNAL_COMPUTE_PROTOCOL_VERSION),
+                "adapterId": body.get("adapterId"),
+                "adapterVersion": adapter_version,
+                "inputs": body.get("inputs"),
+                "options": {} if body.get("options") is None else body.get("options"),
+            }
+            stdin_bytes = json.dumps(worker_payload, allow_nan=False).encode("utf-8")
+            if len(stdin_bytes) > EXTERNAL_COMPUTE_MAX_REQUEST_BYTES:
+                raise ValueError("Encoded compute request exceeds maximum size")
+        except TimeoutError:
+            self.send_json({"error": "External compute request body deadline exceeded"}, 408)
+            return
+        except (ValueError, TypeError, RecursionError, UnicodeDecodeError) as error:
+            self.send_json({"error": str(error)}, 400)
+            return
+
+        if not self.server.external_compute_slots.acquire(blocking=False):
+            self.send_json(
+                {"error": "External compute workers are busy; retry shortly."}, 429
+            )
+            return
+        try:
+            result = subprocess.run(
+                [sys.executable, "-I", str(ROOT / "external_compute.py")],
+                input=stdin_bytes,
+                capture_output=True,
+                timeout=min(timeout_s, 15.0),
+                env=dict(EXTERNAL_COMPUTE_THREAD_ENV),
+                cwd=ROOT,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            self.send_json({"error": "External compute worker timed out."}, 504)
+            return
+        except OSError:
+            self.send_json(
+                {"error": "External compute worker is unavailable. Retry when ready."},
+                503,
+            )
+            return
+        finally:
+            self.server.external_compute_slots.release()
+
+        if len(result.stdout) > EXTERNAL_COMPUTE_MAX_RESPONSE_BYTES + 16:
+            self.send_json({"error": "External compute response exceeded maximum size."}, 502)
+            return
+        try:
+            data = json.loads(result.stdout.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            self.send_json({"error": "External compute worker returned invalid JSON."}, 502)
+            return
+        if not isinstance(data, dict):
+            self.send_json({"error": "External compute worker returned invalid response."}, 502)
+            return
+        self.send_json(data, 200)
+
     def do_POST(self) -> None:
+        if self.path == "/api/external-compute/execute":
+            self.external_compute_request("execute")
+            return
         if self.path in ("/api/optimizer/optimize", "/api/optimizer/cancel"):
             self.optimizer_request(self.path.rsplit("/", 1)[1])
             return
@@ -261,6 +400,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         requested = urlparse(self.path).path
+        if requested == "/api/external-compute/capabilities":
+            self.external_compute_request("capabilities")
+            return
         if requested == "/api/optimizer/capability":
             self.optimizer_request("capability")
             return
@@ -296,6 +438,7 @@ class CanvasServer(ThreadingHTTPServer):
         self.assistant = AssistantBridge(self.server_port, dev_port=dev_port)
         self.optimizer = OptimizerHost()
         self.sampler_slots = threading.BoundedSemaphore(4)
+        self.external_compute_slots = threading.BoundedSemaphore(2)
         self._gzip_lock = threading.Lock()
         self._gzip_cache: dict[tuple[str, int, int], bytes] = {}
 
