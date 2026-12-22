@@ -63,7 +63,9 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `architecture` | `FILE --problem ID --synthesize FILE` | Generate candidate connections between worksheet components. |
 | `architecture` | `FILE --problem ID --search FILE` | Optimize separate systems or combinations of component changes across shared goals. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
-| `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. |
+| `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. Supports raw IDs, `$alias`, and `@symbol` / `@subsystem.symbol` references. |
+| `study` | `FILE [--request JSON_FILE]` | Run a composable unified study (`gates`, `levers`, `solve`, `closures`, `pareto`, `yield`, `bom`, `variants`) over all active worksheet, 2D blueprint, transient ODE, and corner gates. |
+| `dsl` | `FILE --export [--include-ids] [--include-layout]` \| `--from-dsl FILE --output FILE` \| `FILE --patch FILE --output FILE` | Export a deterministic declarative text representation, build a fresh native workspace from DSL source, or patch an existing workspace atomically by symbol name. |
 | `validate` | `FILE [--strict]` | Admission/content report; strict mode exits 3 when issues exist. |
 | `diff` | `BASELINE CANDIDATE` | Document IDs, shared-identity flag and semantic region, model, plot study and scenario changes. |
 | `compute` | `FILE --request ID --output FILE [--timeout-ms N]` | Request ID, document ID, completion/receipt summary and output path. |

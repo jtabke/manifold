@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { RegionSession } from "../src/regions/document.ts";
-import { createMcpCanvas } from "../src/regions/mcp.ts";
+import {
+  createMcpCanvas,
+  DEFAULT_MAX_MCP_OPERATIONS,
+} from "../src/regions/mcp.ts";
 import { MCP_MUTATIONS } from "../src/regions/mcpProtocol.ts";
 import { openHeadlessWorkspace } from "../src/headless.ts";
 import { mcpTools } from "../../assistant/src/mcp-tools.mjs";
@@ -539,9 +542,12 @@ try {
   preview.dispose();
 }
 
+assert.equal(DEFAULT_MAX_MCP_OPERATIONS, 2048);
+
 const boundedSession = makeSession();
 const bounded = createMcpCanvas(boundedSession, edits, canvas, {
   scope: "full-control",
+  maxOperations: 256,
 });
 try {
   for (let index = 0; index < 256; index++)
@@ -570,6 +576,272 @@ try {
 } finally {
   bounded.close();
   boundedSession.dispose();
+}
+
+// Default journal capacity accepts > 256 operations without hitting OPERATION_LIMIT.
+const expandedSession = makeSession();
+const expanded = createMcpCanvas(expandedSession, edits, canvas, {
+  scope: "full-control",
+});
+try {
+  for (let index = 0; index < 264; index++)
+    await assert.rejects(
+      expanded.call("x", "undo", {
+        operationId: `default-cap-${index}`,
+        expectedSessionId: expanded.state().sessionId,
+        expectedDocumentId: "stale",
+      }),
+      code("STALE_DOCUMENT"),
+    );
+  assert.equal(
+    (
+      await expanded.call("x", "operation_status", {
+        operationId: "default-cap-263",
+      })
+    ).status,
+    "failed",
+  );
+} finally {
+  expanded.close();
+  expandedSession.dispose();
+}
+
+// Unified Study (`run_study`) and Bidirectional Declarative System DSL (`export_dsl`, `apply_dsl`) parity.
+{
+  const runStudyTool = mcpTools.find((t) => t.name === "run_study");
+  const exportDslTool = mcpTools.find((t) => t.name === "export_dsl");
+  const applyDslTool = mcpTools.find((t) => t.name === "apply_dsl");
+  assert(runStudyTool, "run_study tool is discoverable in mcpTools");
+  assert(exportDslTool, "export_dsl tool is discoverable in mcpTools");
+  assert(applyDslTool, "apply_dsl tool is discoverable in mcpTools");
+  assert.equal(runStudyTool.annotations.readOnlyHint, true);
+  assert.equal(runStudyTool.annotations.destructiveHint, false);
+  assert.equal(exportDslTool.annotations.readOnlyHint, true);
+  assert.equal(exportDslTool.annotations.destructiveHint, false);
+  assert.equal(applyDslTool.annotations.readOnlyHint, false);
+  assert.equal(applyDslTool.annotations.destructiveHint, true);
+  assert.equal(applyDslTool.annotations.idempotentHint, true);
+  assert(MCP_MUTATIONS.includes("apply_dsl"));
+  assert(!MCP_MUTATIONS.includes("run_study"));
+  assert(!MCP_MUTATIONS.includes("export_dsl"));
+
+  const dslSession = makeSession();
+  const makeClient = (scope) =>
+    createMcpCanvas(dslSession, edits, canvas, { scope, agent: "DSL agent" });
+  const ro = makeClient("read-only");
+  const prop = makeClient("proposal-only");
+  const ed = makeClient("edit");
+  const fc = makeClient("full-control");
+  const mut = (client, name, args) =>
+    client.call(crypto.randomUUID(), name, {
+      operationId: crypto.randomUUID(),
+      expectedSessionId: client.state().sessionId,
+      ...args,
+    });
+  try {
+    const baseDsl = [
+      'workspace "Heatsink Trade"',
+      "input P = 50 W",
+      "input R_th = 1.6 K/W",
+      "input T_amb = 25 K",
+      "eq T_j = T_amb + P * R_th",
+      "eq mass = (1.2 kg * (1 K/W)) / R_th",
+      "check T_j <= 85 K",
+    ].join("\n");
+
+    // Scope enforcement: read-only and proposal-only cannot call apply_dsl.
+    const emptyDoc = dslSession.document;
+    await assert.rejects(
+      mut(ro, "apply_dsl", {
+        expectedDocumentId: emptyDoc.id,
+        source: baseDsl,
+      }),
+      code("PERMISSION_DENIED"),
+    );
+    await assert.rejects(
+      mut(prop, "apply_dsl", {
+        expectedDocumentId: emptyDoc.id,
+        source: baseDsl,
+      }),
+      code("PERMISSION_DENIED"),
+    );
+    assert.equal(dslSession.document, emptyDoc);
+
+    // Seed workspace via full-control apply_dsl.
+    const seeded = await mut(fc, "apply_dsl", {
+      expectedDocumentId: emptyDoc.id,
+      source: baseDsl,
+    });
+    assert.notEqual(seeded.documentId, emptyDoc.id);
+    assert(seeded.added.includes("R_th"));
+    assert(seeded.symbols.R_th);
+    assert(seeded.symbols.T_j);
+    assert(seeded.symbols.mass);
+
+    // export_dsl works in read-only scope (plain and with IDs/layout).
+    const plainExport = await ro.call("exp-1", "export_dsl", {});
+    assert.equal(plainExport.documentId, dslSession.document.id);
+    assert.match(plainExport.dsl, /workspace "Heatsink Trade"/);
+    assert.match(plainExport.dsl, /input R_th = 1\.6 K\/W/);
+    assert.match(plainExport.dsl, /check T_j <= 85 K/);
+    const detailedExport = await ro.call("exp-2", "export_dsl", {
+      includeIds: true,
+      includeLayout: true,
+    });
+    assert.match(detailedExport.dsl, /@id\(/);
+    assert.match(detailedExport.dsl, /@at\(/);
+    await assert.rejects(
+      ro.call("exp-bad", "export_dsl", { includeIds: "yes" }),
+      code("INVALID_ARGUMENTS"),
+    );
+
+    // run_study works in read-only scope: default gates, solve, pareto, yield, and @symbol addressing.
+    const defaultGates = await ro.call("study-default", "run_study", {});
+    assert.equal(defaultGates.documentId, dslSession.document.id);
+    assert.deepEqual(defaultGates.study.operations, ["gates"]);
+    assert.equal(defaultGates.study.gates.pass, false);
+    assert.equal(defaultGates.study.gates.violatedCount, 1);
+
+    const multiStudy = await ro.call("study-multi", "run_study", {
+      request: {
+        gates: true,
+        solve: {
+          inputs: ["@R_th"],
+          objective: "@mass",
+          objectiveMode: "min",
+        },
+        pareto: {
+          inputs: [{ id: "@R_th", low: 0.4, high: 1.5 }],
+          objectives: [
+            { id: "@T_j", mode: "min" },
+            { id: "@mass", mode: "min" },
+          ],
+          budget: 48,
+          seed: 7,
+        },
+        yield: {
+          distributions: [
+            { input: "@R_th", sigmaPct: 5 },
+            { input: "@P", sigmaPct: 5 },
+          ],
+          samples: 50,
+          seed: 42,
+        },
+      },
+    });
+    assert.deepEqual(multiStudy.study.operations, [
+      "gates",
+      "solve",
+      "pareto",
+      "yield",
+    ]);
+    assert.equal(multiStudy.study.solve.status, "solved");
+    assert.equal(multiStudy.study.solve.solved, true);
+    assert.equal(
+      multiStudy.study.solve.afterPassCount,
+      multiStudy.study.solve.totalGates,
+      "constrained solve passes all gates",
+    );
+    assert(
+      multiStudy.study.pareto.frontierCount >= 2,
+      "pareto discovers multi-objective frontier",
+    );
+    assert(multiStudy.study.pareto.knee, "pareto identifies knee point");
+    assert.equal(multiStudy.study.pareto.extremes.length, 2);
+    assert.equal(multiStudy.study.yield.samples, 50);
+    assert(multiStudy.study.yield.gates.length >= 1);
+
+    // Invalid study requests reject cleanly without mutating state.
+    const beforeBadStudy = dslSession.document;
+    await assert.rejects(
+      ro.call("study-bad-key", "run_study", { request: { unknownOp: true } }),
+      code("INVALID_ARGUMENTS"),
+    );
+    await assert.rejects(
+      ro.call("study-bad-sym", "run_study", {
+        request: { solve: { inputs: ["@does_not_exist"] } },
+      }),
+      code("INVALID_ARGUMENTS"),
+    );
+    await assert.rejects(
+      ro.call("study-bad-type", "run_study", { request: "not-an-object" }),
+      code("INVALID_ARGUMENTS"),
+    );
+    assert.equal(dslSession.document, beforeBadStudy);
+
+    // apply_dsl allowed in edit scope, supports idempotent retry and atomic single-step undo.
+    const patchOpId = "dsl-patch-rth";
+    const patchArgs = {
+      operationId: patchOpId,
+      expectedSessionId: ed.state().sessionId,
+      expectedDocumentId: dslSession.document.id,
+      source: 'input R_th = 1.0 K/W\nnote "Verified thermal margin"',
+    };
+    const patched = await ed.call("dsl-edit-1", "apply_dsl", patchArgs);
+    assert.notEqual(patched.documentId, beforeBadStudy.id);
+    assert(patched.updated.includes("R_th"));
+    assert.equal(patched.added.length, 1);
+    assert.equal(patched.symbols.R_th, seeded.symbols.R_th);
+    assert.deepEqual(
+      await ed.call("dsl-edit-retry", "apply_dsl", patchArgs),
+      patched,
+      "exact apply_dsl retry returns accepted result without re-applying",
+    );
+    const passingGates = await ro.call("study-pass", "run_study", {});
+    assert.equal(passingGates.study.gates.pass, true);
+
+    // Single shared undo reverses the entire apply_dsl patch atomically.
+    await mut(ed, "undo", { expectedDocumentId: dslSession.document.id });
+    assert.equal(
+      (await ro.call("exp-after-undo", "export_dsl", {})).dsl,
+      plainExport.dsl,
+      "one shared Undo reverses both the equation update and added note",
+    );
+    assert.equal(
+      (await ro.call("study-after-undo", "run_study", {})).study.gates.pass,
+      false,
+    );
+
+    // Malformed DSL rejects cleanly with ZERO state mutation.
+    const beforeMalformed = dslSession.document;
+    await assert.rejects(
+      mut(ed, "apply_dsl", {
+        expectedDocumentId: beforeMalformed.id,
+        source: "input R_th = 0.8 K/W\nnot_a_valid_dsl_keyword ???",
+      }),
+      code("INVALID_EDIT"),
+    );
+    assert.equal(
+      dslSession.document,
+      beforeMalformed,
+      "malformed DSL must not mutate canvas state",
+    );
+
+    // Stale expectedDocumentId and active human draft are enforced on apply_dsl.
+    await assert.rejects(
+      mut(ed, "apply_dsl", {
+        expectedDocumentId: "stale-doc-id",
+        source: "input R_th = 0.9 K/W",
+      }),
+      code("STALE_DOCUMENT"),
+    );
+    editing = true;
+    await assert.rejects(
+      mut(ed, "apply_dsl", {
+        expectedDocumentId: dslSession.document.id,
+        source: "input R_th = 0.9 K/W",
+      }),
+      code("HUMAN_DRAFT_ACTIVE"),
+    );
+    editing = false;
+    assert.equal(dslSession.document, beforeMalformed);
+  } finally {
+    ro.close();
+    prop.close();
+    ed.close();
+    fc.close();
+    dslSession.dispose();
+  }
 }
 
 const captureSession = makeSession();

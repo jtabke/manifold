@@ -139,6 +139,45 @@ export const mcpTools = [
     "Read diagnostics and computation currency without execution.",
   ),
   tool(
+    "run_study",
+    "Run a composable multi-domain engineering study on the live canvas (gates, causal levers, constrained joint solve, coupled sizing closures, Pareto frontier, Monte Carlo yield/Cpk, BOM synthesis, or variant sweep). Supports semantic @symbol and subsystem.symbol references. Defaults to { gates: true } when request is omitted. Read-only.",
+    schema({
+      request: {
+        type: "object",
+        properties: {
+          gates: { type: ["boolean", "object"] },
+          levers: { type: "object" },
+          solve: { type: ["boolean", "object"] },
+          closures: { type: ["boolean", "object"] },
+          pareto: { type: "object" },
+          yield: { type: "object" },
+          bom: { type: "object" },
+          variants: { type: ["boolean", "object"] },
+        },
+        additionalProperties: false,
+      },
+    }),
+  ),
+  tool(
+    "export_dsl",
+    "Export the live canvas into canonical, Git-diffable Declarative System DSL (inputs, equations, checks, subsystems, variants, operating corners, and sizing closures). Read-only.",
+    schema({
+      includeIds: { type: "boolean" },
+      includeLayout: { type: "boolean" },
+    }),
+  ),
+  tool(
+    "apply_dsl",
+    "Atomically apply targeted Declarative System DSL edits onto the live canvas, matching equations, subsystems, corners, and closures by symbol name while preserving unrelated layout, plots, and provenance. Requires edit or full-control scope, expectedDocumentId, and a unique operationId. Preserves shared Undo. Rejects malformed DSL without mutating canvas state.",
+    mutation(
+      {
+        ...guard,
+        source: { type: "string", minLength: 1, maxLength: 100_000 },
+      },
+      ["expectedDocumentId", "source"],
+    ),
+  ),
+  tool(
     "agent_activity",
     "Read bounded transient agent-attributed activity and computation jobs for this tab. Not a durable audit log.",
   ),
@@ -169,9 +208,13 @@ export const mcpTools = [
   annotations: {
     readOnlyHint:
       !MCP_MUTATIONS.includes(entry.name) && entry.name !== "prepare_edit",
-    destructiveHint: ["edit_canvas", "apply_proposal", "undo", "redo"].includes(
-      entry.name,
-    ),
+    destructiveHint: [
+      "edit_canvas",
+      "apply_proposal",
+      "apply_dsl",
+      "undo",
+      "redo",
+    ].includes(entry.name),
     idempotentHint: MCP_MUTATIONS.includes(entry.name),
     openWorldHint: false,
   },

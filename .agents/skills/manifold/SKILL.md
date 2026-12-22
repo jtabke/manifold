@@ -193,6 +193,13 @@ or recovering errors. For TypeScript integrations use the
    On the live canvas, use MCP `inspect_canvas` with `{"xray":{"id":"OBJECT_ID"}}`
    to follow dependencies and checks through folded math. Pass a returned row ID to
    continue. These values describe the active worksheet scenario, not a plot probe.
+   For unified multi-domain studies (gates, causal levers, joint feasibility/objective
+   optimization + IIS breakthroughs, coupled closures, Pareto frontiers, Monte Carlo yield,
+   discrete BOM synthesis, and polymorphic variant sweeps), use CLI `study FILE [--request FILE]`
+   or MCP `run_study`. For clean Git-diffable authoring and patching by symbol name, use CLI
+   `dsl FILE --export`, `dsl --from-dsl FILE --output FILE`, `dsl FILE --patch FILE --output FILE`,
+   or MCP `export_dsl` and `apply_dsl`. In `edit`, targets also accept `@symbol` and
+   `@subsystem.symbol` alongside `$alias` and opaque IDs.
 2. **Bound the change.** Preserve unrelated objects, source and limits. Model inputs use
    their declared units; worksheet quantities may be normalized to base units. Equal labels
    or numbers do not connect independent worksheet/model inputs. If the requested unit or

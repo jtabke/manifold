@@ -119,6 +119,11 @@ engineering example is not the milestone.
 
 ### First usability study
 
+Use the turnkey [blank-canvas usability study kit](guides/usability-study-kit.md)
+for the 40-minute facilitator script, three blank-canvas tasks with analytical
+reference answers, starter CSV, agent parity checklist, observation log
+template, and pass/blocker scoring rubric.
+
 Recruit three to five engineers unfamiliar with Manifold. Ask each to bring a small,
 non-sensitive calculation they understand and a short CSV of related measurements.
 Include work without requirements or model boundaries. Allow about 40 minutes per

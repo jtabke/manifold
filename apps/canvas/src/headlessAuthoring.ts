@@ -2,7 +2,18 @@ import { bindingReading } from "./regions/indexedBindings.ts";
 /** Scoped synchronous domain operations. The caller supplies lifetime/conflict guards. */
 import * as f from "@manifold/foundation";
 import type { SystemSpec } from "./regions/systemGraph.ts";
-import type { RegionSession, Point } from "./regions/document.ts";
+import type {
+  RegionSession,
+  Point,
+  SizingClosureLoop,
+  SubsystemVariant,
+} from "./regions/document.ts";
+import {
+  instantiateScopedSubsystem,
+  syncScopedInstances,
+  type SubsystemTemplate,
+} from "./regions/scopedInstances.ts";
+import { applyDslPatch } from "./regions/systemDsl.ts";
 import {
   effective,
   mathematical,
@@ -628,6 +639,200 @@ export function createHeadlessEdits(
             { item, port },
           );
         setModelInput(session, item, port, value);
+      });
+    },
+    createWorksheetModel(spec: {
+      name: string;
+      members: string[];
+      inputs: string[];
+      outputs: string[];
+      folded?: boolean;
+      at?: WorksheetPosition;
+    }): string {
+      return run("createWorksheetModel", () => {
+        if (!spec || typeof spec !== "object" || Array.isArray(spec))
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Provide a worksheet model specification",
+          );
+        if (
+          typeof spec.name !== "string" ||
+          !spec.name.trim() ||
+          spec.name.length > 80
+        )
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Choose a model name of 1–80 characters",
+          );
+        if (
+          !Array.isArray(spec.members) ||
+          !Array.isArray(spec.inputs) ||
+          !Array.isArray(spec.outputs)
+        )
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Provide members, inputs, and outputs arrays",
+          );
+        if (
+          spec.at !== undefined &&
+          (!spec.at ||
+            !Number.isFinite(spec.at.x) ||
+            !Number.isFinite(spec.at.y) ||
+            Math.abs(spec.at.x) > 1e6 ||
+            Math.abs(spec.at.y) > 1e6)
+        )
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Choose canvas coordinates within ±1,000,000",
+          );
+        const id = `model-${crypto.randomUUID()}`;
+        session.createWorksheetModel(
+          {
+            id,
+            name: spec.name.trim(),
+            members: [...spec.members],
+            inputs: [...spec.inputs],
+            outputs: [...spec.outputs],
+            ...(spec.folded ? { presentation: { folded: true as const } } : {}),
+          },
+          spec.at ? { x: spec.at.x, y: spec.at.y } : undefined,
+        );
+        return id;
+      });
+    },
+    setModelVariants(
+      modelId: string,
+      variants: SubsystemVariant[],
+      activeVariant?: string,
+    ): void {
+      return run("setModelVariants", () => {
+        if (typeof modelId !== "string" || !modelId.trim())
+          throw new HeadlessError("INVALID_INPUT", "Choose a model ID");
+        if (!Array.isArray(variants))
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Provide an array of subsystem variants",
+          );
+        if (!session.state.models?.some((m) => m.id === modelId))
+          throw new HeadlessError(
+            "ITEM_NOT_FOUND",
+            "Subsystem model not found",
+            { item: modelId },
+          );
+        session.setModelVariants(modelId, variants, activeVariant);
+      });
+    },
+    switchModelVariant(modelId: string, variantId: string): void {
+      return run("switchModelVariant", () => {
+        if (typeof modelId !== "string" || !modelId.trim())
+          throw new HeadlessError("INVALID_INPUT", "Choose a model ID");
+        if (typeof variantId !== "string" || !variantId.trim())
+          throw new HeadlessError("INVALID_INPUT", "Choose a variant ID");
+        const model = session.state.models?.find((m) => m.id === modelId);
+        if (!model)
+          throw new HeadlessError(
+            "ITEM_NOT_FOUND",
+            "Subsystem model not found",
+            { item: modelId },
+          );
+        if (!model.variants?.some((v) => v.id === variantId))
+          throw new HeadlessError(
+            "ITEM_NOT_FOUND",
+            "Subsystem variant not found",
+            { item: variantId },
+          );
+        session.switchModelVariant(modelId, variantId);
+      });
+    },
+    setSizingClosure(
+      loop: Omit<SizingClosureLoop, "id"> & { id?: string },
+    ): string {
+      return run("setSizingClosure", () => {
+        if (!loop || typeof loop !== "object" || Array.isArray(loop))
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Provide a sizing closure loop specification",
+          );
+        return session.setSizingClosure(loop);
+      });
+    },
+    removeSizingClosure(id: string): void {
+      return run("removeSizingClosure", () => {
+        if (typeof id !== "string" || !id.trim())
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Choose a sizing closure ID",
+          );
+        if (!session.state.closures?.some((c) => c.id === id))
+          throw new HeadlessError(
+            "ITEM_NOT_FOUND",
+            "Sizing closure loop not found",
+            { item: id },
+          );
+        session.removeSizingClosure(id);
+      });
+    },
+    instantiateScopedSubsystem(
+      template: SubsystemTemplate,
+      options: {
+        prefix: string;
+        name?: string;
+        bindings?: Record<string, string>;
+        at?: WorksheetPosition;
+        folded?: boolean;
+      },
+    ) {
+      return run("instantiateScopedSubsystem", () => {
+        if (!options || typeof options !== "object" || Array.isArray(options))
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Provide scoped subsystem instantiation options",
+          );
+        if (
+          options.at !== undefined &&
+          (!options.at ||
+            !Number.isFinite(options.at.x) ||
+            !Number.isFinite(options.at.y) ||
+            Math.abs(options.at.x) > 1e6 ||
+            Math.abs(options.at.y) > 1e6)
+        )
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Choose canvas coordinates within ±1,000,000",
+          );
+        return instantiateScopedSubsystem(session, template, {
+          ...options,
+          ...(options.at ? { at: { x: options.at.x, y: options.at.y } } : {}),
+        });
+      });
+    },
+    syncScopedInstances(
+      template: SubsystemTemplate,
+      options?: {
+        instanceIds?: string[];
+        preserveInputOverrides?: boolean;
+      },
+    ) {
+      return run("syncScopedInstances", () => {
+        if (
+          options !== undefined &&
+          (!options || typeof options !== "object" || Array.isArray(options))
+        )
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Provide valid syncScopedInstances options",
+          );
+        return syncScopedInstances(session, template, options);
+      });
+    },
+    applyDslPatch(source: string) {
+      return run("applyDslPatch", () => {
+        if (typeof source !== "string" || !source.trim())
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Provide non-empty System DSL source",
+          );
+        return applyDslPatch(session, source);
       });
     },
   });

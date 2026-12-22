@@ -22,6 +22,8 @@ import {
   type McpScope,
   type McpErrorData,
 } from "./mcpProtocol.ts";
+import { applyDslPatch, exportPageToDsl, SystemDslError } from "./systemDsl.ts";
+import { runUnifiedStudy, type UnifiedStudyRequest } from "./unifiedStudy.ts";
 import type { RegionSession } from "./document.ts";
 import type { WorkspaceEdits } from "./app/workspaceFiles";
 
@@ -71,11 +73,48 @@ type Journal = {
 // This belongs to the live RegionSession, not a socket: reconnecting in the same tab cannot replay an accepted edit.
 // Never silently evict IDs. A full journal rejects new mutations; reload explicitly starts a new recovery lifetime.
 const journals = new WeakMap<RegionSession, Journal>();
-const MAX_OPERATIONS = 256,
+export const DEFAULT_MAX_MCP_OPERATIONS = 2048;
+const MIN_MAX_MCP_OPERATIONS = 1,
+  MAX_MAX_MCP_OPERATIONS = 8192,
   MAX_SIGNATURE_BYTES = 4 * 1024 * 1024,
   MAX_JOBS = 64,
   MAX_ACTIVE_JOBS = 4;
 const CHUNK_SIZE = 128 * 1024;
+const EDIT_TOOLS = [
+  "edit_canvas",
+  "prepare_edit",
+  "apply_proposal",
+  "apply_dsl",
+];
+
+function jsonSafe<T>(value: T): T {
+  if (value === null || typeof value === "boolean" || typeof value === "string")
+    return value;
+  if (typeof value === "number")
+    return (Number.isFinite(value) ? value : null) as T;
+  if (Array.isArray(value))
+    return value.map((item) =>
+      item === undefined ? null : jsonSafe(item),
+    ) as T;
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) out[k] = jsonSafe(v);
+    }
+    return out as T;
+  }
+  return null as T;
+}
+
+function resolveMaxOperations(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_MAX_MCP_OPERATIONS;
+  if (typeof value !== "number" || !Number.isFinite(value))
+    return DEFAULT_MAX_MCP_OPERATIONS;
+  return Math.min(
+    MAX_MAX_MCP_OPERATIONS,
+    Math.max(MIN_MAX_MCP_OPERATIONS, Math.floor(value)),
+  );
+}
 
 export function createMcpCanvas(
   session: RegionSession,
@@ -85,10 +124,12 @@ export function createMcpCanvas(
     scope?: McpScope;
     agent?: string;
     indexedReads?: IndexedCsvReads;
+    maxOperations?: number;
   } = {},
 ) {
   const scope = options.scope ?? "read-only";
   const agent = (options.agent ?? "External agent").slice(0, 80);
+  const maxOperations = resolveMaxOperations(options.maxOperations);
   const ownerId = crypto.randomUUID();
   let journal = journals.get(session);
   if (!journal) {
@@ -174,20 +215,24 @@ export function createMcpCanvas(
   const domainError = (error: unknown, tool: string) =>
     error instanceof McpError
       ? error
-      : error instanceof HeadlessError
+      : error instanceof SystemDslError
         ? new McpError(
-            ["edit_canvas", "prepare_edit", "apply_proposal"].includes(tool) &&
-            ["INVALID_INPUT", "OPERATION_REJECTED"].includes(error.code)
-              ? "INVALID_EDIT"
-              : error.code,
+            "INVALID_EDIT",
             error.message,
+            "Fix the Declarative System DSL syntax or symbol references and retry with a new operationId.",
           )
-        : new McpError(
-            ["edit_canvas", "prepare_edit", "apply_proposal"].includes(tool)
-              ? "INVALID_EDIT"
-              : "OPERATION_REJECTED",
-            mcpErrorData(error).message,
-          );
+        : error instanceof HeadlessError
+          ? new McpError(
+              EDIT_TOOLS.includes(tool) &&
+              ["INVALID_INPUT", "OPERATION_REJECTED"].includes(error.code)
+                ? "INVALID_EDIT"
+                : error.code,
+              error.message,
+            )
+          : new McpError(
+              EDIT_TOOLS.includes(tool) ? "INVALID_EDIT" : "OPERATION_REJECTED",
+              mcpErrorData(error).message,
+            );
   const mutate = async (
     tool: string,
     args: Record<string, unknown>,
@@ -228,7 +273,7 @@ export function createMcpCanvas(
     }
     const bytes = new TextEncoder().encode(signature).byteLength;
     if (
-      state.operations.size >= MAX_OPERATIONS ||
+      state.operations.size >= maxOperations ||
       state.signatureBytes + bytes > MAX_SIGNATURE_BYTES
     )
       throw new McpError(
@@ -423,7 +468,14 @@ export function createMcpCanvas(
           "Ask the human to disconnect and choose the appropriate permission scope; do not change it yourself.",
         );
       const args = raw as Record<string, unknown>;
-      json(raw);
+      try {
+        json(raw);
+      } catch {
+        throw new McpError(
+          "INVALID_ARGUMENTS",
+          "Expected plain JSON tool arguments with finite numbers",
+        );
+      }
       if (JSON.stringify(raw).length > 100_000)
         throw new McpError(
           "INVALID_ARGUMENTS",
@@ -480,6 +532,36 @@ export function createMcpCanvas(
                 options.indexedReads,
               );
               return pending ? pending.then(finish) : finish();
+            }
+            if (name === "apply_dsl") {
+              guard(args.expectedDocumentId);
+              const extraKeys = Object.keys(args).filter(
+                (key) =>
+                  ![
+                    "operationId",
+                    "expectedSessionId",
+                    "expectedDocumentId",
+                    "source",
+                  ].includes(key),
+              );
+              if (extraKeys.length > 0)
+                throw new McpError(
+                  "INVALID_ARGUMENTS",
+                  `Unexpected arguments for apply_dsl: ${extraKeys.join(", ")}`,
+                );
+              if (typeof args.source !== "string" || !args.source.trim())
+                throw new McpError(
+                  "INVALID_ARGUMENTS",
+                  "apply_dsl requires a non-empty Declarative System DSL source string",
+                );
+              const patched = applyDslPatch(session, args.source);
+              return {
+                documentId: session.document.id,
+                updated: patched.updated,
+                added: patched.added,
+                unchanged: patched.unchanged,
+                symbols: patched.symbols,
+              };
             }
             if (name === "compute" || name === "start_compute")
               return startJob(args);
@@ -581,6 +663,82 @@ export function createMcpCanvas(
             ? summarizeWorkspace(workspace)
             : inspectWorkspace(workspace);
         if (name === "validate") return validateWorkspace(workspace);
+        if (name === "run_study") {
+          const extraKeys = Object.keys(args).filter((k) => k !== "request");
+          if (extraKeys.length > 0)
+            throw new McpError(
+              "INVALID_ARGUMENTS",
+              `Unexpected arguments for run_study: ${extraKeys.join(", ")}`,
+            );
+          if (
+            args.request !== undefined &&
+            (!args.request ||
+              typeof args.request !== "object" ||
+              Array.isArray(args.request))
+          )
+            throw new McpError(
+              "INVALID_ARGUMENTS",
+              "run_study request must be an object",
+            );
+          try {
+            const study = runUnifiedStudy(
+              session.state,
+              (args.request as UnifiedStudyRequest | undefined) ?? {
+                gates: true,
+              },
+            );
+            return {
+              documentId: session.document.id,
+              study: jsonSafe(study),
+            };
+          } catch (error) {
+            throw error instanceof McpError
+              ? error
+              : new McpError(
+                  "INVALID_ARGUMENTS",
+                  mcpErrorData(error).message,
+                  "Inspect workspace symbols with inspect_workspace or export_dsl and correct the study request.",
+                );
+          }
+        }
+        if (name === "export_dsl") {
+          const extraKeys = Object.keys(args).filter(
+            (k) => k !== "includeIds" && k !== "includeLayout",
+          );
+          if (extraKeys.length > 0)
+            throw new McpError(
+              "INVALID_ARGUMENTS",
+              `Unexpected arguments for export_dsl: ${extraKeys.join(", ")}`,
+            );
+          if (
+            args.includeIds !== undefined &&
+            typeof args.includeIds !== "boolean"
+          )
+            throw new McpError(
+              "INVALID_ARGUMENTS",
+              "export_dsl includeIds must be a boolean",
+            );
+          if (
+            args.includeLayout !== undefined &&
+            typeof args.includeLayout !== "boolean"
+          )
+            throw new McpError(
+              "INVALID_ARGUMENTS",
+              "export_dsl includeLayout must be a boolean",
+            );
+          const dsl = exportPageToDsl(session.state, {
+            ...(args.includeIds !== undefined
+              ? { includeIds: args.includeIds }
+              : {}),
+            ...(args.includeLayout !== undefined
+              ? { includeLayout: args.includeLayout }
+              : {}),
+          });
+          return {
+            documentId: session.document.id,
+            dsl,
+          };
+        }
         if (name === "export_workspace") {
           draftGuard();
           guard(args.expectedDocumentId);

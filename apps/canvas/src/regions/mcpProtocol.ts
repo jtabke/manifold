@@ -37,6 +37,7 @@ export function mcpErrorData(
 export const MCP_MUTATIONS = [
   "edit_canvas",
   "apply_proposal",
+  "apply_dsl",
   "undo",
   "redo",
   "compute",
@@ -46,7 +47,11 @@ export const MCP_MUTATIONS = [
 export function mcpAllowed(scope: McpScope, tool: string) {
   if (["compute", "start_compute", "cancel_compute"].includes(tool))
     return scope === "full-control";
-  if (["edit_canvas", "apply_proposal", "undo", "redo"].includes(tool))
+  if (
+    ["edit_canvas", "apply_proposal", "apply_dsl", "undo", "redo"].includes(
+      tool,
+    )
+  )
     return scope === "edit" || scope === "full-control";
   if (tool === "prepare_edit") return scope !== "read-only";
   return true;

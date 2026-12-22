@@ -6,7 +6,15 @@ import {
   type ModelDefinition,
   type ProjectionResult,
 } from "@manifold/foundation";
-import type { HeadlessWorkspace, ModelSource } from "./headless.ts";
+import type {
+  ExportDslOptions,
+  HeadlessWorkspace,
+  ModelSource,
+  SubsystemTemplate,
+  SubsystemVariant,
+  UnifiedStudyRequest,
+} from "./headless.ts";
+import { MAX_DSL_BYTES } from "./regions/systemDsl.ts";
 import {
   resolveArchitectureRoutes,
   resolveSystemSpec,
@@ -97,6 +105,77 @@ const canvasCoordinate = { type: "number", minimum: -1e6, maximum: 1e6 };
 const canvasPoint = {
   ...position,
   properties: { x: canvasCoordinate, y: canvasCoordinate },
+};
+const templateSymbol = {
+  type: "string",
+  pattern: "^[A-Za-z][A-Za-z0-9_]{0,59}$",
+};
+const subsystemVariantSchema = {
+  type: "object",
+  properties: {
+    id: { ...string, maxLength: 99 },
+    name: { ...string, maxLength: 80 },
+    description: { type: "string", maxLength: 200 },
+    equations: {
+      type: "object",
+      additionalProperties: text,
+      minProperties: 1,
+    },
+  },
+  required: ["id", "name", "equations"],
+  additionalProperties: false,
+};
+const subsystemTemplateSchema = {
+  type: "object",
+  properties: {
+    id: { ...string, maxLength: 200 },
+    name: { ...string, maxLength: 80 },
+    description: { type: "string", maxLength: 500 },
+    inputs: {
+      type: "array",
+      maxItems: 32,
+      items: {
+        type: "object",
+        properties: {
+          symbol: templateSymbol,
+          defaultText: text,
+          displayUnit: { ...string, maxLength: 60 },
+          label: { ...string, maxLength: 80 },
+        },
+        required: ["symbol", "defaultText"],
+        additionalProperties: false,
+      },
+    },
+    equations: {
+      type: "array",
+      maxItems: 32,
+      items: {
+        type: "object",
+        properties: {
+          symbol: templateSymbol,
+          text,
+          displayUnit: { ...string, maxLength: 60 },
+          label: { ...string, maxLength: 80 },
+        },
+        required: ["symbol", "text"],
+        additionalProperties: false,
+      },
+    },
+    outputs: {
+      type: "array",
+      minItems: 1,
+      maxItems: 32,
+      items: templateSymbol,
+      uniqueItems: true,
+    },
+    variants: {
+      type: "array",
+      maxItems: 12,
+      items: subsystemVariantSchema,
+    },
+  },
+  required: ["id", "name", "inputs", "equations", "outputs"],
+  additionalProperties: false,
 };
 const operations = {
   createEquation: { text, as: alias, at: position },
@@ -194,6 +273,59 @@ const operations = {
     input: string,
     value: { type: "number", minimum: -1e12, maximum: 1e12 },
   },
+  createWorksheetModel: {
+    name: { ...string, maxLength: 80 },
+    members: { type: "array", items: string, minItems: 1, uniqueItems: true },
+    inputs: { type: "array", items: string, uniqueItems: true },
+    outputs: { type: "array", items: string, uniqueItems: true },
+    folded: { type: "boolean" },
+    at: canvasPoint,
+    as: alias,
+  },
+  setModelVariants: {
+    model: string,
+    variants: {
+      type: "array",
+      maxItems: 12,
+      items: subsystemVariantSchema,
+    },
+    activeVariant: string,
+  },
+  switchModelVariant: {
+    model: string,
+    variant: string,
+  },
+  setSizingClosure: {
+    id: string,
+    name: { ...string, maxLength: 120 },
+    inputId: string,
+    targetId: string,
+    tolerance: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+    maxIterations: { type: "integer", minimum: 1, maximum: 40 },
+    damping: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+    enabled: { type: "boolean" },
+    as: alias,
+  },
+  removeSizingClosure: {
+    id: string,
+  },
+  instantiateScopedSubsystem: {
+    template: subsystemTemplateSchema,
+    prefix: { ...string, pattern: "^[A-Za-z][A-Za-z0-9_]{0,30}$" },
+    name: { ...string, maxLength: 80 },
+    bindings: { type: "object", additionalProperties: string },
+    at: canvasPoint,
+    folded: { type: "boolean" },
+    as: alias,
+  },
+  syncScopedInstances: {
+    template: subsystemTemplateSchema,
+    instanceIds: { type: "array", items: string, uniqueItems: true },
+    preserveInputOverrides: { type: "boolean" },
+  },
+  applyDslPatch: {
+    source: { ...string, maxLength: MAX_DSL_BYTES },
+  },
 } as const;
 const required = {
   createEquation: ["text"],
@@ -221,6 +353,14 @@ const required = {
   createReusableModel: ["name", "source", "at"],
   insertWorksheetComponent: ["instance", "revision", "prefix"],
   setModelInput: ["model", "input", "value"],
+  createWorksheetModel: ["name", "members", "inputs", "outputs"],
+  setModelVariants: ["model", "variants"],
+  switchModelVariant: ["model", "variant"],
+  setSizingClosure: ["inputId", "targetId"],
+  removeSizingClosure: ["id"],
+  instantiateScopedSubsystem: ["template", "prefix"],
+  syncScopedInstances: ["template"],
+  applyDslPatch: ["source"],
 } as const;
 
 export function agentCapabilities() {
@@ -235,6 +375,8 @@ export function agentCapabilities() {
       "worksheet-components",
       "architecture",
       "design-space",
+      "study",
+      "dsl",
       "models",
       "model",
       "edit",
@@ -243,6 +385,13 @@ export function agentCapabilities() {
       "compute",
     ],
     discovery: {
+      study:
+        "Use study FILE [--request FILE] (defaults to {gates:true}) or studyWorkspace(workspace, request) to run composable multi-domain studies: gates, levers, solve, closures, pareto, yield, bom, and variants. All ID fields accept @symbol, @subsystem.symbol, bare symbol names, or raw region IDs.",
+      dsl: "Use dsl FILE --export [--include-ids] [--include-layout] or exportWorkspaceDsl(workspace, options) to export deterministic Git-diffable System DSL, dsl --from-dsl FILE --output FILE (createWorkspaceFromDsl) to build a new workspace, and dsl FILE --patch FILE --output FILE or the applyDslPatch edit operation to patch an existing workspace atomically.",
+      scopedInstances:
+        "Use instantiateScopedSubsystem {template,prefix,name?,bindings?,at?,folded?,as?} to stamp definition-linked prefixed subsystems (binding $alias.inputs.PORT and $alias.outputs.PORT), syncScopedInstances {template,instanceIds?,preserveInputOverrides?} to propagate template updates while preserving overrides/bindings/variants, workspace.scopedInstances(definitionId?) to inspect revision and drift status, plus createWorksheetModel, setModelVariants, switchModelVariant, setSizingClosure and removeSizingClosure.",
+      symbolAddressing:
+        "In editWorkspace ID fields and study requests, @symbol and @subsystem.symbol resolve strictly against live worksheet symbols (rejecting unknown or ambiguous symbols with INVALID_INPUT) alongside $alias references and raw IDs.",
       liveViews:
         liveViewHelp +
         " Inspect design-space FILE designViews for space and search panels, and worksheet FILE liveViews for all views. Use createLiveView {view,at?,scope?,as?} or replace the complete view including selection with setLiveView {id,view}. Use preserveSelection:true and omit view.selection to retain the current selection. Read problems[].discoveries for status, view and live. Replay a saved entry with --problem ID --live FILE --discovery or use --live-options for a worksheet seed. Repair missing or unavailable sources before replay. " +
@@ -392,6 +541,175 @@ function keys(value: Record<string, unknown>, allowed: readonly string[]) {
   if (Object.keys(value).some((key) => !allowed.includes(key)))
     invalid("Unknown field in edit payload");
 }
+function jsonSafe<T>(value: T): T {
+  if (value === null || typeof value === "boolean" || typeof value === "string")
+    return value;
+  if (typeof value === "number")
+    return (Number.isFinite(value) ? value : null) as T;
+  if (Array.isArray(value))
+    return value.map((item) =>
+      item === undefined ? null : jsonSafe(item),
+    ) as T;
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) out[k] = jsonSafe(v);
+    }
+    return out as T;
+  }
+  return null as T;
+}
+function resolveModelVariants(
+  raw: unknown,
+  resolveRef: (value: string) => string,
+): SubsystemVariant[] {
+  if (!Array.isArray(raw) || raw.length > 12)
+    invalid("Expected an array of at most 12 subsystem variants");
+  return raw.map((item) => {
+    const v = record(item);
+    keys(v, ["id", "name", "description", "equations"]);
+    if (typeof v.id !== "string" || !v.id.trim() || v.id.length > 99)
+      invalid("Each variant requires a non-empty id up to 99 characters");
+    if (typeof v.name !== "string" || !v.name.trim() || v.name.length > 80)
+      invalid("Each variant requires a name of 1–80 characters");
+    if (
+      v.description !== undefined &&
+      (typeof v.description !== "string" || v.description.length > 200)
+    )
+      invalid("Variant description must be a string up to 200 characters");
+    const rawEqs = record(v.equations);
+    const entries = Object.entries(rawEqs);
+    if (!entries.length)
+      invalid(`Variant "${v.id}" must define at least one equation`);
+    const equations: Record<string, string> = {};
+    for (const [rawRegion, eqText] of entries) {
+      if (!rawRegion.trim())
+        invalid("Variant equation target must be nonempty");
+      if (typeof eqText !== "string" || !eqText.trim() || eqText.length > 5000)
+        invalid(
+          "Variant equation text must be nonempty within 5,000 characters",
+        );
+      const regionId = resolveRef(rawRegion);
+      if (Object.hasOwn(equations, regionId))
+        invalid(`Duplicate equation target "${regionId}" in variant "${v.id}"`);
+      equations[regionId] = eqText;
+    }
+    return {
+      id: v.id,
+      name: v.name,
+      ...(v.description !== undefined
+        ? { description: v.description as string }
+        : {}),
+      equations,
+    };
+  });
+}
+function validateSubsystemTemplate(raw: unknown): SubsystemTemplate {
+  const t = record(raw);
+  keys(t, [
+    "id",
+    "name",
+    "description",
+    "inputs",
+    "equations",
+    "outputs",
+    "variants",
+  ]);
+  if (typeof t.id !== "string" || !t.id.trim() || t.id.length > 200)
+    invalid("Subsystem template requires a non-empty id up to 200 characters");
+  if (typeof t.name !== "string" || !t.name.trim() || t.name.length > 80)
+    invalid("Subsystem template requires a name of 1–80 characters");
+  if (
+    t.description !== undefined &&
+    (typeof t.description !== "string" || t.description.length > 500)
+  )
+    invalid("Subsystem template description must be up to 500 characters");
+  if (!Array.isArray(t.inputs) || !Array.isArray(t.equations))
+    invalid("Subsystem template requires inputs and equations arrays");
+  const inputs = t.inputs.map((item) => {
+    const inp = record(item);
+    keys(inp, ["symbol", "defaultText", "displayUnit", "label"]);
+    if (typeof inp.symbol !== "string" || !inp.symbol.trim())
+      invalid("Template input requires a symbol");
+    if (
+      typeof inp.defaultText !== "string" ||
+      !inp.defaultText.trim() ||
+      inp.defaultText.length > 5000
+    )
+      invalid("Template input requires non-empty defaultText");
+    if (
+      inp.displayUnit !== undefined &&
+      (typeof inp.displayUnit !== "string" ||
+        !inp.displayUnit.trim() ||
+        inp.displayUnit.length > 60)
+    )
+      invalid("Template input displayUnit must be 1–60 characters");
+    if (
+      inp.label !== undefined &&
+      (typeof inp.label !== "string" ||
+        !inp.label.trim() ||
+        inp.label.length > 80)
+    )
+      invalid("Template input label must be 1–80 characters");
+    return {
+      symbol: inp.symbol,
+      defaultText: inp.defaultText,
+      ...(inp.displayUnit !== undefined
+        ? { displayUnit: inp.displayUnit as string }
+        : {}),
+      ...(inp.label !== undefined ? { label: inp.label as string } : {}),
+    };
+  });
+  const equations = t.equations.map((item) => {
+    const eq = record(item);
+    keys(eq, ["symbol", "text", "displayUnit", "label"]);
+    if (typeof eq.symbol !== "string" || !eq.symbol.trim())
+      invalid("Template equation requires a symbol");
+    if (typeof eq.text !== "string" || !eq.text.trim() || eq.text.length > 5000)
+      invalid("Template equation requires non-empty text");
+    if (
+      eq.displayUnit !== undefined &&
+      (typeof eq.displayUnit !== "string" ||
+        !eq.displayUnit.trim() ||
+        eq.displayUnit.length > 60)
+    )
+      invalid("Template equation displayUnit must be 1–60 characters");
+    if (
+      eq.label !== undefined &&
+      (typeof eq.label !== "string" || !eq.label.trim() || eq.label.length > 80)
+    )
+      invalid("Template equation label must be 1–80 characters");
+    return {
+      symbol: eq.symbol,
+      text: eq.text,
+      ...(eq.displayUnit !== undefined
+        ? { displayUnit: eq.displayUnit as string }
+        : {}),
+      ...(eq.label !== undefined ? { label: eq.label as string } : {}),
+    };
+  });
+  if (
+    !Array.isArray(t.outputs) ||
+    !t.outputs.length ||
+    t.outputs.some((o) => typeof o !== "string" || !o.trim())
+  )
+    invalid("Subsystem template requires at least one output symbol");
+  let variants: SubsystemTemplate["variants"];
+  if (t.variants !== undefined) {
+    variants = resolveModelVariants(t.variants, (sym) => sym);
+  }
+  return {
+    id: t.id,
+    name: t.name,
+    ...(t.description !== undefined
+      ? { description: t.description as string }
+      : {}),
+    inputs,
+    equations,
+    outputs: [...(t.outputs as string[])],
+    ...(variants !== undefined ? { variants } : {}),
+  };
+}
 
 /** Untrusted JSON enters here. Every operation publishes through the existing transaction. */
 export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
@@ -414,10 +732,13 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
   const aliases = workspace.transaction(batch.expectedDocumentId, (editor) => {
     const aliases: Record<string, string> = Object.create(null);
     const target = (value: string) => {
-      if (!value.startsWith("$")) return value;
-      return (
-        aliases[value.slice(1)] ?? invalid(`Unknown or forward alias: ${value}`)
-      );
+      if (value.startsWith("$"))
+        return (
+          aliases[value.slice(1)] ??
+          invalid(`Unknown or forward alias: ${value}`)
+        );
+      if (value.startsWith("@")) return editor.resolveSymbolStrict(value);
+      return value;
     };
     for (const raw of batch.edits as unknown[]) {
       const edit = record(raw);
@@ -440,9 +761,14 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             Math.abs(value) > 1e12
           )
             invalid("Expected a finite input within ±1e12");
-        } else if (field === "preserveSelection") {
+        } else if (
+          field === "preserveSelection" ||
+          field === "preserveInputOverrides" ||
+          field === "folded" ||
+          field === "enabled"
+        ) {
           if (typeof value !== "boolean")
-            invalid("Expected a boolean preserveSelection flag.");
+            invalid(`Expected a boolean ${field} flag.`);
         } else if (field === "index") {
           if (
             typeof value !== "number" ||
@@ -450,16 +776,57 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             value < 0
           )
             invalid("Expected a nonnegative grid index");
-        } else if (field === "extraOutputs" || field === "readings") {
+        } else if (field === "maxIterations") {
+          if (
+            typeof value !== "number" ||
+            !Number.isSafeInteger(value) ||
+            value < 1 ||
+            value > 40
+          )
+            invalid("Expected maxIterations to be an integer between 1 and 40");
+        } else if (field === "tolerance" || field === "damping") {
+          if (
+            typeof value !== "number" ||
+            !Number.isFinite(value) ||
+            value <= 0 ||
+            value > 1
+          )
+            invalid(`Expected ${field} to be a finite number in (0, 1]`);
+        } else if (
+          field === "extraOutputs" ||
+          field === "readings" ||
+          field === "outputs" ||
+          field === "instanceIds"
+        ) {
           if (
             !Array.isArray(value) ||
             value.some((v) => typeof v !== "string" || !v.length)
           )
-            invalid("Expected worksheet output IDs");
-        } else if (field === "source" || field === "spec") {
+            invalid(`Expected an array of nonempty IDs for ${field}`);
+        } else if (field === "members") {
+          if (
+            !Array.isArray(value) ||
+            !value.length ||
+            value.some((v) => typeof v !== "string" || !v.length)
+          )
+            invalid("Expected a non-empty array of member IDs");
+        } else if (field === "inputs" && operation === "createWorksheetModel") {
+          if (
+            !Array.isArray(value) ||
+            value.some((v) => typeof v !== "string" || !v.length)
+          )
+            invalid("Expected an array of input region IDs");
+        } else if (field === "source" && operation === "applyDslPatch") {
+          if (typeof value !== "string" || !value.trim())
+            invalid("Expected non-empty System DSL source");
+        } else if (
+          field === "source" ||
+          field === "spec" ||
+          field === "template"
+        ) {
           record(value);
-        } else if (field === "routes") {
-          if (!Array.isArray(value)) invalid("Expected architecture routes.");
+        } else if (field === "routes" || field === "variants") {
+          if (!Array.isArray(value)) invalid(`Expected an array for ${field}.`);
         } else if (field === "bindings") {
           if (
             Object.values(record(value)).some(
@@ -697,6 +1064,98 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
             edit.value as number,
           );
           break;
+        case "createWorksheetModel":
+          created = editor.createWorksheetModel({
+            name: edit.name as string,
+            members: (edit.members as string[]).map(target),
+            inputs: (edit.inputs as string[]).map(target),
+            outputs: (edit.outputs as string[]).map(target),
+            ...(edit.folded !== undefined
+              ? { folded: edit.folded as boolean }
+              : {}),
+            ...(at ? { at } : {}),
+          });
+          break;
+        case "setModelVariants":
+          editor.setModelVariants(
+            target(edit.model as string),
+            resolveModelVariants(edit.variants, target),
+            edit.activeVariant as string | undefined,
+          );
+          break;
+        case "switchModelVariant":
+          editor.switchModelVariant(
+            target(edit.model as string),
+            edit.variant as string,
+          );
+          break;
+        case "setSizingClosure":
+          created = editor.setSizingClosure({
+            ...(edit.id !== undefined ? { id: target(edit.id as string) } : {}),
+            ...(edit.name !== undefined ? { name: edit.name as string } : {}),
+            inputId: target(edit.inputId as string),
+            targetId: target(edit.targetId as string),
+            ...(edit.tolerance !== undefined
+              ? { tolerance: edit.tolerance as number }
+              : {}),
+            ...(edit.maxIterations !== undefined
+              ? { maxIterations: edit.maxIterations as number }
+              : {}),
+            ...(edit.damping !== undefined
+              ? { damping: edit.damping as number }
+              : {}),
+            ...(edit.enabled !== undefined
+              ? { enabled: edit.enabled as boolean }
+              : {}),
+          });
+          break;
+        case "removeSizingClosure":
+          editor.removeSizingClosure(target(edit.id as string));
+          break;
+        case "instantiateScopedSubsystem": {
+          const placed = editor.instantiateScopedSubsystem(
+            validateSubsystemTemplate(edit.template),
+            {
+              prefix: edit.prefix as string,
+              ...(edit.name !== undefined ? { name: edit.name as string } : {}),
+              ...(edit.bindings !== undefined && {
+                bindings: Object.fromEntries(
+                  Object.entries(edit.bindings as Record<string, string>).map(
+                    ([port, source]) => [port, target(source)],
+                  ),
+                ),
+              }),
+              ...(at && { at }),
+              ...(edit.folded !== undefined
+                ? { folded: edit.folded as boolean }
+                : {}),
+            },
+          );
+          created = placed.modelId;
+          if (edit.as)
+            for (const kind of ["inputs", "outputs"] as const)
+              for (const [port, id] of Object.entries(placed[kind]))
+                aliases[`${edit.as}.${kind}.${port}`] = id;
+          break;
+        }
+        case "syncScopedInstances":
+          editor.syncScopedInstances(validateSubsystemTemplate(edit.template), {
+            ...(edit.instanceIds !== undefined
+              ? {
+                  instanceIds: (edit.instanceIds as string[]).map(target),
+                }
+              : {}),
+            ...(edit.preserveInputOverrides !== undefined
+              ? {
+                  preserveInputOverrides:
+                    edit.preserveInputOverrides as boolean,
+                }
+              : {}),
+          });
+          break;
+        case "applyDslPatch":
+          editor.applyDslPatch(edit.source as string);
+          break;
       }
       if (created && edit.as) aliases[edit.as as string] = created;
     }
@@ -706,6 +1165,60 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
     protocolVersion: AGENT_PROTOCOL_VERSION,
     documentId: workspace.read().id,
     aliases: { ...aliases },
+  });
+}
+
+/** Run a composable multi-domain study and return a frozen, JSON-safe payload. */
+export function studyWorkspace(
+  workspace: HeadlessWorkspace,
+  request?: unknown,
+) {
+  if (request !== undefined) {
+    try {
+      json(request);
+    } catch {
+      invalid("Expected a plain JSON study request with finite numbers");
+    }
+    record(request);
+  }
+  const result = workspace.study(request as UnifiedStudyRequest | undefined);
+  return freeze({
+    protocolVersion: AGENT_PROTOCOL_VERSION,
+    documentId: workspace.read().id,
+    ...jsonSafe(result),
+  });
+}
+
+/** Export a workspace as deterministic System DSL inside a frozen JSON-safe payload. */
+export function exportWorkspaceDsl(
+  workspace: HeadlessWorkspace,
+  options?: { includeIds?: boolean; includeLayout?: boolean },
+) {
+  let opts: ExportDslOptions | undefined;
+  if (options !== undefined) {
+    const obj = record(options);
+    keys(obj, ["includeIds", "includeLayout"]);
+    if (obj.includeIds !== undefined && typeof obj.includeIds !== "boolean")
+      invalid("Expected a boolean includeIds option");
+    if (
+      obj.includeLayout !== undefined &&
+      typeof obj.includeLayout !== "boolean"
+    )
+      invalid("Expected a boolean includeLayout option");
+    opts = {
+      ...(obj.includeIds !== undefined
+        ? { includeIds: obj.includeIds as boolean }
+        : {}),
+      ...(obj.includeLayout !== undefined
+        ? { includeLayout: obj.includeLayout as boolean }
+        : {}),
+    };
+  }
+  const dsl = workspace.exportDsl(opts);
+  return freeze({
+    protocolVersion: AGENT_PROTOCOL_VERSION,
+    documentId: workspace.read().id,
+    dsl,
   });
 }
 

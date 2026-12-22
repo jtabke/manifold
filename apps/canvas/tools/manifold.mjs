@@ -36,6 +36,11 @@ Usage: manifold <command> [workspace.json] [options]
                                        Test changes to bounds or active deviations across all cases
   design-space FILE --problem ID --adaptive N [--stress] --levers [--lever-options FILE]
                                        Try additional worksheet inputs against saved goal limits
+  study FILE [--request FILE]          Run unified multi-domain study (defaults to {gates:true})
+  dsl FILE --export [--include-ids] [--include-layout]
+                                       Export workspace to deterministic Declarative System DSL
+  dsl --from-dsl FILE --output FILE    Build a new native workspace from a System DSL file
+  dsl FILE --patch FILE --output FILE  Patch a workspace from a System DSL file into a new candidate
   models FILE [--compact]              Discover models and public ports/requests
   model FILE --model ID [--compact]    Inspect one discovered model
   edit FILE --changes FILE --output FILE  Apply an atomic JSON edit batch
@@ -104,6 +109,15 @@ function parse(args) {
     ],
     models: ["compact"],
     model: ["model", "compact"],
+    study: ["request"],
+    dsl: [
+      "export",
+      "include-ids",
+      "include-layout",
+      "from-dsl",
+      "patch",
+      "output",
+    ],
     edit: ["changes", "output"],
     validate: ["strict"],
     diff: [],
@@ -136,6 +150,9 @@ function parse(args) {
         "discovery",
         "understand",
         "combination-options",
+        "export",
+        "include-ids",
+        "include-layout",
       ].includes(name)
     )
       options[name] = true;
@@ -145,11 +162,29 @@ function parse(args) {
       options[name] = rest[++i];
     }
   }
-  const count = ["capabilities", "create"].includes(command)
-    ? 0
-    : command === "diff"
-      ? 2
-      : 1;
+  if (command === "dsl") {
+    const modes = ["export", "from-dsl", "patch"].filter((key) => options[key]);
+    if (modes.length !== 1)
+      fail(
+        "dsl requires exactly one of --export, --from-dsl FILE, or --patch FILE",
+      );
+    if (options.export && options.output)
+      fail("dsl --export does not accept --output");
+    if (
+      !options.export &&
+      (options["include-ids"] || options["include-layout"])
+    )
+      fail("--include-ids and --include-layout require --export");
+    if ((options["from-dsl"] || options.patch) && !options.output)
+      fail("Missing --output");
+  }
+  const count =
+    ["capabilities", "create"].includes(command) ||
+    (command === "dsl" && options["from-dsl"])
+      ? 0
+      : command === "diff"
+        ? 2
+        : 1;
   if (paths.length !== count)
     fail(`${command} expects ${count} workspace path(s)`);
   const required = {
@@ -368,13 +403,20 @@ async function main() {
     if (options.output) await absent(resolve(options.output));
     const [
       { MAX_CANVAS_FILE_BYTES },
-      { createHeadlessWorkspace, openHeadlessWorkspace, HeadlessError },
+      {
+        createHeadlessWorkspace,
+        createWorkspaceFromDsl,
+        openHeadlessWorkspace,
+        HeadlessError,
+      },
       {
         agentCapabilities,
         inspectWorkspace,
         summarizeWorkspace,
         summarizeWorksheet,
         editWorkspace,
+        studyWorkspace,
+        exportWorkspaceDsl,
         validateWorkspace,
         compareWorkspaces,
       },
@@ -530,6 +572,41 @@ async function main() {
           text = await readBoundedText(path, MAX_CANVAS_FILE_BYTES);
         inputs.push({ path, text });
         data = editWorkspace(workspace, jsonFile(text, path));
+        break;
+      }
+      case "study": {
+        const request = options.request
+          ? await readPlan(options.request)
+          : { gates: true };
+        data = studyWorkspace(workspace, request);
+        break;
+      }
+      case "dsl": {
+        if (options.export) {
+          data = exportWorkspaceDsl(workspace, {
+            ...(options["include-ids"] ? { includeIds: true } : {}),
+            ...(options["include-layout"] ? { includeLayout: true } : {}),
+          });
+        } else if (options["from-dsl"]) {
+          const dslPath = resolve(options["from-dsl"]);
+          const dslText = await readBoundedText(dslPath, MAX_CANVAS_FILE_BYTES);
+          inputs.push({ path: dslPath, text: dslText });
+          const created = createWorkspaceFromDsl(dslText);
+          owners.push(created);
+          data = inspectWorkspace(created);
+        } else if (options.patch) {
+          const patchPath = resolve(options.patch);
+          const patchText = await readBoundedText(
+            patchPath,
+            MAX_CANVAS_FILE_BYTES,
+          );
+          inputs.push({ path: patchPath, text: patchText });
+          const patch = workspace.applyDslPatch(patchText, workspace.read().id);
+          data = {
+            documentId: workspace.read().id,
+            patch,
+          };
+        }
         break;
       }
       case "validate":

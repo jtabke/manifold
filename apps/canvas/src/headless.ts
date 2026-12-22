@@ -1,6 +1,83 @@
 /** Programmatic canvas host. No DOM, browser persistence, or implicit network transport. */
 import * as f from "@manifold/foundation";
-import { RegionSession } from "./regions/document.ts";
+import {
+  RegionSession,
+  type SizingClosureLoop,
+  type SubsystemVariant,
+} from "./regions/document.ts";
+export type {
+  SizingClosureLoop,
+  SubsystemVariant,
+} from "./regions/document.ts";
+import {
+  runUnifiedStudy,
+  type UnifiedStudyRequest,
+  type UnifiedStudyResult,
+} from "./regions/unifiedStudy.ts";
+export type {
+  UnifiedStudyOperation,
+  UnifiedGatesRequest,
+  UnifiedLeversRequest,
+  UnifiedSolveRequest,
+  UnifiedClosureLoopSpec,
+  UnifiedClosuresRequest,
+  UnifiedParetoInputSpec,
+  UnifiedParetoObjectiveSpec,
+  UnifiedParetoRequest,
+  UnifiedParetoCandidate,
+  UnifiedParetoExtreme,
+  UnifiedParetoResult,
+  UnifiedYieldDistributionSpec,
+  UnifiedYieldRequest,
+  UnifiedYieldGateStats,
+  UnifiedYieldFailureWitness,
+  UnifiedYieldResult,
+  UnifiedVariantsRequest,
+  UnifiedVariantRow,
+  UnifiedVariantsResult,
+  UnifiedStudyRequest,
+  UnifiedStudyResult,
+} from "./regions/unifiedStudy.ts";
+import {
+  buildPageFromDsl,
+  exportPageToDsl,
+  resolveSymbolReference,
+  resolveSymbolReferenceStrict,
+  type ExportDslOptions,
+} from "./regions/systemDsl.ts";
+export type {
+  DslDiagnostic,
+  DslNote,
+  DslEquation,
+  DslVariantEquation,
+  DslVariant,
+  DslSubsystem,
+  DslCornerOverride,
+  DslCorner,
+  DslClosure,
+  ParsedSystemDsl,
+  ExportDslOptions,
+  BuildPageFromDslResult,
+  ApplyDslPatchResult,
+} from "./regions/systemDsl.ts";
+import {
+  listScopedInstances,
+  type InstantiateScopedSubsystemOptions,
+  type ScopedInstanceInfo,
+  type SubsystemTemplate,
+  type SyncScopedInstancesOptions,
+} from "./regions/scopedInstances.ts";
+export type {
+  SubsystemTemplateInput,
+  SubsystemTemplateEquation,
+  SubsystemTemplateVariant,
+  SubsystemTemplate,
+  InstantiateScopedSubsystemOptions,
+  InstantiateScopedSubsystemResult,
+  SyncScopedInstancesOptions,
+  SyncScopedInstancesResult,
+  ScopedInstanceInfo,
+} from "./regions/scopedInstances.ts";
 import { archive, decodeWorkspace } from "./regions/artifacts.ts";
 import { canvasSchemas } from "./regions/app/canvasDocument.ts";
 import { exportJsonCanvas } from "./regions/app/jsonCanvasExport.ts";
@@ -53,6 +130,61 @@ import {
   type WorksheetComponentRequest,
 } from "./regions/worksheetComponents.ts";
 export type { WorksheetComponentRequest } from "./regions/worksheetComponents.ts";
+export {
+  MAX_STRUCTURED_DIM,
+  complexQuantity,
+  polarQuantity,
+  fromRealQuantity,
+  cadd,
+  csub,
+  cmul,
+  cdiv,
+  cneg,
+  cconj,
+  cabs,
+  carg,
+  cpow,
+  cparallel,
+  impedanceR,
+  impedanceL,
+  impedanceC,
+  bodeResponse,
+  vectorQuantity,
+  matrixQuantity,
+  vadd,
+  vsub,
+  vscale,
+  vdot,
+  vcross,
+  vnorm,
+  vunit,
+  madd,
+  msub,
+  mscale,
+  mtranspose,
+  mmul,
+  mvec,
+  mdet,
+  minv,
+  mlinsolve,
+  type ComplexQuantity,
+  type VectorQuantity,
+  type MatrixQuantity,
+  type BodePoint,
+} from "./notebook/structuredMath.ts";
+export {
+  EXTERNAL_COMPUTE_PROTOCOL_VERSION,
+  ExternalComputeRegistry,
+  createLocalBuiltinAdapters,
+  createSubprocessPythonExecutor,
+  validateAdapterSpec,
+  validateExternalInputs,
+  validateExternalOutputs,
+  type ExternalPortSpec,
+  type ExternalAdapterSpec,
+  type ExternalComputeRequest,
+  type ExternalComputeReceipt,
+} from "./regions/externalCompute.ts";
 import type { ModelFamily } from "./regions/modelFamilies.ts";
 import {
   createHeadlessEdits,
@@ -216,6 +348,13 @@ export function bindLiveWorkspace(session: RegionSession) {
   return host(session, false);
 }
 
+export type HeadlessTransactionEdits = Readonly<
+  HeadlessEdits & {
+    resolveSymbol(ref: string): string | null;
+    resolveSymbolStrict(ref: string): string;
+  }
+>;
+
 function host(session: RegionSession, ownsSession = true) {
   let closed = false;
   let currentTransaction: { failure?: unknown } | undefined;
@@ -252,7 +391,7 @@ function host(session: RegionSession, ownsSession = true) {
   }
   function transaction<T>(
     expectedDocumentId: string,
-    operation: (edits: HeadlessEdits) => T,
+    operation: (edits: HeadlessTransactionEdits) => T,
   ): T {
     guard(expectedDocumentId);
     const state: { failure?: unknown } = {};
@@ -261,21 +400,46 @@ function host(session: RegionSession, ownsSession = true) {
       return headlessOperation("transaction", () =>
         session.atomic((staged) => {
           let active = true;
-          const edits = createHeadlessEdits(
-            staged,
-            () => {
-              if (!active)
-                throw new HeadlessError(
-                  "OPERATION_REJECTED",
-                  "Transaction editor is closed",
-                  { operation: "transaction" },
+          const txGuard = () => {
+            if (!active)
+              throw new HeadlessError(
+                "OPERATION_REJECTED",
+                "Transaction editor is closed",
+                { operation: "transaction" },
+              );
+            if (state.failure) throw state.failure;
+          };
+          const onFailure = (error: unknown) => {
+            state.failure = error;
+          };
+          const baseEdits = createHeadlessEdits(staged, txGuard, onFailure);
+          const edits: HeadlessTransactionEdits = Object.freeze({
+            ...baseEdits,
+            resolveSymbol(ref: string): string | null {
+              try {
+                txGuard();
+                return headlessOperation("resolveSymbol", () =>
+                  resolveSymbolReference(staged.state, ref),
                 );
-              if (state.failure) throw state.failure;
+              } catch (error) {
+                onFailure(error);
+                throw error;
+              }
             },
-            (error) => {
-              state.failure = error;
+            resolveSymbolStrict(ref: string): string {
+              try {
+                txGuard();
+                return headlessOperation(
+                  "resolveSymbol",
+                  () => resolveSymbolReferenceStrict(staged.state, ref),
+                  "INVALID_INPUT",
+                );
+              } catch (error) {
+                onFailure(error);
+                throw error;
+              }
             },
-          );
+          });
           try {
             const value = operation(edits);
             if (
@@ -614,6 +778,108 @@ function host(session: RegionSession, ownsSession = true) {
       guard(expectedDocumentId);
       edits.setModelInput(item, port, value);
     },
+    createWorksheetModel(
+      spec: {
+        name: string;
+        members: string[];
+        inputs: string[];
+        outputs: string[];
+        folded?: boolean;
+        at?: WorksheetPosition;
+      },
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.createWorksheetModel(spec),
+      );
+    },
+    setModelVariants(
+      modelId: string,
+      variants: SubsystemVariant[],
+      expectedDocumentId: string,
+      activeVariant?: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.setModelVariants(modelId, variants, activeVariant),
+      );
+    },
+    switchModelVariant(
+      modelId: string,
+      variantId: string,
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.switchModelVariant(modelId, variantId),
+      );
+    },
+    setSizingClosure(
+      loop: Omit<SizingClosureLoop, "id"> & { id?: string },
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.setSizingClosure(loop),
+      );
+    },
+    removeSizingClosure(id: string, expectedDocumentId: string) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.removeSizingClosure(id),
+      );
+    },
+    instantiateScopedSubsystem(
+      template: SubsystemTemplate,
+      options: InstantiateScopedSubsystemOptions,
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.instantiateScopedSubsystem(template, options),
+      );
+    },
+    syncScopedInstances(
+      template: SubsystemTemplate,
+      expectedDocumentId: string,
+      options?: SyncScopedInstancesOptions,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.syncScopedInstances(template, options),
+      );
+    },
+    applyDslPatch(source: string, expectedDocumentId: string) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.applyDslPatch(source),
+      );
+    },
+    /** Run composable multi-domain studies (gates, levers, solve, closures, pareto, yield, bom, variants). */
+    study(request?: UnifiedStudyRequest): UnifiedStudyResult {
+      check();
+      return headlessOperation(
+        "study",
+        () => f.freeze(runUnifiedStudy(session.state, request)),
+        "INVALID_INPUT",
+      );
+    },
+    /** Export the current worksheet state to deterministic Declarative System DSL. */
+    exportDsl(options?: ExportDslOptions): string {
+      check();
+      return headlessOperation("exportDsl", () =>
+        exportPageToDsl(session.state, options),
+      );
+    },
+    /** Resolve `@symbol`, `subsystem.symbol`, or raw region IDs to an exact region ID (or null if missing/ambiguous). */
+    resolveSymbol(ref: string): string | null {
+      check();
+      return headlessOperation("resolveSymbol", () =>
+        resolveSymbolReference(session.state, ref),
+      );
+    },
+    /** Inspect definition-linked scoped subsystem instances and optional revision/drift status. */
+    scopedInstances(
+      definitionOrTemplate?: string | SubsystemTemplate,
+    ): readonly ScopedInstanceInfo[] {
+      check();
+      return headlessOperation("scopedInstances", () =>
+        f.freeze(listScopedInstances(session.state, definitionOrTemplate)),
+      );
+    },
     /** Explicit execution; returns the owner's cancellable job and completion promise. */
     compute(target: f.Reference, scope: f.Scope = "baseline") {
       check();
@@ -662,6 +928,42 @@ export function createHeadlessWorkspace(
         artifactExecutor: options.artifactExecutor ?? null,
       }),
     ),
+  );
+}
+
+/** Compile Declarative System DSL source into a live, evaluated HeadlessWorkspace. */
+export function createWorkspaceFromDsl(
+  source: string,
+  options: HeadlessOptions = {},
+): HeadlessWorkspace {
+  return headlessOperation(
+    "createFromDsl",
+    () => {
+      if (typeof source !== "string" || !source.trim()) {
+        throw new HeadlessError(
+          "INVALID_INPUT",
+          "Provide non-empty System DSL source",
+          { operation: "createFromDsl" },
+        );
+      }
+      const { session: built } = buildPageFromDsl(source);
+      try {
+        return host(
+          new RegionSession(
+            built.state,
+            () => [],
+            built.document,
+            [],
+            false,
+            undefined,
+            { artifactExecutor: options.artifactExecutor ?? null },
+          ),
+        );
+      } finally {
+        built.dispose();
+      }
+    },
+    "INVALID_INPUT",
   );
 }
 
