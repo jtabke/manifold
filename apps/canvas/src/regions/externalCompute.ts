@@ -14,22 +14,31 @@
 import { immutable } from "../notebook/immutable.ts";
 import { same, type Dimension, type Quantity } from "../notebook/math.ts";
 import { canonicalUnit, scientificQuantity } from "../notebook/scientific.ts";
-import type { Page } from "./document.ts";
 import {
-  inspectExternalNodeProjection,
-  project,
-  type Projection,
-} from "./worksheetProjection.ts";
+  ADAPTER_ID_PATTERN,
+  MAX_EXTERNAL_PAYLOAD_BYTES,
+  PORT_NAME_PATTERN,
+  canonicalJson,
+} from "./externalComputeNode.ts";
+
+export {
+  MAX_EXTERNAL_PAYLOAD_BYTES,
+  canonicalJson,
+  computeNodeInputKey,
+  evaluateExternalNodeStatus,
+  externalNodeReferences,
+  validateExternalNodeSpec,
+  type ExternalComputeCachedReceipt,
+  type ExternalComputeNodeSpec,
+  type ExternalNodeState,
+  type ExternalNodeStatus,
+} from "./externalComputeNode.ts";
 
 export const EXTERNAL_COMPUTE_PROTOCOL_VERSION = 1 as const;
 export const DEFAULT_EXTERNAL_TIMEOUT_MS = 10_000;
 export const MAX_EXTERNAL_TIMEOUT_MS = 60_000;
 export const DEFAULT_RECEIPT_CACHE_SIZE = 256;
 export const MAX_EXTERNAL_VECTOR_LENGTH = 4096;
-export const MAX_EXTERNAL_PAYLOAD_BYTES = 1_048_576; // 1 MiB
-
-const ADAPTER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const PORT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 export type ExternalPortKind = "scalar" | "vector";
 
@@ -140,36 +149,6 @@ export type ExternalCapabilitiesSnapshot = Readonly<{
   adapters: readonly ExternalAdapterCapability[];
 }>;
 
-export type ExternalComputeCachedReceipt = {
-  requestKey: string;
-  adapterDigest: string;
-  outputs: Record<string, number>; // SI base scalar values
-  executedAt: string;
-  elapsedMs?: number;
-};
-
-export type ExternalComputeNodeSpec = {
-  adapterId: string;
-  adapterVersion: string;
-  inputBindings: Record<string, string>; // portName -> upstream regionId
-  options?: Record<string, unknown>;
-  outputBindings: Record<string, string>; // outputPortName -> target worksheet regionId
-  cachedReceipt?: ExternalComputeCachedReceipt;
-};
-
-export type ExternalNodeState =
-  | "uncomputed"
-  | "current"
-  | "stale"
-  | "unresolved";
-
-export type ExternalNodeStatus = Readonly<{
-  state: ExternalNodeState;
-  currentKey: string;
-  missingInputs: readonly string[];
-  resolvedInputs: Readonly<Record<string, number>>;
-}>;
-
 export type ValidationResult<T> =
   | Readonly<{ ok: true; value: T }>
   | Readonly<{ ok: false; diagnostics: readonly string[] }>;
@@ -190,48 +169,8 @@ type RegisteredEntry = Readonly<{
 }>;
 
 // ---------------------------------------------------------------------------
-// Canonical JSON & SHA-256 content addressing
+// SHA-256 content addressing
 // ---------------------------------------------------------------------------
-
-function normalizeForCanonical(value: unknown, depth = 0): unknown {
-  if (depth > 64) {
-    throw new Error("Canonical JSON nesting limit exceeded");
-  }
-  if (
-    value === null ||
-    typeof value === "boolean" ||
-    typeof value === "string"
-  ) {
-    return value;
-  }
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) {
-      throw new Error("Non-finite number cannot be canonically hashed");
-    }
-    return Object.is(value, -0) ? 0 : value;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => normalizeForCanonical(item, depth + 1));
-  }
-  if (typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    const keys = Object.keys(value as Record<string, unknown>).sort();
-    for (const key of keys) {
-      const entry = (value as Record<string, unknown>)[key];
-      if (entry !== undefined) {
-        out[key] = normalizeForCanonical(entry, depth + 1);
-      }
-    }
-    return out;
-  }
-  throw new Error(
-    `Unsupported value type '${typeof value}' in canonical payload`,
-  );
-}
-
-export function canonicalJson(value: unknown): string {
-  return JSON.stringify(normalizeForCanonical(value));
-}
 
 async function sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
@@ -442,6 +381,49 @@ export function validateAdapterSpec(spec: ExternalAdapterSpec): {
   return { spec: frozenSpec, inputPorts, outputPorts };
 }
 
+function validateVectorPort(
+  role: "Input" | "Output",
+  name: string,
+  raw: unknown,
+  meta: FrozenPortMeta,
+  diagnostics: string[],
+): readonly number[] | undefined {
+  if (!Array.isArray(raw)) {
+    diagnostics.push(`${role} "${name}" must be a numeric vector`);
+    return undefined;
+  }
+  if (raw.length > MAX_EXTERNAL_VECTOR_LENGTH) {
+    diagnostics.push(
+      `${role} vector "${name}" length ${raw.length} exceeds limit ${MAX_EXTERNAL_VECTOR_LENGTH}`,
+    );
+    return undefined;
+  }
+  const clean: number[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const elem = raw[i];
+    if (typeof elem !== "number" || !Number.isFinite(elem)) {
+      diagnostics.push(
+        `${role} vector "${name}[${i}]" must be a finite number`,
+      );
+      return undefined;
+    }
+    if (meta.spec.min !== undefined && elem < meta.spec.min) {
+      diagnostics.push(
+        `${role} vector "${name}[${i}]" value ${elem} is below minimum ${meta.spec.min}`,
+      );
+      return undefined;
+    }
+    if (meta.spec.max !== undefined && elem > meta.spec.max) {
+      diagnostics.push(
+        `${role} vector "${name}[${i}]" value ${elem} exceeds maximum ${meta.spec.max}`,
+      );
+      return undefined;
+    }
+    clean.push(Object.is(elem, -0) ? 0 : elem);
+  }
+  return Object.freeze(clean);
+}
+
 function validateInputsWithMeta(
   inputPorts: ReadonlyMap<string, FrozenPortMeta>,
   inputs: Readonly<Record<string, ExternalComputeValue>>,
@@ -466,44 +448,8 @@ function validateInputsWithMeta(
       continue;
     }
     if (meta.kind === "vector") {
-      if (!Array.isArray(raw)) {
-        diagnostics.push(`Input "${name}" must be a numeric vector`);
-        continue;
-      }
-      if (raw.length > MAX_EXTERNAL_VECTOR_LENGTH) {
-        diagnostics.push(
-          `Input vector "${name}" length ${raw.length} exceeds limit ${MAX_EXTERNAL_VECTOR_LENGTH}`,
-        );
-        continue;
-      }
-      const clean: number[] = [];
-      let valid = true;
-      for (let i = 0; i < raw.length; i++) {
-        const elem = raw[i];
-        if (typeof elem !== "number" || !Number.isFinite(elem)) {
-          diagnostics.push(
-            `Input vector "${name}[${i}]" must be a finite number`,
-          );
-          valid = false;
-          break;
-        }
-        if (meta.spec.min !== undefined && elem < meta.spec.min) {
-          diagnostics.push(
-            `Input vector "${name}[${i}]" value ${elem} is below minimum ${meta.spec.min}`,
-          );
-          valid = false;
-          break;
-        }
-        if (meta.spec.max !== undefined && elem > meta.spec.max) {
-          diagnostics.push(
-            `Input vector "${name}[${i}]" value ${elem} exceeds maximum ${meta.spec.max}`,
-          );
-          valid = false;
-          break;
-        }
-        clean.push(Object.is(elem, -0) ? 0 : elem);
-      }
-      if (valid) normalized[name] = Object.freeze(clean);
+      const vec = validateVectorPort("Input", name, raw, meta, diagnostics);
+      if (vec) normalized[name] = vec;
     } else {
       if (!isQuantity(raw)) {
         diagnostics.push(
@@ -583,44 +529,8 @@ function validateOutputsWithMeta(
       continue;
     }
     if (meta.kind === "vector") {
-      if (!Array.isArray(raw)) {
-        diagnostics.push(`Output "${name}" must be a numeric vector`);
-        continue;
-      }
-      if (raw.length > MAX_EXTERNAL_VECTOR_LENGTH) {
-        diagnostics.push(
-          `Output vector "${name}" length ${raw.length} exceeds limit ${MAX_EXTERNAL_VECTOR_LENGTH}`,
-        );
-        continue;
-      }
-      const clean: number[] = [];
-      let valid = true;
-      for (let i = 0; i < raw.length; i++) {
-        const elem = raw[i];
-        if (typeof elem !== "number" || !Number.isFinite(elem)) {
-          diagnostics.push(
-            `Output vector "${name}[${i}]" must be a finite number`,
-          );
-          valid = false;
-          break;
-        }
-        if (meta.spec.min !== undefined && elem < meta.spec.min) {
-          diagnostics.push(
-            `Output vector "${name}[${i}]" value ${elem} is below minimum ${meta.spec.min}`,
-          );
-          valid = false;
-          break;
-        }
-        if (meta.spec.max !== undefined && elem > meta.spec.max) {
-          diagnostics.push(
-            `Output vector "${name}[${i}]" value ${elem} exceeds maximum ${meta.spec.max}`,
-          );
-          valid = false;
-          break;
-        }
-        clean.push(Object.is(elem, -0) ? 0 : elem);
-      }
-      if (valid) converted[name] = Object.freeze(clean);
+      const vec = validateVectorPort("Output", name, raw, meta, diagnostics);
+      if (vec) converted[name] = vec;
     } else {
       let portValue: number;
       let quantity: Quantity;
@@ -1768,231 +1678,4 @@ export function createSubprocessPythonExecutor(
     probeCapabilities,
     createAdapterRegistrations,
   });
-}
-
-// ---------------------------------------------------------------------------
-// Reactive External Compute Panel helpers (synchronous staleness & validation)
-// ---------------------------------------------------------------------------
-
-const MAX_NODE_BINDINGS = 64;
-
-function isValidNodeId(s: unknown, max = 128): s is string {
-  return (
-    typeof s === "string" &&
-    !!s.trim() &&
-    s.length <= max &&
-    !/[\x00-\x1f\x7f]/.test(s)
-  );
-}
-
-function checkNodeFields(value: unknown, keys: readonly string[], msg: string) {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    Object.keys(value).some((k) => !keys.includes(k))
-  ) {
-    throw Error(msg);
-  }
-}
-
-/** Fast synchronous canonical input signature for a live external compute panel.
- * Runs in <0.1ms without async Web Crypto and NEVER triggers execution. */
-export function computeNodeInputKey(
-  page: Page,
-  spec: ExternalComputeNodeSpec,
-  projection?: Projection,
-): string {
-  const proj = projection ?? project(page);
-  return inspectExternalNodeProjection(proj, spec).currentKey;
-}
-
-/** Evaluates live staleness status of an external compute panel synchronously. */
-export function evaluateExternalNodeStatus(
-  page: Page,
-  spec: ExternalComputeNodeSpec,
-  projection?: Projection,
-): ExternalNodeStatus {
-  const proj = projection ?? project(page);
-  const { missingInputs, resolvedInputs, currentKey } =
-    inspectExternalNodeProjection(proj, spec);
-  let state: ExternalNodeState;
-  if (missingInputs.length > 0) {
-    state = "unresolved";
-  } else if (!spec.cachedReceipt) {
-    state = "uncomputed";
-  } else if (spec.cachedReceipt.requestKey === currentKey) {
-    state = "current";
-  } else {
-    state = "stale";
-  }
-  return Object.freeze({
-    state,
-    currentKey,
-    missingInputs: Object.freeze(missingInputs),
-    resolvedInputs: Object.freeze({ ...resolvedInputs }),
-  });
-}
-
-/** Returns all unique worksheet region IDs referenced by an external compute panel. */
-export function externalNodeReferences(
-  spec: ExternalComputeNodeSpec,
-): string[] {
-  const refs: string[] = [];
-  for (const id of Object.values(spec.inputBindings ?? {})) {
-    if (id) refs.push(id);
-  }
-  for (const id of Object.values(spec.outputBindings ?? {})) {
-    if (id) refs.push(id);
-  }
-  return [...new Set(refs)];
-}
-
-/** Validates an ExternalComputeNodeSpec stored inside a LivePanel (`kind: "external"`). */
-export function validateExternalNodeSpec(
-  page: Page,
-  spec: ExternalComputeNodeSpec,
-  structuralOnly = false,
-): void {
-  checkNodeFields(
-    spec,
-    [
-      "adapterId",
-      "adapterVersion",
-      "inputBindings",
-      "options",
-      "outputBindings",
-      "cachedReceipt",
-    ],
-    "Check the external compute panel fields.",
-  );
-  if (
-    typeof spec.adapterId !== "string" ||
-    !ADAPTER_ID_PATTERN.test(spec.adapterId)
-  ) {
-    throw Error("Choose a valid external compute adapter ID.");
-  }
-  if (!isValidNodeId(spec.adapterVersion, 64)) {
-    throw Error("Choose a valid external compute adapter version.");
-  }
-  if (
-    !spec.inputBindings ||
-    typeof spec.inputBindings !== "object" ||
-    Array.isArray(spec.inputBindings)
-  ) {
-    throw Error("External compute inputBindings must be a port-to-region map.");
-  }
-  if (
-    !spec.outputBindings ||
-    typeof spec.outputBindings !== "object" ||
-    Array.isArray(spec.outputBindings)
-  ) {
-    throw Error(
-      "External compute outputBindings must be a port-to-region map.",
-    );
-  }
-  const inputEntries = Object.entries(spec.inputBindings);
-  const outputEntries = Object.entries(spec.outputBindings);
-  if (
-    inputEntries.length > MAX_NODE_BINDINGS ||
-    outputEntries.length > MAX_NODE_BINDINGS
-  ) {
-    throw Error(
-      `External compute panel supports at most ${MAX_NODE_BINDINGS} bindings per side.`,
-    );
-  }
-
-  const checkBindingEntries = (
-    entries: [string, string][],
-    role: "input" | "output",
-  ) => {
-    for (const [portName, regionId] of entries) {
-      if (!PORT_NAME_PATTERN.test(portName)) {
-        throw Error(
-          `Invalid external compute ${role} port name "${portName}".`,
-        );
-      }
-      if (!isValidNodeId(regionId)) {
-        throw Error(
-          `Invalid worksheet region ID for external compute ${role} port "${portName}".`,
-        );
-      }
-      if (!structuralOnly) {
-        const region = page.regions.find((r) => r.id === regionId);
-        if (!region || region.data || region.liveView) {
-          throw Error(
-            `External compute ${role} port "${portName}" must reference an existing worksheet region.`,
-          );
-        }
-      }
-    }
-  };
-  checkBindingEntries(inputEntries, "input");
-  checkBindingEntries(outputEntries, "output");
-
-  if (spec.options !== undefined) {
-    if (
-      !spec.options ||
-      typeof spec.options !== "object" ||
-      Array.isArray(spec.options)
-    ) {
-      throw Error("External compute options must be a JSON object.");
-    }
-    try {
-      const encoded = canonicalJson(spec.options);
-      if (
-        new TextEncoder().encode(encoded).byteLength >
-        MAX_EXTERNAL_PAYLOAD_BYTES
-      ) {
-        throw Error("External compute options exceed payload size limit.");
-      }
-    } catch (error) {
-      throw Error(
-        `Invalid external compute options: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
-
-  if (spec.cachedReceipt !== undefined) {
-    checkNodeFields(
-      spec.cachedReceipt,
-      ["requestKey", "adapterDigest", "outputs", "executedAt", "elapsedMs"],
-      "Check the external compute cachedReceipt fields.",
-    );
-    const rc = spec.cachedReceipt;
-    if (!isValidNodeId(rc.requestKey, 256)) {
-      throw Error("cachedReceipt.requestKey must be a non-empty string.");
-    }
-    if (!isValidNodeId(rc.adapterDigest, 256)) {
-      throw Error("cachedReceipt.adapterDigest must be a non-empty string.");
-    }
-    if (!isValidNodeId(rc.executedAt, 128)) {
-      throw Error("cachedReceipt.executedAt must be a non-empty timestamp.");
-    }
-    if (
-      rc.elapsedMs !== undefined &&
-      (typeof rc.elapsedMs !== "number" ||
-        !Number.isFinite(rc.elapsedMs) ||
-        rc.elapsedMs < 0)
-    ) {
-      throw Error("cachedReceipt.elapsedMs must be a non-negative number.");
-    }
-    if (
-      !rc.outputs ||
-      typeof rc.outputs !== "object" ||
-      Array.isArray(rc.outputs)
-    ) {
-      throw Error("cachedReceipt.outputs must be a port-to-number map.");
-    }
-    for (const [portName, value] of Object.entries(rc.outputs)) {
-      if (!PORT_NAME_PATTERN.test(portName)) {
-        throw Error(`Invalid cachedReceipt output port "${portName}".`);
-      }
-      if (typeof value !== "number" || !Number.isFinite(value)) {
-        throw Error(
-          `cachedReceipt output "${portName}" must be a finite scalar number.`,
-        );
-      }
-    }
-  }
 }

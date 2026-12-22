@@ -1,6 +1,7 @@
 """Serve the engineering canvas and its bounded Python plot sampler locally."""
 
 import argparse
+import contextlib
 import gzip
 import hashlib
 import json
@@ -17,17 +18,25 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+from artifact_optimizer import BackendUnavailable
 from artifact_sampler import SamplingUnavailable, sample
 from assistant_bridge import AssistantBridge, AssistantUnavailable
-from artifact_optimizer import BackendUnavailable
 from external_compute import (
     MAX_REQUEST_BYTES as EXTERNAL_COMPUTE_MAX_REQUEST_BYTES,
+)
+from external_compute import (
     MAX_RESPONSE_BYTES as EXTERNAL_COMPUTE_MAX_RESPONSE_BYTES,
+)
+from external_compute import (
     PROTOCOL_VERSION as EXTERNAL_COMPUTE_PROTOCOL_VERSION,
+)
+from external_compute import (
     THREAD_ENV as EXTERNAL_COMPUTE_THREAD_ENV,
+)
+from external_compute import (
     list_capabilities as list_external_compute_capabilities,
 )
-from optimizer_transport import OptimizerHost, OptimizerBusy
+from optimizer_transport import OptimizerBusy, OptimizerHost
 
 ROOT = Path(__file__).parent
 
@@ -457,10 +466,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": "Watched DSL parent directory does not exist."}, 500)
                 return
             existing_mode = None
-            try:
+            with contextlib.suppress(FileNotFoundError):
                 existing_mode = target.stat().st_mode & 0o777
-            except FileNotFoundError:
-                pass
             tmp_path: str | None = None
             try:
                 with tempfile.NamedTemporaryFile(
@@ -484,10 +491,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             finally:
                 if tmp_path is not None:
-                    try:
+                    with contextlib.suppress(OSError):
                         os.unlink(tmp_path)
-                    except OSError:
-                        pass
             new_sha = hashlib.sha256(encoded).hexdigest()
             mtime_ms = int(st.st_mtime_ns // 1_000_000)
         self.send_json(

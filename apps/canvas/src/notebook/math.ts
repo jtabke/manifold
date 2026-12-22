@@ -147,6 +147,7 @@ export function expressionBody(
   } catch {
     /* Unmarked prose remains a thought. */
   }
+  return undefined;
 }
 export function parse(
   text: string,

@@ -277,7 +277,7 @@ function fastSyncHash128(text: string): string {
   return `ext1-${hex(h1)}${hex(h2)}${hex(h3)}${hex(h4)}`;
 }
 
-/** Pure, synchronous input signature resolver shared by projection and externalCompute.ts. */
+/** Pure, synchronous input signature resolver shared by projection and externalComputeNode.ts. */
 export function inspectExternalNodeProjection(
   projection: Projection,
   spec: ExternalComputeNodePanelSpec,
