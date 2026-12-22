@@ -123,7 +123,9 @@ import {
 import { CanvasDocument, type CanvasRecovery } from "./app/canvasDocument.ts";
 import {
   createTaskScheduler,
+  freeze,
   type Command,
+  type Document as FoundationDocument,
   type Event as FoundationEvent,
   type Reference,
   type Revision,
@@ -153,7 +155,6 @@ import {
   REGION_STEP,
 } from "./pageLayout.ts";
 export { positions } from "./pageLayout.ts";
-import type { Document as FoundationDocument } from "@manifold/foundation";
 import {
   validateIndexedCsv,
   validateIndexedCsvView,
@@ -200,6 +201,8 @@ import {
 } from "./equationDisplay.ts";
 import { worksheetDisplayUnit } from "./worksheetDisplayUnit.ts";
 import type { NumberFormat } from "../notebook/numberFormat.ts";
+import { MAX_PAGE_REGIONS } from "./resultSnapshot.ts";
+export { MAX_PAGE_REGIONS };
 export type Point = { x: number; y: number };
 export type Region = {
   id: string;
@@ -310,12 +313,27 @@ function combineEvents(
 }
 
 const clone = <T>(value: T): T => structuredClone(value);
-function freeze<T>(value: T): T {
-  if (value && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.values(value).forEach(freeze);
-    Object.freeze(value);
+function assertSynchronous(value: unknown, message: string) {
+  if (value && typeof (value as { then?: unknown }).then === "function") {
+    void Promise.resolve(value).catch(() => {});
+    throw Error(message);
   }
-  return value;
+}
+function assertFinitePosition(at: Point | undefined): asserts at is Point {
+  if (
+    !at ||
+    !Number.isFinite(at.x) ||
+    !Number.isFinite(at.y) ||
+    Math.abs(at.x) + Math.abs(at.y) >= 1e12
+  )
+    throw Error("Choose a finite canvas position.");
+}
+function assertRegionCapacity(count: number, adding = 1) {
+  if (count + adding > MAX_PAGE_REGIONS)
+    throw Error(`This page supports up to ${MAX_PAGE_REGIONS} regions.`);
+}
+function compatibleQuantity(a: Quantity, b: Quantity) {
+  return same(a.dimension, b.dimension) && !!a.absolute === !!b.absolute;
 }
 function markAutomatic(page: Page, ids: Iterable<string>, automatic: boolean) {
   const eligible = new Set(page.autoLayout);
@@ -533,9 +551,7 @@ export class RegionSession {
   applyCommands(commands: readonly Command[], expected = this.document) {
     const changed = this.documentOwner.applyCommands(commands, expected);
     if (changed) {
-      this.future = [];
-      this.past.push({});
-      this.past = this.past.slice(-this.documentOwner.historySize);
+      this.recordHistory();
       this.cursorPage = undefined;
       this.emit();
     }
@@ -561,9 +577,7 @@ export class RegionSession {
   }
   keepPreview(label: string, view: Omit<View, "alternative">) {
     const result = this.documentOwner.keepPreview(label, view);
-    this.future = [];
-    this.past.push({});
-    this.past = this.past.slice(-this.documentOwner.historySize);
+    this.recordHistory();
     this.emit();
     return result;
   }
@@ -615,9 +629,7 @@ export class RegionSession {
   /** Replace the disk-backed snapshot through the existing validated owner. */
   open(recovery: CanvasRecovery) {
     this.documentOwner.open(recovery);
-    this.cursors = [];
-    this.cursorOrigin = undefined;
-    this.cursorPage = undefined;
+    this.clearCursors();
     this.past = [];
     this.future = [];
     this.recent.clear();
@@ -660,10 +672,7 @@ export class RegionSession {
     const expected = this.document;
     return this.withDraft((staged) => {
       const value = operation(staged);
-      if (value && typeof (value as { then?: unknown }).then === "function") {
-        void Promise.resolve(value).catch(() => {});
-        throw Error("Workspace preparations must be synchronous");
-      }
+      assertSynchronous(value, "Workspace preparations must be synchronous");
       return Object.freeze({
         expected,
         commands: staged.documentOwner.stagedCommands(),
@@ -682,20 +691,13 @@ export class RegionSession {
       staged.cursors = this.cursors;
       staged.cursorOrigin = this.cursorOrigin;
       const value = operation(staged);
-      if (value && typeof (value as { then?: unknown }).then === "function") {
-        void Promise.resolve(value).catch(() => {});
-        throw Error("Workspace operations must be synchronous");
-      }
+      assertSynchronous(value, "Workspace operations must be synchronous");
       const changed = this.documentOwner.applyCommands(
         staged.documentOwner.stagedCommands(),
         expected,
         !!undoAttention,
       );
-      if (changed) {
-        this.future = [];
-        this.past.push({ undo: undoAttention });
-        this.past = this.past.slice(-this.documentOwner.historySize);
-      }
+      if (changed) this.recordHistory(undoAttention);
       this.cursors = staged.cursors;
       this.cursorOrigin = staged.cursorOrigin;
       this.cursorPage = undefined;
@@ -861,6 +863,16 @@ export class RegionSession {
     this.version++;
     this.listeners.forEach((listener) => listener(publication));
   }
+  private recordHistory(undo?: () => void) {
+    this.future = [];
+    this.past.push(undo ? { undo } : {});
+    this.past = this.past.slice(-this.documentOwner.historySize);
+  }
+  private clearCursors() {
+    this.cursors = [];
+    this.cursorOrigin = undefined;
+    this.cursorPage = undefined;
+  }
   private apply(
     next: Page,
     evaluate = false,
@@ -890,11 +902,7 @@ export class RegionSession {
           ],
     );
     const changed = this.documentOwner.apply(accepted, !!undo, artifacts);
-    if (changed) {
-      this.future = [];
-      this.past.push({ undo });
-      this.past = this.past.slice(-this.documentOwner.historySize);
-    }
+    if (changed) this.recordHistory(undo);
     this.cursors = cursors;
     this.cursorOrigin = next.origin;
     this.cursorPage = undefined;
@@ -940,8 +948,7 @@ export class RegionSession {
       selected = new Set(ids),
       projection = project(this.state);
     const source = next.regions.filter((r) => selected.has(r.id));
-    if (next.regions.length + source.length > 256)
-      throw Error("This page supports up to 256 regions.");
+    assertRegionCapacity(next.regions.length, source.length);
     const mapping = new Map(
       source.map((r) => [r.id, `region-${crypto.randomUUID()}`]),
     );
@@ -1186,8 +1193,7 @@ export class RegionSession {
   }
   createLiveView(view: LiveView, at?: Point, scope?: string): string {
     validateLiveView(this.state, view);
-    if (this.state.regions.length >= 256)
-      throw Error("This page supports up to 256 regions.");
+    assertRegionCapacity(this.state.regions.length);
     const edit = new PageEdit(this.state),
       id = "region-" + crypto.randomUUID();
     const page = edit.page;
@@ -1208,11 +1214,7 @@ export class RegionSession {
         ),
       };
     }
-    if (
-      !Number.isFinite(at.x + at.y) ||
-      Math.abs(at.x) + Math.abs(at.y) >= 1e12
-    )
-      throw Error("Choose a finite canvas position.");
+    assertFinitePosition(at);
     edit.layout[id] = { x: at.x, y: at.y };
     page.regions = [
       ...page.regions,
@@ -1314,8 +1316,7 @@ export class RegionSession {
   }
   importIndexedCsv(source: IndexedCsv, at: Point, scope?: string) {
     validateIndexedCsv(source);
-    if (this.state.regions.length >= 256)
-      throw Error("This page supports up to 256 regions.");
+    assertRegionCapacity(this.state.regions.length);
     const edit = new PageEdit(this.state),
       id = "region-" + crypto.randomUUID();
     edit.page.regions = [
@@ -1374,8 +1375,7 @@ export class RegionSession {
     const origin = edit.region(id);
     if (!origin?.indexedCsv || !origin.indexedAnalysis)
       throw Error("Choose a saved indexed CSV analysis.");
-    if (edit.page.regions.length >= 256)
-      throw Error("This page supports up to 256 regions.");
+    assertRegionCapacity(edit.page.regions.length);
     const spec =
       analysis === undefined
         ? detailAnalysis(origin.indexedAnalysis)
@@ -1386,13 +1386,7 @@ export class RegionSession {
       resolveIndexedInputs(this.state, spec),
     );
     const position = at === undefined ? linkedPosition(this.state, id) : at;
-    if (
-      !position ||
-      !Number.isFinite(position.x) ||
-      !Number.isFinite(position.y) ||
-      Math.abs(position.x) + Math.abs(position.y) >= 1e12
-    )
-      throw Error("Choose a finite canvas position.");
+    assertFinitePosition(position);
     const peer = "region-" + crypto.randomUUID();
     origin.indexedLink ??= crypto.randomUUID();
     edit.page.regions = [
@@ -1479,8 +1473,7 @@ export class RegionSession {
         const q = responseQuantity(result, id);
         if (
           !q ||
-          !same(q.dimension, quantity.dimension) ||
-          !!q.absolute !== !!quantity.absolute ||
+          !compatibleQuantity(q, quantity) ||
           Math.abs(q.value - base) >
             1e-6 * Math.max(Math.abs(base), Number.MIN_VALUE)
         )
@@ -1503,16 +1496,9 @@ export class RegionSession {
     validateIndexedBinding(page, binding);
     if (page.contexts.some((c) => project(page, c.id).sources[name]?.length))
       throw Error("That quantity already exists. Choose a distinct name.");
-    if (page.regions.length >= 256)
-      throw Error("This page supports up to 256 regions.");
+    assertRegionCapacity(page.regions.length);
     const spot = at === undefined ? linkedPosition(page, dataset) : at;
-    if (
-      !spot ||
-      !Number.isFinite(spot.x) ||
-      !Number.isFinite(spot.y) ||
-      Math.abs(spot.x) + Math.abs(spot.y) >= 1e12
-    )
-      throw Error("Choose a finite canvas position.");
+    assertFinitePosition(spot);
     const edit = new PageEdit(page),
       id = "region-" + crypto.randomUUID();
     edit.page.regions = [
@@ -1584,8 +1570,7 @@ export class RegionSession {
       ...(origin ? { origin: structuredClone(origin) } : {}),
     };
     readCsv(data);
-    if (this.state.regions.length >= 256)
-      throw Error("This page supports up to 256 regions.");
+    assertRegionCapacity(this.state.regions.length);
     const edit = new PageEdit(this.state),
       next = edit.page,
       id = `region-${crypto.randomUUID()}`;
@@ -1619,8 +1604,7 @@ export class RegionSession {
       this.apply(next);
       return region.id;
     }
-    if (next.regions.length >= 256)
-      throw Error("This page supports up to 256 regions.");
+    assertRegionCapacity(next.regions.length);
     const id = `region-${crypto.randomUUID()}`;
     next.regions = [
       ...next.regions,
@@ -1672,8 +1656,7 @@ export class RegionSession {
     if (!data) throw Error("This data source is unavailable.");
     if (project(this.state).sources[name]?.length)
       throw Error("That quantity already exists; choose a distinct name.");
-    if (this.state.regions.length >= 256)
-      throw Error("This page supports up to 256 regions.");
+    assertRegionCapacity(this.state.regions.length);
     const value = csvQuantity(data, row, column, name, unit),
       edit = new PageEdit(this.state),
       next = edit.page,
@@ -1737,9 +1720,7 @@ export class RegionSession {
   }
   discardEmpty() {
     if (!this.cursors.length) return;
-    this.cursors = [];
-    this.cursorOrigin = undefined;
-    this.cursorPage = undefined;
+    this.clearCursors();
     this.emit();
   }
   write(
@@ -1753,9 +1734,12 @@ export class RegionSession {
     if (
       text.trim() &&
       !this.documentOwner.page.regions.some((r) => r.id === id) &&
-      this.documentOwner.page.regions.length >= 256
+      this.documentOwner.page.regions.length >= MAX_PAGE_REGIONS
     )
-      return { ok: false, error: "This workspace supports up to 256 regions." };
+      return {
+        ok: false,
+        error: `This workspace supports up to ${MAX_PAGE_REGIONS} regions.`,
+      };
     const edit = new PageEdit(this.state),
       next = edit.page,
       region = edit.region(id);
@@ -1799,14 +1783,9 @@ export class RegionSession {
     if (
       !unchanged &&
       context.id !== "original" &&
-      !!effective(next)
-        .find((r) => r.id === id)
-        ?.text.trim() &&
+      !!previousText?.trim() &&
       (mathematical(text, region.mathVersion ?? 1) ||
-        mathematical(
-          effective(next).find((r) => r.id === id)?.text || "",
-          region.mathVersion ?? 1,
-        ))
+        mathematical(previousText || "", region.mathVersion ?? 1))
     ) {
       const p = project(next);
       const before = p.statements.get(id);
@@ -1850,12 +1829,7 @@ export class RegionSession {
                 : {}),
             },
           ]).values.get(after.name);
-        if (
-          !q ||
-          !original ||
-          !same(q.dimension, original.dimension) ||
-          !!q.absolute !== !!original.absolute
-        )
+        if (!q || !original || !compatibleQuantity(q, original))
           throw Error(
             "Keep the assumption's quantity and unit dimensions. The original is unchanged.",
           );
@@ -2068,8 +2042,7 @@ export class RegionSession {
         parsed.relation === "=" &&
         q &&
         replacement &&
-        (!same(q.dimension, replacement.dimension) ||
-          !!q.absolute !== !!replacement.absolute)
+        !compatibleQuantity(q, replacement)
       )
         throw Error("The connection has incompatible units.");
       for (const [id, error] of after.errors)
@@ -2521,8 +2494,7 @@ export class RegionSession {
           candidate.kinds[key] !== "quantity" ||
           current.errors.has(key) ||
           candidate.errors.has(key) ||
-          !same(old.dimension, next.dimension) ||
-          !!old.absolute !== !!next.absolute
+          !compatibleQuantity(old, next)
         )
           throw Error(
             "This alternative no longer matches the original input names or units.",
@@ -2626,8 +2598,7 @@ export class RegionSession {
       current.kinds[input] !== "quantity" ||
       baseline.kinds[input] !== "quantity" ||
       assigned!.name !== prior!.name ||
-      !same(q.dimension, previous.dimension) ||
-      !!q.absolute !== !!previous.absolute ||
+      !compatibleQuantity(q, previous) ||
       !sameJson(
         effective(before).filter((r) => r.id !== input),
         effective(this.state).filter((r) => r.id !== input),
@@ -2833,8 +2804,17 @@ export class RegionSession {
       staged.apply(next);
     });
   }
-  instantiatePhysicsBlock(request: InstantiatePhysicsBlockRequest) {
-    const planned = planInstantiatePhysicsBlock(this.state, request);
+  private applyPlannedScopedModel<
+    T extends {
+      page: Page;
+      modelId: string;
+      prefix: string;
+      name: string;
+      inputs: Record<string, string>;
+      outputs: Record<string, string>;
+      members: string[];
+    },
+  >(planned: T) {
     validateModels(planned.page, []);
     this.apply(planned.page);
     return {
@@ -2846,18 +2826,15 @@ export class RegionSession {
       members: planned.members,
     };
   }
+  instantiatePhysicsBlock(request: InstantiatePhysicsBlockRequest) {
+    return this.applyPlannedScopedModel(
+      planInstantiatePhysicsBlock(this.state, request),
+    );
+  }
   duplicateScopedModel(request: DuplicateScopedModelRequest) {
-    const planned = planDuplicateScopedModel(this.state, request);
-    validateModels(planned.page, []);
-    this.apply(planned.page);
-    return {
-      modelId: planned.modelId,
-      prefix: planned.prefix,
-      name: planned.name,
-      inputs: planned.inputs,
-      outputs: planned.outputs,
-      members: planned.members,
-    };
+    return this.applyPlannedScopedModel(
+      planDuplicateScopedModel(this.state, request),
+    );
   }
   tidyCanvas() {
     const planned = planAutoTidyCanvas(this.state);
@@ -3081,9 +3058,7 @@ export class RegionSession {
     if (!this.canRedo) return;
     this.documentOwner.redo();
     this.past.push(this.future.pop() ?? {});
-    this.cursors = [];
-    this.cursorOrigin = undefined;
-    this.cursorPage = undefined;
+    this.clearCursors();
     this.emit();
   }
   undo() {
@@ -3092,9 +3067,7 @@ export class RegionSession {
       return;
     }
     const previous = this.past.pop();
-    this.cursors = [];
-    this.cursorOrigin = undefined;
-    this.cursorPage = undefined;
+    this.clearCursors();
     try {
       if (this.documentOwner.canUndo) {
         this.documentOwner.undo();

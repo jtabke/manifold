@@ -197,7 +197,7 @@ const missionSchema = {
     states: {
       type: "array",
       minItems: 1,
-      maxItems: 6,
+      maxItems: 24,
       items: {
         type: "object",
         additionalProperties: false,
@@ -219,7 +219,7 @@ const missionSchema = {
     phases: {
       type: "array",
       minItems: 1,
-      maxItems: 16,
+      maxItems: 32,
       items: {
         type: "object",
         additionalProperties: false,
@@ -244,6 +244,23 @@ const missionSchema = {
                 eqId: idSchema,
                 stepDelta: { type: "number" },
                 stepDeltaId: idSchema,
+                couplings: {
+                  type: "array",
+                  maxItems: 48,
+                  items: {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["stateId"],
+                    properties: {
+                      stateId: idSchema,
+                      coeff: { type: "number" },
+                      coeffId: idSchema,
+                      power: { type: "number", minimum: -20, maximum: 20 },
+                    },
+                  },
+                },
+                clampMin: { type: "number" },
+                clampMax: { type: "number" },
               },
             },
           },
@@ -252,7 +269,7 @@ const missionSchema = {
     },
     exportBindings: {
       type: "array",
-      maxItems: 8,
+      maxItems: 24,
       items: {
         type: "object",
         additionalProperties: false,
@@ -304,7 +321,7 @@ const blueprintSchema = {
     shapes: {
       type: "array",
       minItems: 1,
-      maxItems: 24,
+      maxItems: 48,
       items: {
         type: "object",
         additionalProperties: false,
@@ -312,7 +329,7 @@ const blueprintSchema = {
         properties: {
           id: idSchema,
           label: titleSchema,
-          kind: { enum: ["rect", "circle"] },
+          kind: { enum: ["rect", "circle", "polygon"] },
           x: { type: "number" },
           xId: idSchema,
           y: { type: "number" },
@@ -323,6 +340,22 @@ const blueprintSchema = {
           heightId: idSchema,
           radius: { type: "number" },
           radiusId: idSchema,
+          rotationDeg: { type: "number" },
+          rotationDegId: idSchema,
+          points: {
+            type: "array",
+            minItems: 3,
+            maxItems: 64,
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["x", "y"],
+              properties: {
+                x: { type: "number" },
+                y: { type: "number" },
+              },
+            },
+          },
           color: { type: "string", maxLength: 32 },
           role: { enum: ["part", "keepout", "obstacle"] },
           dragVarId: idSchema,
@@ -332,7 +365,7 @@ const blueprintSchema = {
     },
     clearances: {
       type: "array",
-      maxItems: 24,
+      maxItems: 48,
       items: {
         type: "object",
         additionalProperties: false,
@@ -360,20 +393,21 @@ const synthesizerSchema = {
     secondaryMode: { enum: ["min", "max"] },
     optimizeContinuous: { type: "boolean" },
     includeLiveConstraints: { type: "boolean" },
+    maxCombos: { type: "integer", minimum: 1, maximum: 10000 },
     continuousInputIds: {
       type: "array",
-      maxItems: 4,
+      maxItems: 12,
       items: idSchema,
     },
     requirementIds: {
       type: "array",
-      maxItems: 16,
+      maxItems: 64,
       items: idSchema,
     },
     catalogs: {
       type: "array",
       minItems: 1,
-      maxItems: 2,
+      maxItems: 6,
       items: {
         type: "object",
         additionalProperties: false,
@@ -800,6 +834,9 @@ export function remapLiveView(
           if (r.decayId) r.decayId = next(r.decayId);
           if (r.eqId) r.eqId = next(r.eqId);
           if (r.stepDeltaId) r.stepDeltaId = next(r.stepDeltaId);
+          for (const cp of r.couplings ?? []) {
+            if (cp.coeffId) cp.coeffId = next(cp.coeffId);
+          }
         }
       }
       for (const ex of m.exportBindings ?? []) {
@@ -823,6 +860,7 @@ export function remapLiveView(
         if (s.widthId) s.widthId = next(s.widthId);
         if (s.heightId) s.heightId = next(s.heightId);
         if (s.radiusId) s.radiusId = next(s.radiusId);
+        if (s.rotationDegId) s.rotationDegId = next(s.rotationDegId);
         if (s.dragVarId) s.dragVarId = next(s.dragVarId);
       }
       for (const c of b.clearances ?? []) {

@@ -17,9 +17,10 @@ import {
 
 export type BlueprintPreset = "aircraft-top" | "beam-section" | "parametric";
 
-export type ParametricShapeKind = "rect" | "circle";
+export type ParametricShapeKind = "rect" | "circle" | "polygon";
 export type ParametricShapeRole = "part" | "keepout" | "obstacle";
 export type ParametricDragProp = "x" | "y" | "width" | "height" | "radius";
+export type ParametricPoint = { x: number; y: number };
 
 export type ParametricShapeSpec = {
   id: string;
@@ -35,6 +36,9 @@ export type ParametricShapeSpec = {
   heightId?: string;
   radius?: number;
   radiusId?: string;
+  rotationDeg?: number;
+  rotationDegId?: string;
+  points?: readonly ParametricPoint[];
   color?: string;
   role?: ParametricShapeRole;
   dragVarId?: string;
@@ -113,6 +117,8 @@ export type EvaluatedParametricShape = {
   width: number;
   height: number;
   radius: number;
+  rotationDeg: number;
+  points?: ParametricPoint[];
   color: string;
   role: ParametricShapeRole;
   collision: boolean;
@@ -182,7 +188,11 @@ const VALID_PRESETS = new Set<BlueprintPreset>([
   "beam-section",
   "parametric",
 ]);
-const VALID_SHAPE_KINDS = new Set<ParametricShapeKind>(["rect", "circle"]);
+const VALID_SHAPE_KINDS = new Set<ParametricShapeKind>([
+  "rect",
+  "circle",
+  "polygon",
+]);
 const VALID_SHAPE_ROLES = new Set<ParametricShapeRole>([
   "part",
   "keepout",
@@ -215,7 +225,15 @@ export function blueprintSpecReferences(spec: BlueprintSpec): string[] {
     spec.envelope?.heightId,
   ];
   for (const s of spec.shapes ?? []) {
-    refs.push(s.xId, s.yId, s.widthId, s.heightId, s.radiusId, s.dragVarId);
+    refs.push(
+      s.xId,
+      s.yId,
+      s.widthId,
+      s.heightId,
+      s.radiusId,
+      s.rotationDegId,
+      s.dragVarId,
+    );
   }
   for (const c of spec.clearances ?? []) {
     refs.push(c.minGapId);
@@ -355,6 +373,9 @@ export function validateBlueprintSpec(
       "heightId",
       "radius",
       "radiusId",
+      "rotationDeg",
+      "rotationDegId",
+      "points",
       "color",
       "role",
       "dragVarId",
@@ -391,11 +412,45 @@ export function validateBlueprintSpec(
         throw Error(`Shape ${s.label} height must be positive.`);
       if (s.radius !== undefined && !posNum(s.radius))
         throw Error(`Shape ${s.label} radius must be positive.`);
+      if (s.rotationDeg !== undefined && !finNum(s.rotationDeg))
+        throw Error(`Shape ${s.label} rotationDeg must be finite.`);
+      if (s.kind === "polygon") {
+        if (
+          !Array.isArray(s.points) ||
+          s.points.length < 3 ||
+          s.points.length > 64
+        )
+          throw Error(
+            `Polygon shape ${s.label} requires 3 to 64 2D vertices in points.`,
+          );
+      }
+      if (s.points !== undefined) {
+        if (
+          !Array.isArray(s.points) ||
+          s.points.length < 3 ||
+          s.points.length > 64
+        )
+          throw Error(`Shape ${s.label} points must contain 3 to 64 vertices.`);
+        for (const pt of s.points) {
+          if (
+            !pt ||
+            typeof pt !== "object" ||
+            Array.isArray(pt) ||
+            Object.keys(pt).some((k) => k !== "x" && k !== "y") ||
+            !finNum(pt.x) ||
+            !finNum(pt.y)
+          )
+            throw Error(
+              `Shape ${s.label} points entries must be { x, y } finite coordinate pairs.`,
+            );
+        }
+      }
       checkRegionId(s.xId, `${s.id}.xId`);
       checkRegionId(s.yId, `${s.id}.yId`);
       checkRegionId(s.widthId, `${s.id}.widthId`);
       checkRegionId(s.heightId, `${s.id}.heightId`);
       checkRegionId(s.radiusId, `${s.id}.radiusId`);
+      checkRegionId(s.rotationDegId, `${s.id}.rotationDegId`);
       checkRegionId(s.dragVarId, `${s.id}.dragVarId`);
     }
     if (spec.clearances !== undefined) {
@@ -447,6 +502,466 @@ function readVal(
   return q && Number.isFinite(q.value) ? q.value : undefined;
 }
 
+// ============================================================================
+// Exact 2D Computational Geometry Engine (OBB / SAT, Polygons, Circles, Envelope)
+// ============================================================================
+
+type GapWitness = {
+  gap: number;
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+};
+
+function transformPoints(
+  pts: readonly ParametricPoint[],
+  cx: number,
+  cy: number,
+  rotationDeg: number,
+): ParametricPoint[] {
+  const rad = (rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return pts.map((pt) => ({
+    x: cx + pt.x * cos - pt.y * sin,
+    y: cy + pt.x * sin + pt.y * cos,
+  }));
+}
+
+function shapeWorldVertices(s: EvaluatedParametricShape): ParametricPoint[] {
+  if (s.kind === "polygon" && s.points && s.points.length >= 3) {
+    return s.points;
+  }
+  const hw = s.width / 2;
+  const hh = s.height / 2;
+  const local: ParametricPoint[] = [
+    { x: -hw, y: -hh },
+    { x: hw, y: -hh },
+    { x: hw, y: hh },
+    { x: -hw, y: hh },
+  ];
+  return Math.abs(s.rotationDeg) > 1e-12
+    ? transformPoints(local, s.x, s.y, s.rotationDeg)
+    : local.map((pt) => ({ x: s.x + pt.x, y: s.y + pt.y }));
+}
+
+function closestPointOnSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): { x: number; y: number; dist: number } {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  let t = 0;
+  if (lenSq > 1e-18) {
+    t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  }
+  const qx = ax + t * dx;
+  const qy = ay + t * dy;
+  return { x: qx, y: qy, dist: Math.hypot(px - qx, py - qy) };
+}
+
+function closestPointOnPolygonBoundary(
+  px: number,
+  py: number,
+  poly: readonly ParametricPoint[],
+): { x: number; y: number; dist: number } {
+  let best = { x: poly[0].x, y: poly[0].y, dist: Infinity };
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    const cand = closestPointOnSegment(px, py, a.x, a.y, b.x, b.y);
+    if (cand.dist < best.dist) best = cand;
+  }
+  return best;
+}
+
+/** Exact even-odd ray-casting point-in-polygon test (works for convex & concave polygons). */
+function pointInPolygon(
+  px: number,
+  py: number,
+  poly: readonly ParametricPoint[],
+): boolean {
+  let inside = false;
+  const n = poly.length;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = poly[i].x;
+    const yi = poly[i].y;
+    const xj = poly[j].x;
+    const yj = poly[j].y;
+    const intersects =
+      yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+function polygonSignedArea(poly: readonly ParametricPoint[]): number {
+  let area2 = 0;
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    area2 += a.x * b.y - b.x * a.y;
+  }
+  return 0.5 * area2;
+}
+
+function ensureCCW(poly: readonly ParametricPoint[]): ParametricPoint[] {
+  return polygonSignedArea(poly) < 0 ? [...poly].reverse() : [...poly];
+}
+
+function isConvexPolygon(poly: readonly ParametricPoint[]): boolean {
+  const n = poly.length;
+  if (n < 3) return false;
+  let sign = 0;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    const c = poly[(i + 2) % n];
+    const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (Math.abs(cross) <= 1e-10) continue;
+    const s = cross > 0 ? 1 : -1;
+    if (sign === 0) sign = s;
+    else if (sign !== s) return false;
+  }
+  return sign !== 0;
+}
+
+function segmentsIntersect(
+  a1: ParametricPoint,
+  a2: ParametricPoint,
+  b1: ParametricPoint,
+  b2: ParametricPoint,
+): boolean {
+  const cross = (p: ParametricPoint, q: ParametricPoint, r: ParametricPoint) =>
+    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const onSeg = (p: ParametricPoint, q: ParametricPoint, r: ParametricPoint) =>
+    q.x <= Math.max(p.x, r.x) + 1e-10 &&
+    q.x >= Math.min(p.x, r.x) - 1e-10 &&
+    q.y <= Math.max(p.y, r.y) + 1e-10 &&
+    q.y >= Math.min(p.y, r.y) - 1e-10;
+
+  const d1 = cross(a1, a2, b1);
+  const d2 = cross(a1, a2, b2);
+  const d3 = cross(b1, b2, a1);
+  const d4 = cross(b1, b2, a2);
+
+  if (
+    ((d1 > 1e-10 && d2 < -1e-10) || (d1 < -1e-10 && d2 > 1e-10)) &&
+    ((d3 > 1e-10 && d4 < -1e-10) || (d3 < -1e-10 && d4 > 1e-10))
+  ) {
+    return true;
+  }
+  if (Math.abs(d1) <= 1e-10 && onSeg(a1, b1, a2)) return true;
+  if (Math.abs(d2) <= 1e-10 && onSeg(a1, b2, a2)) return true;
+  if (Math.abs(d3) <= 1e-10 && onSeg(b1, a1, b2)) return true;
+  if (Math.abs(d4) <= 1e-10 && onSeg(b1, a2, b2)) return true;
+  return false;
+}
+
+function polygonsOverlap(
+  polyA: readonly ParametricPoint[],
+  polyB: readonly ParametricPoint[],
+): boolean {
+  const nA = polyA.length;
+  const nB = polyB.length;
+  for (let i = 0; i < nA; i++) {
+    const a1 = polyA[i];
+    const a2 = polyA[(i + 1) % nA];
+    for (let j = 0; j < nB; j++) {
+      if (segmentsIntersect(a1, a2, polyB[j], polyB[(j + 1) % nB])) return true;
+    }
+  }
+  for (const v of polyA) {
+    if (pointInPolygon(v.x, v.y, polyB)) return true;
+  }
+  for (const v of polyB) {
+    if (pointInPolygon(v.x, v.y, polyA)) return true;
+  }
+  return false;
+}
+
+function polygonDistanceSeparated(
+  polyA: readonly ParametricPoint[],
+  polyB: readonly ParametricPoint[],
+): GapWitness {
+  let best: GapWitness = { gap: Infinity, ax: 0, ay: 0, bx: 0, by: 0 };
+  for (const v of polyA) {
+    const q = closestPointOnPolygonBoundary(v.x, v.y, polyB);
+    if (q.dist < best.gap) {
+      best = { gap: q.dist, ax: v.x, ay: v.y, bx: q.x, by: q.y };
+    }
+  }
+  for (const v of polyB) {
+    const q = closestPointOnPolygonBoundary(v.x, v.y, polyA);
+    if (q.dist < best.gap) {
+      best = { gap: q.dist, ax: q.x, ay: q.y, bx: v.x, by: v.y };
+    }
+  }
+  return best;
+}
+
+/** Exact SAT Minimum Translation Vector penetration depth & witness points for two convex polygons. */
+function convexSatPenetration(
+  polyA: readonly ParametricPoint[],
+  polyB: readonly ParametricPoint[],
+): GapWitness | null {
+  const centroid = (poly: readonly ParametricPoint[]) => {
+    let sx = 0;
+    let sy = 0;
+    for (const p of poly) {
+      sx += p.x;
+      sy += p.y;
+    }
+    return { x: sx / poly.length, y: sy / poly.length };
+  };
+  const cA = centroid(polyA);
+  const cB = centroid(polyB);
+
+  let minOverlap = Infinity;
+  let bestNx = 1;
+  let bestNy = 0;
+  let bestFromA = true;
+
+  const testAxes = (poly: readonly ParametricPoint[], fromA: boolean) => {
+    const n = poly.length;
+    for (let i = 0; i < n; i++) {
+      const p1 = poly[i];
+      const p2 = poly[(i + 1) % n];
+      const ex = p2.x - p1.x;
+      const ey = p2.y - p1.y;
+      const len = Math.hypot(ex, ey);
+      if (len < 1e-12) continue;
+      let nx = -ey / len;
+      let ny = ex / len;
+      // Orient normal from A toward B
+      if ((cB.x - cA.x) * nx + (cB.y - cA.y) * ny < 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+      let aMin = Infinity;
+      let aMax = -Infinity;
+      for (const v of polyA) {
+        const pr = v.x * nx + v.y * ny;
+        if (pr < aMin) aMin = pr;
+        if (pr > aMax) aMax = pr;
+      }
+      let bMin = Infinity;
+      let bMax = -Infinity;
+      for (const v of polyB) {
+        const pr = v.x * nx + v.y * ny;
+        if (pr < bMin) bMin = pr;
+        if (pr > bMax) bMax = pr;
+      }
+      const ov = Math.min(aMax, bMax) - Math.max(aMin, bMin);
+      if (ov <= 0) return false; // separating axis found!
+      if (ov < minOverlap) {
+        minOverlap = ov;
+        bestNx = nx;
+        bestNy = ny;
+        bestFromA = fromA;
+      }
+    }
+    return true;
+  };
+
+  if (!testAxes(polyA, true) || !testAxes(polyB, false)) return null;
+
+  // Compute exact witness points separated by minOverlap along the MTV normal
+  if (bestFromA) {
+    // Deepest vertex of B penetrating into A (minimum projection along bestN)
+    let deepB = polyB[0];
+    let minPr = Infinity;
+    for (const v of polyB) {
+      const pr = v.x * bestNx + v.y * bestNy;
+      if (pr < minPr) {
+        minPr = pr;
+        deepB = v;
+      }
+    }
+    return {
+      gap: -minOverlap,
+      ax: deepB.x + bestNx * minOverlap,
+      ay: deepB.y + bestNy * minOverlap,
+      bx: deepB.x,
+      by: deepB.y,
+    };
+  }
+  // Deepest vertex of A penetrating into B (maximum projection along bestN)
+  let deepA = polyA[0];
+  let maxPr = -Infinity;
+  for (const v of polyA) {
+    const pr = v.x * bestNx + v.y * bestNy;
+    if (pr > maxPr) {
+      maxPr = pr;
+      deepA = v;
+    }
+  }
+  return {
+    gap: -minOverlap,
+    ax: deepA.x,
+    ay: deepA.y,
+    bx: deepA.x - bestNx * minOverlap,
+    by: deepA.y - bestNy * minOverlap,
+  };
+}
+
+/** Ear-clipping triangulation for simple concave/convex polygons. */
+function triangulatePolygon(
+  poly: readonly ParametricPoint[],
+): [ParametricPoint, ParametricPoint, ParametricPoint][] {
+  const ccw = ensureCCW(poly);
+  const n = ccw.length;
+  if (n < 3) return [];
+  if (n === 3) return [[ccw[0], ccw[1], ccw[2]]];
+  const idx = ccw.map((_, i) => i);
+  const tris: [ParametricPoint, ParametricPoint, ParametricPoint][] = [];
+
+  const inTri = (
+    p: ParametricPoint,
+    a: ParametricPoint,
+    b: ParametricPoint,
+    c: ParametricPoint,
+  ) => {
+    const c1 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    const c2 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x);
+    const c3 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x);
+    return c1 >= -1e-10 && c2 >= -1e-10 && c3 >= -1e-10;
+  };
+
+  let guard = n * n;
+  while (idx.length > 3 && guard-- > 0) {
+    let clipped = false;
+    for (let i = 0; i < idx.length; i++) {
+      const prev = ccw[idx[(i - 1 + idx.length) % idx.length]];
+      const curr = ccw[idx[i]];
+      const next = ccw[idx[(i + 1) % idx.length]];
+      const cross =
+        (curr.x - prev.x) * (next.y - curr.y) -
+        (curr.y - prev.y) * (next.x - curr.x);
+      if (cross <= 1e-10) continue; // reflex vertex
+      let hasInside = false;
+      for (let j = 0; j < idx.length; j++) {
+        if (
+          j === i ||
+          j === (i - 1 + idx.length) % idx.length ||
+          j === (i + 1) % idx.length
+        )
+          continue;
+        if (inTri(ccw[idx[j]], prev, curr, next)) {
+          hasInside = true;
+          break;
+        }
+      }
+      if (!hasInside) {
+        tris.push([prev, curr, next]);
+        idx.splice(i, 1);
+        clipped = true;
+        break;
+      }
+    }
+    if (!clipped) break;
+  }
+  if (idx.length === 3) {
+    tris.push([ccw[idx[0]], ccw[idx[1]], ccw[idx[2]]]);
+  }
+  return tris;
+}
+
+function polygonPairGap(
+  polyA: readonly ParametricPoint[],
+  polyB: readonly ParametricPoint[],
+): GapWitness {
+  const convexA = isConvexPolygon(polyA);
+  const convexB = isConvexPolygon(polyB);
+  if (convexA && convexB) {
+    const sat = convexSatPenetration(polyA, polyB);
+    if (sat) return sat;
+    return polygonDistanceSeparated(polyA, polyB);
+  }
+  // General simple polygon pair (convex or concave)
+  if (!polygonsOverlap(polyA, polyB)) {
+    return polygonDistanceSeparated(polyA, polyB);
+  }
+  // Overlapping concave pair: compute exact deepest penetration witness
+  let deepest: GapWitness | null = null;
+  for (const v of polyA) {
+    if (pointInPolygon(v.x, v.y, polyB)) {
+      const q = closestPointOnPolygonBoundary(v.x, v.y, polyB);
+      if (!deepest || -q.dist < deepest.gap) {
+        deepest = { gap: -q.dist, ax: v.x, ay: v.y, bx: q.x, by: q.y };
+      }
+    }
+  }
+  for (const v of polyB) {
+    if (pointInPolygon(v.x, v.y, polyA)) {
+      const q = closestPointOnPolygonBoundary(v.x, v.y, polyA);
+      if (!deepest || -q.dist < deepest.gap) {
+        deepest = { gap: -q.dist, ax: q.x, ay: q.y, bx: v.x, by: v.y };
+      }
+    }
+  }
+  if (deepest && deepest.gap < -1e-9) return deepest;
+
+  // Crossing edges without vertex containment: triangulate and evaluate triangle SAT pairs
+  const trisA = convexA ? [polyA] : triangulatePolygon(polyA);
+  const trisB = convexB ? [polyB] : triangulatePolygon(polyB);
+  for (const tA of trisA) {
+    for (const tB of trisB) {
+      const sat = convexSatPenetration(tA, tB);
+      if (sat && (!deepest || sat.gap < deepest.gap)) {
+        deepest = sat;
+      }
+    }
+  }
+  return (
+    deepest ?? {
+      gap: 0,
+      ax: polyA[0].x,
+      ay: polyA[0].y,
+      bx: polyB[0].x,
+      by: polyB[0].y,
+    }
+  );
+}
+
+function circlePolygonGap(
+  circ: { x: number; y: number; radius: number },
+  poly: readonly ParametricPoint[],
+  circleIsA: boolean,
+): GapWitness {
+  const q = closestPointOnPolygonBoundary(circ.x, circ.y, poly);
+  const inside = pointInPolygon(circ.x, circ.y, poly);
+  const dx = q.x - circ.x;
+  const dy = q.y - circ.y;
+  const dist = q.dist;
+  const ux = dist > 1e-12 ? dx / dist : 1;
+  const uy = dist > 1e-12 ? dy / dist : 0;
+
+  let gap: number;
+  let cx: number;
+  let cy: number;
+  if (!inside) {
+    gap = dist - circ.radius;
+    cx = circ.x + ux * circ.radius;
+    cy = circ.y + uy * circ.radius;
+  } else {
+    gap = -(dist + circ.radius);
+    cx = circ.x - ux * circ.radius;
+    cy = circ.y - uy * circ.radius;
+  }
+  return circleIsA
+    ? { gap, ax: cx, ay: cy, bx: q.x, by: q.y }
+    : { gap, ax: q.x, ay: q.y, bx: cx, by: cy };
+}
+
 export function evaluateBlueprint(
   page: Page,
   spec: BlueprintSpec,
@@ -496,6 +1011,11 @@ export function evaluateBlueprint(
       return v !== undefined ? v * unitScale : fallback;
     };
 
+    const readAngleDeg = (id: string | undefined, fallback: number): number => {
+      const v = readVal(p, values, id);
+      return v !== undefined ? v : fallback;
+    };
+
     const palette = [
       "#38bdf8",
       "#34d399",
@@ -508,6 +1028,7 @@ export function evaluateBlueprint(
       (s, idx) => {
         const x = readDim(s.xId, s.x ?? 0);
         const y = readDim(s.yId, s.y ?? 0);
+        const rotationDeg = readAngleDeg(s.rotationDegId, s.rotationDeg ?? 0);
         const width =
           s.kind === "rect"
             ? Math.max(1e-4, readDim(s.widthId, s.width ?? 40))
@@ -520,6 +1041,10 @@ export function evaluateBlueprint(
           s.kind === "circle"
             ? Math.max(1e-4, readDim(s.radiusId, s.radius ?? 15))
             : 0;
+        const worldPoints =
+          s.kind === "polygon" && s.points
+            ? transformPoints(s.points, x, y, rotationDeg)
+            : undefined;
         const role: ParametricShapeRole = s.role ?? "part";
         const defaultColor =
           role === "keepout"
@@ -536,6 +1061,8 @@ export function evaluateBlueprint(
           width,
           height,
           radius,
+          rotationDeg,
+          ...(worldPoints ? { points: worldPoints } : {}),
           color: s.color ?? defaultColor,
           role,
           collision: false,
@@ -566,7 +1093,7 @@ export function evaluateBlueprint(
     const shapeGap = (
       a: EvaluatedParametricShape,
       b: EvaluatedParametricShape,
-    ): { gap: number; ax: number; ay: number; bx: number; by: number } => {
+    ): GapWitness => {
       if (a.kind === "circle" && b.kind === "circle") {
         const dx = b.x - a.x;
         const dy = b.y - a.y;
@@ -581,7 +1108,13 @@ export function evaluateBlueprint(
           by: b.y - uy * b.radius,
         };
       }
-      if (a.kind === "rect" && b.kind === "rect") {
+      // Fast exact path for unrotated axis-aligned rect-rect
+      if (
+        a.kind === "rect" &&
+        b.kind === "rect" &&
+        Math.abs(a.rotationDeg) <= 1e-12 &&
+        Math.abs(b.rotationDeg) <= 1e-12
+      ) {
         const ax0 = a.x - a.width / 2;
         const ax1 = a.x + a.width / 2;
         const ay0 = a.y - a.height / 2;
@@ -615,81 +1148,138 @@ export function evaluateBlueprint(
           by: (a.y + b.y) / 2,
         };
       }
-      const circ = a.kind === "circle" ? a : b;
-      const rect = a.kind === "rect" ? a : b;
-      const rx0 = rect.x - rect.width / 2;
-      const rx1 = rect.x + rect.width / 2;
-      const ry0 = rect.y - rect.height / 2;
-      const ry1 = rect.y + rect.height / 2;
-      const cx = Math.max(rx0, Math.min(rx1, circ.x));
-      const cy = Math.max(ry0, Math.min(ry1, circ.y));
-      const dx = circ.x - cx;
-      const dy = circ.y - cy;
-      const dist = Math.hypot(dx, dy);
-      if (dist > 1e-9) {
-        const gap = dist - circ.radius;
-        const pcx = circ.x - (dx / dist) * circ.radius;
-        const pcy = circ.y - (dy / dist) * circ.radius;
-        return a.kind === "circle"
-          ? { gap, ax: pcx, ay: pcy, bx: cx, by: cy }
-          : { gap, ax: cx, ay: cy, bx: pcx, by: pcy };
+      // Circle vs (rotated) rect or arbitrary polygon
+      if (a.kind === "circle" || b.kind === "circle") {
+        const circleIsA = a.kind === "circle";
+        const circ = circleIsA ? a : b;
+        const other = circleIsA ? b : a;
+        if (other.kind === "rect" && Math.abs(other.rotationDeg) <= 1e-12) {
+          const rx0 = other.x - other.width / 2;
+          const rx1 = other.x + other.width / 2;
+          const ry0 = other.y - other.height / 2;
+          const ry1 = other.y + other.height / 2;
+          const cx = Math.max(rx0, Math.min(rx1, circ.x));
+          const cy = Math.max(ry0, Math.min(ry1, circ.y));
+          const dx = circ.x - cx;
+          const dy = circ.y - cy;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 1e-9) {
+            const gap = dist - circ.radius;
+            const pcx = circ.x - (dx / dist) * circ.radius;
+            const pcy = circ.y - (dy / dist) * circ.radius;
+            return circleIsA
+              ? { gap, ax: pcx, ay: pcy, bx: cx, by: cy }
+              : { gap, ax: cx, ay: cy, bx: pcx, by: pcy };
+          }
+          const insidePen = Math.min(
+            circ.x - rx0,
+            rx1 - circ.x,
+            circ.y - ry0,
+            ry1 - circ.y,
+          );
+          return {
+            gap: -(circ.radius + insidePen),
+            ax: circ.x,
+            ay: circ.y,
+            bx: cx,
+            by: cy,
+          };
+        }
+        return circlePolygonGap(circ, shapeWorldVertices(other), circleIsA);
       }
-      // Circle center is inside rectangle
-      const insidePen = Math.min(
-        circ.x - rx0,
-        rx1 - circ.x,
-        circ.y - ry0,
-        ry1 - circ.y,
-      );
-      return {
-        gap: -(circ.radius + insidePen),
-        ax: circ.x,
-        ay: circ.y,
-        bx: cx,
-        by: cy,
-      };
+      // Rotated rect (OBB) / Polygon vs Rotated rect (OBB) / Polygon
+      return polygonPairGap(shapeWorldVertices(a), shapeWorldVertices(b));
     };
 
     const envelopeGap = (
       s: EvaluatedParametricShape,
       e: { width: number; height: number },
-    ) => {
-      const halfW = s.kind === "circle" ? s.radius : s.width / 2;
-      const halfH = s.kind === "circle" ? s.radius : s.height / 2;
-      const left = s.x - halfW - -e.width / 2;
-      const right = e.width / 2 - (s.x + halfW);
-      const top = s.y - halfH - -e.height / 2;
-      const bottom = e.height / 2 - (s.y + halfH);
+    ): GapWitness => {
+      if (s.kind === "circle") {
+        const halfW = s.radius;
+        const halfH = s.radius;
+        const left = s.x - halfW - -e.width / 2;
+        const right = e.width / 2 - (s.x + halfW);
+        const top = s.y - halfH - -e.height / 2;
+        const bottom = e.height / 2 - (s.y + halfH);
+        const minSide = Math.min(left, right, top, bottom);
+        if (minSide === left)
+          return {
+            gap: left,
+            ax: s.x - halfW,
+            ay: s.y,
+            bx: -e.width / 2,
+            by: s.y,
+          };
+        if (minSide === right)
+          return {
+            gap: right,
+            ax: s.x + halfW,
+            ay: s.y,
+            bx: e.width / 2,
+            by: s.y,
+          };
+        if (minSide === top)
+          return {
+            gap: top,
+            ax: s.x,
+            ay: s.y - halfH,
+            bx: s.x,
+            by: -e.height / 2,
+          };
+        return {
+          gap: bottom,
+          ax: s.x,
+          ay: s.y + halfH,
+          bx: s.x,
+          by: e.height / 2,
+        };
+      }
+      const verts = shapeWorldVertices(s);
+      let vMinX = verts[0];
+      let vMaxX = verts[0];
+      let vMinY = verts[0];
+      let vMaxY = verts[0];
+      for (const v of verts) {
+        if (v.x < vMinX.x) vMinX = v;
+        if (v.x > vMaxX.x) vMaxX = v;
+        if (v.y < vMinY.y) vMinY = v;
+        if (v.y > vMaxY.y) vMaxY = v;
+      }
+      const left = vMinX.x - -e.width / 2;
+      const right = e.width / 2 - vMaxX.x;
+      const top = vMinY.y - -e.height / 2;
+      const bottom = e.height / 2 - vMaxY.y;
       const minSide = Math.min(left, right, top, bottom);
       if (minSide === left)
         return {
           gap: left,
-          ax: s.x - halfW,
-          ay: s.y,
+          ax: vMinX.x,
+          ay: vMinX.y,
           bx: -e.width / 2,
-          by: s.y,
+          by: vMinX.y,
         };
       if (minSide === right)
         return {
           gap: right,
-          ax: s.x + halfW,
-          ay: s.y,
+          ax: vMaxX.x,
+          ay: vMaxX.y,
           bx: e.width / 2,
-          by: s.y,
+          by: vMaxX.y,
         };
       if (minSide === top)
         return {
           gap: top,
-          ax: s.x,
-          ay: s.y - halfH,
-          bx: s.x,
+          ax: vMinY.x,
+          ay: vMinY.y,
+          bx: vMinY.x,
           by: -e.height / 2,
         };
       return {
         gap: bottom,
-        ax: s.x,
-        ay: s.y + halfH,
-        bx: s.x,
+        ax: vMaxY.x,
+        ay: vMaxY.y,
+        bx: vMaxY.x,
         by: e.height / 2,
       };
     };
@@ -745,10 +1335,15 @@ export function evaluateBlueprint(
     let maxHalfW = env ? env.width / 2 : 0;
     let maxHalfH = env ? env.height / 2 : 0;
     for (const s of evalShapes) {
-      const hw = s.kind === "circle" ? s.radius : s.width / 2;
-      const hh = s.kind === "circle" ? s.radius : s.height / 2;
-      maxHalfW = Math.max(maxHalfW, Math.abs(s.x) + hw);
-      maxHalfH = Math.max(maxHalfH, Math.abs(s.y) + hh);
+      if (s.kind === "circle") {
+        maxHalfW = Math.max(maxHalfW, Math.abs(s.x) + s.radius);
+        maxHalfH = Math.max(maxHalfH, Math.abs(s.y) + s.radius);
+      } else {
+        for (const v of shapeWorldVertices(s)) {
+          maxHalfW = Math.max(maxHalfW, Math.abs(v.x));
+          maxHalfH = Math.max(maxHalfH, Math.abs(v.y));
+        }
+      }
     }
 
     return {

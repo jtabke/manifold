@@ -10,6 +10,7 @@ import {
   type Quantity,
 } from "../notebook/math.ts";
 import {
+  MAX_PAGE_REGIONS,
   validateSourceEvidence,
   type SourceEvidence,
 } from "./resultSnapshot.ts";
@@ -194,7 +195,7 @@ export function validateWorksheetReceipt(
   );
   f.assert(
     Array.isArray(value.definitions) &&
-      value.definitions.length <= 256 &&
+      value.definitions.length <= MAX_PAGE_REGIONS &&
       value.definitions.every((v) => {
         f.assert(f.object(v), "Invalid calculation definition");
         f.fields(v, ["id", "text", "mathVersion"]);
@@ -229,7 +230,8 @@ export function validateWorksheetReceipt(
   f.assert(
     Array.isArray(value.sources) &&
       Array.isArray(value.unavailableSources) &&
-      value.sources.length + value.unavailableSources.length <= 256,
+      value.sources.length + value.unavailableSources.length <=
+        MAX_PAGE_REGIONS,
     "Invalid calculation sources",
   );
   const seen = new Set<string>();

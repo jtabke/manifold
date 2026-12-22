@@ -14,6 +14,7 @@ import {
   compileSizingClosures,
   convergeSizingClosures,
 } from "./sizingClosure.ts";
+import { formatCompactNumber } from "./solverMath.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import {
   ancestors,
@@ -74,16 +75,6 @@ export type CausalLeversResult = {
   scenarios?: ScenarioCornerSummary[];
   levers: CausalLeverItem[];
 };
-
-function fmtNum(n: number): string {
-  if (!Number.isFinite(n)) return "—";
-  if (Math.abs(n) < 1e-12) return "0";
-  const abs = Math.abs(n);
-  if (abs >= 1000) return n.toFixed(0);
-  if (abs >= 100) return n.toFixed(1);
-  if (abs >= 10) return n.toFixed(2);
-  return Number(n.toPrecision(3)).toString();
-}
 
 function targetDisplayScale(
   page: Page,
@@ -394,7 +385,7 @@ export function analyzeCausalLevers(
         return {
           value: xCurr,
           displayValue: dispV,
-          formatted: `${fmtNum(dispV)}${d.unitLabel ? " " + d.unitLabel : ""}`,
+          formatted: `${formatCompactNumber(dispV)}${d.unitLabel ? " " + d.unitLabel : ""}`,
           deltaPct,
         };
       }
@@ -426,7 +417,7 @@ export function analyzeCausalLevers(
       return {
         value: xCurr,
         displayValue: dispV,
-        formatted: `${fmtNum(dispV)}${d.unitLabel ? " " + d.unitLabel : ""}`,
+        formatted: `${formatCompactNumber(dispV)}${d.unitLabel ? " " + d.unitLabel : ""}`,
         deltaPct,
       };
     }

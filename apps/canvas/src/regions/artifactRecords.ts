@@ -1,6 +1,7 @@
 import { possibleCsvCell } from "./csvCapacity.ts";
 /** Native artifact validation without execution or UI dependencies. */
 import { validateReference } from "@manifold/foundation";
+import { MAX_PAGE_REGIONS } from "./resultSnapshot.ts";
 import type { Artifact } from "./artifacts.ts";
 import type { Page } from "./document.ts";
 export type ArtifactResult = Readonly<{
@@ -110,7 +111,7 @@ export function validArtifactReceipt(
           (v) => object(v) && Object.values(v).every(id),
         ) &&
         Array.isArray(r.sources) &&
-        r.sources.length <= 256 &&
+        r.sources.length <= MAX_PAGE_REGIONS &&
         r.sources.every((v) => {
           if (
             !object(v) ||

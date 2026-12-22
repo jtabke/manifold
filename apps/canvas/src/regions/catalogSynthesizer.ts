@@ -1,12 +1,13 @@
 /** Hybrid Discrete-Catalog × Continuous-Sizing Trade Synthesizer.
- * Combines 1–2 imported CSV component catalogs (motors, cells, FETs, fans,
+ * Combines 1–6 imported CSV component catalogs (motors, cells, FETs, fans,
  * bearings, alloys, pumps) with continuous sizing variables. For every discrete
- * BOM combination, optimizes the continuous variables using Manifold's compiled
- * Float64 DAG kernel (with persistent sizing closures), evaluates all active
- * constraints, and extracts the buildable Pareto frontier. */
-import { same, unitLabel, type Quantity } from "../notebook/math.ts";
+ * BOM combination (up to 10,000, with stratified sampling above the cap),
+ * optimizes the continuous variables using Manifold's compiled Float64 DAG
+ * kernel (with persistent sizing closures), evaluates all active constraints,
+ * and extracts the buildable Pareto frontier in O(N log N). */
+import type { Quantity } from "../notebook/math.ts";
 import { compileDagKernel } from "./compiledKernel.ts";
-import { measurementUnit, readCsv } from "./dataSources.ts";
+import { readCsv } from "./dataSources.ts";
 import type { Page } from "./document.ts";
 import { canVaryInput } from "./exploration.ts";
 import { responseQuantity } from "./responsePlot.ts";
@@ -14,13 +15,18 @@ import {
   compileSizingClosures,
   convergeSizingClosures,
 } from "./sizingClosure.ts";
+import {
+  PRIMES,
+  displayQuantityMeta,
+  haltonValue,
+  paretoIndices2D,
+} from "./solverMath.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import { createUnifiedEvaluator } from "./unifiedSystem.ts";
 import {
   ancestors,
   project,
   worksheetProjection,
-  type Projection,
 } from "./worksheetProjection.ts";
 
 export type CatalogSourceSpec = {
@@ -40,6 +46,8 @@ export type CatalogSynthesizerSpec = {
   optimizeContinuous?: boolean;
   /** Enforce live 2D Blueprint clearances & State-Space transient ODE limits alongside worksheet checks (default true). */
   includeLiveConstraints?: boolean;
+  /** Maximum number of discrete catalog combinations to evaluate (1..10000, default 10000). */
+  maxCombos?: number;
 };
 
 export type SynthesizedBomRow = {
@@ -88,7 +96,7 @@ export type CatalogSynthesizerEvaluation = {
   rows: SynthesizedBomRow[];
 };
 
-const MAX_COMBOS = 64;
+const MAX_COMBOS = 10000;
 const validId = (s: unknown) =>
   typeof s === "string" && !!s.trim() && s.length <= 128;
 
@@ -124,6 +132,7 @@ export function validateSynthesizerSpec(
     "requirementIds",
     "optimizeContinuous",
     "includeLiveConstraints",
+    "maxCombos",
   ];
   if (Object.keys(spec).some((k) => !allowed.includes(k)))
     throw Error("Check the synthesizer fields.");
@@ -155,13 +164,20 @@ export function validateSynthesizerSpec(
     typeof spec.includeLiveConstraints !== "boolean"
   )
     throw Error("Choose true or false for includeLiveConstraints.");
+  if (
+    spec.maxCombos !== undefined &&
+    (!Number.isSafeInteger(spec.maxCombos) ||
+      spec.maxCombos < 1 ||
+      spec.maxCombos > MAX_COMBOS)
+  )
+    throw Error(`Use an integer maxCombos between 1 and ${MAX_COMBOS}.`);
 
   if (
     !Array.isArray(spec.catalogs) ||
     spec.catalogs.length < 1 ||
-    spec.catalogs.length > 2
+    spec.catalogs.length > 6
   )
-    throw Error("Synthesizer requires 1 or 2 CSV catalog sources.");
+    throw Error("Synthesizer requires 1 to 6 CSV catalog sources.");
 
   for (const cat of spec.catalogs) {
     if (!cat || typeof cat !== "object" || Array.isArray(cat))
@@ -203,9 +219,9 @@ export function validateSynthesizerSpec(
   if (spec.continuousInputIds !== undefined) {
     if (
       !Array.isArray(spec.continuousInputIds) ||
-      spec.continuousInputIds.length > 4
+      spec.continuousInputIds.length > 12
     )
-      throw Error("Synthesizer supports up to 4 continuous sizing inputs.");
+      throw Error("Synthesizer supports up to 12 continuous sizing inputs.");
     for (const id of spec.continuousInputIds) {
       if (!validId(id))
         throw Error("Use valid region IDs for continuousInputIds.");
@@ -214,44 +230,14 @@ export function validateSynthesizerSpec(
     }
   }
   if (spec.requirementIds !== undefined) {
-    if (!Array.isArray(spec.requirementIds) || spec.requirementIds.length > 16)
-      throw Error("Synthesizer supports up to 16 requirement constraints.");
+    if (!Array.isArray(spec.requirementIds) || spec.requirementIds.length > 64)
+      throw Error("Synthesizer supports up to 64 requirement constraints.");
     for (const id of spec.requirementIds) {
       if (!validId(id)) throw Error("Use valid region IDs for requirementIds.");
       if (!structuralOnly && !page.regions.some((r) => r.id === id))
         throw Error(`Unknown requirement region (${id}).`);
     }
   }
-}
-
-function displayMeta(
-  page: Page,
-  p: Projection,
-  id: string,
-): { name: string; unit: string; toDisp: (v: number) => number } {
-  const st = p.statements.get(id);
-  const q = responseQuantity(p, id);
-  const name = st?.name || page.regions.find((r) => r.id === id)?.label || id;
-  if (!q) return { name, unit: "", toDisp: (v) => v };
-  const raw = page.regions.find((r) => r.id === id)?.displayUnit?.trim();
-  if (raw) {
-    try {
-      const u = measurementUnit(raw);
-      if (same(u.dimension, q.dimension)) {
-        const scale = u.absolute ? 1 : u.value;
-        const offset = u.absolute ? 273.15 : 0;
-        return {
-          name,
-          unit: raw === "degC" ? "°C" : raw,
-          toDisp: (v) => (v - offset) / scale,
-        };
-      }
-    } catch {
-      /* fallback */
-    }
-  }
-  const ul = q.absolute ? "K" : unitLabel(q);
-  return { name, unit: ul === "1" ? "" : ul, toDisp: (v) => v };
 }
 
 function parseNumericCell(raw: string | undefined): number | null {
@@ -271,9 +257,9 @@ export function evaluateCatalogSynthesizer(
   overrides?: Readonly<Record<string, number>>,
 ): CatalogSynthesizerEvaluation {
   const p = project(page);
-  const objMeta = displayMeta(page, p, spec.objectiveId);
+  const objMeta = displayQuantityMeta(page, p, spec.objectiveId);
   const secMeta = spec.secondaryId
-    ? displayMeta(page, p, spec.secondaryId)
+    ? displayQuantityMeta(page, p, spec.secondaryId)
     : {
         name: "Worst Margin",
         unit: "%",
@@ -331,32 +317,142 @@ export function evaluateCatalogSynthesizer(
     return items;
   });
 
-  // Cartesian product of 1-2 catalogs bounded to MAX_COMBOS
+  // Cartesian product of 1–6 catalogs bounded to maxCombos (with stratified sampling when exceeding budget)
+  const comboCap = Math.min(
+    MAX_COMBOS,
+    Math.max(1, spec.maxCombos ?? MAX_COMBOS),
+  );
+  type CatalogItem = (typeof parsedCatalogs)[number][number];
   type Combo = {
     parts: { datasetId: string; row: number; label: string }[];
     discreteInputs: Record<string, number>;
   };
-  let combos: Combo[] = [{ parts: [], discreteInputs: {} }];
-  let truncated = false;
-  for (const catItems of parsedCatalogs) {
-    const next: Combo[] = [];
-    for (const prev of combos) {
-      for (const item of catItems) {
-        if (next.length >= MAX_COMBOS) {
-          truncated = true;
-          break;
-        }
-        next.push({
-          parts: [
-            ...prev.parts,
-            { datasetId: item.datasetId, row: item.row, label: item.label },
-          ],
-          discreteInputs: { ...prev.discreteInputs, ...item.vals },
-        });
+
+  const makeCombo = (picked: CatalogItem[]): Combo => {
+    const parts = new Array<{ datasetId: string; row: number; label: string }>(
+      picked.length,
+    );
+    const discreteInputs: Record<string, number> = {};
+    for (let i = 0; i < picked.length; i++) {
+      const it = picked[i];
+      parts[i] = { datasetId: it.datasetId, row: it.row, label: it.label };
+      for (const [k, v] of Object.entries(it.vals)) {
+        discreteInputs[k] = v;
       }
-      if (truncated) break;
     }
-    combos = next;
+    return { parts, discreteInputs };
+  };
+
+  const dims = parsedCatalogs.map((c) => c.length);
+  const anyEmpty = dims.some((d) => d === 0);
+  let totalCartesian = anyEmpty ? 0 : 1;
+  for (const d of dims) {
+    if (totalCartesian > comboCap) {
+      totalCartesian = comboCap + 1;
+      break;
+    }
+    totalCartesian *= d;
+  }
+
+  const combos: Combo[] = [];
+  let truncated = false;
+  if (!anyEmpty && totalCartesian <= comboCap) {
+    // Exact full Cartesian enumeration across all catalogs
+    const k = parsedCatalogs.length;
+    const idx = new Int32Array(k);
+    const picked = new Array<CatalogItem>(k);
+    while (true) {
+      for (let c = 0; c < k; c++) picked[c] = parsedCatalogs[c][idx[c]];
+      combos.push(makeCombo(picked));
+      let pos = k - 1;
+      while (pos >= 0) {
+        idx[pos]++;
+        if (idx[pos] < dims[pos]) break;
+        idx[pos] = 0;
+        pos--;
+      }
+      if (pos < 0) break;
+    }
+  } else if (!anyEmpty) {
+    // Stratified multi-catalog sampling + deterministic quasi-random fill up to comboCap
+    truncated = true;
+    const k = parsedCatalogs.length;
+    const strata = new Array<number>(k).fill(1);
+    let prod = 1;
+    while (true) {
+      let bestC = -1;
+      let bestRatio = Infinity;
+      for (let c = 0; c < k; c++) {
+        if (strata[c] >= dims[c]) continue;
+        const nextProd = (prod / strata[c]) * (strata[c] + 1);
+        if (nextProd <= comboCap) {
+          const ratio = strata[c] / dims[c];
+          if (ratio < bestRatio) {
+            bestRatio = ratio;
+            bestC = c;
+          }
+        }
+      }
+      if (bestC < 0) break;
+      prod = (prod / strata[bestC]) * (strata[bestC] + 1);
+      strata[bestC]++;
+    }
+
+    // Evenly spaced indices across each catalog's full range (endpoints included)
+    const strataIndices: number[][] = dims.map((n, c) => {
+      const m = strata[c];
+      if (m >= n) return Array.from({ length: n }, (_, i) => i);
+      if (m === 1) return [Math.floor((n - 1) / 2)];
+      const arr: number[] = [];
+      for (let i = 0; i < m; i++) {
+        arr.push(Math.round((i * (n - 1)) / (m - 1)));
+      }
+      return arr;
+    });
+
+    const seen = new Set<string>();
+    const idx = new Int32Array(k);
+    const picked = new Array<CatalogItem>(k);
+    while (combos.length < comboCap) {
+      let key = "";
+      for (let c = 0; c < k; c++) {
+        const realIdx = strataIndices[c][idx[c]];
+        picked[c] = parsedCatalogs[c][realIdx];
+        key += (c > 0 ? "," : "") + realIdx;
+      }
+      if (!seen.has(key)) {
+        seen.add(key);
+        combos.push(makeCombo(picked));
+      }
+      let pos = k - 1;
+      while (pos >= 0) {
+        idx[pos]++;
+        if (idx[pos] < strataIndices[pos].length) break;
+        idx[pos] = 0;
+        pos--;
+      }
+      if (pos < 0) break;
+    }
+
+    // Fill any remaining budget with deterministic Halton-sequence tuples across full catalogs
+    if (combos.length < comboCap) {
+      let step = 1;
+      const maxTries = comboCap * 4;
+      while (combos.length < comboCap && step <= maxTries) {
+        let key = "";
+        for (let c = 0; c < k; c++) {
+          const u = haltonValue(step, PRIMES[c % PRIMES.length]);
+          const realIdx = Math.min(dims[c] - 1, Math.floor(u * dims[c]));
+          picked[c] = parsedCatalogs[c][realIdx];
+          key += (c > 0 ? "," : "") + realIdx;
+        }
+        if (!seen.has(key)) {
+          seen.add(key);
+          combos.push(makeCombo(picked));
+        }
+        step++;
+      }
+    }
   }
 
   const discreteIdSet = new Set<string>(
@@ -419,6 +515,13 @@ export function evaluateCatalogSynthesizer(
     (liveEval.counts.geometryPanels > 0 || liveEval.counts.transientPanels > 0);
   let lastLiveCounts = { geometry: 0, transient: 0 };
 
+  // Precompute requirement labels outside the hot combo loop
+  const kernelReqLabels = kernel
+    ? kernel.requirements.map(
+        (cr) => p.texts[cr.id] || p.statements.get(cr.id)?.name || cr.id,
+      )
+    : [];
+
   const evalPoint = (
     inputs: Record<string, number>,
   ): {
@@ -444,7 +547,9 @@ export function evaluateCatalogSynthesizer(
       if (obj == null || !Number.isFinite(obj)) return null;
       objVal = obj;
       secVal = spec.secondaryId ? kernel.valueOf(spec.secondaryId) : undefined;
-      for (const cr of kernel.requirements) {
+      const reqs = kernel.requirements;
+      for (let ri = 0; ri < reqs.length; ri++) {
+        const cr = reqs[ri];
         const subj = res.regs[cr.subjectReg];
         const bnd = res.regs[cr.boundReg];
         if (!Number.isFinite(subj) || !Number.isFinite(bnd)) return null;
@@ -454,11 +559,15 @@ export function evaluateCatalogSynthesizer(
         const relMargin = rawMargin / scale;
         if (relMargin < worstMargin) {
           worstMargin = relMargin;
-          worstGateLabel = p.texts[cr.id] || p.statements.get(cr.id)?.name;
+          worstGateLabel = kernelReqLabels[ri];
         }
-        if (rawMargin < 0) {
+        const violated =
+          cr.relation === "<" || cr.relation === ">"
+            ? rawMargin <= 0
+            : rawMargin < 0;
+        if (violated) {
           violatedCount++;
-          violationSum += -relMargin;
+          violationSum += Math.max(0, -relMargin);
         }
       }
     } else {
@@ -625,28 +734,19 @@ export function evaluateCatalogSynthesizer(
     });
   }
 
-  // Mark Pareto-optimal feasible rows (objective vs secondary metric)
+  // Mark Pareto-optimal feasible rows in O(N log N) via 2D sweep-line (objective vs secondary metric)
   const feasible = rows.filter((r) => r.pass);
-  const betterObj = (a: number, b: number) =>
-    spec.objectiveMode === "min" ? a <= b : a >= b;
-  const strictlyBetterObj = (a: number, b: number) =>
-    spec.objectiveMode === "min" ? a < b - 1e-9 : a > b + 1e-9;
-  const betterSec = (a: number, b: number) =>
-    secMode === "min" ? a <= b : a >= b;
-  const strictlyBetterSec = (a: number, b: number) =>
-    secMode === "min" ? a < b - 1e-9 : a > b + 1e-9;
-
-  for (const r of feasible) {
-    const dominated = feasible.some(
-      (other) =>
-        other.id !== r.id &&
-        betterObj(other.objective, r.objective) &&
-        betterSec(other.secondary, r.secondary) &&
-        (strictlyBetterObj(other.objective, r.objective) ||
-          strictlyBetterSec(other.secondary, r.secondary)),
-    );
-    r.pareto = !dominated;
+  const paretoSet = paretoIndices2D(
+    feasible,
+    (r) => r.objective,
+    spec.objectiveMode,
+    (r) => r.secondary,
+    secMode,
+  );
+  for (const idx of paretoSet) {
+    feasible[idx].pareto = true;
   }
+  const bestFeasibleIdx = paretoSet.values().next().value;
 
   // Sort: feasible first, then best objective
   rows.sort((a, b) => {
@@ -661,7 +761,7 @@ export function evaluateCatalogSynthesizer(
     r.rank = i + 1;
   });
 
-  const paretoCount = feasible.filter((r) => r.pareto).length;
+  const paretoCount = paretoSet.size;
   return {
     objectiveName: objMeta.name,
     objectiveUnit: objMeta.unit,
@@ -684,7 +784,10 @@ export function evaluateCatalogSynthesizer(
     truncated,
     feasibleCount: feasible.length,
     paretoCount,
-    best: feasible[0] ?? rows[0] ?? null,
+    best:
+      bestFeasibleIdx !== undefined
+        ? feasible[bestFeasibleIdx]
+        : (rows[0] ?? null),
     rows,
   };
 }
@@ -707,7 +810,7 @@ export function buildDefaultSynthesizerSpec(
 
   const catalogs: CatalogSourceSpec[] = [];
   for (const ds of csvRegions) {
-    if (catalogs.length >= 2) break;
+    if (catalogs.length >= 6) break;
     const table = readCsv(ds.data!);
     if (!table.rows.length) continue;
     const bindings: Record<string, string> = {};

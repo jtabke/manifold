@@ -4,7 +4,11 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as f from "@manifold/foundation";
 import { canvasLocalStore } from "../src/regions/app/canvasLocalStore.ts";
-import { semanticKey, project } from "../src/regions/document.ts";
+import {
+  MAX_PAGE_REGIONS,
+  semanticKey,
+  project,
+} from "../src/regions/document.ts";
 import {
   restore,
   decodeWorkspace,
@@ -236,7 +240,7 @@ try {
 }
 // The owner rejects work beyond its supported recovery contract before publication.
 const fullPage = {
-  regions: Array.from({ length: 256 }, (_, i) => ({
+  regions: Array.from({ length: MAX_PAGE_REGIONS }, (_, i) => ({
     id: `region-${i + 1}`,
     text: `Note ${i + 1}`,
   })),

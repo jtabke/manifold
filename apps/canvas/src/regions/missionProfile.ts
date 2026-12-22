@@ -48,6 +48,13 @@ export type StateVarSpec = {
   color?: string;
 };
 
+export type StateCouplingSpec = {
+  stateId: string;
+  coeff?: number;
+  coeffId?: string;
+  power?: number;
+};
+
 export type PhaseRateSpec = {
   rate?: number;
   rateId?: string;
@@ -58,6 +65,9 @@ export type PhaseRateSpec = {
   eqId?: string;
   stepDelta?: number;
   stepDeltaId?: string;
+  couplings?: StateCouplingSpec[];
+  clampMin?: number;
+  clampMax?: number;
 };
 
 export type StatePhaseSpec = {
@@ -289,6 +299,9 @@ export function missionSpecReferences(spec: MissionProfileSpec): string[] {
     refs.push(ph.durationId);
     for (const r of Object.values(ph.rates ?? {})) {
       refs.push(r.rateId, r.decayId, r.eqId, r.stepDeltaId);
+      for (const c of r.couplings ?? []) {
+        refs.push(c.coeffId);
+      }
     }
   }
   for (const ex of spec.exportBindings ?? []) {
@@ -361,15 +374,15 @@ export function validateMissionSpec(
     if (
       !Array.isArray(spec.states) ||
       spec.states.length < 1 ||
-      spec.states.length > 6
+      spec.states.length > 24
     )
-      throw Error("State-space mission profiles need 1 to 6 states.");
+      throw Error("State-space mission profiles need 1 to 24 states.");
     if (
       !Array.isArray(spec.phases) ||
       spec.phases.length < 1 ||
-      spec.phases.length > 16
+      spec.phases.length > 32
     )
-      throw Error("State-space mission profiles need 1 to 16 phases.");
+      throw Error("State-space mission profiles need 1 to 32 phases.");
 
     const stateIds = new Set<string>();
     for (const st of spec.states) {
@@ -397,6 +410,8 @@ export function validateMissionSpec(
         throw Error(`State ${st.name} min must be finite.`);
       if (st.max !== undefined && !finiteNum(st.max))
         throw Error(`State ${st.name} max must be finite.`);
+      if (st.min !== undefined && st.max !== undefined && st.min > st.max)
+        throw Error(`State ${st.name} min cannot exceed max.`);
       checkRegionId(st.initialId, `${st.id}.initialId`);
       checkRegionId(st.minId, `${st.id}.minId`);
       checkRegionId(st.maxId, `${st.id}.maxId`);
@@ -427,6 +442,9 @@ export function validateMissionSpec(
           "eqId",
           "stepDelta",
           "stepDeltaId",
+          "couplings",
+          "clampMin",
+          "clampMax",
         ]);
         if (r.rate !== undefined && !finiteNum(r.rate))
           throw Error(`Phase ${ph.name} ${sid}.rate must be finite.`);
@@ -438,6 +456,46 @@ export function validateMissionSpec(
           throw Error(`Phase ${ph.name} ${sid}.eq must be finite.`);
         if (r.stepDelta !== undefined && !finiteNum(r.stepDelta))
           throw Error(`Phase ${ph.name} ${sid}.stepDelta must be finite.`);
+        if (r.clampMin !== undefined && !finiteNum(r.clampMin))
+          throw Error(`Phase ${ph.name} ${sid}.clampMin must be finite.`);
+        if (r.clampMax !== undefined && !finiteNum(r.clampMax))
+          throw Error(`Phase ${ph.name} ${sid}.clampMax must be finite.`);
+        if (
+          r.clampMin !== undefined &&
+          r.clampMax !== undefined &&
+          r.clampMin > r.clampMax
+        )
+          throw Error(
+            `Phase ${ph.name} ${sid}.clampMin cannot exceed clampMax.`,
+          );
+        if (r.couplings !== undefined) {
+          if (!Array.isArray(r.couplings) || r.couplings.length > 48)
+            throw Error(
+              `Phase ${ph.name} ${sid}.couplings supports up to 48 terms.`,
+            );
+          for (const cp of r.couplings) {
+            checkFields(cp, ["stateId", "coeff", "coeffId", "power"]);
+            if (!validName(cp.stateId) || !stateIds.has(cp.stateId))
+              throw Error(
+                `Phase ${ph.name} ${sid}.couplings references unknown state ${String(cp.stateId)}.`,
+              );
+            if (cp.coeff !== undefined && !finiteNum(cp.coeff))
+              throw Error(
+                `Phase ${ph.name} ${sid}.couplings.${cp.stateId}.coeff must be finite.`,
+              );
+            if (
+              cp.power !== undefined &&
+              (!finiteNum(cp.power) || Math.abs(cp.power) > 20)
+            )
+              throw Error(
+                `Phase ${ph.name} ${sid}.couplings.${cp.stateId}.power must be finite within [-20, 20].`,
+              );
+            checkRegionId(
+              cp.coeffId,
+              `${ph.id}.${sid}.couplings.${cp.stateId}.coeffId`,
+            );
+          }
+        }
         checkRegionId(r.rateId, `${ph.id}.${sid}.rateId`);
         checkRegionId(r.decayId, `${ph.id}.${sid}.decayId`);
         checkRegionId(r.eqId, `${ph.id}.${sid}.eqId`);
@@ -539,8 +597,8 @@ export function validateMissionSpec(
   }
 
   if (spec.exportBindings !== undefined) {
-    if (!Array.isArray(spec.exportBindings) || spec.exportBindings.length > 8)
-      throw Error("Mission exportBindings supports up to 8 bindings.");
+    if (!Array.isArray(spec.exportBindings) || spec.exportBindings.length > 24)
+      throw Error("Mission exportBindings supports up to 24 bindings.");
     for (const ex of spec.exportBindings) {
       checkFields(ex, ["regionId", "stateId", "metric"]);
       checkRegionId(ex.regionId, "exportBindings.regionId");
@@ -709,54 +767,272 @@ export function evaluateMissionProfile(
       const durationS = Math.max(0, readRaw(ph.durationId, ph.durationS ?? 60));
 
       // Apply discrete phase-start impulses (e.g., payload drop, stage sep, step charge)
-      for (const s of stateDefs) {
+      const nStates = stateDefs.length;
+      const idxById = new Map<string, number>();
+      for (let i = 0; i < nStates; i++) idxById.set(stateDefs[i].id, i);
+
+      const dynRate = new Float64Array(nStates);
+      const dynDecay = new Float64Array(nStates);
+      const dynEq = new Float64Array(nStates);
+      const dynClampMin = new Float64Array(nStates);
+      const dynClampMax = new Float64Array(nStates);
+      const dynCouplings: { srcIdx: number; coeff: number; power: number }[][] =
+        Array.from({ length: nStates }, () => []);
+
+      for (let i = 0; i < nStates; i++) {
+        const s = stateDefs[i];
         const r = ph.rates[s.id];
-        if (!r) continue;
-        const delta = readRaw(r.stepDeltaId, r.stepDelta ?? 0);
-        if (delta !== 0) {
-          cur[s.id] += delta;
+        const loC = r?.clampMin !== undefined ? r.clampMin : -Infinity;
+        const hiC = r?.clampMax !== undefined ? r.clampMax : Infinity;
+        dynClampMin[i] = loC;
+        dynClampMax[i] = hiC;
+        if (r) {
+          const delta = readRaw(r.stepDeltaId, r.stepDelta ?? 0);
+          if (delta !== 0) {
+            cur[s.id] = Math.max(loC, Math.min(hiC, cur[s.id] + delta));
+            mins[s.id] = Math.min(mins[s.id], cur[s.id]);
+            maxs[s.id] = Math.max(maxs[s.id], cur[s.id]);
+          }
+          const baseRate = readRaw(r.rateId, r.rate ?? 0);
+          const scale = r.rateScale ?? 1;
+          dynRate[i] = baseRate * scale;
+          dynDecay[i] = Math.max(0, readRaw(r.decayId, r.decay ?? 0));
+          dynEq[i] = readRaw(r.eqId, r.eq ?? init[s.id]);
+          for (const cp of r.couplings ?? []) {
+            const srcIdx = idxById.get(cp.stateId);
+            if (srcIdx === undefined) continue;
+            const coeff = readRaw(cp.coeffId, cp.coeff ?? 1);
+            const power = cp.power ?? 1;
+            if (coeff !== 0) {
+              dynCouplings[i].push({ srcIdx, coeff, power });
+            }
+          }
+        } else {
+          dynRate[i] = 0;
+          dynDecay[i] = 0;
+          dynEq[i] = init[s.id];
+        }
+        // Honor clamps on phase entry if configured
+        if (cur[s.id] < loC || cur[s.id] > hiC) {
+          cur[s.id] = Math.max(loC, Math.min(hiC, cur[s.id]));
           mins[s.id] = Math.min(mins[s.id], cur[s.id]);
           maxs[s.id] = Math.max(maxs[s.id], cur[s.id]);
         }
       }
 
-      // Compute phase dynamics parameters once per phase
-      const dyn = stateDefs.map((s) => {
-        const r = ph.rates[s.id];
-        const baseRate = r ? readRaw(r.rateId, r.rate ?? 0) : 0;
-        const scale = r?.rateScale ?? 1;
-        const decay = r ? Math.max(0, readRaw(r.decayId, r.decay ?? 0)) : 0;
-        const eq = r ? readRaw(r.eqId, r.eq ?? init[s.id]) : init[s.id];
-        return { id: s.id, rate: baseRate * scale, decay, eq };
-      });
-      const maxDecay = Math.max(0, ...dyn.map((d) => d.decay));
-      const stiffSteps =
-        durationS > 0 && maxDecay > 0
-          ? Math.ceil(durationS * maxDecay * 4)
-          : 12;
-      const subSteps =
-        durationS <= 0 ? 1 : Math.min(80, Math.max(12, stiffSteps));
-      const dt = durationS / subSteps;
-
       const phMin: Record<string, number> = { ...cur };
       const phMax: Record<string, number> = { ...cur };
 
-      for (let step = 0; step < subSteps; step++) {
-        for (const d of dyn) {
-          const x = cur[d.id];
-          // Midpoint RK2 integration of dX/dt = rate - decay * (X - eq)
-          const f1 = d.rate - d.decay * (x - d.eq);
-          const xMid = x + 0.5 * dt * f1;
-          const f2 = d.rate - d.decay * (xMid - d.eq);
-          const xNext = x + dt * f2;
-          cur[d.id] = xNext;
-          phMin[d.id] = Math.min(phMin[d.id], xNext);
-          phMax[d.id] = Math.max(phMax[d.id], xNext);
-          mins[d.id] = Math.min(mins[d.id], xNext);
-          maxs[d.id] = Math.max(maxs[d.id], xNext);
+      const y = new Float64Array(nStates);
+      for (let i = 0; i < nStates; i++) y[i] = cur[stateDefs[i].id];
+
+      const k1 = new Float64Array(nStates);
+      const k2 = new Float64Array(nStates);
+      const k3 = new Float64Array(nStates);
+      const k4 = new Float64Array(nStates);
+      const yTmp = new Float64Array(nStates);
+      const yFull = new Float64Array(nStates);
+      const yMid = new Float64Array(nStates);
+      const yHalf = new Float64Array(nStates);
+      const yNext = new Float64Array(nStates);
+
+      const clampState = (arr: Float64Array): boolean => {
+        let hit = false;
+        for (let i = 0; i < nStates; i++) {
+          let v = arr[i];
+          if (v < dynClampMin[i]) {
+            v = dynClampMin[i];
+            hit = true;
+          } else if (v > dynClampMax[i]) {
+            v = dynClampMax[i];
+            hit = true;
+          }
+          arr[i] = v;
         }
-        tS += dt;
+        return hit;
+      };
+
+      const evalDeriv = (state: Float64Array, out: Float64Array) => {
+        for (let i = 0; i < nStates; i++) {
+          let d = dynRate[i] - dynDecay[i] * (state[i] - dynEq[i]);
+          const cList = dynCouplings[i];
+          for (let c = 0; c < cList.length; c++) {
+            const cp = cList[c];
+            const xk = state[cp.srcIdx];
+            let term: number;
+            if (cp.power === 1) {
+              term = xk;
+            } else if (cp.power === 2) {
+              term = xk * xk;
+            } else if (cp.power === 0) {
+              term = 1;
+            } else if (xk === 0) {
+              term = 0;
+            } else if (Number.isInteger(cp.power)) {
+              term = Math.pow(xk, cp.power);
+            } else {
+              term = Math.sign(xk) * Math.pow(Math.abs(xk), cp.power);
+            }
+            d += cp.coeff * term;
+          }
+          if (state[i] <= dynClampMin[i] && d < 0) d = 0;
+          else if (state[i] >= dynClampMax[i] && d > 0) d = 0;
+          out[i] = d;
+        }
+      };
+
+      // Classical 4th-order Runge-Kutta step for coupled nonlinear state-space ODEs
+      const rk4Step = (
+        src: Float64Array,
+        h: number,
+        dst: Float64Array,
+      ): boolean => {
+        evalDeriv(src, k1);
+        for (let i = 0; i < nStates; i++) yTmp[i] = src[i] + 0.5 * h * k1[i];
+        let clamped = clampState(yTmp);
+        evalDeriv(yTmp, k2);
+        for (let i = 0; i < nStates; i++) yTmp[i] = src[i] + 0.5 * h * k2[i];
+        clamped = clampState(yTmp) || clamped;
+        evalDeriv(yTmp, k3);
+        for (let i = 0; i < nStates; i++) yTmp[i] = src[i] + h * k3[i];
+        clamped = clampState(yTmp) || clamped;
+        evalDeriv(yTmp, k4);
+        const h6 = h / 6;
+        for (let i = 0; i < nStates; i++) {
+          dst[i] = src[i] + h6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
+        }
+        return clampState(dst) || clamped;
+      };
+
+      const recordExtremes = (arr: Float64Array) => {
+        for (let i = 0; i < nStates; i++) {
+          const sid = stateDefs[i].id;
+          const v = arr[i];
+          if (v < phMin[sid]) phMin[sid] = v;
+          if (v > phMax[sid]) phMax[sid] = v;
+          if (v < mins[sid]) mins[sid] = v;
+          if (v > maxs[sid]) maxs[sid] = v;
+        }
+      };
+
+      if (durationS <= 0) {
         ssSamples.push({ tS, phaseId: ph.id, values: { ...cur } });
+      } else {
+        // Estimate stiffness / spectral radius from decay + coupling Jacobian Gershgorin bound
+        let maxRateEst = 0;
+        for (let i = 0; i < nStates; i++) {
+          let rowSum = dynDecay[i];
+          for (const cp of dynCouplings[i]) {
+            const mag = Math.max(1, Math.abs(y[cp.srcIdx]));
+            const derivEst =
+              cp.power === 1
+                ? 1
+                : Math.abs(cp.power) * Math.pow(mag, Math.max(0, cp.power - 1));
+            rowSum += Math.abs(cp.coeff) * Math.min(1e6, derivEst);
+          }
+          if (rowSum > maxRateEst) maxRateEst = rowSum;
+        }
+
+        const minSubSteps = 12;
+        const maxSubSteps = 400;
+        const initSteps = Math.min(
+          maxSubSteps,
+          Math.max(minSubSteps, Math.ceil(durationS * maxRateEst * 4)),
+        );
+        const maxDt = durationS / minSubSteps;
+        const minDt = durationS / maxSubSteps;
+        let dt = durationS / initSteps;
+        let elapsed = 0;
+        let acceptedSteps = 0;
+
+        while (elapsed < durationS - 1e-12 && acceptedSteps < maxSubSteps) {
+          const rem = durationS - elapsed;
+          const stepsLeft = maxSubSteps - acceptedSteps;
+          const floorH = rem / stepsLeft;
+          let h = stepsLeft <= 1 ? rem : Math.min(rem, Math.max(dt, floorH));
+
+          let accepted = false;
+          for (let attempt = 0; attempt < 8; attempt++) {
+            const cFull = rk4Step(y, h, yFull);
+            const cHalf1 = rk4Step(y, 0.5 * h, yMid);
+            const cHalf2 = rk4Step(yMid, 0.5 * h, yHalf);
+            const anyClamped = cFull || cHalf1 || cHalf2;
+
+            let errNorm = 0;
+            for (let i = 0; i < nStates; i++) {
+              const scale =
+                1e-7 + 1e-6 * Math.max(Math.abs(y[i]), Math.abs(yHalf[i]));
+              const e = Math.abs(yHalf[i] - yFull[i]) / scale;
+              if (e > errNorm) errNorm = e;
+            }
+
+            if (
+              !Number.isFinite(errNorm) ||
+              (errNorm > 1.0 &&
+                stepsLeft > 1 &&
+                h > Math.max(minDt, floorH) * 1.01 &&
+                attempt < 7)
+            ) {
+              const shrink = Number.isFinite(errNorm)
+                ? Math.max(0.25, 0.9 * Math.pow(errNorm, -0.2))
+                : 0.25;
+              h = Math.max(minDt, floorH, h * shrink);
+              continue;
+            }
+
+            // Accept step; use 5th-order Richardson extrapolation when smooth and unclamped
+            for (let i = 0; i < nStates; i++) {
+              const v = anyClamped
+                ? yHalf[i]
+                : yHalf[i] + (yHalf[i] - yFull[i]) / 15;
+              yNext[i] = Number.isFinite(v)
+                ? v
+                : Number.isFinite(yHalf[i])
+                  ? yHalf[i]
+                  : y[i];
+            }
+            clampState(yNext);
+            recordExtremes(yMid);
+            recordExtremes(yNext);
+
+            for (let i = 0; i < nStates; i++) {
+              y[i] = yNext[i];
+              cur[stateDefs[i].id] = yNext[i];
+            }
+            elapsed += h;
+            tS = startS + elapsed;
+            acceptedSteps++;
+            ssSamples.push({ tS, phaseId: ph.id, values: { ...cur } });
+
+            if (errNorm < 0.05) {
+              dt = Math.min(maxDt, h * 1.5);
+            } else if (errNorm > 0.5) {
+              dt = Math.max(minDt, h * 0.85);
+            } else {
+              dt = h;
+            }
+            accepted = true;
+            break;
+          }
+
+          if (!accepted) {
+            // Safeguard: force acceptance with two half-steps
+            rk4Step(y, 0.5 * h, yMid);
+            rk4Step(yMid, 0.5 * h, yHalf);
+            recordExtremes(yMid);
+            recordExtremes(yHalf);
+            for (let i = 0; i < nStates; i++) {
+              const nextVal = Number.isFinite(yHalf[i]) ? yHalf[i] : y[i];
+              y[i] = nextVal;
+              cur[stateDefs[i].id] = nextVal;
+            }
+            elapsed += h;
+            tS = startS + elapsed;
+            acceptedSteps++;
+            ssSamples.push({ tS, phaseId: ph.id, values: { ...cur } });
+          }
+        }
+        tS = startS + durationS;
       }
 
       const phViolations: MissionViolation[] = [];
@@ -928,7 +1204,7 @@ export function evaluateMissionProfile(
   let totalEnergyWh = 0;
   let totalDistanceM = 0;
   let fuelBurnedTotalKg = 0;
-  let minSocSeen = spec.energyStore === "fuel" ? 100 : 100;
+  let minSocSeen = 100;
   let minVoltageSeen = nominalV;
   let peakTempSeen = ambientTempC;
   let peakPowerKw = 0;

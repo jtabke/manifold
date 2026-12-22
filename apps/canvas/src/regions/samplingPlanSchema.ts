@@ -6,7 +6,11 @@ import { samplingInvocation } from "./samplingExecution.ts";
 import { sameJson } from "./immutableJson.ts";
 import type { Page, Region } from "./document.ts";
 import { mathSource, type MathSource } from "../notebook/math.ts";
-import type { SourceEvidence, SourceSelection } from "./resultSnapshot.ts";
+import {
+  MAX_PAGE_REGIONS,
+  type SourceEvidence,
+  type SourceSelection,
+} from "./resultSnapshot.ts";
 
 export type SamplingJob = Omit<Job, "legacy">;
 export type SamplingDefinition =
@@ -74,10 +78,10 @@ export const samplingPlanSchema: f.Schema = {
         f.object(body.request) &&
           Array.isArray(body.definitions) &&
           body.definitions.length > 0 &&
-          body.definitions.length <= 256 &&
+          body.definitions.length <= MAX_PAGE_REGIONS &&
           f.object(body.bindings) &&
           Array.isArray(body.sources) &&
-          body.sources.length <= 256,
+          body.sources.length <= MAX_PAGE_REGIONS,
         "Invalid sampling recipe",
       );
       f.fields(body.request, ["input", "output", "low", "high", "code"]);

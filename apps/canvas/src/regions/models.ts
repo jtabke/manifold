@@ -1,6 +1,7 @@
 /** Hierarchy is containment and an explicit interface over existing identities.
  * Evaluation continues to use the worksheet's existing bindings and contexts. */
 import { project, scenarioConnections } from "./worksheetProjection.ts";
+import { MAX_PAGE_REGIONS } from "./resultSnapshot.ts";
 import type { Page } from "./document.ts";
 import type { CanvasTool } from "./canvasScene.ts";
 import type { Artifact } from "./artifacts.ts";
@@ -311,7 +312,7 @@ export function validateModels(page: Page, representationIds: string[] = []) {
     for (const list of [m.members, m.inputs, m.outputs])
       if (
         !Array.isArray(list) ||
-        list.length > 256 ||
+        list.length > MAX_PAGE_REGIONS ||
         new Set(list).size !== list.length ||
         !list.every((id) => safe(id) && known.has(id))
       )

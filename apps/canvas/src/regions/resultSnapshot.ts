@@ -1,6 +1,8 @@
 /** Typed sampler provenance. Source payloads live in immutable document revisions, never in receipts. */
 import * as f from "@manifold/foundation";
 import { readCsv } from "./dataSources.ts";
+/** Maximum regions supported on a single worksheet page. */
+export const MAX_PAGE_REGIONS = 2048;
 export type SourceEvidence = Readonly<{
   region: string;
   reference: f.Reference;
@@ -30,7 +32,10 @@ export function validateSourceEvidence(
   document: f.Document | SourceSelection,
   sources: readonly SourceEvidence[],
 ) {
-  f.assert(sources.length <= 256, "Too many result source references");
+  f.assert(
+    sources.length <= MAX_PAGE_REGIONS,
+    "Too many result source references",
+  );
   const seen = new Set<string>();
   for (const source of sources) {
     f.assert(!seen.has(source.region), "Duplicate result source target");

@@ -29,6 +29,7 @@ import { readCsv } from "./dataSources.ts";
 import { validateModels } from "./models.ts";
 import { validateSizingClosures } from "./sizingClosure.ts";
 import { validateExternalReference } from "./externalReference.ts";
+import { MAX_PAGE_REGIONS } from "./resultSnapshot.ts";
 import type { Page, Plot, Point } from "./document.ts";
 import type { Artifact, ArtifactPresentation } from "./artifactSampling.ts";
 
@@ -131,7 +132,7 @@ export function validateWorkspaceData(
   }
   if (
     !Array.isArray(p.regions) ||
-    p.regions.length > 256 ||
+    p.regions.length > MAX_PAGE_REGIONS ||
     !p.regions.every(
       (r: unknown) =>
         object(r) &&
@@ -325,12 +326,12 @@ export function validateWorkspaceData(
   if (
     p.links !== undefined &&
     (!object(p.links) ||
-      Object.entries(p.links).length > 256 ||
+      Object.entries(p.links).length > MAX_PAGE_REGIONS ||
       !Object.entries(p.links).every(
         ([consumer, bindings]) =>
           ids.has(consumer) &&
           object(bindings) &&
-          Object.entries(bindings).length <= 256 &&
+          Object.entries(bindings).length <= MAX_PAGE_REGIONS &&
           Object.entries(bindings).every(
             ([symbol, source]) =>
               /^[A-Za-z_][A-Za-z_0-9]*$/.test(symbol) &&
