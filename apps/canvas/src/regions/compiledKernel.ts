@@ -23,8 +23,10 @@ import {
   EXTERNAL_RESULT_MISSING,
   invalidatedExternalOutputs,
   project,
+  type LiveRow,
   type Projection,
 } from "./worksheetProjection.ts";
+import { liveSlope } from "./liveModels.ts";
 
 // Compact flat opcode enum (4 Int32 slots per instruction: [op, dst, a, b])
 const OP_ADD = 1;
@@ -65,6 +67,7 @@ const OP_IF_LE = 35;
 const OP_IF_GT = 36;
 const OP_IF_GE = 37;
 const OP_SMOOTHSTEP = 38;
+const OP_LIVE = 39;
 
 // Relation codes for requirement checks
 const REL_LE = 1; // <=
@@ -104,6 +107,8 @@ type CompiledLoop = {
 export type CompiledKernelEval = {
   diverged: boolean;
   divergedLabel?: string;
+  /** An approved function gave no result; rows that need it are NaN. */
+  external?: true;
   /** Live Float64Array register file (read values via kernel.regOf(id)). */
   regs: Float64Array;
 };
@@ -241,6 +246,7 @@ export function compileDagKernel(
   const interpTables: { xs: Int32Array; ys: Int32Array }[] = [];
   const clampTables: { x: number; lo: number; hi: number }[] = [];
   const condTables: { x: number; y: number; a: number; b: number }[] = [];
+  const liveTables: { row: LiveRow; regs: number[] }[] = [];
   const smoothstepTables: { e0: number; e1: number; x: number }[] = [];
   const allocReg = (initial = 0) => {
     const idx = baseValues.length;
@@ -764,7 +770,13 @@ export function compileDagKernel(
     const mv = (stmt.mathVersion ?? 1) as 1 | 2 | 3;
     const dst = regById.get(id)!;
 
-    if (stmt.relation === "=") {
+    const live = p.live?.get(id);
+    if (live) {
+      const inputs = live.inputs.map((input) => regById.get(input));
+      if (inputs.some((r) => r === undefined)) return null;
+      emit(OP_LIVE, dst, liveTables.length);
+      liveTables.push({ row: live, regs: inputs as number[] });
+    } else if (stmt.relation === "=") {
       const hasDeps =
         !externalOutputs.has(id) && Object.keys(rowBindings).length > 0;
       if (!hasDeps) continue; // Leaf input quantity: already initialized in baseValues!
@@ -820,13 +832,28 @@ export function compileDagKernel(
   const dregs = new Float64Array(baseRegs.length);
   const codeLen = bytecode.length;
 
+  let liveFailure: string | undefined;
   const execOnce = () => {
+    liveFailure = undefined;
     for (let pc = 0; pc < codeLen; pc += 4) {
       const op = bytecode[pc];
       const dst = bytecode[pc + 1];
       const a = bytecode[pc + 2];
       const b = bytecode[pc + 3];
       switch (op) {
+        case OP_LIVE: {
+          const { row, regs: from } = liveTables[a];
+          const at = from.map((r) => regs[r]);
+          try {
+            regs[dst] = at.every(Number.isFinite)
+              ? row.fn.call(row.port, at)
+              : NaN;
+          } catch (error) {
+            regs[dst] = NaN;
+            liveFailure = (error as Error).message;
+          }
+          break;
+        }
         case OP_ADD:
           regs[dst] = regs[a] + regs[b];
           break;
@@ -1045,6 +1072,20 @@ export function compileDagKernel(
       const da = dregs[a];
       const db = dregs[b];
       switch (op) {
+        case OP_LIVE: {
+          const { row, regs: from } = liveTables[a];
+          try {
+            dregs[dst] = liveSlope(
+              row.fn,
+              row.port,
+              from.map((r) => regs[r]),
+              from.map((r) => dregs[r]),
+            );
+          } catch {
+            dregs[dst] = NaN;
+          }
+          break;
+        }
         case OP_ADD:
           dregs[dst] = da + db;
           break;
@@ -1259,6 +1300,13 @@ export function compileDagKernel(
   );
   const evaluate = (overrides: Record<string, number>): CompiledKernelEval => {
     const result = evaluateRegisters(overrides);
+    if (liveFailure)
+      return {
+        diverged: true,
+        divergedLabel: liveFailure,
+        external: true,
+        regs,
+      };
     const moved = externalLoops.some(
       (c) =>
         Math.abs(regs[c.inputReg] - baseRegs[c.inputReg]) >
@@ -1272,6 +1320,7 @@ export function compileDagKernel(
     overrides: Record<string, number>,
   ): CompiledKernelEval => {
     regs.set(baseRegs);
+    liveFailure = undefined;
     if (externalNominals.size > 0) {
       const moved = Object.keys(overrides).filter(
         (id) =>

@@ -1,3 +1,4 @@
+import { withLiveModels } from "../liveModelClient";
 import { useState, useEffect } from "react";
 import type { DiscoveryReply } from "../liveDiscovery.worker";
 import type { LiveJob } from "../liveDesign.worker";
@@ -16,9 +17,10 @@ export function useLiveDiscovery(job: LiveJob | undefined) {
     };
     const timer = setTimeout(() => {
       try {
-        worker = new Worker(
-          new URL("../liveDiscovery.worker.ts", import.meta.url),
-          { type: "module" },
+        worker = withLiveModels(
+          new Worker(new URL("../liveDiscovery.worker.ts", import.meta.url), {
+            type: "module",
+          }),
         );
         worker.onmessage = ({ data }: MessageEvent<DiscoveryReply>) =>
           finish(data);

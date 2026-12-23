@@ -1,3 +1,4 @@
+import "./liveModelWorker.ts";
 import { discoverLive, type LiveDiscovery } from "./liveDiscovery.ts";
 import type { LiveJob } from "./liveDesign.worker.ts";
 export type DiscoveryReply = { result: LiveDiscovery } | { error: string };

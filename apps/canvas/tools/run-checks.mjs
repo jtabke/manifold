@@ -192,6 +192,7 @@ const names = [
   "check-decision-flip.mjs",
   "check-declared-model.mjs",
   "check-python-model-block.mjs",
+  "check-python-model-live.mjs",
   "check-headless-parity.mjs",
   "check-structured-math-and-feedback.mjs",
   "check-acausal-solver.mjs",

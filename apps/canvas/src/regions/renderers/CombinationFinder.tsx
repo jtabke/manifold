@@ -1,3 +1,4 @@
+import { withLiveModels } from "../liveModelClient";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, SlidersHorizontal } from "lucide-react";
 import type { Page } from "../document";
@@ -50,9 +51,11 @@ function useCombinations(
       worker?.terminate();
     };
     try {
-      worker = new Worker(
-        new URL("../designCombinations.worker.ts", import.meta.url),
-        { type: "module" },
+      worker = withLiveModels(
+        new Worker(
+          new URL("../designCombinations.worker.ts", import.meta.url),
+          { type: "module" },
+        ),
       );
       worker.onmessage = ({ data }: MessageEvent<CombinationReply>) =>
         finish(data);

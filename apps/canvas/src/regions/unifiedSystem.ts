@@ -244,13 +244,14 @@ export function createUnifiedEvaluator(
   for (const ctx of targetContexts) {
     const cPage = scenarioPage(page, ctx.id);
     const p = project(cPage);
+    // A check on a live function counts even where the function fails now.
+    const checked = (id: string) =>
+      p.kinds[id] === "constraint" &&
+      (!p.errors.has(id) ||
+        (!!p.live && ancestors(p, id).some((a) => p.live!.has(a))));
     const reqIds = options.requirementIds?.length
-      ? options.requirementIds.filter(
-          (id) => p.kinds[id] === "constraint" && !p.errors.has(id),
-        )
-      : cPage.regions
-          .filter((r) => p.kinds[r.id] === "constraint" && !p.errors.has(r.id))
-          .map((r) => r.id);
+      ? options.requirementIds.filter(checked)
+      : cPage.regions.filter((r) => checked(r.id)).map((r) => r.id);
 
     if (slots.length === 0) wsCount = reqIds.length;
 
@@ -394,6 +395,7 @@ export function createUnifiedEvaluator(
         domain: UnifiedGateDomain,
         sourceId: string,
         label: string,
+        reason: string = EXTERNAL_RESULT_MISSING,
       ) => {
         if (domain === "worksheet") worksheetN++;
         else if (domain === "geometry") geometryN++;
@@ -413,7 +415,7 @@ export function createUnifiedEvaluator(
           relMargin: UNRESOLVED_MARGIN,
           pass: false,
           unresolved: true,
-          message: `${label} is unresolved. ${EXTERNAL_RESULT_MISSING}`,
+          message: `${label} is unresolved. ${reason}`,
         });
       };
       const unresolvedChecks = new Set(
@@ -430,15 +432,31 @@ export function createUnifiedEvaluator(
             const cr = slot.kernel.requirements[i];
             if (unresolvedChecks.has(cr.id)) continue;
             const st = p.statements.get(cr.id);
-            const subj = res.diverged ? NaN : res.regs[cr.subjectReg];
-            const bnd = res.diverged ? NaN : res.regs[cr.boundReg];
+            // Without a closure, rows that do not use a failed function are sound.
+            const lostAll =
+              res.diverged && (!res.external || slot.closures.length > 0);
+            const subj = lostAll ? NaN : res.regs[cr.subjectReg];
+            const bnd = lostAll ? NaN : res.regs[cr.boundReg];
+            if (
+              res.external &&
+              !(Number.isFinite(subj) && Number.isFinite(bnd))
+            ) {
+              unresolvedGate(
+                `ws:${cr.id}`,
+                "worksheet",
+                cr.id,
+                p.texts[cr.id] || cr.id,
+                res.divergedLabel,
+              );
+              continue;
+            }
             const rawMargin =
               Number.isFinite(subj) && Number.isFinite(bnd)
                 ? cr.relation === "<=" || cr.relation === "<"
                   ? bnd - subj
                   : subj - bnd
                 : -1e3;
-            const pass = !res.diverged && rawMargin >= -1e-9;
+            const pass = !lostAll && rawMargin >= -1e-9;
             const relMargin = rawMargin / normScale(bnd);
             const label = p.texts[cr.id] || st?.name || cr.id;
             worksheetN++;
@@ -487,7 +505,17 @@ export function createUnifiedEvaluator(
             const st = p.statements.get(rid);
             const c = solved.constraints.get(rid);
             const actual = st ? solved.values.get(st.name) : undefined;
-            if (!st || !c || !actual) continue;
+            if (!st || !c || !actual) {
+              if (p.live)
+                unresolvedGate(
+                  `ws:${rid}`,
+                  "worksheet",
+                  rid,
+                  p.texts[rid] || rid,
+                  solved.errors.get(rid),
+                );
+              continue;
+            }
             const rawMargin =
               st.relation === "<=" || st.relation === "<"
                 ? c.bound.value - actual.value

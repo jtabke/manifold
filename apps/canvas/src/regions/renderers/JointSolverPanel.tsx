@@ -11,7 +11,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { Page } from "../document";
-import { critiqueJointSolve, solveJointSystem } from "../jointSolver";
+import { useJointSolve } from "./jointSolveWork";
 import { DecisionFlipSection } from "./DecisionFlipSection";
 import { ModelCritiqueBanner } from "./ModelCritiqueBanner";
 import { analyzeModelConsistency } from "../modelConsistency";
@@ -69,34 +69,14 @@ export function JointSolverPanel({
   );
   const activeObjective = resolvedEquations.find((e) => e.id === objectiveId);
 
-  const result = useMemo(() => {
-    try {
-      const request = {
-        includeGeometry,
-        includeTransient,
-        allScenarios: hasMultipleCorners && allScenarios,
-        ...(activeObjective
-          ? { objectiveId: activeObjective.id, objectiveMode }
-          : {}),
-      };
-      const data = solveJointSystem(page, request);
-      return {
-        data,
-        critique: critiqueJointSolve(page, request, data),
-        error: "",
-      };
-    } catch (e) {
-      return { data: null, critique: null, error: (e as Error).message };
-    }
-  }, [
-    page,
+  const result = useJointSolve(page, {
     includeGeometry,
     includeTransient,
-    hasMultipleCorners,
-    allScenarios,
-    activeObjective,
-    objectiveMode,
-  ]);
+    allScenarios: hasMultipleCorners && allScenarios,
+    ...(activeObjective
+      ? { objectiveId: activeObjective.id, objectiveMode }
+      : {}),
+  });
 
   const data = result.data;
   const consistency = useMemo(

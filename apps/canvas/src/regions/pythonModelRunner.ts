@@ -11,6 +11,11 @@ import {
   type ModelHost,
 } from "./declaredModel.ts";
 import type { RegionSession } from "./document.ts";
+import {
+  EVALUATE,
+  setLiveApprovals,
+  type LiveApprovals,
+} from "./liveModelClient.ts";
 import type { ExternalComputeNodeSpec } from "./externalComputeNode.ts";
 import {
   executeExternalNodes,
@@ -38,10 +43,13 @@ export type PythonModelState = Readonly<{
   approved: Readonly<Record<string, string>>;
   running: boolean;
   errors: Readonly<Record<string, string>>;
+  /** Approved and fast enough to answer while a value moves. */
+  live: LiveApprovals;
 }>;
 
 const LIST = "/api/python-models";
-const EVALUATE = "/api/python-models/evaluate";
+/** A slower model keeps its stored results and runs only after an edit. */
+const LIVE_MS = 25;
 /** Keeps each request inside the server's size limit. */
 const MAX_CALLS = 1000;
 
@@ -50,6 +58,7 @@ let state: PythonModelState = {
   approved: {},
   running: false,
   errors: {},
+  live: {},
 };
 const listeners = new Set<() => void>();
 function update(change: Partial<PythonModelState>) {
@@ -93,7 +102,39 @@ export async function refreshPythonModels(): Promise<void> {
       }
     }),
   });
+  if (updateLive()) recompute();
 }
+
+/** Fastest time for one evaluation, by version of the code. */
+const times = new Map<string, number>();
+const tooSlow = new Set<string>();
+
+/** Offer approved, fast models to the worksheet. True when that changed. */
+function updateLive(): boolean {
+  const live = Object.fromEntries(
+    Object.keys(state.approved).flatMap((model) => {
+      const sha256 = approvedVersion(model);
+      return sha256 &&
+        !tooSlow.has(sha256) &&
+        (times.get(sha256) ?? Infinity) <= LIVE_MS
+        ? [[model, sha256]]
+        : [];
+    }),
+  );
+  if (JSON.stringify(live) === JSON.stringify(state.live)) return false;
+  setLiveApprovals(live, (model, status) => {
+    const sha256 = live[model];
+    if (status === 504 && sha256) tooSlow.add(sha256);
+    // Never change what the page computes from in the middle of a calculation.
+    queueMicrotask(() => {
+      if (status === 409) void refreshPythonModels();
+      if (updateLive()) recompute();
+    });
+  });
+  update({ live });
+  return true;
+}
+let recompute = () => {};
 
 function hostFor(model: string, sha256: string): ModelHost {
   return async (calls) => {
@@ -114,6 +155,8 @@ function hostFor(model: string, sha256: string): ModelHost {
         if (response.status === 409) await refreshPythonModels();
         throw Error(body.error ?? "The model could not run.");
       }
+      const each = body.elapsedMs / Math.min(calls.length, MAX_CALLS);
+      times.set(sha256, Math.min(times.get(sha256) ?? Infinity, each));
       results.push(...body.results);
     }
     return results;
@@ -137,6 +180,7 @@ export type PythonModelRunner = {
 export function createPythonModelRunner(
   session: RegionSession,
 ): PythonModelRunner {
+  recompute = () => session.recompute();
   let busy = false;
   let again = false;
   /** A person pressed Run and that run has not started yet. */
@@ -187,9 +231,11 @@ export function createPythonModelRunner(
       for (const run of runs)
         if (run.status !== "ok" && run.status !== "current")
           errors[modelOf(run.region, run.panel)] = run.diagnostics.join(" ");
+      const liveChanged = updateLive();
       if (session.document !== accepted) again = changed = true;
       else if (views.size && (byHand || !session.canRedo))
         session.recordExternalResults(views, !byHand);
+      else if (liveChanged) session.recompute();
     } catch (error) {
       for (const n of nodes)
         errors[modelOf(n.region, n.panel)] = (error as Error).message;

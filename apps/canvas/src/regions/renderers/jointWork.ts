@@ -1,3 +1,4 @@
+import { withLiveModels } from "../liveModelClient";
 import { studyContext } from "../studySpace";
 import type { Page } from "../document";
 import { useEffect, useState } from "react";
@@ -43,9 +44,11 @@ function jointWork(page: Page, request: JointJob): JointWork {
   return work;
 }
 function jointWorker() {
-  return new Worker(new URL("../jointTarget.worker.ts", import.meta.url), {
-    type: "module",
-  });
+  return withLiveModels(
+    new Worker(new URL("../jointTarget.worker.ts", import.meta.url), {
+      type: "module",
+    }),
+  );
 }
 
 // The result and the trial that produced it are inseparable. Discard a

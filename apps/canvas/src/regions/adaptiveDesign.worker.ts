@@ -1,3 +1,4 @@
+import "./liveModelWorker.ts";
 import { evaluateAdaptiveDesign } from "./adaptiveDesign.ts";
 import type { Page } from "./document.ts";
 import type { DesignSpace } from "./designSpace.ts";

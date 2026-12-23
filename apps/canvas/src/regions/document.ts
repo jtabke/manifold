@@ -464,7 +464,18 @@ export class RegionSession {
   private cursorPage?: Page;
   private bindingRuntime?: ReturnType<typeof indexedBindingRuntime>;
   private projected(page: Page) {
-    return this.bindingRuntime?.view(page) ?? page;
+    const view = this.bindingRuntime?.view(page) ?? page;
+    if (!this.derived) return view;
+    if (this.derived.base !== view)
+      this.derived = { base: view, view: Object.freeze({ ...view }) };
+    return this.derived.view!;
+  }
+  private derived?: { base?: Page; view?: Page };
+  /** A function used by the page changed. The document did not, but everything
+   * computed from it must be computed again. */
+  recompute() {
+    this.derived = {};
+    this.emit();
   }
   /** The browser host supplies the scheduled CSV reader. Drafts, archives
    * and headless inspection never initiate local reads by themselves. */

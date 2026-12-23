@@ -53,9 +53,13 @@ export function PythonModelCard({
     () => evaluateExternalNodeStatus(page, spec, projection),
     [page, spec, projection],
   );
+  const live = state.live[node.model] !== undefined && !!approved;
   const receipt = externalReceiptFor(spec, status.currentKey);
   const oldCode =
-    !!receipt && !!entry?.sha256 && receipt.adapterDigest !== entry.sha256;
+    !live &&
+    !!receipt &&
+    !!entry?.sha256 &&
+    receipt.adapterDigest !== entry.sha256;
   const corners = useMemo(
     () =>
       page.contexts.length > 1
@@ -99,8 +103,14 @@ export function PythonModelCard({
     }
   };
 
-  const error = pressed || state.errors[node.model];
-  const current = status.state === "current" && !oldCode;
+  // A live function can fail at the values shown now.
+  const failure = live
+    ? Object.values(spec.outputBindings)
+        .map((id) => projection.errors.get(id))
+        .find((e) => e)
+    : undefined;
+  const error = pressed || failure || state.errors[node.model];
+  const current = live || (status.state === "current" && !oldCode);
   const say: { state: string; text: string } =
     state.folder === undefined
       ? { state: "idle", text: "Looking for the model…" }
@@ -138,7 +148,9 @@ export function PythonModelCard({
                     : current
                       ? {
                           state: "live",
-                          text: "Up to date. Reruns when an input changes.",
+                          text: live
+                            ? "Live. Results follow every change."
+                            : "Up to date. Reruns when an input changes.",
                         }
                       : state.running
                         ? { state: "idle", text: "Running…" }

@@ -66,7 +66,7 @@ try {
     expect(runs.length).toBe(0);
 
     await block.locator("[data-python-run]").click();
-    await expect(says).toContainText("Up to date");
+    await expect(says).toContainText("Live.");
     await expect(result).toHaveText("45.59 °C");
     // The row beside the block shows the result, never its typed placeholder.
     await expect(resultRow).toContainText("45.59");
@@ -87,7 +87,7 @@ try {
     const editor = page.locator(".er-region.is-editing textarea");
     await editor.fill("i_load = 80 A");
     await editor.press("Escape");
-    await expect(says).toContainText("Up to date");
+    await expect(says).toContainText("Live.");
     await expect(result).toHaveText("54.15 °C");
     await expect(block).toContainText(/Hot ambient: \d limits? fails?/);
     if (shots) await page.screenshot({ path: `${shots}/python-edit.png` });
@@ -96,6 +96,42 @@ try {
     await expect(block.locator('[data-python-port="i_load"] b')).toHaveText(
       "65 A",
     );
+
+    // Results follow a value while it moves, before anything is kept.
+    await load.locator("math").first().click();
+    await page.getByRole("button", { name: "Vary", exact: true }).click();
+    const slider = page.getByRole("slider", { name: "Vary i_load" });
+    const track = await slider.boundingBox();
+    const middle = track.y + track.height / 2;
+    await page.mouse.move(track.x + track.width / 2, middle);
+    await page.mouse.down();
+    await page.mouse.move(track.x + track.width * 0.8, middle, { steps: 12 });
+    const moved = async (port) =>
+      parseFloat(
+        await block.locator(`[data-python-port="${port}"] b`).innerText(),
+      );
+    await expect.poll(() => moved("i_load")).toBeGreaterThan(80);
+    const amps = await moved("i_load");
+    const expected =
+      25 + (amps ** 2 * 0.0079 + 8) * 0.54 * (80 / 84) * (30 / 31);
+    expect(Math.abs((await moved("t_junction")) - expected)).toBeLessThan(0.1);
+    await page.mouse.up();
+    await page.keyboard.press("Escape");
+    await expect(result).toHaveText("45.59 °C");
+
+    // The solver changes inputs of the function to repair a failing design.
+    await load.locator(".er-math, math").first().dblclick();
+    await editor.fill("i_load = 80 A");
+    await editor.press("Escape");
+    const health = page.locator("[data-system-health]");
+    await expect(health).toContainText("1 Failing");
+    await health.click();
+    await expect(page.locator(".js-banner").first()).toContainText(/8\/8/);
+    await expect(page.locator(".js-var-row").first()).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/python-solve.png` });
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(result).toHaveText("45.59 °C");
 
     // Changed code never runs until the person approves that version.
     const code = join(folder, "inverter.py");
@@ -108,7 +144,17 @@ try {
     await page.waitForTimeout(500);
     expect(runs.length).toBe(before);
     await block.locator("[data-python-run]").click();
-    await expect(says).toContainText("Up to date");
+    await expect(says).toContainText("Live.");
+    await expect(result).toHaveText("51.57 °C");
+
+    // A slow model never holds up the page: it runs after an edit instead.
+    writeFileSync(
+      code,
+      `import time\n${readFileSync(code, "utf8").replace("    p_loss = ", "    time.sleep(0.06)\n    p_loss = ")}`,
+    );
+    await expect(says).toContainText("inverter.py changed");
+    await block.locator("[data-python-run]").click();
+    await expect(says).toContainText("Reruns when an input changes");
     await expect(result).toHaveText("51.57 °C");
 
     // A failure is shown and leaves no result behind.

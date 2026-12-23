@@ -5,6 +5,7 @@ import { readBoundedText } from "./read-bounded.mjs";
 import { resolve, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { openPythonModel, pythonModelFolder } from "./python-model.mjs";
+import { openLiveModels } from "./python-model-live.mjs";
 
 const help = `Manifold agent CLI (experimental, protocolVersion 1; Node 22.18+)
 Usage: manifold <command> [workspace.json] [options]
@@ -38,7 +39,8 @@ Usage: manifold <command> [workspace.json] [options]
                                        Test changes to bounds or active deviations across all cases
   design-space FILE --problem ID --adaptive N [--stress] --levers [--lever-options FILE]
                                        Try additional worksheet inputs against saved goal limits
-  study FILE [--request FILE]          Run unified multi-domain study (defaults to {gates:true})
+  study FILE [--request FILE] [--models FOLDER --allow-execution]
+                                       Run unified multi-domain study (defaults to {gates:true})
   multi-fidelity FILE --request FILE --allow-execution [--output FILE]
                                        Run L0+L2 Trust-Region RBF multi-fidelity optimization (explicit execution required)
   dsl FILE --export [--include-ids] [--include-layout]
@@ -120,7 +122,7 @@ function parse(args) {
     ],
     models: ["compact"],
     model: ["model", "compact"],
-    study: ["request"],
+    study: ["request", "models", "python", "timeout-ms", "allow-execution"],
     "multi-fidelity": ["request", "allow-execution", "output"],
     dsl: [
       "export",
@@ -131,6 +133,10 @@ function parse(args) {
       "output",
     ],
     "ci-check": [
+      "models",
+      "python",
+      "timeout-ms",
+      "allow-execution",
       "min-yield",
       "yield-sigma",
       "yield-samples",
@@ -344,6 +350,12 @@ function parse(args) {
   if (command === "check-model" && !options["allow-execution"])
     for (const name of ["report", "format"])
       if (options[name]) fail(`--${name} requires --allow-execution`);
+  if (command === "study" || command === "ci-check") {
+    if (options.models && !options["allow-execution"])
+      fail("--models runs Python code and requires --allow-execution");
+    for (const name of ["python", "timeout-ms", "allow-execution"])
+      if (options[name] && !options.models) fail(`--${name} requires --models`);
+  }
   if (command === "ci-check" || command === "check-model") {
     if (options.format !== undefined) {
       if (options.format !== "json" && options.format !== "markdown")
@@ -493,6 +505,7 @@ async function main() {
   const { command, options, paths } = parse(process.argv.slice(2));
   const owners = [],
     inputs = [];
+  let liveModels;
   let interrupted = false;
   const interrupt = () => {
     interrupted = true;
@@ -571,6 +584,16 @@ async function main() {
       }
       owners.push(workspace);
       return workspace;
+    }
+    if (options.models && command !== "external") {
+      const { setLiveModelHost } = await import("../src/regions/liveModels.ts");
+      liveModels = openLiveModels(options.models, {
+        ...(options.python ? { python: options.python } : {}),
+        ...(options["timeout-ms"] !== undefined
+          ? { timeoutMs: Number(options["timeout-ms"]) }
+          : {}),
+      });
+      setLiveModelHost(liveModels.host);
     }
     const workspace =
       paths.length && command !== "check-model"
@@ -1037,6 +1060,7 @@ async function main() {
       );
     }
   } finally {
+    await liveModels?.close();
     for (const owner of owners) owner.dispose();
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);

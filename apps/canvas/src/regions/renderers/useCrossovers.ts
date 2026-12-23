@@ -1,3 +1,4 @@
+import { withLiveModels } from "../liveModelClient";
 import { useEffect, useState } from "react";
 import type { Page } from "../document";
 import type { CrossoverJob, CrossoverReply } from "../crossover.worker";
@@ -67,9 +68,10 @@ export function useCrossovers(
           trial: source?.contexts.find((c) => c.id === source.active),
           requests: pending,
         };
-        worker = new Worker(
-          new URL("../crossover.worker.ts", import.meta.url),
-          { type: "module" },
+        worker = withLiveModels(
+          new Worker(new URL("../crossover.worker.ts", import.meta.url), {
+            type: "module",
+          }),
         );
         worker.onerror = worker.onmessageerror = () =>
           fail("The comparison could not finish. Review the study inputs.");

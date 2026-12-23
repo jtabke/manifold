@@ -211,14 +211,15 @@ results and limits. An input whose name already exists on the canvas connects to
 - **Nothing runs until you press Run.** The code runs with your permissions and is not
   sandboxed, so read it first. Your approval covers that exact version of the code, until you
   reload the page. If the file or the Python beside it changes, the block asks again.
-- **After that, results follow your edits,** in every operating corner. One Undo reverts an
-  edit and its results.
+- **After that, the function is part of the canvas.** Results move while you drag a value.
+  Equations, plots, design maps, tolerance studies and the solver all work through it, in every
+  operating corner. One Undo reverts an edit and its results.
 - **What would change this?** shows how far each input or result can move before a limit fails.
 - A result is shown only for the inputs it was computed from. If the function fails or has not
   run, its results are unavailable and its limits do not pass.
 
-The solver cannot change inputs that feed a Python block, and dragging a value updates its
-results only when you let go.
+This needs a function that answers within about 25 ms. A slower one reruns after each edit
+instead, and the solver cannot change its inputs.
 
 ## Configure the workspace
 

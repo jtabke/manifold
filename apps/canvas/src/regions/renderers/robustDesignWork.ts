@@ -1,3 +1,4 @@
+import { withLiveModels } from "../liveModelClient";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Page } from "../document";
 import type { DesignSpace } from "../designSpace";
@@ -25,9 +26,10 @@ export function useRobustDesign(
     let worker: Worker | undefined;
     const fail = (error: string) => set({ plan, reply: { error } });
     try {
-      worker = new Worker(
-        new URL("../adaptiveDesign.worker.ts", import.meta.url),
-        { type: "module" },
+      worker = withLiveModels(
+        new Worker(new URL("../adaptiveDesign.worker.ts", import.meta.url), {
+          type: "module",
+        }),
       );
       worker.onmessage = ({ data }) => {
         if (task.current === worker) set({ plan, reply: data });

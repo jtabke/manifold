@@ -56,6 +56,12 @@ export type Statement = Readonly<{
   anonymous?: boolean;
   mathVersion?: 2 | 3;
   params?: readonly string[];
+  /** Host function that computes this row instead of its expression. */
+  native?: NativeFunction;
+}>;
+export type NativeFunction = Readonly<{
+  args: readonly string[];
+  call: (args: readonly Quantity[]) => Quantity;
 }>;
 export type FunctionInvoker = (
   name: string,
@@ -660,7 +666,9 @@ function statementValue(
   invoke?: FunctionInvoker,
 ): Quantity {
   if (role === "assignment") work.assignments++;
-  const q = evaluate(s.expression, resolve, s.mathVersion ?? 1, invoke);
+  const q = s.native
+    ? s.native.call(s.native.args.map(resolve))
+    : evaluate(s.expression, resolve, s.mathVersion ?? 1, invoke);
   if (Object.isFrozen(q) && Object.isFrozen(q.dimension)) return q;
   return Object.freeze({
     ...q,

@@ -1,3 +1,4 @@
+import { withLiveModels } from "../liveModelClient";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { scaleUnitValue, unscaleUnitValue } from "../../notebook/scientific";
 import type {
@@ -50,9 +51,10 @@ function useScan(
       live = false;
     }
     try {
-      worker = new Worker(
-        new URL("../designLevers.worker.ts", import.meta.url),
-        { type: "module" },
+      worker = withLiveModels(
+        new Worker(new URL("../designLevers.worker.ts", import.meta.url), {
+          type: "module",
+        }),
       );
       worker.onmessage = ({ data }: MessageEvent<LeverReply>) => finish(data);
       worker.onerror = worker.onmessageerror = () =>

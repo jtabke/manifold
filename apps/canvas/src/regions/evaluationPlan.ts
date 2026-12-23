@@ -3,6 +3,7 @@
  * A plan asks for points and receives their gate results. It does not know whether
  * a worksheet answers at once or a separate process answers later, so both kinds of
  * model get the same analysis, not two versions of it. */
+import { batched } from "./liveModels.ts";
 import type { UnifiedEvalSummary } from "./unifiedSystem.ts";
 
 export type EvaluationPoint = Readonly<{
@@ -23,7 +24,10 @@ export function runPlan<T>(
   evaluate: (point: EvaluationPoint) => UnifiedEvalSummary,
 ): T {
   let step = plan.next();
-  while (!step.done) step = plan.next(step.value.map(evaluate));
+  while (!step.done) {
+    const points = step.value;
+    step = plan.next(batched(() => points.map(evaluate)));
+  }
   return step.value;
 }
 

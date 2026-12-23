@@ -6,6 +6,7 @@ import {
   type DecisionFlipResult,
 } from "../decisionFlip";
 import type { Page } from "../document";
+import { needsWorker, runFlip } from "./jointSolveWork";
 
 /** On request, shows the smallest error in each assumption that reverses the
  * verdict on the design the solver is showing. */
@@ -19,12 +20,21 @@ export function DecisionFlipSection({
   const [result, setResult] = useState<{
     data?: DecisionFlipResult;
     error?: string;
+    busy?: true;
   }>();
   const key = JSON.stringify(options);
   // A verdict belongs to one model and one design.
   useEffect(() => setResult(undefined), [page, key]);
 
   const run = () => {
+    if (needsWorker(page)) {
+      setResult({ busy: true });
+      runFlip(page, options).then(
+        (data) => setResult((r) => (r?.busy ? { data } : r)),
+        (e) => setResult((r) => (r?.busy ? { error: e.message } : r)),
+      );
+      return;
+    }
     try {
       setResult({ data: analyzeDecisionFlip(page, options) });
     } catch (e) {
@@ -42,8 +52,14 @@ export function DecisionFlipSection({
             className="cl-try-btn"
             data-decision-flip-run=""
             onClick={run}
+            disabled={result?.busy}
           >
-            <Scale size={12} /> {data ? "Test again" : "Test assumptions"}
+            <Scale size={12} />{" "}
+            {result?.busy
+              ? "Testing…"
+              : data
+                ? "Test again"
+                : "Test assumptions"}
           </button>
         </div>
       </div>

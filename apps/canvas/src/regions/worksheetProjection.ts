@@ -1,4 +1,11 @@
 import { bindingReading } from "./indexedReadings.ts";
+import {
+  batched,
+  liveFunction,
+  onLiveModelChange,
+  unbatched,
+  type LiveFunction,
+} from "./liveModels.ts";
 /** Disposable worksheet derivation. Accepted state, history and persistence stay in the document. */
 import {
   expressionBody,
@@ -6,6 +13,7 @@ import {
   compileRowCalculation,
   prepareCalculation,
   solvePrepared,
+  type NativeFunction,
   type PreparedCalculation,
   type CalculationState,
   type Statement,
@@ -29,6 +37,16 @@ export type Projection = Readonly<{
   texts: Readonly<Record<string, string>>;
   /** Present only when external compute nodes set worksheet values. */
   external?: ExternalDependence;
+  /** Rows computed by an approved function, which follow any change of input. */
+  live?: ReadonlyMap<string, LiveRow>;
+}>;
+export type LiveRow = Readonly<{
+  fn: LiveFunction;
+  port: string;
+  /** Input rows, in the order of `fn.ports`. */
+  inputs: readonly string[];
+  native: NativeFunction;
+  dependencies: readonly string[];
 }>;
 export type ExternalNodeDependence = Readonly<{
   /** Inputs of the node and everything they depend on. */
@@ -93,6 +111,30 @@ function externalRows(
       };
     }),
   };
+}
+/** Make rows of approved functions compute themselves. */
+function withLiveRows(
+  rows: readonly PreparedCalculation[],
+  live: ReadonlyMap<string, LiveRow> | undefined,
+): readonly PreparedCalculation[] {
+  if (!live) return rows;
+  return rows.map((row) => {
+    const l = live.get(row.id);
+    return l && row.statement
+      ? {
+          ...row,
+          statement: { ...row.statement, native: l.native },
+          dependencies: l.dependencies,
+        }
+      : row;
+  });
+}
+/** Rows set by any external tool, whose typed text is only a placeholder. */
+export function externallySet(p: Projection, id: string): boolean {
+  return (
+    !!p.live?.has(id) ||
+    !!p.external?.nodes.some((node) => node.outputs.includes(id))
+  );
 }
 /** Reverse reachability over the same row-ID bindings as ancestors. */
 export function ancestors(p: Projection, id: string): string[] {
@@ -977,7 +1019,10 @@ export function createWorksheetProjection() {
     }
     return row;
   };
-  function get(page: Page, context = page.active): Snapshot {
+  // A snapshot is kept, so it must never hold a value that is still being gathered.
+  const get = (page: Page, context = page.active): Snapshot =>
+    unbatched(() => build(page, context));
+  function build(page: Page, context: string): Snapshot {
     const frozen = deeplyFrozen(page);
     const touch = (s: Snapshot) => {
       snapshots.delete(s.key);
@@ -1018,15 +1063,15 @@ export function createWorksheetProjection() {
       mathVersion: (r.mathVersion ?? 1) as MathVersion,
     }));
     const exportMissions = collectStateSpaceExportMissions(page);
-    const externalNodes = collectExternalComputeNodes(page);
+    const allExternalNodes = collectExternalComputeNodes(page);
     scannedRows += selected.length;
     const key =
-        exportMissions || externalNodes
+        exportMissions || allExternalNodes
           ? JSON.stringify([
               selected,
               page.links || {},
               exportMissions ?? null,
-              externalNodes ?? null,
+              allExternalNodes ?? null,
             ])
           : JSON.stringify([selected, page.links || {}]),
       old = snapshots.get(key);
@@ -1114,6 +1159,77 @@ export function createWorksheetProjection() {
       else if (row.calculation) calculations.push(row.calculation);
     }
     let state = solvePrepared(calculations, {}, before?.state);
+    /** Split nodes into approved functions and stored results. */
+    const bindLiveNodes = (
+      nodes: ExternalComputeNodePanelSpec[] | undefined,
+    ): {
+      live?: ReadonlyMap<string, LiveRow>;
+      stored?: ExternalComputeNodePanelSpec[];
+    } => {
+      const live = new Map<string, LiveRow>();
+      const stored = nodes?.filter((spec) => {
+        const fn = liveFunction(spec);
+        if (!fn) return true;
+        const inputs = fn.ports.map((port) => spec.inputBindings[port]);
+        const names = inputs.map((id) => statements.get(id)?.name);
+        const outputs = Object.entries(spec.outputBindings);
+        if (
+          names.some((n) => !n || sources[n]?.length !== 1) ||
+          outputs.some(([, id]) => {
+            const s = statements.get(id);
+            return (
+              s?.relation !== "=" ||
+              sources[s.name]?.length !== 1 ||
+              !state.solved.values.has(s.name)
+            );
+          })
+        )
+          return true;
+        const args = names as string[];
+        for (const [port, id] of outputs) {
+          const template = state.solved.values.get(statements.get(id)!.name)!;
+          live.set(id, {
+            fn,
+            port,
+            inputs,
+            dependencies: args,
+            native: {
+              args,
+              call(values) {
+                values.forEach((q, i) => fn.check(i, args[i], q));
+                return {
+                  ...template,
+                  value: fn.call(
+                    port,
+                    values.map((q) => q.value),
+                  ),
+                };
+              },
+            },
+          });
+        }
+        return false;
+      });
+      return {
+        ...(live.size ? { live } : {}),
+        ...(stored?.length ? { stored } : {}),
+      };
+    };
+    const { live, stored: externalNodes } = bindLiveNodes(allExternalNodes);
+    if (live) {
+      calculations.splice(
+        0,
+        calculations.length,
+        ...withLiveRows(calculations, live),
+      );
+      for (const [id, l] of live) {
+        kinds[id] = "equation";
+        bindings[id] = Object.fromEntries(
+          l.dependencies.map((name, i) => [name, l.inputs[i]]),
+        );
+      }
+      state = solvePrepared(calculations);
+    }
     let external: ExternalDependence | undefined;
     const externalValues = new Map<string, Quantity>();
     const frozenKinds = immutable(Object.fromEntries(Object.entries(kinds)));
@@ -1133,6 +1249,7 @@ export function createWorksheetProjection() {
       sources: frozenSources,
       texts: frozenTexts,
       bindings: frozenBindings,
+      ...(live && { live }),
     });
     const applyTransientOverrides = (
       baseState: CalculationState,
@@ -1162,6 +1279,7 @@ export function createWorksheetProjection() {
         texts: frozenTexts,
         bindings: frozenBindings,
         ...(external && { external }),
+        ...(live && { live }),
       });
     };
 
@@ -1273,24 +1391,27 @@ export function createWorksheetProjection() {
     const rows = entry.rows
       .filter((r) => r.kind !== "note")
       .map((r) => r.semantic!);
-    const { external } = entry.projection;
+    const { external, live } = entry.projection;
+    const base = withLiveRows(rows, live);
     const set = external
       ? externalRows(
-          rows,
+          base,
           entry.externalValues,
           new Set([
             ...external.missing,
             ...invalidatedExternalOutputs(external, [plot.input]),
           ]),
         )
-      : { rows, overrides: {} };
-    return sample(
-      entry.projection,
-      entry.state,
-      set.rows,
-      plot,
-      (n) => (curveSamples += n),
-      set.overrides,
+      : { rows: base, overrides: {} };
+    return batched(() =>
+      sample(
+        entry.projection,
+        entry.state,
+        set.rows,
+        plot,
+        (n) => (curveSamples += n),
+        set.overrides,
+      ),
     );
   };
   function sweepSnapshot(entry: Snapshot, plot: Sweep) {
@@ -1484,6 +1605,7 @@ export function createWorksheetProjection() {
   });
 }
 export const worksheetProjection = createWorksheetProjection();
+onLiveModelChange(worksheetProjection.clear);
 export const project = worksheetProjection.project;
 export const semanticKey = worksheetProjection.semanticKey;
 export const sweep = worksheetProjection.sweep;

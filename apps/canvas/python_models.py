@@ -16,6 +16,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -180,6 +181,12 @@ class PythonModels:
         return {"folder": str(self.root), "models": models}
 
     def evaluate(self, body: dict[str, Any]) -> dict[str, Any]:
+        timeout_ms = body.pop("timeoutMs", None)
+        if timeout_ms is not None and (
+            type(timeout_ms) not in (int, float) or not 0 < timeout_ms <= self.timeout_s * 1000
+        ):
+            raise ModelError("timeoutMs is out of range.")
+        timeout_s = self.timeout_s if timeout_ms is None else timeout_ms / 1000
         if set(body) != {"model", "sha256", "calls", "allowExecution"}:
             raise ModelError("Expected model, sha256, calls and allowExecution.")
         if body["allowExecution"] is not True:
@@ -213,7 +220,10 @@ class PythonModels:
                     worker.close()
                     raise ModelError("The code changed. Review it and run it again.", 409)
                 loaded = self._workers[body["model"]] = (sha256, worker)
-            return {"sha256": sha256, "results": loaded[1].evaluate(calls, self.timeout_s)}
+            started = time.perf_counter()
+            results = loaded[1].evaluate(calls, timeout_s)
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            return {"sha256": sha256, "results": results, "elapsedMs": round(elapsed_ms, 3)}
 
     def close(self) -> None:
         for _, worker in self._workers.values():

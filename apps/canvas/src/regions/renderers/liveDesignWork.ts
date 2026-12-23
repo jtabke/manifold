@@ -1,3 +1,4 @@
+import { withLiveModels } from "../liveModelClient";
 import { useEffect, useState, useRef } from "react";
 import type { Cell, LiveJob, LiveReply } from "../liveDesign.worker";
 type Reading = Extract<LiveReply, { result: unknown }>;
@@ -31,9 +32,10 @@ export function useLiveProbe(job: LiveJob | undefined) {
       busy = next;
       try {
         if (!worker) {
-          worker = new Worker(
-            new URL("../liveDesign.worker.ts", import.meta.url),
-            { type: "module" },
+          worker = withLiveModels(
+            new Worker(new URL("../liveDesign.worker.ts", import.meta.url), {
+              type: "module",
+            }),
           );
           worker.onmessage = ({ data }: MessageEvent<LiveReply>) => {
             if (!active || !busy) return;
@@ -94,9 +96,10 @@ export function useLiveField(job: LiveJob | undefined) {
     };
     const timer = setTimeout(() => {
       try {
-        worker = new Worker(
-          new URL("../liveDesign.worker.ts", import.meta.url),
-          { type: "module" },
+        worker = withLiveModels(
+          new Worker(new URL("../liveDesign.worker.ts", import.meta.url), {
+            type: "module",
+          }),
         );
         const cells: Progress["cells"] = [];
         worker.onmessage = ({ data }: MessageEvent<LiveReply>) => {

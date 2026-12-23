@@ -1,3 +1,4 @@
+import { withLiveModels } from "../liveModelClient";
 import { useMemo, useState, useEffect } from "react";
 import { branchFamily, type BranchLocation } from "../liveBranches";
 import { discoveryStatus } from "../savedDiscovery";
@@ -58,9 +59,10 @@ export function BranchRuns({
       if (!queue.length) return;
       let worker: Worker;
       try {
-        worker = new Worker(
-          new URL("../liveDesign.worker.ts", import.meta.url),
-          { type: "module" },
+        worker = withLiveModels(
+          new Worker(new URL("../liveDesign.worker.ts", import.meta.url), {
+            type: "module",
+          }),
         );
       } catch {
         for (const j of queue.splice(0))

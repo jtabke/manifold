@@ -1,3 +1,4 @@
+import "./liveModelWorker.ts";
 import {
   discoverAssumptions,
   type AssumptionRequest,

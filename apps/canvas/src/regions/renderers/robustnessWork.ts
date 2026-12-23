@@ -1,3 +1,4 @@
+import { withLiveModels } from "../liveModelClient";
 import { studyContext } from "../studySpace";
 import { useEffect, useState } from "react";
 import { studyWorkerPage } from "./studyWorkerPage";
@@ -62,9 +63,11 @@ export function useRobustnessWork(
     };
     const timer = window.setTimeout(() => {
       try {
-        worker = new Worker(
-          new URL("../candidateRobustness.worker.ts", import.meta.url),
-          { type: "module" },
+        worker = withLiveModels(
+          new Worker(
+            new URL("../candidateRobustness.worker.ts", import.meta.url),
+            { type: "module" },
+          ),
         );
         worker.onmessage = ({ data }) => ready(data);
         worker.onerror = worker.onmessageerror = () =>

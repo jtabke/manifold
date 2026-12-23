@@ -66,11 +66,13 @@ await writeFile(
 for (const name of ["main.mjs", "mcp.mjs"])
   await chmod(new URL(name, out), 0o755);
 await cp(new URL("LICENSE", root), new URL("LICENSE", out));
-// Read next to the bundle by the check-model command.
-await cp(
-  new URL("apps/canvas/tools/model_worker.py", root),
-  new URL("model_worker.py", out),
-);
+// Read next to the bundle by commands that run Python models.
+for (const name of [
+  "model_worker.py",
+  "python-model.mjs",
+  "python-model-thread.mjs",
+])
+  await cp(new URL(`apps/canvas/tools/${name}`, root), new URL(name, out));
 // Bundled dependencies need their full licenses/notices, not only retained code comments.
 const packages = new Map();
 for (const input of new Set([

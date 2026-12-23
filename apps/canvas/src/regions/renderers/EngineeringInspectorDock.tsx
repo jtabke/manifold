@@ -18,7 +18,7 @@ import { compileAndSolveConservationNetwork } from "../conservationPorts";
 import type { Page, QuantitySpecEdit } from "../document";
 import { canVaryInput } from "../exploration";
 import type { ExternalComputeNodeSpec } from "../externalCompute";
-import { critiqueJointSolve, solveJointSystem } from "../jointSolver";
+import { useJointSolve } from "./jointSolveWork";
 import { DecisionFlipSection } from "./DecisionFlipSection";
 import { ModelCritiqueBanner } from "./ModelCritiqueBanner";
 import { analyzeModelConsistency } from "../modelConsistency";
@@ -143,36 +143,19 @@ export function EngineeringInspectorDock({
   );
 
   // Unified Joint Solver (computed when on System tab)
-  const jointRes = useMemo(() => {
-    if (tab !== "system") return null;
-    try {
-      const request = {
-        includeGeometry,
-        includeTransient,
-        allScenarios: hasMultipleCorners && allScenarios,
-        ...(activeObjective
-          ? { objectiveId: activeObjective.id, objectiveMode }
-          : {}),
-      };
-      const data = solveJointSystem(page, request);
-      return {
-        data,
-        critique: critiqueJointSolve(page, request, data),
-        error: "",
-      };
-    } catch (e) {
-      return { data: null, critique: null, error: (e as Error).message };
-    }
-  }, [
-    tab,
+  const jointRes = useJointSolve(
     page,
-    includeGeometry,
-    includeTransient,
-    hasMultipleCorners,
-    allScenarios,
-    activeObjective,
-    objectiveMode,
-  ]);
+    tab !== "system"
+      ? null
+      : {
+          includeGeometry,
+          includeTransient,
+          allScenarios: hasMultipleCorners && allScenarios,
+          ...(activeObjective
+            ? { objectiveId: activeObjective.id, objectiveMode }
+            : {}),
+        },
+  );
 
   // Selection categorization
   const selectionKind = useMemo<SelectionKind>(() => {

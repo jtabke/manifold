@@ -1,3 +1,4 @@
+import { withLiveModels } from "../liveModelClient";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { Page } from "../document";
@@ -57,9 +58,11 @@ function useScan(
     let worker: Worker | undefined;
     const fail = (error: string) => set({ options, reply: { error } });
     try {
-      worker = new Worker(
-        new URL("../designImprovements.worker.ts", import.meta.url),
-        { type: "module" },
+      worker = withLiveModels(
+        new Worker(
+          new URL("../designImprovements.worker.ts", import.meta.url),
+          { type: "module" },
+        ),
       );
       worker.onmessage = ({ data }: MessageEvent<ImprovementReply>) =>
         set({ options, reply: data });

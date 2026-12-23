@@ -260,7 +260,9 @@ export function createDesignSolver(
         const res = kernel.evaluate(inputs);
         const regs = res.regs;
         let error: string | undefined = res.diverged
-          ? `Closure diverged (${res.divergedLabel ?? "sizing loop"})`
+          ? res.external
+            ? res.divergedLabel
+            : `Closure diverged (${res.divergedLabel ?? "sizing loop"})`
           : undefined;
         const values = outputs.map((o, idx) => {
           if (res.diverged) return null;

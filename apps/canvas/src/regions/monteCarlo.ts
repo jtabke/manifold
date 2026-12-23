@@ -1,5 +1,6 @@
 /** Real-time Monte Carlo yield analysis and 3-sigma Robust Optimization powered
  * by Manifold's compiled Float64 closed-loop DAG kernel (~290k evals/sec). */
+import { batched } from "./liveModels.ts";
 import { compileDagKernel } from "./compiledKernel.ts";
 import type { Page } from "./document.ts";
 import type { EngineeringProblem } from "./engineeringProblems.ts";
@@ -384,7 +385,7 @@ export function runMonteCarloYield(
 
   // Evaluate nominal baseline
   const nominalCenter = vars.map((v) => v.nominal);
-  const main = evalBatch(nominalCenter, samples, seed, true);
+  const main = batched(() => evalBatch(nominalCenter, samples, seed, true));
 
   // Compute exact nominal point value
   let nominalVal: number | null = null;

@@ -88,7 +88,8 @@ describe(
     test("tarball contains built assets and third-party notices without Pi or TS source", async () => {
       assert(pack.files.some((file) => file.path === "dist/mcp-preview.html"));
       assert(pack.files.some((file) => file.path === "dist/SKILL.md"));
-      assert(pack.files.some((file) => file.path === "dist/model_worker.py"));
+      for (const name of ["model_worker.py", "python-model-thread.mjs"])
+        assert(pack.files.some((file) => file.path === `dist/${name}`));
       assert(
         pack.files.some((file) => file.path === "dist/THIRD_PARTY_NOTICES.txt"),
       );

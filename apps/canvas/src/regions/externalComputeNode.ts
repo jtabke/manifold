@@ -168,8 +168,12 @@ export function evaluateExternalNodeStatus(
   const { missingInputs, resolvedInputs, currentKey } =
     inspectExternalNodeProjection(proj, spec);
   let state: ExternalNodeState;
+  const rows = Object.values(spec.outputBindings ?? {});
   if (missingInputs.length > 0) {
     state = "unresolved";
+  } else if (rows.length && rows.every((id) => proj.live?.has(id))) {
+    // An approved function answers for any inputs, unless it fails at these.
+    state = rows.some((id) => proj.errors.has(id)) ? "uncomputed" : "current";
   } else if (!spec.cachedReceipt) {
     state = "uncomputed";
   } else if (externalReceiptFor(spec, currentKey)) {

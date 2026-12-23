@@ -1286,6 +1286,11 @@ node apps/canvas/tools/manifold.mjs check-model bracket.model.json --allow-execu
 See the [Python inverter](../examples/python-inverter/inverter.py) and its
 [declaration](../examples/python-inverter/inverter.model.json).
 
+A workspace that contains Python blocks can use them in `study` and `ci-check`. Add
+`--models FOLDER --allow-execution` after the user approves the code. The solver and the other
+analyses then call the function directly. Without it, the blocks' checks are unresolved unless
+they hold a stored result for the present inputs.
+
 To see and change the same model on a canvas, use a
 [Python block](../guides/canvas.md#use-a-python-model). An agent adds one with the
 `addPythonModel` edit operation; read `capabilities --topic canvas.pythonModel`.

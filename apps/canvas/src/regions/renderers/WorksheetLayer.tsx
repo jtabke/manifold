@@ -8,7 +8,7 @@ import type { IndexedCsv, IndexedCsvView } from "../indexedCsv";
 import { LiveViewCard } from "./LiveViewCard";
 import type { LiveView } from "../liveView";
 import { zoomBand } from "../semanticZoom";
-import { affectedRows } from "../worksheetProjection";
+import { affectedRows, externallySet } from "../worksheetProjection";
 import {
   useContext,
   useEffect,
@@ -541,7 +541,7 @@ export function WorksheetLayer({
           (overlay === "dependencies" && root && !dependency)) &&
         !math.highlight &&
         !attention.inspected.includes(id),
-      setByTool = !!p.external?.nodes.some((n) => n.outputs.includes(id)),
+      setByTool = externallySet(p, id),
       overview = distant && kind === "equation" && hasDisplay,
       distantInput =
         distant &&

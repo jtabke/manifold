@@ -1,3 +1,4 @@
+import "./liveModelWorker.ts";
 import type { ImprovementRequest } from "./designImprovements.worker.ts";
 import { findDesignLevers, type LeverOptions } from "./designLevers.ts";
 

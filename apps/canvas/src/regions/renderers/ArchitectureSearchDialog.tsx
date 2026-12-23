@@ -1,3 +1,4 @@
+import { withLiveModels } from "../liveModelClient";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Network, Workflow, X } from "lucide-react";
 import type { Page } from "../document";
@@ -125,9 +126,11 @@ function Search({
       worker?.terminate();
     };
     try {
-      worker = new Worker(
-        new URL("../architectureSearch.worker.ts", import.meta.url),
-        { type: "module" },
+      worker = withLiveModels(
+        new Worker(
+          new URL("../architectureSearch.worker.ts", import.meta.url),
+          { type: "module" },
+        ),
       );
       worker.onmessage = ({ data }: MessageEvent<SearchReply>) => {
         if (!current) return;

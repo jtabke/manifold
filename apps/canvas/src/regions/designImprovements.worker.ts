@@ -1,3 +1,4 @@
+import "./liveModelWorker.ts";
 import type { Page } from "./document.ts";
 import type { DesignSpace, DesignPoint } from "./designSpace.ts";
 import type { DesignStress } from "./designStress.ts";
