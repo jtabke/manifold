@@ -646,11 +646,19 @@ export function applyCorners(
       : undefined;
 
     if (existingCtx && patch) {
-      staged.switchContext(existingCtx.id);
       let cornerChanged = false;
+      // Corner text states only what differs, so the corner follows the design.
+      if (Object.keys(existingCtx.base).length > 0) {
+        staged.inheritScenario(existingCtx.id);
+        cornerChanged = true;
+      }
+      const currentCtx = staged.state.contexts.find(
+        (c) => c.id === existingCtx.id,
+      )!;
+      staged.switchContext(existingCtx.id);
       for (const ov of resolvedOverrides) {
         const curText =
-          existingCtx.overrides[ov.region] ?? existingCtx.base[ov.region];
+          currentCtx.overrides[ov.region] ?? currentCtx.base[ov.region];
         if (
           curText === undefined ||
           normalizeMathText(curText) !== normalizeMathText(ov.text)
@@ -674,6 +682,7 @@ export function applyCorners(
         const ctxId = staged.saveScenario(
           corner.label,
           resolvedOverrides.map(({ region, text }) => ({ region, text })),
+          { inherit: true },
         );
         patch?.added.push(`corner:${corner.id}`);
         if (corner.active) activeContext = ctxId;
@@ -1047,10 +1056,14 @@ export function patchDomainBlocks(
         if (curPanel?.kind === "external" && curPanel.external.cachedReceipt) {
           const curDeclarative = { ...curPanel.external };
           delete curDeclarative.cachedReceipt;
+          delete curDeclarative.otherReceipts;
           if (sameJson(curDeclarative, spec)) {
             nextSpec = {
               ...spec,
               cachedReceipt: curPanel.external.cachedReceipt,
+              ...(curPanel.external.otherReceipts
+                ? { otherReceipts: curPanel.external.otherReceipts }
+                : {}),
             };
           }
         }

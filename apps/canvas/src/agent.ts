@@ -1558,37 +1558,8 @@ export function ciCheckWorkspace(
   };
 
   if (minYieldPct !== undefined) {
-    const regions = workspace.worksheet().regions;
-    const nameCounts = new Map<string, number>();
-    for (const region of regions) {
-      if (region.name) {
-        nameCounts.set(region.name, (nameCounts.get(region.name) ?? 0) + 1);
-      }
-    }
-    const distributions = regions
-      .filter(
-        (region) =>
-          region.kind === "quantity" &&
-          region.editable &&
-          region.diagnostic === null &&
-          region.name !== null &&
-          nameCounts.get(region.name) === 1 &&
-          region.quantity !== null &&
-          Number.isFinite(region.quantity.value) &&
-          Math.abs(region.quantity.value) > 1e-12,
-      )
-      .slice(0, 32)
-      .map((region) => ({
-        input: region.id,
-        sigmaPct: yieldSigmaPct,
-      }));
-    if (!distributions.length) {
-      invalid(
-        "Monte Carlo yield check requires at least one non-zero editable worksheet input",
-      );
-    }
     studyRequest.yield = {
-      distributions,
+      sigmaPct: yieldSigmaPct,
       samples: yieldSamples,
       seed: yieldSeed,
       includeGeometry,
@@ -1640,6 +1611,10 @@ export function ciCheckWorkspace(
     lines.push(
       `- **Monte Carlo Yield:** ${formatCiNumber(yieldResult.yieldPct)}% (threshold >= ${formatCiNumber(minYieldPct)}%, Cpk: ${cpkLabel}, ${yieldResult.samples} samples, ±${formatCiNumber(yieldSigmaPct)}% sigma) — **${yieldPass ? "PASS" : "FAIL"}**`,
     );
+    if (yieldResult.heldFixed.length > 0)
+      lines.push(
+        `- **Held fixed in yield:** ${yieldResult.heldFixed.map((h) => escapeMarkdownCell(`${h.name} (${h.reason})`)).join(", ")}`,
+      );
   }
   lines.push("");
   lines.push("### Multi-Domain Gates");

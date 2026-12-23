@@ -12,6 +12,7 @@ import {
   type Solved,
   type Quantity,
   type MathVersion,
+  equalQuantity,
 } from "../notebook/math.ts";
 import { immutable, readMap } from "../notebook/immutable.ts";
 import { deeplyFrozen } from "./immutableJson.ts";
@@ -26,7 +27,73 @@ export type Projection = Readonly<{
   bindings: Readonly<Record<string, Readonly<Record<string, string>>>>;
   sources: Readonly<Record<string, readonly string[]>>;
   texts: Readonly<Record<string, string>>;
+  /** Present only when external compute nodes set worksheet values. */
+  external?: ExternalDependence;
 }>;
+export type ExternalNodeDependence = Readonly<{
+  /** Inputs of the node and everything they depend on. */
+  upstream: ReadonlySet<string>;
+  /** Worksheet rows the node sets. */
+  outputs: readonly string[];
+}>;
+export type ExternalDependence = Readonly<{
+  nodes: readonly ExternalNodeDependence[];
+  /** Outputs with no result for the present inputs. */
+  missing: ReadonlySet<string>;
+}>;
+export const EXTERNAL_RESULT_MISSING =
+  "This value comes from an external tool that has no result for the present inputs. Run the tool to resolve it.";
+/** External outputs invalidated when `moved` inputs leave their present values,
+ * including outputs of nodes further downstream. */
+export function invalidatedExternalOutputs(
+  external: ExternalDependence | undefined,
+  moved: Iterable<string>,
+): Set<string> {
+  const lost = new Set<string>();
+  if (!external) return lost;
+  const changed = new Set(moved);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const node of external.nodes) {
+      if (node.outputs.every((id) => lost.has(id))) continue;
+      if (![...node.upstream].some((id) => changed.has(id))) continue;
+      for (const id of node.outputs) {
+        lost.add(id);
+        changed.add(id);
+      }
+      grew = true;
+    }
+  }
+  return lost;
+}
+/** Replace externally set rows: a constant where a result exists, an error where
+ * it does not. The authored text of such a row is never used as its value. */
+function externalRows(
+  rows: readonly PreparedCalculation[],
+  values: ReadonlyMap<string, Quantity>,
+  missing: ReadonlySet<string>,
+): { rows: PreparedCalculation[]; overrides: Record<string, Quantity> } {
+  const overrides: Record<string, Quantity> = Object.create(null);
+  return {
+    overrides,
+    rows: rows.map((row) => {
+      if (missing.has(row.id))
+        return { ...row, error: EXTERNAL_RESULT_MISSING, dependencies: [] };
+      const value = values.get(row.id);
+      if (!value || !row.statement) return row;
+      const name = `__external_${row.id}`;
+      overrides[name] = value;
+      return {
+        ...row,
+        statement: {
+          ...row.statement,
+          expression: { kind: "name" as const, name },
+        },
+        dependencies: [name],
+      };
+    }),
+  };
+}
 /** Reverse reachability over the same row-ID bindings as ancestors. */
 export function ancestors(p: Projection, id: string): string[] {
   const result = new Set<string>(),
@@ -111,6 +178,8 @@ type Snapshot = {
   weight: number;
   rows: readonly Row[];
   state: CalculationState;
+  /** Results of external nodes that match the present inputs, by row ID. */
+  externalValues: ReadonlyMap<string, Quantity>;
   projection: Projection;
   aliases: { page: WeakRef<Page>; context: string }[];
   semantic?: string;
@@ -140,6 +209,7 @@ function sample(
   rows: readonly PreparedCalculation[],
   plot: Sweep,
   count: (n: number) => void,
+  fixed: Readonly<Record<string, Quantity>> = {},
 ): readonly SampledLine[] {
   const input = p.statements.get(plot.input),
     quantity = input && p.solved.values.get(input.name);
@@ -184,7 +254,7 @@ function sample(
             : (1 - t) * plot.low + t * plot.high;
       state = solvePrepared(
         rows,
-        { [input.name]: { ...quantity, value: x } },
+        { ...fixed, [input.name]: { ...quantity, value: x } },
         state,
       );
       count(1);
@@ -328,6 +398,16 @@ export function inspectExternalNodeProjection(
   };
 }
 
+/** The stored result for one exact set of inputs, if any. */
+export function externalReceiptFor(
+  spec: ExternalComputeNodePanelSpec,
+  key: string,
+): ExternalComputeNodePanelSpec["cachedReceipt"] {
+  return [spec.cachedReceipt, ...(spec.otherReceipts ?? [])].find(
+    (receipt) => receipt?.requestKey === key,
+  );
+}
+
 function collectExternalComputeNodes(
   page: Page,
 ): ExternalComputeNodePanelSpec[] | undefined {
@@ -338,7 +418,6 @@ function collectExternalComputeNodes(
     for (const panel of panels) {
       if (
         panel.kind === "external" &&
-        panel.external.cachedReceipt &&
         Object.keys(panel.external.outputBindings ?? {}).length > 0
       ) {
         (result ??= []).push(panel.external);
@@ -374,15 +453,15 @@ function evaluateExternalNodesBindings(
   for (let idx = 0; idx < nodes.length; idx++) {
     if (appliedNodes?.has(idx)) continue;
     const spec = nodes[idx];
-    const receipt = spec.cachedReceipt;
-    if (!receipt) continue;
+    if (!spec.cachedReceipt) continue;
 
     const { missingInputs, currentKey } = inspectExternalNodeProjection(
       baseProjection,
       spec,
     );
     // Honest staleness / unresolved guard: NEVER inject stale or unresolved receipts.
-    if (missingInputs.length > 0 || receipt.requestKey !== currentKey) {
+    const receipt = externalReceiptFor(spec, currentKey);
+    if (missingInputs.length > 0 || !receipt) {
       continue;
     }
 
@@ -1034,7 +1113,9 @@ export function createWorksheetProjection() {
         );
       else if (row.calculation) calculations.push(row.calculation);
     }
-    const state = solvePrepared(calculations, {}, before?.state);
+    let state = solvePrepared(calculations, {}, before?.state);
+    let external: ExternalDependence | undefined;
+    const externalValues = new Map<string, Quantity>();
     const frozenKinds = immutable(Object.fromEntries(Object.entries(kinds)));
     const frozenSources = immutable(
       Object.fromEntries(Object.entries(sources)),
@@ -1080,6 +1161,7 @@ export function createWorksheetProjection() {
         sources: frozenSources,
         texts: frozenTexts,
         bindings: frozenBindings,
+        ...(external && { external }),
       });
     };
 
@@ -1087,7 +1169,7 @@ export function createWorksheetProjection() {
     if (externalNodes) {
       const protectedUpstreamIds = new Set<string>();
       const appliedNodes = new Set<number>();
-      const maxPasses = Math.min(externalNodes.length, 4);
+      const maxPasses = externalNodes.length;
       for (let pass = 0; pass < maxPasses; pass++) {
         const nextOverrides = evaluateExternalNodesBindings(
           externalNodes,
@@ -1103,6 +1185,48 @@ export function createWorksheetProjection() {
         applyTransientOverrides(state, cumulativeOverrides);
         if (appliedNodes.size >= externalNodes.length) break;
       }
+
+      // Decide which outputs have a usable result. A result computed from an
+      // upstream node's placeholder is not usable either.
+      const nodes = externalNodes.map((spec) => {
+        const upstream = new Set<string>();
+        for (const id of Object.values(spec.inputBindings ?? {})) {
+          upstream.add(id);
+          for (const a of ancestors(projection, id)) upstream.add(a);
+        }
+        return {
+          upstream,
+          outputs: [...new Set(Object.values(spec.outputBindings))].filter(
+            (id) => !upstream.has(id) && statements.get(id)?.relation === "=",
+          ),
+        };
+      });
+      const valueOf = (id: string) =>
+        cumulativeOverrides[statements.get(id)!.name];
+      const missing = new Set(
+        nodes.flatMap((n) => n.outputs.filter((id) => !valueOf(id))),
+      );
+      for (const id of invalidatedExternalOutputs({ nodes, missing }, missing))
+        missing.add(id);
+      for (const n of nodes)
+        for (const id of n.outputs) {
+          const value = valueOf(id);
+          if (value && !missing.has(id)) externalValues.set(id, value);
+        }
+      external = Object.freeze({ nodes, missing });
+      const set = externalRows(calculations, externalValues, missing);
+      calculations.splice(0, calculations.length, ...set.rows);
+      for (const k of Object.keys(cumulativeOverrides))
+        delete cumulativeOverrides[k];
+      Object.assign(cumulativeOverrides, set.overrides);
+      for (const id of missing) errors.set(id, EXTERNAL_RESULT_MISSING);
+      state = solvePrepared(calculations, cumulativeOverrides);
+      projection = Object.freeze({
+        ...projection,
+        solved: state.solved,
+        errors: readMap([...state.solved.errors, ...errors]),
+        external,
+      });
     }
     if (exportMissions) {
       const missionOverrides = evaluateMissionsExportBindings(
@@ -1126,6 +1250,7 @@ export function createWorksheetProjection() {
       weight,
       rows,
       state,
+      externalValues,
       projection,
       aliases: frozen ? [{ page: new WeakRef(page), context }] : [],
       curves: new Map(),
@@ -1144,14 +1269,30 @@ export function createWorksheetProjection() {
     }
     return entry;
   }
-  const sampleSnapshot = (entry: Snapshot, plot: Sweep) =>
-    sample(
+  const sampleSnapshot = (entry: Snapshot, plot: Sweep) => {
+    const rows = entry.rows
+      .filter((r) => r.kind !== "note")
+      .map((r) => r.semantic!);
+    const { external } = entry.projection;
+    const set = external
+      ? externalRows(
+          rows,
+          entry.externalValues,
+          new Set([
+            ...external.missing,
+            ...invalidatedExternalOutputs(external, [plot.input]),
+          ]),
+        )
+      : { rows, overrides: {} };
+    return sample(
       entry.projection,
       entry.state,
-      entry.rows.filter((r) => r.kind !== "note").map((r) => r.semantic!),
+      set.rows,
       plot,
       (n) => (curveSamples += n),
+      set.overrides,
     );
+  };
   function sweepSnapshot(entry: Snapshot, plot: Sweep) {
     const key = JSON.stringify([
         plot.input,
@@ -1228,11 +1369,53 @@ export function createWorksheetProjection() {
     // every cell of a design map. Only upstream rows and output checks can
     // affect its values. The compiled plan retains no per-sample history.
     studySolver(page: Page, outputs: readonly string[]) {
-      const { projection, state } = get(page);
+      const { projection, state, externalValues } = get(page);
       const ids = new Set(
         outputs.flatMap((id) => [id, ...ancestors(projection, id)]),
       );
-      return compileRowCalculation(state.rows.filter((row) => ids.has(row.id)));
+      const { external } = projection;
+      const rows = state.rows.filter((row) => ids.has(row.id));
+      if (!external) return compileRowCalculation(rows);
+      // Moving an input of an external node makes its stored result wrong.
+      const watched = new Map<string, { id: string; quantity?: Quantity }>();
+      for (const node of external.nodes)
+        for (const id of [...node.upstream, ...node.outputs]) {
+          const name = projection.statements.get(id)?.name;
+          if (name)
+            watched.set(name, {
+              id,
+              quantity: projection.solved.values.get(name),
+            });
+        }
+      const plans = new Map<
+        string,
+        {
+          solve: ReturnType<typeof compileRowCalculation>;
+          fixed: Record<string, Quantity>;
+        }
+      >();
+      return (overrides: Readonly<Record<string, Quantity>> = {}) => {
+        const moved = Object.keys(overrides).flatMap((name) => {
+          const w = watched.get(name);
+          return w && !equalQuantity(overrides[name], w.quantity) ? [w.id] : [];
+        });
+        const lost = invalidatedExternalOutputs(external, moved);
+        const key = [...lost].sort().join(" ");
+        let plan = plans.get(key);
+        if (!plan) {
+          const set = externalRows(
+            rows,
+            externalValues,
+            new Set([...external.missing, ...lost]),
+          );
+          plan = {
+            solve: compileRowCalculation(set.rows),
+            fixed: set.overrides,
+          };
+          plans.set(key, plan);
+        }
+        return plan.solve({ ...plan.fixed, ...overrides });
+      };
     },
     semanticKey(page: Page, context = page.active) {
       const entry = get(page, context);

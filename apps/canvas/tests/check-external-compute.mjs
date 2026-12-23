@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { same } from "../src/notebook/math.ts";
 import { scientificQuantity } from "../src/notebook/scientific.ts";
 import { RegionSession, project } from "../src/regions/document.ts";
+import { EXTERNAL_RESULT_MISSING } from "../src/regions/worksheetProjection.ts";
 import { liveViewReferences, remapLiveView } from "../src/regions/liveView.ts";
 import {
   EXTERNAL_COMPUTE_PROTOCOL_VERSION,
@@ -686,11 +687,10 @@ const approx = (actual, expected, tol, label) => {
       density: "r-rho-copy",
     });
 
-    // Before receipt: q_dyn = 0.5 * 1 * 40^2 = 800 Pa <= 900 Pa (passes)
+    // Before any run, the typed 1 kg/m^3 is a placeholder and decides nothing.
     let p = project(session.state);
-    approx(p.solved.values.get("rho_air").value, 1, 1e-9, "baseline rho_air");
-    approx(p.solved.values.get("q_dyn").value, 800, 1e-9, "baseline q_dyn");
-    assert.equal(p.solved.constraints.get(rCheck).pass, true);
+    for (const id of [rRho, rQdyn, rCheck])
+      assert.equal(p.errors.get(id), EXTERNAL_RESULT_MISSING);
 
     // Inject matching cachedReceipt (Air @ 300K -> rho = 1.1766 kg/m^3)
     const specWithReceipt = {
@@ -745,15 +745,13 @@ const approx = (actual, expected, tol, label) => {
     );
     assert.equal(staleStatus.state, "stale");
     assert.notEqual(staleStatus.currentKey, key300);
-    // Stale output is NOT silently injected as current (reverts to authored baseline = 1)
-    approx(
-      p.solved.values.get("rho_air").value,
-      1,
-      1e-9,
-      "stale receipt not silently injected",
-    );
-    approx(p.solved.values.get("q_dyn").value, 800, 1e-9, "baseline q_dyn");
-    assert.equal(p.solved.constraints.get(rCheck).pass, true);
+    // A stale output has no value at all: neither the old result nor the typed
+    // placeholder may stand in for it.
+    for (const id of [rRho, rQdyn, rCheck])
+      assert.equal(p.errors.get(id), EXTERNAL_RESULT_MISSING);
+    assert.equal(p.solved.values.has("rho_air"), false);
+    assert.equal(p.solved.values.has("q_dyn"), false);
+    assert.equal(p.solved.constraints.has(rCheck), false);
 
     // Unresolved input detection when upstream region becomes invalid
     assert.ok(session.write(rTemp, "T_air = missing_symbol").ok);

@@ -15,10 +15,12 @@ import {
   type ExternalComputeNodeSpec,
   type ExternalNodeState,
 } from "../externalCompute";
+import { scenarioPage } from "../designScenarios";
+import { withExternalReceipt } from "../externalComputeNode";
 import { executeExternalCompute } from "../externalComputeClient";
 import { formatCompactNumber } from "../solverMath";
 import { displayWorksheetValue } from "../worksheetDisplayUnit";
-import { project } from "../worksheetProjection";
+import { externalReceiptFor, project } from "../worksheetProjection";
 
 type Props = {
   page: Page;
@@ -85,6 +87,9 @@ export function CanvasExternalComputeCard({
     [page, spec, projection],
   );
 
+  const receipt =
+    externalReceiptFor(spec, status.currentKey) ?? spec.cachedReceipt;
+
   const inputEntries = useMemo(
     () =>
       Object.entries(spec.inputBindings ?? {}).sort(([a], [b]) =>
@@ -111,10 +116,10 @@ export function CanvasExternalComputeCard({
 
   const unboundOutputs = useMemo(() => {
     const bound = new Set(Object.keys(spec.outputBindings ?? {}));
-    return Object.entries(spec.cachedReceipt?.outputs ?? {})
+    return Object.entries(receipt?.outputs ?? {})
       .filter(([port]) => !bound.has(port))
       .sort(([a], [b]) => a.localeCompare(b));
-  }, [spec.cachedReceipt, spec.outputBindings]);
+  }, [receipt, spec.outputBindings]);
 
   const missingSet = useMemo(
     () => new Set(status.missingInputs),
@@ -142,40 +147,58 @@ export function CanvasExternalComputeCard({
     setRunning(true);
     setError("");
     try {
-      const response = await executeExternalCompute(
-        {
-          adapterId: spec.adapterId,
-          adapterVersion: spec.adapterVersion,
-          inputs: { ...status.resolvedInputs },
-          ...(spec.options ? { options: spec.options } : {}),
-          allowExecution: true,
-        },
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-      if (response.status !== "ok" || !response.outputs) {
-        const message =
-          response.diagnostics?.join(" ") ||
-          `Adapter execution returned status "${response.status}".`;
-        setError(message);
-        return;
-      }
-      const scalarOutputs: Record<string, number> = {};
-      for (const [portName, rawVal] of Object.entries(response.outputs)) {
-        if (typeof rawVal === "number" && Number.isFinite(rawVal)) {
-          scalarOutputs[portName] = Object.is(rawVal, -0) ? 0 : rawVal;
+      // Every operating corner needs its own result. The shown corner runs last
+      // so that its result stays the latest one.
+      let next = spec;
+      const corners = [
+        ...page.contexts.filter((c) => c.id !== page.active),
+        ...page.contexts.filter((c) => c.id === page.active),
+      ];
+      const done = new Set<string>();
+      for (const corner of corners) {
+        const cornerPage = scenarioPage(page, corner.id);
+        const at = evaluateExternalNodeStatus(cornerPage, spec);
+        if (at.state === "unresolved" || done.has(at.currentKey)) continue;
+        const response = await executeExternalCompute(
+          {
+            adapterId: spec.adapterId,
+            adapterVersion: spec.adapterVersion,
+            inputs: { ...at.resolvedInputs },
+            ...(spec.options ? { options: spec.options } : {}),
+            allowExecution: true,
+          },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        if (response.status !== "ok" || !response.outputs) {
+          const message =
+            response.diagnostics?.join(" ") ||
+            `Adapter execution returned status "${response.status}".`;
+          setError(
+            page.contexts.length > 1 ? `${corner.label}: ${message}` : message,
+          );
+          return;
         }
-      }
-      onChangeSpec({
-        ...spec,
-        cachedReceipt: {
-          requestKey: status.currentKey,
+        const scalarOutputs: Record<string, number> = {};
+        for (const [portName, rawVal] of Object.entries(response.outputs)) {
+          if (typeof rawVal === "number" && Number.isFinite(rawVal)) {
+            scalarOutputs[portName] = Object.is(rawVal, -0) ? 0 : rawVal;
+          }
+        }
+        done.add(at.currentKey);
+        next = withExternalReceipt(next, {
+          requestKey: at.currentKey,
           adapterDigest: response.adapterDigest || "local-adapter",
           outputs: scalarOutputs,
           executedAt: new Date().toISOString(),
           elapsedMs: response.elapsedMs,
-        },
-      });
+          ...(response.backend ? { backend: response.backend } : {}),
+          ...(response.substituted
+            ? { substituted: response.substituted }
+            : {}),
+        });
+      }
+      onChangeSpec(next);
     } catch (err) {
       if (!controller.signal.aborted) {
         setError(err instanceof Error ? err.message : String(err));
@@ -571,7 +594,7 @@ export function CanvasExternalComputeCard({
               <tbody>
                 {outputEntries.map(([portName, regionId]) => {
                   const sym = symbolName(regionId);
-                  const cachedVal = spec.cachedReceipt?.outputs[portName];
+                  const cachedVal = receipt?.outputs[portName];
                   const region = regionById.get(regionId);
                   const st = projection.statements.get(regionId);
                   const baseQ = st
@@ -699,11 +722,21 @@ export function CanvasExternalComputeCard({
             "1px solid color-mix(in srgb, var(--canvas-border) 55%, transparent)",
         }}
       >
+        {receipt?.substituted && (
+          <span
+            role="note"
+            data-external-substituted=""
+            style={{ flexBasis: "100%", color: "var(--canvas-warning)" }}
+          >
+            Substitute used: {receipt.substituted}
+          </span>
+        )}
         <span>
-          {spec.cachedReceipt
-            ? `Receipt ${spec.cachedReceipt.requestKey.slice(0, 14)} · ${
-                spec.cachedReceipt.elapsedMs !== undefined
-                  ? `${spec.cachedReceipt.elapsedMs.toFixed(1)} ms`
+          {receipt?.backend ? `${receipt.backend} · ` : ""}
+          {receipt
+            ? `Receipt ${receipt.requestKey.slice(0, 14)} · ${
+                receipt.elapsedMs !== undefined
+                  ? `${receipt.elapsedMs.toFixed(1)} ms`
                   : "cached"
               }`
             : "Manual approval required · Never auto-executes"}

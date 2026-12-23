@@ -389,7 +389,13 @@ export function editCanvas(
           throw Error("Choose a valid input assignment.");
         return { region: target(input.region), text: input.text };
       });
-      session.saveScenario(edit.name, inputs);
+      if (edit.inherit !== undefined && typeof edit.inherit !== "boolean")
+        throw Error("Use true or false for inherit.");
+      session.saveScenario(edit.name, inputs, {
+        inherit: edit.inherit === true,
+      });
+    } else if (operation === "inheritScenario") {
+      session.inheritScenario(text(edit.scenario));
     } else if (operation === "promoteScenario")
       session.promoteScenario(text(edit.scenario));
     else if (operation === "defineMeasurement") {

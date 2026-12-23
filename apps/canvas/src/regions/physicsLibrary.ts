@@ -312,8 +312,14 @@ export const PHYSICS_BLOCK_LIBRARY: readonly PhysicsBlockTemplate[] = [
         text: "m_energy = max(m_energy_e, m_energy_p)",
         displayUnit: "kg",
       },
+      {
+        // Energy on board, which a power-limited pack can exceed the need for.
+        symbol: "e_avail",
+        text: "e_avail = m_energy * e_spec",
+        displayUnit: "Wh",
+      },
     ],
-    outputs: ["m_energy", "m_energy_e", "m_energy_p"],
+    outputs: ["m_energy", "m_energy_e", "m_energy_p", "e_avail"],
     variants: [
       {
         id: "var-battery",
@@ -324,6 +330,7 @@ export const PHYSICS_BLOCK_LIBRARY: readonly PhysicsBlockTemplate[] = [
           m_energy_e: "m_energy_e = e_mission / e_spec",
           m_energy_p: "m_energy_p = (1.15 * p_peak) / p_spec",
           m_energy: "m_energy = max(m_energy_e, m_energy_p)",
+          e_avail: "e_avail = m_energy * e_spec",
         },
       },
       {
@@ -334,6 +341,7 @@ export const PHYSICS_BLOCK_LIBRARY: readonly PhysicsBlockTemplate[] = [
           m_energy_e: "m_energy_e = e_mission / (fuel_lhv * fuel_eta)",
           m_energy_p: "m_energy_p = tank_base + 0.08 * m_energy_e",
           m_energy: "m_energy = m_energy_e + m_energy_p",
+          e_avail: "e_avail = e_mission",
         },
       },
       {
@@ -347,6 +355,7 @@ export const PHYSICS_BLOCK_LIBRARY: readonly PhysicsBlockTemplate[] = [
           m_energy_p:
             "m_energy_p = max((0.35 * e_mission) / (155 Wh/kg), (1.15 * p_peak) / (5500 W/kg))",
           m_energy: "m_energy = m_energy_e + m_energy_p",
+          e_avail: "e_avail = e_mission",
         },
       },
     ],

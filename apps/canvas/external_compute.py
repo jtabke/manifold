@@ -385,9 +385,16 @@ _ADAPTER_REGISTRY: dict[tuple[str, str], _RegisteredAdapter] = {}
 
 
 def _compute_adapter_digest(spec: dict[str, Any], handler: AdapterHandler) -> str:
+    """Identify the whole source file, so a changed helper also changes the digest.
+
+    Imported libraries and external executables are outside this hash; adapters
+    report those through the `backend` field of each result.
+    """
     try:
-        impl_bytes = inspect.getsource(handler).encode("utf-8")
-        impl_hash = hashlib.sha256(impl_bytes).hexdigest()
+        source = inspect.getsourcefile(handler)
+        if source is None:
+            raise OSError("no source file")
+        impl_hash = hashlib.sha256(Path(source).read_bytes()).hexdigest()
     except (OSError, TypeError):
         impl_hash = _source_sha256()
     payload = {
@@ -638,6 +645,21 @@ def execute_request(payload: Any) -> dict[str, Any]:
             )
         validated_inputs = _validate_inputs(entry.spec, payload.get("inputs"))
         raw_result = entry.handler(validated_inputs, dict(options))
+        identity: dict[str, str] = {}
+        if isinstance(raw_result, tuple) and len(raw_result) == 3:
+            raw_outputs, diagnostics, raw_identity = raw_result
+            if not isinstance(raw_identity, dict) or not all(
+                key in ("backend", "substituted")
+                and isinstance(value, str)
+                and 0 < len(value) <= 240
+                for key, value in raw_identity.items()
+            ):
+                raise ExternalComputeError(
+                    "Adapter identity accepts only short backend and substituted strings",
+                    status="error",
+                )
+            identity = dict(raw_identity)
+            raw_result = (raw_outputs, diagnostics)
         if isinstance(raw_result, tuple) and len(raw_result) == 2:
             raw_outputs, diagnostics = raw_result
             if not isinstance(diagnostics, list) or not all(
@@ -659,6 +681,7 @@ def execute_request(payload: Any) -> dict[str, Any]:
             "status": "ok",
             "outputs": validated_outputs,
             "diagnostics": diagnostics,
+            **identity,
             "elapsedMs": elapsed_ms,
             "physicalValidity": "not-assessed",
         }

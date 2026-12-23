@@ -202,7 +202,7 @@ function certifyWorksheetInfeasibility(
     const sp = project(page, ctx.id);
     const fixed: Record<string, number> = {};
     if (ctx.id !== "original") {
-      for (const k of Object.keys(ctx.overrides)) {
+      for (const k of Object.keys({ ...ctx.base, ...ctx.overrides })) {
         const q = responseQuantity(sp, k);
         if (q && Number.isFinite(q.value)) fixed[k] = q.value;
       }

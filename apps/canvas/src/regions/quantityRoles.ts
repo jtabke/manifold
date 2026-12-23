@@ -8,7 +8,11 @@
 import { canVaryInput } from "./exploration.ts";
 import { responseQuantity } from "./responsePlot.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
-import { ancestors, type Projection } from "./worksheetProjection.ts";
+import {
+  ancestors,
+  invalidatedExternalOutputs,
+  type Projection,
+} from "./worksheetProjection.ts";
 import type { Page, Region } from "./document.ts";
 
 export const QUANTITY_ROLES = [
@@ -278,6 +282,8 @@ export type ExcludedQuantityInfo = {
   id: string;
   name: string;
   role: QuantityRole;
+  /** Set when something other than the role excludes the input. */
+  reason?: string;
 };
 
 export type DecisionDiscoveryResult = {
@@ -314,6 +320,10 @@ export function resolveSolverDecisionVariables(
   const byId = regionByIdMap(page);
   const excluded: ExcludedQuantityInfo[] = [];
 
+  // A stored result covers one set of inputs, so a solver cannot move them.
+  const feedsExternalTool = (id: string) =>
+    invalidatedExternalOutputs(p.external, [id]).size > 0;
+
   let chosenIds: string[];
   if (options.inputIds && options.inputIds.length > 0) {
     const deduped = [...new Set(options.inputIds)];
@@ -321,6 +331,10 @@ export function resolveSolverDecisionVariables(
       if (!canVaryInput(page, p, id)) {
         throw Error(`${caller} input (${id}) must be an editable quantity.`);
       }
+      if (feedsExternalTool(id))
+        throw Error(
+          `${caller} cannot vary "${p.statements.get(id)?.name ?? id}" because it feeds an external tool whose stored result covers only the present inputs. Use multi-fidelity, or run the tool at another value.`,
+        );
       if (!options.allowNonDecisionInputs) {
         const region = byId.get(id);
         const explicitRole =
@@ -365,9 +379,24 @@ export function resolveSolverDecisionVariables(
 
     const eligible: string[] = [];
     const cornerOnlyFallback: string[] = [];
+    // A sizing closure computes its own input; a solver must not choose it too.
+    const closureInputs = new Set(
+      (page.closures ?? [])
+        .filter((c) => c.enabled !== false)
+        .map((c) => c.inputId),
+    );
     for (const id of candidateSet) {
-      if (options.excludeIds?.has(id)) continue;
+      if (options.excludeIds?.has(id) || closureInputs.has(id)) continue;
       if (!canVaryInput(page, p, id)) continue;
+      if (feedsExternalTool(id)) {
+        excluded.push({
+          id,
+          name: p.statements.get(id)?.name ?? id,
+          role: "decision",
+          reason: "feeds an external tool; use multi-fidelity to vary it",
+        });
+        continue;
+      }
       const region = byId.get(id);
       const explicitRole =
         region?.quantity?.role ??

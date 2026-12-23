@@ -2510,6 +2510,7 @@ export class RegionSession {
   saveScenario(
     name: string,
     inputs: readonly { region: string; text: string }[],
+    options: { inherit?: boolean } = {},
   ) {
     const label = name.trim();
     if (!label || name.length > 80 || /[\r\n]/.test(name))
@@ -2524,7 +2525,7 @@ export class RegionSession {
       throw Error("Choose distinct assigned inputs.");
     return this.withDraft((staged) => {
       const before = project(this.state);
-      const id = staged.branch();
+      const id = staged.branch(options);
       for (const { region, text } of inputs) {
         const source = this.state.regions.find((r) => r.id === region);
         if (
@@ -2632,16 +2633,37 @@ export class RegionSession {
     this.apply(next, true);
     return next.active;
   }
-  branch(): string {
+  /** An alternative keeps its own copy of every assigned input, so later design
+   * changes do not alter it. A corner (`inherit`) is the same design under other
+   * conditions: it stores only what differs and follows Original for the rest. */
+  branch(options: { inherit?: boolean } = {}): string {
     const next = new PageEdit(this.state).page;
     const id = `alternative-${crypto.randomUUID()}`;
-    next.contexts = [
-      ...next.contexts,
-      branchContext(this.state, id, `Alternative ${next.contexts.length}`),
-    ];
+    const context = branchContext(
+      this.state,
+      id,
+      `${options.inherit ? "Corner" : "Alternative"} ${next.contexts.length}`,
+    );
+    if (options.inherit) {
+      const active = this.state.contexts.find((c) => c.id === next.active)!;
+      context.overrides = { ...active.overrides, ...context.overrides };
+      context.base = active.id === "original" ? {} : { ...active.base };
+    }
+    next.contexts = [...next.contexts, context];
     next.active = id;
     this.apply(next, true);
     return id;
+  }
+  /** Turn a saved alternative into a corner that follows Original's design. */
+  inheritScenario(id: string) {
+    const source = this.state.contexts.find((c) => c.id === id);
+    if (!source || id === "original")
+      throw Error("Choose a saved scenario other than Original.");
+    const next = new PageEdit(this.state).page;
+    next.contexts = next.contexts.map((c) =>
+      c.id === id ? { ...c, base: {} } : c,
+    );
+    this.apply(next);
   }
   switchContext(id: string) {
     if (!this.state.contexts.some((c) => c.id === id)) return;

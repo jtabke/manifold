@@ -545,4 +545,75 @@ corner hot "Hot Ambient" {
   );
 }
 
+// ============================================================================
+// Test 6: Corners are included by default and scatter around their own values
+// ============================================================================
+{
+  const { session } = buildPageFromDsl(`
+workspace "Corner scatter"
+input t_amb = 20 @role(environment)
+input rise = 30 @role(decision) @bounds(5, 60)
+eq t_j = t_amb + rise
+check t_j <= 95
+corner hot "Hot" {
+  t_amb = 60
+}
+network rc "RC" {
+  unit C
+  ground amb ref:thermal ref @t_amb
+  source q flow out:thermal value @rise
+  resistor r a:thermal b:thermal R 1
+  connect q.out -> r.a
+  connect r.b -> amb.ref
+  limit lim "Junction" q.out effort max 95
+}
+`);
+  try {
+    const page = session.state;
+    const specs = [
+      { id: "@t_amb", sigmaPct: 5 },
+      { id: "@rise", sigmaAbs: 1 },
+    ];
+    const all = propagateUncertainty(page, specs);
+    const hotId = page.contexts[1].id;
+    const hot = (r, prefix) =>
+      r.gates.find((g) => g.id.startsWith(prefix) && g.id.endsWith(hotId));
+    for (const prefix of ["ws:", "net:"]) {
+      const g = hot(all, prefix);
+      assert.ok(g, `Expected a ${prefix} gate in the hot corner`);
+      assert.ok(Math.abs(g.nominalMargin - 5) < 1e-6, `${g.nominalMargin}`);
+      // 5% of the corner's 60, not of the original 20.
+      assert.ok(
+        Math.abs(g.marginSigma - Math.hypot(3, 1)) < 1e-3,
+        `${prefix} sigma ${g.marginSigma}`,
+      );
+    }
+    assert.equal(
+      propagateUncertainty(page, specs, { allScenarios: false }).gates.length,
+      2,
+    );
+    // The optimizer's own Monte Carlo must agree with its analytic result.
+    const rbdo = solveReliableDesign(page, {
+      uncertainties: specs,
+      designInputs: ["@rise"],
+      targetYieldPct: 95,
+      mcSamples: 4000,
+    });
+    assert.equal(rbdo.solved, true);
+    assert.ok(rbdo.inputs[Object.keys(rbdo.inputs)[0]] < 30);
+    for (const g of rbdo.after.gates) {
+      const drawn = rbdo.monteCarlo.perGateYieldPct[g.id];
+      assert.ok(
+        Math.abs(drawn - g.passPct) < 1.5,
+        `${g.id}: drawn ${drawn}%, analytic ${g.passPct}%`,
+      );
+    }
+  } finally {
+    session.dispose();
+  }
+  console.log(
+    "[PASS] Test 6: Corner scatter, network limits and RBDO agreement",
+  );
+}
+
 console.log("All uncertaintyEngine checks passed!");

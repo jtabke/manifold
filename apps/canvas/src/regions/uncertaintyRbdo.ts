@@ -143,7 +143,7 @@ function runMonteCarloVerification(
       }
     }
 
-    const gateResults = engine.evaluatePointGates(sampleOv);
+    const gateResults = engine.evaluatePointGates(sampleOv, designOverrides);
     let allPass = true;
     for (let g = 0; g < gateResults.length; g++) {
       const gr = gateResults[g];

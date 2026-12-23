@@ -54,6 +54,8 @@ export type ExternalComputeServerResponse = Readonly<{
   status: ExternalComputeStatus;
   outputs?: Readonly<Record<string, ExternalRawValue>>;
   diagnostics?: readonly string[];
+  backend?: string;
+  substituted?: string;
   elapsedMs: number;
   physicalValidity: "not-assessed";
 }>;
@@ -397,6 +399,8 @@ async function executeLocalBuiltin(
       ...(result.diagnostics && result.diagnostics.length > 0
         ? { diagnostics: Object.freeze([...result.diagnostics]) }
         : {}),
+      ...(result.backend ? { backend: result.backend } : {}),
+      ...(result.substituted ? { substituted: result.substituted } : {}),
       elapsedMs: Math.round((performance.now() - started) * 1000) / 1000,
       physicalValidity: "not-assessed",
     });
@@ -581,6 +585,10 @@ export async function executeExternalCompute(
     adapterDigest:
       typeof body.adapterDigest === "string" ? body.adapterDigest : "",
     status: body.status,
+    ...(typeof body.backend === "string" ? { backend: body.backend } : {}),
+    ...(typeof body.substituted === "string"
+      ? { substituted: body.substituted }
+      : {}),
     ...(outputs ? { outputs } : {}),
     ...(diagnostics && diagnostics.length > 0 ? { diagnostics } : {}),
     elapsedMs:

@@ -294,7 +294,7 @@ export function JointSolverPanel({
             <div className="ei-hint-muted" data-joint-excluded="">
               Held fixed by role:{" "}
               {data.excludedInputs
-                .map((e) => `${e.name} (${e.role})`)
+                .map((e) => `${e.name} (${e.reason ?? e.role})`)
                 .join(", ")}
             </div>
           )}

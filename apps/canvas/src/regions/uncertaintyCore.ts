@@ -101,7 +101,7 @@ export type UncertaintyPropagationOptions = {
   includeGeometry?: boolean;
   /** Include State-Space & Mission ODE transient gates (default `true`). */
   includeTransient?: boolean;
-  /** Evaluate across all saved operating scenarios (default `false`). */
+  /** Evaluate across all saved operating scenarios (default `true`). */
   allScenarios?: boolean;
   /** Optional base-SI numeric overrides applied before propagation. */
   overrides?: Readonly<Record<string, number>>;
@@ -599,6 +599,8 @@ function hasLivePanels(
 
 type ScenarioUncertaintySlot = {
   id: string;
+  /** Inputs this corner sets itself, with its own nominal value. */
+  own: ReadonlyMap<string, number>;
   projection: Projection;
   reqIds: string[];
   reqMeta: Map<
@@ -625,8 +627,10 @@ export type CompiledUncertaintyEngine = {
     targetCpk: number | undefined,
     includeOutputs: boolean,
   ) => UncertaintyPropagationResult;
+  /** `design` holds the design values that `ov` scatters around. */
   evaluatePointGates: (
     overrides: Readonly<Record<string, number>>,
+    design?: Readonly<Record<string, number>>,
   ) => { id: string; pass: boolean }[];
 };
 
@@ -796,8 +800,16 @@ export function createCompiledUncertaintyEngine(
           ])
         : null;
 
+    const own = new Map<string, number>();
+    if (!isPrimary)
+      for (const id of Object.keys({ ...ctx.base, ...ctx.overrides })) {
+        const q = responseQuantity(p, id);
+        if (q && Number.isFinite(q.value)) own.set(id, q.value);
+      }
+
     slots.push({
       id: ctx.id,
+      own,
       projection: p,
       reqIds: reqIds.filter((rid) => reqMeta.has(rid)),
       reqMeta,
@@ -810,11 +822,58 @@ export function createCompiledUncertaintyEngine(
   const primarySlot = slots.find((s) => s.id === activeCtx.id) ?? slots[0];
 
   // Only instantiate unified evaluator when live geometry or transient panels exist
-  const needsNonWorksheet = hasLivePanels(
-    page,
-    options.includeGeometry,
-    options.includeTransient,
-  );
+  const needsNonWorksheet =
+    !!page.networks?.length ||
+    slots.some((s) => s.projection.external) ||
+    hasLivePanels(page, options.includeGeometry, options.includeTransient);
+  // Worksheet checks come from the slots, except those with no result at all.
+  const isExtraGate = (g: { id: string; unresolved?: true }) =>
+    !g.id.startsWith("ws:") || !!g.unresolved;
+
+  // A tolerance belongs to the part, so a corner that sets its own value scatters
+  // around that value. A design change to such an input does not reach the corner.
+  const inputById = new Map(resolvedInputs.map((u) => [u.id, u]));
+  const scaleIn = (own: number, id: string, design: number) => {
+    const spec = inputById.get(id)?.spec;
+    const relative =
+      spec?.sigmaPct !== undefined || spec?.halfWidthPct !== undefined;
+    return relative && design !== 0 ? Math.abs(own / design) : 1;
+  };
+  const designValue = (id: string, design: Readonly<Record<string, number>>) =>
+    design[id] ?? inputById.get(id)?.baseNominal ?? 0;
+  const inSlot = (
+    slot: ScenarioUncertaintySlot,
+    ov: Readonly<Record<string, number>>,
+    design: Readonly<Record<string, number>>,
+  ): Record<string, number> => {
+    const out: Record<string, number> = {};
+    for (const [id, value] of Object.entries(ov)) {
+      const own = slot.own.get(id);
+      if (own === undefined) out[id] = value;
+      else if (inputById.has(id)) {
+        const at = designValue(id, design);
+        out[id] = own + (value - at) * scaleIn(own, id, at);
+      }
+    }
+    return out;
+  };
+  const cornerInputs = (
+    ov: Readonly<Record<string, number>>,
+    design: Readonly<Record<string, number>>,
+  ) =>
+    Object.fromEntries(
+      slots
+        .filter((s) => s.own.size > 0)
+        .map((s) => {
+          const seen = inSlot(s, ov, design);
+          return [
+            s.id,
+            Object.fromEntries(
+              Object.entries(seen).filter(([id]) => s.own.has(id)),
+            ),
+          ];
+        }),
+    );
   const nonWorksheetEvaluator = needsNonWorksheet
     ? createUnifiedEvaluator(page, {
         includeGeometry: options.includeGeometry,
@@ -1007,6 +1066,7 @@ export function createCompiledUncertaintyEngine(
     for (const slot of slots) {
       const isPrimary = slot.id === primarySlot.id;
       const suffix = slots.length > 1 ? `@${slot.id}` : "";
+      const slotOv = inSlot(slot, baseOv, baseOv);
 
       if (slot.kernel) {
         const gradCache = new Map<
@@ -1016,7 +1076,15 @@ export function createCompiledUncertaintyEngine(
         const getGrad = (id: string) => {
           let hit = gradCache.get(id);
           if (!hit) {
-            hit = slot.kernel!.gradient(baseOv, id, uncertainIds);
+            hit = slot.kernel!.gradient(slotOv, id, uncertainIds);
+            // Express a corner's sensitivity per unit of the original scatter.
+            for (const [uid, own] of slot.own)
+              if (inputById.has(uid) && hit.partials[uid] !== undefined)
+                hit.partials[uid] *= scaleIn(
+                  own,
+                  uid,
+                  designValue(uid, baseOv),
+                );
             gradCache.set(id, hit);
           }
           return hit;
@@ -1064,7 +1132,7 @@ export function createCompiledUncertaintyEngine(
       } else if (slot.fallbackSolver) {
         // Central finite-difference fallback for uncompiled worksheet rows
         const p = slot.projection;
-        const baseSolved = evalFallbackSlot(slot, baseOv);
+        const baseSolved = evalFallbackSlot(slot, slotOv);
         const readVal = (solved: typeof baseSolved, id: string): number => {
           const st = p.statements.get(id);
           const q = st ? solved.values.get(st.name) : undefined;
@@ -1090,14 +1158,13 @@ export function createCompiledUncertaintyEngine(
 
         for (const u of noises) {
           const dx = 1e-6 * Math.max(1e-3, Math.abs(u.nominal));
-          const plus = evalFallbackSlot(slot, {
-            ...baseOv,
-            [u.id]: u.nominal + dx,
-          });
-          const minus = evalFallbackSlot(slot, {
-            ...baseOv,
-            [u.id]: u.nominal - dx,
-          });
+          const at = (value: number) =>
+            evalFallbackSlot(
+              slot,
+              inSlot(slot, { ...baseOv, [u.id]: value }, baseOv),
+            );
+          const plus = at(u.nominal + dx);
+          const minus = at(u.nominal - dx);
           perturbed.push({ uid: u.id, denom: 2 * dx, plus, minus });
         }
 
@@ -1144,8 +1211,11 @@ export function createCompiledUncertaintyEngine(
 
     // 2. Evaluate non-worksheet gates (2D Blueprint geometry + State-Space / Mission ODE)
     if (nonWorksheetEvaluator) {
-      const baseEv = nonWorksheetEvaluator.evaluate(baseOv);
-      const nonWsGates = baseEv.gates.filter((g) => g.domain !== "worksheet");
+      const baseEv = nonWorksheetEvaluator.evaluate(
+        baseOv,
+        cornerInputs(baseOv, baseOv),
+      );
+      const nonWsGates = baseEv.gates.filter(isExtraGate);
       if (nonWsGates.length > 0) {
         const pertMaps: {
           uid: string;
@@ -1159,14 +1229,12 @@ export function createCompiledUncertaintyEngine(
             1e-4 * Math.max(1e-3, Math.abs(u.nominal)),
             1e-2 * Math.max(u.sigma, u.halfWidth),
           );
-          const evP = nonWorksheetEvaluator.evaluate({
-            ...baseOv,
-            [u.id]: u.nominal + dx,
-          });
-          const evM = nonWorksheetEvaluator.evaluate({
-            ...baseOv,
-            [u.id]: u.nominal - dx,
-          });
+          const at = (value: number) => {
+            const ov = { ...baseOv, [u.id]: value };
+            return nonWorksheetEvaluator.evaluate(ov, cornerInputs(ov, baseOv));
+          };
+          const evP = at(u.nominal + dx);
+          const evM = at(u.nominal - dx);
           pertMaps.push({
             uid: u.id,
             denom: 2 * dx,
@@ -1239,6 +1307,7 @@ export function createCompiledUncertaintyEngine(
   // Fast single-point gate pass/fail check used by Monte Carlo verification
   const evaluatePointGates = (
     ov: Readonly<Record<string, number>>,
+    design: Readonly<Record<string, number>> = {},
   ): { id: string; pass: boolean }[] => {
     const results: { id: string; pass: boolean }[] = [];
     const ovCopy: Record<string, number> = { ...ov };
@@ -1246,7 +1315,7 @@ export function createCompiledUncertaintyEngine(
     for (const slot of slots) {
       const suffix = slots.length > 1 ? `@${slot.id}` : "";
       if (slot.kernel) {
-        const res = slot.kernel.evaluate(ovCopy);
+        const res = slot.kernel.evaluate(inSlot(slot, ovCopy, design));
         for (const cr of slot.kernel.requirements) {
           if (!slot.reqMeta.has(cr.id)) continue;
           const subj = res.diverged ? NaN : res.regs[cr.subjectReg];
@@ -1263,7 +1332,7 @@ export function createCompiledUncertaintyEngine(
           });
         }
       } else if (slot.fallbackSolver) {
-        const solved = evalFallbackSlot(slot, ovCopy);
+        const solved = evalFallbackSlot(slot, inSlot(slot, ovCopy, design));
         for (const rid of slot.reqIds) {
           const c = solved.constraints.get(rid);
           results.push({
@@ -1275,9 +1344,12 @@ export function createCompiledUncertaintyEngine(
     }
 
     if (nonWorksheetEvaluator) {
-      const ev = nonWorksheetEvaluator.evaluate(ovCopy);
+      const ev = nonWorksheetEvaluator.evaluate(
+        ovCopy,
+        cornerInputs(ovCopy, design),
+      );
       for (const g of ev.gates) {
-        if (g.domain === "worksheet") continue;
+        if (!isExtraGate(g)) continue;
         results.push({ id: g.id, pass: g.pass });
       }
     }
@@ -1343,7 +1415,7 @@ export function propagateUncertainty(
     outputIds: options.outputIds,
     includeGeometry: options.includeGeometry !== false,
     includeTransient: options.includeTransient !== false,
-    allScenarios: options.allScenarios === true,
+    allScenarios: options.allScenarios !== false,
     extraSweptIds: extraSwept,
   });
 

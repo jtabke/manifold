@@ -380,14 +380,16 @@ corner cold "Cold Ambient" {
     Math.abs(pAfter.solved.values.get("t_j").value - (273.15 + 42.5)) < 1e-6,
   );
 
-  // Existing Hot Ambient corner updated its t_amb override to 65 °C while preserving its
-  // frozen pre-patch scenario baseline (i_load=20 A -> p_cond=8 W, r_th=2.5 K/W -> t_j=85 °C)
+  // The Hot Ambient corner is the same design at 65 °C, so it follows the patched load
+  // and cooling: 12.5 W * 1.4 K/W above ambient.
   const hotCtx = session.state.contexts.find((c) => c.label === "Hot Ambient");
   const pHot = project(session.state, hotCtx.id);
   assert(
     Math.abs(pHot.solved.values.get("t_amb").value - (273.15 + 65)) < 1e-6,
   );
-  assert(Math.abs(pHot.solved.values.get("t_j").value - (273.15 + 85)) < 1e-6);
+  assert(
+    Math.abs(pHot.solved.values.get("t_j").value - (273.15 + 82.5)) < 1e-6,
+  );
 
   // Newly added Cold Ambient corner snapshots the updated baseline (p_cond=12.5 W, r_th=1.4 K/W -> t_j=7.5 °C)
   const coldCtx = session.state.contexts.find(

@@ -69,7 +69,7 @@ export function populateStarterWorkbench(
       s.write(eTotalId, "e_total = (hover_e_hover + cruise_e_cruise) * 1.15");
       s.setResultDisplayUnit(eTotalId, "Wh");
 
-      s.instantiatePhysicsBlock({
+      const energy = s.instantiatePhysicsBlock({
         templateId: "energy-store",
         prefix: "energy",
         name: "Energy Store (Multi-Arch)",
@@ -78,6 +78,27 @@ export function populateStarterWorkbench(
           p_peak: hover.outputs.p_hover,
         },
         at: { x: 380, y: 145 },
+      });
+
+      // Close the mass loop: a heavier energy store must raise gross mass.
+      const add = (text: string, y: number) => {
+        const rid = s.create({ x: 345, y });
+        s.write(rid, text);
+        return rid;
+      };
+      const payloadId = add("m_payload = 60 kg", 510);
+      add("empty_fraction = 0.45", 570);
+      add("m_empty = empty_fraction * hover_gross_mass", 630);
+      const grossId = add(
+        "m_gross = m_payload + m_empty + energy_m_energy",
+        690,
+      );
+      s.write(hover.inputs.gross_mass, "hover_gross_mass = 125.009 kg");
+      s.setSizingClosure({
+        name: "Gross mass balance",
+        inputId: hover.inputs.gross_mass,
+        targetId: grossId,
+        tolerance: 1e-6,
       });
 
       s.createLiveView(
@@ -104,7 +125,7 @@ export function populateStarterWorkbench(
             },
           ],
         },
-        { x: 970, y: 56 },
+        { x: 1030, y: 56 },
       );
 
       s.createLiveView(
@@ -121,7 +142,8 @@ export function populateStarterWorkbench(
               mission: {
                 energyStore: "battery",
                 massId: hover.inputs.gross_mass,
-                capacityWhId: eTotalId,
+                payloadId,
+                capacityWhId: energy.outputs.e_avail,
                 hoverPowerId: hover.outputs.p_hover,
                 cruisePowerId: cruise.outputs.p_cruise,
                 cruiseSpeedId: cruise.inputs.v_cruise,
@@ -152,7 +174,6 @@ export function populateStarterWorkbench(
                     name: "Payload Drop",
                     kind: "drop",
                     durationS: 20,
-                    payloadDropKg: 60,
                   },
                   {
                     id: "s4",
@@ -171,7 +192,7 @@ export function populateStarterWorkbench(
             },
           ],
         },
-        { x: 970, y: 468 },
+        { x: 1030, y: 468 },
       );
       return;
     }
@@ -215,8 +236,12 @@ export function populateStarterWorkbench(
       add("i_load = 65 A", 40, 400);
       const tAmbId = add("t_amb = 25", 40, 456);
 
-      const pLossId = add("p_loss = i_load^2 * r_ds + 8 W", 390, 48);
-      add("r_th_eff = r_th_base * (80 mm / w_sink)", 390, 114);
+      add("p_loss = i_load^2 * r_ds + 8 W", 390, 48);
+      add(
+        "r_th_eff = r_th_base * (80 mm / w_sink) * (30 mm / r_fan)",
+        390,
+        114,
+      );
       const tJuncId = add(
         "t_junc = t_amb + (p_loss * r_th_eff) / (1 K)",
         390,
@@ -228,6 +253,14 @@ export function populateStarterWorkbench(
         270,
       );
       const tGateId = add("t_junc <= 95", 390, 352);
+      // The temperature curve uses the worksheet's own heat loss and resistance.
+      add("c_th = 45 J/K", 545, 865);
+      const heatRateId = add("heat_rate = p_loss / c_th", 545, 950);
+      const coolingRateId = add(
+        "cooling_rate = 1 / (r_th_eff * c_th)",
+        545,
+        1040,
+      );
 
       const fetCsvId = s.importData(
         "MOSFET Catalog",
@@ -365,9 +398,9 @@ export function populateStarterWorkbench(
                     durationS: 90,
                     rates: {
                       temp: {
-                        rateId: pLossId,
-                        rateScale: 0.025,
-                        decay: 0.012,
+                        rateId: heatRateId,
+                        rateScale: 1.8,
+                        decayId: coolingRateId,
                         eqId: tAmbId,
                       },
                       soc: { rate: -0.25 },
@@ -379,9 +412,8 @@ export function populateStarterWorkbench(
                     durationS: 240,
                     rates: {
                       temp: {
-                        rateId: pLossId,
-                        rateScale: 0.012,
-                        decay: 0.015,
+                        rateId: heatRateId,
+                        decayId: coolingRateId,
                         eqId: tAmbId,
                       },
                       soc: { rate: -0.1 },
@@ -392,7 +424,12 @@ export function populateStarterWorkbench(
                     name: "Cooldown",
                     durationS: 120,
                     rates: {
-                      temp: { rate: 0.05, decay: 0.02, eqId: tAmbId },
+                      temp: {
+                        rateId: heatRateId,
+                        rateScale: 0.05,
+                        decayId: coolingRateId,
+                        eqId: tAmbId,
+                      },
                       soc: { rate: 0 },
                     },
                   },
@@ -447,9 +484,11 @@ export function populateStarterWorkbench(
       );
 
       // Add Hot-Ambient 58°C corner scenario out of the box!
-      s.saveScenario("Hot-Ambient 58°C", [
-        { region: tAmbId, text: "t_amb = 58" },
-      ]);
+      s.saveScenario(
+        "Hot-Ambient 58°C",
+        [{ region: tAmbId, text: "t_amb = 58" }],
+        { inherit: true },
+      );
       return;
     }
 

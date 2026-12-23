@@ -894,6 +894,10 @@ _COOLPROP_FLUID_MAP: dict[str, str] = {
 }
 
 
+def _module_version(name: str) -> str:
+    return str(getattr(sys.modules.get(name), "__version__", "unknown version"))
+
+
 def _try_coolprop_fluid(
     fluid: str, temperature: float, pressure: float
 ) -> dict[str, float] | None:
@@ -1122,7 +1126,7 @@ def _handbook_thermo_fluid(
 
 def _adapter_thermo_fluid(
     inputs: dict[str, float | list[float]], options: dict[str, Any]
-) -> tuple[dict[str, float], list[str]]:
+) -> tuple[dict[str, float], list[str], dict[str, str]]:
     temperature = _req_float(inputs, "temperature")
     pressure = _req_float(inputs, "pressure")
     raw_fluid = options.get("fluid", "Air")
@@ -1138,6 +1142,7 @@ def _adapter_thermo_fluid(
             [
                 f"backend: coolprop | fluid={raw_fluid} at T={temperature:.2f} K, P={pressure:.1f} Pa"
             ],
+            {"backend": f"coolprop {_module_version('CoolProp')}"},
         )
     outputs, phase = _handbook_thermo_fluid(raw_fluid, temperature, pressure)
     return (
@@ -1145,6 +1150,10 @@ def _adapter_thermo_fluid(
         [
             f"backend: handbook | fluid={raw_fluid} ({phase}) at T={temperature:.2f} K, P={pressure:.1f} Pa"
         ],
+        {
+            "backend": "handbook",
+            "substituted": "CoolProp was unavailable or failed; approximate handbook formulas were used",
+        },
     )
 
 
@@ -1350,7 +1359,7 @@ def _analytical_cad_solid(
 
 def _adapter_cad_solid(
     inputs: dict[str, float | list[float]], options: dict[str, Any]
-) -> tuple[dict[str, float], list[str]]:
+) -> tuple[dict[str, float], list[str], dict[str, str]]:
     length = _req_float(inputs, "length")
     width = _req_float(inputs, "width")
     height = _req_float(inputs, "height")
@@ -1371,12 +1380,17 @@ def _adapter_cad_solid(
             [
                 f"backend: cadquery | shape={raw_shape} ({length:g} x {width:g} x {height:g} m)"
             ],
+            {"backend": f"cadquery {_module_version('cadquery')}"},
         )
     return (
         analytical,
         [
             f"backend: analytical | shape={raw_shape} ({length:g} x {width:g} x {height:g} m)"
         ],
+        {
+            "backend": "analytical",
+            "substituted": "CadQuery was unavailable or failed; closed-form shape formulas were used",
+        },
     )
 
 
@@ -1441,7 +1455,7 @@ def _try_ngspice_rlc_ac(
 
 def _adapter_circuit_ac(
     inputs: dict[str, float | list[float]], options: dict[str, Any]
-) -> tuple[dict[str, float], list[str]]:
+) -> tuple[dict[str, float], list[str], dict[str, str]]:
     v_in = _req_float(inputs, "v_in")
     v_out = _opt_float(inputs, "v_out", 0.0)
     i_load = _opt_float(inputs, "i_load", 0.0)
@@ -1500,11 +1514,12 @@ def _adapter_circuit_ac(
         z_mag = abs(z_tot)
         z_phase_deg = math.degrees(math.atan2(z_tot.imag, z_tot.real))
 
-        backend = "analytical"
         if use_ngspice:
-            diagnostics.append(
-                "ngspice requested; using exact analytical CCM buck equations"
+            raise ExternalComputeError(
+                "ngspice was requested, but the buck topology has no ngspice model here. Set use_ngspice to false to use the analytical equations.",
+                status="rejected",
             )
+        backend = "analytical"
         diagnostics.append(
             f"backend: {backend} | CCM buck D={duty_cycle:.4f}, dI={i_ripple:.4g} A, eta={efficiency * 100.0:.2f}%"
         )
@@ -1524,6 +1539,7 @@ def _adapter_circuit_ac(
                 "z_phase_deg": z_phase_deg,
             },
             diagnostics,
+            {"backend": backend},
         )
 
     # topology == "rlc_series"
@@ -1539,13 +1555,13 @@ def _adapter_circuit_ac(
     backend = "analytical"
     if use_ngspice:
         ng_res = _try_ngspice_rlc_ac(v_in, f_sw, l_ind, c_out, r_tot)
-        if ng_res is not None:
-            z_mag, z_phase_deg = ng_res
-            backend = "ngspice"
-        else:
-            diagnostics.append(
-                "ngspice not installed; falling back to exact analytical AC phasor equations"
+        if ng_res is None:
+            raise ExternalComputeError(
+                "ngspice was requested but is not installed or did not complete. Set use_ngspice to false to use the analytical equations.",
+                status="error",
             )
+        z_mag, z_phase_deg = ng_res
+        backend = "ngspice"
     i_rms = v_in / z_mag
     p_cond = (i_rms**2) * r_tot
     v_cap = i_rms / (omega * c_out)
@@ -1565,6 +1581,7 @@ def _adapter_circuit_ac(
             "z_phase_deg": z_phase_deg,
         },
         diagnostics,
+        {"backend": backend},
     )
 
 

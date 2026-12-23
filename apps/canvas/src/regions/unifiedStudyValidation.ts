@@ -21,6 +21,7 @@ import { canVaryInput } from "./exploration.ts";
 import type { JointSolveRequest } from "./jointSolver.ts";
 import type { NestedModel } from "./models.ts";
 import { responseQuantity } from "./responsePlot.ts";
+import { collectCornerOverrideIds } from "./quantityRoles.ts";
 import type { CoupledClosureOptions } from "./sizingClosure.ts";
 import { displayQuantityMeta } from "./solverMath.ts";
 import {
@@ -129,7 +130,10 @@ export type UnifiedYieldDistributionSpec = {
 };
 
 export type UnifiedYieldRequest = {
-  distributions: UnifiedYieldDistributionSpec[];
+  distributions?: UnifiedYieldDistributionSpec[];
+  /** Scatter every eligible input by this 1-sigma percentage instead of listing
+   * `distributions`. Corner-defined inputs, closure guesses and constants stay fixed. */
+  sigmaPct?: number;
   samples?: number;
   seed?: number;
   includeGeometry?: boolean;
@@ -249,11 +253,15 @@ export type ValidatedYieldDistributionDef = {
   id: string;
   nominal: number;
   sigma?: number;
+  /** True when sigma was given as a percentage of the nominal value. */
+  relative?: boolean;
   low?: number;
   high?: number;
 };
 
 export type ValidatedYieldRequest = {
+  /** Inputs left at their stated values when `sigmaPct` chose the inputs. */
+  heldFixed: { id: string; name: string; reason: string }[];
   distDefs: ValidatedYieldDistributionDef[];
   samples: number;
   seed: number;
@@ -1149,12 +1157,50 @@ export function validateParetoRequest(
   };
 }
 
+/** Inputs that scatter by default. Corner-defined conditions and constants are part
+ * of the question being asked, not manufacturing variation. */
+function defaultYieldInputs(page: Page, p: Projection, allScenarios: boolean) {
+  const corners = collectCornerOverrideIds(page, allScenarios);
+  const closures = new Set(
+    (page.closures ?? [])
+      .filter((c) => c.enabled !== false)
+      .map((c) => c.inputId),
+  );
+  const ids: string[] = [];
+  const heldFixed: ValidatedYieldRequest["heldFixed"] = [];
+  for (const r of page.regions) {
+    if (!canVaryInput(page, p, r.id)) continue;
+    const q = responseQuantity(p, r.id);
+    if (!q || !Number.isFinite(q.value)) continue;
+    const reason = corners.has(r.id)
+      ? "set by an operating corner"
+      : closures.has(r.id)
+        ? "computed by a sizing closure"
+        : r.quantity?.role === "constant"
+          ? "constant"
+          : Math.abs(q.value) <= 1e-12
+            ? "zero nominal value"
+            : ids.length >= 32
+              ? "over the 32-input limit"
+              : undefined;
+    if (reason)
+      heldFixed.push({
+        id: r.id,
+        name: p.statements.get(r.id)?.name ?? r.id,
+        reason,
+      });
+    else ids.push(r.id);
+  }
+  return { ids, heldFixed };
+}
+
 export function validateYieldRequest(
   page: Page,
   cfg: UnifiedYieldRequest,
 ): ValidatedYieldRequest {
   assertPlainObject(cfg, "yield", [
     "distributions",
+    "sigmaPct",
     "samples",
     "seed",
     "includeGeometry",
@@ -1171,19 +1217,37 @@ export function validateYieldRequest(
       ? assertIntInRange(cfg.seed, 0, 2147483647, "yield.seed")
       : 42;
 
+  const p = project(page);
+  let distributions = cfg.distributions;
+  let heldFixed: ValidatedYieldRequest["heldFixed"] = [];
+  if (cfg.sigmaPct !== undefined) {
+    if (distributions !== undefined)
+      throw Error(
+        "Use either yield.sigmaPct or yield.distributions, not both.",
+      );
+    const chosen = defaultYieldInputs(page, p, flags.allScenarios ?? true);
+    heldFixed = chosen.heldFixed;
+    distributions = chosen.ids.map((input) => ({
+      input,
+      sigmaPct: cfg.sigmaPct,
+    }));
+    if (!distributions.length)
+      throw Error(
+        "yield.sigmaPct found no non-zero editable input to vary. Specify yield.distributions.",
+      );
+  }
   if (
-    !Array.isArray(cfg.distributions) ||
-    cfg.distributions.length < 1 ||
-    cfg.distributions.length > 32
+    !Array.isArray(distributions) ||
+    distributions.length < 1 ||
+    distributions.length > 32
   ) {
     throw Error(
       "yield.distributions must contain between 1 and 32 input distributions.",
     );
   }
 
-  const p = project(page);
   const seen = new Set<string>();
-  const distDefs: ValidatedYieldDistributionDef[] = cfg.distributions.map(
+  const distDefs: ValidatedYieldDistributionDef[] = distributions.map(
     (d, idx) => {
       assertPlainObject(d, `yield.distributions[${idx}]`, [
         "input",
@@ -1265,12 +1329,20 @@ export function validateYieldRequest(
           `yield.distributions[${idx}] requires sigmaPct, sigmaAbs, or both low and high.`,
         );
       }
-      return { id, nominal, sigma, low, high };
+      return {
+        id,
+        nominal,
+        sigma,
+        ...(d.sigmaPct !== undefined ? { relative: true } : {}),
+        low,
+        high,
+      };
     },
   );
 
   return {
     distDefs,
+    heldFixed,
     samples,
     seed,
     includeGeometry: flags.includeGeometry ?? true,

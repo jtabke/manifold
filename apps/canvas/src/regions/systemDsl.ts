@@ -40,7 +40,7 @@ import {
   modelMatchesSegment,
   resolveSymbolReference,
 } from "./systemDslSymbols.ts";
-import { project } from "./worksheetProjection.ts";
+import { EXTERNAL_RESULT_MISSING, project } from "./worksheetProjection.ts";
 
 export {
   MAX_DSL_BYTES,
@@ -530,6 +530,8 @@ export function buildPageFromDsl(source: string): BuildPageFromDslResult {
   // Collect evaluation diagnostics as non-fatal warnings
   const finalProj = project(session.state, "original");
   for (const [rid, err] of finalProj.errors) {
+    // A new external node has not run yet; that is its normal starting state.
+    if (err === EXTERNAL_RESULT_MISSING) continue;
     const stmt = finalProj.statements.get(rid);
     warnings.push(`${stmt?.name ?? rid}: ${err}`);
   }

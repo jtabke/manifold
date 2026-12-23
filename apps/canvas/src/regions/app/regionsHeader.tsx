@@ -568,9 +568,9 @@ export function RegionsHeader({
             type="button"
             className="er-corner-add"
             data-add-corner=""
-            title="Branch a corner-case operating scenario (e.g. Hot-High, Peak Load, EOL) to compare against Baseline with ghost overlays"
+            title="Branch a corner-case operating scenario (e.g. Hot-High, Peak Load, EOL) to check the same design under other conditions, with Baseline ghost overlays"
             onClick={() => {
-              const id = session.branch();
+              const id = session.branch({ inherit: true });
               setMessage(
                 "Created corner scenario — edit inputs to compare against Baseline with live ghost overlays.",
               );
@@ -628,7 +628,7 @@ export function RegionsHeader({
                 aria-label="Add corner scenario"
                 title="Branch another corner-case operating scenario"
                 onClick={() => {
-                  session.branch();
+                  session.branch({ inherit: true });
                   setLiveTrial(undefined);
                   setMessage(
                     "Created corner scenario — edit inputs to compare against Baseline.",

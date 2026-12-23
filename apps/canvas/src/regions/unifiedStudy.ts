@@ -40,6 +40,7 @@ import {
   type CausalLeversResult,
 } from "./causalLevers.ts";
 import { compileDagKernel } from "./compiledKernel.ts";
+import { scenarioPage } from "./designScenarios.ts";
 import {
   compileAndSolveConservationNetwork,
   type ConservationNetworkSolution,
@@ -49,6 +50,8 @@ import {
   type ModelConsistencyReport,
 } from "./modelConsistency.ts";
 import type { Page } from "./document.ts";
+import { runPlan } from "./evaluationPlan.ts";
+import { yieldPlan, type UnifiedYieldResult } from "./yieldPlan.ts";
 import { solveJointSystem, type JointSolveResult } from "./jointSolver.ts";
 import type { NestedModel } from "./models.ts";
 import { responseQuantity } from "./responsePlot.ts";
@@ -64,7 +67,6 @@ import {
   displayQuantityMeta,
   haltonValue,
   paretoIndices2D,
-  sampleStandardNormal,
 } from "./solverMath.ts";
 import {
   propagateUncertainty,
@@ -171,55 +173,11 @@ export type UnifiedParetoResult = {
   counts: UnifiedEvalSummary["counts"];
 };
 
-export type UnifiedYieldGateStats = {
-  id: string;
-  domain: UnifiedGate["domain"];
-  scenarioId: string;
-  scenarioLabel: string;
-  label: string;
-  unit: string;
-  limit: number;
-  passCount: number;
-  passPct: number;
-  meanValue: number;
-  meanMargin: number;
-  stdMargin: number;
-  minMargin: number;
-  maxMargin: number;
-  cpk: number | null;
-};
-
-export type UnifiedYieldFailureWitness = {
-  sampleIndex: number;
-  inputs: Record<string, number>;
-  worstMargin: number;
-  violatedCount: number;
-  failedGates: {
-    id: string;
-    domain: UnifiedGate["domain"];
-    scenarioId: string;
-    label: string;
-    value: number;
-    limit: number;
-    unit: string;
-    margin: number;
-    relMargin: number;
-    message: string;
-  }[];
-};
-
-export type UnifiedYieldResult = {
-  samples: number;
-  seed: number;
-  passCount: number;
-  failCount: number;
-  yieldPct: number;
-  cpk: number | null;
-  limitingGateId: string | null;
-  gates: UnifiedYieldGateStats[];
-  worstFailure: UnifiedYieldFailureWitness | null;
-  counts: UnifiedEvalSummary["counts"];
-};
+export type {
+  UnifiedYieldFailureWitness,
+  UnifiedYieldGateStats,
+  UnifiedYieldResult,
+} from "./yieldPlan.ts";
 
 export type UnifiedVariantRow = {
   rank: number;
@@ -561,6 +519,7 @@ function runYieldStudy(
 ): UnifiedYieldResult {
   const {
     distDefs,
+    heldFixed,
     samples,
     seed,
     includeGeometry,
@@ -576,170 +535,43 @@ function runYieldStudy(
     sweptIds: sweptSet,
   });
 
-  const rng = createSeededRng(seed);
-
-  type GateAccum = {
-    id: string;
-    domain: UnifiedGate["domain"];
-    scenarioId: string;
-    scenarioLabel: string;
-    label: string;
-    unit: string;
-    limit: number;
-    n: number;
-    passCount: number;
-    meanVal: number;
-    meanMargin: number;
-    m2Margin: number;
-    minMargin: number;
-    maxMargin: number;
-  };
-  const accum = new Map<string, GateAccum>();
-
-  let passCount = 0;
-  let worstFailure: UnifiedYieldFailureWitness | null = null;
-  let lastCounts: UnifiedEvalSummary["counts"] = {
-    worksheet: evaluator.counts.worksheet,
-    geometry: 0,
-    transient: 0,
-    scenarios: evaluator.counts.scenarios,
-  };
-
-  for (let i = 0; i < samples; i++) {
-    const inputs: Record<string, number> = {};
-    for (const d of distDefs) {
-      let val: number;
-      if (d.sigma !== undefined) {
-        val = d.nominal + sampleStandardNormal(rng) * d.sigma;
-        if (d.low !== undefined && val < d.low) val = d.low;
-        if (d.high !== undefined && val > d.high) val = d.high;
-      } else {
-        val = d.low! + rng() * (d.high! - d.low!);
-      }
-      inputs[d.id] = val;
-    }
-
-    const ev = evaluator.evaluate(inputs);
-    lastCounts = ev.counts;
-    if (ev.pass) {
-      passCount++;
-    } else if (
-      !worstFailure ||
-      ev.worstMargin < worstFailure.worstMargin - 1e-12
-    ) {
-      worstFailure = {
-        sampleIndex: i,
-        inputs: { ...inputs },
-        worstMargin: ev.worstMargin,
-        violatedCount: ev.violatedCount,
-        failedGates: ev.gates
-          .filter((g) => !g.pass)
-          .sort((a, b) => a.relMargin - b.relMargin)
-          .map((g) => ({
-            id: g.id,
-            domain: g.domain,
-            scenarioId: g.scenarioId,
-            label: g.label,
-            value: g.value,
-            limit: g.limit,
-            unit: g.unit,
-            margin: g.margin,
-            relMargin: g.relMargin,
-            message: g.message,
-          })),
+  // A sigma describes scatter around a nominal, so a corner that sets its own
+  // value scatters around that value. An absolute [low, high] range has no
+  // corner-relative meaning and leaves the corner value fixed.
+  const cornerNominals = page.contexts
+    .filter((ctx) => allScenarios && ctx.id !== page.active)
+    .map((ctx) => {
+      const cp = project(scenarioPage(page, ctx.id));
+      return {
+        id: ctx.id,
+        inputs: distDefs.flatMap((d) => {
+          if (d.sigma === undefined) return [];
+          const q = responseQuantity(cp, d.id);
+          return q && Number.isFinite(q.value)
+            ? [
+                {
+                  id: d.id,
+                  nominal: q.value,
+                  base: d.nominal,
+                  scale: d.relative ? Math.abs(q.value / d.nominal) : 1,
+                },
+              ]
+            : [];
+        }),
       };
-    }
+    })
+    .filter((c) => c.inputs.length > 0);
 
-    for (const g of ev.gates) {
-      let acc = accum.get(g.id);
-      if (!acc) {
-        acc = {
-          id: g.id,
-          domain: g.domain,
-          scenarioId: g.scenarioId,
-          scenarioLabel: g.scenarioLabel,
-          label: g.label,
-          unit: g.unit,
-          limit: g.limit,
-          n: 0,
-          passCount: 0,
-          meanVal: 0,
-          meanMargin: 0,
-          m2Margin: 0,
-          minMargin: Infinity,
-          maxMargin: -Infinity,
-        };
-        accum.set(g.id, acc);
-      }
-      acc.n++;
-      if (g.pass) acc.passCount++;
-      const v = Number.isFinite(g.value) ? g.value : 0;
-      acc.meanVal += (v - acc.meanVal) / acc.n;
-      const m = Number.isFinite(g.margin) ? g.margin : -1e3;
-      const delta = m - acc.meanMargin;
-      acc.meanMargin += delta / acc.n;
-      const delta2 = m - acc.meanMargin;
-      acc.m2Margin += delta * delta2;
-      if (m < acc.minMargin) acc.minMargin = m;
-      if (m > acc.maxMargin) acc.maxMargin = m;
-    }
-  }
-
-  const gateStats: UnifiedYieldGateStats[] = [...accum.values()].map((acc) => {
-    const variance = acc.n > 1 ? acc.m2Margin / (acc.n - 1) : 0;
-    const stdMargin = Math.sqrt(Math.max(0, variance));
-    const cpk = stdMargin > 1e-12 ? acc.meanMargin / (3 * stdMargin) : null;
-    return {
-      id: acc.id,
-      domain: acc.domain,
-      scenarioId: acc.scenarioId,
-      scenarioLabel: acc.scenarioLabel,
-      label: acc.label,
-      unit: acc.unit,
-      limit: acc.limit,
-      passCount: acc.passCount,
-      passPct: (acc.passCount / Math.max(1, acc.n)) * 100,
-      meanValue: acc.meanVal,
-      meanMargin: acc.meanMargin,
-      stdMargin,
-      minMargin: Number.isFinite(acc.minMargin) ? acc.minMargin : 0,
-      maxMargin: Number.isFinite(acc.maxMargin) ? acc.maxMargin : 0,
-      cpk,
-    };
-  });
-
-  gateStats.sort((a, b) => {
-    const pDiff = a.passPct - b.passPct;
-    if (Math.abs(pDiff) > 1e-9) return pDiff;
-    const ca = a.cpk ?? Infinity;
-    const cb = b.cpk ?? Infinity;
-    return ca - cb;
-  });
-
-  let overallCpk: number | null = null;
-  let limitingGateId: string | null = null;
-  for (const g of gateStats) {
-    if (g.cpk !== null && (overallCpk === null || g.cpk < overallCpk)) {
-      overallCpk = g.cpk;
-      limitingGateId = g.id;
-    }
-  }
-  if (limitingGateId === null && gateStats.length > 0) {
-    limitingGateId = gateStats[0].id;
-  }
-
-  return {
-    samples,
-    seed,
-    passCount,
-    failCount: samples - passCount,
-    yieldPct: (passCount / samples) * 100,
-    cpk: overallCpk,
-    limitingGateId,
-    gates: gateStats,
-    worstFailure,
-    counts: lastCounts,
-  };
+  return runPlan(
+    yieldPlan({
+      inputs: distDefs,
+      heldFixed,
+      samples,
+      seed,
+      cornerNominals,
+    }),
+    (point) => evaluator.evaluate(point.inputs, point.cornerInputs),
+  );
 }
 
 function applyVariantToPage(

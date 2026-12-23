@@ -448,6 +448,7 @@ const externalSchema = {
       type: "object",
       additionalProperties: idSchema,
     },
+    otherReceipts: { type: "array", maxItems: 32, items: { type: "object" } },
     cachedReceipt: {
       type: "object",
       additionalProperties: false,
@@ -461,6 +462,8 @@ const externalSchema = {
         },
         executedAt: idSchema,
         elapsedMs: { type: "number", minimum: 0 },
+        backend: { ...idSchema, maxLength: 240 },
+        substituted: { ...idSchema, maxLength: 240 },
       },
     },
   },

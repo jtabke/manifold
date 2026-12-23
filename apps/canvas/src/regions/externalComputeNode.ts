@@ -7,6 +7,7 @@
 
 import type { Page } from "./document.ts";
 import {
+  externalReceiptFor,
   inspectExternalNodeProjection,
   project,
   type Projection,
@@ -24,6 +25,10 @@ export type ExternalComputeCachedReceipt = {
   outputs: Record<string, number>; // SI base scalar values
   executedAt: string;
   elapsedMs?: number;
+  /** Implementation that produced the outputs, when the tool has several. */
+  backend?: string;
+  /** Why the preferred implementation was not used. */
+  substituted?: string;
 };
 
 export type ExternalComputeNodeSpec = {
@@ -33,7 +38,33 @@ export type ExternalComputeNodeSpec = {
   options?: Record<string, unknown>;
   outputBindings: Record<string, string>; // outputPortName -> target worksheet regionId
   cachedReceipt?: ExternalComputeCachedReceipt;
+  /** Results for other inputs, such as other operating corners. */
+  otherReceipts?: ExternalComputeCachedReceipt[];
 };
+
+export const MAX_OTHER_RECEIPTS = 32;
+
+/** Store a result as the latest one and keep earlier results from the same tool
+ * build, so each operating corner can retain its own. */
+export function withExternalReceipt(
+  spec: ExternalComputeNodeSpec,
+  receipt: ExternalComputeCachedReceipt,
+): ExternalComputeNodeSpec {
+  const { cachedReceipt, otherReceipts, ...rest } = spec;
+  const others = [cachedReceipt, ...(otherReceipts ?? [])]
+    .filter(
+      (r): r is ExternalComputeCachedReceipt =>
+        !!r &&
+        r.requestKey !== receipt.requestKey &&
+        r.adapterDigest === receipt.adapterDigest,
+    )
+    .slice(0, MAX_OTHER_RECEIPTS);
+  return {
+    ...rest,
+    cachedReceipt: receipt,
+    ...(others.length ? { otherReceipts: others } : {}),
+  };
+}
 
 export type ExternalNodeState =
   | "uncomputed"
@@ -141,7 +172,7 @@ export function evaluateExternalNodeStatus(
     state = "unresolved";
   } else if (!spec.cachedReceipt) {
     state = "uncomputed";
-  } else if (spec.cachedReceipt.requestKey === currentKey) {
+  } else if (externalReceiptFor(spec, currentKey)) {
     state = "current";
   } else {
     state = "stale";
@@ -183,6 +214,7 @@ export function validateExternalNodeSpec(
       "options",
       "outputBindings",
       "cachedReceipt",
+      "otherReceipts",
     ],
     "Check the external compute panel fields.",
   );
@@ -273,13 +305,33 @@ export function validateExternalNodeSpec(
     }
   }
 
-  if (spec.cachedReceipt !== undefined) {
+  if (
+    spec.otherReceipts !== undefined &&
+    (!Array.isArray(spec.otherReceipts) ||
+      spec.otherReceipts.length > MAX_OTHER_RECEIPTS ||
+      !spec.cachedReceipt)
+  )
+    throw Error(
+      `External compute panel keeps at most ${MAX_OTHER_RECEIPTS} earlier results after its latest one.`,
+    );
+  for (const rc of [spec.cachedReceipt, ...(spec.otherReceipts ?? [])]) {
+    if (rc === undefined) continue;
     checkNodeFields(
-      spec.cachedReceipt,
-      ["requestKey", "adapterDigest", "outputs", "executedAt", "elapsedMs"],
+      rc,
+      [
+        "requestKey",
+        "adapterDigest",
+        "outputs",
+        "executedAt",
+        "elapsedMs",
+        "backend",
+        "substituted",
+      ],
       "Check the external compute cachedReceipt fields.",
     );
-    const rc = spec.cachedReceipt;
+    for (const field of ["backend", "substituted"] as const)
+      if (rc[field] !== undefined && !isValidNodeId(rc[field], 240))
+        throw Error(`cachedReceipt.${field} must be a short string.`);
     if (!isValidNodeId(rc.requestKey, 256)) {
       throw Error("cachedReceipt.requestKey must be a non-empty string.");
     }

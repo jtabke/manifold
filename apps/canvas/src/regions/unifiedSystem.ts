@@ -35,6 +35,9 @@ import {
   convergeSizingClosures,
 } from "./sizingClosure.ts";
 import {
+  EXTERNAL_RESULT_MISSING,
+  ancestors,
+  invalidatedExternalOutputs,
   project,
   worksheetProjection,
   type Projection,
@@ -58,8 +61,13 @@ export type UnifiedGate = {
   /** Dimensionless normalized margin (`margin / max(1, |limit|)`) for multi-domain optimization. */
   relMargin: number;
   pass: boolean;
+  /** The gate could not be evaluated. It never counts as a pass. */
+  unresolved?: true;
   message: string;
 };
+
+/** Ordering value for a gate with no result: worse than any real margin. */
+const UNRESOLVED_MARGIN = -1e3;
 
 export type UnifiedEvalOptions = {
   includeGeometry?: boolean;
@@ -93,8 +101,12 @@ export type UnifiedSystemEvaluator = {
   };
   /** Upstream region IDs referenced by any geometry or transient panel. */
   liveReferencedIds: ReadonlySet<string>;
+  /** Evaluate trial inputs. A corner that defines its own value for an input keeps
+   * that value, exactly as it will after the edit is committed; `cornerInputs`
+   * (scenario ID -> input ID -> SI value) replaces it explicitly. */
   evaluate: (
     overrides?: Readonly<Record<string, number>>,
+    cornerInputs?: Readonly<Record<string, Readonly<Record<string, number>>>>,
   ) => UnifiedEvalSummary;
 };
 
@@ -102,7 +114,17 @@ type CompiledScenarioSlot = {
   id: string;
   label: string;
   page: Page;
+  /** Inputs this corner sets itself, or that the active alternative owns. */
+  pinnedIds: ReadonlySet<string>;
   projection: Projection;
+  /** Checks, panels and networks that need a missing external result. */
+  external?: {
+    affects: (
+      sourceIds: Iterable<string>,
+      lost: ReadonlySet<string>,
+    ) => boolean;
+    checkIds: readonly string[];
+  };
   reqIds: string[];
   kernel: CompiledDagKernel | null;
   closures: ReturnType<typeof compileSizingClosures>;
@@ -116,6 +138,31 @@ type CompiledScenarioSlot = {
 function normScale(limit: number, fallback = 1): number {
   const a = Math.abs(limit);
   return Number.isFinite(a) && a > 1e-6 ? a : fallback;
+}
+
+/** One verdict from a set of gates, for any kind of model. */
+export function summarizeGates(
+  gates: UnifiedGate[],
+  counts: UnifiedEvalSummary["counts"],
+): UnifiedEvalSummary {
+  let worstMargin = Infinity;
+  let violatedCount = 0;
+  let violationSum = 0;
+  for (const g of gates) {
+    worstMargin = Math.min(worstMargin, g.relMargin);
+    if (!g.pass) {
+      violatedCount++;
+      violationSum += Math.max(0, -g.relMargin);
+    }
+  }
+  return {
+    gates,
+    pass: violatedCount === 0,
+    worstMargin: Number.isFinite(worstMargin) ? worstMargin : 1,
+    violatedCount,
+    violationSum,
+    counts,
+  };
 }
 
 export function createUnifiedEvaluator(
@@ -179,6 +226,18 @@ export function createUnifiedEvaluator(
     ? page.contexts
     : [page.contexts.find((c) => c.id === page.active) ?? page.contexts[0]];
 
+  // An edit made in an active alternative belongs to that alternative alone.
+  const activeContext = page.contexts.find((c) => c.id === page.active);
+  const ownedByActive = Object.keys({
+    ...activeContext?.base,
+    ...activeContext?.overrides,
+  });
+  const closureInputIds = new Set(
+    (page.closures ?? [])
+      .filter((c) => c.enabled !== false)
+      .map((c) => c.inputId),
+  );
+
   const slots: CompiledScenarioSlot[] = [];
   let wsCount = 0;
 
@@ -195,10 +254,31 @@ export function createUnifiedEvaluator(
 
     if (slots.length === 0) wsCount = reqIds.length;
 
+    // Checks lost to a missing external result are absent from `reqIds`.
+    const external = p.external && {
+      affects: (sourceIds: Iterable<string>, lost: ReadonlySet<string>) =>
+        [...sourceIds].some(
+          (id) => lost.has(id) || ancestors(p, id).some((a) => lost.has(a)),
+        ),
+      checkIds: cPage.regions
+        .filter(
+          (r) =>
+            p.kinds[r.id] === "constraint" &&
+            (!options.requirementIds?.length ||
+              options.requirementIds.includes(r.id)),
+        )
+        .map((r) => r.id),
+    };
+
     const swept = new Set<string>(options.sweptIds ?? []);
     if (!swept.size) {
       for (const r of cPage.regions) {
-        if (p.kinds[r.id] === "quantity" && !p.errors.has(r.id)) {
+        // A closure drives its own input, so sweeping it would open the loop.
+        if (
+          p.kinds[r.id] === "quantity" &&
+          !p.errors.has(r.id) &&
+          !closureInputIds.has(r.id)
+        ) {
           swept.add(r.id);
         }
       }
@@ -249,7 +329,16 @@ export function createUnifiedEvaluator(
       id: ctx.id,
       label: ctx.label,
       page: cPage,
+      pinnedIds:
+        ctx.id === page.active
+          ? new Set()
+          : new Set([
+              ...Object.keys(ctx.base),
+              ...Object.keys(ctx.overrides),
+              ...ownedByActive,
+            ]),
       projection: p,
+      ...(external && { external }),
       reqIds,
       kernel,
       closures,
@@ -263,10 +352,9 @@ export function createUnifiedEvaluator(
 
   const evaluate = (
     overrides?: Readonly<Record<string, number>>,
+    cornerInputs?: Readonly<Record<string, Readonly<Record<string, number>>>>,
   ): UnifiedEvalSummary => {
     const gates: UnifiedGate[] = [];
-    const ov = overrides ? { ...overrides } : {};
-    const hasOv = Object.keys(ov).length > 0;
     let worksheetN = 0;
     let geometryN = 0;
     let transientN = 0;
@@ -274,6 +362,65 @@ export function createUnifiedEvaluator(
     for (const slot of slots) {
       const suffix = slots.length > 1 ? `@${slot.id}` : "";
       const p = slot.projection;
+      const ov: Record<string, number> = {};
+      for (const [id, v] of Object.entries(overrides ?? {}))
+        if (!slot.pinnedIds.has(id)) ov[id] = v;
+      Object.assign(ov, cornerInputs?.[slot.id]);
+      const hasOv = Object.keys(ov).length > 0;
+
+      // Results that no external run covers at these inputs. Everything that
+      // depends on them is reported as unresolved instead of being evaluated.
+      const lost = new Set(p.external?.missing);
+      if (p.external) {
+        const moved = Object.keys(ov).filter(
+          (id) => ov[id] !== responseQuantity(p, id)?.value,
+        );
+        // A closure recomputes its input, which moves it unless the stored
+        // value already balances and nothing else changed.
+        for (const { loop, initial, expectedTarget } of slot.closures)
+          if (
+            moved.length > 0 ||
+            Math.abs(expectedTarget.value - initial.value) >
+              1e-4 * Math.max(1, Math.abs(initial.value))
+          )
+            moved.push(loop.inputId);
+        for (const id of invalidatedExternalOutputs(p.external, moved))
+          lost.add(id);
+      }
+      const needsRun = (ids: Iterable<string>) =>
+        lost.size > 0 && !!slot.external?.affects(ids, lost);
+      const unresolvedGate = (
+        baseId: string,
+        domain: UnifiedGateDomain,
+        sourceId: string,
+        label: string,
+      ) => {
+        if (domain === "worksheet") worksheetN++;
+        else if (domain === "geometry") geometryN++;
+        else transientN++;
+        gates.push({
+          id: `${baseId}${suffix}`,
+          baseId,
+          domain,
+          scenarioId: slot.id,
+          scenarioLabel: slot.label,
+          sourceId,
+          label,
+          value: NaN,
+          limit: NaN,
+          unit: "",
+          margin: UNRESOLVED_MARGIN,
+          relMargin: UNRESOLVED_MARGIN,
+          pass: false,
+          unresolved: true,
+          message: `${label} is unresolved. ${EXTERNAL_RESULT_MISSING}`,
+        });
+      };
+      const unresolvedChecks = new Set(
+        (slot.external?.checkIds ?? []).filter((id) => needsRun([id])),
+      );
+      for (const id of unresolvedChecks)
+        unresolvedGate(`ws:${id}`, "worksheet", id, p.texts[id] || id);
 
       // 1. Worksheet Constraints
       if (slot.reqIds.length > 0) {
@@ -281,6 +428,7 @@ export function createUnifiedEvaluator(
           const res = slot.kernel.evaluate(ov);
           for (let i = 0; i < slot.kernel.requirements.length; i++) {
             const cr = slot.kernel.requirements[i];
+            if (unresolvedChecks.has(cr.id)) continue;
             const st = p.statements.get(cr.id);
             const subj = res.diverged ? NaN : res.regs[cr.subjectReg];
             const bnd = res.diverged ? NaN : res.regs[cr.boundReg];
@@ -335,6 +483,7 @@ export function createUnifiedEvaluator(
               : p.solved;
 
           for (const rid of slot.reqIds) {
+            if (unresolvedChecks.has(rid)) continue;
             const st = p.statements.get(rid);
             const c = solved.constraints.get(rid);
             const actual = st ? solved.values.get(st.name) : undefined;
@@ -370,6 +519,15 @@ export function createUnifiedEvaluator(
 
       // 2. Live 2D Parametric Blueprint Clearances & Envelope Checks
       for (const bp of blueprints) {
+        if (needsRun(blueprintSpecReferences(bp.spec))) {
+          unresolvedGate(
+            `geo:${bp.regionId}:${bp.panelId}:external`,
+            "geometry",
+            bp.regionId,
+            bp.title,
+          );
+          continue;
+        }
         try {
           const ev = evaluateBlueprint(
             slot.page,
@@ -415,6 +573,15 @@ export function createUnifiedEvaluator(
 
       // 3. Live Multi-Phase State-Space & Mission ODE Transient Limits
       for (const ms of missions) {
+        if (needsRun(missionSpecReferences(ms.spec))) {
+          unresolvedGate(
+            `ode:${ms.regionId}:${ms.panelId}:external`,
+            "transient",
+            ms.regionId,
+            ms.title,
+          );
+          continue;
+        }
         try {
           const ev = evaluateMissionProfile(
             slot.page,
@@ -577,6 +744,15 @@ export function createUnifiedEvaluator(
         }
 
         for (const net of networks) {
+          if (needsRun(conservationNetworkReferences(net))) {
+            unresolvedGate(
+              `net:${net.id}:external`,
+              net.transient ? "transient" : "worksheet",
+              `network:${net.id}`,
+              net.name,
+            );
+            continue;
+          }
           try {
             const sol = compileAndSolveConservationNetwork(net, undefined, {
               page: slot.page,
@@ -638,31 +814,12 @@ export function createUnifiedEvaluator(
       }
     }
 
-    let worstMargin = Infinity;
-    let violatedCount = 0;
-    let violationSum = 0;
-    for (const g of gates) {
-      worstMargin = Math.min(worstMargin, g.relMargin);
-      if (!g.pass) {
-        violatedCount++;
-        violationSum += Math.max(0, -g.relMargin);
-      }
-    }
-    if (!Number.isFinite(worstMargin)) worstMargin = 1;
-
-    return {
-      gates,
-      pass: violatedCount === 0,
-      worstMargin,
-      violatedCount,
-      violationSum,
-      counts: {
-        worksheet: worksheetN,
-        geometry: geometryN,
-        transient: transientN,
-        scenarios: slots.length,
-      },
-    };
+    return summarizeGates(gates, {
+      worksheet: worksheetN,
+      geometry: geometryN,
+      transient: transientN,
+      scenarios: slots.length,
+    });
   };
 
   return {

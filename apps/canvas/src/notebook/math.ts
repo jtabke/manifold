@@ -522,7 +522,7 @@ export type CalculationState = Readonly<{
   users: ReadonlyMap<string, readonly string[]>;
   solved: Solved;
 }>;
-const equalQuantity = (a?: Quantity, b?: Quantity) =>
+export const equalQuantity = (a?: Quantity, b?: Quantity) =>
   a === b ||
   (!!a &&
     !!b &&
@@ -541,6 +541,8 @@ function indexPrepared(rows: readonly PreparedCalculation[]) {
       continue;
     }
     statements.set(row.id, s);
+    // A row can keep its name while its value is unavailable.
+    if (row.error) errors.set(row.id, row.error);
     if (s.relation === "=") {
       if (byName.has(s.name)) {
         errors.set(row.id, `${s.name} is already defined.`);

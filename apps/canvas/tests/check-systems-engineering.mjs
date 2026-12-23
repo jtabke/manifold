@@ -1725,7 +1725,7 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   // Baseline (t_amb = 25°C) passes t_junc <= 95, but Hot-Ambient corner (t_amb = 75°C) fails!
   const baseCheck = project(session.state).solved.constraints.get(tGateId);
   assert.equal(baseCheck?.pass, true, "Baseline 25°C should pass t_junc <= 95");
-  const hotId = session.branch();
+  const hotId = session.branch({ inherit: true });
   assert.equal(session.write(tAmbId, "t_amb = 75").ok, true);
   // Switch back to Baseline so active scenario PASSES, while Hot corner FAILS!
   session.switchContext("original");
@@ -1765,6 +1765,8 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
     true,
     "Applying worst-corner solveToPass fix must pass the Hot-Ambient corner!",
   );
+  // One heatsink serves every corner; do not leave a corner-only width behind.
+  session.undo();
 
   // Reject invalid allScenarios type
   assert.throws(() =>
@@ -1814,7 +1816,6 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   assert.equal(session.write(sinkWId, "w_sink = 80 mm").ok, true);
   session.switchContext(hotId);
   assert.equal(session.write(tAmbId, "t_amb = 58").ok, true);
-  assert.equal(session.write(sinkWId, "w_sink = 80 mm").ok, true);
   session.switchContext("original");
 
   // 16a. Multi-variable Joint Solve across Math + 2D Clearances + Transient ODE + Both Corners!

@@ -19,7 +19,12 @@ import {
   compileSizingClosures,
   type CompiledSizingClosure,
 } from "./sizingClosure.ts";
-import { project, type Projection } from "./worksheetProjection.ts";
+import {
+  EXTERNAL_RESULT_MISSING,
+  invalidatedExternalOutputs,
+  project,
+  type Projection,
+} from "./worksheetProjection.ts";
 
 // Compact flat opcode enum (4 Int32 slots per instruction: [op, dst, a, b])
 const OP_ADD = 1;
@@ -187,6 +192,11 @@ export function compileDagKernel(
     ...closures.map((c) => c.loop.targetId),
   ];
 
+  // Rows set by an external tool hold its result; their authored text is unused.
+  const externalOutputs = new Set(
+    p.external?.nodes.flatMap((node) => node.outputs) ?? [],
+  );
+
   // Collect topological dependency order across all needed rows
   const needed = new Set<string>();
   const ordered: string[] = [];
@@ -198,7 +208,7 @@ export function compileDagKernel(
     const stmt = p.statements.get(id);
     if (!stmt || p.solved.errors.has(id)) return false;
     visiting.add(id);
-    const deps = p.bindings[id];
+    const deps = externalOutputs.has(id) ? undefined : p.bindings[id];
     if (deps) {
       for (const depId of Object.values(deps)) {
         if (depId && !visit(depId)) return false;
@@ -755,7 +765,8 @@ export function compileDagKernel(
     const dst = regById.get(id)!;
 
     if (stmt.relation === "=") {
-      const hasDeps = Object.keys(rowBindings).length > 0;
+      const hasDeps =
+        !externalOutputs.has(id) && Object.keys(rowBindings).length > 0;
       if (!hasDeps) continue; // Leaf input quantity: already initialized in baseValues!
       const res = lowerExpr(stmt.expression, rowBindings, mv);
       if (res === null || res.absolute !== !!absById.get(id)) return null;
@@ -1235,8 +1246,50 @@ export function compileDagKernel(
     }
   };
 
+  // Present values of everything an external result was computed from.
+  const externalNominals = new Map<string, number | undefined>();
+  for (const node of p.external?.nodes ?? [])
+    if (node.outputs.some((id) => regById.has(id)))
+      for (const id of node.upstream)
+        externalNominals.set(id, responseQuantity(p, id)?.value);
+
+  // A closure solves its own input, which may also feed an external tool.
+  const externalLoops = compiledLoops.filter((c) =>
+    [...externalNominals.keys()].some((id) => regById.get(id) === c.inputReg),
+  );
   const evaluate = (overrides: Record<string, number>): CompiledKernelEval => {
+    const result = evaluateRegisters(overrides);
+    const moved = externalLoops.some(
+      (c) =>
+        Math.abs(regs[c.inputReg] - baseRegs[c.inputReg]) >
+        c.tolerance * Math.max(1, Math.abs(baseRegs[c.inputReg])),
+    );
+    return moved && !result.diverged
+      ? { diverged: true, divergedLabel: EXTERNAL_RESULT_MISSING, regs }
+      : result;
+  };
+  const evaluateRegisters = (
+    overrides: Record<string, number>,
+  ): CompiledKernelEval => {
     regs.set(baseRegs);
+    if (externalNominals.size > 0) {
+      const moved = Object.keys(overrides).filter(
+        (id) =>
+          externalNominals.has(id) &&
+          overrides[id] !== externalNominals.get(id),
+      );
+      if (
+        moved.length > 0 &&
+        [...invalidatedExternalOutputs(p.external, moved)].some((id) =>
+          regById.has(id),
+        )
+      )
+        return {
+          diverged: true,
+          divergedLabel: EXTERNAL_RESULT_MISSING,
+          regs,
+        };
+    }
     for (const id in overrides) {
       const reg = regById.get(id);
       if (reg !== undefined) regs[reg] = overrides[id];
@@ -1378,6 +1431,16 @@ export function compileDagKernel(
     }
 
     for (const id of inputIds) {
+      // The tool's own sensitivity is unknown, so neither is the total.
+      if (
+        externalNominals.has(id) &&
+        [...invalidatedExternalOutputs(p.external, [id])].some((out) =>
+          regById.has(out),
+        )
+      ) {
+        partials[id] = NaN;
+        continue;
+      }
       const inReg = regById.get(id);
       if (inReg === undefined) {
         partials[id] = 0;

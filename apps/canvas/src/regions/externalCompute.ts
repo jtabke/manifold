@@ -122,6 +122,10 @@ export type ExternalComputeReceipt = Readonly<{
   status: ExternalComputeStatus;
   outputs?: Readonly<Record<string, ExternalComputeValue>>;
   diagnostics?: readonly string[];
+  /** Implementation that produced the outputs, when the adapter has several. */
+  backend?: string;
+  /** Why the preferred implementation was not used. */
+  substituted?: string;
   elapsedMs: number;
   cached: boolean;
   executedAt: string;
@@ -132,6 +136,8 @@ export type ExternalExecutorResult = Readonly<{
   outputs: Readonly<Record<string, ExternalRawValue | Quantity>>;
   diagnostics?: readonly string[];
   adapterDigest?: string;
+  backend?: string;
+  substituted?: string;
 }>;
 
 export type ExternalExecutorContext = Readonly<{
@@ -854,6 +860,13 @@ export class ExternalComputeRegistry {
     )?.spec;
   }
 
+  /** Identity of the registered tool build, or undefined if unregistered. */
+  async digestOf(id: string, version: string): Promise<string | undefined> {
+    const key = ExternalComputeRegistry.#adapterKey(id, version);
+    const entry = this.#adapters.get(key);
+    return entry && this.#resolveDigest(key, entry);
+  }
+
   clearCache(): void {
     this.#cache.clear();
   }
@@ -948,6 +961,8 @@ export class ExternalComputeRegistry {
         cached?: boolean;
         elapsedMs?: number;
         digest?: string;
+        backend?: string;
+        substituted?: string;
       },
     ): ExternalComputeReceipt =>
       Object.freeze({
@@ -961,6 +976,8 @@ export class ExternalComputeRegistry {
         ...(fields.diagnostics && fields.diagnostics.length > 0
           ? { diagnostics: Object.freeze([...fields.diagnostics]) }
           : {}),
+        ...(fields.backend ? { backend: fields.backend } : {}),
+        ...(fields.substituted ? { substituted: fields.substituted } : {}),
         elapsedMs:
           fields.elapsedMs ??
           Math.round((performance.now() - started) * 1000) / 1000,
@@ -1144,6 +1161,8 @@ export class ExternalComputeRegistry {
         outputs: validatedOutputs.value,
         diagnostics: rawResult.diagnostics,
         digest: rawResult.adapterDigest ?? adapterDigest,
+        backend: rawResult.backend,
+        substituted: rawResult.substituted,
       });
 
       if (deterministic) {
@@ -1765,6 +1784,8 @@ export function createSubprocessPythonExecutor(
       outputs?: Readonly<Record<string, ExternalRawValue>>;
       diagnostics?: unknown;
       adapterDigest?: unknown;
+      backend?: unknown;
+      substituted?: unknown;
     };
     try {
       parsed = JSON.parse(rawStdout);
@@ -1792,6 +1813,12 @@ export function createSubprocessPythonExecutor(
       diagnostics,
       ...(typeof parsed.adapterDigest === "string"
         ? { adapterDigest: parsed.adapterDigest }
+        : {}),
+      ...(typeof parsed.backend === "string"
+        ? { backend: parsed.backend }
+        : {}),
+      ...(typeof parsed.substituted === "string"
+        ? { substituted: parsed.substituted }
         : {}),
     };
   };
