@@ -49,6 +49,9 @@ Usage: manifold <command> [workspace.json] [options]
   models FILE [--compact]              Discover models and public ports/requests
   model FILE --model ID [--compact]    Inspect one discovered model
   edit FILE --changes FILE --output FILE  Apply an atomic JSON edit batch
+  canvas FILE [--request FILE]          Inspect canvas objects, layout, scenarios and live-canvas queries
+  external FILE [--node ID] [--allow-execution --output FILE]
+                                       List external compute nodes, or run them (explicit execution required)
   validate FILE [--strict]              Report content issues; strict exits 3 if any
   diff BASELINE CANDIDATE               Compare worksheet, studies, scenarios and results
   compute FILE --request ID --output FILE [--timeout-ms N]
@@ -132,6 +135,8 @@ function parse(args) {
       "report",
       "format",
     ],
+    canvas: ["request"],
+    external: ["node", "allow-execution", "output", "timeout-ms"],
     edit: ["changes", "output"],
     validate: ["strict"],
     diff: [],
@@ -477,7 +482,6 @@ async function main() {
         HeadlessError,
       },
       {
-        agentCapabilities,
         ciCheckWorkspace,
         inspectWorkspace,
         summarizeWorkspace,
@@ -489,10 +493,12 @@ async function main() {
         validateWorkspace,
         compareWorkspaces,
       },
+      { canvasAgentCapabilities, editCanvasWorkspace, inspectCanvasWorkspace },
     ] = await Promise.all([
       import("../src/regions/app/canvasStorageBudget.ts"),
       import("../src/headless.ts"),
       import("../src/agent.ts"),
+      import("../src/agentCanvas.ts"),
     ]);
     async function readPlan(path) {
       return jsonFile(
@@ -540,7 +546,7 @@ async function main() {
     let data;
     switch (command) {
       case "capabilities":
-        data = agentCapabilities({
+        data = canvasAgentCapabilities({
           ...(options.compact ? { compact: true } : {}),
           ...(options.topic ? { topic: options.topic } : {}),
           ...(options.operation ? { operation: options.operation } : {}),
@@ -668,11 +674,44 @@ async function main() {
         data = options.compact ? { view: "compact", ...model } : model;
         break;
       }
+      case "canvas":
+        data = inspectCanvasWorkspace(
+          workspace,
+          options.request ? await readPlan(options.request) : {},
+        );
+        break;
+      case "external": {
+        if (!options["allow-execution"]) {
+          if (options.output || options["timeout-ms"])
+            fail("external runs only with --allow-execution");
+          const nodes = workspace.externalNodes();
+          data = {
+            documentId: workspace.read().id,
+            nodes: options.node
+              ? nodes.filter(
+                  (n) => n.region === options.node || n.panel === options.node,
+                )
+              : nodes,
+          };
+          break;
+        }
+        if (!options.output) fail("Missing --output");
+        data = await workspace.runExternalNodes({
+          allowExecution: true,
+          ...(options.node ? { nodes: [options.node] } : {}),
+          ...(options["timeout-ms"] !== undefined
+            ? { timeoutMs: Number(options["timeout-ms"]) }
+            : {}),
+        });
+        if (data.runs.some((r) => !["ok", "current"].includes(r.status)))
+          process.exitCode = 4;
+        break;
+      }
       case "edit": {
         const path = resolve(options.changes),
           text = await readBoundedText(path, MAX_CANVAS_FILE_BYTES);
         inputs.push({ path, text });
-        data = editWorkspace(workspace, jsonFile(text, path));
+        data = editCanvasWorkspace(workspace, jsonFile(text, path));
         break;
       }
       case "study": {

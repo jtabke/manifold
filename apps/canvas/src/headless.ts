@@ -1,4 +1,9 @@
 /** Programmatic canvas host. No DOM, browser persistence, or implicit network transport. */
+import {
+  executeExternalNodes,
+  inspectExternalNodes,
+  selectExternalNodes,
+} from "./regions/externalNodeRun.ts";
 import * as f from "@manifold/foundation";
 import {
   RegionSession,
@@ -162,6 +167,7 @@ import {
   type MultiFidelityResult,
   type RbfKernelKind,
 } from "./regions/multiFidelity.ts";
+import { registerSession } from "./headlessSessions.ts";
 import { responseQuantity } from "./regions/responsePlot.ts";
 import { worksheetInputUnit } from "./regions/worksheetInputUnit.ts";
 import { project } from "./regions/worksheetProjection.ts";
@@ -538,6 +544,61 @@ export type HeadlessTransactionEdits = Readonly<
   }
 >;
 
+/** Built-in adapters, plus the local Python worker when one is needed. Callers
+ * must have explicit execution approval. */
+async function localAdapterRegistry(options: {
+  adapters: readonly { id: string; version: string }[];
+  transport?: "auto" | "builtin-ts" | "python";
+  pythonExecutable?: string;
+  timeoutMs?: number;
+}): Promise<ExternalComputeRegistry> {
+  const registry = new ExternalComputeRegistry();
+  for (const reg of createLocalBuiltinAdapters()) registry.register(reg);
+  const transport = options.transport ?? "auto";
+  const missing = options.adapters.some(
+    (a) => registry.getSpec(a.id, a.version) === undefined,
+  );
+  if (transport !== "python" && !(transport === "auto" && missing))
+    return registry;
+  const urlModName = "node:url";
+  const urlMod = (await import(/* @vite-ignore */ urlModName)) as {
+    fileURLToPath?: (u: URL) => string;
+  };
+  if (typeof urlMod.fileURLToPath !== "function") {
+    throw new HeadlessError(
+      "UNSUPPORTED_CONTENT",
+      "Local Python worker transport requires a Node.js host.",
+    );
+  }
+  const bridge = createSubprocessPythonExecutor({
+    workerScriptPath: urlMod.fileURLToPath(
+      new URL("../external_compute.py", import.meta.url),
+    ),
+    pythonExecutable: options.pythonExecutable,
+    defaultTimeoutMs: options.timeoutMs,
+  });
+  for (const reg of await bridge.createAdapterRegistrations({
+    allowExecution: true,
+  })) {
+    const exists =
+      registry.getSpec(reg.spec.id, reg.spec.version) !== undefined;
+    if (transport === "python" && exists)
+      registry.unregister(reg.spec.id, reg.spec.version);
+    if (transport === "python" || !exists) registry.register(reg);
+  }
+  return registry;
+}
+
+export type ExternalNodeRunOptions = Readonly<{
+  /** Live view region IDs or panel IDs, run even when current. By default, every
+   * node without a current result runs. */
+  nodes?: readonly string[];
+  allowExecution: true;
+  transport?: "auto" | "builtin-ts" | "python";
+  pythonExecutable?: string;
+  timeoutMs?: number;
+}>;
+
 function host(session: RegionSession, ownsSession = true) {
   let closed = false;
   let currentTransaction: { failure?: unknown } | undefined;
@@ -623,6 +684,7 @@ function host(session: RegionSession, ownsSession = true) {
               }
             },
           });
+          registerSession(edits, staged);
           try {
             const value = operation(edits);
             if (
@@ -649,7 +711,7 @@ function host(session: RegionSession, ownsSession = true) {
     }
   }
   const edits = createHeadlessEdits(session, check);
-  return Object.freeze({
+  const workspace = Object.freeze({
     /** Immutable accepted document, including qualified references and retained revisions. */
     read() {
       check();
@@ -1088,50 +1150,19 @@ function host(session: RegionSession, ownsSession = true) {
           `Explicit execution approval required (allowExecution: true) to invoke external L2 adapter "${request.l2Adapter.adapterId}".`,
         );
       }
-      let registry = request.l2Adapter.registry;
-      if (!registry) {
-        registry = new ExternalComputeRegistry();
-        for (const reg of createLocalBuiltinAdapters()) {
-          registry.register(reg);
-        }
-        const transport = request.l2Adapter.transport ?? "auto";
-        const version = request.l2Adapter.adapterVersion ?? "1.0.0";
-        const hasLocal =
-          registry.getSpec(request.l2Adapter.adapterId, version) !== undefined;
-        if (transport === "python" || (transport === "auto" && !hasLocal)) {
-          const urlModName = "node:url";
-          const urlMod = (await import(/* @vite-ignore */ urlModName)) as {
-            fileURLToPath?: (u: URL) => string;
-          };
-          if (typeof urlMod.fileURLToPath !== "function") {
-            throw new HeadlessError(
-              "UNSUPPORTED_CONTENT",
-              "Local Python worker transport requires a Node.js host.",
-            );
-          }
-          const workerScriptPath = urlMod.fileURLToPath(
-            new URL("../external_compute.py", import.meta.url),
-          );
-          const bridge = createSubprocessPythonExecutor({
-            workerScriptPath,
-            pythonExecutable: request.l2Adapter.pythonExecutable,
-            defaultTimeoutMs: request.l2Adapter.timeoutMs,
-          });
-          const pyRegs = await bridge.createAdapterRegistrations({
-            allowExecution: true,
-          });
-          for (const reg of pyRegs) {
-            const exists =
-              registry.getSpec(reg.spec.id, reg.spec.version) !== undefined;
-            if (transport === "python" && exists) {
-              registry.unregister(reg.spec.id, reg.spec.version);
-            }
-            if (transport === "python" || !exists) {
-              registry.register(reg);
-            }
-          }
-        }
-      }
+      const registry =
+        request.l2Adapter.registry ??
+        (await localAdapterRegistry({
+          adapters: [
+            {
+              id: request.l2Adapter.adapterId,
+              version: request.l2Adapter.adapterVersion ?? "1.0.0",
+            },
+          ],
+          transport: request.l2Adapter.transport,
+          pythonExecutable: request.l2Adapter.pythonExecutable,
+          timeoutMs: request.l2Adapter.timeoutMs,
+        }));
       const {
         registry: _ignoredReg,
         transport: _ignoredTr,
@@ -1206,6 +1237,62 @@ function host(session: RegionSession, ownsSession = true) {
         recommendedEdits,
       });
     },
+    /** Saved external compute nodes and whether their results are current. Never executes. */
+    externalNodes() {
+      check();
+      return headlessOperation("externalNodes", () =>
+        f.freeze(inspectExternalNodes(session.state)),
+      );
+    },
+    /** Run external compute nodes in dependency order and store their receipts in
+     * one edit. Strictly requires `allowExecution: true`. */
+    async runExternalNodes(options: ExternalNodeRunOptions) {
+      check();
+      if (options?.allowExecution !== true)
+        throw new HeadlessError(
+          "OPERATION_REJECTED",
+          "Explicit execution approval required (allowExecution: true) to run external compute nodes.",
+        );
+      const page = session.state;
+      const chosen = headlessOperation(
+        "runExternalNodes",
+        () => selectExternalNodes(page, options.nodes),
+        "INVALID_INPUT",
+      );
+      const documentId = session.document.id;
+      const registry = await localAdapterRegistry({
+        adapters: chosen.map((n) => ({
+          id: n.adapterId,
+          version: n.adapterVersion,
+        })),
+        transport: options.transport,
+        pythonExecutable: options.pythonExecutable,
+        timeoutMs: options.timeoutMs,
+      });
+      const run = await executeExternalNodes(
+        page,
+        chosen,
+        (request) =>
+          registry.execute(request, {
+            allowExecution: true,
+            ...(options.timeoutMs !== undefined
+              ? { timeoutMs: options.timeoutMs }
+              : {}),
+          }),
+        {
+          skipCurrent: options.nodes === undefined,
+          digestOf: (id, version) => registry.digestOf(id, version),
+        },
+      );
+      guard(documentId);
+      headlessOperation("runExternalNodes", () =>
+        session.atomic((staged) => {
+          for (const [region, view] of run.views)
+            staged.setLiveView(region, view);
+        }),
+      );
+      return f.freeze({ documentId: session.document.id, runs: run.runs });
+    },
     /** Export the current worksheet state to deterministic Declarative System DSL. */
     exportDsl(options?: ExportDslOptions): string {
       check();
@@ -1264,6 +1351,7 @@ function host(session: RegionSession, ownsSession = true) {
       if (ownsSession) headlessOperation("dispose", () => session.dispose());
     },
   });
+  return registerSession(workspace, session);
 }
 
 export type HeadlessWorkspace = ReturnType<typeof host>;

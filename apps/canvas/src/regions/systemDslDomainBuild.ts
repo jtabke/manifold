@@ -35,6 +35,7 @@ import type {
   ParametricEnvelopeSpec,
   ParametricShapeSpec,
 } from "./parametricBlueprint.ts";
+import { compileMissionSpec } from "./systemDslMission.ts";
 import type { SizingClosureLoop } from "./sizingClosure.ts";
 import {
   SystemDslError,
@@ -505,7 +506,7 @@ function findMatchingCatalogRegion(
   );
 }
 
-type DomainPanelKind = "blueprint" | "ode" | "bom" | "external";
+type DomainPanelKind = "blueprint" | "ode" | "mission" | "bom" | "external";
 
 function findMatchingLivePanel(
   page: Page,
@@ -519,9 +520,11 @@ function findMatchingLivePanel(
       ? p.kind === "blueprint"
       : domain === "ode"
         ? p.kind === "mission" && p.mission.mode === "state-space"
-        : domain === "bom"
-          ? p.kind === "synthesizer"
-          : p.kind === "external";
+        : domain === "mission"
+          ? p.kind === "mission" && p.mission.mode !== "state-space"
+          : domain === "bom"
+            ? p.kind === "synthesizer"
+            : p.kind === "external";
 
   if (explicitRegionId) {
     const r = page.regions.find((reg) => reg.id === explicitRegionId);
@@ -814,6 +817,25 @@ export function buildDomainBlocks(
     );
   }
 
+  // Energy-store missions (`mission`)
+  for (const mission of parsed.missions) {
+    const spec = compileMissionSpec(mission, (ref, line) =>
+      resolveRefOrThrow(staged.state, ref, line),
+    );
+    createDomainLiveView(
+      staged,
+      symbols,
+      "mission",
+      "Mission",
+      mission.id,
+      mission.title,
+      mission.line,
+      mission.at,
+      { width: 760, height: 410 },
+      { id: mission.id, title: mission.title, kind: "mission", mission: spec },
+    );
+  }
+
   // 4. Hybrid Discrete-Continuous BOM Synthesizer live views (`bom`)
   for (const bom of parsed.boms) {
     const spec = compileBomSpec(staged.state, bom, catalogIdMap);
@@ -1018,6 +1040,37 @@ export function patchDomainBlocks(
         mission: spec,
       }),
       { width: 640, height: 440 },
+    );
+  }
+
+  // Patch or add energy-store missions (`mission`)
+  for (const mission of parsed.missions) {
+    const spec = compileMissionSpec(mission, (ref, line) =>
+      resolveRefOrThrow(staged.state, ref, line),
+    );
+    patchDomainPanel(
+      "mission",
+      mission.id,
+      mission.title,
+      mission.line,
+      mission.explicitId,
+      mission.at,
+      (panelId, curPanel) => {
+        const current =
+          curPanel?.kind === "mission" ? curPanel.mission : undefined;
+        return {
+          id: panelId,
+          title: mission.title,
+          kind: "mission",
+          mission: {
+            ...(current?.mode ? { mode: current.mode } : {}),
+            // DSL text cannot name a saved problem; keep an existing link.
+            ...(current?.problemId ? { problemId: current.problemId } : {}),
+            ...spec,
+          },
+        };
+      },
+      { width: 760, height: 410 },
     );
   }
 

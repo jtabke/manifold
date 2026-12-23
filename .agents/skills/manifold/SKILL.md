@@ -52,15 +52,24 @@ Prefer these high-leverage entry points before dropping to low-level per-region 
   RBF optimization coupling Manifold's fast L0 worksheet model with a high-fidelity L2
   external compute adapter (including local Python `fea.plate_2d`, `cad.solid`, `circuit.ac`,
   `ode.rk45`, `materials.beam`). Explicit `--allow-execution` is strictly required.
-- **Lossless multi-domain `.msys` DSL**: Use `dsl FILE --export [--include-ids] [--include-layout]`,
+- **Multi-domain `.msys` DSL**: Use `dsl FILE --export [--include-ids] [--include-layout]`,
   `dsl --from-dsl FILE --output FILE`, `dsl FILE --patch FILE --output FILE`, or MCP
   `export_dsl` / `apply_dsl` to read and patch inputs, equations, v3 user-defined
   `fn name(a, b) = ...` functions, v3 complex/vector functions (`z_mag`, `z_phase`,
   `z_rlc_mag`, `z_rlc_phase`, `z_par_mag`, `db20`, `db10`, `norm2`, `norm3`, `dot2`,
   `dot3`, `cross_z`), checks, `subsystem` / `variant`, `corner`, `closure`, `blueprint`,
-  `ode`, `catalog`, `bom`, and reactive `external` compute nodes (explicit opt-in execution
+  `ode`, `mission`, `catalog`, `bom`, and reactive `external` compute nodes (explicit opt-in execution
   only, content-addressed cached receipts). For live file sync with the local canvas server,
   pass `--watch-dsl path/to/system.msys` (or set `MANIFOLD_WATCH_DSL`).
+- **Canvas operations on files**: `edit` also accepts live-canvas operations (layout, deletion,
+  scenarios, plots, drawings, groups, display units, physics blocks) in the same atomic batch.
+  Discover them with `capabilities --topic canvas`; inspect positions and run `inspect_canvas`
+  queries with `canvas FILE [--request FILE]`. Check `omitted` in `dsl --export` before
+  rebuilding a workspace from text.
+- **Corners**: a corner is the same design under other conditions. Use a DSL `corner` or
+  `saveScenario` with `inherit: true`. Without it, the scenario is a frozen alternative.
+- **External compute nodes**: `external FILE` lists nodes and staleness. Run them with
+  `--allow-execution --output FILE` only after the user approves execution.
 - **Automated CI verification (`ci-check`)**: Run `ci-check FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--yield-seed N] [--report FILE] [--format json|markdown]`
   on a `.manifold` or `.msys` file to check validation, multi-domain gates, and optional
   Monte Carlo yield (exit `0` on pass, `3` on failure).
@@ -238,7 +247,7 @@ Prefer these high-leverage entry points before dropping to low-level per-region 
    For unified multi-domain studies (`gates`, `levers`, `solve`, `closures`, `pareto`,
    `yield`, `bom`, `variants`, `bode`, `acausal`, `uncertainty`, `rbdo`, `radar`,
    `topologies`, `assimilate`, and `conservation`),
-   use CLI `study FILE [--request FILE]` or MCP `run_study`. For lossless Git-diffable
+   use CLI `study FILE [--request FILE]` or MCP `run_study`. For Git-diffable
    multi-domain `.msys` authoring and patching (`blueprint`, `ode`, `catalog`, `bom`,
    `external`, `fn ...`), use CLI `dsl FILE --export`, `dsl --from-dsl FILE --output FILE`,
    `dsl FILE --patch FILE --output FILE`, or MCP `export_dsl` and `apply_dsl`. For

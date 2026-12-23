@@ -1,5 +1,6 @@
 /** Tokenizer, recursive-descent parser, AST types, and shared formatting helpers
  * for Manifold's Declarative System DSL. */
+import { parseMissionBlock, type DslMission } from "./systemDslMission.ts";
 import {
   evaluate,
   parse,
@@ -193,6 +194,7 @@ export type ParsedSystemDsl = {
   catalogs: DslCatalog[];
   blueprints: DslBlueprint[];
   odes: DslOde[];
+  missions: DslMission[];
   boms: DslBom[];
   externals: DslExternal[];
   networks: DslNetwork[];
@@ -757,6 +759,7 @@ export function parseSystemDsl(source: string): ParsedSystemDsl {
     catalogs: [],
     blueprints: [],
     odes: [],
+    missions: [],
     boms: [],
     externals: [],
     networks: [],
@@ -772,6 +775,7 @@ export function parseSystemDsl(source: string): ParsedSystemDsl {
   const seenOdes = new Set<string>();
   const seenBoms = new Set<string>();
   const seenExternals = new Set<string>();
+  const seenMissions = new Set<string>();
   const seenNetworks = new Set<string>();
 
   function bumpRegionCount(line: number, sourceLine: string) {
@@ -1479,6 +1483,20 @@ export function parseSystemDsl(source: string): ParsedSystemDsl {
       parsed.boms.push(bom);
       continue;
     }
+    if (/^mission\s+/.test(trimmed)) {
+      const mission = parseMissionBlock(
+        domainCtx,
+        trimmed.slice("mission".length).trim(),
+        lineNo,
+        sourceLine,
+      );
+      if (seenMissions.has(mission.id)) {
+        fail(`Duplicate mission "${mission.id}".`, lineNo, sourceLine);
+      }
+      seenMissions.add(mission.id);
+      parsed.missions.push(mission);
+      continue;
+    }
     if (/^external\s+/.test(trimmed)) {
       const ext = parseExternalBlock(
         domainCtx,
@@ -1516,7 +1534,7 @@ export function parseSystemDsl(source: string): ParsedSystemDsl {
     }
 
     fail(
-      `Unrecognized DSL directive "${trimmed}". Expected workspace, note, input, eq, check, subsystem, corner, closure, network, catalog, blueprint, ode, bom, or external.`,
+      `Unrecognized DSL directive "${trimmed}". Expected workspace, note, input, eq, check, subsystem, corner, closure, network, catalog, blueprint, ode, mission, bom, or external.`,
       lineNo,
       sourceLine,
     );

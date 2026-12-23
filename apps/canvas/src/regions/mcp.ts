@@ -22,6 +22,7 @@ import {
   type McpScope,
   type McpErrorData,
 } from "./mcpProtocol.ts";
+import { dslOmissions } from "./systemDslOmissions.ts";
 import { applyDslPatch, exportPageToDsl, SystemDslError } from "./systemDsl.ts";
 import { runUnifiedStudy, type UnifiedStudyRequest } from "./unifiedStudy.ts";
 import type { RegionSession } from "./document.ts";
@@ -737,6 +738,10 @@ export function createMcpCanvas(
           return {
             documentId: session.document.id,
             dsl,
+            omitted: dslOmissions(
+              session,
+              workspace.models().map((model) => model.id),
+            ),
           };
         }
         if (name === "export_workspace") {

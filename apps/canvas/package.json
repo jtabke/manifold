@@ -5,15 +5,16 @@
   "type": "module",
   "exports": {
     "./headless": "./src/headless.ts",
-    "./agent": "./src/agent.ts"
+    "./agent": "./src/agent.ts",
+    "./agent-canvas": "./src/agentCanvas.ts"
   },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:bundle": "vite build",
     "check": "tsc --noEmit",
-    "format": "prettier --write src/agent.ts tools/manifold.mjs tools/read-bounded.mjs tools/verify-agent-spring.mjs tools/verify-agent-conduction.mjs tools/verify-agent-recovery.mjs tools/verify-agent-open-design.mjs src/headless*.ts src/main.tsx src/style.css src/regions src/notebook/*.ts tests tools/run-checks.mjs tools/run-browser-parallel.mjs vite.config.ts tsconfig.json package.json index.html",
-    "format:check": "prettier --check src/agent.ts tools/manifold.mjs tools/read-bounded.mjs tools/verify-agent-spring.mjs tools/verify-agent-conduction.mjs tools/verify-agent-recovery.mjs tools/verify-agent-open-design.mjs src/headless*.ts src/main.tsx src/style.css src/regions src/notebook/*.ts tests tools/run-checks.mjs tools/run-browser-parallel.mjs vite.config.ts tsconfig.json package.json index.html",
+    "format": "prettier --write src/agent.ts src/agentCanvas.ts tools/manifold.mjs tools/read-bounded.mjs tools/verify-agent-spring.mjs tools/verify-agent-conduction.mjs tools/verify-agent-recovery.mjs tools/verify-agent-open-design.mjs src/headless*.ts src/main.tsx src/style.css src/regions src/notebook/*.ts tests tools/run-checks.mjs tools/run-browser-parallel.mjs vite.config.ts tsconfig.json package.json index.html",
+    "format:check": "prettier --check src/agent.ts src/agentCanvas.ts tools/manifold.mjs tools/read-bounded.mjs tools/verify-agent-spring.mjs tools/verify-agent-conduction.mjs tools/verify-agent-recovery.mjs tools/verify-agent-open-design.mjs src/headless*.ts src/main.tsx src/style.css src/regions src/notebook/*.ts tests tools/run-checks.mjs tools/run-browser-parallel.mjs vite.config.ts tsconfig.json package.json index.html",
     "test": "node tools/run-checks.mjs",
     "test:all-browser": "node tools/run-checks.mjs --browser",
     "test:ui-smoke": "node tools/run-browser-parallel.mjs --smoke",

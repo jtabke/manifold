@@ -78,6 +78,7 @@ import {
   resolveConservationNetworkRefs,
   type ConservationNetworkSpec,
 } from "./conservationPorts.ts";
+import { resolveSymbolReferenceStrict } from "./systemDslSymbols.ts";
 import { deleteSelection } from "./selectionOperations.ts";
 import { isResponseColor } from "./responsePlot.ts";
 import { createModelAnalysis } from "./modelAnalysisCommands.ts";
@@ -256,6 +257,8 @@ export function editCanvas(
   payload: unknown,
   inspect?: AssistantCanvasPort["inspect"],
   extracts?: PreparedExtracts,
+  /** Creations from earlier edits of the same transaction. */
+  known?: ReadonlyMap<string, string>,
 ) {
   json(payload);
   const batch = object(payload);
@@ -268,7 +271,7 @@ export function editCanvas(
     batch.edits.length > 50
   )
     throw Error("Expected 1–50 edits");
-  const aliases = new Map<string, string>();
+  const aliases = new Map<string, string>(known);
   let cachedDoc: RegionSession["document"] | undefined;
   let cachedKnownIds: Set<string> | undefined;
   let cachedViewsByItem: Map<string, string[]> | undefined;
@@ -299,6 +302,8 @@ export function editCanvas(
   };
   const target = (value: unknown) => {
     const id = text(value);
+    if (id.startsWith("@"))
+      return resolveSymbolReferenceStrict(session.state, id);
     return id.startsWith("$")
       ? aliases.get(id.slice(1)) ||
           (() => {

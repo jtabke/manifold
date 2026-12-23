@@ -17,6 +17,7 @@ import {
   stripAssignmentLhs,
   uniqueSlug,
 } from "./systemDslParser.ts";
+import { formatMissionBody } from "./systemDslMission.ts";
 import { formatNetworkDsl } from "./systemDslNetwork.ts";
 import { effective, project } from "./worksheetProjection.ts";
 
@@ -574,6 +575,7 @@ export function exportPageToDsl(
   };
   const blueprintPanels: PanelEntry<BlueprintSpec>[] = [];
   const odePanels: PanelEntry<MissionProfileSpec>[] = [];
+  const missionPanels: PanelEntry<MissionProfileSpec>[] = [];
   const bomPanels: PanelEntry<CatalogSynthesizerSpec>[] = [];
   const externalPanels: PanelEntry<ExternalComputeNodeSpec>[] = [];
 
@@ -589,15 +591,17 @@ export function exportPageToDsl(
           slugBase: panelSlugBase(panel.id, panelTitle, "blueprint"),
           spec: panel.blueprint,
         });
-      } else if (
-        panel.kind === "mission" &&
-        panel.mission.mode === "state-space"
-      ) {
-        odePanels.push({
+      } else if (panel.kind === "mission") {
+        const isOde = panel.mission.mode === "state-space";
+        (isOde ? odePanels : missionPanels).push({
           region: r,
           panelId: panel.id,
           title: panelTitle,
-          slugBase: panelSlugBase(panel.id, panelTitle, "ode"),
+          slugBase: panelSlugBase(
+            panel.id,
+            panelTitle,
+            isOde ? "ode" : "mission",
+          ),
           spec: panel.mission,
         });
       } else if (panel.kind === "synthesizer") {
@@ -852,6 +856,25 @@ export function exportPageToDsl(
       [
         `ode ${slug} ${escapeDslString(entry.title)}${ann} {`,
         ...body,
+        "}",
+      ].join("\n"),
+    );
+  }
+
+  // Energy-store missions (`mission` panels other than state-space)
+  const usedMissionSlugs = new Set<string>();
+  for (const entry of sortPanels(missionPanels)) {
+    const slug = uniqueSlug(entry.slugBase, usedMissionSlugs);
+    const ann = formatAnnotations(
+      undefined,
+      entry.region.id,
+      pos[entry.region.id],
+      options,
+    );
+    sections.push(
+      [
+        `mission ${slug} ${escapeDslString(entry.title)}${ann} {`,
+        ...formatMissionBody(entry.spec, atSymbolRef),
         "}",
       ].join("\n"),
     );

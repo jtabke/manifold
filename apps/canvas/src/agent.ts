@@ -18,7 +18,10 @@ import {
   type SubsystemVariant,
   type UnifiedStudyRequest,
   type WorkspaceMultiFidelityRequest,
+  type HeadlessTransactionEdits,
 } from "./headless.ts";
+import { sessionOf } from "./headlessSessions.ts";
+import { dslOmissions } from "./regions/systemDslOmissions.ts";
 import { MAX_DSL_BYTES } from "./regions/systemDsl.ts";
 import {
   resolveArchitectureRoutes,
@@ -405,7 +408,7 @@ const CAPABILITY_TOPIC_SUMMARIES: Record<string, string> = {
     "Composable multi-domain study engine (gates, levers, solve, closures, pareto, yield, bom, variants, bode, acausal, uncertainty, rbdo, radar, topologies, assimilate, conservation, consistency).",
   multiFidelity:
     "Trust-Region RBF L0+L2 multi-fidelity optimizer over explicit external compute adapters (CLI multi-fidelity --allow-execution).",
-  dsl: "Lossless bidirectional Declarative System DSL (.msys) export, build, and atomic patching including @role/@bounds/@cost and network blocks.",
+  dsl: "System DSL (.msys) export, build and atomic patching; export lists omitted content.",
   ciCheck:
     "Headless PR/CI gate checker for .manifold and .msys workspaces with optional Monte Carlo yield verification.",
   worksheet:
@@ -442,6 +445,8 @@ function buildFullAgentCapabilities() {
       "ci-check",
       "models",
       "model",
+      "canvas",
+      "external",
       "edit",
       "validate",
       "diff",
@@ -904,8 +909,23 @@ function validateSubsystemTemplate(raw: unknown): SubsystemTemplate {
   };
 }
 
+/** Additional operations a host adds to the edit batch, inside its transaction. */
+export type EditExtension = Readonly<{
+  has: (operation: string) => boolean;
+  /** Apply one edit; `aliases` holds earlier creations. Returns all aliases. */
+  apply: (
+    editor: HeadlessTransactionEdits,
+    edit: Record<string, unknown>,
+    aliases: ReadonlyMap<string, string>,
+  ) => Readonly<Record<string, string>>;
+}>;
+
 /** Untrusted JSON enters here. Every operation publishes through the existing transaction. */
-export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
+export function editWorkspace(
+  workspace: HeadlessWorkspace,
+  payload: unknown,
+  extension?: EditExtension,
+) {
   try {
     json(payload);
   } catch {
@@ -935,6 +955,18 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
     };
     for (const raw of batch.edits as unknown[]) {
       const edit = record(raw);
+      if (
+        extension &&
+        typeof edit.operation === "string" &&
+        !Object.hasOwn(operations, edit.operation) &&
+        extension.has(edit.operation)
+      ) {
+        Object.assign(
+          aliases,
+          extension.apply(editor, edit, new Map(Object.entries(aliases))),
+        );
+        continue;
+      }
       if (
         typeof edit.operation !== "string" ||
         !Object.hasOwn(operations, edit.operation)
@@ -1431,6 +1463,10 @@ export function exportWorkspaceDsl(
     protocolVersion: AGENT_PROTOCOL_VERSION,
     documentId: workspace.read().id,
     dsl,
+    omitted: dslOmissions(
+      sessionOf(workspace),
+      workspace.models().map((model) => model.id),
+    ),
   });
 }
 

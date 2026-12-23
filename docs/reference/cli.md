@@ -65,8 +65,10 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. Supports raw IDs, `$alias`, and `@symbol` / `@subsystem.symbol` references. |
 | `study` | `FILE [--request JSON_FILE]` | Run a composable unified study (`gates`, `levers`, `solve`, `closures`, `pareto`, `yield`, `bom`, `variants`, `bode`, `acausal`, `uncertainty`, `rbdo`, `radar`, `topologies`, `assimilate`, `conservation`) over all active worksheet, 2D blueprint, transient ODE, and corner gates. |
-| `dsl` | `FILE --export [--include-ids] [--include-layout]` \| `--from-dsl FILE --output FILE` \| `FILE --patch FILE --output FILE` | Export a deterministic, lossless multi-domain `.msys` declarative text representation (`subsystem`, `variant`, `corner`, `closure`, `blueprint`, `ode`, `catalog`, `bom`, `external`), build a fresh native workspace from DSL source, or patch an existing workspace atomically by symbol name. |
+| `dsl` | `FILE --export [--include-ids] [--include-layout]` \| `--from-dsl FILE --output FILE` \| `FILE --patch FILE --output FILE` | Export a deterministic multi-domain `.msys` declarative text representation (`subsystem`, `variant`, `corner`, `closure`, `blueprint`, `ode`, `mission`, `catalog`, `bom`, `external`), build a fresh native workspace from DSL source, or patch an existing workspace atomically by symbol name. |
 | `ci-check` | `FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--yield-seed N] [--report FILE] [--format json\|markdown]` | Verify all multi-domain gates, validation status, and optional Monte Carlo yield on a `.manifold` or `.msys` file and optionally write a Markdown PR report (exit 0 on pass, 3 on failure). |
+| `canvas` | `FILE [--request FILE]` | Inspect canvas objects, positions, scenarios, groups and plots, or run any [`inspect_canvas`](mcp.md) query except `indexedCsv` from a JSON request. |
+| `external` | `FILE [--node ID] [--allow-execution --output FILE]` | List external compute nodes and their state. With `--allow-execution`, run them and store the results in a new file. |
 | `validate` | `FILE [--strict]` | Admission/content report; strict mode exits 3 when issues exist. |
 | `diff` | `BASELINE CANDIDATE` | Document IDs, shared-identity flag and semantic region, model, plot study and scenario changes. |
 | `compute` | `FILE --request ID --output FILE [--timeout-ms N]` | Request ID, document ID, completion/receipt summary and output path. |
@@ -1074,7 +1076,7 @@ the study request:
 `bode` sweeps logarithmically from `fMinHz` to `fMaxHz` (`points` 2–2000) and reports
 magnitude (dB), phase (deg), DC gain, crossover frequencies, and gain/phase margins.
 
-### Lossless multi-domain `.msys` System DSL and live watch
+### Multi-domain `.msys` System DSL and live watch
 
 `dsl` converts between native `.manifold` workspaces and canonical, Git-diffable `.msys`
 text covering worksheet inputs, equations, v3 `fn ...` user-defined functions, checks,
@@ -1097,6 +1099,100 @@ local canvas server with the opt-in `--watch-dsl` flag (or `MANIFOLD_WATCH_DSL`)
 ```sh
 python3 apps/canvas/server.py --watch-dsl path/to/system.msys
 ```
+
+`dsl --export` also returns `omitted`: content that DSL text cannot carry, such as plots,
+drawings, saved problems and external results. Check it before you rebuild a workspace
+from text. Patching an existing file leaves that content in place.
+
+#### Missions
+
+`mission` describes an energy-store mission by segments. Use `ode` for general states.
+
+```text
+mission delivery "Delivery Flight" {
+  energy battery
+  mass @m_gross
+  payload @m_payload
+  capacity @e_pack
+  hover_power @p_hover
+  cruise_power @p_cruise
+  cruise_speed @v_cruise
+  min_soc 15
+  segment s1 "Takeoff" hover duration 60
+  segment s2 "Outbound" cruise distance 14000
+  segment s3 "Drop" drop duration 20
+}
+```
+
+- `energy` is `battery`, `fuel` or `hybrid`.
+- `mass`, `capacity` and `fuel` take a reference, a number (kg, Wh, kg) or one of each.
+  The number is used if the reference is unresolved.
+- These take a number: `fuel_lhv` (Wh/kg), `fuel_eta`, `nominal_voltage` and `min_voltage`
+  (V), `internal_resistance` (ohm), `min_soc` (%), `ambient_temp` and `max_temp` (°C),
+  `motor_eta`, `motor_thermal_mass` (J/K) and `motor_cooling` (W/K).
+- A segment is `hover`, `climb`, `cruise`, `drop`, `return` or `loiter`. It takes `duration`
+  (s), `distance` (m), `speed` (m/s), `power` (W or a reference), `power_scale`, `drop`
+  (kg) and `cooling`. A `drop` segment without `drop` releases the `payload` reference.
+
+### Canvas operations on files
+
+`edit` accepts the live canvas's operations as well as worksheet operations, in one atomic
+batch. Examples are `placeObjects`, `deleteObjects`, `saveScenario`, `setResultDisplayUnit`,
+`instantiatePhysicsBlock` and `createDrawing`. They use the same schemas and rules as a live
+canvas. IDs accept `$alias` and `@symbol`.
+
+```json
+{
+  "expectedDocumentId": "<document ID>",
+  "edits": [
+    { "operation": "createEquation", "as": "i", "text": "i = v / r" },
+    {
+      "operation": "placeObjects",
+      "placements": [{ "id": "$i", "at": { "x": 400, "y": 80 } }]
+    }
+  ]
+}
+```
+
+A scenario from `saveScenario` is an alternative: it keeps its own copy of every input, so
+later design changes do not reach it. For an operating corner of the same design, pass
+`"inherit": true`. The corner then stores only its own inputs and follows Original for the
+rest, like a DSL `corner`. `inheritScenario` converts a saved scenario. Solvers and yield
+respect this: a change to Original does not move a value that a scenario holds itself.
+
+Run `capabilities --topic canvas` for the operation list and `capabilities --operation NAME`
+for a schema. Use `canvas FILE` with `{"deletionIds": ["<ID>"]}` to check a deletion first.
+`extractIndexedCsv` and `indexedCsv` queries read stored large files through a running
+canvas, so use MCP for those. In TypeScript, import `editCanvasWorkspace`,
+`inspectCanvasWorkspace` and `canvasAgentCapabilities` from `manifold-canvas/agent-canvas`.
+
+### External compute nodes
+
+`external FILE` lists each node with its adapter, bindings and state: `uncomputed`,
+`current`, `stale` or `unresolved`. It never runs an adapter. After a person approves
+execution, run:
+
+```sh
+node apps/canvas/tools/manifold.mjs external system.manifold --allow-execution --output next.manifold
+```
+
+Upstream nodes run first, once for each operating corner with different inputs. Results
+that match the present inputs and tool build are skipped unless you name a node with
+`--node`. A failed run stores nothing, and the command exits 4. Only built-in adapters are
+available.
+
+A value set by an external tool counts only while a stored result matches its exact inputs.
+Otherwise the value, and every check, panel or network that uses it, is **unresolved**.
+Gates report `unresolved: true` and do not pass, `ci-check` fails, and yield counts the
+sample as a failure. The number typed in the worksheet is a placeholder and is never used.
+Solvers cannot vary an input that feeds a tool; use `multi-fidelity` for that.
+
+`backend` names the implementation that ran. `substituted` explains why a stand-in was used,
+for example closed-form formulas when CadQuery is absent, and critique reports it. An
+explicit request such as `use_ngspice` fails if the tool cannot run.
+
+ Adapters that need the Python worker require a repository
+checkout. On a live canvas, a person runs nodes with **Run Adapter**; MCP does not expose it.
 
 ### Engineering CI gate (`ci-check`)
 

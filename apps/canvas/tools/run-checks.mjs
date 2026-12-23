@@ -186,6 +186,7 @@ const names = [
   "check-system-dsl.mjs",
   "check-external-compute.mjs",
   "check-unified-study.mjs",
+  "check-agent-canvas.mjs",
   "check-headless-parity.mjs",
   "check-structured-math-and-feedback.mjs",
   "check-acausal-solver.mjs",
