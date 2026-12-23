@@ -18,7 +18,9 @@ import { compileAndSolveConservationNetwork } from "../conservationPorts";
 import type { Page, QuantitySpecEdit } from "../document";
 import { canVaryInput } from "../exploration";
 import type { ExternalComputeNodeSpec } from "../externalCompute";
-import { solveJointSystem } from "../jointSolver";
+import { critiqueJointSolve, solveJointSystem } from "../jointSolver";
+import { DecisionFlipSection } from "./DecisionFlipSection";
+import { ModelCritiqueBanner } from "./ModelCritiqueBanner";
 import { analyzeModelConsistency } from "../modelConsistency";
 import type { LiveView } from "../liveView";
 import type { SubsystemTemplate } from "../scopedInstances";
@@ -144,19 +146,22 @@ export function EngineeringInspectorDock({
   const jointRes = useMemo(() => {
     if (tab !== "system") return null;
     try {
+      const request = {
+        includeGeometry,
+        includeTransient,
+        allScenarios: hasMultipleCorners && allScenarios,
+        ...(activeObjective
+          ? { objectiveId: activeObjective.id, objectiveMode }
+          : {}),
+      };
+      const data = solveJointSystem(page, request);
       return {
-        data: solveJointSystem(page, {
-          includeGeometry,
-          includeTransient,
-          allScenarios: hasMultipleCorners && allScenarios,
-          ...(activeObjective
-            ? { objectiveId: activeObjective.id, objectiveMode }
-            : {}),
-        }),
+        data,
+        critique: critiqueJointSolve(page, request, data),
         error: "",
       };
     } catch (e) {
-      return { data: null, error: (e as Error).message };
+      return { data: null, critique: null, error: (e as Error).message };
     }
   }, [
     tab,
@@ -504,6 +509,19 @@ export function EngineeringInspectorDock({
                   </div>
                 </div>
               )}
+
+              <ModelCritiqueBanner critique={jointRes?.critique} />
+              <DecisionFlipSection
+                page={page}
+                options={{
+                  includeGeometry,
+                  includeTransient,
+                  allScenarios: hasMultipleCorners && allScenarios,
+                  ...(data.solved && data.changes.length
+                    ? { inputs: data.inputs }
+                    : {}),
+                }}
+              />
 
               {solvedNetworks.length > 0 && (
                 <section className="js-section" data-conservation-networks="">

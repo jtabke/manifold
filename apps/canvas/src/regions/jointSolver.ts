@@ -26,6 +26,10 @@ import {
   type QuantityRole,
   type ResolvedDecisionVar,
 } from "./quantityRoles.ts";
+import {
+  analyzeModelCritique,
+  type ModelCritiqueReport,
+} from "./modelCritique.ts";
 import { responseQuantity } from "./responsePlot.ts";
 import {
   compileSizingClosures,
@@ -301,6 +305,26 @@ function certifyWorksheetInfeasibility(
   }
 
   return undefined;
+}
+
+/** Critique a joint solution at the point the solver proposes. */
+export function critiqueJointSolve(
+  page: Page,
+  req: JointSolveRequest,
+  result: JointSolveResult,
+): ModelCritiqueReport {
+  return analyzeModelCritique(page, {
+    allScenarios: req.allScenarios,
+    includeGeometry: req.includeGeometry,
+    includeTransient: req.includeTransient,
+    inputs: result.inputs,
+    decisionIds: result.changes
+      .filter((c) => c.solvedValue !== c.currentValue)
+      .map((c) => c.id),
+    ...(req.objectiveId
+      ? { objective: { id: req.objectiveId, mode: req.objectiveMode ?? "min" } }
+      : {}),
+  });
 }
 
 export function solveJointSystem(

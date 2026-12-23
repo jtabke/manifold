@@ -11,7 +11,9 @@ import {
   Zap,
 } from "lucide-react";
 import type { Page } from "../document";
-import { solveJointSystem } from "../jointSolver";
+import { critiqueJointSolve, solveJointSystem } from "../jointSolver";
+import { DecisionFlipSection } from "./DecisionFlipSection";
+import { ModelCritiqueBanner } from "./ModelCritiqueBanner";
 import { analyzeModelConsistency } from "../modelConsistency";
 import { responseQuantity } from "../responsePlot";
 import { formatCompactNumber } from "../solverMath";
@@ -69,19 +71,22 @@ export function JointSolverPanel({
 
   const result = useMemo(() => {
     try {
+      const request = {
+        includeGeometry,
+        includeTransient,
+        allScenarios: hasMultipleCorners && allScenarios,
+        ...(activeObjective
+          ? { objectiveId: activeObjective.id, objectiveMode }
+          : {}),
+      };
+      const data = solveJointSystem(page, request);
       return {
-        data: solveJointSystem(page, {
-          includeGeometry,
-          includeTransient,
-          allScenarios: hasMultipleCorners && allScenarios,
-          ...(activeObjective
-            ? { objectiveId: activeObjective.id, objectiveMode }
-            : {}),
-        }),
+        data,
+        critique: critiqueJointSolve(page, request, data),
         error: "",
       };
     } catch (e) {
-      return { data: null, error: (e as Error).message };
+      return { data: null, critique: null, error: (e as Error).message };
     }
   }, [
     page,
@@ -317,6 +322,19 @@ export function JointSolverPanel({
               </div>
             </div>
           )}
+
+          <ModelCritiqueBanner critique={result.critique} />
+          <DecisionFlipSection
+            page={page}
+            options={{
+              includeGeometry,
+              includeTransient,
+              allScenarios: hasMultipleCorners && allScenarios,
+              ...(data.solved && data.changes.length
+                ? { inputs: data.inputs }
+                : {}),
+            }}
+          />
 
           {/* Objective Improvement Chip */}
           {activeObjective &&

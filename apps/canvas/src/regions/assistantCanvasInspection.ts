@@ -24,7 +24,11 @@ import {
 } from "./assistantLiveViews.ts";
 import { solveSizingClosure } from "./sizingClosure.ts";
 import { analyzeCausalLevers } from "./causalLevers.ts";
-import { solveJointSystem } from "./jointSolver.ts";
+import {
+  critiqueJointSolve,
+  solveJointSystem,
+  type JointSolveRequest,
+} from "./jointSolver.ts";
 import { calibrateModelToCsv } from "./modelCalibration.ts";
 import { goalCurve, solveGoal } from "./goalSeek.ts";
 import { goalChecks, goalPreview } from "./goalPreview.ts";
@@ -675,7 +679,7 @@ export function inspectJointSolveQuery(page: Page, raw: unknown) {
       "Use a non-negative integer up to 1,000,000 for jointSolve.seed.",
     );
   }
-  return solveJointSystem(page, {
+  const solveRequest: JointSolveRequest = {
     ...(inputIds !== undefined ? { inputIds } : {}),
     ...(includeGeometry !== undefined ? { includeGeometry } : {}),
     ...(includeTransient !== undefined ? { includeTransient } : {}),
@@ -689,7 +693,12 @@ export function inspectJointSolveQuery(page: Page, raw: unknown) {
       : {}),
     ...(request.seed !== undefined ? { seed: request.seed as number } : {}),
     ...(allowNonDecisionInputs !== undefined ? { allowNonDecisionInputs } : {}),
-  });
+  };
+  const solved = solveJointSystem(page, solveRequest);
+  return {
+    ...solved,
+    critique: critiqueJointSolve(page, solveRequest, solved),
+  };
 }
 
 export function inspectCalibrateQuery(page: Page, raw: unknown) {

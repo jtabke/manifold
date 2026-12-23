@@ -250,7 +250,7 @@ Return the candidate path and summarize:
 - What source or inputs changed, including units.
 - What quantities and constraint outcomes changed.
 - Which computations ran and whether their evidence is current.
-- Any unresolved diagnostics, failed outcomes, or scope limitations.
+- Any unresolved diagnostics, model critique findings, failed outcomes, or scope limitations.
 
 Open the returned native file in the canvas for visual review. Creating a separate candidate
 does not update a canvas watching the baseline. Keep the two files separate until the reviewer

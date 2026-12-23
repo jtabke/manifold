@@ -18,6 +18,7 @@ import {
 import type { ConservationNetworkSpec } from "./conservationPorts.ts";
 import type { Page } from "./document.ts";
 import { canVaryInput } from "./exploration.ts";
+import type { DecisionFlipOptions } from "./decisionFlip.ts";
 import type { JointSolveRequest } from "./jointSolver.ts";
 import type { NestedModel } from "./models.ts";
 import { responseQuantity } from "./responsePlot.ts";
@@ -53,13 +54,34 @@ export type UnifiedStudyOperation =
   | "topologies"
   | "assimilate"
   | "conservation"
-  | "consistency";
+  | "consistency"
+  | "critique"
+  | "flip";
 
 export type UnifiedGatesRequest = {
   includeGeometry?: boolean;
   includeTransient?: boolean;
   allScenarios?: boolean;
   requirementIds?: string[];
+};
+
+export type UnifiedFlipRequest = {
+  allScenarios?: boolean;
+  includeGeometry?: boolean;
+  includeTransient?: boolean;
+  includeDecisions?: boolean;
+  /** Plausible range by reference, `[low, high]` in SI units. */
+  ranges?: Record<string, [number, number]>;
+  maxFactor?: number;
+  limit?: number;
+};
+
+export type UnifiedCritiqueRequest = {
+  allScenarios?: boolean;
+  includeGeometry?: boolean;
+  includeTransient?: boolean;
+  /** Relative margin below which a passing gate is reported (0..1, default 0.02). */
+  thinMargin?: number;
 };
 
 export type UnifiedLeversRequest = {
@@ -200,6 +222,8 @@ export type UnifiedStudyRequest = {
   assimilate?: BayesianAssimilationRequest;
   conservation?: boolean | ConservationNetworkSpec;
   consistency?: boolean | { allScenarios?: boolean };
+  critique?: boolean | UnifiedCritiqueRequest;
+  flip?: boolean | UnifiedFlipRequest;
 };
 
 export type ValidatedGatesRequest = {
@@ -315,6 +339,8 @@ const UNIFIED_STUDY_KEYS = [
   "assimilate",
   "conservation",
   "consistency",
+  "critique",
+  "flip",
 ] as const;
 
 const CONSERVATION_KIND_KEYS: Record<string, readonly string[]> = {
@@ -839,6 +865,62 @@ export function validateLeversRequest(
     ...(targetValue !== undefined ? { targetValue } : {}),
     ...(limit !== undefined ? { limit } : {}),
     ...(allScenarios !== undefined ? { allScenarios } : {}),
+  };
+}
+
+export function validateCritiqueRequest(
+  cfg: boolean | UnifiedCritiqueRequest,
+): UnifiedCritiqueRequest {
+  if (typeof cfg === "boolean") return {};
+  assertPlainObject(cfg, "critique", [
+    "allScenarios",
+    "includeGeometry",
+    "includeTransient",
+    "thinMargin",
+  ]);
+  if (cfg.thinMargin !== undefined) {
+    const m = assertFiniteNumber(cfg.thinMargin, "critique.thinMargin");
+    if (m < 0 || m > 1)
+      throw Error("critique.thinMargin must be between 0 and 1.");
+  }
+  return {
+    ...validateEvalFlags(cfg, "critique"),
+    ...(cfg.thinMargin !== undefined ? { thinMargin: cfg.thinMargin } : {}),
+  };
+}
+
+export function validateFlipRequest(
+  page: Page,
+  cfg: boolean | UnifiedFlipRequest,
+): DecisionFlipOptions {
+  if (typeof cfg === "boolean") return {};
+  assertPlainObject(cfg, "flip", [
+    "allScenarios",
+    "includeGeometry",
+    "includeTransient",
+    "includeDecisions",
+    "ranges",
+    "maxFactor",
+    "limit",
+  ]);
+  const includeDecisions = assertOptionalBoolean(
+    cfg.includeDecisions,
+    "flip.includeDecisions",
+  );
+  const ranges =
+    cfg.ranges !== undefined
+      ? validateBoundsMap(cfg.ranges, "flip.ranges", page)
+      : undefined;
+  return {
+    ...validateEvalFlags(cfg, "flip"),
+    ...(includeDecisions !== undefined ? { includeDecisions } : {}),
+    ...(ranges ? { ranges } : {}),
+    ...(cfg.maxFactor !== undefined
+      ? { maxFactor: assertFiniteNumber(cfg.maxFactor, "flip.maxFactor") }
+      : {}),
+    ...(cfg.limit !== undefined
+      ? { limit: assertIntInRange(cfg.limit, 1, 64, "flip.limit") }
+      : {}),
   };
 }
 

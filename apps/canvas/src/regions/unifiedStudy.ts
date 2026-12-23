@@ -17,6 +17,9 @@
  *   - `radar`:        KKT shadow-price breakthrough radar & technology lever sensitivities
  *   - `topologies`:   Multi-topology architecture synthesis, Pareto frontier & crossovers
  *   - `assimilate`:   Bayesian MAP parameter assimilation & missing-physics discrepancy detection
+ *   - `flip`:         Smallest error in one assumption that reverses the verdict
+ *   - `critique`:     Missing trade-off, open-loop, inert-input and thin-margin checks
+ *                     (also attached to every `solve`)
  *   - `conservation`: Typed multi-domain bond-graph / MNA conservation network solver */
 import type { Quantity } from "../notebook/math.ts";
 import { bodeResponse } from "../notebook/structuredMath.ts";
@@ -49,10 +52,23 @@ import {
   analyzeModelConsistency,
   type ModelConsistencyReport,
 } from "./modelConsistency.ts";
+import {
+  analyzeDecisionFlip,
+  type DecisionFlipResult,
+} from "./decisionFlip.ts";
+import {
+  analyzeModelCritique,
+  type ModelCritiqueReport,
+} from "./modelCritique.ts";
 import type { Page } from "./document.ts";
 import { runPlan } from "./evaluationPlan.ts";
 import { yieldPlan, type UnifiedYieldResult } from "./yieldPlan.ts";
-import { solveJointSystem, type JointSolveResult } from "./jointSolver.ts";
+import {
+  critiqueJointSolve,
+  solveJointSystem,
+  type JointSolveRequest,
+  type JointSolveResult,
+} from "./jointSolver.ts";
 import type { NestedModel } from "./models.ts";
 import { responseQuantity } from "./responsePlot.ts";
 import {
@@ -81,6 +97,8 @@ import {
   validateBomRequest,
   validateClosuresRequest,
   validateConservationRequest,
+  validateCritiqueRequest,
+  validateFlipRequest,
   validateGatesRequest,
   validateLeversRequest,
   validateParetoRequest,
@@ -251,6 +269,9 @@ export type UnifiedStudyResult = {
   conservation?: ConservationNetworkSolution;
   networks?: ConservationNetworkSolution[];
   consistency?: ModelConsistencyReport;
+  critique?: ModelCritiqueReport;
+  /** With `solve` in the same request, judges the solver's proposal. */
+  flip?: DecisionFlipResult & { design: "current" | "proposal" };
 };
 
 /** Build a fast compiled multi-output evaluator (falling back to studySolver + sizing closures). */
@@ -972,11 +993,14 @@ export function runUnifiedStudy(
     request.topologies !== undefined ||
     request.assimilate !== undefined ||
     request.conservation !== undefined ||
-    request.consistency !== undefined;
+    request.consistency !== undefined ||
+    request.critique !== undefined ||
+    request.flip !== undefined;
 
   const effectiveGates = anySpecified ? request.gates : true;
   const operations: UnifiedStudyOperation[] = [];
   const result: UnifiedStudyResult = { operations };
+  let solveRequest: JointSolveRequest | undefined;
 
   if (effectiveGates !== undefined && effectiveGates !== false) {
     operations.push("gates");
@@ -994,10 +1018,8 @@ export function runUnifiedStudy(
   }
   if (request.solve !== undefined && request.solve !== false) {
     operations.push("solve");
-    result.solve = solveJointSystem(
-      page,
-      validateSolveRequest(page, request.solve),
-    );
+    solveRequest = validateSolveRequest(page, request.solve);
+    result.solve = solveJointSystem(page, solveRequest);
   }
   if (request.closures !== undefined && request.closures !== false) {
     operations.push("closures");
@@ -1093,6 +1115,26 @@ export function runUnifiedStudy(
     if (!report.ok) {
       result.consistency = report;
     }
+  }
+  if (request.critique !== undefined && request.critique !== false) {
+    operations.push("critique");
+    result.critique = analyzeModelCritique(
+      page,
+      validateCritiqueRequest(request.critique),
+    );
+  } else if (solveRequest && result.solve && request.critique !== false) {
+    // A solver exploits whatever the model omits, so question every solution.
+    result.critique = critiqueJointSolve(page, solveRequest, result.solve);
+  }
+  if (request.flip !== undefined && request.flip !== false) {
+    operations.push("flip");
+    result.flip = {
+      design: result.solve ? "proposal" : "current",
+      ...analyzeDecisionFlip(page, {
+        ...validateFlipRequest(page, request.flip),
+        ...(result.solve ? { inputs: result.solve.inputs } : {}),
+      }),
+    };
   }
 
   return result;

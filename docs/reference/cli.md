@@ -64,7 +64,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `architecture` | `FILE --problem ID --search FILE` | Optimize separate systems or combinations of component changes across shared goals. |
 | `model` | `FILE --model ID [--compact]` | One discovered model description. |
 | `edit` | `FILE --changes JSON_FILE --output FILE` | Current document ID, accepted alias mapping and output path. Supports raw IDs, `$alias`, and `@symbol` / `@subsystem.symbol` references. |
-| `study` | `FILE [--request JSON_FILE]` | Run a composable unified study (`gates`, `levers`, `solve`, `closures`, `pareto`, `yield`, `bom`, `variants`, `bode`, `acausal`, `uncertainty`, `rbdo`, `radar`, `topologies`, `assimilate`, `conservation`) over all active worksheet, 2D blueprint, transient ODE, and corner gates. |
+| `study` | `FILE [--request JSON_FILE]` | Run a composable unified study (`gates`, `levers`, `solve`, `closures`, `pareto`, `yield`, `bom`, `variants`, `bode`, `acausal`, `uncertainty`, `rbdo`, `radar`, `topologies`, `assimilate`, `conservation`, `consistency`, `critique`, `flip`) over all active worksheet, 2D blueprint, transient ODE, and corner gates. |
 | `dsl` | `FILE --export [--include-ids] [--include-layout]` \| `--from-dsl FILE --output FILE` \| `FILE --patch FILE --output FILE` | Export a deterministic multi-domain `.msys` declarative text representation (`subsystem`, `variant`, `corner`, `closure`, `blueprint`, `ode`, `mission`, `catalog`, `bom`, `external`), build a fresh native workspace from DSL source, or patch an existing workspace atomically by symbol name. |
 | `ci-check` | `FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--yield-seed N] [--report FILE] [--format json\|markdown]` | Verify all multi-domain gates, validation status, and optional Monte Carlo yield on a `.manifold` or `.msys` file and optionally write a Markdown PR report (exit 0 on pass, 3 on failure). |
 | `canvas` | `FILE [--request FILE]` | Inspect canvas objects, positions, scenarios, groups and plots, or run any [`inspect_canvas`](mcp.md) query except `indexedCsv` from a JSON request. |
@@ -1041,7 +1041,7 @@ or engineering safety. This operation creates no execution receipt.
 `study FILE [--request JSON_FILE]` executes one or more composable read-only analyses in a
 single invocation (`gates`, `levers`, `solve`, `closures`, `pareto`, `yield`, `bom`,
 `variants`, `bode`, `acausal`, `uncertainty`, `rbdo`, `radar`, `topologies`, `assimilate`,
-and `conservation`) across active worksheet equations, 2D blueprint clearances,
+`conservation`, `consistency`, `critique` and `flip`) across active worksheet equations, 2D blueprint clearances,
 transient ODE limits, and operating corners. Without `--request`, it defaults to
 `{"gates": true}`. Targets accept opaque IDs as well as semantic `@symbol` and
 `@subsystem.symbol` references.
@@ -1057,6 +1057,70 @@ First-principles composable study modes:
 | `topologies` | Multi-slot grammar architecture synthesis enforcing `requires`/`excludes` compatibility rules, optimizing continuous sizing per topology, and extracting the global Pareto frontier and regime crossover intervals. |
 | `assimilate` | Live Bayesian MAP parameter assimilation and Laplace 95% credible intervals from inline bench observations or imported CSV datasets, paired with Rao-score structural discrepancy / missing-physics detection. |
 | `conservation` | Compile and solve typed multi-domain bond-graph / MNA conservation networks (`thermal`, `electrical`, `mechanical`, `rotational`, `fluid`) with optional spatial-proximity thermal auto-coupling, clearance checks, and synthesized v3 equations. |
+
+#### Model critique
+
+A solver exploits whatever a model leaves out. `critique` looks for the traces that
+omissions leave in the model. It runs with every `solve`, at the proposed design, unless
+the request sets `"critique": false`. Request it alone with `{"critique": true}` or
+`{"critique": {"thinMargin": 0.05, "allScenarios": false}}`.
+
+| Finding | Meaning |
+| --- | --- |
+| `one-sided-decision` | Moving a decision one way improves gates and worsens none anywhere in its range. Its real cost is missing. |
+| `inert-decision` | A decision affects no gate. |
+| `open-loop` | A mass, force, energy or power grows with an input of the same kind, but nothing uses it. |
+| `outside-bounds` | A value is outside its declared range. |
+| `corner-specific-decision` | A corner sets its own value for a decision, so design changes do not reach it. |
+| `inert-corner` | A corner gives the same result as the original on every gate. |
+| `external-result-missing` | An external node has no result for the present inputs. |
+| `substituted-tool` | A result came from a stand-in for the intended tool. |
+| `thin-margin` | A gate passes with less than `thinMargin` relative margin (default 2%). |
+| `at-bound`, `roles-missing` | Information: a bound sets the value, or no input is marked as a decision. |
+
+Each finding has a `target`, `summary` and `suggestion`. `ok` is false when any warning
+exists. Findings are questions to resolve, not proof of a fault. An empty report does not
+establish physical validity. Decisions come from `@role(decision)` plus any input the
+solver changed. At most 24 are probed, one at a time; `skippedDecisions` counts the rest.
+
+#### Decision flip
+
+`flip` asks how wrong one assumption must be to reverse the verdict. It needs no list of
+missing physics: an error in an equation's result stands for anything the equation leaves
+out.
+
+```json
+{ "solve": true, "flip": { "ranges": { "@p_loss": [40, 60] } } }
+```
+
+- It moves each input that is not a decision, and the result of each equation, one at a
+  time. It stops at the first change from pass to fail, or from fail to pass.
+- With `solve` in the same request it judges the solver's proposal. `design` says which.
+- Each assumption has `up` and `down` flips with SI `value` and `delta`, `changePct`,
+  display text, and the first `gate` and `scenario` to change.
+- `ranges` states what is plausible, in SI units. An input's `@bounds` count as its range,
+  except for a decision. `verdict` is then `could-flip` or `holds`. Without a range it is
+  `no-stated-range`, and the distance is yours to judge.
+- `untested` and `insensitive` list the rest. Do not read an absent name as safe.
+- Options: `maxFactor` (default 3), `limit` (default 12), `includeDecisions`,
+  `allScenarios`, `includeGeometry` and `includeTransient`.
+
+These are distances, not probabilities. Errors that act together can flip a result sooner.
+The scan can miss a narrow region that flips and then recovers between its steps.
+
+#### Yield and operating corners
+
+A corner keeps its own value for an input it sets, during trials and after an edit. In
+`yield`, use `sigmaPct` alone to scatter every eligible input, or list `distributions`:
+
+```json
+{ "yield": { "sigmaPct": 3, "samples": 2000, "seed": 1 } }
+```
+
+With `sigmaPct`, inputs set by a corner, closure guesses, constants and zero values stay
+fixed. `heldFixed` lists them and any inputs over the 32-input limit. If you list a
+corner-set input with a sigma, it scatters around each corner's own value. A distribution
+with only `low` and `high` applies to the original and leaves that corner value fixed.
 
 For transfer-function frequency response and stability margins, pass a `bode` block in
 the study request:
@@ -1209,6 +1273,9 @@ node apps/canvas/tools/manifold.mjs ci-check system.msys \
   2D blueprint clearances, transient ODE limits, and operating corners).
 - When `--min-yield PCT` is supplied, runs seeded Monte Carlo yield verification
   (`--yield-sigma`, `--yield-samples`, `--yield-seed`) and enforces the threshold.
+  Inputs set by an operating corner stay at that corner's value.
+- Lists [model critique](#model-critique) findings in the JSON and Markdown reports. They
+  do not change the exit code.
 - `--format json` (default) writes structured JSON to stdout; `--format markdown` writes
   a PR-ready Markdown summary. `--report FILE` writes the Markdown report using the same
   non-overwriting publication guarantees as `--output`.

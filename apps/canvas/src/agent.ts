@@ -405,12 +405,11 @@ export type AgentCapabilitiesOptions = {
 
 const CAPABILITY_TOPIC_SUMMARIES: Record<string, string> = {
   study:
-    "Composable multi-domain study engine (gates, levers, solve, closures, pareto, yield, bom, variants, bode, acausal, uncertainty, rbdo, radar, topologies, assimilate, conservation, consistency).",
+    "Composable multi-domain study engine (gates, levers, solve, closures, pareto, yield, bom, variants, bode, acausal, uncertainty, rbdo, radar, topologies, assimilate, conservation, consistency, critique, flip).",
   multiFidelity:
     "Trust-Region RBF L0+L2 multi-fidelity optimizer over explicit external compute adapters (CLI multi-fidelity --allow-execution).",
   dsl: "System DSL (.msys) export, build and atomic patching; export lists omitted content.",
-  ciCheck:
-    "Headless PR/CI gate checker for .manifold and .msys workspaces with optional Monte Carlo yield verification.",
+  ciCheck: "PR/CI gate checker for .manifold and .msys with optional yield.",
   worksheet:
     "Worksheet authoring, semantic @symbol addressing, quantity roles/bounds/changeCost (setQuantitySpec), notes, and compact inspection.",
   models:
@@ -454,12 +453,12 @@ function buildFullAgentCapabilities() {
     ],
     discovery: {
       study:
-        "Use study FILE [--request FILE] (defaults to {gates:true}) or studyWorkspace(workspace, request) to run composable multi-domain studies: gates, levers, solve (global multistart LM/ALM with quantity-role enforcement, changeCost weighting, and proven-infeasible vs no-solution-found status), closures, pareto, yield, bom, variants, bode, acausal (bidirectional equation inversion), uncertainty (compiled FOSM + affine propagation), rbdo (reliability-based design optimization), radar (KKT shadow prices & technology levers), topologies (multi-topology synthesis & crossover regimes), assimilate (Bayesian parameter assimilation & missing-physics detection), conservation (typed multi-domain bond-graph network solver with storage, nonlinear laws, and transient DAE views), and consistency (cross-model disagreement detection). Set roles (decision, requirement, environment, uncertain, constant), physical bounds, and changeCost via setQuantitySpec or System DSL @role(...)/@bounds(...)/@cost(...). All ID fields accept @symbol, @subsystem.symbol, bare symbol names, or raw region IDs.",
+        "Use study FILE [--request FILE] (defaults to {gates:true}) or studyWorkspace(workspace, request) to run composable multi-domain studies: gates, levers, solve (global multistart LM/ALM with quantity-role enforcement, changeCost weighting, and proven-infeasible vs no-solution-found status), closures, pareto, yield, bom, variants, bode, acausal (bidirectional equation inversion), uncertainty (compiled FOSM + affine propagation), rbdo (reliability-based design optimization), radar (KKT shadow prices & technology levers), topologies (multi-topology synthesis & crossover regimes), assimilate (Bayesian parameter assimilation & missing-physics detection), conservation (typed multi-domain bond-graph network solver with storage, nonlinear laws, and transient DAE views), consistency (cross-model disagreement detection), flip (how wrong one assumption or one equation result must be to reverse the verdict; add solve to judge its proposal, and ranges in SI units to learn which flips are plausible), and critique (missing trade-offs, open loops, inert inputs or corners, out-of-range values and thin margins; attached to every solve unless critique:false). Critique findings are questions to resolve, not proof of a fault, and an empty report does not establish physical validity. Gates that need a missing or stale external result are unresolved and never pass. yield accepts sigmaPct to scatter every non-corner input or explicit distributions; heldFixed lists what was not varied. Set roles (decision, requirement, environment, uncertain, constant), physical bounds, and changeCost via setQuantitySpec or System DSL @role(...)/@bounds(...)/@cost(...). All ID fields accept @symbol, @subsystem.symbol, bare symbol names, or raw region IDs.",
       multiFidelity:
         "Use multi-fidelity FILE --request FILE --allow-execution [--output FILE] or optimizeMultiFidelityWorkspace(workspace, request) to run Trust-Region RBF multi-fidelity optimization combining Manifold's fast L0 worksheet model with a high-fidelity L2 external adapter (pure-TS or local Python worker including fea.plate_2d, cad.solid, circuit.ac, ode.rk45, materials.beam). Requires explicit allowExecution:true / --allow-execution, respects persisted quantity roles and bounds, and returns recommendedEdits for atomic application.",
       dsl: "Use dsl FILE --export [--include-ids] [--include-layout] or exportWorkspaceDsl(workspace, options) to export deterministic Git-diffable System DSL, dsl --from-dsl FILE --output FILE (createWorkspaceFromDsl) to build a new workspace, and dsl FILE --patch FILE --output FILE or the applyDslPatch edit operation to patch an existing workspace atomically.",
       ciCheck:
-        "Use ci-check FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--report FILE] [--format json|markdown] or ciCheckWorkspace(workspace, options) to verify all multi-domain gates, validation status, and optional Monte Carlo yield on a .manifold or .msys file and emit a Markdown PR report (exit 0 on pass, 3 on failure).",
+        "Use ci-check FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--report FILE] [--format json|markdown] or ciCheckWorkspace(workspace, options) to verify all multi-domain gates, validation status, and optional Monte Carlo yield on a .manifold or .msys file, list non-failing model critique findings, and emit a Markdown PR report (exit 0 on pass, 3 on failure).",
       scopedInstances:
         "Use instantiateScopedSubsystem {template,prefix,name?,bindings?,at?,folded?,as?} to stamp definition-linked prefixed subsystems (binding $alias.inputs.PORT and $alias.outputs.PORT), syncScopedInstances {template,instanceIds?,preserveInputOverrides?} to propagate template updates while preserving overrides/bindings/variants, workspace.scopedInstances(definitionId?) to inspect revision and drift status, plus createWorksheetModel, setModelVariants, switchModelVariant, setSizingClosure and removeSizingClosure.",
       symbolAddressing:
@@ -1591,6 +1590,7 @@ export function ciCheckWorkspace(
       includeTransient,
       allScenarios,
     },
+    critique: { includeGeometry, includeTransient, allScenarios },
   };
 
   if (minYieldPct !== undefined) {
@@ -1607,6 +1607,7 @@ export function ciCheckWorkspace(
   const studyResult = workspace.study(studyRequest);
   const gates = jsonSafe(studyResult.gates!);
   const yieldResult = studyResult.yield ? jsonSafe(studyResult.yield) : null;
+  const critique = jsonSafe(studyResult.critique!);
   const yieldPass =
     minYieldPct === undefined
       ? true
@@ -1679,6 +1680,20 @@ export function ciCheckWorkspace(
       );
     }
   }
+  if (critique.findings.length > 0) {
+    lines.push("");
+    lines.push("### Model Critique");
+    lines.push("");
+    lines.push(
+      "_Questions about the model, not gate failures. They do not change the result above._",
+    );
+    lines.push("");
+    for (const finding of critique.findings) {
+      lines.push(
+        `- **${finding.kind}** ${escapeMarkdownCell(finding.summary)} ${escapeMarkdownCell(finding.suggestion)}`,
+      );
+    }
+  }
   if (!validation.clean) {
     lines.push("");
     lines.push("### Validation Issues");
@@ -1699,6 +1714,7 @@ export function ciCheckWorkspace(
     validation,
     gates,
     yield: yieldResult,
+    critique,
     markdown,
   });
 }

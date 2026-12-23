@@ -44,7 +44,13 @@ Prefer these high-leverage entry points before dropping to low-level per-region 
   shadow prices), `topologies` (multi-slot architecture synthesis & regime crossovers),
   `assimilate` (Bayesian telemetry assimilation & missing-physics detection), `conservation`
   (typed multi-domain bond-graph / MNA networks with storage, nonlinear laws, and transient
-  DAE views), and `consistency` (cross-model duplicate-quantity disagreement detection).
+  DAE views), `consistency` (cross-model duplicate-quantity disagreement detection), and `critique`
+  (missing trade-offs, open loops, inert inputs and thin margins; attached to every `solve`).
+  Resolve or report each critique finding before recommending a design.
+  Run `flip` with every `solve` you recommend: it reports how wrong one input or equation must
+  be to reverse the verdict. Compare the tightest ones with a source, and name them to the user.
+  A gate marked `unresolved` needs an external result; never report it as passing. An empty critique
+  does not establish physical validity.
   Set quantity roles (`decision`, `requirement`, `environment`, `uncertain`, `constant`),
   physical bounds, and `changeCost` via `setQuantitySpec` or System DSL `@role(...)`/`@bounds(...)`/`@cost(...)`.
 - **Multi-fidelity L0+L2 optimization (`multi-fidelity`)**: Run
