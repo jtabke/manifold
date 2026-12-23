@@ -4,15 +4,18 @@ import type { Page } from "../document";
 import { useEffect, useState } from "react";
 import type { JointResult } from "../jointTarget";
 import type { JointJob, JointWork, JointReply } from "../jointTarget.worker";
-import { project } from "../worksheetProjection";
+import { project, rowSettingView } from "../worksheetProjection";
 function jointWork(page: Page, request: JointJob): JointWork {
   const p = project(page);
   const work: JointWork = {
     request,
     links: page.links,
     ...studyContext(page, request.study?.plot),
-    regions: page.regions.flatMap(
-      ({
+    regions: page.regions.flatMap((region): JointWork["regions"] => {
+      const setter = rowSettingView(region);
+      if (setter)
+        return [{ id: region.id, text: region.text, liveView: setter }];
+      const {
         id,
         mathVersion,
         label,
@@ -24,22 +27,22 @@ function jointWork(page: Page, request: JointJob): JointWork {
         liveView,
         source,
         indexedBinding,
-      }) =>
-        data || indexedCsv || external || liveView
-          ? []
-          : [
-              {
-                id,
-                text: p.texts[id],
-                mathVersion,
-                label,
-                provisional,
-                displayUnit,
-                source,
-                indexedBinding,
-              },
-            ],
-    ),
+      } = region;
+      return data || indexedCsv || external || liveView
+        ? []
+        : [
+            {
+              id,
+              text: p.texts[id],
+              mathVersion,
+              label,
+              provisional,
+              displayUnit,
+              source,
+              indexedBinding,
+            },
+          ];
+    }),
   };
   return work;
 }

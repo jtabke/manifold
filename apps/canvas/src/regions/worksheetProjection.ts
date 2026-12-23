@@ -59,6 +59,8 @@ export type ExternalDependence = Readonly<{
   /** Outputs with no result for the present inputs. */
   missing: ReadonlySet<string>;
 }>;
+/** Function name shown to anything that reads the expression of a tool-set row. */
+const EXTERNAL_RESULT = "external_result";
 export const EXTERNAL_RESULT_MISSING =
   "This value comes from an external tool that has no result for the present inputs. Run the tool to resolve it.";
 /** External outputs invalidated when `moved` inputs leave their present values,
@@ -448,6 +450,19 @@ export function externalReceiptFor(
   return [spec.cachedReceipt, ...(spec.otherReceipts ?? [])].find(
     (receipt) => receipt?.requestKey === key,
   );
+}
+
+/** The part of a live view that sets worksheet rows. A reduced copy of a page must
+ * keep it: without it, a row's placeholder text would pass for its value. */
+export function rowSettingView(region: Region): Region["liveView"] {
+  const { liveView } = region;
+  const panels = liveView?.panels.filter(
+    (panel) =>
+      (panel.kind === "external" &&
+        Object.keys(panel.external.outputBindings ?? {}).length > 0) ||
+      (panel.kind === "mission" && !!panel.mission.exportBindings?.length),
+  );
+  return panels?.length ? { ...liveView!, panels } : undefined;
 }
 
 function collectExternalComputeNodes(
@@ -1216,6 +1231,24 @@ export function createWorksheetProjection() {
       };
     };
     const { live, stored: externalNodes } = bindLiveNodes(allExternalNodes);
+    // The typed text of these rows is a placeholder. No reader of the page may take
+    // it for the equation, so each row says that its value comes from elsewhere.
+    for (const spec of allExternalNodes ?? [])
+      for (const id of Object.values(spec.outputBindings)) {
+        const s = statements.get(id);
+        if (s?.relation === "=")
+          statements.set(id, {
+            ...s,
+            expression: {
+              kind: "call",
+              name: EXTERNAL_RESULT,
+              args: (live?.get(id)?.dependencies ?? []).map((name) => ({
+                kind: "name" as const,
+                name,
+              })),
+            },
+          });
+      }
     if (live) {
       calculations.splice(
         0,
