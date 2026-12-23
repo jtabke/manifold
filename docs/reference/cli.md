@@ -69,7 +69,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `ci-check` | `FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--yield-seed N] [--report FILE] [--format json\|markdown]` | Verify all multi-domain gates, validation status, and optional Monte Carlo yield on a `.manifold` or `.msys` file and optionally write a Markdown PR report (exit 0 on pass, 3 on failure). |
 | `canvas` | `FILE [--request FILE]` | Inspect canvas objects, positions, scenarios, groups and plots, or run any [`inspect_canvas`](mcp.md) query except `indexedCsv` from a JSON request. |
 | `check-model` | `DECLARATION.json [--allow-execution] [--python PATH] [--yield-sigma PCT] [--min-yield PCT] [--format markdown] [--report FILE]` | Check a [Python model](#python-models) with the worksheet's gates, corners, critique, flip and yield. |
-| `external` | `FILE [--node ID] [--allow-execution --output FILE]` | List external compute nodes and their state. With `--allow-execution`, run them and store the results in a new file. |
+| `external` | `FILE [--node ID] [--models FOLDER] [--allow-execution --output FILE]` | List external compute nodes, including Python blocks, and their state. With `--allow-execution`, run them and store the results in a new file. |
 | `validate` | `FILE [--strict]` | Admission/content report; strict mode exits 3 when issues exist. |
 | `diff` | `BASELINE CANDIDATE` | Document IDs, shared-identity flag and semantic region, model, plot study and scenario changes. |
 | `compute` | `FILE --request ID --output FILE [--timeout-ms N]` | Request ID, document ID, completion/receipt summary and output path. |
@@ -1286,6 +1286,10 @@ node apps/canvas/tools/manifold.mjs check-model bracket.model.json --allow-execu
 See the [Python inverter](../examples/python-inverter/inverter.py) and its
 [declaration](../examples/python-inverter/inverter.model.json).
 
+To see and change the same model on a canvas, use a
+[Python block](../guides/canvas.md#use-a-python-model). An agent adds one with the
+`addPythonModel` edit operation; read `capabilities --topic canvas.pythonModel`.
+
 ### External compute nodes
 
 `external FILE` lists each node with its adapter, bindings and state: `uncomputed`,
@@ -1298,8 +1302,9 @@ node apps/canvas/tools/manifold.mjs external system.manifold --allow-execution -
 
 Upstream nodes run first, once for each operating corner with different inputs. Results
 that match the present inputs and tool build are skipped unless you name a node with
-`--node`. A failed run stores nothing, and the command exits 4. Only built-in adapters are
-available.
+`--node`. A failed run stores nothing, and the command exits 4. Built-in adapters are
+available. For Python blocks, add `--models FOLDER` with the folder that holds their code, and
+optionally `--python PATH`.
 
 A value set by an external tool counts only while a stored result matches its exact inputs.
 Otherwise the value, and every check, panel or network that uses it, is **unresolved**.

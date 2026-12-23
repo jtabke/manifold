@@ -1296,6 +1296,7 @@ export function useRegionsCommands(o: UseRegionsCommandsOptions) {
   const [addPalette, setAddPalette] = useState<{
     open: boolean;
     at: { x: number; y: number };
+    query?: string;
   }>({ open: false, at: { x: 400, y: 240 } });
 
   const selectedDrawings = useMemo(() => {
@@ -1312,9 +1313,10 @@ export function useRegionsCommands(o: UseRegionsCommandsOptions) {
     report: setMessage,
     onChooseTool: () => navigation.setHand(false),
     onInsert: (id) => {
-      if (id === "palette.open") {
+      if (id === "palette.open" || id === "python.add") {
         setAddPalette({
           open: true,
+          ...(id === "python.add" ? { query: "python" } : {}),
           at: {
             x: Math.round(window.innerWidth / 2),
             y: 110,

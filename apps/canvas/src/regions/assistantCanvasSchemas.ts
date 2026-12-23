@@ -521,6 +521,16 @@ export const definitions = {
     properties: { ...branchSearchFields, as: string },
     required: branchSearchRequired,
   },
+  addPythonModel: {
+    properties: {
+      model: string,
+      declaration: { type: "object" },
+      scope: string,
+      at: point,
+      as: string,
+    },
+    required: ["model", "declaration"],
+  },
   createLiveView: {
     properties: { view: liveViewSchema, scope: string, at: point, as: string },
     required: ["view"],
@@ -1015,6 +1025,8 @@ export function assistantCapabilities() {
           customVisualHelp +
           " Inspect liveView.visual.layers for includedRows and skippedRows, or visual.unavailable. Include a result row for includesRow per layer.",
       },
+      pythonModel:
+        'To show a Python function on the canvas, save NAME.py and NAME.model.json in the folder the user gave Manifold with --models, then use addPythonModel with model (the declaration path in that folder without .model.json), declaration (the same JSON) and optional at, scope and as. The function takes a dict of inputs in the declared units and returns a dict of numbers. Declaration: {manifoldModel:1,name,python:{file,function},inputs:{name:{value,unit?,role?,range?}},gates:[{output,max?,min?,unit?}],corners?:{id:{label?,inputs}}}. State each judgement call as its own input, so the user can change it. The edit adds input rows, a block, result rows, limits and corners in one Undo step. An input whose name already exists connects to that row. Results stay unresolved until the user presses Run on the block; you cannot run it or approve it. After that it reruns when an input changes, and asks again when the code changes. Read results with liveView:{id,panel:"python-1"}. For files, a person can run blocks with external FILE --models FOLDER --allow-execution.',
       goal: "Use inspect_canvas with goal:{plot} for a live plot's primary input, output, bounds, units, currentChecks and paged samples. All coordinates are base values. Convert a displayed value using base = displayed * scale + offset for that axis. Add target (output) and optionally near (input) for paged numerical solutions nearest to near or currentX first. Each solution includes x, y and assignment text. Check previewChecks for the nearest solution or change near to inspect another branch. No match or a gap is not proof of infeasibility. applyGoal takes plot, target and the selected solution x as near. It solves again against the staged worksheet and changes the active design input through the ordinary edit workflow. Use saveScenario with the solution text to retain an alternative instead.",
       investigations: {
         saved:

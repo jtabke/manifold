@@ -79,6 +79,8 @@ import {
   type ConservationNetworkSpec,
 } from "./conservationPorts.ts";
 import { resolveSymbolReferenceStrict } from "./systemDslSymbols.ts";
+import { parseModelDeclaration } from "./declaredModel.ts";
+import { addPythonModel } from "./pythonModel.ts";
 import { deleteSelection } from "./selectionOperations.ts";
 import { isResponseColor } from "./responsePlot.ts";
 import { createModelAnalysis } from "./modelAnalysisCommands.ts";
@@ -709,6 +711,13 @@ export function editCanvas(
         resolveBranchSearch(edit, target),
         inspect?.(),
       );
+    } else if (operation === "addPythonModel") {
+      created = addPythonModel(session, {
+        model: text(edit.model),
+        declaration: parseModelDeclaration(edit.declaration),
+        ...(edit.at === undefined ? {} : { at: at(edit.at) }),
+        scope: resolveModelScope(session, edit.scope, target),
+      }).view;
     } else if (operation === "createLiveView") {
       const scope = resolveModelScope(session, edit.scope, target);
       created = session.createLiveView(

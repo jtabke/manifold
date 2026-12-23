@@ -1287,6 +1287,42 @@ export class RegionSession {
     r.text = "View · " + view.title;
     this.apply(edit.page);
   }
+  /** Store results that an external tool computed for the present inputs. With
+   * `withLastEdit` they join the edit that called for them, so one Undo reverts both. */
+  recordExternalResults(
+    views: ReadonlyMap<string, LiveView>,
+    withLastEdit = false,
+  ): void {
+    const edit = new PageEdit(this.state);
+    for (const [id, view] of views) {
+      const region = edit.region(id);
+      if (!region?.liveView) throw Error("Choose an existing live view.");
+      validateLiveView(this.state, view, false, region.liveView);
+      region.liveView = structuredClone(view);
+    }
+    const { artifacts, scene } = this;
+    if (
+      withLastEdit &&
+      this.documentOwner.canUndo &&
+      !this.documentOwner.canRedo &&
+      !this.documentOwner.reader.preview()
+    ) {
+      this.documentOwner.undo();
+      try {
+        // A page cannot restore drawings that the last edit also changed.
+        if (sameJson(this.scene, scene)) {
+          this.apply(edit.page, true, this.past.at(-1)?.undo, artifacts);
+          this.past.splice(-2, 1);
+          return;
+        }
+      } catch {
+        // The last edit created objects, whose identities cannot be reused.
+      }
+      // Restore that edit in full; the results become a step of their own.
+      this.documentOwner.redo();
+    }
+    this.apply(edit.page, true);
+  }
   editEngineeringProblem(change: EngineeringProblemEdit) {
     const { id, problems } = planEngineeringProblemEdit(this.state, change);
     if (sameJson(problems, this.state.problems)) return id;

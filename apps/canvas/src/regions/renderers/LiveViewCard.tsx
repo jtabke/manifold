@@ -30,6 +30,9 @@ const CanvasSynthesizerCard = lazy(() =>
     default: m.CanvasSynthesizerCard,
   })),
 );
+const PythonModelCard = lazy(() =>
+  import("./PythonModelCard").then((m) => ({ default: m.PythonModelCard })),
+);
 const CanvasExternalComputeCard = lazy(() =>
   import("./CanvasExternalComputeCard").then((m) => ({
     default: m.CanvasExternalComputeCard,
@@ -83,6 +86,7 @@ import {
 import { LiveResults } from "./LiveResults";
 import { GoalSeek, type GoalDraft, type AcceptGoal } from "./GoalSeek";
 import "../styles/liveView.css";
+import { PYTHON_MODEL_ADAPTER } from "../pythonModel";
 
 type Props = {
   region?: string;
@@ -572,6 +576,23 @@ export function LiveViewCard({
           />
         </Suspense>
       );
+    if (
+      panel.kind === "external" &&
+      panel.external.adapterId === PYTHON_MODEL_ADAPTER
+    )
+      return (
+        <Suspense
+          fallback={<div className="cs-loading">Loading Python model…</div>}
+        >
+          <PythonModelCard
+            page={trialBase ?? page}
+            spec={panel.external}
+            title={panel.title ?? view.title}
+            readOnly={readOnly}
+            onTrace={readOnly ? undefined : onTrace}
+          />
+        </Suspense>
+      );
     if (panel.kind === "external")
       return (
         <Suspense
@@ -781,7 +802,12 @@ export function LiveViewCard({
                 : view.title}
           </strong>
           {singleCardKind && !draft && (
-            <span className="lv-kind-pill">{viewKinds[singleCardKind]}</span>
+            <span className="lv-kind-pill">
+              {panels[0].kind === "external" &&
+              panels[0].external.adapterId === PYTHON_MODEL_ADAPTER
+                ? "Python"
+                : viewKinds[singleCardKind]}
+            </span>
           )}
           {trialBase && !draft && (
             <span className="lv-trial">

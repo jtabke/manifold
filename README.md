@@ -107,7 +107,7 @@ Every meaningful capability on the canvas — inspecting equations, evaluating g
 
 - **On a `.manifold` file:** [Install the tools](docs/guides/agent-tools.md) and use the [CLI](docs/reference/cli.md) to inspect, edit, diff, and compute reviewable candidate files. See the [agent guide](docs/guides/agents.md) and [bundled skill](.agents/skills/manifold/SKILL.md).
 - **On a live canvas:** [Connect an MCP client](docs/guides/agent-tools.md#use-an-installed-agent-from-the-canvas) with explicit read/write grants ([MCP reference](docs/reference/mcp.md)), or use the optional built-in [canvas assistant](docs/guides/canvas.md#ask-the-canvas-assistant-experimental).
-- **On a Python model:** Keep the model in Python and run the same checks with [`check-model`](docs/reference/cli.md#python-models): what fails, what would flip the result, and what was not checked.
+- **On a Python model:** Keep the model in Python and run the same checks with [`check-model`](docs/reference/cli.md#python-models): what fails, what would flip the result, and what was not checked. Or put it on the canvas as a [live block](docs/guides/canvas.md#use-a-python-model).
 - **Headless TypeScript API:** Build custom pipelines or CI verification without a browser using the [Headless & Agent API](docs/reference/headless-api.md) and [reusable foundation](packages/foundation/README.md).
 
 > **Early prototype.** Built-in workbenches and example `.manifold` files illustrate software behavior, not certified engineering designs. Always verify assumptions, units, and margins independently.

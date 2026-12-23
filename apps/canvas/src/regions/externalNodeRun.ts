@@ -40,6 +40,18 @@ export type ExternalNodeInfo = {
   corners?: { scenario: string; label: string; state: ExternalNodeState }[];
 };
 
+/** What storing a result needs from whatever ran the node. */
+export type ExternalNodeResult = Pick<
+  ExternalComputeReceipt,
+  | "status"
+  | "diagnostics"
+  | "adapterDigest"
+  | "executedAt"
+  | "elapsedMs"
+  | "backend"
+  | "substituted"
+> & { outputs?: Readonly<Record<string, unknown>> };
+
 export type ExternalNodeRun = {
   region: string;
   panel: string;
@@ -172,11 +184,18 @@ function executionOrder(page: Page, nodes: readonly ExternalNodeInfo[]) {
 export async function executeExternalNodes(
   start: Page,
   nodes: readonly ExternalNodeInfo[],
-  execute: (request: ExternalComputeRequest) => Promise<ExternalComputeReceipt>,
+  execute: (
+    request: ExternalComputeRequest,
+    outputs: readonly string[],
+  ) => Promise<ExternalNodeResult>,
   options: {
     /** Leave results that still match their inputs and tool build. */
     skipCurrent?: boolean;
-    digestOf?: (id: string, version: string) => Promise<string | undefined>;
+    digestOf?: (
+      id: string,
+      version: string,
+      nodeOptions?: Record<string, unknown>,
+    ) => Promise<string | undefined>;
   } = {},
 ): Promise<{ runs: ExternalNodeRun[]; views: Map<string, LiveView> }> {
   let page = start;
@@ -189,6 +208,7 @@ export async function executeExternalNodes(
     const digest = await options.digestOf?.(
       node.adapterId,
       node.adapterVersion,
+      specOf(page, node).options,
     );
     const fresh = new Set<string>();
     for (const corner of corners) {
@@ -232,12 +252,15 @@ export async function executeExternalNodes(
         const q = responseQuantity(p, id)!;
         inputs[port] = { value: q.value, dimension: q.dimension };
       }
-      const receipt = await execute({
-        adapterId: spec.adapterId,
-        adapterVersion: spec.adapterVersion,
-        inputs,
-        ...(spec.options ? { options: spec.options } : {}),
-      });
+      const receipt = await execute(
+        {
+          adapterId: spec.adapterId,
+          adapterVersion: spec.adapterVersion,
+          inputs,
+          ...(spec.options ? { options: spec.options } : {}),
+        },
+        Object.keys(spec.outputBindings),
+      );
       const outputs: Record<string, number> = {};
       for (const [port, value] of Object.entries(receipt.outputs ?? {})) {
         const n =

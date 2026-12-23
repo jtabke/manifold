@@ -541,6 +541,7 @@ export function WorksheetLayer({
           (overlay === "dependencies" && root && !dependency)) &&
         !math.highlight &&
         !attention.inspected.includes(id),
+      setByTool = !!p.external?.nodes.some((n) => n.outputs.includes(id)),
       overview = distant && kind === "equation" && hasDisplay,
       distantInput =
         distant &&
@@ -549,7 +550,10 @@ export function WorksheetLayer({
         quantityLiteral(s.expression),
       distantCheck = distant && !!condition && !condition.boundary,
       displayMode = hasDisplay
-        ? (region.equationDisplay ?? (overview ? "name-value" : "full"))
+        ? // A tool sets this row, so its typed text is only a placeholder.
+          setByTool
+          ? "name-value"
+          : (region.equationDisplay ?? (overview ? "name-value" : "full"))
         : "full",
       compact = displayMode === "value" || displayMode === "name-value",
       showName =

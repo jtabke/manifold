@@ -36,6 +36,7 @@ from external_compute import (
 from external_compute import (
     list_capabilities as list_external_compute_capabilities,
 )
+from python_models import ModelError, PythonModels
 from external_compute_artifacts import (
     MAX_ARTIFACT_BYTES as EXTERNAL_COMPUTE_MAX_ARTIFACT_BYTES,
     is_valid_artifact_id,
@@ -94,6 +95,8 @@ def _is_compressible(content_type: str) -> bool:
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Small replies would otherwise wait for the client to acknowledge the headers.
+    disable_nagle_algorithm = True
 
     def _allowed_hosts_and_origins(self) -> tuple[set[str], set[str]]:
         ports = (self.server.server_port, self.server.dev_port)
@@ -334,6 +337,27 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": "External compute worker returned invalid response."}, 502)
             return
         self.send_json(data, 200)
+
+    def python_models_request(self, action: str) -> None:
+        if not self._require_local_origin():
+            return
+        models = self.server.python_models
+        if models is None:
+            self.send_json({"folder": None, "models": []} if action == "list"
+                           else {"error": "Start the canvas with --models FOLDER."},
+                           200 if action == "list" else 404)
+            return
+        try:
+            if action == "list":
+                self.send_json(models.list())
+            else:
+                self.send_json(models.evaluate(self._read_bounded_json_body(4_194_304)))
+        except ModelError as error:
+            self.send_json({"error": str(error)}, error.status)
+        except TimeoutError:
+            self.send_json({"error": "Request body deadline exceeded"}, 408)
+        except (ValueError, TypeError, RecursionError, OSError) as error:
+            self.send_json({"error": str(error)}, 400)
 
     def _require_local_origin(self) -> bool:
         host = self.headers.get("Host", "")
@@ -755,6 +779,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/dsl-sync/push":
             self.dsl_sync_request("push")
             return
+        if self.path == "/api/python-models/evaluate":
+            self.python_models_request("evaluate")
+            return
         if self.path == "/api/external-compute/execute":
             self.external_compute_request("execute")
             return
@@ -887,6 +914,9 @@ class Handler(BaseHTTPRequestHandler):
         if requested == "/api/dsl-sync/pull":
             self.dsl_sync_request("pull")
             return
+        if requested == "/api/python-models":
+            self.python_models_request("list")
+            return
         if requested == "/api/external-compute/capabilities":
             self.external_compute_request("capabilities")
             return
@@ -939,6 +969,7 @@ class CanvasServer(ThreadingHTTPServer):
         dev_port=58311,
         watch_dsl_path: Path | None = None,
         external_compute_workers: int | None = None,
+        python_models: PythonModels | None = None,
     ):
         super().__init__(address, handler)
         self.dev_port = dev_port
@@ -946,6 +977,7 @@ class CanvasServer(ThreadingHTTPServer):
             Path(watch_dsl_path).resolve() if watch_dsl_path is not None else None
         )
         self._dsl_sync_lock = threading.Lock()
+        self.python_models = python_models
         self.assistant = AssistantBridge(self.server_port, dev_port=dev_port)
         self.optimizer = OptimizerHost()
         self.sampler_slots = threading.BoundedSemaphore(4)
@@ -963,11 +995,6 @@ class CanvasServer(ThreadingHTTPServer):
         )
         self._gzip_lock = threading.Lock()
         self._gzip_cache: dict[tuple[str, int, int], bytes] = {}
-
-    def server_close(self) -> None:
-        with contextlib.suppress(Exception):
-            self.external_compute_jobs.shutdown()
-        super().server_close()
 
     def compressed_asset(self, target: Path, mtime_ns: int, size: int) -> bytes:
         key = (str(target), mtime_ns, size)
@@ -989,6 +1016,14 @@ class CanvasServer(ThreadingHTTPServer):
         bridge = getattr(self, "assistant", None)
         if bridge:
             bridge.close()
+        # A failed bind closes the server before these exist.
+        jobs = getattr(self, "external_compute_jobs", None)
+        if jobs:
+            with contextlib.suppress(Exception):
+                jobs.shutdown()
+        models = getattr(self, "python_models", None)
+        if models:
+            models.close()
         super().server_close()
 
 
@@ -1003,6 +1038,12 @@ if __name__ == "__main__":
         default=None,
         help="Opt-in local .msys/.dsl file path for live bidirectional canvas sync (env: MANIFOLD_WATCH_DSL)",
     )
+    parser.add_argument(
+        "--models",
+        type=str,
+        default=None,
+        help="Folder of Python models (NAME.model.json) that the canvas may run after you approve each one (env: MANIFOLD_MODELS)",
+    )
     args = parser.parse_args()
     if not 0 <= args.port <= 65535 or not 1 <= args.dev_port <= 65535:
         parser.error("Ports must be within 1..65535 (server port 0 selects an ephemeral port)")
@@ -1012,14 +1053,21 @@ if __name__ == "__main__":
         if raw_watch_dsl and raw_watch_dsl.strip()
         else None
     )
+    raw_models = args.models if args.models is not None else os.environ.get("MANIFOLD_MODELS")
+    models_path = Path(raw_models).expanduser().resolve() if raw_models and raw_models.strip() else None
+    if models_path and not models_path.is_dir():
+        parser.error(f"--models is not a folder: {models_path}")
     server = CanvasServer(
         ("127.0.0.1", args.port),
         dev_port=args.dev_port,
         watch_dsl_path=watch_dsl_path,
+        python_models=PythonModels(models_path) if models_path else None,
     )
     print(f"Manifold canvas: http://127.0.0.1:{server.server_port}", flush=True)
     if server.watch_dsl_path is not None:
         print(f"Live DSL watch: {server.watch_dsl_path}", flush=True)
+    if server.python_models is not None:
+        print(f"Python models: {server.python_models.root}", flush=True)
     def stop(_signal, _frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)

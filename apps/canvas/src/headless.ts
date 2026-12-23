@@ -4,6 +4,13 @@ import {
   inspectExternalNodes,
   selectExternalNodes,
 } from "./regions/externalNodeRun.ts";
+import type { ModelHost } from "./regions/declaredModel.ts";
+import {
+  PYTHON_MODEL_ADAPTER,
+  pythonModelNode,
+  runPythonModelNode,
+  type PythonModelNode,
+} from "./regions/pythonModel.ts";
 import * as f from "@manifold/foundation";
 import {
   RegionSession,
@@ -597,6 +604,11 @@ export type ExternalNodeRunOptions = Readonly<{
   transport?: "auto" | "builtin-ts" | "python";
   pythonExecutable?: string;
   timeoutMs?: number;
+  /** Finds the code for Python model blocks. The caller owns that process. */
+  pythonModel?: (node: PythonModelNode) => Promise<{
+    sha256: string;
+    evaluate: ModelHost;
+  }>;
 }>;
 
 function host(session: RegionSession, ownsSession = true) {
@@ -1260,11 +1272,23 @@ function host(session: RegionSession, ownsSession = true) {
         "INVALID_INPUT",
       );
       const documentId = session.document.id;
+      const findModel = (spec: Parameters<typeof pythonModelNode>[0]) => {
+        const node = pythonModelNode(spec);
+        if (!node) return undefined;
+        if (!options.pythonModel)
+          throw new HeadlessError(
+            "OPERATION_REJECTED",
+            `"${node.model}" is a Python model. Name the folder that holds it (CLI: --models FOLDER).`,
+          );
+        return options.pythonModel(node);
+      };
       const registry = await localAdapterRegistry({
-        adapters: chosen.map((n) => ({
-          id: n.adapterId,
-          version: n.adapterVersion,
-        })),
+        adapters: chosen
+          .filter((n) => n.adapterId !== PYTHON_MODEL_ADAPTER)
+          .map((n) => ({
+            id: n.adapterId,
+            version: n.adapterVersion,
+          })),
         transport: options.transport,
         pythonExecutable: options.pythonExecutable,
         timeoutMs: options.timeoutMs,
@@ -1272,16 +1296,22 @@ function host(session: RegionSession, ownsSession = true) {
       const run = await executeExternalNodes(
         page,
         chosen,
-        (request) =>
-          registry.execute(request, {
-            allowExecution: true,
-            ...(options.timeoutMs !== undefined
-              ? { timeoutMs: options.timeoutMs }
-              : {}),
-          }),
+        async (request, outputs) => {
+          const model = await findModel(request);
+          return model
+            ? runPythonModelNode(request, model.sha256, model.evaluate, outputs)
+            : registry.execute(request, {
+                allowExecution: true,
+                ...(options.timeoutMs !== undefined
+                  ? { timeoutMs: options.timeoutMs }
+                  : {}),
+              });
+        },
         {
           skipCurrent: options.nodes === undefined,
-          digestOf: (id, version) => registry.digestOf(id, version),
+          digestOf: async (id, version, nodeOptions) =>
+            (await findModel({ adapterId: id, options: nodeOptions }))
+              ?.sha256 ?? registry.digestOf(id, version),
         },
       );
       guard(documentId);

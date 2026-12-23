@@ -75,6 +75,7 @@ import { PngBackgroundDialog } from "../renderers/PngBackgroundDialog";
 import { RelationshipLens } from "../renderers/RelationshipLens";
 import type { PngBackground } from "../renderers/selectionPng";
 import { responseQuantity } from "../responsePlot";
+import { PYTHON_MODEL_WIDTH, addPythonModel } from "../pythonModel";
 import type { ExternalComputeNodeSpec } from "../externalCompute";
 import type { SubsystemTemplate } from "../scopedInstances";
 import { populateStarterWorkbench } from "../starterWorkbenches";
@@ -568,8 +569,10 @@ export interface RegionsOverlaysProps {
   agentPreview: Page | null | undefined;
   explorer: RegionsExplorerState | undefined;
   assistantOpen: boolean;
-  addPalette: { open: boolean; at: Point };
-  setAddPalette: Dispatch<SetStateAction<{ open: boolean; at: Point }>>;
+  addPalette: { open: boolean; at: Point; query?: string };
+  setAddPalette: Dispatch<
+    SetStateAction<{ open: boolean; at: Point; query?: string }>
+  >;
   dropQuickDesignSpace: (explicitAt?: Point) => void;
   downloadDesignBrief: () => void;
   message: string;
@@ -1229,6 +1232,7 @@ export function RegionsOverlays({
           <SpatialAddPalette
             open={addPalette.open}
             at={addPalette.at}
+            initialQuery={addPalette.query}
             onClose={() => setAddPalette((p) => ({ ...p, open: false }))}
             onImportCsv={() => csvFile.current?.click()}
             hasCsvDataset={page.regions.some((r) => !!r.data)}
@@ -1293,6 +1297,30 @@ export function RegionsOverlays({
               const res = session.write(id, text);
               setSelected(id);
               if (!res.ok) setMessage(res.error || "Check equation syntax.");
+            }}
+            onAddPythonModel={(entry) => {
+              if (!entry.declaration) {
+                setMessage(entry.error ?? "This model cannot be added.");
+                return;
+              }
+              try {
+                const pointer = canvasPoint(addPalette.at.x, addPalette.at.y);
+                const added = addPythonModel(session, {
+                  model: entry.id,
+                  declaration: entry.declaration,
+                  at: {
+                    x: pointer.x - PYTHON_MODEL_WIDTH / 2,
+                    y: pointer.y + 70,
+                  },
+                  scope: hierarchy.scope,
+                });
+                setSelected(added.view);
+                setMessage(
+                  `Added ${entry.declaration.name}. Press Run on the block to compute its results.`,
+                );
+              } catch (err) {
+                setMessage((err as Error).message);
+              }
             }}
             onAddPhysicsBlock={(templateId) => {
               try {

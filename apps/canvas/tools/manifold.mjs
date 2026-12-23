@@ -4,7 +4,7 @@ import { lstat, link, unlink, open } from "node:fs/promises";
 import { readBoundedText } from "./read-bounded.mjs";
 import { resolve, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { openPythonModel } from "./python-model.mjs";
+import { openPythonModel, pythonModelFolder } from "./python-model.mjs";
 
 const help = `Manifold agent CLI (experimental, protocolVersion 1; Node 22.18+)
 Usage: manifold <command> [workspace.json] [options]
@@ -53,7 +53,7 @@ Usage: manifold <command> [workspace.json] [options]
   model FILE --model ID [--compact]    Inspect one discovered model
   edit FILE --changes FILE --output FILE  Apply an atomic JSON edit batch
   canvas FILE [--request FILE]          Inspect canvas objects, layout, scenarios and live-canvas queries
-  external FILE [--node ID] [--allow-execution --output FILE]
+  external FILE [--node ID] [--models FOLDER] [--allow-execution --output FILE]
                                        List external compute nodes, or run them (explicit execution required)
   validate FILE [--strict]              Report content issues; strict exits 3 if any
   diff BASELINE CANDIDATE               Compare worksheet, studies, scenarios and results
@@ -151,7 +151,14 @@ function parse(args) {
       "report",
       "format",
     ],
-    external: ["node", "allow-execution", "output", "timeout-ms"],
+    external: [
+      "node",
+      "models",
+      "python",
+      "allow-execution",
+      "output",
+      "timeout-ms",
+    ],
     edit: ["changes", "output"],
     validate: ["strict"],
     diff: [],
@@ -782,8 +789,8 @@ async function main() {
       }
       case "external": {
         if (!options["allow-execution"]) {
-          if (options.output || options["timeout-ms"])
-            fail("external runs only with --allow-execution");
+          for (const name of ["output", "timeout-ms", "models", "python"])
+            if (options[name]) fail(`--${name} requires --allow-execution`);
           const nodes = workspace.externalNodes();
           data = {
             documentId: workspace.read().id,
@@ -796,13 +803,26 @@ async function main() {
           break;
         }
         if (!options.output) fail("Missing --output");
-        data = await workspace.runExternalNodes({
-          allowExecution: true,
-          ...(options.node ? { nodes: [options.node] } : {}),
-          ...(options["timeout-ms"] !== undefined
+        const timeout =
+          options["timeout-ms"] !== undefined
             ? { timeoutMs: Number(options["timeout-ms"]) }
-            : {}),
-        });
+            : {};
+        const models =
+          options.models &&
+          pythonModelFolder(options.models, {
+            ...timeout,
+            ...(options.python ? { python: options.python } : {}),
+          });
+        try {
+          data = await workspace.runExternalNodes({
+            allowExecution: true,
+            ...(options.node ? { nodes: [options.node] } : {}),
+            ...timeout,
+            ...(models ? { pythonModel: models.model } : {}),
+          });
+        } finally {
+          await models?.close();
+        }
         if (data.runs.some((r) => !["ok", "current"].includes(r.status)))
           process.exitCode = 4;
         break;

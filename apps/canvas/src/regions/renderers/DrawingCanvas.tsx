@@ -42,6 +42,7 @@ import {
   SquareFunction,
   Table2,
   ExternalLink,
+  FileCode2,
   Sparkles,
 } from "lucide-react";
 import { isCurve, MAX_SPLINE_POINTS } from "../drawingCurves";
@@ -924,6 +925,7 @@ type Controller = ReturnType<typeof useDrawingCanvas>;
 const insertActions = [
   ["canvas.write", "Equation or note", SquareFunction],
   ["palette.open", "Quick Add (Blocks, Cards… · Shift+A)", Sparkles],
+  ["python.add", "Python model…", FileCode2],
   ["data.import", "Import CSV…", Table2],
   ["view.create", "Live view", PanelsTopLeft],
   ["reference.add", "External reference…", ExternalLink],

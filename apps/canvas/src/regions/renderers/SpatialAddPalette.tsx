@@ -1,9 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   Activity,
   Box,
   Compass,
   Download,
+  FileCode2,
   GitCompareArrows,
   LayoutGrid,
   Search,
@@ -11,11 +18,16 @@ import {
   Table2,
 } from "lucide-react";
 import { PHYSICS_BLOCK_LIBRARY } from "../physicsLibrary";
+import {
+  pythonModels,
+  refreshPythonModels,
+  type PythonModelEntry,
+} from "../pythonModelRunner";
 
 export type SpatialAddAction = {
   id: string;
   label: string;
-  category: "Physics Block" | "Systems Card" | "Canvas";
+  category: "Python Model" | "Physics Block" | "Systems Card" | "Canvas";
   detail: string;
   keywords: string;
   run: () => void;
@@ -24,6 +36,7 @@ export type SpatialAddAction = {
 type Props = {
   open: boolean;
   at: { x: number; y: number };
+  initialQuery?: string;
   onClose: () => void;
   onAddEquation: (text: string) => void;
   onAddPhysicsBlock: (templateId: string) => void;
@@ -36,6 +49,7 @@ type Props = {
   onTidyCanvas: () => void;
   onExportBrief: () => void;
   onImportCsv?: () => void;
+  onAddPythonModel?: (entry: PythonModelEntry) => void;
   hasCsvDataset?: boolean;
   onCreateCsvCurve?: () => void;
 };
@@ -46,6 +60,7 @@ type Props = {
 export function SpatialAddPalette({
   open,
   at,
+  initialQuery = "",
   onClose,
   onAddEquation,
   onAddPhysicsBlock,
@@ -58,23 +73,37 @@ export function SpatialAddPalette({
   onTidyCanvas,
   onExportBrief,
   onImportCsv,
+  onAddPythonModel,
   hasCsvDataset,
   onCreateCsvCurve,
 }: Props) {
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const python = useSyncExternalStore(pythonModels.subscribe, pythonModels.get);
 
   useEffect(() => {
     if (open) {
-      setQuery("");
+      setQuery(initialQuery);
       setActiveIdx(0);
+      void refreshPythonModels();
       requestAnimationFrame(() => inputRef.current?.focus());
     }
-  }, [open]);
+  }, [open, initialQuery]);
 
   const actions = useMemo<SpatialAddAction[]>(
     () => [
+      ...(onAddPythonModel
+        ? python.models.map((m) => ({
+            id: `python:${m.id}`,
+            label: m.declaration?.name ?? m.id,
+            category: "Python Model" as const,
+            detail: m.error ?? `${m.declaration!.function}() in ${m.file}`,
+            keywords:
+              `python model ${m.id} ${m.file ?? ""} ${m.declaration?.name ?? ""}`.toLowerCase(),
+            run: () => onAddPythonModel(m),
+          }))
+        : []),
       ...PHYSICS_BLOCK_LIBRARY.map((b) => ({
         id: `block:${b.id}`,
         label: b.name,
@@ -209,6 +238,8 @@ export function SpatialAddPalette({
       onTidyCanvas,
       onExportBrief,
       onImportCsv,
+      onAddPythonModel,
+      python,
       hasCsvDataset,
       onCreateCsvCurve,
     ],
@@ -255,6 +286,7 @@ export function SpatialAddPalette({
   };
 
   const iconFor = (id: string) => {
+    if (id.startsWith("python:")) return <FileCode2 size={14} />;
     if (id.startsWith("block:")) return <Box size={14} />;
     if (id === "card:blueprint") return <Compass size={14} />;
     if (id === "card:matrix") return <Table2 size={14} />;
@@ -356,6 +388,14 @@ export function SpatialAddPalette({
           ))}
           {!filtered.length && !looksLikeEquation && (
             <div className="sap-empty">
+              {/^\s*python/i.test(query) ? (
+                <>
+                  {python.folder
+                    ? `No models in ${python.folder}. Save a function in NAME.py and describe it in NAME.model.json.`
+                    : "Start Manifold with --models and a folder of Python models to use them here."}
+                  <br />
+                </>
+              ) : null}
               No matching block or card — type an equation like{" "}
               <code>v = 25 m/s</code> and press Enter.
             </div>

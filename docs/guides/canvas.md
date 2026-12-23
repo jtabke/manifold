@@ -195,6 +195,31 @@ worksheet expressions, group compound unit suffixes explicitly, for example
 `power := 2 (V*A)`, so names such as `A` can also remain worksheet variables.
 `duration := 2 min` uses minutes, while `min(a, b)` remains the minimum function.
 
+### Use a Python model
+
+If a model already exists as a Python function, put it on the canvas as a block. The code
+stays in Python. Beside `NAME.py`, save a `NAME.model.json` that lists its inputs, limits and
+corners ([format](../reference/cli.md#python-models)). Then start the canvas with that folder:
+
+```sh
+MANIFOLD_MODELS=docs/examples/python-inverter make canvas
+```
+
+Choose **Insert → Python model…**. This adds an equation for each input, the block, and its
+results and limits. An input whose name already exists on the canvas connects to that equation.
+
+- **Nothing runs until you press Run.** The code runs with your permissions and is not
+  sandboxed, so read it first. Your approval covers that exact version of the code, until you
+  reload the page. If the file or the Python beside it changes, the block asks again.
+- **After that, results follow your edits,** in every operating corner. One Undo reverts an
+  edit and its results.
+- **What would change this?** shows how far each input or result can move before a limit fails.
+- A result is shown only for the inputs it was computed from. If the function fails or has not
+  run, its results are unavailable and its limits do not pass.
+
+The solver cannot change inputs that feed a Python block, and dragging a value updates its
+results only when you let go.
+
 ## Configure the workspace
 
 **View** in the document header is always available, even when the toolbar is hidden.

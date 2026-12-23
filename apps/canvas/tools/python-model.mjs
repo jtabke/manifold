@@ -2,11 +2,68 @@
  * user's approval: this executes their file with their permissions. */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir, realpath } from "node:fs/promises";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 const WORKER = fileURLToPath(new URL("./model_worker.py", import.meta.url));
+
+/** Identity of a model's code: its file and the Python beside it, which it can
+ * import. `_digest` in python_models.py must give the same value. */
+export async function modelDigest(file, functionName) {
+  const folder = dirname(file);
+  const digest = createHash("sha256").update(
+    `${basename(file)}\0${functionName}\0`,
+  );
+  const entries = await readdir(folder, { withFileTypes: true });
+  for (const { name } of entries
+    .filter((e) => e.name.endsWith(".py") && !e.isDirectory())
+    .sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const data = await readFile(join(folder, name));
+    digest.update(`${name}\0${data.length}\0`).update(data);
+  }
+  return digest.digest("hex");
+}
+
+/** Models that saved canvas blocks may use, from one folder the user named. */
+export function pythonModelFolder(folder, options = {}) {
+  const open = new Map();
+  return {
+    async model({ model, file, function: functionName }) {
+      const root = await realpath(resolve(folder));
+      const path = await realpath(resolve(root, dirname(model), file)).catch(
+        () => {
+          throw Error(`${file} for the block "${model}" is not in ${root}.`);
+        },
+      );
+      if (!path.startsWith(root + sep) || !path.endsWith(".py"))
+        throw Error(`${file} is outside ${root}.`);
+      const key = `${path}\0${functionName}`;
+      if (!open.has(key))
+        open.set(key, {
+          sha256: await modelDigest(path, functionName),
+          running: undefined,
+        });
+      const entry = open.get(key);
+      return {
+        sha256: entry.sha256,
+        async evaluate(calls) {
+          entry.running ??= openPythonModel({
+            ...options,
+            file: path,
+            functionName,
+          });
+          return (await entry.running).evaluate(calls);
+        },
+      };
+    },
+    async close() {
+      for (const { running } of open.values())
+        (await running?.catch(() => undefined))?.close();
+    },
+  };
+}
 
 export async function openPythonModel({
   file,
