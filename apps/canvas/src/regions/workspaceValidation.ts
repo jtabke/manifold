@@ -28,7 +28,9 @@ import { csvChart } from "./csvVisualization.ts";
 import { readCsv } from "./dataSources.ts";
 import { validateModels } from "./models.ts";
 import { validateSizingClosures } from "./sizingClosure.ts";
+import { validateConservationNetworks } from "./conservationPorts.ts";
 import { validateExternalReference } from "./externalReference.ts";
+import { isValidQuantitySpec } from "./quantityRoles.ts";
 import { MAX_PAGE_REGIONS } from "./resultSnapshot.ts";
 import type { Page, Plot, Point } from "./document.ts";
 import type { Artifact, ArtifactPresentation } from "./artifactSampling.ts";
@@ -147,6 +149,7 @@ export function validateWorkspaceData(
         (r.requirement === undefined || typeof r.requirement === "boolean") &&
         (r.interfaceHidden === undefined ||
           typeof r.interfaceHidden === "boolean") &&
+        (r.quantity === undefined || isValidQuantitySpec(r.quantity)) &&
         (r.equationDisplay === undefined ||
           isEquationDisplayMode(r.equationDisplay)) &&
         (r.numberFormat === undefined || isNumberFormat(r.numberFormat)) &&
@@ -396,6 +399,7 @@ export function validateWorkspaceData(
     if (plot.study !== undefined) validatePlotStudy(p, plot, plot.study, true);
   validateEngineeringProblems(p, id);
   if (p.closures !== undefined) validateSizingClosures(p, p.closures, id);
+  if (p.networks !== undefined) validateConservationNetworks(p, p.networks);
   for (const problem of p.problems ?? [])
     if (problem.investigations !== undefined)
       validateSavedInvestigations(problem.id, problem.investigations);

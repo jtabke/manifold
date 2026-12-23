@@ -1,7 +1,7 @@
 /** Canonical, deterministic exporter from a Manifold Page to Declarative System DSL. */
 import type { CatalogSynthesizerSpec } from "./catalogSynthesizer.ts";
 import { readCsv } from "./dataSources.ts";
-import type { Page, Point, Region } from "./document.ts";
+import type { Page, Point, QuantitySpec, Region } from "./document.ts";
 import type { ExternalComputeNodeSpec } from "./externalCompute.ts";
 import type { MissionProfileSpec } from "./missionProfile.ts";
 import { modelContents, modelParent, type NestedModel } from "./models.ts";
@@ -17,6 +17,7 @@ import {
   stripAssignmentLhs,
   uniqueSlug,
 } from "./systemDslParser.ts";
+import { formatNetworkDsl } from "./systemDslNetwork.ts";
 import { effective, project } from "./worksheetProjection.ts";
 
 export type ExportDslOptions = {
@@ -124,9 +125,19 @@ function formatAnnotations(
   id: string | undefined,
   at: Point | undefined,
   options: ExportDslOptions,
+  quantity?: QuantitySpec,
 ): string {
   const parts: string[] = [];
   if (unit) parts.push(`@unit(${unit})`);
+  if (quantity?.role) parts.push(`@role(${quantity.role})`);
+  if (quantity?.low !== undefined || quantity?.high !== undefined) {
+    const lo = quantity.low !== undefined ? formatDslNum(quantity.low) : "*";
+    const hi = quantity.high !== undefined ? formatDslNum(quantity.high) : "*";
+    parts.push(`@bounds(${lo}, ${hi})`);
+  }
+  if (quantity?.changeCost !== undefined) {
+    parts.push(`@cost(${formatDslNum(quantity.changeCost)})`);
+  }
   if (options.includeIds && id) parts.push(`@id(${id})`);
   if (options.includeLayout && at) {
     parts.push(`@at(${Math.round(at.x)}, ${Math.round(at.y)})`);
@@ -262,11 +273,23 @@ export function exportPageToDsl(
       lines.push("");
     }
     for (const r of inputs) {
-      const ann = formatAnnotations(r.displayUnit, r.id, pos[r.id], options);
+      const ann = formatAnnotations(
+        r.displayUnit,
+        r.id,
+        pos[r.id],
+        options,
+        r.quantity,
+      );
       lines.push(`${indent}input ${normalizeMathText(r.text)}${ann}`);
     }
     for (const r of orderedEqs) {
-      const ann = formatAnnotations(r.displayUnit, r.id, pos[r.id], options);
+      const ann = formatAnnotations(
+        r.displayUnit,
+        r.id,
+        pos[r.id],
+        options,
+        r.quantity,
+      );
       lines.push(`${indent}eq ${normalizeMathText(r.text)}${ann}`);
     }
     for (const r of checks) {
@@ -474,6 +497,14 @@ export function exportPageToDsl(
         "}",
       ].join("\n"),
     );
+  }
+
+  // Persisted conservation networks (`page.networks`)
+  const networks = [...(page.networks ?? [])].sort((a, b) =>
+    a.id.localeCompare(b.id),
+  );
+  for (const net of networks) {
+    sections.push(formatNetworkDsl(net, atSymbolRef));
   }
 
   // Embedded CSV catalogs (`region.data`)

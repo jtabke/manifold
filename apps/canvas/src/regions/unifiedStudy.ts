@@ -44,6 +44,10 @@ import {
   compileAndSolveConservationNetwork,
   type ConservationNetworkSolution,
 } from "./conservationPorts.ts";
+import {
+  analyzeModelConsistency,
+  type ModelConsistencyReport,
+} from "./modelConsistency.ts";
 import type { Page } from "./document.ts";
 import { solveJointSystem, type JointSolveResult } from "./jointSolver.ts";
 import type { NestedModel } from "./models.ts";
@@ -287,6 +291,8 @@ export type UnifiedStudyResult = {
   topologies?: TopologySynthesisResult;
   assimilate?: BayesianAssimilationResult;
   conservation?: ConservationNetworkSolution;
+  networks?: ConservationNetworkSolution[];
+  consistency?: ModelConsistencyReport;
 };
 
 /** Build a fast compiled multi-output evaluator (falling back to studySolver + sizing closures). */
@@ -1133,7 +1139,8 @@ export function runUnifiedStudy(
     request.radar !== undefined ||
     request.topologies !== undefined ||
     request.assimilate !== undefined ||
-    request.conservation !== undefined;
+    request.conservation !== undefined ||
+    request.consistency !== undefined;
 
   const effectiveGates = anySpecified ? request.gates : true;
   const operations: UnifiedStudyOperation[] = [];
@@ -1223,11 +1230,37 @@ export function runUnifiedStudy(
       validateAssimilateRequest(page, request.assimilate),
     );
   }
-  if (request.conservation !== undefined) {
+  if (request.conservation !== undefined && request.conservation !== false) {
     operations.push("conservation");
-    result.conservation = compileAndSolveConservationNetwork(
-      validateConservationRequest(request.conservation),
-    );
+    if (request.conservation === true) {
+      const solved = (page.networks ?? []).map((net) =>
+        compileAndSolveConservationNetwork(net, undefined, { page }),
+      );
+      result.networks = solved;
+      if (solved.length > 0) result.conservation = solved[0];
+    } else {
+      result.conservation = compileAndSolveConservationNetwork(
+        validateConservationRequest(request.conservation),
+        undefined,
+        { page },
+      );
+    }
+  }
+  if (request.consistency !== undefined && request.consistency !== false) {
+    operations.push("consistency");
+    const opts =
+      typeof request.consistency === "object" ? request.consistency : {};
+    result.consistency = analyzeModelConsistency(page, opts);
+  } else if (effectiveGates !== undefined && effectiveGates !== false) {
+    const report = analyzeModelConsistency(page, {
+      allScenarios:
+        typeof effectiveGates === "object"
+          ? effectiveGates.allScenarios
+          : undefined,
+    });
+    if (!report.ok) {
+      result.consistency = report;
+    }
   }
 
   return result;

@@ -10,6 +10,12 @@ import { compileDagKernel } from "./compiledKernel.ts";
 import { readCsv } from "./dataSources.ts";
 import type { Page } from "./document.ts";
 import { canVaryInput } from "./exploration.ts";
+import {
+  effectiveQuantityRole,
+  isRoleSolverAdjustable,
+  regionByIdMap,
+  resolveQuantityBounds,
+} from "./quantityRoles.ts";
 import { responseQuantity } from "./responsePlot.ts";
 import {
   compileSizingClosures,
@@ -455,23 +461,40 @@ export function evaluateCatalogSynthesizer(
     }
   }
 
+  const byId = regionByIdMap(page);
   const discreteIdSet = new Set<string>(
     spec.catalogs.flatMap((c) => Object.values(c.columnBindings)),
   );
   const contDefs = (spec.continuousInputIds ?? [])
-    .filter((id) => !discreteIdSet.has(id) && canVaryInput(page, p, id))
+    .filter((id) => {
+      if (discreteIdSet.has(id) || !canVaryInput(page, p, id)) return false;
+      const role = effectiveQuantityRole(byId.get(id));
+      return isRoleSolverAdjustable(role);
+    })
     .map((id) => {
       const st = p.statements.get(id)!;
       const q = responseQuantity(p, id)!;
       const u = worksheetInputUnit(st, q);
       const base = q.value;
+      const scale = Math.max(Math.abs(base), 1e-6);
+      const bounds = resolveQuantityBounds(byId.get(id), base, scale, 3.0);
       const positive = base > 0;
       return {
         id,
         name: st.name,
         base,
-        lo: positive ? base * 0.25 : base - Math.max(1, Math.abs(base) * 2),
-        hi: positive ? base * 3.0 : base + Math.max(1, Math.abs(base) * 2),
+        lo:
+          bounds.source === "quantity"
+            ? bounds.lo
+            : positive
+              ? base * 0.25
+              : base - Math.max(1, Math.abs(base) * 2),
+        hi:
+          bounds.source === "quantity"
+            ? bounds.hi
+            : positive
+              ? base * 3.0
+              : base + Math.max(1, Math.abs(base) * 2),
         unit: u.label && u.label !== "1" ? u.label : "",
         fromBase: u.fromBase,
         qty: q,
@@ -855,8 +878,13 @@ export function buildDefaultSynthesizerSpec(
     ) ?? equations.at(-1);
   if (!objectiveRegion) return null;
 
+  const byIdSuggest = regionByIdMap(page);
   const continuousInputIds = ancestors(p, objectiveRegion.id)
-    .filter((id) => !boundDiscrete.has(id) && canVaryInput(page, p, id))
+    .filter((id) => {
+      if (boundDiscrete.has(id) || !canVaryInput(page, p, id)) return false;
+      const role = effectiveQuantityRole(byIdSuggest.get(id));
+      return isRoleSolverAdjustable(role);
+    })
     .slice(0, 2);
 
   return {

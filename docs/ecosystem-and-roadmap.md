@@ -186,7 +186,14 @@ mechanical checks do not replace the unfamiliar-engineer study described above.
 The earlier model viewport regression is covered by the passing current browser suite.
 See current source-identified evidence (local-only report) for the
 verified scope and the archive (local-only report) for historical failures and checkpoints.
-The unfamiliar-engineer study remains pending.
+The unfamiliar-engineer study remains pending; once 3–5 sessions are logged via the
+[blank-canvas usability study kit](guides/usability-study-kit.md), score the cohort with
+`node scripts/score_usability_study.mjs`. On the agent side, progressive capability
+discovery (`capabilities --compact` ~5 KB plus `--topic` / `--operation` drill-down)
+and an open-ended multi-domain design acceptance scenario
+(`apps/canvas/tests/fixtures/agent-open-design/task.md` verified by
+`apps/canvas/tools/verify-agent-open-design.mjs`) extend the prescriptive spring,
+conduction, and recovery checks.
 
 ### Command interface experiment
 

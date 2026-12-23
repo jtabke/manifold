@@ -19,8 +19,10 @@ Security posture:
 from __future__ import annotations
 
 import csv
+import importlib.util
 import io
 import math
+import os
 import re
 import shutil
 import statistics
@@ -31,13 +33,35 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-MAX_VECTOR_LENGTH = 4096
+MAX_VECTOR_LENGTH = 65_536
 MAX_SCALAR_MAGNITUDE = 1e100
 
 AdapterHandler = Callable[
-    [dict[str, float | list[float]], dict[str, Any]],
-    tuple[dict[str, float | list[float]], list[str]] | dict[str, float | list[float]],
+    [dict[str, Any], dict[str, Any]],
+    tuple[dict[str, Any], list[str]] | dict[str, Any],
 ]
+
+
+def _load_artifact_store_class() -> Any:
+    existing = sys.modules.get("external_compute_artifacts")
+    if existing is not None:
+        return existing.ArtifactStore
+    path = Path(__file__).resolve().with_name("external_compute_artifacts.py")
+    spec = importlib.util.spec_from_file_location("external_compute_artifacts", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load artifact store from {path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["external_compute_artifacts"] = mod
+    spec.loader.exec_module(mod)
+    return mod.ArtifactStore
+
+
+def _get_artifact_store() -> Any:
+    store_cls = _load_artifact_store_class()
+    env_dir = os.environ.get("MANIFOLD_EXTERNAL_ARTIFACT_DIR")
+    if env_dir:
+        return store_cls(Path(env_dir))
+    return store_cls()
 
 
 class ExternalComputeError(ValueError):
@@ -1760,6 +1784,133 @@ def _adapter_catalog_normalize(
     )
 
 
+def _adapter_fea_plate_2d(
+    inputs: dict[str, Any], options: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """Steady-state 2D thermal conduction finite-difference plate solver (SOR).
+
+    Solves k * (d2T/dx2 + d2T/dy2) + q''' = 0 with Dirichlet edges at t_edge
+    and a centered hotspot dissipating `power`, returning scalar summaries,
+    a content-addressed 2D `field` artifact, and a VTK ASCII `file` artifact.
+    """
+    length = float(inputs["length"])
+    width = float(inputs["width"])
+    thickness = float(inputs["thickness"])
+    power = float(inputs["power"])
+    k = float(inputs["k"])
+    t_edge = float(inputs.get("t_edge", 298.15))
+
+    raw_nx = options.get("nx", 21)
+    raw_ny = options.get("ny", 21)
+    if type(raw_nx) is not int or not 7 <= raw_nx <= 81:
+        raise ExternalComputeError(
+            "fea.plate_2d option 'nx' must be an integer within [7, 81]",
+            status="rejected",
+        )
+    if type(raw_ny) is not int or not 7 <= raw_ny <= 81:
+        raise ExternalComputeError(
+            "fea.plate_2d option 'ny' must be an integer within [7, 81]",
+            status="rejected",
+        )
+    nx = raw_nx
+    ny = raw_ny
+    dx = length / (nx - 1)
+    dy = width / (ny - 1)
+    inv_dx2 = 1.0 / (dx * dx)
+    inv_dy2 = 1.0 / (dy * dy)
+    denom = 2.0 * (inv_dx2 + inv_dy2)
+
+    # Distribute hotspot heat over central 3x3 interior patch
+    cx = nx // 2
+    cy = ny // 2
+    patch_cells = [
+        (j, i)
+        for j in range(max(1, cy - 1), min(ny - 1, cy + 2))
+        for i in range(max(1, cx - 1), min(nx - 1, cx + 2))
+    ]
+    q_vol = power / (len(patch_cells) * dx * dy * thickness)
+    src = [[0.0] * nx for _ in range(ny)]
+    for j, i in patch_cells:
+        src[j][i] = q_vol / k
+
+    grid = [[t_edge] * nx for _ in range(ny)]
+    omega = 1.65
+    max_iter = 1500
+    tol = 1e-8
+    iters = 0
+    max_diff = 0.0
+    for it in range(1, max_iter + 1):
+        iters = it
+        max_diff = 0.0
+        for j in range(1, ny - 1):
+            row = grid[j]
+            row_up = grid[j - 1]
+            row_dn = grid[j + 1]
+            src_row = src[j]
+            for i in range(1, nx - 1):
+                gs = (
+                    (row[i - 1] + row[i + 1]) * inv_dx2
+                    + (row_up[i] + row_dn[i]) * inv_dy2
+                    + src_row[i]
+                ) / denom
+                new_val = row[i] + omega * (gs - row[i])
+                diff = abs(new_val - row[i])
+                if diff > max_diff:
+                    max_diff = diff
+                row[i] = new_val
+        if max_diff < tol:
+            break
+
+    flat: list[float] = [val for row in grid for val in row]
+    t_max = max(flat)
+    t_mean = sum(flat) / len(flat)
+    r_th_eff = (t_max - t_edge) / power
+
+    # Generate standard VTK Legacy Structured Points ASCII file
+    vtk_lines = [
+        "# vtk DataFile Version 3.0",
+        "Manifold 2D Thermal Plate FEA",
+        "ASCII",
+        "DATASET STRUCTURED_POINTS",
+        f"DIMENSIONS {nx} {ny} 1",
+        "ORIGIN 0.0 0.0 0.0",
+        f"SPACING {dx:.8g} {dy:.8g} {thickness:.8g}",
+        f"POINT_DATA {nx * ny}",
+        "SCALARS temperature_K double 1",
+        "LOOKUP_TABLE default",
+    ]
+    vtk_lines.extend(f"{val:.6f}" for val in flat)
+    vtk_bytes = ("\n".join(vtk_lines) + "\n").encode("utf-8")
+
+    store = _get_artifact_store()
+    field_ref = store.put_field(
+        flat,
+        shape=[ny, nx],
+        unit="K",
+        filename="plate_2d_temperature.f64.bin",
+    )
+    file_ref = store.put_bytes(
+        vtk_bytes,
+        filename="plate_2d.vtk",
+        media_type="text/plain",
+    )
+
+    diagnostics = [
+        f"Converged 2D {nx}x{ny} FD Poisson plate in {iters} SOR iterations (max_diff={max_diff:.2e} K)",
+        f"Peak T={t_max:.2f} K, Mean T={t_mean:.2f} K, R_th_eff={r_th_eff:.4f} K/W",
+    ]
+    return (
+        {
+            "t_max": t_max,
+            "t_mean": t_mean,
+            "r_th_eff": r_th_eff,
+            "temperature_field": field_ref,
+            "mesh_vtk": file_ref,
+        },
+        diagnostics,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Built-in adapter specs & registration entrypoint
 # ---------------------------------------------------------------------------
@@ -2439,12 +2590,102 @@ BUILTIN_ADAPTERS: tuple[tuple[dict[str, Any], AdapterHandler], ...] = (
         },
         _adapter_catalog_normalize,
     ),
+    (
+        {
+            "id": "fea.plate_2d",
+            "version": "1.0.0",
+            "label": "2D Thermal Plate FEA (Field + VTK File)",
+            "description": (
+                "Steady-state 2D finite-difference thermal conduction plate solver with "
+                "center hotspot load. Outputs scalar peak/mean temperatures, effective "
+                "thermal resistance, a 2D temperature field artifact, and a VTK mesh file."
+            ),
+            "deterministic": True,
+            "timeoutMs": 60_000,
+            "inputs": [
+                {
+                    "name": "length",
+                    "unit": "m",
+                    "min": 0.005,
+                    "max": 10.0,
+                    "description": "Plate X length",
+                },
+                {
+                    "name": "width",
+                    "unit": "m",
+                    "min": 0.005,
+                    "max": 10.0,
+                    "description": "Plate Y width",
+                },
+                {
+                    "name": "thickness",
+                    "unit": "m",
+                    "min": 1e-4,
+                    "max": 1.0,
+                    "description": "Plate thickness",
+                },
+                {
+                    "name": "power",
+                    "unit": "W",
+                    "min": 1e-6,
+                    "max": 1e7,
+                    "description": "Center hotspot heat dissipation",
+                },
+                {
+                    "name": "k",
+                    "unit": "W/(m*K)",
+                    "min": 0.01,
+                    "max": 5000.0,
+                    "description": "Thermal conductivity",
+                },
+                {
+                    "name": "t_edge",
+                    "unit": "K",
+                    "min": 1.0,
+                    "max": 5000.0,
+                    "optional": True,
+                    "default": 298.15,
+                    "description": "Dirichlet boundary temperature at plate edges",
+                },
+            ],
+            "outputs": [
+                {
+                    "name": "t_max",
+                    "unit": "K",
+                    "description": "Peak hotspot temperature",
+                },
+                {
+                    "name": "t_mean",
+                    "unit": "K",
+                    "description": "Mean plate temperature",
+                },
+                {
+                    "name": "r_th_eff",
+                    "unit": "K/W",
+                    "description": "Effective peak-to-edge thermal resistance",
+                },
+                {
+                    "name": "temperature_field",
+                    "unit": "K",
+                    "kind": "field",
+                    "description": "Full 2D finite-difference temperature field artifact",
+                },
+                {
+                    "name": "mesh_vtk",
+                    "unit": "1",
+                    "kind": "file",
+                    "description": "Legacy VTK structured points temperature mesh artifact",
+                },
+            ],
+        },
+        _adapter_fea_plate_2d,
+    ),
 )
 
 
 def register_builtin_adapters(
     register_fn: Callable[..., str],
 ) -> None:
-    """Register all 8 sanctioned built-in adapters into the active registry."""
+    """Register all 9 sanctioned built-in adapters into the active registry."""
     for spec, handler in BUILTIN_ADAPTERS:
         register_fn(spec, handler, overwrite=True)

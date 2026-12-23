@@ -35,6 +35,7 @@ import {
   type ExternalComputeReceipt,
   type ExternalComputeValue,
 } from "./externalCompute.ts";
+import { isRoleSolverAdjustable } from "./quantityRoles.ts";
 import { responseQuantity } from "./responsePlot.ts";
 import {
   PRIMES,
@@ -90,10 +91,10 @@ export type MultiFidelityGoal = "minimize" | "maximize";
 export type MultiFidelityDesignInput = Readonly<{
   /** Design variable key (Direct mode) or Manifold symbol ref / region ID (Page mode). */
   id: string;
-  /** Lower bound (SI units in Page mode). */
-  min: number;
-  /** Upper bound (SI units in Page mode). */
-  max: number;
+  /** Lower bound (SI units in Page mode; optional when stored in region.quantity.low). */
+  min?: number;
+  /** Upper bound (SI units in Page mode; optional when stored in region.quantity.high). */
+  max?: number;
   /** Optional starting value (defaults to worksheet value in Page mode, else box midpoint). */
   initial?: number;
 }>;
@@ -206,6 +207,8 @@ export type PageMultiFidelityRequest = MultiFidelityBaseOptions &
     includeTransient?: boolean;
     /** Evaluate L0 constraints across all saved page scenarios (defaults to false). */
     allScenarios?: boolean;
+    /** Override persisted quantity role locks on design inputs (defaults to false). */
+    allowNonDecisionInputs?: boolean;
     evaluateL0?: undefined;
     evaluateL2?: undefined;
   }>;
@@ -1031,6 +1034,31 @@ async function createPageMultiFidelityBridge(
 
   for (const inp of designInputs) {
     const rid = resolveSymbolReferenceStrict(page, inp.id);
+    const region = page.regions.find((r) => r.id === rid);
+    if (!request.allowNonDecisionInputs) {
+      const explicitRole =
+        region?.quantity?.role ??
+        (region?.requirement === true ? "requirement" : undefined);
+      if (explicitRole !== undefined && !isRoleSolverAdjustable(explicitRole)) {
+        const name = projection.statements.get(rid)?.name ?? inp.id;
+        throw new Error(
+          `Multi-fidelity optimizer cannot vary "${name}" (${rid}) because its role is "${explicitRole}". Change its role to "decision" or pass allowNonDecisionInputs: true to override.`,
+        );
+      }
+    }
+    const lo = inp.min ?? region?.quantity?.low;
+    const hi = inp.max ?? region?.quantity?.high;
+    if (
+      lo === undefined ||
+      hi === undefined ||
+      !Number.isFinite(lo) ||
+      !Number.isFinite(hi) ||
+      lo >= hi
+    ) {
+      throw new Error(
+        `Design input "${inp.id}" must have finite bounds with min < max (explicit or stored in region.quantity).`,
+      );
+    }
     inputRegionIds.push(rid);
     inputIdToRegion.set(inp.id, rid);
     sweptIds.add(rid);
@@ -1040,8 +1068,8 @@ async function createPageMultiFidelityBridge(
         ? inp.initial
         : baseQ && Number.isFinite(baseQ.value)
           ? baseQ.value
-          : 0.5 * (inp.min + inp.max);
-    initialVector.push(clamp(rawInit, inp.min, inp.max));
+          : 0.5 * (lo + hi);
+    initialVector.push(clamp(rawInit, lo, hi));
   }
 
   // Resolve inputMap entries (worksheet region refs vs static values)
@@ -1373,16 +1401,26 @@ export async function runMultiFidelityOptimization(
       throw new Error(`Duplicate design input id "${inp.id}".`);
     }
     seenIds.add(inp.id);
+    let minVal = inp.min;
+    let maxVal = inp.max;
+    if (request.page && (minVal === undefined || maxVal === undefined)) {
+      const rid = resolveSymbolReferenceStrict(request.page, inp.id);
+      const reg = request.page.regions.find((r) => r.id === rid);
+      if (minVal === undefined) minVal = reg?.quantity?.low;
+      if (maxVal === undefined) maxVal = reg?.quantity?.high;
+    }
     if (
-      !Number.isFinite(inp.min) ||
-      !Number.isFinite(inp.max) ||
-      inp.min >= inp.max
+      minVal === undefined ||
+      maxVal === undefined ||
+      !Number.isFinite(minVal) ||
+      !Number.isFinite(maxVal) ||
+      minVal >= maxVal
     ) {
       throw new Error(
         `Design input "${inp.id}" must have finite bounds with min < max.`,
       );
     }
-    bounds.push({ min: inp.min, max: inp.max });
+    bounds.push({ min: minVal, max: maxVal });
   }
 
   const goal: MultiFidelityGoal = request.goal ?? "minimize";
@@ -1451,10 +1489,10 @@ export async function runMultiFidelityOptimization(
     evalL2Raw = bridge.evalL2;
     pageReceipts = bridge.receipts;
   } else {
-    initialX = request.designInputs.map((inp) =>
+    initialX = request.designInputs.map((inp, i) =>
       inp.initial !== undefined
-        ? clamp(inp.initial, inp.min, inp.max)
-        : 0.5 * (inp.min + inp.max),
+        ? clamp(inp.initial, bounds[i]!.min, bounds[i]!.max)
+        : 0.5 * (bounds[i]!.min + bounds[i]!.max),
     );
     evalL0Raw = (x) =>
       parseDirectOutput(request.evaluateL0(toInputMap(x)), "evaluateL0");

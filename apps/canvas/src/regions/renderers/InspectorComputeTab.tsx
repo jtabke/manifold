@@ -12,14 +12,19 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { Page } from "../document";
-import type {
-  ExternalAdapterSpec,
-  ExternalComputeNodeSpec,
-  ExternalPortSpec,
-  ExternalRawValue,
+import {
+  isExternalFieldValue,
+  isExternalFileValue,
+  type ExternalAdapterSpec,
+  type ExternalComputeNodeSpec,
+  type ExternalFieldValue,
+  type ExternalFileValue,
+  type ExternalPortSpec,
+  type ExternalRawValue,
 } from "../externalCompute";
 import {
   executeExternalCompute,
+  externalArtifactDownloadUrl,
   fetchExternalComputeCapabilities,
   type ExternalComputeServerResponse,
   type ExternalComputeSource,
@@ -39,9 +44,11 @@ type Props = {
 type NormalizedOutput = {
   name: string;
   unit: string;
-  kind: "scalar" | "vector";
+  kind: "scalar" | "vector" | "file" | "field";
   scalarValue?: number;
   vectorValue?: readonly number[];
+  fileValue?: ExternalFileValue;
+  fieldValue?: ExternalFieldValue;
   description?: string;
 };
 
@@ -145,6 +152,14 @@ function defaultInputString(adapterId: string, port: ExternalPortSpec): string {
     if (port.name === "scale") return "1";
     if (port.name === "offset") return "0";
   }
+  if (adapterId === "fea.plate_2d") {
+    if (port.name === "length") return "0.1";
+    if (port.name === "width") return "0.1";
+    if (port.name === "thickness") return "0.005";
+    if (port.name === "power") return "50";
+    if (port.name === "k") return "205";
+    if (port.name === "t_edge") return "298.15";
+  }
   if (port.optional) return "";
   if (port.kind === "vector") return "0, 1";
   if (port.min !== undefined && port.min > 0) return String(port.min);
@@ -176,7 +191,24 @@ function normalizeResponseOutputs(
   for (const port of spec.outputs) {
     const val = rawOut[port.name];
     if (val === undefined) continue;
-    if (port.kind === "vector" || Array.isArray(val)) {
+    if (isExternalFileValue(val)) {
+      rows.push({
+        name: port.name,
+        unit: port.unit,
+        kind: "file",
+        fileValue: val,
+        description: port.description,
+      });
+    } else if (isExternalFieldValue(val)) {
+      rows.push({
+        name: port.name,
+        unit: val.unit || port.unit,
+        kind: "field",
+        fieldValue: val,
+        scalarValue: val.summary.max,
+        description: port.description,
+      });
+    } else if (port.kind === "vector" || Array.isArray(val)) {
       if (Array.isArray(val)) {
         rows.push({
           name: port.name,
@@ -779,6 +811,26 @@ export function InspectorComputeTab({
                                   ? ` ${out.unit}`
                                   : ""}
                               </b>
+                            ) : out.kind === "field" && out.fieldValue ? (
+                              <b>
+                                [{out.fieldValue.shape.join("×")}] max{" "}
+                                {formatCompactNumber(
+                                  out.fieldValue.summary.max,
+                                )}{" "}
+                                {out.unit && out.unit !== "1" ? out.unit : ""}
+                              </b>
+                            ) : out.kind === "file" && out.fileValue ? (
+                              <a
+                                href={externalArtifactDownloadUrl(
+                                  out.fileValue.artifactId,
+                                )}
+                                download={out.fileValue.filename}
+                                style={{ color: "var(--canvas-accent)" }}
+                              >
+                                {out.fileValue.filename} (
+                                {(out.fileValue.sizeBytes / 1024).toFixed(1)}{" "}
+                                KB)
+                              </a>
                             ) : (
                               <b>
                                 [{out.vectorValue?.length ?? 0} pts]

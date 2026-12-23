@@ -7,7 +7,7 @@
 import { unitLabel, type Quantity } from "../notebook/math.ts";
 import { compileDagKernel } from "./compiledKernel.ts";
 import type { Page } from "./document.ts";
-import { canVaryInput } from "./exploration.ts";
+import { resolveSolverDecisionVariables } from "./quantityRoles.ts";
 import { responseQuantity } from "./responsePlot.ts";
 import {
   compileSizingClosures,
@@ -30,12 +30,7 @@ import {
   type UncertaintyPropagationResult,
 } from "./uncertaintyCore.ts";
 import { createUnifiedEvaluator } from "./unifiedSystem.ts";
-import { worksheetInputUnit } from "./worksheetInputUnit.ts";
-import {
-  ancestors,
-  project,
-  worksheetProjection,
-} from "./worksheetProjection.ts";
+import { project, worksheetProjection } from "./worksheetProjection.ts";
 
 // ============================================================================
 // Public RBDO Types
@@ -97,7 +92,11 @@ export type RbdoMonteCarloSummary = {
 };
 
 export type RbdoResult = {
-  status: "already-reliable" | "solved" | "infeasible";
+  status:
+    | "already-reliable"
+    | "solved"
+    | "proven-infeasible"
+    | "no-solution-found";
   solved: boolean;
   iterations: number;
   elapsedMs: number;
@@ -306,101 +305,36 @@ export function solveReliableDesign(
     }
   }
 
-  // Discover design variables
+  // Discover design variables respecting persisted quantity roles, stored bounds, and change costs
   const includeGeometry = request.includeGeometry !== false;
   const includeTransient = request.includeTransient !== false;
   const allScenarios = request.allScenarios !== false;
 
-  let chosenIds: string[];
-  if (request.designInputs && request.designInputs.length > 0) {
-    chosenIds = [
-      ...new Set(
-        request.designInputs.map((ref) =>
-          resolveSymbolReferenceStrict(page, ref),
-        ),
-      ),
-    ].slice(0, 32);
-    for (const id of chosenIds) {
-      if (!canVaryInput(page, p, id)) {
-        throw Error(`RBDO design input (${id}) must be an editable quantity.`);
-      }
-    }
-  } else {
-    const cornerOverrides = new Set<string>();
-    if (allScenarios && page.contexts.length > 1) {
-      for (const ctx of page.contexts) {
-        if (ctx.id === "original") continue;
-        for (const k of Object.keys(ctx.overrides)) cornerOverrides.add(k);
-      }
-    }
-    const prelim = createUnifiedEvaluator(page, {
-      includeGeometry,
-      includeTransient,
-      allScenarios,
-    });
-    const candidateSet = new Set<string>();
-    if (objectiveId) {
-      candidateSet.add(objectiveId);
-      for (const a of ancestors(p, objectiveId)) candidateSet.add(a);
-    }
-    for (const r of page.regions) {
-      if (p.kinds[r.id] !== "constraint" || p.errors.has(r.id)) continue;
-      const st = p.statements.get(r.id);
-      const subjId = st
-        ? (p.bindings[r.id]?.[st.name] ?? p.sources[st.name]?.[0])
-        : undefined;
-      for (const a of ancestors(p, r.id)) candidateSet.add(a);
-      if (subjId) {
-        candidateSet.add(subjId);
-        for (const a of ancestors(p, subjId)) candidateSet.add(a);
-      }
-    }
-    for (const refId of prelim.liveReferencedIds) {
-      candidateSet.add(refId);
-      for (const a of ancestors(p, refId)) candidateSet.add(a);
-    }
-    const allEditable = [...candidateSet].filter((id) =>
-      canVaryInput(page, p, id),
-    );
-    const designEditable = allEditable.filter((id) => !cornerOverrides.has(id));
-    chosenIds = (
-      designEditable.length > 0 ? designEditable : allEditable
-    ).slice(0, 32);
-  }
+  const prelim = createUnifiedEvaluator(page, {
+    includeGeometry,
+    includeTransient,
+    allScenarios,
+  });
+  const explicitBoundsObj: Record<string, [number, number]> = {};
+  for (const [k, v] of resolvedBounds.entries()) explicitBoundsObj[k] = v;
 
-  const vars = chosenIds
-    .map((id) => {
-      const st = p.statements.get(id);
-      const q = responseQuantity(p, id);
-      if (!st || !q || !Number.isFinite(q.value)) return null;
-      const u = worksheetInputUnit(st, q);
-      const x0 = q.value;
-      const scale = Math.max(Math.abs(x0), 1e-6);
-      const custom = resolvedBounds.get(id);
-      const lo = custom
-        ? custom[0]
-        : x0 > 0
-          ? x0 / boundsScale
-          : x0 - scale * (boundsScale - 1);
-      const hi = custom
-        ? custom[1]
-        : x0 > 0
-          ? x0 * boundsScale
-          : x0 + scale * (boundsScale - 1);
-      return {
-        id,
-        name: st.name,
-        x0,
-        scale,
-        lo,
-        hi,
-        uLo: (lo - x0) / scale,
-        uHi: (hi - x0) / scale,
-        unit: u.label && u.label !== "1" ? u.label : "",
-        fromBase: u.fromBase,
-      };
-    })
-    .filter((v): v is NonNullable<typeof v> => v !== null);
+  const explicitInputIds =
+    request.designInputs && request.designInputs.length > 0
+      ? request.designInputs.map((ref) =>
+          resolveSymbolReferenceStrict(page, ref),
+        )
+      : undefined;
+
+  const { vars } = resolveSolverDecisionVariables(page, p, {
+    inputIds: explicitInputIds,
+    objectiveId,
+    liveReferencedIds: prelim.liveReferencedIds,
+    allScenarios,
+    boundsScale,
+    explicitBounds:
+      Object.keys(explicitBoundsObj).length > 0 ? explicitBoundsObj : undefined,
+    callerLabel: "RBDO design",
+  });
 
   const sweptSet = new Set<string>(vars.map((v) => v.id));
 
@@ -513,7 +447,7 @@ export function solveReliableDesign(
   ) {
     const mc = runMonteCarloVerification(engine, {}, mcSamples, mcSeed);
     return {
-      status: alreadyReliable ? "already-reliable" : "infeasible",
+      status: alreadyReliable ? "already-reliable" : "proven-infeasible",
       solved: alreadyReliable,
       iterations: 0,
       elapsedMs: performance.now() - tStart,
@@ -1125,7 +1059,7 @@ export function solveReliableDesign(
       : undefined;
 
   return {
-    status: solved ? "solved" : "infeasible",
+    status: solved ? "solved" : "no-solution-found",
     solved,
     iterations: totalIterations,
     elapsedMs: performance.now() - tStart,

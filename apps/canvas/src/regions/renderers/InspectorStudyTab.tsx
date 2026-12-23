@@ -28,6 +28,7 @@ import {
 import { worksheetInputUnit } from "../worksheetInputUnit";
 import { project } from "../worksheetProjection";
 import { InspectorBodeSection } from "./InspectorBodeSection";
+import { InspectorMultiFidelitySection } from "./InspectorMultiFidelitySection";
 import { InspectorRadarSection } from "./InspectorRadarSection";
 import { InspectorUncertaintySection } from "./InspectorUncertaintySection";
 
@@ -36,6 +37,7 @@ type StudyMode =
   | "yield"
   | "uncertainty"
   | "radar"
+  | "multifidelity"
   | "variants"
   | "bode";
 
@@ -331,6 +333,15 @@ export function InspectorStudyTab({
           onClick={() => setMode("radar")}
         >
           <Radar size={11} /> Radar
+        </button>
+        <button
+          type="button"
+          className="js-scope-pill"
+          aria-pressed={mode === "multifidelity"}
+          data-study-mode="multifidelity"
+          onClick={() => setMode("multifidelity")}
+        >
+          <Sparkles size={11} /> L0+L2
         </button>
         <button
           type="button"
@@ -941,6 +952,20 @@ export function InspectorStudyTab({
           onCommitInputs={onCommitInputs}
           onHoverObject={onHoverObject}
           onFrameObject={onFrameObject}
+        />
+      )}
+
+      {/* ==================== MULTI-FIDELITY (L0 + L2) ==================== */}
+      {mode === "multifidelity" && (
+        <InspectorMultiFidelitySection
+          page={page}
+          editableInputs={editableInputs}
+          resolvedEquations={resolvedEquations}
+          includeGeometry={includeGeometry}
+          includeTransient={includeTransient}
+          allScenarios={hasMultipleCorners && allScenarios}
+          onPreviewInputs={onPreviewInputs}
+          onCommitInputs={onCommitInputs}
         />
       )}
 

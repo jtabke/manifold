@@ -599,8 +599,9 @@ check z >= 16
     const iisRes = runUnifiedStudy(iisSession.state, {
       solve: { inputs: ["@x"], bounds: { "@x": [1, 8] } },
     }).solve;
-    assert.equal(iisRes.status, "infeasible");
+    assert.equal(iisRes.status, "proven-infeasible");
     assert.equal(iisRes.solved, false);
+    assert.equal(iisRes.infeasibilityProof?.method, "interval-contractor");
     assert(
       iisRes.contradictions.length >= 1,
       "expected IIS contradiction between y >= 24 and z >= 16",

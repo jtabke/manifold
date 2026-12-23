@@ -6,13 +6,18 @@ import {
   type ModelDefinition,
   type ProjectionResult,
 } from "@manifold/foundation";
-import type {
-  ExportDslOptions,
-  HeadlessWorkspace,
-  ModelSource,
-  SubsystemTemplate,
-  SubsystemVariant,
-  UnifiedStudyRequest,
+import {
+  QUANTITY_ROLES,
+  resolveConservationNetworkRefs,
+  type ConservationNetworkSpec,
+  type ExportDslOptions,
+  type HeadlessWorkspace,
+  type ModelSource,
+  type QuantitySpecEdit,
+  type SubsystemTemplate,
+  type SubsystemVariant,
+  type UnifiedStudyRequest,
+  type WorkspaceMultiFidelityRequest,
 } from "./headless.ts";
 import { MAX_DSL_BYTES } from "./regions/systemDsl.ts";
 import {
@@ -177,9 +182,25 @@ const subsystemTemplateSchema = {
   required: ["id", "name", "inputs", "equations", "outputs"],
   additionalProperties: false,
 };
+const quantitySpecEditSchema = {
+  anyOf: [
+    {
+      type: "object",
+      properties: {
+        role: { anyOf: [{ enum: QUANTITY_ROLES }, { type: "null" }] },
+        low: { anyOf: [{ type: "number" }, { type: "null" }] },
+        high: { anyOf: [{ type: "number" }, { type: "null" }] },
+        changeCost: { anyOf: [{ type: "number" }, { type: "null" }] },
+      },
+      additionalProperties: false,
+    },
+    { type: "null" },
+  ],
+};
 const operations = {
   createEquation: { text, as: alias, at: position },
   updateEquation: { region: string, text },
+  setQuantitySpec: { region: string, quantity: quantitySpecEditSchema },
   enableScientificMath: { region: string },
   enableScientificMathV3: { region: string },
   createNote: { text, as: alias, at: position },
@@ -309,6 +330,13 @@ const operations = {
   removeSizingClosure: {
     id: string,
   },
+  setConservationNetwork: {
+    network: { type: "object" },
+    as: alias,
+  },
+  removeConservationNetwork: {
+    id: string,
+  },
   instantiateScopedSubsystem: {
     template: subsystemTemplateSchema,
     prefix: { ...string, pattern: "^[A-Za-z][A-Za-z0-9_]{0,30}$" },
@@ -330,6 +358,7 @@ const operations = {
 const required = {
   createEquation: ["text"],
   updateEquation: ["region", "text"],
+  setQuantitySpec: ["region", "quantity"],
   enableScientificMath: ["region"],
   enableScientificMathV3: ["region"],
   createNote: ["text"],
@@ -358,12 +387,44 @@ const required = {
   switchModelVariant: ["model", "variant"],
   setSizingClosure: ["inputId", "targetId"],
   removeSizingClosure: ["id"],
+  setConservationNetwork: ["network"],
+  removeConservationNetwork: ["id"],
   instantiateScopedSubsystem: ["template", "prefix"],
   syncScopedInstances: ["template"],
   applyDslPatch: ["source"],
 } as const;
 
-export function agentCapabilities() {
+export type AgentCapabilitiesOptions = {
+  compact?: boolean;
+  topic?: string;
+  operation?: string;
+};
+
+const CAPABILITY_TOPIC_SUMMARIES: Record<string, string> = {
+  study:
+    "Composable multi-domain study engine (gates, levers, solve, closures, pareto, yield, bom, variants, bode, acausal, uncertainty, rbdo, radar, topologies, assimilate, conservation, consistency).",
+  multiFidelity:
+    "Trust-Region RBF L0+L2 multi-fidelity optimizer over explicit external compute adapters (CLI multi-fidelity --allow-execution).",
+  dsl: "Lossless bidirectional Declarative System DSL (.msys) export, build, and atomic patching including @role/@bounds/@cost and network blocks.",
+  ciCheck:
+    "Headless PR/CI gate checker for .manifold and .msys workspaces with optional Monte Carlo yield verification.",
+  worksheet:
+    "Worksheet authoring, semantic @symbol addressing, quantity roles/bounds/changeCost (setQuantitySpec), notes, and compact inspection.",
+  models:
+    "Reusable scalar models, built-in model families, worksheet components, and explicit computation jobs.",
+  liveViews:
+    "Embedded LiveView cards (2D parametric blueprints, state-space ODEs, BOM synthesizers, crossover/matrix panels) and branchSearch.",
+  designSpace:
+    "Saved engineering problems, design grids, adaptive sampling, live discovery, stress plans, and tradeoff plots.",
+  architecture:
+    "System graph ports, route swaps, understanding/probe traces, architecture combinations, synthesis, and search.",
+  scopedInstances:
+    "Definition-linked subsystem templates, scoped instancing, polymorphic variants, and sizing closures.",
+  mathematics:
+    "Supported math versions (v1/v2/v3), built-in functions, physical constants, units, and Greek/subscript naming rules.",
+};
+
+function buildFullAgentCapabilities() {
   return freeze({
     protocolVersion: AGENT_PROTOCOL_VERSION,
     stability: "experimental-repository-local",
@@ -376,6 +437,7 @@ export function agentCapabilities() {
       "architecture",
       "design-space",
       "study",
+      "multi-fidelity",
       "dsl",
       "ci-check",
       "models",
@@ -387,7 +449,9 @@ export function agentCapabilities() {
     ],
     discovery: {
       study:
-        "Use study FILE [--request FILE] (defaults to {gates:true}) or studyWorkspace(workspace, request) to run composable multi-domain studies: gates, levers, solve, closures, pareto, yield, bom, variants, bode, acausal (bidirectional equation inversion), uncertainty (compiled FOSM + affine propagation), rbdo (reliability-based design optimization), radar (KKT shadow prices & technology levers), topologies (multi-topology synthesis & crossover regimes), assimilate (Bayesian parameter assimilation & missing-physics detection), and conservation (typed multi-domain bond-graph network solver). All ID fields accept @symbol, @subsystem.symbol, bare symbol names, or raw region IDs.",
+        "Use study FILE [--request FILE] (defaults to {gates:true}) or studyWorkspace(workspace, request) to run composable multi-domain studies: gates, levers, solve (global multistart LM/ALM with quantity-role enforcement, changeCost weighting, and proven-infeasible vs no-solution-found status), closures, pareto, yield, bom, variants, bode, acausal (bidirectional equation inversion), uncertainty (compiled FOSM + affine propagation), rbdo (reliability-based design optimization), radar (KKT shadow prices & technology levers), topologies (multi-topology synthesis & crossover regimes), assimilate (Bayesian parameter assimilation & missing-physics detection), conservation (typed multi-domain bond-graph network solver with storage, nonlinear laws, and transient DAE views), and consistency (cross-model disagreement detection). Set roles (decision, requirement, environment, uncertain, constant), physical bounds, and changeCost via setQuantitySpec or System DSL @role(...)/@bounds(...)/@cost(...). All ID fields accept @symbol, @subsystem.symbol, bare symbol names, or raw region IDs.",
+      multiFidelity:
+        "Use multi-fidelity FILE --request FILE --allow-execution [--output FILE] or optimizeMultiFidelityWorkspace(workspace, request) to run Trust-Region RBF multi-fidelity optimization combining Manifold's fast L0 worksheet model with a high-fidelity L2 external adapter (pure-TS or local Python worker including fea.plate_2d, cad.solid, circuit.ac, ode.rk45, materials.beam). Requires explicit allowExecution:true / --allow-execution, respects persisted quantity roles and bounds, and returns recommendedEdits for atomic application.",
       dsl: "Use dsl FILE --export [--include-ids] [--include-layout] or exportWorkspaceDsl(workspace, options) to export deterministic Git-diffable System DSL, dsl --from-dsl FILE --output FILE (createWorkspaceFromDsl) to build a new workspace, and dsl FILE --patch FILE --output FILE or the applyDslPatch edit operation to patch an existing workspace atomically.",
       ciCheck:
         "Use ci-check FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--report FILE] [--format json|markdown] or ciCheckWorkspace(workspace, options) to verify all multi-domain gates, validation status, and optional Monte Carlo yield on a .manifold or .msys file and emit a Markdown PR report (exit 0 on pass, 3 on failure).",
@@ -401,7 +465,13 @@ export function agentCapabilities() {
         branchSearchHelp,
       views: ["full", "compact"],
       default: "full",
-      compactCommands: ["inspect", "worksheet", "models", "model"],
+      compactCommands: [
+        "capabilities",
+        "inspect",
+        "worksheet",
+        "models",
+        "model",
+      ],
       regionFilter: "worksheet --region ID",
       reusableModels:
         "Use createReusableModel {name,source,at,as?} to publish a new scalar definition with a pinned instance. The alias names the instance. Supply 1–32 named assignments in source.rows [{id,text,mathVersion?}]. Omit mathVersion for historical v1 or specify 2 or 3 per row. List literal row IDs in inputs and at least one row ID in outputs. Use model FILE --model ID for authored source. After acceptance, inspect worksheet-components FILE for the current revision before placing. No checked computation runs during creation.",
@@ -530,6 +600,126 @@ export function agentCapabilities() {
     aliases:
       "Optional 'as' names on creation. Refer to earlier creations with '$name' in region/model/plot/problem references, plot input and output IDs, design variable, objective and requirement IDs, and case or problem input keys. Component bindings, system graph IDs, architecture route targets and sources, and selectScenario accept aliases. Use $name.inputs.PORT and $name.outputs.PORT for a placed component. Names match [A-Za-z][A-Za-z0-9_-]* and must be unique per batch.",
   });
+}
+
+/** Progressive capability discovery.
+ * - Default (no args): full backward-compatible JSON contract.
+ * - `{ compact: true }`: ~3.5 KB summary index of commands, operations, and topics.
+ * - `{ topic }`: focused documentation & schemas for one capability topic.
+ * - `{ operation }`: full JSON schema for a single edit operation. */
+export function agentCapabilities(
+  options?: AgentCapabilitiesOptions,
+): ReturnType<typeof buildFullAgentCapabilities> {
+  const full = buildFullAgentCapabilities();
+  if (!options) return full;
+  const { compact, topic, operation } = options;
+  const selected = [
+    compact ? "compact" : "",
+    topic ? "topic" : "",
+    operation ? "operation" : "",
+  ].filter(Boolean);
+  if (selected.length === 0) return full;
+  if (selected.length > 1) {
+    invalid(
+      "Specify at most one of compact, topic, or operation for capabilities discovery.",
+    );
+  }
+  if (compact) {
+    return freeze({
+      protocolVersion: full.protocolVersion,
+      stability: full.stability,
+      view: "compact" as const,
+      commands: full.commands,
+      execution: full.execution,
+      validation: full.validation,
+      aliases: full.aliases,
+      operations: Object.keys(operations).map((name) => ({
+        name,
+        required: [...required[name as keyof typeof required]],
+      })),
+      topics: Object.entries(CAPABILITY_TOPIC_SUMMARIES).map(
+        ([name, summary]) => ({ name, summary }),
+      ),
+      drillDown: {
+        topic: "capabilities --topic <topic>",
+        operation: "capabilities --operation <operation>",
+        full: "capabilities",
+      },
+    }) as unknown as ReturnType<typeof buildFullAgentCapabilities>;
+  }
+  if (topic) {
+    if (!Object.hasOwn(CAPABILITY_TOPIC_SUMMARIES, topic)) {
+      invalid(
+        `Unknown capability topic "${topic}". Choose one of: ${Object.keys(CAPABILITY_TOPIC_SUMMARIES).join(", ")}.`,
+      );
+    }
+    const d = full.discovery;
+    const topicPayload: Record<string, unknown> = {
+      study: { study: d.study, symbolAddressing: d.symbolAddressing },
+      multiFidelity: {
+        multiFidelity: d.multiFidelity,
+        execution: full.execution,
+      },
+      dsl: { dsl: d.dsl, symbolAddressing: d.symbolAddressing },
+      ciCheck: { ciCheck: d.ciCheck },
+      worksheet: {
+        symbolAddressing: d.symbolAddressing,
+        worksheetInputEdit: d.worksheetInputEdit,
+        views: d.views,
+        compactCommands: d.compactCommands,
+        regionFilter: d.regionFilter,
+        details: d.details,
+      },
+      models: {
+        reusableModels: d.reusableModels,
+        worksheetComponents: d.worksheetComponents,
+        modelFamilies: full.modelFamilies,
+      },
+      liveViews: { liveViews: d.liveViews },
+      designSpace: {
+        designSpace: d.designSpace,
+        problems: d.problems,
+        discoveries: d.discoveries,
+        liveDesign: d.liveDesign,
+        adaptive: d.adaptive,
+        liveRequestSchema: d.liveRequestSchema,
+        discoveryViewSchema: d.discoveryViewSchema,
+        liveSourceOptionsSchema: d.liveSourceOptionsSchema,
+        adaptivePreviewSchema: d.adaptivePreviewSchema,
+      },
+      architecture: {
+        architecture: d.architecture,
+        architectureQuerySchema: d.architectureQuerySchema,
+      },
+      scopedInstances: { scopedInstances: d.scopedInstances },
+      mathematics: { mathematics: full.mathematics },
+    };
+    return freeze({
+      protocolVersion: full.protocolVersion,
+      view: "topic" as const,
+      topic,
+      summary: CAPABILITY_TOPIC_SUMMARIES[topic],
+      details: topicPayload[topic],
+    }) as unknown as ReturnType<typeof buildFullAgentCapabilities>;
+  }
+  if (operation) {
+    if (!Object.hasOwn(operations, operation)) {
+      invalid(
+        `Unknown edit operation "${operation}". Inspect capabilities --compact for the operation list.`,
+      );
+    }
+    const opSchema = full.editSchema.properties.edits.items.oneOf.find(
+      (item) => item.properties.operation.const === operation,
+    );
+    return freeze({
+      protocolVersion: full.protocolVersion,
+      view: "operation" as const,
+      operation,
+      required: [...required[operation as keyof typeof required]],
+      schema: opSchema,
+    }) as unknown as ReturnType<typeof buildFullAgentCapabilities>;
+  }
+  return full;
 }
 
 function invalid(message: string): never {
@@ -825,7 +1015,8 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
         } else if (
           field === "source" ||
           field === "spec" ||
-          field === "template"
+          field === "template" ||
+          field === "network"
         ) {
           record(value);
         } else if (field === "routes" || field === "variants") {
@@ -852,7 +1043,7 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
           field === "inputs"
         ) {
           record(value);
-        } else if (field === "space") {
+        } else if (field === "space" || field === "quantity") {
           if (value !== null) record(value);
         } else if (field === "at") {
           const at = record(value);
@@ -886,6 +1077,12 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
           editor.updateEquation(
             target(edit.region as string),
             edit.text as string,
+          );
+          break;
+        case "setQuantitySpec":
+          editor.setQuantitySpec(
+            target(edit.region as string),
+            edit.quantity as QuantitySpecEdit | null,
           );
           break;
         case "enableScientificMathV3":
@@ -1114,6 +1311,18 @@ export function editWorkspace(workspace: HeadlessWorkspace, payload: unknown) {
           break;
         case "removeSizingClosure":
           editor.removeSizingClosure(target(edit.id as string));
+          break;
+        case "setConservationNetwork": {
+          const rawNet = edit.network as ConservationNetworkSpec;
+          const resolvedNet =
+            rawNet && Array.isArray(rawNet.components)
+              ? resolveConservationNetworkRefs(rawNet, target)
+              : rawNet;
+          created = editor.setConservationNetwork(resolvedNet);
+          break;
+        }
+        case "removeConservationNetwork":
+          editor.removeConservationNetwork(target(edit.id as string));
           break;
         case "instantiateScopedSubsystem": {
           const placed = editor.instantiateScopedSubsystem(
@@ -1556,6 +1765,7 @@ export function summarizeWorksheet(workspace: HeadlessWorkspace) {
       name: region.name,
       editable: region.editable,
       ...(region.displayUnit ? { displayUnit: region.displayUnit } : {}),
+      ...(region.quantitySpec ? { quantitySpec: region.quantitySpec } : {}),
       ...(region.numberFormat && { numberFormat: region.numberFormat }),
       ...(region.equationDisplay
         ? { equationDisplay: region.equationDisplay }
@@ -1681,6 +1891,15 @@ export function validateWorkspace(workspace: HeadlessWorkspace) {
           message: `Computation: ${request.result.status}`,
         });
   }
+  const consistency = workspace.study({ consistency: true }).consistency;
+  const consistencyWarnings =
+    consistency?.disagreements.map((d) => ({
+      id: d.id,
+      kind: d.kind,
+      target: d.worksheetRegionId,
+      otherTarget: d.otherSourceId,
+      summary: d.summary,
+    })) ?? [];
   return freeze({
     protocolVersion: AGENT_PROTOCOL_VERSION,
     documentId: snapshot.documentId,
@@ -1688,6 +1907,24 @@ export function validateWorkspace(workspace: HeadlessWorkspace) {
     physicalValidity: "not-assessed",
     clean: issues.length === 0,
     issues,
+    ...(consistencyWarnings.length > 0 ? { consistencyWarnings } : {}),
+  });
+}
+
+/** Run Trust-Region RBF multi-fidelity optimization (L0 worksheet + L2 external adapter).
+ * Strictly requires `request.l2Adapter.allowExecution === true`. */
+export async function optimizeMultiFidelityWorkspace(
+  workspace: HeadlessWorkspace,
+  request: unknown,
+) {
+  const rec = record(request);
+  const res = await workspace.optimizeMultiFidelity(
+    rec as unknown as WorkspaceMultiFidelityRequest,
+  );
+  return freeze({
+    protocolVersion: AGENT_PROTOCOL_VERSION,
+    documentId: workspace.read().id,
+    ...res,
   });
 }
 

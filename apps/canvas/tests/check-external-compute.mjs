@@ -328,7 +328,7 @@ const approx = (actual, expected, tol, label) => {
   const registrations = await bridge.createAdapterRegistrations({
     allowExecution: true,
   });
-  assert.equal(registrations.length, 8);
+  assert.equal(registrations.length, 9);
 
   const pyRegistry = new ExternalComputeRegistry();
   for (const reg of registrations) {
@@ -343,6 +343,7 @@ const approx = (actual, expected, tol, label) => {
       "cad.solid",
       "catalog.normalize",
       "circuit.ac",
+      "fea.plate_2d",
       "materials.beam",
       "ode.rk45",
       "root.brent",

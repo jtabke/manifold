@@ -242,3 +242,18 @@ unfamiliar engineers**:
    of source row (`Row 3`), units (`K/W`), and missing data (`Row 5` dropout).
 4. **100% of saved `.manifold` artifacts** reopen cleanly in a fresh browser
    profile and pass the DSL/CLI/MCP parity spot-check.
+
+### Automated session scoring
+
+Record each completed session as a JSON file (`participantId`, `reopenClean`,
+`tasks: [{ id, completed, durationSeconds, hintTier, provenanceAccurate?, baselineDurationSeconds? }]`,
+`blockers: [{ severity, taskId?, summary }]`) and score the cohort deterministically:
+
+```sh
+node scripts/score_usability_study.mjs path/to/P01.json path/to/P02.json path/to/P03.json
+```
+
+The scorer enforces the 3-participant minimum (`insufficient-data`), flags any
+`P0` blocker, `H3` intervention, `<80%` `H0`/`H1` completion, or reopen/provenance
+failure (`fix-first`, exit 3), and emits `go` (exit 0) only when every milestone
+exit criterion holds.

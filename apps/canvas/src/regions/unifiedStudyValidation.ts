@@ -51,7 +51,8 @@ export type UnifiedStudyOperation =
   | "radar"
   | "topologies"
   | "assimilate"
-  | "conservation";
+  | "conservation"
+  | "consistency";
 
 export type UnifiedGatesRequest = {
   includeGeometry?: boolean;
@@ -75,6 +76,9 @@ export type UnifiedSolveRequest = {
   boundsScale?: number;
   bounds?: Record<string, [number, number]>;
   maxIterations?: number;
+  multistart?: boolean | number;
+  seed?: number;
+  allowNonDecisionInputs?: boolean;
   includeGeometry?: boolean;
   includeTransient?: boolean;
   allScenarios?: boolean;
@@ -190,7 +194,8 @@ export type UnifiedStudyRequest = {
   radar?: BreakthroughRadarRequest;
   topologies?: TopologySynthesisRequest;
   assimilate?: BayesianAssimilationRequest;
-  conservation?: ConservationNetworkSpec;
+  conservation?: boolean | ConservationNetworkSpec;
+  consistency?: boolean | { allScenarios?: boolean };
 };
 
 export type ValidatedGatesRequest = {
@@ -301,14 +306,52 @@ const UNIFIED_STUDY_KEYS = [
   "topologies",
   "assimilate",
   "conservation",
+  "consistency",
 ] as const;
 
 const CONSERVATION_KIND_KEYS: Record<string, readonly string[]> = {
-  "effort-source": ["id", "label", "kind", "ports", "body", "value"],
-  "flow-source": ["id", "label", "kind", "ports", "body", "value"],
-  resistor: ["id", "label", "kind", "ports", "body", "resistance"],
-  transformer: ["id", "label", "kind", "ports", "body", "ratio"],
-  ground: ["id", "label", "kind", "ports", "body", "referenceValue"],
+  "effort-source": ["id", "label", "kind", "ports", "body", "value", "valueId"],
+  "flow-source": ["id", "label", "kind", "ports", "body", "value", "valueId"],
+  resistor: [
+    "id",
+    "label",
+    "kind",
+    "ports",
+    "body",
+    "resistance",
+    "resistanceId",
+  ],
+  capacitor: [
+    "id",
+    "label",
+    "kind",
+    "ports",
+    "body",
+    "capacitance",
+    "capacitanceId",
+    "initialDeltaEffort",
+  ],
+  inductor: [
+    "id",
+    "label",
+    "kind",
+    "ports",
+    "body",
+    "inductance",
+    "inductanceId",
+    "initialFlow",
+  ],
+  "nonlinear-resistor": ["id", "label", "kind", "ports", "body", "law"],
+  transformer: ["id", "label", "kind", "ports", "body", "ratio", "ratioId"],
+  ground: [
+    "id",
+    "label",
+    "kind",
+    "ports",
+    "body",
+    "referenceValue",
+    "referenceValueId",
+  ],
 };
 
 function assertPlainRecord(
@@ -806,6 +849,9 @@ export function validateSolveRequest(
     "boundsScale",
     "bounds",
     "maxIterations",
+    "multistart",
+    "seed",
+    "allowNonDecisionInputs",
     "includeGeometry",
     "includeTransient",
     "allScenarios",
@@ -854,6 +900,18 @@ export function validateSolveRequest(
   if (cfg.maxIterations !== undefined) {
     assertIntInRange(cfg.maxIterations, 1, 200, "solve.maxIterations");
   }
+  if (cfg.multistart !== undefined && typeof cfg.multistart !== "boolean") {
+    assertIntInRange(cfg.multistart, 0, 24, "solve.multistart");
+  }
+  if (cfg.seed !== undefined) {
+    assertIntInRange(cfg.seed, 0, 1_000_000, "solve.seed");
+  }
+  if (
+    cfg.allowNonDecisionInputs !== undefined &&
+    typeof cfg.allowNonDecisionInputs !== "boolean"
+  ) {
+    throw Error("solve.allowNonDecisionInputs must be a boolean.");
+  }
 
   const bounds =
     cfg.bounds !== undefined
@@ -871,6 +929,11 @@ export function validateSolveRequest(
     ...(bounds !== undefined ? { bounds } : {}),
     ...(cfg.maxIterations !== undefined
       ? { maxIterations: cfg.maxIterations }
+      : {}),
+    ...(cfg.multistart !== undefined ? { multistart: cfg.multistart } : {}),
+    ...(cfg.seed !== undefined ? { seed: cfg.seed } : {}),
+    ...(cfg.allowNonDecisionInputs !== undefined
+      ? { allowNonDecisionInputs: cfg.allowNonDecisionInputs }
       : {}),
     ...flags,
   };
@@ -2053,9 +2116,12 @@ export function validateConservationRequest(
   assertPlainObject(cfg, "conservation", [
     "id",
     "name",
+    "temperatureUnit",
     "components",
     "connections",
     "autoSpatialCoupling",
+    "transient",
+    "limits",
   ]);
   if (
     !Array.isArray(cfg.components) ||

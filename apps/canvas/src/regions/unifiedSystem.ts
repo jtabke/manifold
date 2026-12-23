@@ -12,6 +12,11 @@
  * automatically prune infeasible designs without manual syncing. */
 import type { Quantity } from "../notebook/math.ts";
 import { compileDagKernel, type CompiledDagKernel } from "./compiledKernel.ts";
+import {
+  compileAndSolveConservationNetwork,
+  conservationNetworkReferences,
+  type ConservationNetworkSpec,
+} from "./conservationPorts.ts";
 import { scenarioPage } from "./designScenarios.ts";
 import type { Page } from "./document.ts";
 import {
@@ -102,6 +107,10 @@ type CompiledScenarioSlot = {
   kernel: CompiledDagKernel | null;
   closures: ReturnType<typeof compileSizingClosures>;
   fallbackSolver: ReturnType<typeof worksheetProjection.studySolver> | null;
+  netRefIds: string[];
+  netKernel: CompiledDagKernel | null;
+  netFallbackSolver: ReturnType<typeof worksheetProjection.studySolver> | null;
+  netAbsoluteTempIds: Set<string>;
 };
 
 function normScale(limit: number, fallback = 1): number {
@@ -156,6 +165,16 @@ export function createUnifiedEvaluator(
     }
   }
 
+  const networks: readonly ConservationNetworkSpec[] = page.networks ?? [];
+  const allNetRefs = new Set<string>();
+  for (const net of networks) {
+    for (const refId of conservationNetworkReferences(net)) {
+      liveRefs.add(refId);
+      allNetRefs.add(refId);
+    }
+  }
+  const netRefIds = [...allNetRefs];
+
   const targetContexts = useAllScenarios
     ? page.contexts
     : [page.contexts.find((c) => c.id === page.active) ?? page.contexts[0]];
@@ -209,6 +228,23 @@ export function createUnifiedEvaluator(
           ])
         : null;
 
+    const netKernel = netRefIds.length
+      ? compileDagKernel(cPage, netRefIds, [], swept, p)
+      : null;
+    const netFallbackSolver =
+      !netKernel && netRefIds.length
+        ? worksheetProjection.studySolver(cPage, [
+            ...netRefIds,
+            ...swept,
+            ...closures.map((c) => c.loop.targetId),
+          ])
+        : null;
+    const netAbsoluteTempIds = new Set<string>();
+    for (const rid of netRefIds) {
+      const q = responseQuantity(p, rid);
+      if (q?.absolute) netAbsoluteTempIds.add(rid);
+    }
+
     slots.push({
       id: ctx.id,
       label: ctx.label,
@@ -218,6 +254,10 @@ export function createUnifiedEvaluator(
       kernel,
       closures,
       fallbackSolver,
+      netRefIds,
+      netKernel,
+      netFallbackSolver,
+      netAbsoluteTempIds,
     });
   }
 
@@ -493,6 +533,109 @@ export function createUnifiedEvaluator(
           // Skip misconfigured mission panel
         }
       }
+
+      // 4. Persisted Multi-Domain Conservation Networks (steady-state + transient + spatial clearances)
+      if (networks.length > 0) {
+        let resolvedValues: Record<string, number> | undefined;
+        if (slot.netRefIds.length > 0) {
+          resolvedValues = {};
+          if (slot.netKernel) {
+            const res = slot.netKernel.evaluate(ov);
+            if (!res.diverged) {
+              for (const rid of slot.netRefIds) {
+                const v = slot.netKernel.valueOf(rid);
+                if (v !== undefined && Number.isFinite(v))
+                  resolvedValues[rid] = v;
+              }
+            }
+          } else if (hasOv && slot.netFallbackSolver) {
+            const qOverrides: Record<string, Quantity> = {};
+            for (const [id, val] of Object.entries(ov)) {
+              const st = p.statements.get(id);
+              const q = responseQuantity(p, id);
+              if (st && q && Number.isFinite(val))
+                qOverrides[st.name] = { ...q, value: val };
+            }
+            const solved = slot.closures.length
+              ? convergeSizingClosures(
+                  slot.closures,
+                  qOverrides,
+                  slot.netFallbackSolver,
+                ).result
+              : slot.netFallbackSolver(qOverrides);
+            for (const rid of slot.netRefIds) {
+              const st = p.statements.get(rid);
+              const q = st ? solved.values.get(st.name) : undefined;
+              if (q && Number.isFinite(q.value)) resolvedValues[rid] = q.value;
+            }
+          } else {
+            for (const rid of slot.netRefIds) {
+              const q = responseQuantity(p, rid);
+              if (q && Number.isFinite(q.value)) resolvedValues[rid] = q.value;
+            }
+          }
+        }
+
+        for (const net of networks) {
+          try {
+            const sol = compileAndSolveConservationNetwork(net, undefined, {
+              page: slot.page,
+              resolvedValues,
+              absoluteTempIds: slot.netAbsoluteTempIds,
+            });
+            for (const chk of sol.limitChecks) {
+              if (chk.view === "transient" && !includeTransient) continue;
+              const dom: UnifiedGateDomain =
+                chk.view === "transient" ? "transient" : "worksheet";
+              if (dom === "transient") transientN++;
+              else worksheetN++;
+              const op = chk.boundKind === "max" ? "≤" : "≥";
+              gates.push({
+                id: `net:${net.id}:${chk.id}${suffix}`,
+                baseId: `net:${net.id}:${chk.id}`,
+                domain: dom,
+                scenarioId: slot.id,
+                scenarioLabel: slot.label,
+                sourceId: `network:${net.id}`,
+                label: `${chk.label} ${op} ${chk.limit}${chk.unit ? ` ${chk.unit}` : ""}`,
+                value: chk.value,
+                limit: chk.limit,
+                unit: chk.unit,
+                margin: chk.margin,
+                relMargin: chk.margin / normScale(chk.limit),
+                pass: chk.pass,
+                message: `${chk.label}: ${chk.value.toFixed(2)}${chk.unit ? ` ${chk.unit}` : ""} ${op} ${chk.limit}${chk.unit ? ` ${chk.unit}` : ""}`,
+              });
+            }
+            if (includeGeometry) {
+              for (const cl of sol.spatialClearances) {
+                geometryN++;
+                const gapMm = cl.gapM * 1000;
+                const minMm = cl.minClearanceM * 1000;
+                const marginMm = cl.marginM * 1000;
+                gates.push({
+                  id: `net:${net.id}:clr:${cl.fromComponentId}:${cl.toComponentId}${suffix}`,
+                  baseId: `net:${net.id}:clr:${cl.fromComponentId}:${cl.toComponentId}`,
+                  domain: "geometry",
+                  scenarioId: slot.id,
+                  scenarioLabel: slot.label,
+                  sourceId: `network:${net.id}`,
+                  label: `${net.name}: ${cl.fromComponentId}–${cl.toComponentId} clearance`,
+                  value: gapMm,
+                  limit: minMm,
+                  unit: "mm",
+                  margin: marginMm,
+                  relMargin: marginMm / Math.max(1, minMm),
+                  pass: cl.pass,
+                  message: `Gap ${gapMm.toFixed(1)} mm vs min ${minMm.toFixed(1)} mm`,
+                });
+              }
+            }
+          } catch {
+            // Skip unresolvable network during out-of-range trial probe
+          }
+        }
+      }
     }
 
     let worstMargin = Infinity;
@@ -527,7 +670,8 @@ export function createUnifiedEvaluator(
     counts: {
       worksheet: wsCount,
       geometryPanels: blueprints.length,
-      transientPanels: missions.length,
+      transientPanels:
+        missions.length + networks.filter((n) => !!n.transient).length,
       scenarios: slots.length,
     },
     liveReferencedIds: liveRefs,

@@ -14,10 +14,12 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import type { Page } from "../document";
+import { compileAndSolveConservationNetwork } from "../conservationPorts";
+import type { Page, QuantitySpecEdit } from "../document";
 import { canVaryInput } from "../exploration";
 import type { ExternalComputeNodeSpec } from "../externalCompute";
 import { solveJointSystem } from "../jointSolver";
+import { analyzeModelConsistency } from "../modelConsistency";
 import type { LiveView } from "../liveView";
 import type { SubsystemTemplate } from "../scopedInstances";
 import { formatCompactNumber } from "../solverMath";
@@ -40,6 +42,7 @@ type Props = {
   onPreviewInputs: (source: string, inputs: Record<string, number>) => void;
   onCommitInputs: (inputs: Record<string, number>, label: string) => void;
   onUpdateLiveView: (regionId: string, view: LiveView) => void;
+  onSetQuantitySpec?: (regionId: string, spec: QuantitySpecEdit | null) => void;
   onFitCsvCurve?: (req: {
     datasetId: string;
     xColumn: number;
@@ -84,6 +87,7 @@ export function EngineeringInspectorDock({
   onPreviewInputs,
   onCommitInputs,
   onUpdateLiveView,
+  onSetQuantitySpec,
   onFitCsvCurve,
   onAddSynthesizer,
   onHoverObject,
@@ -193,6 +197,29 @@ export function EngineeringInspectorDock({
   }, [selectedModel, selectedRegion, selectedId, proj]);
 
   const data = jointRes?.data;
+  const consistency = useMemo(
+    () =>
+      tab === "system"
+        ? analyzeModelConsistency(page, {
+            allScenarios: hasMultipleCorners && allScenarios,
+          })
+        : null,
+    [tab, page, hasMultipleCorners, allScenarios],
+  );
+  const solvedNetworks = useMemo(() => {
+    if (tab !== "system" || !page.networks?.length) return [];
+    return page.networks.map((net) => {
+      try {
+        return {
+          net,
+          sol: compileAndSolveConservationNetwork(net, undefined, { page }),
+          error: "",
+        };
+      } catch (err) {
+        return { net, sol: null, error: (err as Error).message };
+      }
+    });
+  }, [tab, page]);
 
   return (
     <aside
@@ -415,22 +442,102 @@ export function EngineeringInspectorDock({
                       </small>
                     </div>
                   </>
+                ) : data.status === "proven-infeasible" ? (
+                  <>
+                    <AlertTriangle size={15} />
+                    <div>
+                      <strong>
+                        Proven infeasible ({data.afterPassCount}/
+                        {data.totalGates} pass)
+                      </strong>
+                      <small>
+                        {data.infeasibilityProof?.summary ??
+                          "Certified impossible within the configured bounds."}
+                      </small>
+                    </div>
+                  </>
                 ) : (
                   <>
                     <AlertTriangle size={15} />
                     <div>
                       <strong>
-                        Physical wall hit ({data.afterPassCount}/
+                        No solution found ({data.afterPassCount}/
                         {data.totalGates} pass)
                       </strong>
                       <small>
-                        No point inside normal bounds satisfies all gates
-                        simultaneously.
+                        Searched {data.searchSummary.startsAttempted} start
+                        {data.searchSummary.startsAttempted === 1 ? "" : "s"} (
+                        {data.searchSummary.totalEvaluations} evals) —
+                        infeasibility is not proven.
                       </small>
                     </div>
                   </>
                 )}
               </div>
+
+              {data.excludedInputs.length > 0 && (
+                <div className="ei-hint-muted" data-joint-excluded="">
+                  Held fixed by role:{" "}
+                  {data.excludedInputs
+                    .map((e) => `${e.name} (${e.role})`)
+                    .join(", ")}
+                </div>
+              )}
+
+              {consistency && consistency.disagreements.length > 0 && (
+                <div
+                  className="js-banner"
+                  data-status="no-solution-found"
+                  data-consistency-warnings=""
+                >
+                  <AlertTriangle size={15} />
+                  <div>
+                    <strong>
+                      {consistency.disagreements.length} physics model
+                      disagreement
+                      {consistency.disagreements.length === 1 ? "" : "s"}{" "}
+                      detected
+                    </strong>
+                    {consistency.disagreements.slice(0, 3).map((d) => (
+                      <small key={d.id}>{d.summary}</small>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {solvedNetworks.length > 0 && (
+                <section className="js-section" data-conservation-networks="">
+                  <div className="js-sec-head">
+                    <span>Conservation Networks</span>
+                    <small className="ei-hint-muted">
+                      Unified DC + Transient
+                    </small>
+                  </div>
+                  <div className="js-var-list">
+                    {solvedNetworks.map(({ net, sol, error }) => (
+                      <div key={net.id} className="js-var-row">
+                        <strong>{net.name}</strong>
+                        <span className="js-var-vals">
+                          {error ? (
+                            error
+                          ) : sol ? (
+                            <>
+                              {sol.limitChecks.length > 0
+                                ? sol.limitChecks
+                                    .map(
+                                      (c) =>
+                                        `${c.label}: ${formatCompactNumber(c.value)}${c.unit ? ` ${c.unit}` : ""}`,
+                                    )
+                                    .join(" · ")
+                                : `${sol.nodes.length} nodes`}
+                            </>
+                          ) : null}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
 
               {activeObjective &&
                 data.objectiveBefore !== undefined &&
@@ -673,6 +780,7 @@ export function EngineeringInspectorDock({
           onPreviewInputs={onPreviewInputs}
           onCommitInputs={onCommitInputs}
           onUpdateLiveView={onUpdateLiveView}
+          onSetQuantitySpec={onSetQuantitySpec}
           onFitCsvCurve={onFitCsvCurve}
           onAddSynthesizer={onAddSynthesizer}
           onHoverObject={onHoverObject}

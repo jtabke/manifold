@@ -9,6 +9,11 @@ import { measurementUnit } from "./dataSources.ts";
 import { scenarioPage } from "./designScenarios.ts";
 import type { Page } from "./document.ts";
 import { canVaryInput } from "./exploration.ts";
+import {
+  effectiveQuantityRole,
+  isRoleSolverAdjustable,
+  regionByIdMap,
+} from "./quantityRoles.ts";
 import { responseQuantity } from "./responsePlot.ts";
 import {
   compileSizingClosures,
@@ -234,8 +239,11 @@ export function analyzeCausalLevers(
     unitLabel: string;
     fromBase: (v: number) => number;
   }[] = [];
+  const byId = regionByIdMap(page);
   for (const id of upstream) {
     if (id === targetId || !canVaryInput(page, p, id)) continue;
+    const role = effectiveQuantityRole(byId.get(id));
+    if (!isRoleSolverAdjustable(role)) continue;
     const dStmt = p.statements.get(id);
     const dQty = responseQuantity(p, id);
     if (!dStmt || !dQty || !Number.isFinite(dQty.value)) continue;

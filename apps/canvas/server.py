@@ -36,6 +36,16 @@ from external_compute import (
 from external_compute import (
     list_capabilities as list_external_compute_capabilities,
 )
+from external_compute_artifacts import (
+    MAX_ARTIFACT_BYTES as EXTERNAL_COMPUTE_MAX_ARTIFACT_BYTES,
+    is_valid_artifact_id,
+)
+from external_compute_jobs import (
+    ExternalComputeJobManager,
+    MAX_ASYNC_TIMEOUT_MS as EXTERNAL_COMPUTE_MAX_ASYNC_TIMEOUT_MS,
+    MAX_SWEEP_POINTS as EXTERNAL_COMPUTE_MAX_SWEEP_POINTS,
+    resolve_worker_count as resolve_external_compute_workers,
+)
 from optimizer_transport import OptimizerBusy, OptimizerHost
 
 ROOT = Path(__file__).parent
@@ -200,7 +210,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": "Use the local canvas origin"}, 403)
             return
         if action == "capabilities":
-            self.send_json(list_external_compute_capabilities())
+            caps = list_external_compute_capabilities()
+            caps["limits"] = {
+                **caps.get("limits", {}),
+                "workerPoolSize": self.server.external_compute_worker_count,
+                "maxSyncTimeoutMs": 60_000,
+                "maxAsyncTimeoutMs": EXTERNAL_COMPUTE_MAX_ASYNC_TIMEOUT_MS,
+                "maxSweepPoints": EXTERNAL_COMPUTE_MAX_SWEEP_POINTS,
+                "maxArtifactBytes": EXTERNAL_COMPUTE_MAX_ARTIFACT_BYTES,
+                "asyncJobs": True,
+                "parallelSweeps": True,
+                "artifacts": True,
+            }
+            self.send_json(caps)
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -244,7 +266,7 @@ class Handler(BaseHTTPRequestHandler):
                     or raw_timeout <= 0
                 ):
                     raise ValueError("timeoutMs must be a positive finite number")
-                timeout_s = min(float(raw_timeout) / 1000.0, 15.0)
+                timeout_s = min(float(raw_timeout) / 1000.0, 60.0)
             adapter_version = (
                 body["adapterVersion"]
                 if "adapterVersion" in body and body["adapterVersion"] is not None
@@ -273,12 +295,18 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         try:
+            worker_env = {
+                **EXTERNAL_COMPUTE_THREAD_ENV,
+                "MANIFOLD_EXTERNAL_ARTIFACT_DIR": str(
+                    self.server.external_compute_jobs.artifact_store.root
+                ),
+            }
             result = subprocess.run(
                 [sys.executable, "-I", str(ROOT / "external_compute.py")],
                 input=stdin_bytes,
                 capture_output=True,
-                timeout=min(timeout_s, 15.0),
-                env=dict(EXTERNAL_COMPUTE_THREAD_ENV),
+                timeout=min(timeout_s, 60.0),
+                env=worker_env,
                 cwd=ROOT,
                 check=False,
             )
@@ -306,6 +334,224 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": "External compute worker returned invalid response."}, 502)
             return
         self.send_json(data, 200)
+
+    def _require_local_origin(self) -> bool:
+        host = self.headers.get("Host", "")
+        allowed_hosts, origins = self._allowed_hosts_and_origins()
+        origin = self.headers.get("Origin")
+        if host not in allowed_hosts or (origin is not None and origin not in origins):
+            self.send_json({"error": "Use the local canvas origin"}, 403)
+            return False
+        return True
+
+    def _read_bounded_json_body(self, max_bytes: int) -> dict:
+        length = int(self.headers.get("Content-Length", "0"))
+        if (
+            not 0 < length <= max_bytes
+            or not _is_json_content_type(self.headers.get("Content-Type"))
+            or self.headers.get("Transfer-Encoding")
+        ):
+            raise ValueError(
+                f"Expected a bounded JSON request (1..{max_bytes} bytes)"
+            )
+        self.connection.settimeout(5)
+        raw = self.rfile.read(length)
+        body = json.loads(raw, parse_constant=_reject_non_finite_json)
+        if not isinstance(body, dict):
+            raise ValueError("Request payload must be a JSON object")
+        return body
+
+    def external_compute_job_request(
+        self, action: str, target_id: str | None = None
+    ) -> None:
+        if not self._require_local_origin():
+            return
+        mgr = self.server.external_compute_jobs
+        if action == "status" and target_id is not None:
+            job = mgr.get_job(target_id)
+            if job is None:
+                self.send_json({"error": "Job not found"}, 404)
+                return
+            self.send_json(job, 200)
+            return
+        if action == "cancel" and target_id is not None:
+            job = mgr.cancel_job(target_id)
+            if job is None:
+                self.send_json({"error": "Job not found"}, 404)
+                return
+            self.send_json(job, 200)
+            return
+        if action == "submit":
+            try:
+                body = self._read_bounded_json_body(EXTERNAL_COMPUTE_MAX_REQUEST_BYTES)
+                allowed_fields = {
+                    "protocolVersion",
+                    "adapterId",
+                    "adapterVersion",
+                    "inputs",
+                    "options",
+                    "allowExecution",
+                    "timeoutMs",
+                    "bypassCache",
+                }
+                extra = sorted(set(body.keys()) - allowed_fields)
+                if extra:
+                    raise ValueError(f"Unsupported request field(s): {', '.join(extra)}")
+                if body.get("allowExecution") is not True:
+                    self.send_json(
+                        {
+                            "error": "Explicit human execution approval (allowExecution: true) is required."
+                        },
+                        403,
+                    )
+                    return
+                adapter_version = (
+                    body["adapterVersion"]
+                    if "adapterVersion" in body and body["adapterVersion"] is not None
+                    else _resolve_external_adapter_version(body.get("adapterId"))
+                )
+                worker_payload = {
+                    "protocolVersion": body.get(
+                        "protocolVersion", EXTERNAL_COMPUTE_PROTOCOL_VERSION
+                    ),
+                    "adapterId": body.get("adapterId"),
+                    "adapterVersion": adapter_version,
+                    "inputs": body.get("inputs"),
+                    "options": {} if body.get("options") is None else body.get("options"),
+                }
+                job = mgr.submit_job(
+                    worker_payload,
+                    timeout_ms=body.get("timeoutMs"),
+                    bypass_cache=bool(body.get("bypassCache", False)),
+                )
+                self.send_json(job, 202)
+            except TimeoutError:
+                self.send_json({"error": "Request body deadline exceeded"}, 408)
+            except (ValueError, TypeError, RecursionError, UnicodeDecodeError) as error:
+                self.send_json({"error": str(error)}, 400)
+            return
+        self.send_json({"error": "Unknown job action"}, 404)
+
+    def external_compute_sweep_request(
+        self, action: str, target_id: str | None = None
+    ) -> None:
+        if not self._require_local_origin():
+            return
+        mgr = self.server.external_compute_jobs
+        if action == "status" and target_id is not None:
+            sweep = mgr.get_sweep(target_id)
+            if sweep is None:
+                self.send_json({"error": "Sweep not found"}, 404)
+                return
+            self.send_json(sweep, 200)
+            return
+        if action == "cancel" and target_id is not None:
+            sweep = mgr.cancel_sweep(target_id)
+            if sweep is None:
+                self.send_json({"error": "Sweep not found"}, 404)
+                return
+            self.send_json(sweep, 200)
+            return
+        if action == "submit":
+            try:
+                body = self._read_bounded_json_body(EXTERNAL_COMPUTE_MAX_REQUEST_BYTES)
+                allowed_fields = {
+                    "protocolVersion",
+                    "adapterId",
+                    "adapterVersion",
+                    "points",
+                    "options",
+                    "allowExecution",
+                    "timeoutMs",
+                }
+                extra = sorted(set(body.keys()) - allowed_fields)
+                if extra:
+                    raise ValueError(f"Unsupported request field(s): {', '.join(extra)}")
+                if body.get("allowExecution") is not True:
+                    self.send_json(
+                        {
+                            "error": "Explicit human execution approval (allowExecution: true) is required."
+                        },
+                        403,
+                    )
+                    return
+                adapter_id = body.get("adapterId")
+                if not isinstance(adapter_id, str) or not adapter_id:
+                    raise ValueError("adapterId must be a non-empty string")
+                adapter_version = (
+                    body["adapterVersion"]
+                    if "adapterVersion" in body and body["adapterVersion"] is not None
+                    else _resolve_external_adapter_version(adapter_id)
+                )
+                sweep = mgr.submit_sweep(
+                    protocol_version=body.get(
+                        "protocolVersion", EXTERNAL_COMPUTE_PROTOCOL_VERSION
+                    ),
+                    adapter_id=adapter_id,
+                    adapter_version=adapter_version,
+                    points=body.get("points"),
+                    options={} if body.get("options") is None else body.get("options"),
+                    timeout_ms=body.get("timeoutMs"),
+                )
+                self.send_json(sweep, 202)
+            except TimeoutError:
+                self.send_json({"error": "Request body deadline exceeded"}, 408)
+            except (ValueError, TypeError, RecursionError, UnicodeDecodeError) as error:
+                self.send_json({"error": str(error)}, 400)
+            return
+        self.send_json({"error": "Unknown sweep action"}, 404)
+
+    def external_compute_artifact_request(
+        self, action: str, artifact_id: str | None = None
+    ) -> None:
+        if not self._require_local_origin():
+            return
+        store = self.server.external_compute_jobs.artifact_store
+        if action == "upload":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if (
+                    not 0 < length <= EXTERNAL_COMPUTE_MAX_ARTIFACT_BYTES
+                    or self.headers.get("Transfer-Encoding")
+                ):
+                    raise ValueError(
+                        f"Artifact upload must be between 1 and {EXTERNAL_COMPUTE_MAX_ARTIFACT_BYTES} bytes"
+                    )
+                self.connection.settimeout(30)
+                raw = self.rfile.read(length)
+                meta = store.put_bytes(
+                    raw,
+                    filename=self.headers.get("X-Filename"),
+                    media_type=self.headers.get("Content-Type"),
+                )
+                self.send_json(meta, 201)
+            except TimeoutError:
+                self.send_json({"error": "Artifact upload deadline exceeded"}, 408)
+            except ValueError as error:
+                self.send_json({"error": str(error)}, 400)
+            return
+        if action == "download" and artifact_id is not None:
+            if not is_valid_artifact_id(artifact_id):
+                self.send_json({"error": "Invalid artifactId"}, 400)
+                return
+            found = store.get_bytes(artifact_id)
+            if found is None:
+                self.send_json({"error": "Artifact not found"}, 404)
+                return
+            raw, meta = found
+            self.send_response(200)
+            self.send_header("Content-Type", meta.get("mediaType", "application/octet-stream"))
+            self.send_header(
+                "Content-Disposition",
+                f'attachment; filename="{meta.get("filename", artifact_id + ".bin")}"',
+            )
+            self.send_header("ETag", f'"{artifact_id}"')
+            self.send_header("Cache-Control", "private, max-age=3600, immutable")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        self.send_json({"error": "Unknown artifact action"}, 404)
 
     def _read_watch_dsl_state(self, target: Path, *, include_text: bool) -> tuple[int, dict]:
         try:
@@ -512,6 +758,27 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/external-compute/execute":
             self.external_compute_request("execute")
             return
+        if self.path == "/api/external-compute/jobs":
+            self.external_compute_job_request("submit")
+            return
+        if self.path.startswith("/api/external-compute/jobs/") and self.path.endswith(
+            "/cancel"
+        ):
+            job_id = self.path[len("/api/external-compute/jobs/") : -len("/cancel")]
+            self.external_compute_job_request("cancel", job_id)
+            return
+        if self.path == "/api/external-compute/sweeps":
+            self.external_compute_sweep_request("submit")
+            return
+        if self.path.startswith("/api/external-compute/sweeps/") and self.path.endswith(
+            "/cancel"
+        ):
+            sweep_id = self.path[len("/api/external-compute/sweeps/") : -len("/cancel")]
+            self.external_compute_sweep_request("cancel", sweep_id)
+            return
+        if self.path == "/api/external-compute/artifacts":
+            self.external_compute_artifact_request("upload")
+            return
         if self.path in ("/api/optimizer/optimize", "/api/optimizer/cancel"):
             self.optimizer_request(self.path.rsplit("/", 1)[1])
             return
@@ -623,6 +890,18 @@ class Handler(BaseHTTPRequestHandler):
         if requested == "/api/external-compute/capabilities":
             self.external_compute_request("capabilities")
             return
+        if requested.startswith("/api/external-compute/jobs/"):
+            job_id = requested[len("/api/external-compute/jobs/") :]
+            self.external_compute_job_request("status", job_id)
+            return
+        if requested.startswith("/api/external-compute/sweeps/"):
+            sweep_id = requested[len("/api/external-compute/sweeps/") :]
+            self.external_compute_sweep_request("status", sweep_id)
+            return
+        if requested.startswith("/api/external-compute/artifacts/"):
+            artifact_id = requested[len("/api/external-compute/artifacts/") :]
+            self.external_compute_artifact_request("download", artifact_id)
+            return
         if requested == "/api/optimizer/capability":
             self.optimizer_request("capability")
             return
@@ -659,6 +938,7 @@ class CanvasServer(ThreadingHTTPServer):
         *,
         dev_port=58311,
         watch_dsl_path: Path | None = None,
+        external_compute_workers: int | None = None,
     ):
         super().__init__(address, handler)
         self.dev_port = dev_port
@@ -669,9 +949,25 @@ class CanvasServer(ThreadingHTTPServer):
         self.assistant = AssistantBridge(self.server_port, dev_port=dev_port)
         self.optimizer = OptimizerHost()
         self.sampler_slots = threading.BoundedSemaphore(4)
-        self.external_compute_slots = threading.BoundedSemaphore(2)
+        self.external_compute_worker_count = resolve_external_compute_workers(
+            external_compute_workers
+        )
+        self.external_compute_slots = threading.BoundedSemaphore(
+            self.external_compute_worker_count
+        )
+        self.external_compute_jobs = ExternalComputeJobManager(
+            max_workers=self.external_compute_worker_count,
+            thread_env=dict(EXTERNAL_COMPUTE_THREAD_ENV),
+            max_request_bytes=EXTERNAL_COMPUTE_MAX_REQUEST_BYTES,
+            max_response_bytes=EXTERNAL_COMPUTE_MAX_RESPONSE_BYTES,
+        )
         self._gzip_lock = threading.Lock()
         self._gzip_cache: dict[tuple[str, int, int], bytes] = {}
+
+    def server_close(self) -> None:
+        with contextlib.suppress(Exception):
+            self.external_compute_jobs.shutdown()
+        super().server_close()
 
     def compressed_asset(self, target: Path, mtime_ns: int, size: int) -> bytes:
         key = (str(target), mtime_ns, size)

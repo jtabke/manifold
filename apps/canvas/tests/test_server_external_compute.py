@@ -236,8 +236,10 @@ class ServerExternalComputeTests(unittest.TestCase):
             conn.close()
 
     def test_execute_returns_429_when_concurrency_slots_exhausted(self) -> None:
-        self.assertTrue(self.server.external_compute_slots.acquire(blocking=False))
-        self.assertTrue(self.server.external_compute_slots.acquire(blocking=False))
+        acquired = 0
+        for _ in range(self.server.external_compute_worker_count):
+            self.assertTrue(self.server.external_compute_slots.acquire(blocking=False))
+            acquired += 1
         try:
             status, result = self.request_json(
                 "POST",
@@ -252,8 +254,158 @@ class ServerExternalComputeTests(unittest.TestCase):
             self.assertEqual(status, 429)
             self.assertIn("busy", result["error"].lower())
         finally:
-            self.server.external_compute_slots.release()
-            self.server.external_compute_slots.release()
+            for _ in range(acquired):
+                self.server.external_compute_slots.release()
+
+    def test_artifacts_upload_download_and_fea_plate_2d_field_and_vtk(self) -> None:
+        payload = b"solid plate\nendsolid plate\n"
+        status, meta = self.request_raw(
+            "POST",
+            "/api/external-compute/artifacts",
+            body=payload,
+            headers={
+                "Content-Type": "text/plain",
+                "X-Filename": "../../evil/test_mesh.stl",
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(meta["kind"], "file")
+        self.assertEqual(meta["filename"], "test_mesh.stl")
+        self.assertEqual(meta["sizeBytes"], len(payload))
+        self.assertEqual(len(meta["artifactId"]), 64)
+
+        # Download artifact back verbatim
+        conn = HTTPConnection(*self.server.server_address, timeout=10)
+        try:
+            conn.request("GET", f"/api/external-compute/artifacts/{meta['artifactId']}")
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.read(), payload)
+        finally:
+            conn.close()
+
+        # Invalid artifact ID rejected cleanly (no path traversal)
+        bad_status, _ = self.request_json("GET", "/api/external-compute/artifacts/not-a-sha")
+        self.assertEqual(bad_status, 400)
+
+        # Run fea.plate_2d -> produces scalar t_max, 2D field artifact, and downloadable VTK file
+        exec_status, exec_res = self.request_json(
+            "POST",
+            "/api/external-compute/execute",
+            {
+                "adapterId": "fea.plate_2d",
+                "adapterVersion": "1.0.0",
+                "inputs": {
+                    "length": 0.1,
+                    "width": 0.1,
+                    "thickness": 0.005,
+                    "power": 50.0,
+                    "k": 205.0,
+                    "t_edge": 298.15,
+                },
+                "options": {"nx": 15, "ny": 15},
+                "allowExecution": True,
+            },
+        )
+        self.assertEqual(exec_status, 200)
+        self.assertEqual(exec_res["status"], "ok")
+        outputs = exec_res["outputs"]
+        self.assertGreater(outputs["t_max"], 298.15)
+        self.assertEqual(outputs["temperature_field"]["kind"], "field")
+        self.assertEqual(outputs["temperature_field"]["shape"], [15, 15])
+        self.assertAlmostEqual(
+            outputs["temperature_field"]["summary"]["max"], outputs["t_max"], places=5
+        )
+        self.assertEqual(outputs["mesh_vtk"]["kind"], "file")
+        self.assertEqual(outputs["mesh_vtk"]["filename"], "plate_2d.vtk")
+
+        # Download generated VTK file from server artifact store
+        conn = HTTPConnection(*self.server.server_address, timeout=10)
+        try:
+            conn.request(
+                "GET", f"/api/external-compute/artifacts/{outputs['mesh_vtk']['artifactId']}"
+            )
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 200)
+            vtk_text = resp.read().decode("utf-8")
+            self.assertIn("# vtk DataFile Version 3.0", vtk_text)
+            self.assertIn("DIMENSIONS 15 15 1", vtk_text)
+        finally:
+            conn.close()
+
+    def test_async_jobs_and_parallel_sweeps(self) -> None:
+        # Approval gate enforced on async jobs
+        denied_status, _ = self.request_json(
+            "POST",
+            "/api/external-compute/jobs",
+            {
+                "adapterId": "atmosphere.isa",
+                "inputs": {"altitude": 1000.0},
+                "allowExecution": False,
+            },
+        )
+        self.assertEqual(denied_status, 403)
+
+        # Submit async job and poll to completion
+        sub_status, job = self.request_json(
+            "POST",
+            "/api/external-compute/jobs",
+            {
+                "adapterId": "atmosphere.isa",
+                "inputs": {"altitude": 2000.0},
+                "allowExecution": True,
+                "timeoutMs": 120_000,
+            },
+        )
+        self.assertEqual(sub_status, 202)
+        job_id = job["jobId"]
+        final_job = job
+        import time as _time
+
+        for _ in range(80):
+            _, final_job = self.request_json("GET", f"/api/external-compute/jobs/{job_id}")
+            if final_job["status"] in ("completed", "failed", "timeout", "cancelled"):
+                break
+            _time.sleep(0.05)
+        self.assertEqual(final_job["status"], "completed")
+        self.assertEqual(final_job["result"]["status"], "ok")
+        self.assertAlmostEqual(
+            final_job["result"]["outputs"]["temperature"], 275.15, places=1
+        )
+
+        # Submit parallel sweep across 6 altitude points (including a duplicate for caching)
+        sweep_status, sweep = self.request_json(
+            "POST",
+            "/api/external-compute/sweeps",
+            {
+                "adapterId": "atmosphere.isa",
+                "points": [
+                    {"altitude": 0.0},
+                    {"altitude": 1000.0},
+                    {"altitude": 2000.0},
+                    {"altitude": 5000.0},
+                    {"altitude": 10000.0},
+                    {"altitude": 2000.0},
+                ],
+                "allowExecution": True,
+            },
+        )
+        self.assertEqual(sweep_status, 202)
+        sweep_id = sweep["sweepId"]
+        final_sweep = sweep
+        for _ in range(120):
+            _, final_sweep = self.request_json(
+                "GET", f"/api/external-compute/sweeps/{sweep_id}"
+            )
+            if final_sweep["status"] in ("completed", "partial", "failed", "cancelled"):
+                break
+            _time.sleep(0.05)
+        self.assertEqual(final_sweep["status"], "completed")
+        self.assertEqual(final_sweep["completed"], 6)
+        self.assertGreaterEqual(final_sweep["workerPoolSize"], 4)
+        temps = [r["result"]["outputs"]["temperature"] for r in final_sweep["results"]]
+        self.assertGreater(temps[0], temps[4])
+        self.assertAlmostEqual(temps[2], temps[5], places=9)
 
     def test_execute_returns_504_on_subprocess_timeout(self) -> None:
         with patch(

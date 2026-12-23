@@ -10,6 +10,7 @@ import { compileDagKernel } from "./compiledKernel.ts";
 import type { Page } from "./document.ts";
 import { canVaryInput } from "./exploration.ts";
 import { solveJointSystem } from "./jointSolver.ts";
+import { resolveSolverDecisionVariables } from "./quantityRoles.ts";
 import { responseQuantity } from "./responsePlot.ts";
 import {
   compileSizingClosures,
@@ -24,7 +25,6 @@ import { resolveSymbolReferenceStrict } from "./systemDslSymbols.ts";
 import { createUnifiedEvaluator } from "./unifiedSystem.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import {
-  ancestors,
   project,
   worksheetProjection,
   type Projection,
@@ -290,7 +290,8 @@ export function applyNumericOverridesToPage(
   return applyPageTextChanges(page, textChanges, undefined, forceAllContexts);
 }
 
-/** Discover editable design inputs upstream of objective, constraints, and live panels.
+/** Discover editable design inputs upstream of objective, constraints, and live panels,
+ * respecting persisted quantity roles (`decision`, `requirement`, `environment`, `uncertain`, `constant`).
  * @internal */
 export function discoverDesignInputIds(
   page: Page,
@@ -300,45 +301,14 @@ export function discoverDesignInputIds(
   allScenarios: boolean,
   excludedIds: ReadonlySet<string>,
 ): string[] {
-  const cornerOverrides = new Set<string>();
-  if (allScenarios && page.contexts.length > 1) {
-    for (const ctx of page.contexts) {
-      if (ctx.id === "original") continue;
-      for (const k of Object.keys(ctx.overrides)) {
-        cornerOverrides.add(k);
-      }
-    }
-  }
-
-  const candidateSet = new Set<string>();
-  candidateSet.add(objectiveId);
-  for (const a of ancestors(p, objectiveId)) candidateSet.add(a);
-
-  for (const r of page.regions) {
-    if (p.kinds[r.id] !== "constraint" || p.errors.has(r.id)) continue;
-    const st = p.statements.get(r.id);
-    const subjId = st
-      ? (p.bindings[r.id]?.[st.name] ?? p.sources[st.name]?.[0])
-      : undefined;
-    for (const a of ancestors(p, r.id)) candidateSet.add(a);
-    if (subjId) {
-      candidateSet.add(subjId);
-      for (const a of ancestors(p, subjId)) candidateSet.add(a);
-    }
-  }
-  for (const refId of liveReferencedIds) {
-    candidateSet.add(refId);
-    for (const a of ancestors(p, refId)) candidateSet.add(a);
-  }
-
-  const allEditable = [...candidateSet].filter(
-    (id) => !excludedIds.has(id) && canVaryInput(page, p, id),
-  );
-  const designEditable = allEditable.filter((id) => !cornerOverrides.has(id));
-  return (designEditable.length > 0 ? designEditable : allEditable).slice(
-    0,
-    32,
-  );
+  return resolveSolverDecisionVariables(page, p, {
+    objectiveId,
+    liveReferencedIds,
+    allScenarios,
+    boundsScale: 3.0,
+    excludeIds: excludedIds,
+    callerLabel: "Design discovery",
+  }).vars.map((v) => v.id);
 }
 
 // ============================================================================

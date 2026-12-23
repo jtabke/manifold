@@ -604,6 +604,9 @@ export function inspectJointSolveQuery(page: Page, raw: unknown) {
     "allScenarios",
     "boundsScale",
     "bounds",
+    "multistart",
+    "seed",
+    "allowNonDecisionInputs",
   ]);
   const inputIds = optionalStringIds(
     request.inputIds,
@@ -647,6 +650,31 @@ export function inspectJointSolveQuery(page: Page, raw: unknown) {
       bounds[k] = [v[0], v[1]];
     }
   }
+  const allowNonDecisionInputs = optionalBoolean(
+    request.allowNonDecisionInputs,
+    "Use true or false for jointSolve.allowNonDecisionInputs.",
+  );
+  if (
+    request.multistart !== undefined &&
+    typeof request.multistart !== "boolean" &&
+    (!Number.isInteger(request.multistart) ||
+      (request.multistart as number) < 0 ||
+      (request.multistart as number) > 24)
+  ) {
+    throw Error(
+      "Use a boolean or integer between 0 and 24 for jointSolve.multistart.",
+    );
+  }
+  if (
+    request.seed !== undefined &&
+    (!Number.isInteger(request.seed) ||
+      (request.seed as number) < 0 ||
+      (request.seed as number) > 1_000_000)
+  ) {
+    throw Error(
+      "Use a non-negative integer up to 1,000,000 for jointSolve.seed.",
+    );
+  }
   return solveJointSystem(page, {
     ...(inputIds !== undefined ? { inputIds } : {}),
     ...(includeGeometry !== undefined ? { includeGeometry } : {}),
@@ -656,6 +684,11 @@ export function inspectJointSolveQuery(page: Page, raw: unknown) {
       ? { boundsScale: request.boundsScale }
       : {}),
     ...(bounds ? { bounds } : {}),
+    ...(request.multistart !== undefined
+      ? { multistart: request.multistart as boolean | number }
+      : {}),
+    ...(request.seed !== undefined ? { seed: request.seed as number } : {}),
+    ...(allowNonDecisionInputs !== undefined ? { allowNonDecisionInputs } : {}),
   });
 }
 

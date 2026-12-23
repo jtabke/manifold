@@ -48,6 +48,7 @@ class CapabilitiesAndCliTests(unittest.TestCase):
                 "cad.solid",
                 "circuit.ac",
                 "catalog.normalize",
+                "fea.plate_2d",
             },
         )
         for adapter in data["adapters"]:

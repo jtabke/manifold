@@ -14,9 +14,12 @@ Design Space searches and scalar models. Discover the supported operations befor
 ## Locate the tool and its contracts
 
 Resolve paths relative to this skill's directory. In an installed package, `main.mjs`
-is beside this skill: run `node <skill-directory>/main.mjs --help` and `capabilities`.
+is beside this skill: run `node <skill-directory>/main.mjs --help` and `capabilities --compact`.
 In the source checkout, the repository root is `../../..`; run
-`node <root>/apps/canvas/tools/manifold.mjs --help` and `capabilities` first.
+`node <root>/apps/canvas/tools/manifold.mjs --help` and `capabilities --compact` first.
+Prefer `capabilities --compact` (~3.5 KB) over the full ~117 KB schema dump, and drill down
+with `capabilities --topic <name>` (e.g. `study`, `multiFidelity`, `dsl`, `worksheet`) or
+`capabilities --operation <op>` (e.g. `setQuantitySpec`, `setConservationNetwork`) as needed.
 Commands can run from another directory; use absolute workspace/output paths when practical.
 If Node or repository dependencies are missing, report the prerequisite; do not silently
 install globally, fetch a similarly named package, or start a server.
@@ -32,16 +35,23 @@ Prefer these high-leverage entry points before dropping to low-level per-region 
 
 - **Unified multi-domain `study`**: Run `study FILE [--request FILE]` (or MCP `run_study`)
   to compose read-only analyses in one call across worksheet, 2D blueprint, transient ODE,
-  and corner gates: `gates`, `levers`, `solve` (joint solver + IIS breakthroughs),
-  `closures`, `pareto`, `yield`, `bom`, `variants`, `bode` (transfer-function response &
-  gain/phase margins), plus first-principles modes `acausal` (bidirectional equation
-  inversion), `uncertainty` (FOSM + affine-interval propagation & Cpk), `rbdo`
-  (reliability-based design optimization), `radar` (KKT constraint & technology-lever
+  persisted conservation networks, and corner gates: `gates`, `levers`, `solve` (global
+  multistart LM/ALM with quantity-role enforcement, `changeCost` weighting, and
+  `proven-infeasible` vs `no-solution-found` status), `closures`, `pareto`, `yield`, `bom`,
+  `variants`, `bode` (transfer-function response & gain/phase margins), `acausal`
+  (bidirectional equation inversion), `uncertainty` (FOSM + affine-interval propagation & Cpk),
+  `rbdo` (reliability-based design optimization), `radar` (KKT constraint & technology-lever
   shadow prices), `topologies` (multi-slot architecture synthesis & regime crossovers),
-  `assimilate` (Bayesian telemetry assimilation & missing-physics detection), and
-  `conservation` (typed multi-domain bond-graph / MNA networks). For L0+L2 trust-region
-  `multiFidelity` optimization over an explicit `ExternalComputeRegistry`, use the
-  [headless TypeScript API](../../../docs/reference/headless-api.md#first-principles-physics-uncertainty-and-external-compute-apis).
+  `assimilate` (Bayesian telemetry assimilation & missing-physics detection), `conservation`
+  (typed multi-domain bond-graph / MNA networks with storage, nonlinear laws, and transient
+  DAE views), and `consistency` (cross-model duplicate-quantity disagreement detection).
+  Set quantity roles (`decision`, `requirement`, `environment`, `uncertain`, `constant`),
+  physical bounds, and `changeCost` via `setQuantitySpec` or System DSL `@role(...)`/`@bounds(...)`/`@cost(...)`.
+- **Multi-fidelity L0+L2 optimization (`multi-fidelity`)**: Run
+  `multi-fidelity FILE --request FILE --allow-execution [--output FILE]` to run Trust-Region
+  RBF optimization coupling Manifold's fast L0 worksheet model with a high-fidelity L2
+  external compute adapter (including local Python `fea.plate_2d`, `cad.solid`, `circuit.ac`,
+  `ode.rk45`, `materials.beam`). Explicit `--allow-execution` is strictly required.
 - **Lossless multi-domain `.msys` DSL**: Use `dsl FILE --export [--include-ids] [--include-layout]`,
   `dsl --from-dsl FILE --output FILE`, `dsl FILE --patch FILE --output FILE`, or MCP
   `export_dsl` / `apply_dsl` to read and patch inputs, equations, v3 user-defined

@@ -1399,12 +1399,29 @@
       color: var(--canvas-success);
     }
   }
-  &[data-status="infeasible"] {
+  &[data-status="infeasible"],
+  &[data-status="proven-infeasible"] {
     border-color: color-mix(in srgb, var(--canvas-danger) 42%, transparent);
     background: color-mix(in srgb, var(--canvas-danger) 9%, var(--canvas-bg));
     & > svg,
     & strong {
       color: var(--canvas-danger);
+    }
+  }
+  &[data-status="no-solution-found"] {
+    border-color: color-mix(
+      in srgb,
+      var(--canvas-warning, #f59e0b) 42%,
+      transparent
+    );
+    background: color-mix(
+      in srgb,
+      var(--canvas-warning, #f59e0b) 9%,
+      var(--canvas-bg)
+    );
+    & > svg,
+    & strong {
+      color: var(--canvas-warning, #f59e0b);
     }
   }
 }

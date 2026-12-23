@@ -38,6 +38,7 @@ import { surfaceStudyHelp, surfaceStudySchema } from "./surfaceStudy.ts";
 import { csvStudyHelp, csvStudySchema } from "./csvStudy.ts";
 import { CSV_KINDS, RESPONSE_MARKS, VISUALIZATIONS } from "./visualization.ts";
 import { MODEL_EXTERIORS, MODEL_ICONS, MODEL_SHAPES } from "./models.ts";
+import { QUANTITY_ROLES } from "./quantityRoles.ts";
 import { exteriorLabels, exteriorNeedsSource } from "./modelExteriorView.ts";
 import { RESPONSE_COLOR_PATTERN } from "./responsePlot.ts";
 import {
@@ -871,6 +872,38 @@ export const definitions = {
   setResultDisplayUnit: {
     properties: { region: string, unit: displayUnitSchema },
     required: ["region", "unit"],
+  },
+  setQuantitySpec: {
+    properties: {
+      region: string,
+      quantity: {
+        anyOf: [
+          {
+            type: "object",
+            properties: {
+              role: { anyOf: [{ enum: QUANTITY_ROLES }, { type: "null" }] },
+              low: { anyOf: [{ type: "number" }, { type: "null" }] },
+              high: { anyOf: [{ type: "number" }, { type: "null" }] },
+              changeCost: { anyOf: [{ type: "number" }, { type: "null" }] },
+            },
+            additionalProperties: false,
+          },
+          { type: "null" },
+        ],
+      },
+    },
+    required: ["region", "quantity"],
+  },
+  setConservationNetwork: {
+    properties: {
+      network: { type: "object" },
+      as: string,
+    },
+    required: ["network"],
+  },
+  removeConservationNetwork: {
+    properties: { id: string },
+    required: ["id"],
   },
 } as const;
 

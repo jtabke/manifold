@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { Page } from "../document";
 import { solveJointSystem } from "../jointSolver";
+import { analyzeModelConsistency } from "../modelConsistency";
 import { responseQuantity } from "../responsePlot";
 import { formatCompactNumber } from "../solverMath";
 import { project } from "../worksheetProjection";
@@ -93,6 +94,13 @@ export function JointSolverPanel({
   ]);
 
   const data = result.data;
+  const consistency = useMemo(
+    () =>
+      analyzeModelConsistency(page, {
+        allScenarios: hasMultipleCorners && allScenarios,
+      }),
+    [page, hasMultipleCorners, allScenarios],
+  );
 
   return (
     <aside
@@ -249,22 +257,66 @@ export function JointSolverPanel({
                   </small>
                 </div>
               </>
+            ) : data.status === "proven-infeasible" ? (
+              <>
+                <AlertTriangle size={15} />
+                <div>
+                  <strong>
+                    Proven infeasible ({data.afterPassCount}/{data.totalGates}{" "}
+                    pass)
+                  </strong>
+                  <small>
+                    {data.infeasibilityProof?.summary ??
+                      "Certified impossible within the configured bounds."}
+                  </small>
+                </div>
+              </>
             ) : (
               <>
                 <AlertTriangle size={15} />
                 <div>
                   <strong>
-                    Physical wall hit ({data.afterPassCount}/{data.totalGates}{" "}
+                    No solution found ({data.afterPassCount}/{data.totalGates}{" "}
                     pass)
                   </strong>
                   <small>
-                    No point inside normal bounds satisfies all gates
-                    simultaneously.
+                    Searched {data.searchSummary.startsAttempted} start
+                    {data.searchSummary.startsAttempted === 1 ? "" : "s"} (
+                    {data.searchSummary.totalEvaluations} evals) without finding
+                    a feasible point — infeasibility is not proven.
                   </small>
                 </div>
               </>
             )}
           </div>
+
+          {data.excludedInputs.length > 0 && (
+            <div className="ei-hint-muted" data-joint-excluded="">
+              Held fixed by role:{" "}
+              {data.excludedInputs
+                .map((e) => `${e.name} (${e.role})`)
+                .join(", ")}
+            </div>
+          )}
+
+          {consistency.disagreements.length > 0 && (
+            <div
+              className="js-banner"
+              data-status="no-solution-found"
+              data-consistency-warnings=""
+            >
+              <AlertTriangle size={15} />
+              <div>
+                <strong>
+                  {consistency.disagreements.length} physics model disagreement
+                  {consistency.disagreements.length === 1 ? "" : "s"} detected
+                </strong>
+                {consistency.disagreements.slice(0, 3).map((d) => (
+                  <small key={d.id}>{d.summary}</small>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Objective Improvement Chip */}
           {activeObjective &&

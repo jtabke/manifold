@@ -74,6 +74,10 @@ import { positions } from "./pageLayout.ts";
 import { insertCalculationRow } from "./calculationEntry.ts";
 import { arrangeCalculation, setCalculationGroup } from "./calculationGroup.ts";
 import { readCsv } from "./dataSources.ts";
+import {
+  resolveConservationNetworkRefs,
+  type ConservationNetworkSpec,
+} from "./conservationPorts.ts";
 import { deleteSelection } from "./selectionOperations.ts";
 import { isResponseColor } from "./responsePlot.ts";
 import { createModelAnalysis } from "./modelAnalysisCommands.ts";
@@ -944,6 +948,26 @@ export function editCanvas(
           "Use a display unit up to 60 characters, or an empty string for Automatic.",
         );
       session.setResultDisplayUnit(target(edit.region), edit.unit);
+    } else if (operation === "setQuantitySpec") {
+      if (
+        edit.quantity !== null &&
+        (!edit.quantity ||
+          typeof edit.quantity !== "object" ||
+          Array.isArray(edit.quantity))
+      ) {
+        throw Error("Specify a quantity metadata object or null.");
+      }
+      session.setQuantitySpec(target(edit.region), edit.quantity);
+    } else if (operation === "setConservationNetwork") {
+      const rawNet = edit.network as ConservationNetworkSpec;
+      if (!rawNet || typeof rawNet !== "object" || Array.isArray(rawNet))
+        throw Error("Specify a conservation network specification object.");
+      const resolvedNet = Array.isArray(rawNet.components)
+        ? resolveConservationNetworkRefs(rawNet, target)
+        : rawNet;
+      created = session.setConservationNetwork(resolvedNet);
+    } else if (operation === "removeConservationNetwork") {
+      session.removeConservationNetwork(target(edit.id));
     }
     if (edit.as !== undefined) {
       const name = text(edit.as);

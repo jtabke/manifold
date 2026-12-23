@@ -2,13 +2,38 @@
 import * as f from "@manifold/foundation";
 import {
   RegionSession,
+  type ConservationNetworkSpec,
+  type QuantitySpecEdit,
   type SizingClosureLoop,
   type SubsystemVariant,
 } from "./regions/document.ts";
-export type {
-  SizingClosureLoop,
-  SubsystemVariant,
+export {
+  QUANTITY_ROLES,
+  type QuantityRole,
+  type QuantitySpec,
+  type QuantitySpecEdit,
+  type SizingClosureLoop,
+  type SubsystemVariant,
 } from "./regions/document.ts";
+export {
+  analyzeModelConsistency,
+  type ModelConsistencyReport,
+  type PhysicsDisagreement,
+} from "./regions/modelConsistency.ts";
+export {
+  resolveConservationNetworkRefs,
+  type ConservationLimitCheck,
+  type ConservationLimitSpec,
+  type ConservationPhaseSpec,
+  type ConservationTransientSolution,
+  type ConservationTransientSpec,
+  type NonlinearLawSpec,
+} from "./regions/conservationPorts.ts";
+export type {
+  JointSolveStatus,
+  InfeasibilityProof,
+  JointSearchSummary,
+} from "./regions/jointSolver.ts";
 import {
   runUnifiedStudy,
   type UnifiedStudyRequest,
@@ -124,6 +149,22 @@ export {
   type TopologyCrossoverResult,
   type TopologySynthesisResult,
 } from "./regions/breakthroughRadar.ts";
+import {
+  ExternalComputeRegistry,
+  createLocalBuiltinAdapters,
+  createSubprocessPythonExecutor,
+} from "./regions/externalCompute.ts";
+import {
+  runMultiFidelityOptimization,
+  type ExternalComputeL2Config,
+  type MultiFidelityDesignInput,
+  type MultiFidelityGoal,
+  type MultiFidelityResult,
+  type RbfKernelKind,
+} from "./regions/multiFidelity.ts";
+import { responseQuantity } from "./regions/responsePlot.ts";
+import { worksheetInputUnit } from "./regions/worksheetInputUnit.ts";
+import { project } from "./regions/worksheetProjection.ts";
 export {
   fitDiscrepancySurrogate,
   runMultiFidelityOptimization,
@@ -144,6 +185,28 @@ export {
   type MultiFidelitySurrogateSummary,
   type MultiFidelityResult,
 } from "./regions/multiFidelity.ts";
+
+export type WorkspaceMultiFidelityRequest = Readonly<{
+  objective: string;
+  designInputs: readonly MultiFidelityDesignInput[];
+  goal?: MultiFidelityGoal;
+  maxL2Evaluations?: number;
+  initialAnchorPoints?: number;
+  kernel?: RbfKernelKind;
+  includeGeometry?: boolean;
+  includeTransient?: boolean;
+  allScenarios?: boolean;
+  allowNonDecisionInputs?: boolean;
+  l2Adapter: Omit<ExternalComputeL2Config, "registry"> &
+    Readonly<{
+      /** Optional pre-configured registry; if omitted, uses local built-in TS + local Python worker. */
+      registry?: ExternalComputeRegistry;
+      /** Transport override: "auto" (default), "builtin-ts", or "python". */
+      transport?: "auto" | "builtin-ts" | "python";
+      /** Optional Python executable override (default "python3"). */
+      pythonExecutable?: string;
+    }>;
+}>;
 export {
   detectModelDiscrepancy,
   assimilateBenchTelemetry,
@@ -752,6 +815,15 @@ function host(session: RegionSession, ownsSession = true) {
         edits.updateEquation(item, text),
       );
     },
+    setQuantitySpec(
+      item: string,
+      spec: QuantitySpecEdit | null,
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.setQuantitySpec(item, spec),
+      );
+    },
     enableScientificMath(item: string, expectedDocumentId: string) {
       return transaction(expectedDocumentId, (edits) =>
         edits.enableScientificMath(item),
@@ -945,6 +1017,19 @@ function host(session: RegionSession, ownsSession = true) {
         edits.removeSizingClosure(id),
       );
     },
+    setConservationNetwork(
+      spec: ConservationNetworkSpec,
+      expectedDocumentId: string,
+    ) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.setConservationNetwork(spec),
+      );
+    },
+    removeConservationNetwork(id: string, expectedDocumentId: string) {
+      return transaction(expectedDocumentId, (edits) =>
+        edits.removeConservationNetwork(id),
+      );
+    },
     instantiateScopedSubsystem(
       template: SubsystemTemplate,
       options: InstantiateScopedSubsystemOptions,
@@ -976,6 +1061,150 @@ function host(session: RegionSession, ownsSession = true) {
         () => f.freeze(runUnifiedStudy(session.state, request)),
         "INVALID_INPUT",
       );
+    },
+    /** Run Trust-Region Surrogate-Corrected Multi-Fidelity Optimization (L0 analytical + L2 external adapter).
+     * Strictly requires `l2Adapter.allowExecution === true`. */
+    async optimizeMultiFidelity(
+      request: WorkspaceMultiFidelityRequest,
+    ): Promise<
+      MultiFidelityResult & {
+        recommendedEdits: readonly {
+          region: string;
+          symbol: string;
+          text: string;
+        }[];
+      }
+    > {
+      check();
+      if (!request || typeof request !== "object" || !request.l2Adapter) {
+        throw new HeadlessError(
+          "INVALID_INPUT",
+          "Multi-fidelity request must include objective, designInputs, and l2Adapter.",
+        );
+      }
+      if (request.l2Adapter.allowExecution !== true) {
+        throw new HeadlessError(
+          "OPERATION_REJECTED",
+          `Explicit execution approval required (allowExecution: true) to invoke external L2 adapter "${request.l2Adapter.adapterId}".`,
+        );
+      }
+      let registry = request.l2Adapter.registry;
+      if (!registry) {
+        registry = new ExternalComputeRegistry();
+        for (const reg of createLocalBuiltinAdapters()) {
+          registry.register(reg);
+        }
+        const transport = request.l2Adapter.transport ?? "auto";
+        const version = request.l2Adapter.adapterVersion ?? "1.0.0";
+        const hasLocal =
+          registry.getSpec(request.l2Adapter.adapterId, version) !== undefined;
+        if (transport === "python" || (transport === "auto" && !hasLocal)) {
+          const urlModName = "node:url";
+          const urlMod = (await import(/* @vite-ignore */ urlModName)) as {
+            fileURLToPath?: (u: URL) => string;
+          };
+          if (typeof urlMod.fileURLToPath !== "function") {
+            throw new HeadlessError(
+              "UNSUPPORTED_CONTENT",
+              "Local Python worker transport requires a Node.js host.",
+            );
+          }
+          const workerScriptPath = urlMod.fileURLToPath(
+            new URL("../external_compute.py", import.meta.url),
+          );
+          const bridge = createSubprocessPythonExecutor({
+            workerScriptPath,
+            pythonExecutable: request.l2Adapter.pythonExecutable,
+            defaultTimeoutMs: request.l2Adapter.timeoutMs,
+          });
+          const pyRegs = await bridge.createAdapterRegistrations({
+            allowExecution: true,
+          });
+          for (const reg of pyRegs) {
+            const exists =
+              registry.getSpec(reg.spec.id, reg.spec.version) !== undefined;
+            if (transport === "python" && exists) {
+              registry.unregister(reg.spec.id, reg.spec.version);
+            }
+            if (transport === "python" || !exists) {
+              registry.register(reg);
+            }
+          }
+        }
+      }
+      const {
+        registry: _ignoredReg,
+        transport: _ignoredTr,
+        pythonExecutable: _ignoredPy,
+        ...l2Rest
+      } = request.l2Adapter;
+      let mfResult: MultiFidelityResult;
+      try {
+        mfResult = await runMultiFidelityOptimization({
+          page: session.state,
+          objective: request.objective,
+          designInputs: request.designInputs,
+          ...(request.goal ? { goal: request.goal } : {}),
+          ...(request.maxL2Evaluations !== undefined
+            ? { maxL2Evaluations: request.maxL2Evaluations }
+            : {}),
+          ...(request.initialAnchorPoints !== undefined
+            ? { initialAnchorPoints: request.initialAnchorPoints }
+            : {}),
+          ...(request.kernel ? { kernel: request.kernel } : {}),
+          ...(request.includeGeometry !== undefined
+            ? { includeGeometry: request.includeGeometry }
+            : {}),
+          ...(request.includeTransient !== undefined
+            ? { includeTransient: request.includeTransient }
+            : {}),
+          ...(request.allScenarios !== undefined
+            ? { allScenarios: request.allScenarios }
+            : {}),
+          ...(request.allowNonDecisionInputs !== undefined
+            ? { allowNonDecisionInputs: request.allowNonDecisionInputs }
+            : {}),
+          l2Adapter: {
+            ...l2Rest,
+            registry,
+            allowExecution: true,
+          },
+        });
+      } catch (err) {
+        throw new HeadlessError(
+          "INVALID_INPUT",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+
+      // Compute exact unit-preserving recommended worksheet edits for bestInputs
+      const proj = project(session.state);
+      const recommendedEdits: {
+        region: string;
+        symbol: string;
+        text: string;
+      }[] = [];
+      for (const [ref, baseVal] of Object.entries(mfResult.bestInputs)) {
+        const rid = resolveSymbolReference(session.state, ref);
+        if (!rid) continue;
+        const st = proj.statements.get(rid);
+        const q = responseQuantity(proj, rid);
+        if (!st || !q || !Number.isFinite(baseVal)) continue;
+        const u = worksheetInputUnit(st, q);
+        const disp = u.fromBase(baseVal);
+        const numStr = Number(disp.toPrecision(7)).toString();
+        const suffix = u.suffix && u.suffix !== "1" ? ` ${u.suffix}` : "";
+        recommendedEdits.push({
+          region: rid,
+          symbol: st.name,
+          text: `${st.name} = ${numStr}${suffix}`,
+        });
+      }
+
+      return f.freeze({
+        ...mfResult,
+        recommendedEdits,
+      });
     },
     /** Export the current worksheet state to deterministic Declarative System DSL. */
     exportDsl(options?: ExportDslOptions): string {

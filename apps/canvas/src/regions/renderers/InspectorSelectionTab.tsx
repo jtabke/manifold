@@ -18,7 +18,13 @@ import {
 } from "lucide-react";
 import { analyzeCausalLevers } from "../causalLevers";
 import { numericCell, readCsv } from "../dataSources";
-import type { Page } from "../document";
+import {
+  QUANTITY_ROLES,
+  type Page,
+  type QuantityRole,
+  type QuantitySpecEdit,
+} from "../document";
+import { quantityRoleLabel } from "../quantityRoles";
 import { canVaryInput } from "../exploration";
 import type { LiveView } from "../liveView";
 import {
@@ -55,6 +61,7 @@ type Props = {
   onPreviewInputs: (source: string, inputs: Record<string, number>) => void;
   onCommitInputs: (inputs: Record<string, number>, label: string) => void;
   onUpdateLiveView: (regionId: string, view: LiveView) => void;
+  onSetQuantitySpec?: (regionId: string, spec: QuantitySpecEdit | null) => void;
   onFitCsvCurve?: (req: {
     datasetId: string;
     xColumn: number;
@@ -87,6 +94,7 @@ export function InspectorSelectionTab({
   onPreviewInputs,
   onCommitInputs,
   onUpdateLiveView,
+  onSetQuantitySpec,
   onFitCsvCurve,
   onAddSynthesizer,
   onHoverObject,
@@ -204,7 +212,7 @@ export function InspectorSelectionTab({
     }
   }, [selectionKind, selectedId, page, hasMultipleCorners, leverAllCorners]);
 
-  // Selected Input Quantity metadata for live scrubbing
+  // Selected Input Quantity metadata for live scrubbing + role/bounds/cost authoring
   const selectedInputMeta = useMemo(() => {
     if (selectionKind !== "quantity" || !selectedId) return null;
     const st = proj.statements.get(selectedId);
@@ -212,18 +220,28 @@ export function InspectorSelectionTab({
     if (!st || !q || !Number.isFinite(q.value)) return null;
     const u = worksheetInputUnit(st, q);
     const base = q.value;
-    const lo = base > 0 ? base * 0.25 : base - Math.max(10, Math.abs(base) * 2);
-    const hi = base > 0 ? base * 2.5 : base + Math.max(10, Math.abs(base) * 2);
+    const spec = selectedRegion?.quantity;
+    const defaultLo =
+      base > 0 ? base * 0.25 : base - Math.max(10, Math.abs(base) * 2);
+    const defaultHi =
+      base > 0 ? base * 2.5 : base + Math.max(10, Math.abs(base) * 2);
+    const lo = spec?.low ?? defaultLo;
+    const hi = spec?.high ?? defaultHi;
     return {
       id: selectedId,
       name: st.name,
       base,
-      lo,
-      hi,
+      lo: Math.min(lo, hi),
+      hi: Math.max(lo, hi),
       unit: u.label && u.label !== "1" ? u.label : "",
       fromBase: u.fromBase,
+      toBase: u.toBase,
+      spec,
     };
-  }, [selectionKind, selectedId, proj]);
+  }, [selectionKind, selectedId, proj, selectedRegion?.quantity]);
+
+  const [roleError, setRoleError] = useState("");
+  useEffect(() => setRoleError(""), [selectedId]);
 
   // CSV numeric columns for Datasheet Studio
   const csvMeta = useMemo(() => {
@@ -733,6 +751,148 @@ export function InspectorSelectionTab({
                 </div>
               )}
           </section>
+
+          {onSetQuantitySpec && (
+            <section className="js-section" data-quantity-role-editor="">
+              <div className="js-sec-head">
+                <span>Solver Role &amp; Bounds</span>
+                <small className="ei-hint-muted">
+                  {quantityRoleLabel(selectedInputMeta.spec?.role)}
+                </small>
+              </div>
+              <div className="ei-form-grid">
+                <label>
+                  Role
+                  <select
+                    aria-label={`Quantity role for ${selectedInputMeta.name}`}
+                    data-quantity-role=""
+                    value={selectedInputMeta.spec?.role ?? ""}
+                    onChange={(e) => {
+                      setRoleError("");
+                      const val = e.target.value;
+                      try {
+                        onSetQuantitySpec(selectedInputMeta.id, {
+                          role: val ? (val as QuantityRole) : null,
+                        });
+                      } catch (err) {
+                        setRoleError((err as Error).message);
+                      }
+                    }}
+                  >
+                    <option value="">Unassigned (solver-eligible)</option>
+                    {QUANTITY_ROLES.map((role) => (
+                      <option key={role} value={role}>
+                        {quantityRoleLabel(role)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Change Cost
+                  <input
+                    type="number"
+                    min="0.001"
+                    step="0.1"
+                    placeholder="1.0"
+                    aria-label={`Change cost for ${selectedInputMeta.name}`}
+                    data-quantity-cost=""
+                    key={`${selectedInputMeta.id}-cost-${selectedInputMeta.spec?.changeCost ?? ""}`}
+                    defaultValue={
+                      selectedInputMeta.spec?.changeCost !== undefined
+                        ? String(selectedInputMeta.spec.changeCost)
+                        : ""
+                    }
+                    onBlur={(e) => {
+                      setRoleError("");
+                      const raw = e.target.value.trim();
+                      try {
+                        onSetQuantitySpec(selectedInputMeta.id, {
+                          changeCost: raw === "" ? null : Number(raw),
+                        });
+                      } catch (err) {
+                        setRoleError((err as Error).message);
+                      }
+                    }}
+                  />
+                </label>
+                <label>
+                  Min
+                  {selectedInputMeta.unit ? ` (${selectedInputMeta.unit})` : ""}
+                  <input
+                    type="number"
+                    step="any"
+                    placeholder="Auto"
+                    aria-label={`Lower bound for ${selectedInputMeta.name}`}
+                    data-quantity-low=""
+                    key={`${selectedInputMeta.id}-low-${selectedInputMeta.spec?.low ?? ""}`}
+                    defaultValue={
+                      selectedInputMeta.spec?.low !== undefined
+                        ? String(
+                            Number(
+                              selectedInputMeta
+                                .fromBase(selectedInputMeta.spec.low)
+                                .toPrecision(6),
+                            ),
+                          )
+                        : ""
+                    }
+                    onBlur={(e) => {
+                      setRoleError("");
+                      const raw = e.target.value.trim();
+                      try {
+                        onSetQuantitySpec(selectedInputMeta.id, {
+                          low:
+                            raw === ""
+                              ? null
+                              : selectedInputMeta.toBase(Number(raw)),
+                        });
+                      } catch (err) {
+                        setRoleError((err as Error).message);
+                      }
+                    }}
+                  />
+                </label>
+                <label>
+                  Max
+                  {selectedInputMeta.unit ? ` (${selectedInputMeta.unit})` : ""}
+                  <input
+                    type="number"
+                    step="any"
+                    placeholder="Auto"
+                    aria-label={`Upper bound for ${selectedInputMeta.name}`}
+                    data-quantity-high=""
+                    key={`${selectedInputMeta.id}-high-${selectedInputMeta.spec?.high ?? ""}`}
+                    defaultValue={
+                      selectedInputMeta.spec?.high !== undefined
+                        ? String(
+                            Number(
+                              selectedInputMeta
+                                .fromBase(selectedInputMeta.spec.high)
+                                .toPrecision(6),
+                            ),
+                          )
+                        : ""
+                    }
+                    onBlur={(e) => {
+                      setRoleError("");
+                      const raw = e.target.value.trim();
+                      try {
+                        onSetQuantitySpec(selectedInputMeta.id, {
+                          high:
+                            raw === ""
+                              ? null
+                              : selectedInputMeta.toBase(Number(raw)),
+                        });
+                      } catch (err) {
+                        setRoleError((err as Error).message);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              {roleError && <small className="ei-error">{roleError}</small>}
+            </section>
+          )}
         </div>
       )}
 

@@ -1091,6 +1091,9 @@ export function RegionsOverlays({
             onUpdateLiveView={(regionId, nextView) =>
               session.setLiveView(regionId, nextView)
             }
+            onSetQuantitySpec={(regionId, spec) =>
+              session.setQuantitySpec(regionId, spec)
+            }
             onFitCsvCurve={(req) => {
               try {
                 const res = session.createCurveFromCsv(req);

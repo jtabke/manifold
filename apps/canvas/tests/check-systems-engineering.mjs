@@ -1860,8 +1860,8 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   }).jointSolve;
   assert.equal(
     jointWall.status,
-    "infeasible",
-    "Tight heatsink-only trade against Hot-Ambient + Fan Gap must hit a physical wall",
+    "no-solution-found",
+    "Tight heatsink-only trade against Hot-Ambient + 2D Fan Gap must hit a wall without falsely claiming a worksheet proof",
   );
   assert(
     jointWall.contradictions.length >= 1,

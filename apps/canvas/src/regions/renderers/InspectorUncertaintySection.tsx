@@ -637,7 +637,7 @@ function RbdoResultCard({
       ? "already-feasible"
       : data.status === "solved"
         ? "solved"
-        : "infeasible";
+        : data.status;
 
   const hasObjective =
     data.objectiveBefore !== undefined && data.objectiveAfter !== undefined;
@@ -651,7 +651,8 @@ function RbdoResultCard({
   return (
     <section className="js-section" data-rbdo-results="">
       <div className="js-banner" data-status={bannerStatus}>
-        {data.status === "infeasible" ? (
+        {data.status === "proven-infeasible" ||
+        data.status === "no-solution-found" ? (
           <AlertTriangle size={15} />
         ) : data.status === "already-reliable" ? (
           <CheckCircle2 size={15} />
@@ -664,7 +665,9 @@ function RbdoResultCard({
               ? "Design Already Meets Reliability Target"
               : data.status === "solved"
                 ? `RBDO Converged (${data.targetZ.toFixed(2)}σ)`
-                : "RBDO Could Not Satisfy All Reliability Gates"}
+                : data.status === "proven-infeasible"
+                  ? "RBDO Proven Infeasible (No Adjustable Design Variables)"
+                  : "RBDO Could Not Find a Reliable Solution"}
           </strong>
           <small>
             Yield: {data.before.overallPassPctApprox.toFixed(1)}% →{" "}

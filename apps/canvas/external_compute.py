@@ -45,8 +45,10 @@ for _env_key, _env_val in THREAD_ENV.items():
 PROTOCOL_VERSION = 1
 WORKER_VERSION = "manifold-external-compute/1"
 MAX_REQUEST_BYTES = 1_048_576  # 1 MiB
-MAX_RESPONSE_BYTES = 1_048_576  # 1 MiB
+MAX_RESPONSE_BYTES = 1_048_576  # 1 MiB (large files/fields live out-of-band in ArtifactStore)
+MAX_ADAPTER_TIMEOUT_MS = 3_600_000  # 1 hour for async FEA/CFD/CAD jobs
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 _ADAPTERS_PATH = Path(__file__).resolve().with_name("external_compute_adapters.py")
 _SOURCE_SHA256: str | None = None
@@ -153,6 +155,139 @@ def _finite_vector(
     ]
 
 
+def _validate_file_ref(
+    value: Any, name: str, *, status: str = "rejected"
+) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ExternalComputeError(
+            f"File port '{name}' must be a content-addressed file artifact object",
+            status=status,
+        )
+    if value.get("kind") != "file":
+        raise ExternalComputeError(
+            f"File port '{name}' requires kind='file'", status=status
+        )
+    aid = value.get("artifactId")
+    sha = value.get("sha256", aid)
+    if not isinstance(aid, str) or not _SHA256_PATTERN.match(aid):
+        raise ExternalComputeError(
+            f"File port '{name}' has invalid SHA-256 artifactId", status=status
+        )
+    if not isinstance(sha, str) or sha != aid:
+        raise ExternalComputeError(
+            f"File port '{name}' sha256 must match artifactId", status=status
+        )
+    filename = value.get("filename")
+    media_type = value.get("mediaType", "application/octet-stream")
+    size_bytes = value.get("sizeBytes")
+    if not isinstance(filename, str) or not 1 <= len(filename) <= 128:
+        raise ExternalComputeError(
+            f"File port '{name}' requires a valid filename (1..128 chars)",
+            status=status,
+        )
+    if not isinstance(media_type, str) or not 1 <= len(media_type) <= 128:
+        raise ExternalComputeError(
+            f"File port '{name}' requires a valid mediaType", status=status
+        )
+    if type(size_bytes) is not int or size_bytes < 1:
+        raise ExternalComputeError(
+            f"File port '{name}' requires a positive integer sizeBytes", status=status
+        )
+    return {
+        "kind": "file",
+        "artifactId": aid,
+        "filename": filename,
+        "mediaType": media_type,
+        "sizeBytes": size_bytes,
+        "sha256": sha,
+    }
+
+
+def _validate_field_ref(
+    value: Any, name: str, *, status: str = "rejected"
+) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ExternalComputeError(
+            f"Field port '{name}' must be a structured field artifact object",
+            status=status,
+        )
+    if value.get("kind") != "field":
+        raise ExternalComputeError(
+            f"Field port '{name}' requires kind='field'", status=status
+        )
+    aid = value.get("artifactId")
+    sha = value.get("sha256", aid)
+    if not isinstance(aid, str) or not _SHA256_PATTERN.match(aid):
+        raise ExternalComputeError(
+            f"Field port '{name}' has invalid SHA-256 artifactId", status=status
+        )
+    if not isinstance(sha, str) or sha != aid:
+        raise ExternalComputeError(
+            f"Field port '{name}' sha256 must match artifactId", status=status
+        )
+    shape = value.get("shape")
+    if (
+        not isinstance(shape, list)
+        or not 1 <= len(shape) <= 4
+        or any(type(d) is not int or d < 1 for d in shape)
+    ):
+        raise ExternalComputeError(
+            f"Field port '{name}' requires shape as 1..4 positive integers",
+            status=status,
+        )
+    dtype = value.get("dtype", "float64")
+    if dtype not in ("float32", "float64"):
+        raise ExternalComputeError(
+            f"Field port '{name}' dtype must be 'float32' or 'float64'", status=status
+        )
+    unit = value.get("unit", "1")
+    if not isinstance(unit, str) or not 1 <= len(unit) <= 80:
+        raise ExternalComputeError(
+            f"Field port '{name}' requires a valid unit string", status=status
+        )
+    size_bytes = value.get("sizeBytes")
+    if type(size_bytes) is not int or size_bytes < 1:
+        raise ExternalComputeError(
+            f"Field port '{name}' requires a positive integer sizeBytes", status=status
+        )
+    summary = value.get("summary")
+    if not isinstance(summary, dict):
+        raise ExternalComputeError(
+            f"Field port '{name}' requires a summary object", status=status
+        )
+    clean_summary = {
+        "min": _finite_number(summary.get("min"), f"{name}.summary.min", status=status),
+        "max": _finite_number(summary.get("max"), f"{name}.summary.max", status=status),
+        "mean": _finite_number(
+            summary.get("mean"), f"{name}.summary.mean", status=status
+        ),
+        "l2Norm": _finite_number(
+            summary.get("l2Norm"), f"{name}.summary.l2Norm", status=status
+        ),
+        "count": summary.get("count"),
+    }
+    if type(clean_summary["count"]) is not int or clean_summary["count"] < 1:
+        raise ExternalComputeError(
+            f"Field port '{name}.summary.count' must be a positive integer",
+            status=status,
+        )
+    clean: dict[str, Any] = {
+        "kind": "field",
+        "artifactId": aid,
+        "shape": list(shape),
+        "dtype": dtype,
+        "unit": unit,
+        "sizeBytes": size_bytes,
+        "sha256": sha,
+        "summary": clean_summary,
+    }
+    if "preview" in value and value["preview"] is not None:
+        clean["preview"] = _finite_vector(
+            value["preview"], f"{name}.preview", status=status
+        )[:256]
+    return clean
+
+
 def _validate_port_spec(port: Any) -> dict[str, Any]:
     if not isinstance(port, dict):
         raise ValueError("Port spec must be a dict")
@@ -163,7 +298,7 @@ def _validate_port_spec(port: Any) -> dict[str, Any]:
     if not isinstance(unit, str) or not 1 <= len(unit) <= 80:
         raise ValueError(f"Invalid port unit for '{name}': {unit!r}")
     kind = port.get("kind", "scalar")
-    if kind not in ("scalar", "vector"):
+    if kind not in ("scalar", "vector", "file", "field"):
         raise ValueError(f"Invalid port kind for '{name}': {kind!r}")
     min_val = port.get("min")
     max_val = port.get("max")
@@ -217,8 +352,10 @@ def _validate_adapter_spec(spec: dict[str, Any]) -> dict[str, Any]:
     if len({p["name"] for p in outputs}) != len(outputs):
         raise ValueError(f"Duplicate output port names in adapter '{adapter_id}'")
     raw_timeout = spec.get("timeoutMs", 10_000)
-    if type(raw_timeout) is not int or not 100 <= raw_timeout <= 60_000:
-        raise ValueError("Adapter timeoutMs must be an integer within [100, 60000]")
+    if type(raw_timeout) is not int or not 100 <= raw_timeout <= MAX_ADAPTER_TIMEOUT_MS:
+        raise ValueError(
+            f"Adapter timeoutMs must be an integer within [100, {MAX_ADAPTER_TIMEOUT_MS}]"
+        )
     clean: dict[str, Any] = {
         "id": adapter_id,
         "version": version,
@@ -340,6 +477,8 @@ def list_capabilities() -> dict[str, Any]:
             "maxRequestBytes": MAX_REQUEST_BYTES,
             "maxResponseBytes": MAX_RESPONSE_BYTES,
             "maxVectorLength": MAX_VECTOR_LENGTH,
+            "maxAsyncTimeoutMs": MAX_ADAPTER_TIMEOUT_MS,
+            "portKinds": ["scalar", "vector", "file", "field"],
         },
         "adapters": adapters,
     }
@@ -347,7 +486,7 @@ def list_capabilities() -> dict[str, Any]:
 
 def _validate_inputs(
     spec: dict[str, Any], raw_inputs: Any
-) -> dict[str, float | list[float]]:
+) -> dict[str, Any]:
     if not isinstance(raw_inputs, dict):
         raise ExternalComputeError(
             "Request 'inputs' must be an object", status="rejected"
@@ -358,7 +497,7 @@ def _validate_inputs(
         raise ExternalComputeError(
             f"Unknown input port(s): {', '.join(unknown)}", status="rejected"
         )
-    validated: dict[str, float | list[float]] = {}
+    validated: dict[str, Any] = {}
     for port in spec["inputs"]:
         name = port["name"]
         if name not in raw_inputs:
@@ -382,6 +521,10 @@ def _validate_inputs(
                 max_val=port.get("max"),
                 status="rejected",
             )
+        elif port["kind"] == "file":
+            validated[name] = _validate_file_ref(val, name, status="rejected")
+        elif port["kind"] == "field":
+            validated[name] = _validate_field_ref(val, name, status="rejected")
         else:
             validated[name] = _finite_number(
                 val,
@@ -395,7 +538,7 @@ def _validate_inputs(
 
 def _validate_outputs(
     spec: dict[str, Any], raw_outputs: Any
-) -> dict[str, float | list[float]]:
+) -> dict[str, Any]:
     if not isinstance(raw_outputs, dict):
         raise ExternalComputeError(
             "Adapter returned non-object outputs", status="error"
@@ -407,7 +550,7 @@ def _validate_outputs(
             f"Adapter returned undeclared output port(s): {', '.join(unknown)}",
             status="error",
         )
-    validated: dict[str, float | list[float]] = {}
+    validated: dict[str, Any] = {}
     for port in spec["outputs"]:
         name = port["name"]
         if name not in raw_outputs:
@@ -425,6 +568,10 @@ def _validate_outputs(
                 max_val=port.get("max"),
                 status="error",
             )
+        elif port["kind"] == "file":
+            validated[name] = _validate_file_ref(val, name, status="error")
+        elif port["kind"] == "field":
+            validated[name] = _validate_field_ref(val, name, status="error")
         else:
             validated[name] = _finite_number(
                 val,

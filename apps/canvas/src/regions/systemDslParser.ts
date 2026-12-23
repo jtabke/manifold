@@ -1,7 +1,21 @@
 /** Tokenizer, recursive-descent parser, AST types, and shared formatting helpers
  * for Manifold's Declarative System DSL. */
-import { parse, references, type Statement } from "../notebook/math.ts";
+import {
+  evaluate,
+  parse,
+  references,
+  type Statement,
+} from "../notebook/math.ts";
 import { MAX_PAGE_REGIONS, type Point, type Region } from "./document.ts";
+import {
+  MAX_CHANGE_COST,
+  MIN_CHANGE_COST,
+  QUANTITY_ROLES,
+  isQuantityRole,
+  normalizeQuantitySpec,
+  type QuantityRole,
+  type QuantitySpec,
+} from "./quantityRoles.ts";
 import {
   DSL_IDENT_RE,
   SYMBOL_REF_RE,
@@ -30,6 +44,7 @@ import {
   type DslOdeState,
   type DslValueOrRef,
 } from "./systemDslDomainParsers.ts";
+import { parseNetworkBlock, type DslNetwork } from "./systemDslNetwork.ts";
 
 export {
   DSL_IDENT_RE,
@@ -102,6 +117,7 @@ export type DslEquation = {
   relation: Statement["relation"];
   text: string;
   displayUnit?: string;
+  quantity?: QuantitySpec;
   line: number;
   id?: string;
   at?: Point;
@@ -179,6 +195,7 @@ export type ParsedSystemDsl = {
   odes: DslOde[];
   boms: DslBom[];
   externals: DslExternal[];
+  networks: DslNetwork[];
 };
 
 const SAFE_ID_RE = /^[a-z][a-z0-9-]{0,99}$/;
@@ -370,11 +387,43 @@ function splitLineComment(rawLine: string): {
 type ExtractedAnnotations = {
   body: string;
   unit?: string;
+  quantity?: QuantitySpec;
   id?: string;
   at?: Point;
 };
 
-/** Extract trailing `@unit(...)`, `@id(...)`, `@at(x, y)` annotations from a statement or block header. */
+function parseBoundEndpoint(
+  raw: string,
+  line: number,
+  sourceLine: string,
+  col: number,
+): number | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === "*" || trimmed === "") return undefined;
+  const direct = Number(trimmed);
+  if (Number.isFinite(direct)) return direct;
+  try {
+    const stmt = parse(`_b = ${trimmed}`);
+    const q = evaluate(
+      stmt.expression,
+      () => {
+        throw Error("Expected a literal number or quantity.");
+      },
+      3,
+    );
+    if (!Number.isFinite(q.value)) throw Error("Non-finite bound.");
+    return q.value;
+  } catch {
+    fail(
+      `Invalid bound "${trimmed}" in @bounds(...). Provide a finite number, quantity with units (e.g. 40 mm), or *.`,
+      line,
+      sourceLine,
+      col,
+    );
+  }
+}
+
+/** Extract trailing `@unit(...)`, `@role(...)`, `@bounds(...)`, `@cost(...)`, `@id(...)`, `@at(x, y)` annotations from a statement or block header. */
 function extractAnnotations(
   raw: string,
   line: number,
@@ -383,18 +432,24 @@ function extractAnnotations(
 ): ExtractedAnnotations {
   let text = raw.trimEnd();
   let unit: string | undefined;
+  let role: QuantityRole | undefined;
+  let low: number | undefined;
+  let high: number | undefined;
+  let changeCost: number | undefined;
   let id: string | undefined;
   let at: Point | undefined;
 
   while (true) {
-    const match = text.match(/(?:^|\s+)@(unit|id|at)\(([^()]*)\)\s*$/);
+    const match = text.match(
+      /(?:^|\s+)@(unit|role|bounds|cost|id|at)\(([^()]*)\)\s*$/,
+    );
     if (!match) {
       const bad = text.match(/(?:^|\s+)@([A-Za-z_][A-Za-z0-9_]*)\b/);
       if (bad && !text.trim().startsWith("note ")) {
         const afterAt = text.slice(bad.index!).trim();
         if (afterAt.startsWith("@")) {
           fail(
-            `Malformed or unsupported annotation "${afterAt}". Supported annotations are @unit(...), @id(...), and @at(x, y).`,
+            `Malformed or unsupported annotation "${afterAt}". Supported annotations are @unit(...), @role(...), @bounds(...), @cost(...), @id(...), and @at(x, y).`,
             line,
             sourceLine,
             (bad.index ?? 0) + 1,
@@ -424,6 +479,85 @@ function extractAnnotations(
         );
       }
       unit = arg;
+    } else if (kind === "role") {
+      if (!allowUnit) {
+        fail(
+          "@role(...) is only allowed on input and eq statements.",
+          line,
+          sourceLine,
+          col,
+        );
+      }
+      if (!isQuantityRole(arg)) {
+        fail(
+          `Invalid @role(${arg}). Expected one of: ${QUANTITY_ROLES.join(", ")}.`,
+          line,
+          sourceLine,
+          col,
+        );
+      }
+      role = arg;
+    } else if (kind === "bounds") {
+      if (!allowUnit) {
+        fail(
+          "@bounds(...) is only allowed on input and eq statements.",
+          line,
+          sourceLine,
+          col,
+        );
+      }
+      const parts = arg.split(",").map((s) => s.trim());
+      if (parts.length !== 2) {
+        fail(
+          "Expected @bounds(low, high) with two endpoints (use * for an open side).",
+          line,
+          sourceLine,
+          col,
+        );
+      }
+      const parsedLow = parseBoundEndpoint(parts[0], line, sourceLine, col);
+      const parsedHigh = parseBoundEndpoint(parts[1], line, sourceLine, col);
+      if (parsedLow === undefined && parsedHigh === undefined) {
+        fail(
+          "Provide at least one finite endpoint in @bounds(low, high).",
+          line,
+          sourceLine,
+          col,
+        );
+      }
+      if (
+        parsedLow !== undefined &&
+        parsedHigh !== undefined &&
+        parsedLow > parsedHigh
+      ) {
+        fail(
+          `Lower bound (${parsedLow}) cannot exceed upper bound (${parsedHigh}) in @bounds(...).`,
+          line,
+          sourceLine,
+          col,
+        );
+      }
+      low = parsedLow;
+      high = parsedHigh;
+    } else if (kind === "cost") {
+      if (!allowUnit) {
+        fail(
+          "@cost(...) is only allowed on input and eq statements.",
+          line,
+          sourceLine,
+          col,
+        );
+      }
+      const c = Number(arg);
+      if (!Number.isFinite(c) || c < MIN_CHANGE_COST || c > MAX_CHANGE_COST) {
+        fail(
+          `Invalid @cost(${arg}). Expected a finite number between ${MIN_CHANGE_COST} and ${MAX_CHANGE_COST}.`,
+          line,
+          sourceLine,
+          col,
+        );
+      }
+      changeCost = c;
     } else if (kind === "id") {
       if (!arg || !SAFE_ID_RE.test(arg)) {
         fail(
@@ -464,7 +598,14 @@ function extractAnnotations(
     text = text.slice(0, match.index!).trimEnd();
   }
 
-  return { body: text, unit, id, at };
+  const quantity = normalizeQuantitySpec({
+    ...(role !== undefined ? { role } : {}),
+    ...(low !== undefined ? { low } : {}),
+    ...(high !== undefined ? { high } : {}),
+    ...(changeCost !== undefined ? { changeCost } : {}),
+  });
+
+  return { body: text, unit, ...(quantity ? { quantity } : {}), id, at };
 }
 
 function parseMathStatement(
@@ -618,6 +759,7 @@ export function parseSystemDsl(source: string): ParsedSystemDsl {
     odes: [],
     boms: [],
     externals: [],
+    networks: [],
   };
   let regionCount = 0;
   let subsystemCount = 0;
@@ -630,6 +772,7 @@ export function parseSystemDsl(source: string): ParsedSystemDsl {
   const seenOdes = new Set<string>();
   const seenBoms = new Set<string>();
   const seenExternals = new Set<string>();
+  const seenNetworks = new Set<string>();
 
   function bumpRegionCount(line: number, sourceLine: string) {
     if (++regionCount > MAX_PAGE_REGIONS) {
@@ -711,6 +854,7 @@ export function parseSystemDsl(source: string): ParsedSystemDsl {
       relation: stmt.relation,
       text: normalizeMathText(ann.body),
       ...(displayUnit ? { displayUnit } : {}),
+      ...(ann.quantity ? { quantity: ann.quantity } : {}),
       line,
       ...(ann.id ? { id: ann.id } : {}),
       ...(ann.at ? { at: ann.at } : {}),
@@ -1349,9 +1493,30 @@ export function parseSystemDsl(source: string): ParsedSystemDsl {
       parsed.externals.push(ext);
       continue;
     }
+    if (/^network\s+/.test(trimmed)) {
+      const net = parseNetworkBlock(
+        domainCtx,
+        trimmed.slice("network".length).trim(),
+        lineNo,
+        sourceLine,
+      );
+      if (seenNetworks.has(net.id)) {
+        fail(`Duplicate network "${net.id}".`, lineNo, sourceLine);
+      }
+      if (parsed.networks.length >= 16) {
+        fail(
+          "Workspace supports up to 16 conservation networks.",
+          lineNo,
+          sourceLine,
+        );
+      }
+      seenNetworks.add(net.id);
+      parsed.networks.push(net);
+      continue;
+    }
 
     fail(
-      `Unrecognized DSL directive "${trimmed}". Expected workspace, note, input, eq, check, subsystem, corner, closure, catalog, blueprint, ode, bom, or external.`,
+      `Unrecognized DSL directive "${trimmed}". Expected workspace, note, input, eq, check, subsystem, corner, closure, network, catalog, blueprint, ode, bom, or external.`,
       lineNo,
       sourceLine,
     );

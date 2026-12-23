@@ -3,6 +3,8 @@ import { bindingReading } from "./regions/indexedBindings.ts";
 import * as f from "@manifold/foundation";
 import type { SystemSpec } from "./regions/systemGraph.ts";
 import type {
+  ConservationNetworkSpec,
+  QuantitySpecEdit,
   RegionSession,
   Point,
   SizingClosureLoop,
@@ -108,6 +110,9 @@ export function worksheetSnapshot(session: RegionSession) {
     ...(page.regions.some((r) => r.liveView) && {
       liveViews: liveViews(page),
     }),
+    ...(page.networks?.length && {
+      networks: page.networks,
+    }),
     regions: effective(page).map((region) => {
       const statement = projection.statements.get(region.id);
       const reading = region.indexedBinding && bindingReading(page, region.id);
@@ -126,6 +131,7 @@ export function worksheetSnapshot(session: RegionSession) {
         kind: projection.kinds[region.id],
         position: layout[region.id],
         ...(region.displayUnit ? { displayUnit: region.displayUnit } : {}),
+        ...(region.quantity ? { quantitySpec: region.quantity } : {}),
         ...(region.numberFormat && { numberFormat: region.numberFormat }),
         ...(region.equationDisplay
           ? { equationDisplay: region.equationDisplay }
@@ -472,6 +478,23 @@ export function createHeadlessEdits(
     updateEquation(item: string, text: string) {
       return run("updateEquation", () => write(item, text, "equation"));
     },
+    setQuantitySpec(item: string, spec: QuantitySpecEdit | null) {
+      return run("setQuantitySpec", () => {
+        if (!session.state.regions.some((r) => r.id === item))
+          throw new HeadlessError(
+            "ITEM_NOT_FOUND",
+            "Worksheet region not found",
+            { item },
+          );
+        try {
+          session.setQuantitySpec(item, spec);
+        } catch (err) {
+          throw new HeadlessError("INVALID_INPUT", (err as Error).message, {
+            item,
+          });
+        }
+      });
+    },
     enableScientificMath(item: string) {
       return run("enableScientificMath", () =>
         session.enableScientificMath(item),
@@ -770,6 +793,36 @@ export function createHeadlessEdits(
             { item: id },
           );
         session.removeSizingClosure(id);
+      });
+    },
+    setConservationNetwork(spec: ConservationNetworkSpec): string {
+      return run("setConservationNetwork", () => {
+        if (!spec || typeof spec !== "object" || Array.isArray(spec))
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Provide a conservation network specification",
+          );
+        try {
+          return session.setConservationNetwork(spec);
+        } catch (err) {
+          throw new HeadlessError("INVALID_INPUT", (err as Error).message);
+        }
+      });
+    },
+    removeConservationNetwork(id: string): void {
+      return run("removeConservationNetwork", () => {
+        if (typeof id !== "string" || !id.trim())
+          throw new HeadlessError(
+            "INVALID_INPUT",
+            "Choose a conservation network ID",
+          );
+        if (!session.state.networks?.some((n) => n.id === id))
+          throw new HeadlessError(
+            "ITEM_NOT_FOUND",
+            "Conservation network not found",
+            { item: id },
+          );
+        session.removeConservationNetwork(id);
       });
     },
     instantiateScopedSubsystem(

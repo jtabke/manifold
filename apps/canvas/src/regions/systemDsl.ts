@@ -7,6 +7,7 @@ import {
   type Point,
   type Region,
 } from "./document.ts";
+import { sameJson } from "./immutableJson.ts";
 import {
   defaultFoldedOutputs,
   modelBoundary,
@@ -22,6 +23,7 @@ import {
   buildDomainBlocks,
   patchDomainBlocks,
 } from "./systemDslDomainBuild.ts";
+import { applyNetworks } from "./systemDslNetwork.ts";
 import {
   SystemDslError,
   isExportableRegion,
@@ -316,6 +318,9 @@ function populateSubsystemMembers(
     if (st.displayUnit) {
       onDisplayUnit(id, st.displayUnit, key, st.line);
     }
+    if (st.quantity) {
+      staged.setQuantitySpec(id, st.quantity);
+    }
     rowY += regionAdvance(st.text);
   }
   return { memberIds, memberRegionBySymbol };
@@ -369,6 +374,9 @@ export function buildPageFromDsl(source: string): BuildPageFromDslResult {
         if (st.kind !== "check") symbols[st.symbol] = id;
         if (st.displayUnit) {
           displayUnitsToApply.push({ id, unit: st.displayUnit, line: st.line });
+        }
+        if (st.quantity) {
+          staged.setQuantitySpec(id, st.quantity);
         }
         if (!st.at) y += regionAdvance(st.text);
       }
@@ -507,6 +515,9 @@ export function buildPageFromDsl(source: string): BuildPageFromDslResult {
       "original",
     );
     applyClosures(staged, parsed.closures);
+    applyNetworks(staged, parsed.networks, (ref) =>
+      resolveSymbolReference(staged.state, ref),
+    );
 
     // 7-11. Create embedded catalogs, blueprints, ODEs, BOM synthesizers, and external nodes
     buildDomainBlocks(staged, parsed, symbols);
@@ -708,15 +719,22 @@ export function applyDslPatch(
           );
           updated.push(key);
         }
+        const changedQty =
+          st.quantity !== undefined &&
+          !sameJson(existing.quantity ?? null, st.quantity);
+        if (changedQty && st.quantity) {
+          staged.setQuantitySpec(id, st.quantity);
+          if (!changedText) updated.push(key);
+        }
         if (st.displayUnit && existing.displayUnit !== st.displayUnit) {
           pendingDisplayUnits.push({
             id,
             unit: st.displayUnit,
             key,
             wasNew: false,
-            wasUpdated: changedText,
+            wasUpdated: changedText || changedQty,
           });
-        } else if (!changedText) {
+        } else if (!changedText && !changedQty) {
           unchanged++;
         }
       } else {
@@ -729,6 +747,9 @@ export function applyDslPatch(
           scopeModelId,
         );
         added.push(key);
+        if (st.quantity) {
+          staged.setQuantitySpec(id, st.quantity);
+        }
         if (st.displayUnit) {
           pendingDisplayUnits.push({
             id,
@@ -928,6 +949,12 @@ export function applyDslPatch(
     const targetActiveContext = cornerRes.activeContext;
     unchanged += cornerRes.unchanged;
     unchanged += applyClosures(staged, parsed.closures, { updated, added });
+    unchanged += applyNetworks(
+      staged,
+      parsed.networks,
+      (ref) => resolveSymbolReference(staged.state, ref),
+      { updated, added },
+    );
 
     // 6-10. Patch or add catalogs, blueprints, ODEs, BOM synthesizers, and external nodes
     unchanged += patchDomainBlocks(staged, parsed, symbols, updated, added);

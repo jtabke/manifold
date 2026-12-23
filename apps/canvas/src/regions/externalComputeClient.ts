@@ -15,10 +15,14 @@ import {
   MAX_EXTERNAL_VECTOR_LENGTH,
   computeAdapterDigest,
   createLocalBuiltinAdapters,
+  isExternalFieldValue,
+  isExternalFileValue,
   validateAdapterSpec,
   type ExternalAdapterRegistration,
   type ExternalAdapterSpec,
   type ExternalComputeStatus,
+  type ExternalFieldValue,
+  type ExternalFileValue,
   type ExternalRawValue,
 } from "./externalCompute.ts";
 
@@ -32,7 +36,10 @@ export type ExternalComputeCapabilitiesResult = Readonly<{
 export type ExternalComputeExecuteRequest = Readonly<{
   adapterId: string;
   adapterVersion?: string;
-  inputs: Record<string, number | readonly number[]>;
+  inputs: Record<
+    string,
+    number | readonly number[] | ExternalFileValue | ExternalFieldValue
+  >;
   options?: Record<string, unknown>;
   allowExecution: boolean;
   timeoutMs?: number;
@@ -53,6 +60,9 @@ export type ExternalComputeServerResponse = Readonly<{
 
 const CAPABILITIES_ENDPOINT = "/api/external-compute/capabilities";
 const EXECUTE_ENDPOINT = "/api/external-compute/execute";
+const JOBS_ENDPOINT = "/api/external-compute/jobs";
+const SWEEPS_ENDPOINT = "/api/external-compute/sweeps";
+const ARTIFACTS_ENDPOINT = "/api/external-compute/artifacts";
 const APPROVAL_REQUIRED_MESSAGE =
   "Explicit human execution approval (allowExecution: true) is required.";
 
@@ -84,6 +94,8 @@ function normalizeRawOutputs(
       out[key] = Object.freeze(
         value.map((item) => (Object.is(item, -0) ? 0 : item)),
       );
+    } else if (isExternalFileValue(value) || isExternalFieldValue(value)) {
+      out[key] = Object.freeze(value);
     } else if (
       isRecord(value) &&
       typeof value.value === "number" &&
@@ -159,7 +171,7 @@ export async function fetchExternalComputeCapabilities(
 
 function validateRawInputsForBuiltin(
   spec: ExternalAdapterSpec,
-  rawInputs: Record<string, number | readonly number[]>,
+  rawInputs: Record<string, ExternalRawValue>,
 ):
   | { ok: true; inputs: Readonly<Record<string, ExternalRawValue>> }
   | { ok: false; diagnostics: readonly string[] } {
@@ -409,14 +421,7 @@ async function executeLocalBuiltin(
 }
 
 export async function executeExternalCompute(
-  req: {
-    adapterId: string;
-    adapterVersion?: string;
-    inputs: Record<string, number | readonly number[]>;
-    options?: Record<string, unknown>;
-    allowExecution: boolean;
-    timeoutMs?: number;
-  },
+  req: ExternalComputeExecuteRequest,
   signal?: AbortSignal,
 ): Promise<ExternalComputeServerResponse> {
   // Enforce explicit human execution approval on the client before any network or local execution.
@@ -584,4 +589,248 @@ export async function executeExternalCompute(
         : elapsedMs,
     physicalValidity: "not-assessed",
   });
+}
+
+// ---------------------------------------------------------------------------
+// Async Long-Running Jobs, Parallel Sweeps & Artifact Upload/Download
+// ---------------------------------------------------------------------------
+
+export type ExternalJobStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "timeout"
+  | "cancelled";
+
+export type ExternalComputeJobRecord = Readonly<{
+  jobId: string;
+  adapterId: string;
+  adapterVersion: string;
+  status: ExternalJobStatus;
+  submittedAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+  elapsedMs: number;
+  timeoutMs: number;
+  result: ExternalComputeServerResponse | null;
+  error: string | null;
+}>;
+
+export type ExternalComputeSweepRecord = Readonly<{
+  sweepId: string;
+  adapterId: string;
+  adapterVersion: string;
+  status:
+    | "queued"
+    | "running"
+    | "completed"
+    | "partial"
+    | "failed"
+    | "cancelled";
+  total: number;
+  completed: number;
+  failed: number;
+  cancelled: number;
+  running: number;
+  queued: number;
+  workerPoolSize: number;
+  submittedAt: number;
+  results: readonly Readonly<{
+    index: number;
+    jobId: string;
+    status: ExternalJobStatus;
+    elapsedMs: number;
+    result: ExternalComputeServerResponse | null;
+    error: string | null;
+  }>[];
+}>;
+
+export function externalArtifactDownloadUrl(artifactId: string): string {
+  return `${ARTIFACTS_ENDPOINT}/${encodeURIComponent(artifactId)}`;
+}
+
+export async function uploadExternalArtifact(
+  data: Blob | ArrayBuffer | Uint8Array | string,
+  filename: string,
+  mediaType = "application/octet-stream",
+  signal?: AbortSignal,
+): Promise<ExternalFileValue> {
+  const response = await fetch(ARTIFACTS_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "Content-Type": mediaType,
+      "X-Filename": filename,
+    },
+    body: data as BodyInit,
+    signal,
+  });
+  const body: unknown = await response.json();
+  if (!response.ok || !isExternalFileValue(body)) {
+    const msg =
+      isRecord(body) && typeof body.error === "string"
+        ? body.error
+        : `Artifact upload failed (HTTP ${response.status})`;
+    throw new Error(msg);
+  }
+  return body;
+}
+
+export async function submitExternalComputeJob(
+  req: ExternalComputeExecuteRequest & { bypassCache?: boolean },
+  signal?: AbortSignal,
+): Promise<ExternalComputeJobRecord> {
+  if (req.allowExecution !== true) {
+    throw new Error(APPROVAL_REQUIRED_MESSAGE);
+  }
+  const response = await fetch(JOBS_ENDPOINT, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({
+      protocolVersion: EXTERNAL_COMPUTE_PROTOCOL_VERSION,
+      adapterId: req.adapterId,
+      ...(req.adapterVersion ? { adapterVersion: req.adapterVersion } : {}),
+      inputs: req.inputs,
+      ...(req.options ? { options: req.options } : {}),
+      allowExecution: true,
+      ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+      ...(req.bypassCache ? { bypassCache: true } : {}),
+    }),
+    signal,
+  });
+  const body: unknown = await response.json();
+  if (!response.ok || !isRecord(body) || typeof body.jobId !== "string") {
+    const msg =
+      isRecord(body) && typeof body.error === "string"
+        ? body.error
+        : `Failed to submit job (HTTP ${response.status})`;
+    throw new Error(msg);
+  }
+  return body as unknown as ExternalComputeJobRecord;
+}
+
+export async function pollExternalComputeJob(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<ExternalComputeJobRecord> {
+  const response = await fetch(
+    `${JOBS_ENDPOINT}/${encodeURIComponent(jobId)}`,
+    {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal,
+    },
+  );
+  const body: unknown = await response.json();
+  if (!response.ok || !isRecord(body) || typeof body.jobId !== "string") {
+    const msg =
+      isRecord(body) && typeof body.error === "string"
+        ? body.error
+        : `Failed to poll job (HTTP ${response.status})`;
+    throw new Error(msg);
+  }
+  return body as unknown as ExternalComputeJobRecord;
+}
+
+export async function cancelExternalComputeJob(
+  jobId: string,
+): Promise<ExternalComputeJobRecord> {
+  const response = await fetch(
+    `${JOBS_ENDPOINT}/${encodeURIComponent(jobId)}/cancel`,
+    { method: "POST", headers: { Accept: "application/json" } },
+  );
+  const body: unknown = await response.json();
+  if (!response.ok || !isRecord(body) || typeof body.jobId !== "string") {
+    const msg =
+      isRecord(body) && typeof body.error === "string"
+        ? body.error
+        : `Failed to cancel job (HTTP ${response.status})`;
+    throw new Error(msg);
+  }
+  return body as unknown as ExternalComputeJobRecord;
+}
+
+export async function submitExternalComputeSweep(
+  req: Readonly<{
+    adapterId: string;
+    adapterVersion?: string;
+    points: readonly Record<
+      string,
+      number | readonly number[] | ExternalFileValue | ExternalFieldValue
+    >[];
+    options?: Record<string, unknown>;
+    allowExecution: boolean;
+    timeoutMs?: number;
+  }>,
+  signal?: AbortSignal,
+): Promise<ExternalComputeSweepRecord> {
+  if (req.allowExecution !== true) {
+    throw new Error(APPROVAL_REQUIRED_MESSAGE);
+  }
+  const response = await fetch(SWEEPS_ENDPOINT, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({
+      protocolVersion: EXTERNAL_COMPUTE_PROTOCOL_VERSION,
+      adapterId: req.adapterId,
+      ...(req.adapterVersion ? { adapterVersion: req.adapterVersion } : {}),
+      points: req.points,
+      ...(req.options ? { options: req.options } : {}),
+      allowExecution: true,
+      ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+    }),
+    signal,
+  });
+  const body: unknown = await response.json();
+  if (!response.ok || !isRecord(body) || typeof body.sweepId !== "string") {
+    const msg =
+      isRecord(body) && typeof body.error === "string"
+        ? body.error
+        : `Failed to submit sweep (HTTP ${response.status})`;
+    throw new Error(msg);
+  }
+  return body as unknown as ExternalComputeSweepRecord;
+}
+
+export async function pollExternalComputeSweep(
+  sweepId: string,
+  signal?: AbortSignal,
+): Promise<ExternalComputeSweepRecord> {
+  const response = await fetch(
+    `${SWEEPS_ENDPOINT}/${encodeURIComponent(sweepId)}`,
+    {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal,
+    },
+  );
+  const body: unknown = await response.json();
+  if (!response.ok || !isRecord(body) || typeof body.sweepId !== "string") {
+    const msg =
+      isRecord(body) && typeof body.error === "string"
+        ? body.error
+        : `Failed to poll sweep (HTTP ${response.status})`;
+    throw new Error(msg);
+  }
+  return body as unknown as ExternalComputeSweepRecord;
+}
+
+export async function cancelExternalComputeSweep(
+  sweepId: string,
+): Promise<ExternalComputeSweepRecord> {
+  const response = await fetch(
+    `${SWEEPS_ENDPOINT}/${encodeURIComponent(sweepId)}/cancel`,
+    { method: "POST", headers: { Accept: "application/json" } },
+  );
+  const body: unknown = await response.json();
+  if (!response.ok || !isRecord(body) || typeof body.sweepId !== "string") {
+    const msg =
+      isRecord(body) && typeof body.error === "string"
+        ? body.error
+        : `Failed to cancel sweep (HTTP ${response.status})`;
+    throw new Error(msg);
+  }
+  return body as unknown as ExternalComputeSweepRecord;
 }

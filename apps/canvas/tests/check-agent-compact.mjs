@@ -125,7 +125,7 @@ try {
     "ITEM_NOT_FOUND",
   );
   for (const args of [
-    ["capabilities", "--compact"],
+    ["capabilities", "--region", region.id],
     ["inspect", fileURLToPath(baseline), "--compact", "--compact"],
     ["models", fileURLToPath(baseline), "--region", region.id],
   ])
@@ -177,6 +177,33 @@ try {
     () => summarizeWorksheet(workspace),
     (error) => error.code === "WORKSPACE_CLOSED",
   );
+  // Progressive capabilities discovery: compact (<6 KB), topic, and single-operation drill-down
+  const fullCapsJson = JSON.stringify(agentCapabilities());
+  const compactCaps = run(["capabilities", "--compact"]);
+  const compactCapsJson = JSON.stringify(compactCaps);
+  assert.equal(compactCaps.view, "compact");
+  assert(
+    compactCapsJson.length < 6144,
+    `Compact capabilities must stay under 6 KB (got ${compactCapsJson.length} bytes vs ${fullCapsJson.length} full)`,
+  );
+  assert(compactCaps.operations.some((op) => op.name === "setQuantitySpec"));
+  assert(compactCaps.topics.some((t) => t.name === "study"));
+  assert(compactCaps.topics.some((t) => t.name === "multiFidelity"));
+
+  const studyTopic = run(["capabilities", "--topic", "study"]);
+  assert.equal(studyTopic.view, "topic");
+  assert.equal(studyTopic.topic, "study");
+  assert(typeof studyTopic.details.study === "string");
+
+  const qtyOp = run(["capabilities", "--operation", "setQuantitySpec"]);
+  assert.equal(qtyOp.view, "operation");
+  assert.equal(qtyOp.operation, "setQuantitySpec");
+  assert.equal(qtyOp.schema.properties.operation.const, "setQuantitySpec");
+
+  run(["capabilities", "--topic", "nonexistent_topic"], 2);
+  run(["capabilities", "--operation", "nonexistent_op"], 2);
+  run(["capabilities", "--compact", "--topic", "study"], 2);
+
   console.log(
     "Compact discovery: opt-in compatibility, JSON facts, units, diagnostics, evidence currency/failure, full details, region filtering and no implicit effects passed.",
   );

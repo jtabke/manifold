@@ -16,6 +16,7 @@ import { unitLabel } from "../notebook/math.ts";
 import type { Page } from "./document.ts";
 import { canVaryInput } from "./exploration.ts";
 import { solveJointSystem } from "./jointSolver.ts";
+import { resolveQuantityBounds, regionByIdMap } from "./quantityRoles.ts";
 import { responseQuantity } from "./responsePlot.ts";
 import {
   displayQuantityMeta,
@@ -347,7 +348,8 @@ export function analyzeBreakthroughRadar(
   }
   const designInputSet = new Set(designInputIds);
 
-  // Compute baseline box bounds identically to solveJointSystem
+  // Compute baseline box bounds identically to solveJointSystem (respecting quantity.low/high)
+  const regionById = regionByIdMap(page);
   const varSpecs = designInputIds
     .map((id) => {
       const st = p.statements.get(id);
@@ -355,8 +357,12 @@ export function analyzeBreakthroughRadar(
       if (!st || !q || !Number.isFinite(q.value)) return null;
       const x0 = q.value;
       const scale = Math.max(Math.abs(x0), 1e-6);
-      const lo = x0 > 0 ? x0 / boundsScale : x0 - scale * (boundsScale - 1);
-      const hi = x0 > 0 ? x0 * boundsScale : x0 + scale * (boundsScale - 1);
+      const { lo, hi } = resolveQuantityBounds(
+        regionById.get(id),
+        x0,
+        scale,
+        boundsScale,
+      );
       return { id, name: st.name, x0, scale, lo, hi };
     })
     .filter((v): v is NonNullable<typeof v> => v !== null);

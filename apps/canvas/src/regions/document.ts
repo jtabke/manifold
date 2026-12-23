@@ -102,6 +102,12 @@ import {
   type SizingClosureLoop,
 } from "./sizingClosure.ts";
 export type { SizingClosureLoop } from "./sizingClosure.ts";
+import {
+  conservationNetworkReferences,
+  validateConservationNetworks,
+  type ConservationNetworkSpec,
+} from "./conservationPorts.ts";
+export type { ConservationNetworkSpec } from "./conservationPorts.ts";
 import { sameJson } from "./immutableJson.ts";
 import { noteReferences } from "./noteReferences.ts";
 import { PageEdit } from "./pageEdits.ts";
@@ -200,10 +206,23 @@ import {
   type EquationDisplayMode,
 } from "./equationDisplay.ts";
 import { worksheetDisplayUnit } from "./worksheetDisplayUnit.ts";
+import {
+  QUANTITY_ROLES,
+  normalizeQuantitySpec,
+  type QuantityRole,
+  type QuantitySpec,
+} from "./quantityRoles.ts";
+export { QUANTITY_ROLES, type QuantityRole, type QuantitySpec };
 import type { NumberFormat } from "../notebook/numberFormat.ts";
 import { MAX_PAGE_REGIONS } from "./resultSnapshot.ts";
 export { MAX_PAGE_REGIONS };
 export type Point = { x: number; y: number };
+export type QuantitySpecEdit = {
+  role?: QuantityRole | null;
+  low?: number | null;
+  high?: number | null;
+  changeCost?: number | null;
+};
 export type Region = {
   id: string;
   text: string;
@@ -212,6 +231,7 @@ export type Region = {
   provisional?: boolean;
   requirement?: boolean;
   interfaceHidden?: boolean;
+  quantity?: QuantitySpec;
   displayUnit?: string;
   equationDisplay?: EquationDisplayMode;
   equationWidth?: number;
@@ -274,6 +294,7 @@ export type Page = {
   calculations?: KeptCalculation[];
   problems?: EngineeringProblem[];
   closures?: SizingClosureLoop[];
+  networks?: ConservationNetworkSpec[];
 };
 export type ConnectionEdit = {
   source: string;
@@ -1138,6 +1159,38 @@ export class RegionSession {
       if (kept.length) next.closures = kept;
       else delete next.closures;
     }
+    if (next.networks?.length) {
+      const kept = next.networks.filter(
+        (net) =>
+          !conservationNetworkReferences(net).some((ref) => removed.has(ref)),
+      );
+      if (kept.length) next.networks = kept;
+      else delete next.networks;
+    }
+    this.apply(next);
+  }
+  setConservationNetwork(spec: ConservationNetworkSpec): string {
+    const entry = clone(spec);
+    const next = clone(this.state);
+    const existing = next.networks ?? [];
+    const idx = existing.findIndex((n) => n.id === entry.id);
+    const updated =
+      idx >= 0
+        ? existing.map((n, i) => (i === idx ? entry : n))
+        : [...existing, entry];
+    validateConservationNetworks(next, updated);
+    next.networks = updated;
+    this.apply(next);
+    return entry.id;
+  }
+  removeConservationNetwork(id: string): void {
+    const existing = this.state.networks;
+    if (!existing?.some((n) => n.id === id))
+      throw Error("Conservation network not found.");
+    const next = clone(this.state);
+    const kept = next.networks!.filter((n) => n.id !== id);
+    if (kept.length) next.networks = kept;
+    else delete next.networks;
     this.apply(next);
   }
   setSizingClosure(
@@ -2154,6 +2207,62 @@ export class RegionSession {
       region.displayUnit
     )
       this.apply(edit.page);
+  }
+  setQuantitySpec(id: string, changes: QuantitySpecEdit | null) {
+    const old = this.state.regions.find((r) => r.id === id);
+    const p = project(this.state);
+    const s = p.statements.get(id);
+    if (
+      !old ||
+      old.data ||
+      old.indexedCsv ||
+      old.external ||
+      old.liveView ||
+      s?.relation !== "="
+    ) {
+      throw Error("Choose a scalar quantity or equation.");
+    }
+    const edit = new PageEdit(this.state);
+    const region = edit.region(id)!;
+    if (changes === null) {
+      delete region.quantity;
+    } else {
+      if (typeof changes !== "object" || Array.isArray(changes)) {
+        throw Error("Specify a quantity metadata object or null.");
+      }
+      const allowed = new Set(["role", "low", "high", "changeCost"]);
+      for (const k of Object.keys(changes)) {
+        if (!allowed.has(k)) {
+          throw Error(
+            `Unknown quantity metadata field "${k}". Expected role, low, high, or changeCost.`,
+          );
+        }
+      }
+      if (
+        changes.role === undefined &&
+        changes.low === undefined &&
+        changes.high === undefined &&
+        changes.changeCost === undefined
+      ) {
+        throw Error("Specify a role, low, high, or changeCost change.");
+      }
+      const merged: QuantitySpec = { ...(old.quantity ?? {}) };
+      if (changes.role === null) delete merged.role;
+      else if (changes.role !== undefined) merged.role = changes.role;
+      if (changes.low === null) delete merged.low;
+      else if (changes.low !== undefined) merged.low = changes.low;
+      if (changes.high === null) delete merged.high;
+      else if (changes.high !== undefined) merged.high = changes.high;
+      if (changes.changeCost === null) delete merged.changeCost;
+      else if (changes.changeCost !== undefined)
+        merged.changeCost = changes.changeCost;
+      const normalized = normalizeQuantitySpec(merged);
+      if (normalized) region.quantity = normalized;
+      else delete region.quantity;
+    }
+    if (!sameJson(old.quantity ?? null, region.quantity ?? null)) {
+      this.apply(edit.page);
+    }
   }
   configurePlot(id: string, settings: PlotSettings) {
     const current = this.state.plots.find((p) => p.id === id);

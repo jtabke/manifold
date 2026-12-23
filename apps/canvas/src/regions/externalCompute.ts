@@ -36,11 +36,40 @@ export {
 
 export const EXTERNAL_COMPUTE_PROTOCOL_VERSION = 1 as const;
 export const DEFAULT_EXTERNAL_TIMEOUT_MS = 10_000;
-export const MAX_EXTERNAL_TIMEOUT_MS = 60_000;
+export const MAX_EXTERNAL_TIMEOUT_MS = 3_600_000;
 export const DEFAULT_RECEIPT_CACHE_SIZE = 256;
-export const MAX_EXTERNAL_VECTOR_LENGTH = 4096;
+export const MAX_EXTERNAL_VECTOR_LENGTH = 65_536;
 
-export type ExternalPortKind = "scalar" | "vector";
+export type ExternalPortKind = "scalar" | "vector" | "file" | "field";
+
+export type ExternalFileValue = Readonly<{
+  kind: "file";
+  artifactId: string;
+  filename: string;
+  mediaType: string;
+  sizeBytes: number;
+  sha256: string;
+}>;
+
+export type ExternalFieldSummary = Readonly<{
+  min: number;
+  max: number;
+  mean: number;
+  l2Norm: number;
+  count: number;
+}>;
+
+export type ExternalFieldValue = Readonly<{
+  kind: "field";
+  artifactId: string;
+  shape: readonly number[];
+  dtype: "float32" | "float64";
+  unit: string;
+  sizeBytes: number;
+  sha256: string;
+  summary: ExternalFieldSummary;
+  preview?: readonly number[];
+}>;
 
 export type ExternalPortSpec = Readonly<{
   name: string;
@@ -64,8 +93,16 @@ export type ExternalAdapterSpec = Readonly<{
   timeoutMs?: number;
 }>;
 
-export type ExternalComputeValue = Quantity | readonly number[];
-export type ExternalRawValue = number | readonly number[];
+export type ExternalComputeValue =
+  | Quantity
+  | readonly number[]
+  | ExternalFileValue
+  | ExternalFieldValue;
+export type ExternalRawValue =
+  | number
+  | readonly number[]
+  | ExternalFileValue
+  | ExternalFieldValue;
 
 export type ExternalComputeRequest = Readonly<{
   adapterId: string;
@@ -299,7 +336,12 @@ function compilePorts(
       throw new Error(`Duplicate ${role} port '${port.name}'`);
     }
     const kind: ExternalPortKind = port.kind ?? "scalar";
-    if (kind !== "scalar" && kind !== "vector") {
+    if (
+      kind !== "scalar" &&
+      kind !== "vector" &&
+      kind !== "file" &&
+      kind !== "field"
+    ) {
       throw new Error(
         `Unsupported port kind '${String(kind)}' on '${port.name}'`,
       );
@@ -424,6 +466,138 @@ function validateVectorPort(
   return Object.freeze(clean);
 }
 
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+export function isExternalFileValue(
+  value: unknown,
+): value is ExternalFileValue {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const obj = value as Record<string, unknown>;
+  return (
+    obj.kind === "file" &&
+    typeof obj.artifactId === "string" &&
+    SHA256_HEX_RE.test(obj.artifactId) &&
+    typeof obj.sha256 === "string" &&
+    obj.sha256 === obj.artifactId &&
+    typeof obj.filename === "string" &&
+    obj.filename.length > 0 &&
+    obj.filename.length <= 128 &&
+    typeof obj.mediaType === "string" &&
+    obj.mediaType.length > 0 &&
+    typeof obj.sizeBytes === "number" &&
+    Number.isInteger(obj.sizeBytes) &&
+    obj.sizeBytes > 0
+  );
+}
+
+export function isExternalFieldValue(
+  value: unknown,
+): value is ExternalFieldValue {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const obj = value as Record<string, unknown>;
+  if (
+    obj.kind !== "field" ||
+    typeof obj.artifactId !== "string" ||
+    !SHA256_HEX_RE.test(obj.artifactId) ||
+    typeof obj.sha256 !== "string" ||
+    obj.sha256 !== obj.artifactId ||
+    !Array.isArray(obj.shape) ||
+    obj.shape.length < 1 ||
+    obj.shape.length > 4 ||
+    !obj.shape.every(
+      (d) => typeof d === "number" && Number.isInteger(d) && d > 0,
+    ) ||
+    (obj.dtype !== "float32" && obj.dtype !== "float64") ||
+    typeof obj.unit !== "string" ||
+    obj.unit.length === 0 ||
+    typeof obj.sizeBytes !== "number" ||
+    !Number.isInteger(obj.sizeBytes) ||
+    obj.sizeBytes <= 0 ||
+    !obj.summary ||
+    typeof obj.summary !== "object" ||
+    Array.isArray(obj.summary)
+  ) {
+    return false;
+  }
+  const s = obj.summary as Record<string, unknown>;
+  if (
+    typeof s.min !== "number" ||
+    !Number.isFinite(s.min) ||
+    typeof s.max !== "number" ||
+    !Number.isFinite(s.max) ||
+    typeof s.mean !== "number" ||
+    !Number.isFinite(s.mean) ||
+    typeof s.l2Norm !== "number" ||
+    !Number.isFinite(s.l2Norm) ||
+    typeof s.count !== "number" ||
+    !Number.isInteger(s.count) ||
+    s.count <= 0
+  ) {
+    return false;
+  }
+  if (
+    obj.preview !== undefined &&
+    (!Array.isArray(obj.preview) ||
+      !obj.preview.every((v) => typeof v === "number" && Number.isFinite(v)))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function validateFilePort(
+  role: "Input" | "Output",
+  name: string,
+  raw: unknown,
+  diagnostics: string[],
+): ExternalFileValue | undefined {
+  if (!isExternalFileValue(raw)) {
+    diagnostics.push(
+      `${role} "${name}" must be a valid SHA-256 content-addressed file artifact reference`,
+    );
+    return undefined;
+  }
+  return immutable({
+    kind: "file" as const,
+    artifactId: raw.artifactId,
+    filename: raw.filename,
+    mediaType: raw.mediaType,
+    sizeBytes: raw.sizeBytes,
+    sha256: raw.sha256,
+  });
+}
+
+function validateFieldPort(
+  role: "Input" | "Output",
+  name: string,
+  raw: unknown,
+  diagnostics: string[],
+): ExternalFieldValue | undefined {
+  if (!isExternalFieldValue(raw)) {
+    diagnostics.push(
+      `${role} "${name}" must be a valid structured field artifact reference`,
+    );
+    return undefined;
+  }
+  return immutable({
+    kind: "field" as const,
+    artifactId: raw.artifactId,
+    shape: [...raw.shape],
+    dtype: raw.dtype,
+    unit: raw.unit,
+    sizeBytes: raw.sizeBytes,
+    sha256: raw.sha256,
+    summary: {
+      min: raw.summary.min,
+      max: raw.summary.max,
+      mean: raw.summary.mean,
+      l2Norm: raw.summary.l2Norm,
+      count: raw.summary.count,
+    },
+    ...(raw.preview ? { preview: [...raw.preview] } : {}),
+  });
+}
+
 function validateInputsWithMeta(
   inputPorts: ReadonlyMap<string, FrozenPortMeta>,
   inputs: Readonly<Record<string, ExternalComputeValue>>,
@@ -450,6 +624,12 @@ function validateInputsWithMeta(
     if (meta.kind === "vector") {
       const vec = validateVectorPort("Input", name, raw, meta, diagnostics);
       if (vec) normalized[name] = vec;
+    } else if (meta.kind === "file") {
+      const fileVal = validateFilePort("Input", name, raw, diagnostics);
+      if (fileVal) normalized[name] = fileVal;
+    } else if (meta.kind === "field") {
+      const fieldVal = validateFieldPort("Input", name, raw, diagnostics);
+      if (fieldVal) normalized[name] = fieldVal;
     } else {
       if (!isQuantity(raw)) {
         diagnostics.push(
@@ -531,6 +711,12 @@ function validateOutputsWithMeta(
     if (meta.kind === "vector") {
       const vec = validateVectorPort("Output", name, raw, meta, diagnostics);
       if (vec) converted[name] = vec;
+    } else if (meta.kind === "file") {
+      const fileVal = validateFilePort("Output", name, raw, diagnostics);
+      if (fileVal) converted[name] = fileVal;
+    } else if (meta.kind === "field") {
+      const fieldVal = validateFieldPort("Output", name, raw, diagnostics);
+      if (fieldVal) converted[name] = fieldVal;
     } else {
       let portValue: number;
       let quantity: Quantity;

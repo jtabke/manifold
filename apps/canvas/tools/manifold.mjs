@@ -7,7 +7,8 @@ import { randomUUID } from "node:crypto";
 
 const help = `Manifold agent CLI (experimental, protocolVersion 1; Node 22.18+)
 Usage: manifold <command> [workspace.json] [options]
-  capabilities                         Discover operations and edit JSON schema
+  capabilities [--compact|--topic NAME|--operation OP]
+                                       Discover operations and edit JSON schema (prefer --compact first, ~3.5 KB)
   create --output FILE                 Create an empty native workspace
   inspect FILE [--compact]             Inspect worksheet, models and result currency
   worksheet FILE [--region ID] [--compact]  Inspect worksheet source and derived values
@@ -37,6 +38,8 @@ Usage: manifold <command> [workspace.json] [options]
   design-space FILE --problem ID --adaptive N [--stress] --levers [--lever-options FILE]
                                        Try additional worksheet inputs against saved goal limits
   study FILE [--request FILE]          Run unified multi-domain study (defaults to {gates:true})
+  multi-fidelity FILE --request FILE --allow-execution [--output FILE]
+                                       Run L0+L2 Trust-Region RBF multi-fidelity optimization (explicit execution required)
   dsl FILE --export [--include-ids] [--include-layout]
                                        Export workspace to deterministic Declarative System DSL
   dsl --from-dsl FILE --output FILE    Build a new native workspace from a System DSL file
@@ -70,7 +73,7 @@ const fail = (message) => {
 function parse(args) {
   const [command, ...rest] = args;
   const specs = {
-    capabilities: [],
+    capabilities: ["compact", "topic", "operation"],
     create: ["output"],
     inspect: ["compact"],
     worksheet: ["region", "compact"],
@@ -112,6 +115,7 @@ function parse(args) {
     models: ["compact"],
     model: ["model", "compact"],
     study: ["request"],
+    "multi-fidelity": ["request", "allow-execution", "output"],
     dsl: [
       "export",
       "include-ids",
@@ -163,6 +167,7 @@ function parse(args) {
         "export",
         "include-ids",
         "include-layout",
+        "allow-execution",
       ].includes(name)
     )
       options[name] = true;
@@ -479,6 +484,7 @@ async function main() {
         summarizeWorksheet,
         editWorkspace,
         studyWorkspace,
+        optimizeMultiFidelityWorkspace,
         exportWorkspaceDsl,
         validateWorkspace,
         compareWorkspaces,
@@ -534,7 +540,11 @@ async function main() {
     let data;
     switch (command) {
       case "capabilities":
-        data = agentCapabilities();
+        data = agentCapabilities({
+          ...(options.compact ? { compact: true } : {}),
+          ...(options.topic ? { topic: options.topic } : {}),
+          ...(options.operation ? { operation: options.operation } : {}),
+        });
         break;
       case "create": {
         const created = createHeadlessWorkspace();
@@ -670,6 +680,37 @@ async function main() {
           ? await readPlan(options.request)
           : { gates: true };
         data = studyWorkspace(workspace, request);
+        break;
+      }
+      case "multi-fidelity": {
+        if (!options.request) fail("Missing --request FILE");
+        if (!options["allow-execution"])
+          fail(
+            "Explicit human execution opt-in (--allow-execution) is required for multi-fidelity L2 adapter runs.",
+          );
+        const rawReq = await readPlan(options.request);
+        if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq))
+          fail("multi-fidelity --request must be a JSON object");
+        const reqObj = {
+          ...rawReq,
+          l2Adapter: {
+            ...(rawReq.l2Adapter && typeof rawReq.l2Adapter === "object"
+              ? rawReq.l2Adapter
+              : {}),
+            allowExecution: true,
+          },
+        };
+        data = await optimizeMultiFidelityWorkspace(workspace, reqObj);
+        if (options.output && data.recommendedEdits?.length) {
+          editWorkspace(workspace, {
+            expectedDocumentId: workspace.read().id,
+            edits: data.recommendedEdits.map((e) => ({
+              operation: "updateEquation",
+              region: e.region,
+              text: e.text,
+            })),
+          });
+        }
         break;
       }
       case "dsl": {

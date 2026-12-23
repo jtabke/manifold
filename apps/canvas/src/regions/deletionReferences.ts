@@ -1,5 +1,6 @@
 import { indexedReferences } from "./indexedInputs.ts";
 import { liveViewReferences } from "./liveView.ts";
+import { conservationNetworkReferences } from "./conservationPorts.ts";
 import { studyReferences } from "./investigations.ts";
 import type { Artifact } from "./artifactSampling.ts";
 import type { Page } from "./document.ts";
@@ -17,7 +18,8 @@ export type DeletionBlocker = {
     | "Computed result"
     | "Model exterior"
     | "Model presentation"
-    | "Drawing in area";
+    | "Drawing in area"
+    | "Conservation network";
   label: string;
   sources: { id: string; label: string }[];
   selectable: boolean;
@@ -101,6 +103,14 @@ export function worksheetDeletionReferences(
         liveViewReferences(r.liveView),
         true,
       );
+  for (const net of page.networks ?? [])
+    add(
+      `network:${net.id}`,
+      "Conservation network",
+      net.name,
+      conservationNetworkReferences(net),
+      false,
+    );
   if (page.regions.some((region) => ids.has(region.id))) {
     for (const context of page.contexts)
       for (const [owner, links] of Object.entries(

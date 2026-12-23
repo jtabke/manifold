@@ -1,24 +1,40 @@
-/** Multi-Constraint Joint Inverse Solver ("Solve All") + Contradiction / Breakthrough Detector (IIS).
- * Uses damped Levenberg-Marquardt / Gauss-Newton feasibility projection over the
- * Unified Multi-Domain Constraint Evaluator (`unifiedSystem.ts`) to simultaneously
- * satisfy ALL worksheet constraints, 2D Blueprint clearances, State-Space ODE limits,
- * and operating corners with minimum displacement from the current design.
+/** Multi-Constraint Joint Inverse Solver ("Solve All") + Global Multistart +
+ * Certified Infeasibility & Breakthrough Detector.
  *
- * When no feasible point exists inside bounds (a physical wall), automatically
- * computes pairwise constraint gradient cosines to surface the exact contradicting
- * constraint pair (IIS) and computes exact technology breakthrough thresholds. */
+ * Uses damped Levenberg-Marquardt feasibility projection and BFGS Augmented
+ * Lagrangian constrained optimization over the Unified Multi-Domain Constraint
+ * Evaluator (`unifiedSystem.ts`), wrapped in deterministic Halton/grid
+ * multistart so non-convex local traps do not cause false walls.
+ *
+ * Respects persisted quantity roles (`decision`, `requirement`, `environment`,
+ * `uncertain`, `constant`), physical bounds, and `changeCost` weights via
+ * `quantityRoles.ts`. Distinguishes certified `"proven-infeasible"` (via
+ * zero-DOF or outward-rounded interval contraction in `boundIntervals.ts`)
+ * from `"no-solution-found"`.
+ */
 import { unitLabel, type Quantity } from "../notebook/math.ts";
+import { contract, down, outer, up, type Interval } from "./boundIntervals.ts";
 import { compileDagKernel } from "./compiledKernel.ts";
 import type { Page } from "./document.ts";
 import { canVaryInput } from "./exploration.ts";
+import {
+  effectiveQuantityRole,
+  isRoleSolverAdjustable,
+  regionByIdMap,
+  resolveSolverDecisionVariables,
+  type ExcludedQuantityInfo,
+  type QuantityRole,
+  type ResolvedDecisionVar,
+} from "./quantityRoles.ts";
 import { responseQuantity } from "./responsePlot.ts";
 import {
   compileSizingClosures,
   convergeSizingClosures,
 } from "./sizingClosure.ts";
 import {
+  PRIMES,
   formatCompactNumber,
-  solveDampedLinearSystem,
+  haltonValue,
   solveLinearSystem,
 } from "./solverMath.ts";
 import {
@@ -27,11 +43,13 @@ import {
   type UnifiedGate,
 } from "./unifiedSystem.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
-import {
-  ancestors,
-  project,
-  worksheetProjection,
-} from "./worksheetProjection.ts";
+import { project, worksheetProjection } from "./worksheetProjection.ts";
+
+export type JointSolveStatus =
+  | "already-feasible"
+  | "solved"
+  | "proven-infeasible"
+  | "no-solution-found";
 
 export type JointSolveRequest = {
   inputIds?: string[];
@@ -44,11 +62,19 @@ export type JointSolveRequest = {
   objectiveMode?: "min" | "max";
   objectiveWeight?: number;
   maxIterations?: number;
+  /** Global multistart: true (default adaptive budget), false/0 (local only), or integer 1..24. */
+  multistart?: boolean | number;
+  /** Deterministic seed offset for global screening sequence (default 0). */
+  seed?: number;
+  /** Allow explicit inputIds to vary non-decision quantities (default false). */
+  allowNonDecisionInputs?: boolean;
 };
 
 export type JointVarChange = {
   id: string;
   name: string;
+  role?: QuantityRole;
+  changeCost: number;
   currentValue: number;
   solvedValue: number;
   displayCurrent: number;
@@ -89,6 +115,7 @@ export type GateContradiction = {
   };
   cosine: number;
   sharedDrivers: string[];
+  proven: boolean;
   summary: string;
 };
 
@@ -103,8 +130,26 @@ export type BreakthroughThreshold = {
   summary: string;
 };
 
+export type InfeasibilityProof = {
+  method: "zero-dof" | "interval-contractor";
+  summary: string;
+  scenarioLabel?: string;
+  gateId?: string;
+  gateLabel?: string;
+  achievableRange?: { low: number; high: number };
+  requiredRange?: { low?: number; high?: number };
+};
+
+export type JointSearchSummary = {
+  startsAttempted: number;
+  startsConverged: number;
+  globalBestStartIndex: number;
+  screeningEvaluations: number;
+  totalEvaluations: number;
+};
+
 export type JointSolveResult = {
-  status: "already-feasible" | "solved" | "infeasible";
+  status: JointSolveStatus;
   solved: boolean;
   iterations: number;
   beforePassCount: number;
@@ -118,14 +163,145 @@ export type JointSolveResult = {
   };
   inputs: Record<string, number>;
   changes: JointVarChange[];
+  excludedInputs: ExcludedQuantityInfo[];
   gates: JointGateComparison[];
   contradictions: GateContradiction[];
   breakthroughs: BreakthroughThreshold[];
+  infeasibilityProof?: InfeasibilityProof;
+  searchSummary: JointSearchSummary;
   objectiveBefore?: number;
   objectiveAfter?: number;
   objectiveDeltaPct?: number;
   objectiveUnit?: string;
 };
+
+/** Attempt a mathematically sound infeasibility proof over the decision box `[lo, hi]^n`
+ * using the outward-rounded interval contractor in `boundIntervals.ts` across all active
+ * scenarios' worksheet constraints. Returns `undefined` whenever infeasibility cannot be
+ * rigorously certified (never produces false positives). */
+function certifyWorksheetInfeasibility(
+  page: Page,
+  vars: readonly ResolvedDecisionVar[],
+  allScenarios: boolean,
+): InfeasibilityProof | undefined {
+  // Sizing closures modify fixed-point values outside the open-loop DAG.
+  if (page.closures && page.closures.length > 0) return undefined;
+
+  const scenarios = allScenarios
+    ? page.contexts
+    : [page.contexts.find((c) => c.id === page.active) ?? page.contexts[0]];
+
+  const inputs = new Map<string, Interval>();
+  for (const v of vars) {
+    if (!Number.isFinite(v.lo) || !Number.isFinite(v.hi)) return undefined;
+    inputs.set(v.id, { low: v.lo, high: v.hi });
+  }
+
+  // Collect scenario projections and their worksheet inequality constraints.
+  const scenarioEntries = scenarios.map((ctx) => {
+    const sp = project(page, ctx.id);
+    const fixed: Record<string, number> = {};
+    if (ctx.id !== "original") {
+      for (const k of Object.keys(ctx.overrides)) {
+        const q = responseQuantity(sp, k);
+        if (q && Number.isFinite(q.value)) fixed[k] = q.value;
+      }
+    }
+    const rules: {
+      source: string;
+      label: string;
+      required: Interval;
+    }[] = [];
+    for (const r of page.regions) {
+      if (sp.kinds[r.id] !== "constraint" || sp.errors.has(r.id)) continue;
+      const check = sp.solved.constraints.get(r.id);
+      if (!check) continue;
+      const rel = check.statement.relation;
+      if (rel !== "<" && rel !== "<=" && rel !== ">" && rel !== ">=") continue;
+      const less = rel.startsWith("<");
+      rules.push({
+        source: r.id,
+        label: sp.texts[r.id] || r.text,
+        required: less
+          ? { low: -Infinity, high: 0 }
+          : { low: 0, high: Infinity },
+      });
+    }
+    return { ctx, sp, fixed, rules };
+  });
+
+  if (scenarioEntries.every((s) => s.rules.length === 0)) return undefined;
+
+  const budget = { remaining: 120_000 };
+  const spend = (n: number) => {
+    budget.remaining -= n;
+    if (budget.remaining < 0) throw Error("interval-budget");
+  };
+
+  try {
+    for (let pass = 0; pass < 6; pass++) {
+      let changed = false;
+      for (const entry of scenarioEntries) {
+        for (const rule of entry.rules) {
+          spend(1);
+          const solved = contract({
+            p: entry.sp,
+            source: rule.source,
+            inputs,
+            fixed: entry.fixed,
+            required: rule.required,
+            spend,
+          });
+          if (!solved) continue;
+          if (solved.incompatible) {
+            const { original } = solved;
+            const reqLow = Number.isFinite(rule.required.low)
+              ? down(rule.required.low)
+              : undefined;
+            const reqHigh = Number.isFinite(rule.required.high)
+              ? up(rule.required.high)
+              : undefined;
+            let achievableRange: { low: number; high: number } | undefined;
+            try {
+              const enclosed = outer(original.low, original.high);
+              achievableRange = { low: enclosed.low, high: enclosed.high };
+            } catch {
+              achievableRange = undefined;
+            }
+            return {
+              method: "interval-contractor",
+              scenarioLabel: entry.ctx.label,
+              gateId: rule.source,
+              gateLabel: rule.label,
+              ...(achievableRange ? { achievableRange } : {}),
+              ...(reqLow !== undefined || reqHigh !== undefined
+                ? {
+                    requiredRange: {
+                      ...(reqLow !== undefined ? { low: reqLow } : {}),
+                      ...(reqHigh !== undefined ? { high: reqHigh } : {}),
+                    },
+                  }
+                : {}),
+              summary: `Proven infeasible by rounded interval contraction over bounds: "${rule.label}" (${entry.ctx.label}) has no feasible intersection with the remaining worksheet constraints.`,
+            };
+          }
+          for (const t of solved.variables) {
+            const input = t.input!;
+            const prior = inputs.get(input)!;
+            if (prior.low === t.low && prior.high === t.high) continue;
+            inputs.set(input, { low: t.low, high: t.high });
+            changed = true;
+          }
+        }
+      }
+      if (!changed) break;
+    }
+  } catch {
+    return undefined;
+  }
+
+  return undefined;
+}
 
 export function solveJointSystem(
   page: Page,
@@ -158,23 +334,31 @@ export function solveJointSystem(
   }
   if (
     req.maxIterations !== undefined &&
-    (!Number.isSafeInteger(req.maxIterations) ||
+    (!Number.isInteger(req.maxIterations) ||
       req.maxIterations < 1 ||
       req.maxIterations > 200)
   ) {
     throw Error("Use an integer maxIterations between 1 and 200.");
   }
-  if (req.bounds !== undefined) {
+  if (req.multistart !== undefined && typeof req.multistart !== "boolean") {
     if (
-      !req.bounds ||
-      typeof req.bounds !== "object" ||
-      Array.isArray(req.bounds)
+      !Number.isInteger(req.multistart) ||
+      req.multistart < 0 ||
+      req.multistart > 24
     ) {
       throw Error(
-        "Joint solver bounds must be an object of [low, high] pairs.",
+        "Use a boolean or integer multistart count between 0 and 24.",
       );
     }
-    for (const [key, pair] of Object.entries(req.bounds)) {
+  }
+  if (
+    req.seed !== undefined &&
+    (!Number.isInteger(req.seed) || req.seed < 0 || req.seed > 1_000_000)
+  ) {
+    throw Error("Use a non-negative integer seed up to 1,000,000.");
+  }
+  if (req.bounds) {
+    for (const [id, pair] of Object.entries(req.bounds)) {
       if (
         !Array.isArray(pair) ||
         pair.length !== 2 ||
@@ -185,7 +369,7 @@ export function solveJointSystem(
         pair[0] > pair[1]
       ) {
         throw Error(
-          `Joint solver bounds for (${key}) must be finite [low, high] with low <= high.`,
+          `Invalid bounds for ${id}: expected [low, high] with low <= high.`,
         );
       }
     }
@@ -206,107 +390,35 @@ export function solveJointSystem(
     objectiveUnit = ul === "1" ? "" : ul;
   }
 
+  const includeGeometry = req.includeGeometry !== false;
+  const includeTransient = req.includeTransient !== false;
+  const allScenarios = req.allScenarios !== false;
+
   // First create unified evaluator to discover all constraints + live blueprint/mission bindings
   const prelim = createUnifiedEvaluator(page, {
-    includeGeometry: req.includeGeometry !== false,
-    includeTransient: req.includeTransient !== false,
-    allScenarios: req.allScenarios !== false,
+    includeGeometry,
+    includeTransient,
+    allScenarios,
   });
 
-  // Identify scenario-overridden environmental variables (e.g. t_amb) so multi-corner
-  // solving & breakthrough probes optimize design parameters rather than changing the weather!
-  const cornerOverrides = new Set<string>();
-  if (req.allScenarios !== false && page.contexts.length > 1) {
-    for (const ctx of page.contexts) {
-      if (ctx.id === "original") continue;
-      for (const k of Object.keys(ctx.overrides)) {
-        cornerOverrides.add(k);
-      }
-    }
-  }
-
-  // Discover candidate editable decision variables (up to 32)
-  let chosenIds: string[];
-  if (req.inputIds && req.inputIds.length > 0) {
-    for (const id of req.inputIds) {
-      if (!canVaryInput(page, p, id)) {
-        throw Error(`Joint solver input (${id}) must be an editable quantity.`);
-      }
-    }
-    chosenIds = [...new Set(req.inputIds)].slice(0, 32);
-  } else {
-    const candidateSet = new Set<string>();
-    // Upstream of objective if provided
-    if (req.objectiveId) {
-      candidateSet.add(req.objectiveId);
-      for (const a of ancestors(p, req.objectiveId)) candidateSet.add(a);
-    }
-    // Upstream of all worksheet constraints
-    for (const r of page.regions) {
-      if (p.kinds[r.id] !== "constraint" || p.errors.has(r.id)) continue;
-      const st = p.statements.get(r.id);
-      const subjId = st
-        ? (p.bindings[r.id]?.[st.name] ?? p.sources[st.name]?.[0])
-        : undefined;
-      for (const a of ancestors(p, r.id)) candidateSet.add(a);
-      if (subjId) {
-        candidateSet.add(subjId);
-        for (const a of ancestors(p, subjId)) candidateSet.add(a);
-      }
-    }
-    // Upstream of live geometry & transient panels
-    for (const refId of prelim.liveReferencedIds) {
-      candidateSet.add(refId);
-      for (const a of ancestors(p, refId)) candidateSet.add(a);
-    }
-    const allEditable = [...candidateSet].filter((id) =>
-      canVaryInput(page, p, id),
-    );
-    const designEditable = allEditable.filter((id) => !cornerOverrides.has(id));
-    chosenIds = (
-      designEditable.length > 0 ? designEditable : allEditable
-    ).slice(0, 32);
-  }
-
-  const vars = chosenIds
-    .map((id) => {
-      const st = p.statements.get(id);
-      const q = responseQuantity(p, id);
-      if (!st || !q || !Number.isFinite(q.value)) return null;
-      const u = worksheetInputUnit(st, q);
-      const x0 = q.value;
-      const scale = Math.max(Math.abs(x0), 1e-6);
-      const custom = req.bounds?.[id];
-      const lo = custom
-        ? custom[0]
-        : x0 > 0
-          ? x0 / boundsScale
-          : x0 - scale * (boundsScale - 1);
-      const hi = custom
-        ? custom[1]
-        : x0 > 0
-          ? x0 * boundsScale
-          : x0 + scale * (boundsScale - 1);
-      return {
-        id,
-        name: st.name,
-        x0,
-        scale,
-        lo,
-        hi,
-        uLo: (lo - x0) / scale,
-        uHi: (hi - x0) / scale,
-        unit: u.label && u.label !== "1" ? u.label : "",
-        fromBase: u.fromBase,
-      };
-    })
-    .filter((v): v is NonNullable<typeof v> => v !== null);
+  // Resolve adjustable decision variables respecting quantity roles, stored bounds, and change costs
+  const discovery = resolveSolverDecisionVariables(page, p, {
+    inputIds: req.inputIds,
+    objectiveId: req.objectiveId,
+    liveReferencedIds: prelim.liveReferencedIds,
+    allScenarios,
+    boundsScale,
+    explicitBounds: req.bounds,
+    allowNonDecisionInputs: req.allowNonDecisionInputs,
+    callerLabel: "Joint solver",
+  });
+  const { vars, excluded: excludedInputs, cornerOverrides } = discovery;
 
   const sweptSet = new Set<string>(vars.map((v) => v.id));
   const evaluator = createUnifiedEvaluator(page, {
-    includeGeometry: req.includeGeometry !== false,
-    includeTransient: req.includeTransient !== false,
-    allScenarios: req.allScenarios !== false,
+    includeGeometry,
+    includeTransient,
+    allScenarios,
     sweptIds: sweptSet,
   });
 
@@ -352,23 +464,41 @@ export function solveJointSystem(
     objectiveBefore = evalObjective();
   }
 
+  let totalEvaluations = 1;
+  const evalSystem = (ov?: Readonly<Record<string, number>>) => {
+    totalEvaluations++;
+    return evaluator.evaluate(ov);
+  };
   const beforeEval = evaluator.evaluate();
   const beforePassCount = beforeEval.gates.filter((g) => g.pass).length;
 
-  const uToOverrides = (u: number[]): Record<string, number> => {
+  const uToOverrides = (uVec: readonly number[]): Record<string, number> => {
     const ov: Record<string, number> = {};
     for (let j = 0; j < vars.length; j++) {
-      ov[vars[j].id] = vars[j].x0 + u[j] * vars[j].scale;
+      ov[vars[j].id] = vars[j].x0 + uVec[j] * vars[j].scale;
     }
     return ov;
   };
 
+  const clampU = (uVec: readonly number[]): number[] =>
+    uVec.map((val, j) => Math.max(vars[j].uLo, Math.min(vars[j].uHi, val)));
+
+  const currentWithinBounds = vars.every(
+    (v) => v.uLo <= 1e-12 && v.uHi >= -1e-12,
+  );
+
   if (
     vars.length === 0 ||
-    (!hasObjective && (beforeEval.pass || beforeEval.gates.length === 0))
+    (!hasObjective &&
+      currentWithinBounds &&
+      (beforeEval.pass || beforeEval.gates.length === 0))
   ) {
+    const zeroDofInfeasible = vars.length === 0 && !beforeEval.pass;
+    const status: JointSolveStatus = beforeEval.pass
+      ? "already-feasible"
+      : "proven-infeasible";
     return {
-      status: beforeEval.pass ? "already-feasible" : "infeasible",
+      status,
       solved: beforeEval.pass,
       iterations: 0,
       beforePassCount,
@@ -377,6 +507,7 @@ export function solveJointSystem(
       counts: beforeEval.counts,
       inputs: {},
       changes: [],
+      excludedInputs,
       gates: beforeEval.gates.map((g) => ({
         id: g.id,
         domain: g.domain,
@@ -394,6 +525,24 @@ export function solveJointSystem(
       })),
       contradictions: [],
       breakthroughs: [],
+      ...(zeroDofInfeasible
+        ? {
+            infeasibilityProof: {
+              method: "zero-dof" as const,
+              summary:
+                excludedInputs.length > 0
+                  ? `No adjustable decision variables remain (${excludedInputs.map((e) => `${e.name}: ${e.role}`).join(", ")}) and ${beforeEval.gates.length - beforePassCount} gate(s) fail.`
+                  : `No adjustable decision variables exist and ${beforeEval.gates.length - beforePassCount} gate(s) fail.`,
+            },
+          }
+        : {}),
+      searchSummary: {
+        startsAttempted: 0,
+        startsConverged: 0,
+        globalBestStartIndex: 0,
+        screeningEvaluations: 0,
+        totalEvaluations,
+      },
       ...(hasObjective && objectiveBefore !== undefined
         ? {
             objectiveBefore,
@@ -406,33 +555,85 @@ export function solveJointSystem(
   }
 
   const n = vars.length;
-  let u = new Array<number>(n).fill(0);
-  let curEval: UnifiedEvalSummary = beforeEval;
-  let iterations = 0;
   const h = 1e-4;
-  let lastGateGrads = new Map<string, number[]>();
-  let objectiveAfter: number | undefined = objectiveBefore;
 
-  if (hasObjective && evalObjective && objectiveBefore !== undefined) {
-    // Augmented Lagrangian + BFGS/Gauss-Newton Projected Levenberg-Marquardt
-    // Constrained Nonlinear Optimizer across Math + 2D Blueprint + State-Space ODE + Corners!
-    const objSign = (req.objectiveMode ?? "min") === "min" ? 1 : -1;
-    const objScale = Math.max(1e-6, Math.abs(objectiveBefore));
+  // Compute scale-invariant normalized changeCost weights for well-conditioned regularization
+  // while preserving exact relative cost ratios in both LM steps and cross-start ranking.
+  const logMeanCost =
+    vars.reduce((acc, v) => acc + Math.log(Math.max(1e-6, v.changeCost)), 0) /
+    n;
+  const refCost = Math.exp(logMeanCost);
+  const wNorm = vars.map((v) =>
+    Math.max(1e-3, Math.min(1e3, v.changeCost / refCost)),
+  );
+
+  const weightedEffort = (uVec: readonly number[]): number => {
+    let sum = 0;
+    for (let j = 0; j < n; j++) sum += vars[j].changeCost * uVec[j] * uVec[j];
+    return sum;
+  };
+
+  const gateViolationSq = (ev: UnifiedEvalSummary, eps = 0): number => {
+    let violSq = 0;
+    for (const g of ev.gates) {
+      if (!Number.isFinite(g.relMargin)) return Infinity;
+      const def = eps - g.relMargin;
+      if (def > 0) violSq += def * def;
+    }
+    return violSq;
+  };
+
+  const hasTransientGates = beforeEval.counts.transient > 0;
+  const requestedMultistart = req.multistart ?? true;
+  const extraStarts =
+    requestedMultistart === false || requestedMultistart === 0
+      ? 0
+      : typeof requestedMultistart === "number"
+        ? requestedMultistart
+        : hasTransientGates
+          ? Math.min(4, Math.max(3, n + 1))
+          : Math.min(10, Math.max(4, 2 * n + 2));
+  const seedOffset = req.seed ?? 0;
+
+  // Helper: single-start local solver (BFGS-ALM for objective mode; weighted LM for feasibility mode)
+  const objSign = (req.objectiveMode ?? "min") === "min" ? 1 : -1;
+
+  type LocalStartOutcome = {
+    startIndex: number;
+    u: number[];
+    ev: UnifiedEvalSummary;
+    obj?: number;
+    iterations: number;
+    grads: Map<string, number[]>;
+  };
+
+  const runObjectiveStart = (
+    startIndex: number,
+    uInit: readonly number[],
+    evInit: UnifiedEvalSummary,
+    objInit: number,
+    maxIter: number,
+  ): LocalStartOutcome => {
+    const objScale = Math.max(1e-6, Math.abs(objectiveBefore!));
     const w = objectiveWeight;
-    const epsOpt = 2e-4; // small positive cushion so converged point cleanly satisfies all gates
-    const maxIter = req.maxIterations ?? 48;
-
+    const epsOpt = 2e-4;
     const fNorm = (objVal: number) =>
       (objSign * (objVal - objectiveBefore!)) / objScale;
 
-    let curObj = objectiveBefore;
+    let u = clampU(uInit);
+    let curEval = evInit;
+    let curObj = objInit;
+    let iters = 0;
+    let lastGrads = new Map<string, number[]>();
+
     let bestFeasible: {
       u: number[];
       ev: UnifiedEvalSummary;
       obj: number;
-    } | null = beforeEval.pass
-      ? { u: u.slice(), ev: beforeEval, obj: objectiveBefore }
-      : null;
+    } | null =
+      curEval.pass && Number.isFinite(curObj)
+        ? { u: u.slice(), ev: curEval, obj: curObj }
+        : null;
 
     const recordFeasible = (
       uVec: number[],
@@ -449,7 +650,7 @@ export function solveJointSystem(
     };
 
     const mult = new Map<string, number>();
-    let rho = beforeEval.pass ? 25 * w : 80 * w;
+    let rho = curEval.pass ? 25 * w : 80 * w;
 
     const almValue = (
       ev: UnifiedEvalSummary,
@@ -468,7 +669,6 @@ export function solveJointSystem(
       return total;
     };
 
-    // BFGS curvature matrix B for objective (initialized to identity)
     const B: number[][] = Array.from({ length: n }, (_, i) =>
       Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)),
     );
@@ -479,10 +679,9 @@ export function solveJointSystem(
     let innerSinceOuter = 0;
 
     for (let iter = 0; iter < maxIter; iter++) {
-      iterations = iter + 1;
+      iters = iter + 1;
       innerSinceOuter++;
 
-      // Identify active/near-active gates for gradient computation
       const activeIndices: number[] = [];
       for (let i = 0; i < curEval.gates.length; i++) {
         const g = curEval.gates[i];
@@ -511,13 +710,13 @@ export function solveJointSystem(
         if (denom < 1e-12) continue;
         const ovP = uToOverrides(uP);
         const ovM = uToOverrides(uM);
-        const objP = evalObjective(ovP);
-        const objM = evalObjective(ovM);
+        const objP = evalObjective!(ovP);
+        const objM = evalObjective!(ovM);
         if (Number.isFinite(objP) && Number.isFinite(objM)) {
           gObj[j] = (fNorm(objP) - fNorm(objM)) / denom;
         }
-        const evP = evaluator.evaluate(ovP);
-        const evM = evaluator.evaluate(ovM);
+        const evP = evalSystem(ovP);
+        const evM = evalSystem(ovM);
         recordFeasible(uP, evP, objP);
         recordFeasible(uM, evM, objM);
         const mapP = new Map(evP.gates.map((g) => [g.id, g.relMargin]));
@@ -528,12 +727,11 @@ export function solveJointSystem(
           const mm = mapM.get(g.id) ?? g.relMargin;
           const dmdu = (mp - mm) / denom;
           gradMap.get(g.id)![j] = dmdu;
-          Jc[k][j] = -dmdu; // dc_k / du_j where c_k = epsOpt - relMargin_k
+          Jc[k][j] = -dmdu;
         }
       }
-      lastGateGrads = gradMap;
+      lastGrads = gradMap;
 
-      // Damped BFGS update for objective Hessian B using previous accepted step
       if (prevU && prevGObj) {
         const s = u.map((v, j) => v - prevU![j]);
         const y = gObj.map((v, j) => w * (v - prevGObj![j]));
@@ -552,7 +750,6 @@ export function solveJointSystem(
             Bs[i] = sum;
             sBs += s[i] * sum;
           }
-          // Powell damping keeps B strictly positive definite
           let yBar = y;
           let syBar = sy;
           if (sBs > 1e-14 && sy < 0.2 * sBs) {
@@ -570,7 +767,6 @@ export function solveJointSystem(
         }
       }
 
-      // Assemble total ALM gradient and active constraint Gauss-Newton Hessian
       const aActive = activeIndices.map((gi) => {
         const g = curEval.gates[gi];
         const lam = mult.get(g.id) ?? 0;
@@ -585,7 +781,6 @@ export function solveJointSystem(
         gTotal[j] = gSum;
       }
 
-      // Active-set box bound projection: lock variables pinned at bounds pushing outward
       const freeIdx: number[] = [];
       let projGradSq = 0;
       for (let j = 0; j < n; j++) {
@@ -626,7 +821,6 @@ export function solveJointSystem(
         continue;
       }
 
-      // Build reduced system on free variables: (B + rho * Jc_a^T Jc_a + mu * I) du_free = -gTotal_free
       const nf = freeIdx.length;
       const H: number[][] = Array.from({ length: nf }, () =>
         new Array<number>(nf).fill(0),
@@ -656,7 +850,6 @@ export function solveJointSystem(
           dirDot += gTotal[freeIdx[fi]] * duFree[fi];
         }
         if (dirDot >= 0) {
-          // Ensure strict descent
           for (let fi = 0; fi < nf; fi++) {
             du[freeIdx[fi]] = -gTotal[freeIdx[fi]] / (1 + mu);
           }
@@ -667,7 +860,6 @@ export function solveJointSystem(
         }
       }
 
-      // Cap huge single steps in normalized coordinates for stability
       const duNorm = Math.sqrt(du.reduce((acc, v) => acc + v * v, 0));
       if (!Number.isFinite(duNorm)) {
         for (let j = 0; j < n; j++) du[j] = 0;
@@ -676,7 +868,6 @@ export function solveJointSystem(
         for (let j = 0; j < n; j++) du[j] *= s;
       }
 
-      // Projected backtracking line search on Augmented Lagrangian
       let accepted = false;
       let stepScale = 1.0;
       for (let ls = 0; ls < 9; ls++) {
@@ -684,12 +875,12 @@ export function solveJointSystem(
           Math.max(vars[j].uLo, Math.min(vars[j].uHi, val + stepScale * du[j])),
         );
         const ovCand = uToOverrides(uCand);
-        const candObj = evalObjective(ovCand);
+        const candObj = evalObjective!(ovCand);
         if (!Number.isFinite(candObj)) {
           stepScale *= 0.5;
           continue;
         }
-        const candEv = evaluator.evaluate(ovCand);
+        const candEv = evalSystem(ovCand);
         recordFeasible(uCand, candEv, candObj);
         const candAlm = almValue(candEv, candObj, rho);
         if (candAlm < curAlm - 1e-11) {
@@ -717,7 +908,6 @@ export function solveJointSystem(
       }
     }
 
-    // Prefer the strictly best feasible solution discovered during optimization
     if (
       bestFeasible &&
       (!curEval.pass || objSign * bestFeasible.obj < objSign * curObj - 1e-12)
@@ -726,39 +916,55 @@ export function solveJointSystem(
       curEval = bestFeasible.ev;
       curObj = bestFeasible.obj;
     }
-    objectiveAfter = curObj;
-  } else {
-    // Feasibility-only Damped Levenberg-Marquardt projection
-    const eps = 0.008; // slight positive cushion so solution cleanly satisfies gates
-    const reg = 2e-4;
-    const maxIter = req.maxIterations ?? 28;
 
-    const merit = (ev: UnifiedEvalSummary, uVec: number[]): number => {
+    return {
+      startIndex,
+      u,
+      ev: curEval,
+      obj: curObj,
+      iterations: iters,
+      grads: lastGrads,
+    };
+  };
+
+  const runFeasibilityStart = (
+    startIndex: number,
+    uInit: readonly number[],
+    evInit: UnifiedEvalSummary,
+    maxIter: number,
+  ): LocalStartOutcome => {
+    const eps = 0.008;
+    const reg = 2e-4;
+
+    const merit = (ev: UnifiedEvalSummary, uVec: readonly number[]): number => {
       let violSq = 0;
       for (const g of ev.gates) {
+        if (!Number.isFinite(g.relMargin)) return Infinity;
         const def = eps - g.relMargin;
         if (def > 0) violSq += def * def;
       }
       let regSq = 0;
-      for (let j = 0; j < n; j++) regSq += uVec[j] * uVec[j];
+      for (let j = 0; j < n; j++) regSq += wNorm[j] * uVec[j] * uVec[j];
       return 0.5 * violSq + 0.5 * reg * regSq;
     };
 
+    let u = clampU(uInit);
+    let curEval = evInit;
     let curMerit = merit(curEval, u);
     let lambda = 0.05;
+    let iters = 0;
+    let lastGrads = new Map<string, number[]>();
 
     for (let iter = 0; iter < maxIter; iter++) {
       if (curEval.pass) break;
-      iterations = iter + 1;
+      iters = iter + 1;
 
-      // Active gates: violating or within 2% of boundary
       const activeIndices: number[] = [];
       for (let i = 0; i < curEval.gates.length; i++) {
         if (curEval.gates[i].relMargin < eps + 0.02) activeIndices.push(i);
       }
       if (!activeIndices.length) break;
 
-      // Build Jacobian J (m x n) of residual r_i = max(0, eps - relMargin_i) -> dr_i/du_j = -d(relMargin_i)/du_j
       const m = activeIndices.length;
       const r = activeIndices.map((gi) =>
         Math.max(0, eps - curEval.gates[gi].relMargin),
@@ -778,8 +984,8 @@ export function solveJointSystem(
         uMinus[j] = Math.max(vars[j].uLo, u[j] - h);
         const denom = uPlus[j] - uMinus[j];
         if (denom < 1e-12) continue;
-        const evP = evaluator.evaluate(uToOverrides(uPlus));
-        const evM = evaluator.evaluate(uToOverrides(uMinus));
+        const evP = evalSystem(uToOverrides(uPlus));
+        const evM = evalSystem(uToOverrides(uMinus));
         const mapP = new Map(evP.gates.map((g) => [g.id, g.relMargin]));
         const mapM = new Map(evM.gates.map((g) => [g.id, g.relMargin]));
         for (let k = 0; k < m; k++) {
@@ -788,33 +994,43 @@ export function solveJointSystem(
           const mm = mapM.get(g.id) ?? g.relMargin;
           const dmdu = (mp - mm) / denom;
           gradMap.get(g.id)![j] = dmdu;
-          // Residual gradient only active when gate is currently below cushion
           J[k][j] = r[k] > 0 ? -dmdu : 0;
         }
       }
-      lastGateGrads = gradMap;
+      lastGrads = gradMap;
 
-      // Normal equations: (J^T J + (lambda + reg) I) du = -(J^T r + reg * u)
-      const du = solveDampedLinearSystem(
-        J,
-        r.map((v) => -v),
-        lambda + reg,
-        u.map((v) => -reg * v),
+      // Weighted normal equations: (J^T J + (lambda + reg) * diag(wNorm)) du = -(J^T r + reg * diag(wNorm) * u)
+      const H: number[][] = Array.from({ length: n }, () =>
+        new Array<number>(n).fill(0),
       );
+      const rhs = new Array<number>(n).fill(0);
+      for (let i = 0; i < n; i++) {
+        let gSum = reg * wNorm[i] * u[i];
+        for (let k = 0; k < m; k++) gSum += J[k][i] * r[k];
+        rhs[i] = -gSum;
+        for (let j = i; j < n; j++) {
+          let sum = 0;
+          for (let k = 0; k < m; k++) sum += J[k][i] * J[k][j];
+          H[i][j] = sum;
+          H[j][i] = sum;
+        }
+        H[i][i] += (lambda + reg) * wNorm[i];
+      }
+
+      const du = solveLinearSystem(H, rhs);
       if (!du) {
         lambda *= 10;
         if (lambda > 1e6) break;
         continue;
       }
 
-      // Backtracking projected line search
       let accepted = false;
       let stepScale = 1.0;
       for (let ls = 0; ls < 7; ls++) {
         const uCand = u.map((val, j) =>
           Math.max(vars[j].uLo, Math.min(vars[j].uHi, val + stepScale * du[j])),
         );
-        const candEval = evaluator.evaluate(uToOverrides(uCand));
+        const candEval = evalSystem(uToOverrides(uCand));
         const candMerit = merit(candEval, uCand);
         if (candEval.pass || candMerit < curMerit - 1e-11) {
           u = uCand;
@@ -831,8 +1047,231 @@ export function solveJointSystem(
         if (lambda >= 1e5) break;
       }
     }
+
+    return {
+      startIndex,
+      u,
+      ev: curEval,
+      iterations: iters,
+      grads: lastGrads,
+    };
+  };
+
+  // Compare two candidate outcomes; returns true if `a` strictly beats `b`.
+  const isBetterOutcome = (
+    a: LocalStartOutcome,
+    b: LocalStartOutcome,
+  ): boolean => {
+    if (a.ev.pass && !b.ev.pass) return true;
+    if (!a.ev.pass && b.ev.pass) return false;
+    if (a.ev.pass && b.ev.pass) {
+      if (hasObjective) {
+        const oa = a.obj ?? Infinity;
+        const ob = b.obj ?? Infinity;
+        if (!Number.isFinite(oa)) return false;
+        if (!Number.isFinite(ob)) return true;
+        return objSign * oa < objSign * ob - 1e-12;
+      }
+      return weightedEffort(a.u) < weightedEffort(b.u) - 1e-12;
+    }
+    const va = gateViolationSq(a.ev);
+    const vb = gateViolationSq(b.ev);
+    if (va !== vb) return va < vb;
+    return a.ev.worstMargin > b.ev.worstMargin;
+  };
+
+  const baseMaxIter = req.maxIterations ?? (hasObjective ? 48 : 28);
+  const uStart0 = clampU(new Array<number>(n).fill(0));
+  const evStart0 = currentWithinBounds
+    ? beforeEval
+    : evalSystem(uToOverrides(uStart0));
+  const objStart0 =
+    hasObjective && evalObjective
+      ? currentWithinBounds
+        ? objectiveBefore!
+        : evalObjective(uToOverrides(uStart0))
+      : undefined;
+
+  let bestOutcome =
+    hasObjective && evalObjective && objectiveBefore !== undefined
+      ? runObjectiveStart(0, uStart0, evStart0, objStart0!, baseMaxIter)
+      : runFeasibilityStart(0, uStart0, evStart0, baseMaxIter);
+
+  let startsAttempted = 1;
+  let startsConverged = bestOutcome.ev.pass ? 1 : 0;
+  let screeningEvaluations = 0;
+  let totalIterations = bestOutcome.iterations;
+
+  // Run global deterministic screening + multi-basin polish when:
+  // - multistart is enabled, AND
+  // - either Start 0 failed feasibility OR we are optimizing an objective (global opt).
+  const needsMultistart =
+    extraStarts > 0 && (!bestOutcome.ev.pass || hasObjective);
+
+  if (needsMultistart) {
+    type ScreenCandidate = {
+      u: number[];
+      t: number[]; // normalized [0, 1]^n box coordinates for diversity filtering
+      ev: UnifiedEvalSummary;
+      obj?: number;
+      violSq: number;
+    };
+
+    const candidates: ScreenCandidate[] = [];
+    const pushCandidate = (tVec: number[]) => {
+      const uVec = tVec.map(
+        (tj, j) => vars[j].uLo + tj * (vars[j].uHi - vars[j].uLo),
+      );
+      const ov = uToOverrides(uVec);
+      const ev = evalSystem(ov);
+      screeningEvaluations++;
+      const obj = hasObjective && evalObjective ? evalObjective(ov) : undefined;
+      candidates.push({
+        u: uVec,
+        t: tVec,
+        ev,
+        obj,
+        violSq: gateViolationSq(ev),
+      });
+    };
+
+    if (n === 1) {
+      // Dense 1D deterministic grid + midpoint/endpoints so narrow basins (e.g. x=2.5) are found reliably
+      const gridCount = hasTransientGates
+        ? Math.max(12, extraStarts * 3)
+        : Math.max(25, extraStarts * 4 + 1);
+      for (let i = 0; i < gridCount; i++) {
+        pushCandidate([gridCount === 1 ? 0.5 : i / (gridCount - 1)]);
+      }
+    } else {
+      // Deterministic Halton low-discrepancy sequence + box center
+      const screenCount = hasTransientGates
+        ? Math.min(20, Math.max(10, extraStarts * 4))
+        : Math.min(64, Math.max(24, extraStarts * 6));
+      pushCandidate(new Array<number>(n).fill(0.5));
+      for (let s = 1; s <= screenCount; s++) {
+        const tVec: number[] = [];
+        for (let j = 0; j < n; j++) {
+          const prime = PRIMES[j % PRIMES.length];
+          tVec.push(haltonValue(s + seedOffset * 17, prime));
+        }
+        pushCandidate(tVec);
+      }
+    }
+
+    // Any directly feasible screening point immediately updates global best
+    for (const c of candidates) {
+      if (c.ev.pass) {
+        const directOutcome: LocalStartOutcome = {
+          startIndex: startsAttempted,
+          u: c.u,
+          ev: c.ev,
+          obj: c.obj,
+          iterations: 0,
+          grads: new Map(),
+        };
+        if (isBetterOutcome(directOutcome, bestOutcome)) {
+          bestOutcome = directOutcome;
+        }
+      }
+    }
+
+    // Sort screening points: feasible first (by objective or effort), then lowest violation
+    candidates.sort((a, b) => {
+      if (a.ev.pass && !b.ev.pass) return -1;
+      if (!a.ev.pass && b.ev.pass) return 1;
+      if (a.ev.pass && b.ev.pass) {
+        if (hasObjective) {
+          const oa = a.obj ?? Infinity;
+          const ob = b.obj ?? Infinity;
+          if (!Number.isFinite(oa) && !Number.isFinite(ob)) return 0;
+          if (!Number.isFinite(oa)) return 1;
+          if (!Number.isFinite(ob)) return -1;
+          return objSign * oa - objSign * ob;
+        }
+        return weightedEffort(a.u) - weightedEffort(b.u);
+      }
+      if (a.violSq !== b.violSq) return a.violSq - b.violSq;
+      return b.ev.worstMargin - a.ev.worstMargin;
+    });
+
+    // Select diverse starts separated in normalized [0, 1]^n coordinates
+    const minSepSq = Math.pow(0.12 / Math.sqrt(n), 2);
+    const chosenStarts: ScreenCandidate[] = [];
+    const boxDistSq = (a: readonly number[], b: readonly number[]) => {
+      let d = 0;
+      for (let j = 0; j < n; j++) {
+        const diff = a[j] - b[j];
+        d += diff * diff;
+      }
+      return d;
+    };
+    const start0T = uStart0.map((val, j) => {
+      const span = vars[j].uHi - vars[j].uLo;
+      return span > 1e-12 ? (val - vars[j].uLo) / span : 0.5;
+    });
+
+    for (const c of candidates) {
+      if (chosenStarts.length >= extraStarts) break;
+      if (boxDistSq(c.t, start0T) < minSepSq) continue;
+      if (chosenStarts.some((prev) => boxDistSq(c.t, prev.t) < minSepSq))
+        continue;
+      chosenStarts.push(c);
+    }
+    if (chosenStarts.length < extraStarts) {
+      for (const c of candidates) {
+        if (chosenStarts.length >= extraStarts) break;
+        if (chosenStarts.includes(c)) continue;
+        chosenStarts.push(c);
+      }
+    }
+
+    const evalCap = hasTransientGates ? 450 : 2200;
+    const polishMaxIter = Math.max(
+      14,
+      Math.min(baseMaxIter, hasObjective ? 36 : 24),
+    );
+
+    for (const seedCand of chosenStarts) {
+      if (totalEvaluations >= evalCap) break;
+      const idx = startsAttempted++;
+      const outcome =
+        hasObjective && evalObjective && objectiveBefore !== undefined
+          ? runObjectiveStart(
+              idx,
+              seedCand.u,
+              seedCand.ev,
+              seedCand.obj ?? evalObjective(uToOverrides(seedCand.u)),
+              polishMaxIter,
+            )
+          : seedCand.ev.pass
+            ? {
+                startIndex: idx,
+                u: seedCand.u,
+                ev: seedCand.ev,
+                iterations: 0,
+                grads: new Map<string, number[]>(),
+              }
+            : runFeasibilityStart(idx, seedCand.u, seedCand.ev, polishMaxIter);
+
+      totalIterations += outcome.iterations;
+      if (outcome.ev.pass) startsConverged++;
+      if (isBetterOutcome(outcome, bestOutcome)) {
+        bestOutcome = outcome;
+      }
+
+      // In feasibility-only mode, once we have a feasible solution and have checked
+      // at least 2 diverse basins (or all directly feasible screening candidates), stop early.
+      if (!hasObjective && bestOutcome.ev.pass && startsConverged >= 2) {
+        break;
+      }
+    }
   }
 
+  const u = bestOutcome.u;
+  const curEval = bestOutcome.ev;
+  const lastGateGrads = bestOutcome.grads;
+  const objectiveAfter = bestOutcome.obj;
   const finalOverrides = uToOverrides(u);
   const afterPassCount = curEval.gates.filter((g) => g.pass).length;
   const solved = curEval.pass;
@@ -854,6 +1293,8 @@ export function solveJointSystem(
     return {
       id: v.id,
       name: v.name,
+      ...(v.role !== undefined ? { role: v.role } : {}),
+      changeCost: v.changeCost,
       currentValue: v.x0,
       solvedValue,
       displayCurrent: dispCur,
@@ -884,12 +1325,19 @@ export function solveJointSystem(
     };
   });
 
-  // Contradiction (IIS) & Breakthrough Detection when infeasible!
+  // Certified infeasibility check + local gradient opposition & breakthroughs when unsolved
+  let infeasibilityProof: InfeasibilityProof | undefined;
   const contradictions: GateContradiction[] = [];
   const breakthroughs: BreakthroughThreshold[] = [];
 
   if (!solved) {
-    // Recompute gradients at final boundary point if needed
+    infeasibilityProof = certifyWorksheetInfeasibility(
+      page,
+      vars,
+      allScenarios,
+    );
+    const isProven = infeasibilityProof !== undefined;
+
     const tightGates = curEval.gates.filter((g) => g.relMargin < 0.06);
     if (lastGateGrads.size === 0 && tightGates.length > 0) {
       for (const g of tightGates) lastGateGrads.set(g.id, new Array(n).fill(0));
@@ -901,14 +1349,10 @@ export function solveJointSystem(
         const denom = uP[j] - uM[j];
         if (denom < 1e-12) continue;
         const mapP = new Map(
-          evaluator
-            .evaluate(uToOverrides(uP))
-            .gates.map((g) => [g.id, g.relMargin]),
+          evalSystem(uToOverrides(uP)).gates.map((g) => [g.id, g.relMargin]),
         );
         const mapM = new Map(
-          evaluator
-            .evaluate(uToOverrides(uM))
-            .gates.map((g) => [g.id, g.relMargin]),
+          evalSystem(uToOverrides(uM)).gates.map((g) => [g.id, g.relMargin]),
         );
         for (const g of tightGates) {
           lastGateGrads.get(g.id)![j] =
@@ -919,7 +1363,7 @@ export function solveJointSystem(
       }
     }
 
-    // 1. Pairwise gradient cosine contradiction detection (IIS)
+    // 1. Pairwise gradient cosine tension detection at terminal point
     const normOf = (vec: number[]) =>
       Math.sqrt(vec.reduce((acc, v) => acc + v * v, 0));
     for (let i = 0; i < tightGates.length; i++) {
@@ -958,19 +1402,27 @@ export function solveJointSystem(
             },
             cosine: cos,
             sharedDrivers: opposingVars,
-            summary: `${ga.label} (${ga.scenarioLabel}) directly opposes ${gb.label} (${gb.scenarioLabel}) across ${opposingVars.join(", ") || "shared inputs"} (cos = ${cos.toFixed(2)})`,
+            proven: isProven,
+            summary: isProven
+              ? `${ga.label} (${ga.scenarioLabel}) directly opposes ${gb.label} (${gb.scenarioLabel}) across ${opposingVars.join(", ") || "shared inputs"} (cos = ${cos.toFixed(2)})`
+              : `Local tension: ${ga.label} (${ga.scenarioLabel}) opposes ${gb.label} (${gb.scenarioLabel}) across ${opposingVars.join(", ") || "shared inputs"} at the best point reached (cos = ${cos.toFixed(2)}; infeasibility not proven)`,
           });
         }
       }
     }
     contradictions.sort((a, b) => a.cosine - b.cosine);
 
-    // 2. Breakthrough Thresholds: probe design parameters beyond normal bounds or fixed inputs to see what unlocks feasibility!
-    const allEditableIds = page.regions
-      .filter((r) => canVaryInput(page, p, r.id) && !cornerOverrides.has(r.id))
+    // 2. Breakthrough Thresholds: probe only solver-adjustable inputs (respecting quantity roles!)
+    const byId = regionByIdMap(page);
+    const probeIds = page.regions
+      .filter((r) => {
+        if (!canVaryInput(page, p, r.id)) return false;
+        const role = effectiveQuantityRole(byId.get(r.id), cornerOverrides);
+        return isRoleSolverAdjustable(role);
+      })
       .map((r) => r.id);
 
-    for (const id of allEditableIds) {
+    for (const id of probeIds) {
       const st = p.statements.get(id);
       const q = responseQuantity(p, id);
       if (!st || !q || !Number.isFinite(q.value) || q.value === 0) continue;
@@ -981,7 +1433,7 @@ export function solveJointSystem(
       let bestDist = Infinity;
       for (const f of probeFactors) {
         const testVal = curVal * f;
-        const ev = evaluator.evaluate({ ...finalOverrides, [id]: testVal });
+        const ev = evalSystem({ ...finalOverrides, [id]: testVal });
         if (ev.pass) {
           const dist = Math.abs(Math.log(f));
           if (dist < bestDist) {
@@ -991,12 +1443,11 @@ export function solveJointSystem(
         }
       }
       if (bestFactor !== null) {
-        // Binary search exact threshold between curVal and curVal * bestFactor
         let lo = curVal;
         let hi = curVal * bestFactor;
         for (let b = 0; b < 10; b++) {
           const mid = 0.5 * (lo + hi);
-          const ev = evaluator.evaluate({ ...finalOverrides, [id]: mid });
+          const ev = evalSystem({ ...finalOverrides, [id]: mid });
           if (ev.pass) hi = mid;
           else lo = mid;
         }
@@ -1039,7 +1490,9 @@ export function solveJointSystem(
         requiredFormatted: `${formatCompactNumber(worstFail.value)}${unitStr}`,
         requiredValue: worstFail.value,
         deltaPct,
-        summary: `Or relax "${worstFail.label}" (${worstFail.scenarioLabel}) from ${formatCompactNumber(worstFail.limit)}${unitStr} to ${formatCompactNumber(worstFail.value)}${unitStr}`,
+        summary: isProven
+          ? `Or relax "${worstFail.label}" (${worstFail.scenarioLabel}) from ${formatCompactNumber(worstFail.limit)}${unitStr} to ${formatCompactNumber(worstFail.value)}${unitStr}`
+          : `No feasible point found after ${startsAttempted} start${startsAttempted === 1 ? "" : "s"} — try widening bounds/restarts, or relaxing "${worstFail.label}" (${worstFail.scenarioLabel}) to ${formatCompactNumber(worstFail.value)}${unitStr}`,
       });
     }
   }
@@ -1054,8 +1507,10 @@ export function solveJointSystem(
         : 0
       : undefined;
   const moved = u.some((v) => Math.abs(v) > 1e-6);
-  const status: JointSolveResult["status"] = !solved
-    ? "infeasible"
+  const status: JointSolveStatus = !solved
+    ? infeasibilityProof
+      ? "proven-infeasible"
+      : "no-solution-found"
     : beforeEval.pass && !moved
       ? "already-feasible"
       : "solved";
@@ -1063,23 +1518,30 @@ export function solveJointSystem(
   return {
     status,
     solved,
-    iterations,
+    iterations: totalIterations,
     beforePassCount,
     afterPassCount,
     totalGates: curEval.gates.length,
     counts: curEval.counts,
     inputs: finalOverrides,
-    changes: changes.filter((c) => Math.abs(c.deltaPct) >= 0.05 || !solved),
+    changes,
+    excludedInputs,
     gates: gateComparisons,
-    contradictions: contradictions.slice(0, 6),
-    breakthroughs: breakthroughs.slice(0, 5),
-    ...(hasObjective &&
-    objectiveBefore !== undefined &&
-    objectiveAfter !== undefined
+    contradictions,
+    breakthroughs,
+    ...(infeasibilityProof ? { infeasibilityProof } : {}),
+    searchSummary: {
+      startsAttempted,
+      startsConverged,
+      globalBestStartIndex: bestOutcome.startIndex,
+      screeningEvaluations,
+      totalEvaluations,
+    },
+    ...(hasObjective
       ? {
           objectiveBefore,
           objectiveAfter,
-          objectiveDeltaPct: objectiveDeltaPct ?? 0,
+          objectiveDeltaPct,
           objectiveUnit,
         }
       : {}),
