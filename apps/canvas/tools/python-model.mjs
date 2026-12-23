@@ -1,6 +1,6 @@
 /** Runs one declared Python model in a child process. The caller must hold the
  * user's approval: this executes their file with their permissions. */
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -8,6 +8,28 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 const WORKER = fileURLToPath(new URL("./model_worker.py", import.meta.url));
+const INSPECTOR = fileURLToPath(new URL("./model_inspect.py", import.meta.url));
+
+/** Declarations of the models in a Python file, by function name. Never runs it. */
+export function describePythonFile(file, python = "python3") {
+  return new Promise((resolve, reject) => {
+    execFile(
+      python,
+      [INSPECTOR, file],
+      { maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout) => {
+        let reply;
+        try {
+          reply = JSON.parse(stdout);
+        } catch {
+          return reject(Error(`Could not read ${file}: ${error?.message}`));
+        }
+        if (reply.error) reject(Error(reply.error));
+        else resolve(reply.models);
+      },
+    );
+  });
+}
 
 /** Identity of a model's code: its file and the Python beside it, which it can
  * import. `_digest` in python_models.py must give the same value. */

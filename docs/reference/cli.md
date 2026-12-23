@@ -68,7 +68,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `dsl` | `FILE --export [--include-ids] [--include-layout]` \| `--from-dsl FILE --output FILE` \| `FILE --patch FILE --output FILE` | Export a deterministic multi-domain `.msys` declarative text representation (`subsystem`, `variant`, `corner`, `closure`, `blueprint`, `ode`, `mission`, `catalog`, `bom`, `external`), build a fresh native workspace from DSL source, or patch an existing workspace atomically by symbol name. |
 | `ci-check` | `FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--yield-seed N] [--report FILE] [--format json\|markdown]` | Verify all multi-domain gates, validation status, and optional Monte Carlo yield on a `.manifold` or `.msys` file and optionally write a Markdown PR report (exit 0 on pass, 3 on failure). |
 | `canvas` | `FILE [--request FILE]` | Inspect canvas objects, positions, scenarios, groups and plots, or run any [`inspect_canvas`](mcp.md) query except `indexedCsv` from a JSON request. |
-| `check-model` | `DECLARATION.json [--allow-execution] [--python PATH] [--yield-sigma PCT] [--min-yield PCT] [--format markdown] [--report FILE]` | Check a [Python model](#python-models) with the worksheet's gates, corners, critique, flip and yield. |
+| `check-model` | `FILE.py\|DECLARATION.json [--function NAME] [--allow-execution] [--python PATH] [--yield-sigma PCT] [--min-yield PCT] [--format markdown] [--report FILE]` | Check a [Python model](#python-models) with the worksheet's gates, corners, critique, flip and yield. |
 | `external` | `FILE [--node ID] [--models FOLDER] [--allow-execution --output FILE]` | List external compute nodes, including Python blocks, and their state. With `--allow-execution`, run them and store the results in a new file. |
 | `validate` | `FILE [--strict]` | Admission/content report; strict mode exits 3 when issues exist. |
 | `diff` | `BASELINE CANDIDATE` | Document IDs, shared-identity flag and semantic region, model, plot study and scenario changes. |
@@ -1234,7 +1234,20 @@ canvas, so use MCP for those. In TypeScript, import `editCanvasWorkspace`,
 ### Python models
 
 `check-model` gives a plain Python function the worksheet's checks: gates, operating corners,
-critique, flip and yield. The model stays in Python. You add one declaration file:
+critique, flip and yield. The model stays in Python. A function describes itself when every
+input has a number as its default:
+
+```python
+def evaluate(force: "N" = 40, width: "mm [5, 20]" = 10) -> {"stress": "MPa <= 200"}:
+    return {"stress": 6 * force * 0.12 / (width * 1e-3 * 0.004**2) / 1e6}
+```
+
+An input takes a unit and an optional `[low, high]` range, which marks it as a design decision.
+A result takes a unit and optional `<=` and `>=` limits. Without a return annotation, the
+results are the keys of the returned dict. Then run `check-model bracket.py`, with
+`--function NAME` if the file has several models. Reading the signature does not run the file.
+
+To state roles or operating corners, write a declaration file instead:
 
 ```json
 {
@@ -1256,7 +1269,8 @@ def evaluate(x, track):
     return {"stress": 6 * moment / (x["width"] * 1e-3 * 0.004**2) / 1e6}
 ```
 
-- The function takes a dict of inputs in the declared units and returns a dict of numbers.
+- The function takes named inputs, or one dict of inputs, in the declared units. It returns a
+  dict of numbers.
 - `track(name, value)` is optional. It records an intermediate result and lets `flip` test an
   error in it. Use the value it returns.
 - `role` and `range` mean the same as `@role` and `@bounds`. A `range` on an input that is not

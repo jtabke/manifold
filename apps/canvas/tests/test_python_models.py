@@ -81,6 +81,65 @@ class PythonModelTests(unittest.TestCase):
         self.assertIn("outside", listed["link"]["error"])
         self.assertNotIn("error", listed["double"])
 
+    def test_plain_files_describe_themselves(self) -> None:
+        marker = self.root / "ran"
+        (self.root / "sink.py").write_text(
+            f"open({str(marker)!r}, 'w').close()\n"
+            "def helper(a, b): return a\n"
+            "def _hidden(a=1): return {'x': a}\n"
+            "def evaluate(load: 'A' = 65, width: 'mm [40, 140]' = -8e1, *,"
+            " flow: 'K / W' = 2, track=None)"
+            " -> {'t': '°C <= 95', 'gap': 'mm >= 10 <= 20', 'cost': ''}:\n"
+            "    return {'t': load, 'gap': width, 'cost': flow}\n"
+            "def other(a=1):\n    'Other one.'\n"
+            "    if a: return {'p': a}\n    return dict(q=2)\n",
+            encoding="utf-8",
+        )
+        (self.root / "broken.py").write_text("def evaluate(:\n")
+        listed = {m["id"]: m for m in self.models.list()["models"]}
+        self.assertFalse(marker.exists())
+        self.assertEqual(sorted(listed), ["broken", "double", "sink", "sink:other"])
+        self.assertIn("could not be read", listed["broken"]["error"])
+        sink = listed["sink"]["declaration"]
+        self.assertEqual(
+            sink["inputs"],
+            {
+                "load": {"value": 65, "unit": "A"},
+                "width": {"value": -80.0, "unit": "mm", "role": "decision", "range": [40, 140]},
+                "flow": {"value": 2, "unit": "K / W"},
+            },
+        )
+        self.assertEqual(
+            sink["gates"],
+            [
+                {"output": "t", "unit": "°C", "max": 95},
+                {"output": "gap", "unit": "mm", "min": 10, "max": 20},
+            ],
+        )
+        other = listed["sink:other"]["declaration"]
+        self.assertEqual(other["name"], "Other one")
+        self.assertEqual(list(other["outputs"]), ["p", "q"])
+        reply = self.models.evaluate(
+            self.request(
+                model="sink",
+                sha256=listed["sink"]["sha256"],
+                calls=[{"inputs": {"load": 1, "width": 2, "flow": 3}, "factors": {}}],
+            )
+        )
+        self.assertEqual(reply["results"][0]["outputs"], {"t": 1, "gap": 2, "cost": 3})
+
+    def test_saves_dropped_files_without_replacing_code(self) -> None:
+        text = "def evaluate(a=1):\n    return {'b': a}\n"
+        saved = self.models.save({"name": "new.py", "text": text})["models"]
+        self.assertEqual([m["id"] for m in saved], ["new"])
+        self.models.save({"name": "new.py", "text": text})
+        with self.assertRaises(ModelError) as caught:
+            self.models.save({"name": "new.py", "text": text + "#"})
+        self.assertEqual(caught.exception.status, 409)
+        for name in ("../up.py", "a/b.py", ".x.py", "x.txt", ""):
+            with self.assertRaises(ModelError):
+                self.models.save({"name": name, "text": text})
+
     def test_failures_are_reported_and_recover(self) -> None:
         good = (self.root / "double.py").read_text()
         (self.root / "double.py").write_text("def evaluate(v):\n    return 1 / 0\n")

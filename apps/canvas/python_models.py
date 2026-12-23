@@ -1,8 +1,9 @@
 """Python models from one folder the user chose, for blocks on the canvas.
 
-The folder comes only from the server's own command line. A request names a model
-declared there (`NAME.model.json`), never a path. It must also carry the digest of
-the code the user approved, so changed code does not run until they approve it.
+The user names the folder on the command line or in the canvas. It holds functions that
+describe themselves (see tools/model_inspect.py) or declarations (`NAME.model.json`). A
+request names a model found there, never a path. It must also carry the digest of the
+code the user approved, so changed code does not run until they approve it.
 
 This runs the user's own code with the user's own permissions. It is not a sandbox.
 """
@@ -11,8 +12,11 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib.util
 import json
+import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -22,7 +26,16 @@ from typing import Any
 
 WORKER = Path(__file__).resolve().parent / "tools" / "model_worker.py"
 SUFFIX = ".model.json"
+_spec = importlib.util.spec_from_file_location(
+    "manifold_model_inspect", WORKER.with_name("model_inspect.py")
+)
+assert _spec and _spec.loader
+_inspect = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_inspect)
+FILE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,79}\.py")
+MAX_SOURCE_BYTES = 1_048_576
 MAX_MODELS = 64
+MAX_FILES = 2000
 MAX_DECLARATION_BYTES = 262_144
 MAX_CODE_BYTES = 16 * 1024 * 1024
 MAX_CALLS = 4096
@@ -107,6 +120,7 @@ class PythonModels:
         self.root = root.resolve()
         self.timeout_s = timeout_s
         self._workers: dict[str, tuple[str, _Worker]] = {}
+        self._sources: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
         self._lock = threading.Lock()
 
     def _inside(self, path: Path) -> Path:
@@ -115,19 +129,74 @@ class PythonModels:
             raise ModelError("The model file is outside the models folder.")
         return resolved
 
-    def _declarations(self) -> dict[str, Path]:
-        found: dict[str, Path] = {}
-        for path in sorted(self.root.rglob(f"*{SUFFIX}")):
-            relative = path.relative_to(self.root)
-            if any(p.startswith(".") or p in SKIPPED_FOLDERS for p in relative.parts[:-1]):
-                continue
-            found[relative.as_posix()[: -len(SUFFIX)]] = path
-            if len(found) == MAX_MODELS:
-                break
+    def _files(self) -> list[Path]:
+        found: list[Path] = []
+        for folder, folders, names in os.walk(self.root):
+            folders[:] = sorted(
+                f for f in folders if not f.startswith(".") and f not in SKIPPED_FOLDERS
+            )
+            found += [
+                Path(folder, n)
+                for n in sorted(names)
+                if n.endswith((SUFFIX, ".py")) and not n.startswith(".")
+            ]
+            if len(found) > MAX_FILES:
+                raise ModelError("This folder holds too many files. Choose a smaller one.")
         return found
 
-    def _describe(self, path: Path) -> tuple[dict[str, Any], Path, str, str]:
+    def _declarations(self) -> dict[str, Any]:
+        """Model name -> its declaration file, its own description, or an error."""
+        files = self._files()
+        found: dict[str, Any] = {}
+        described: set[Path] = set()
+        for path in files:
+            if path.name.endswith(SUFFIX):
+                found[path.relative_to(self.root).as_posix()[: -len(SUFFIX)]] = path
+                with contextlib.suppress(Exception):
+                    declared = json.loads(path.read_text(encoding="utf-8"))
+                    described.add((path.parent / declared["python"]["file"]).resolve())
+        for path in files:
+            if path.suffix != ".py" or path.resolve() in described:
+                continue
+            name = path.relative_to(self.root).as_posix()[: -len(".py")]
+            for key, model in self._read(path).items():
+                found.setdefault(name if key == "" else f"{name}:{key}", model)
+        return dict(list(found.items())[:MAX_MODELS])
+
+    def _read(self, path: Path) -> dict[str, Any]:
+        """Models in one file. An unchanged file is not read again."""
+        try:
+            stat = self._inside(path).stat()
+            stamp = (stat.st_mtime_ns, stat.st_size)
+            known = self._sources.get(path)
+            if known and known[0] == stamp:
+                return known[1]
+            if stat.st_size > MAX_SOURCE_BYTES:
+                return {}
+            models = _inspect.read_models(path)
+        except (ModelError, OSError):
+            return {}
+        except (SyntaxError, ValueError, RecursionError) as exc:
+            return {"": ModelError(f"{path.name} could not be read: {exc}")}
+        # One model, or `evaluate`, goes by the name of its file.
+        plain = next(iter(models)) if len(models) == 1 else "evaluate"
+        result = {
+            "" if name == plain else name: (path, declaration)
+            for name, declaration in models.items()
+        }
+        self._sources[path] = (stamp, result)
+        return result
+
+    def _describe(self, source: Any) -> tuple[dict[str, Any], Path, str, str]:
         """Declaration, code file, function name and digest of the code."""
+        if isinstance(source, ModelError):
+            raise source
+        if isinstance(source, tuple):
+            path, declaration = source
+            function = declaration["python"]["function"]
+            file = self._inside(path)
+            return declaration, file, function, self._digest(file, function)
+        path = source
         path = self._inside(path)
         if path.stat().st_size > MAX_DECLARATION_BYTES:
             raise ModelError("The model declaration is too large.")
@@ -165,7 +234,11 @@ class PythonModels:
 
     def list(self) -> dict[str, Any]:
         models = []
-        for model_id, path in self._declarations().items():
+        try:
+            declarations = self._declarations()
+        except ModelError as exc:
+            return {"folder": str(self.root), "models": [], "error": str(exc)}
+        for model_id, path in declarations.items():
             try:
                 declaration, file, _, sha256 = self._describe(path)
                 models.append(
@@ -224,6 +297,28 @@ class PythonModels:
             results = loaded[1].evaluate(calls, timeout_s)
             elapsed_ms = (time.perf_counter() - started) * 1000
             return {"sha256": sha256, "results": results, "elapsedMs": round(elapsed_ms, 3)}
+
+    def save(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Keep a file the user dropped on the canvas. Never replaces other code."""
+        if set(body) != {"name", "text"}:
+            raise ModelError("Expected name and text.")
+        name, text = body["name"], body["text"]
+        if not isinstance(name, str) or not FILE_NAME.fullmatch(name):
+            raise ModelError("Use a file name such as heat_sink.py.")
+        if not isinstance(text, str) or len(text.encode()) > MAX_SOURCE_BYTES:
+            raise ModelError("The file is too large.")
+        path = self.root / name
+        data = text.encode()
+        try:
+            with path.open("xb") as file:
+                file.write(data)
+        except FileExistsError:
+            if self._inside(path).read_bytes() != data:
+                raise ModelError(
+                    f"{name} already exists in the models folder with other content.", 409
+                ) from None
+        self._sources.pop(path, None)
+        return {"models": [m for m in self.list()["models"] if m.get("file") == name]}
 
     def close(self) -> None:
         for _, worker in self._workers.values():

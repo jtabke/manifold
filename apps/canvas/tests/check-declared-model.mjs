@@ -246,7 +246,7 @@ corner hot "Hot ambient" {
     [{ inputs: { x: { value: "2" } } }, /finite number/],
     [{ inputs: { x: { value: 2, role: "boss" } } }, /role must be/],
     [{ inputs: { x: { value: 2, range: [3, 1] } } }, /low below high/],
-    [{ gates: [] }, /1–64 gates/],
+    [{ gates: [] }, /gates, outputs or both/],
     [{ gates: [{ output: "y" }] }, /max or min/],
     [
       {

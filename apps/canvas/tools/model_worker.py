@@ -3,10 +3,11 @@
 Usage: model_worker.py FILE FUNCTION
 
 Reads one JSON request per line on stdin and writes one JSON response per line.
-The function receives a dict of numbers in the declared units and returns a dict
-of numbers. If it takes a second argument, that argument is `track(name, value)`:
-it records an intermediate result and returns the value to use from there on, so
-that Manifold can test what an error in that result would do.
+Numbers are in the declared units, and the function returns a dict of numbers. It
+takes either named inputs, `evaluate(load=65, width=84)`, or one dict of inputs. It
+may also take `track(name, value)`: that records an intermediate result and returns
+the value to use from there on, so that Manifold can test what an error in that
+result would do.
 
 This runs the user's own code with the user's own permissions. It is not a sandbox.
 """
@@ -34,7 +35,7 @@ def _number(name: str, value: Any) -> float:
 
 
 def _evaluate(
-    function: Callable[..., Any], takes_track: bool, call: dict[str, Any]
+    function: Callable[..., Any], style: str, takes_track: bool, call: dict[str, Any]
 ) -> dict[str, Any]:
     factors = call["factors"]
     tracked: dict[str, float] = {}
@@ -50,7 +51,10 @@ def _evaluate(
 
     try:
         inputs = dict(call["inputs"])
-        returned = function(inputs, track) if takes_track else function(inputs)
+        if style == "named":
+            returned = function(**inputs, **({"track": track} if takes_track else {}))
+        else:
+            returned = function(inputs, track) if takes_track else function(inputs)
         if not isinstance(returned, dict):
             raise TypeError(
                 f"the function returned {type(returned).__name__}, not a dict"
@@ -63,6 +67,21 @@ def _evaluate(
         "outputs": {k: v for k, v in outputs.items() if math.isfinite(v)},
         "tracked": {k: v for k, v in tracked.items() if math.isfinite(v)},
     }
+
+
+def _call_style(name: str, function: Callable[..., Any]) -> tuple[str, bool]:
+    parameters = inspect.signature(function).parameters
+    inputs = [p for key, p in parameters.items() if key != "track"]
+    if inputs and all(p.default is not p.empty for p in inputs):
+        return "named", "track" in parameters
+    positional = [
+        p for p in parameters.values() if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+    ]
+    if len(positional) not in (1, 2):
+        raise TypeError(
+            f"{name} needs a default for every input, or must take (inputs) or (inputs, track)"
+        )
+    return "dict", len(positional) == 2
 
 
 def main(argv: list[str]) -> int:
@@ -85,17 +104,10 @@ def main(argv: list[str]) -> int:
         function = getattr(module, name, None)
         if not callable(function):
             raise AttributeError(f"{path.name} has no function {name!r}")
-        parameters = [
-            p
-            for p in inspect.signature(function).parameters.values()
-            if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
-        ]
-        if len(parameters) not in (1, 2):
-            raise TypeError(f"{name} must take (inputs) or (inputs, track)")
+        style, takes_track = _call_style(name, function)
     except Exception as exc:  # noqa: BLE001 - reported to the caller
         send({"error": f"{type(exc).__name__}: {exc}"[:1000]})
         return 1
-    takes_track = len(parameters) == 2
     send({"ready": True, "python": platform.python_version(), "track": takes_track})
     for line in sys.stdin:
         request = json.loads(line)
@@ -103,7 +115,8 @@ def main(argv: list[str]) -> int:
             {
                 "id": request["id"],
                 "results": [
-                    _evaluate(function, takes_track, call) for call in request["calls"]
+                    _evaluate(function, style, takes_track, call)
+                    for call in request["calls"]
                 ],
             }
         )

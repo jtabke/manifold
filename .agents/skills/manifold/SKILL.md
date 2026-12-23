@@ -72,8 +72,9 @@ Prefer these high-leverage entry points before dropping to low-level per-region 
   Discover them with `capabilities --topic canvas`; inspect positions and run `inspect_canvas`
   queries with `canvas FILE [--request FILE]`. Check `omitted` in `dsl --export` before
   rebuilding a workspace from text.
-- **Python models**: if the model is already in Python, keep it there. Write a small declaration
-  and run `check-model DECLARATION.json`; add `--allow-execution` only after the user approves
+- **Python models**: if the model is already in Python, keep it there. Describe it in its
+  signature: `def evaluate(load: "A" = 65, width: "mm [40, 140]" = 84) -> {"temp": "°C <= 95"}`.
+  Run `check-model FILE.py`; add `--allow-execution` only after the user approves
   running the file. It returns the same gates, critique, flip and yield. Wrap uncertain
   intermediate results in `track(name, value)`, and report `notRun`.
   To let the user see and change it, add it to the canvas with `addPythonModel` (read

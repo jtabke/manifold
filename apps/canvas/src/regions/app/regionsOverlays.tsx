@@ -75,7 +75,7 @@ import { PngBackgroundDialog } from "../renderers/PngBackgroundDialog";
 import { RelationshipLens } from "../renderers/RelationshipLens";
 import type { PngBackground } from "../renderers/selectionPng";
 import { responseQuantity } from "../responsePlot";
-import { PYTHON_MODEL_WIDTH, addPythonModel } from "../pythonModel";
+import { placePythonModel } from "./regionsActions";
 import type { ExternalComputeNodeSpec } from "../externalCompute";
 import type { SubsystemTemplate } from "../scopedInstances";
 import { populateStarterWorkbench } from "../starterWorkbenches";
@@ -1299,28 +1299,14 @@ export function RegionsOverlays({
               if (!res.ok) setMessage(res.error || "Check equation syntax.");
             }}
             onAddPythonModel={(entry) => {
-              if (!entry.declaration) {
-                setMessage(entry.error ?? "This model cannot be added.");
-                return;
-              }
-              try {
-                const pointer = canvasPoint(addPalette.at.x, addPalette.at.y);
-                const added = addPythonModel(session, {
-                  model: entry.id,
-                  declaration: entry.declaration,
-                  at: {
-                    x: pointer.x - PYTHON_MODEL_WIDTH / 2,
-                    y: pointer.y + 70,
-                  },
-                  scope: hierarchy.scope,
-                });
-                setSelected(added.view);
-                setMessage(
-                  `Added ${entry.declaration.name}. Press Run on the block to compute its results.`,
-                );
-              } catch (err) {
-                setMessage((err as Error).message);
-              }
+              const placed = placePythonModel(
+                session,
+                entry,
+                canvasPoint(addPalette.at.x, addPalette.at.y),
+                hierarchy.scope,
+              );
+              if (placed.id) setSelected(placed.id);
+              setMessage(placed.message);
             }}
             onAddPhysicsBlock={(templateId) => {
               try {

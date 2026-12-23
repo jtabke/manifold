@@ -75,7 +75,40 @@ export const pythonModels = {
   },
 };
 
+const FOLDER_KEY = "manifold.python-folder";
+/** Send one request to the local server, or throw its reason. */
+async function post(action: "folder" | "save", body: unknown) {
+  const response = await fetch(`${LIST}/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const reply = await response.json().catch(() => ({}));
+  if (!response.ok)
+    throw Error(reply.error ?? "The canvas server did not answer.");
+  return reply;
+}
+/** Use a folder the person named, now and after the server restarts. */
+export async function choosePythonFolder(folder: string): Promise<void> {
+  await post("folder", { folder });
+  localStorage.setItem(FOLDER_KEY, folder);
+  await refreshPythonModels();
+}
+/** Keep a dropped file in the models folder and return the models it defines. */
+export async function savePythonFile(
+  name: string,
+  text: string,
+): Promise<PythonModelEntry[]> {
+  const saved: { models: { id: string }[] } = await post("save", {
+    name,
+    text,
+  });
+  await refreshPythonModels();
+  return state.models.filter((m) => saved.models.some((s) => s.id === m.id));
+}
+
 let listed = "";
+let restored = false;
 /** Read the models folder. Reading never runs code. */
 export async function refreshPythonModels(): Promise<void> {
   let body: { folder?: string | null; models?: Record<string, unknown>[] };
@@ -85,6 +118,16 @@ export async function refreshPythonModels(): Promise<void> {
     body = await response.json();
   } catch {
     body = { folder: null, models: [] };
+  }
+  if (body.folder === null && !restored) {
+    restored = true;
+    const folder = localStorage.getItem(FOLDER_KEY);
+    if (folder)
+      try {
+        body = await post("folder", { folder });
+      } catch {
+        // The folder moved. The person can choose it again.
+      }
   }
   const text = JSON.stringify(body);
   if (text === listed) return;

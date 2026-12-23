@@ -69,6 +69,7 @@ await cp(new URL("LICENSE", root), new URL("LICENSE", out));
 // Read next to the bundle by commands that run Python models.
 for (const name of [
   "model_worker.py",
+  "model_inspect.py",
   "python-model.mjs",
   "python-model-thread.mjs",
 ])

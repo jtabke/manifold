@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { PHYSICS_BLOCK_LIBRARY } from "../physicsLibrary";
 import {
+  choosePythonFolder,
   pythonModels,
   refreshPythonModels,
   type PythonModelEntry,
@@ -90,6 +91,11 @@ export function SpatialAddPalette({
       requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [open, initialQuery]);
+
+  // Choosing a folder replaces its form, so continue from the search field.
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [python.folder]);
 
   const actions = useMemo<SpatialAddAction[]>(
     () => [
@@ -348,6 +354,13 @@ export function SpatialAddPalette({
           <kbd>Esc</kbd>
         </div>
 
+        {/^\s*python/i.test(query) && python.folder !== undefined && (
+          <PythonFolder
+            folder={python.folder}
+            models={python.models.length}
+            onCancel={() => inputRef.current?.focus()}
+          />
+        )}
         <div className="sap-list" role="listbox">
           {looksLikeEquation && (
             <button
@@ -388,14 +401,6 @@ export function SpatialAddPalette({
           ))}
           {!filtered.length && !looksLikeEquation && (
             <div className="sap-empty">
-              {/^\s*python/i.test(query) ? (
-                <>
-                  {python.folder
-                    ? `No models in ${python.folder}. Save a function in NAME.py and describe it in NAME.model.json.`
-                    : "Start Manifold with --models and a folder of Python models to use them here."}
-                  <br />
-                </>
-              ) : null}
               No matching block or card — type an equation like{" "}
               <code>v = 25 m/s</code> and press Enter.
             </div>
@@ -403,5 +408,66 @@ export function SpatialAddPalette({
         </div>
       </div>
     </div>
+  );
+}
+
+/** Where the Python models come from. Naming a folder does not run anything. */
+function PythonFolder({
+  folder,
+  models,
+  onCancel,
+}: {
+  folder: string | null | undefined;
+  models: number;
+  onCancel: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(folder ?? "");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setValue(folder ?? "");
+    setEditing(false);
+  }, [folder]);
+  if (folder && !editing)
+    return (
+      <div className="sap-folder" data-python-folder="">
+        <span title={folder}>
+          {models ? "From" : "No models yet in"} {folder}
+        </span>
+        <button type="button" onClick={() => setEditing(true)}>
+          Change
+        </button>
+      </div>
+    );
+  return (
+    <form
+      className="sap-folder"
+      data-python-folder=""
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        setEditing(false);
+        onCancel();
+      }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        setError("");
+        choosePythonFolder(value.trim()).catch((e) => setError(e.message));
+      }}
+    >
+      <label htmlFor="python-folder">Folder with your Python files</label>
+      <div>
+        <input
+          id="python-folder"
+          value={value}
+          placeholder="/home/you/project/models"
+          onChange={(e) => setValue(e.target.value)}
+        />
+        <button type="submit" disabled={!value.trim()}>
+          Use folder
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </form>
   );
 }

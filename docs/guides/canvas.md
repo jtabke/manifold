@@ -198,14 +198,26 @@ worksheet expressions, group compound unit suffixes explicitly, for example
 ### Use a Python model
 
 If a model already exists as a Python function, put it on the canvas as a block. The code
-stays in Python. Beside `NAME.py`, save a `NAME.model.json` that lists its inputs, limits and
-corners ([format](../reference/cli.md#python-models)). Then start the canvas with that folder:
+stays in Python. Give every input a number as its default. Units, ranges and limits are
+optional and go in the signature:
 
-```sh
-MANIFOLD_MODELS=docs/examples/python-inverter make canvas
+```python
+"""Heat sink."""
+
+def evaluate(
+    load: "A" = 65,
+    width: "mm [40, 140]" = 84,      # the range the solver may choose from
+) -> {"temperature": "°C <= 95", "gap": "mm >= 10"}:
+    ...
+    return {"temperature": ..., "gap": ...}
 ```
 
-Choose **Insert → Python model…**. This adds an equation for each input, the block, and its
+Drop the file on the canvas, or choose **Insert → Python model…** and enter the folder that
+holds your files. Manifold reads the signature; it does not run the file. To name the folder
+when you start the canvas, use `MANIFOLD_MODELS=path/to/folder make canvas`. For operating
+corners in the file, add a [declaration](../reference/cli.md#python-models).
+
+This adds an equation for each input, the block, and its
 results and limits. An input whose name already exists on the canvas connects to that equation.
 
 - **Nothing runs until you press Run.** The code runs with your permissions and is not

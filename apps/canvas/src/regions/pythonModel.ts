@@ -33,7 +33,7 @@ export {
 
 const VERSION = "1";
 /** Folder-relative name of the declaration, without `.model.json`. */
-const MODEL_ID = /^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9 _./-]{0,199}$/;
+const MODEL_ID = /^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9 _./:-]{0,199}$/;
 
 export type AddPythonModelResult = {
   /** The block. */
@@ -125,7 +125,13 @@ export function addPythonModel(
       declaration.inputs.map((i) => [i.name, i.unit]),
     );
     const checks: string[] = [];
-    for (const gate of declaration.gates) {
+    for (const gate of [
+      ...(declaration.outputs ?? []).map((o) => ({
+        output: o.name,
+        unit: o.unit,
+      })),
+      ...declaration.gates,
+    ]) {
       if (Object.hasOwn(inputs, gate.output))
         throw Error(`"${gate.output}" is both an input and a result.`);
       if (!outputs[gate.output]) {
@@ -177,7 +183,7 @@ export function addPythonModel(
           400 +
             22 *
               (Math.ceil(declaration.inputs.length / 2) +
-                declaration.gates.length),
+                Object.keys(outputs).length),
         ),
         columns: 1,
         panels: [

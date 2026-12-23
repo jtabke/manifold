@@ -341,15 +341,34 @@ class Handler(BaseHTTPRequestHandler):
     def python_models_request(self, action: str) -> None:
         if not self._require_local_origin():
             return
+        if action == "folder":
+            try:
+                body = self._read_bounded_json_body(8192)
+                folder = body.get("folder")
+                if set(body) != {"folder"} or not isinstance(folder, str) or not folder.strip():
+                    raise ValueError("Enter the folder that holds your Python files.")
+                path = Path(folder.strip()).expanduser()
+                if not path.is_absolute() or not path.is_dir():
+                    raise ValueError(f"{path} is not a folder. Enter its full path.")
+                chosen = PythonModels(path)
+                before, self.server.python_models = self.server.python_models, chosen
+                if before:
+                    before.close()
+                self.send_json(chosen.list())
+            except (ValueError, OSError, TimeoutError) as error:
+                self.send_json({"error": str(error)}, 400)
+            return
         models = self.server.python_models
         if models is None:
             self.send_json({"folder": None, "models": []} if action == "list"
-                           else {"error": "Start the canvas with --models FOLDER."},
+                           else {"error": "Choose a folder for Python models first."},
                            200 if action == "list" else 404)
             return
         try:
             if action == "list":
                 self.send_json(models.list())
+            elif action == "save":
+                self.send_json(models.save(self._read_bounded_json_body(4_194_304)))
             else:
                 self.send_json(models.evaluate(self._read_bounded_json_body(4_194_304)))
         except ModelError as error:
@@ -779,8 +798,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/dsl-sync/push":
             self.dsl_sync_request("push")
             return
-        if self.path == "/api/python-models/evaluate":
-            self.python_models_request("evaluate")
+        if self.path in (
+            "/api/python-models/evaluate",
+            "/api/python-models/folder",
+            "/api/python-models/save",
+        ):
+            self.python_models_request(self.path.rsplit("/", 1)[1])
             return
         if self.path == "/api/external-compute/execute":
             self.external_compute_request("execute")
@@ -1042,7 +1065,7 @@ if __name__ == "__main__":
         "--models",
         type=str,
         default=None,
-        help="Folder of Python models (NAME.model.json) that the canvas may run after you approve each one (env: MANIFOLD_MODELS)",
+        help="Folder of Python models that the canvas may run after you approve each one (env: MANIFOLD_MODELS)",
     )
     args = parser.parse_args()
     if not 0 <= args.port <= 65535 or not 1 <= args.dev_port <= 65535:

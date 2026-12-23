@@ -57,6 +57,8 @@ export type ModelDeclaration = {
   inputs: readonly DeclaredInput[];
   gates: readonly DeclaredGate[];
   corners: readonly DeclaredCorner[];
+  /** Results without a limit, or all results of a function that lists them. */
+  outputs?: readonly { name: string; unit: string }[];
 };
 
 /** One run of the function: complete inputs, and factors for tracked results. */
@@ -122,7 +124,15 @@ export function parseModelDeclaration(raw: unknown): ModelDeclaration {
   const root = record(raw, "The model declaration");
   only(
     root,
-    ["manifoldModel", "name", "python", "inputs", "gates", "corners"],
+    [
+      "manifoldModel",
+      "name",
+      "python",
+      "inputs",
+      "outputs",
+      "gates",
+      "corners",
+    ],
     "the model declaration",
   );
   if (root.manifoldModel !== 1)
@@ -164,13 +174,25 @@ export function parseModelDeclaration(raw: unknown): ModelDeclaration {
   });
   const byName = new Set(inputs.map((i) => i.name));
 
-  if (
-    !Array.isArray(root.gates) ||
-    !root.gates.length ||
-    root.gates.length > 64
-  )
-    throw Error("Declare 1–64 gates. A model without limits has no verdict.");
-  const gates = root.gates.flatMap((value, i): DeclaredGate[] => {
+  const outputs = Object.entries(
+    root.outputs === undefined ? {} : record(root.outputs, "outputs"),
+  ).map(([key, value]) => {
+    const name = identifier(key, "Output");
+    const v = record(value, `outputs.${name}`);
+    only(v, ["unit"], `outputs.${name}`);
+    return {
+      name,
+      unit:
+        v.unit === undefined ? "" : text(v.unit, `outputs.${name}.unit`, 40),
+    };
+  });
+  if (outputs.length > 64) throw Error("Declare at most 64 outputs.");
+  const rawGates = root.gates ?? [];
+  if (!Array.isArray(rawGates) || rawGates.length > 64)
+    throw Error("Declare at most 64 gates.");
+  if (!rawGates.length && !outputs.length)
+    throw Error("Declare the results: gates, outputs or both.");
+  const gates = rawGates.flatMap((value, i): DeclaredGate[] => {
     const at = `gates[${i}]`;
     const g = record(value, at);
     only(g, ["output", "max", "min", "unit", "label"], at);
@@ -226,6 +248,7 @@ export function parseModelDeclaration(raw: unknown): ModelDeclaration {
     inputs,
     gates,
     corners,
+    ...(outputs.length ? { outputs } : {}),
   };
 }
 
@@ -267,6 +290,10 @@ export async function checkDeclaredModel(
   host: ModelHost,
   options: DeclaredModelOptions = {},
 ): Promise<DeclaredModelCheck> {
+  if (!model.gates.length)
+    throw Error(
+      "Give at least one result a limit. Without one, there is no verdict.",
+    );
   const { maxFactor, limit } = validateFlipLimits(options);
   const maxEvaluations = options.maxEvaluations ?? 20_000;
   const scenarios = [

@@ -1,3 +1,4 @@
+import { savePythonFile } from "../pythonModelRunner";
 import {
   useEffect,
   useLayoutEffect,
@@ -39,6 +40,7 @@ import {
   createCanvasPointerHandlers,
   createFileShortcutHandler,
   type InspectorTab,
+  placePythonModel,
 } from "./regionsActions";
 import {
   computeConnectionNodes,
@@ -1098,7 +1100,7 @@ export function useRegionsCanvasEvents(o: UseRegionsCanvasEventsOptions) {
       if (!e.dataTransfer.files.length) return;
       e.preventDefault();
       if (e.dataTransfer.files.length !== 1) {
-        setMessage("Drop one workspace or CSV at a time.");
+        setMessage("Drop one workspace, CSV or Python file at a time.");
         return;
       }
       const file = e.dataTransfer.files[0];
@@ -1128,10 +1130,32 @@ export function useRegionsCanvasEvents(o: UseRegionsCanvasEventsOptions) {
         return;
       }
       const rect = e.currentTarget.getBoundingClientRect();
-      void importCsv(file, {
+      const at = {
         x: (e.clientX - rect.left + viewportScroll(e.currentTarget).x) / zoom,
         y: (e.clientY - rect.top + viewportScroll(e.currentTarget).y) / zoom,
-      });
+      };
+      if (/\.py$/i.test(file.name)) {
+        void file
+          .text()
+          .then((text) => savePythonFile(file.name, text))
+          .then(([entry]) => {
+            if (!entry)
+              throw Error(
+                `${file.name} has no function whose inputs all have number defaults.`,
+              );
+            const placed = placePythonModel(
+              session,
+              entry,
+              at,
+              hierarchy.scope,
+            );
+            if (placed.id) setSelected(placed.id);
+            setMessage(placed.message);
+          })
+          .catch((error) => setMessage((error as Error).message));
+        return;
+      }
+      void importCsv(file, at);
     },
     onPointerDown(e) {
       if (

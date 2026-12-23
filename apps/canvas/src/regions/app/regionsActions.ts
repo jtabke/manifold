@@ -1,3 +1,5 @@
+import { PYTHON_MODEL_WIDTH, addPythonModel } from "../pythonModel";
+import type { PythonModelEntry } from "../pythonModelRunner";
 import type {
   Dispatch,
   PointerEvent as ReactPointerEvent,
@@ -183,6 +185,31 @@ export function createInspectorExternalNode(deps: {
     );
   } catch (err) {
     deps.setMessage((err as Error).message);
+  }
+}
+
+/** Place a Python model as a block, with its inputs, results and limits. */
+export function placePythonModel(
+  session: RegionSession,
+  entry: PythonModelEntry,
+  at: Point,
+  scope: string | undefined,
+): { id?: string; message: string } {
+  if (!entry.declaration)
+    return { message: entry.error ?? "This model cannot be added." };
+  try {
+    const added = addPythonModel(session, {
+      model: entry.id,
+      declaration: entry.declaration,
+      at: { x: at.x - PYTHON_MODEL_WIDTH / 2, y: at.y + 70 },
+      scope,
+    });
+    return {
+      id: added.view,
+      message: `Added ${entry.declaration.name}. Press Run on the block to compute its results.`,
+    };
+  } catch (err) {
+    return { message: (err as Error).message };
   }
 }
 

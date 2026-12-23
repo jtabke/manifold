@@ -22,6 +22,11 @@ cpSync(
   folder,
   { recursive: true },
 );
+const folders = [folder];
+const sink = `"""Sink."""
+def evaluate(heat: "W" = 60, area: "cm^2 [50, 900]" = 100) -> {"surface": "°C <= 90"}:
+    return {"surface": 25 + heat / (area * 1e-4) / 100}
+`;
 const server = spawn(
   process.env.PYTHON || "python3",
   ["server.py", "--port", "0", "--models", folder],
@@ -163,6 +168,39 @@ try {
     await block.locator("[data-python-run]").click();
     await expect(says).toContainText("ValueError: no data");
 
+    // A person can use another folder, and drop a plain Python file on the canvas.
+    const plain = mkdtempSync(join(tmpdir(), "manifold-python-plain-"));
+    folders.push(plain);
+    await page.getByRole("button", { name: "Insert", exact: true }).click();
+    await page.getByRole("button", { name: "Python model…" }).click();
+    const chooser = page.locator("[data-python-folder]");
+    await chooser.getByRole("button", { name: "Change" }).click();
+    const path = chooser.getByLabel("Folder with your Python files");
+    await path.fill("/no/such/folder");
+    await chooser.getByRole("button", { name: "Use folder" }).click();
+    await expect(chooser.getByRole("alert")).toContainText("is not a folder");
+    await path.fill(plain);
+    await path.press("Enter");
+    await expect(chooser).toContainText("No models yet in");
+    await page.keyboard.press("Escape");
+    const files = await page.evaluateHandle((text) => {
+      const data = new DataTransfer();
+      data.items.add(new File([text], "sink.py", { type: "text/x-python" }));
+      return data;
+    }, sink);
+    await page.locator(".er-region").first().dispatchEvent("drop", {
+      dataTransfer: files,
+      clientX: 700,
+      clientY: 700,
+    });
+    const dropped = page.locator('[data-python-model="sink"]');
+    await expect(dropped).toContainText("Review the file first");
+    await dropped.locator("[data-python-run]").click();
+    await expect(dropped).toContainText("Live.");
+    await expect(dropped.locator('[data-python-port="surface"] b')).toHaveText(
+      "85 °C",
+    );
+
     // Approval is not saved: a reload shows stored results and asks again.
     await page.reload();
     await expect(block.locator("[data-python-run]")).toBeVisible();
@@ -173,5 +211,5 @@ try {
   );
 } finally {
   server.kill();
-  rmSync(folder, { recursive: true, force: true });
+  for (const path of folders) rmSync(path, { recursive: true, force: true });
 }

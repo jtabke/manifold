@@ -4,7 +4,11 @@ import { lstat, link, unlink, open } from "node:fs/promises";
 import { readBoundedText } from "./read-bounded.mjs";
 import { resolve, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { openPythonModel, pythonModelFolder } from "./python-model.mjs";
+import {
+  describePythonFile,
+  openPythonModel,
+  pythonModelFolder,
+} from "./python-model.mjs";
 import { openLiveModels } from "./python-model-live.mjs";
 
 const help = `Manifold agent CLI (experimental, protocolVersion 1; Node 22.18+)
@@ -49,7 +53,7 @@ Usage: manifold <command> [workspace.json] [options]
   dsl FILE --patch FILE --output FILE  Patch a workspace from a System DSL file into a new candidate
   ci-check FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--report FILE] [--format json|markdown]
                                        Verify gates and optional Monte Carlo yield on .manifold or .msys; exits 3 on fail
-  check-model DECLARATION.json [--allow-execution] [--python PATH] [--yield-sigma PCT] [--min-yield PCT]
+  check-model FILE.py|DECLARATION.json [--allow-execution] [--python PATH] [--yield-sigma PCT] [--min-yield PCT]
                                        Check a Python model: gates, corners, critique, flip and yield
   models FILE [--compact]              Discover models and public ports/requests
   model FILE --model ID [--compact]    Inspect one discovered model
@@ -147,6 +151,7 @@ function parse(args) {
     canvas: ["request"],
     "check-model": [
       "allow-execution",
+      "function",
       "python",
       "timeout-ms",
       "max-evaluations",
@@ -745,7 +750,29 @@ async function main() {
           parseModelDeclaration,
         } = await declaredModels();
         const path = resolve(paths[0]);
-        const plan = await readPlan(path);
+        let plan;
+        if (path.endsWith(".py")) {
+          // Reads the file's own description. This does not run it.
+          const models = await describePythonFile(path, options.python).catch(
+            (error) => {
+              throw new CliError("INVALID_DECLARATION", error.message);
+            },
+          );
+          const names = Object.keys(models);
+          const name =
+            options.function ??
+            (names.length === 1
+              ? names[0]
+              : names.includes("evaluate") && "evaluate");
+          if (!models[name])
+            throw new CliError(
+              "INVALID_DECLARATION",
+              names.length
+                ? `Choose a model with --function: ${names.join(", ")}.`
+                : "No function here has a number default for every input and returns a dict of results.",
+            );
+          plan = models[name];
+        } else plan = await readPlan(path);
         let declaration;
         try {
           declaration = parseModelDeclaration(plan);
@@ -756,6 +783,8 @@ async function main() {
         if (!options["allow-execution"]) {
           data = {
             declaration: { ...declaration, file },
+            // The form that addPythonModel accepts.
+            source: plan,
             executed: false,
             next: `Review ${file}, then add --allow-execution to run it with your permissions.`,
           };

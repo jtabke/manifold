@@ -117,7 +117,7 @@ export function PythonModelCard({
       : state.folder === null
         ? {
             state: "off",
-            text: "To run this, start Manifold with --models and the folder that holds it.",
+            text: `To run this, choose the folder that holds ${node.file} under Insert, Python model.`,
           }
         : !entry
           ? {
