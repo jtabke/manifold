@@ -519,15 +519,14 @@ async function main() {
         validateWorkspace,
         compareWorkspaces,
       },
-      { canvasAgentCapabilities, editCanvasWorkspace, inspectCanvasWorkspace },
-      { checkDeclaredModel, modelCheckMarkdown, parseModelDeclaration },
     ] = await Promise.all([
       import("../src/regions/app/canvasStorageBudget.ts"),
       import("../src/headless.ts"),
       import("../src/agent.ts"),
-      import("../src/agentCanvas.ts"),
-      import("../src/regions/declaredModel.ts"),
     ]);
+    // Loaded by the commands that need them, so the others start faster.
+    const canvasAgent = () => import("../src/agentCanvas.ts");
+    const declaredModels = () => import("../src/regions/declaredModel.ts");
     async function readPlan(path) {
       return jsonFile(
         await readBoundedText(resolve(path), MAX_CANVAS_FILE_BYTES),
@@ -575,7 +574,7 @@ async function main() {
     let data;
     switch (command) {
       case "capabilities":
-        data = canvasAgentCapabilities({
+        data = (await canvasAgent()).canvasAgentCapabilities({
           ...(options.compact ? { compact: true } : {}),
           ...(options.topic ? { topic: options.topic } : {}),
           ...(options.operation ? { operation: options.operation } : {}),
@@ -704,12 +703,17 @@ async function main() {
         break;
       }
       case "canvas":
-        data = inspectCanvasWorkspace(
+        data = (await canvasAgent()).inspectCanvasWorkspace(
           workspace,
           options.request ? await readPlan(options.request) : {},
         );
         break;
       case "check-model": {
+        const {
+          checkDeclaredModel,
+          modelCheckMarkdown,
+          parseModelDeclaration,
+        } = await declaredModels();
         const path = resolve(paths[0]);
         const plan = await readPlan(path);
         let declaration;
@@ -807,7 +811,10 @@ async function main() {
         const path = resolve(options.changes),
           text = await readBoundedText(path, MAX_CANVAS_FILE_BYTES);
         inputs.push({ path, text });
-        data = editCanvasWorkspace(workspace, jsonFile(text, path));
+        data = (await canvasAgent()).editCanvasWorkspace(
+          workspace,
+          jsonFile(text, path),
+        );
         break;
       }
       case "study": {

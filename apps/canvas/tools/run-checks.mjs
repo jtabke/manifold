@@ -400,6 +400,7 @@ export const checks = names.map((name) => {
   const cliSequence =
     name === "check-agent-cli.mjs" ||
     name === "check-design-space-cli.mjs" ||
+    name === "check-agent-open-design.mjs" ||
     name === "check-design-problem-cli.mjs";
   return {
     name,
