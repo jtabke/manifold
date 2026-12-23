@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.client import HTTPConnection
 from pathlib import Path
@@ -139,6 +140,87 @@ class PythonModelTests(unittest.TestCase):
         for name in ("../up.py", "a/b.py", ".x.py", "x.txt", ""):
             with self.assertRaises(ModelError):
                 self.models.save({"name": name, "text": text})
+
+    def test_shows_what_is_not_a_number_only_on_request(self) -> None:
+        (self.root / "double.py").write_text(
+            "class Figure:\n"
+            "    def savefig(self, file, **_): file.write(b'png')\n"
+            "def evaluate(v):\n"
+            "    x = list(range(5000))\n"
+            "    return {'y': 1, 'line': x, 'pair': (x[:3], [float('nan'), 1, 2]),\n"
+            "        'table': {'part': ['a', 'b'], 'n': [1, 2]}, 'grid': [[1, 2], [3, 4]],\n"
+            "        'figure': Figure(), 'bad': {'a': [1], 'b': [1, 2]}}\n"
+        )
+        plain = self.models.evaluate(self.request())["results"][0]
+        self.assertEqual(plain["outputs"], {"y": 1})
+        self.assertNotIn("shown", plain)
+        show = {**CALL, "show": True}
+        shown = self.models.evaluate(self.request(calls=[show]))["results"][0]["shown"]
+        self.assertEqual(
+            {k: v["kind"] for k, v in shown.items()},
+            {
+                "line": "columns",
+                "pair": "columns",
+                "table": "columns",
+                "grid": "grid",
+                "figure": "image",
+                "bad": "error",
+            },
+        )
+        self.assertLessEqual(len(shown["line"]["columns"][0]["values"]), 1000)
+        self.assertEqual(shown["pair"]["columns"][1], {"name": "pair", "values": [None, 1, 2]})
+        self.assertEqual(shown["figure"]["png"], "cG5n")
+        self.rejects(400, calls=[show, show])
+
+    def test_edits_only_the_version_that_was_read(self) -> None:
+        source = self.models.source({"model": "double"})
+        (file,) = source["files"]
+        self.assertEqual(file["name"], "double.py")
+        edit = {"model": "double", "sha256": source["sha256"]}
+        for text, status in (("def evaluate(:", 400), ("x = 1", 409)):
+            with self.assertRaises(ModelError) as caught:
+                self.models.edit(
+                    {**edit, "text": text, **({"sha256": "old"} if status == 409 else {})}
+                )
+            self.assertEqual(caught.exception.status, status)
+        self.assertEqual((self.root / "double.py").read_text(), file["text"])
+        reply = self.models.edit({**edit, "text": file["text"].replace("2 *", "3 *")})
+        self.rejects(409, sha256=source["sha256"])
+        done = self.models.evaluate(self.request(sha256=reply["sha256"]))
+        self.assertEqual(done["results"][0]["outputs"], {"y": 9})
+        self.assertEqual([p.name for p in self.root.glob(".*")], [])
+
+    def test_reports_progress_and_stops(self) -> None:
+        (self.root / "double.py").write_text(
+            "import time\n"
+            "def evaluate(x=1, progress=None):\n"
+            "    progress(0.25)\n"
+            "    time.sleep(30)\n"
+            "    return {'y': x}\n"
+        )
+        self.models.timeout_s = 60
+        errors: list[ModelError] = []
+
+        def run() -> None:
+            try:
+                self.models.evaluate(self.request())
+            except ModelError as error:
+                errors.append(error)
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        running: dict = {}
+        for _ in range(100):
+            running = self.models.list().get("running", {})
+            if running:
+                break
+            time.sleep(0.05)
+        self.assertEqual(running["double"]["progress"], 0.25)
+        self.assertEqual(self.models.stop({"model": "double"}), {"stopped": True})
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(str(errors[0]), "Stopped.")
+        self.assertEqual(self.models.stop({"model": "double"}), {"stopped": False})
 
     def test_failures_are_reported_and_recover(self) -> None:
         good = (self.root / "double.py").read_text()

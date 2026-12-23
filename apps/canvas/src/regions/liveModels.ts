@@ -21,6 +21,8 @@ export type LiveModel = Readonly<{
   run: (
     calls: readonly Readonly<Record<string, number>>[],
   ) => readonly ModelCallResult[];
+  /** Results are estimates that a real run must confirm. */
+  approximate?: boolean;
 }>;
 export type LiveModelHost = (node: PythonModelNode) => LiveModel | undefined;
 
@@ -106,6 +108,7 @@ export function unbatched<T>(compute: () => T): T {
 }
 
 export type LiveFunction = Readonly<{
+  approximate: boolean;
   /** Port names in a fixed order; `call` takes values in this order. */
   ports: readonly string[];
   /** SI value of one result. Throws the reason when there is none. */
@@ -126,6 +129,7 @@ export function liveFunction(
   const wanted = units.map(unitDimension);
   const prefix = JSON.stringify([node.model, model.version, ports, units]);
   return {
+    approximate: !!model.approximate,
     ports,
     check(index, name, q) {
       const w = wanted[index];

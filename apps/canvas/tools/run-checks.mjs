@@ -319,6 +319,7 @@ const names = [
   "check-command-consistency-browser.mjs",
   "check-model-critique-browser.mjs",
   "check-python-model-browser.mjs",
+  "check-python-review-browser.mjs",
   "check-calculation-group-browser.mjs",
   "check-calculation-entry-browser.mjs",
   "check-calculation-summary-browser.mjs",

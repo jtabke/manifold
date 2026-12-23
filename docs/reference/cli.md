@@ -1271,6 +1271,7 @@ def evaluate(x, track):
 
 - The function takes named inputs, or one dict of inputs, in the declared units. It returns a
   dict of numbers.
+- Results that are not single numbers are ignored here; the canvas shows them.
 - `track(name, value)` is optional. It records an intermediate result and lets `flip` test an
   error in it. Use the value it returns.
 - `role` and `range` mean the same as `@role` and `@bounds`. A `range` on an input that is not

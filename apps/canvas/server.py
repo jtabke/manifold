@@ -50,6 +50,8 @@ from external_compute_jobs import (
 from optimizer_transport import OptimizerBusy, OptimizerHost
 
 ROOT = Path(__file__).parent
+# A person can stop a run at any time, so a long simulation may finish.
+PYTHON_MODEL_TIMEOUT_S = 6 * 3600.0
 
 mimetypes.add_type("text/javascript", ".mjs")
 mimetypes.add_type("font/woff2", ".woff2")
@@ -350,7 +352,7 @@ class Handler(BaseHTTPRequestHandler):
                 path = Path(folder.strip()).expanduser()
                 if not path.is_absolute() or not path.is_dir():
                     raise ValueError(f"{path} is not a folder. Enter its full path.")
-                chosen = PythonModels(path)
+                chosen = PythonModels(path, timeout_s=PYTHON_MODEL_TIMEOUT_S)
                 before, self.server.python_models = self.server.python_models, chosen
                 if before:
                     before.close()
@@ -367,8 +369,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if action == "list":
                 self.send_json(models.list())
-            elif action == "save":
-                self.send_json(models.save(self._read_bounded_json_body(4_194_304)))
+            elif action in ("save", "source", "edit", "stop"):
+                self.send_json(getattr(models, action)(self._read_bounded_json_body(4_194_304)))
             else:
                 self.send_json(models.evaluate(self._read_bounded_json_body(4_194_304)))
         except ModelError as error:
@@ -801,6 +803,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in (
             "/api/python-models/evaluate",
             "/api/python-models/folder",
+            "/api/python-models/source",
+            "/api/python-models/edit",
+            "/api/python-models/stop",
             "/api/python-models/save",
         ):
             self.python_models_request(self.path.rsplit("/", 1)[1])
@@ -1084,7 +1089,7 @@ if __name__ == "__main__":
         ("127.0.0.1", args.port),
         dev_port=args.dev_port,
         watch_dsl_path=watch_dsl_path,
-        python_models=PythonModels(models_path) if models_path else None,
+        python_models=PythonModels(models_path, timeout_s=PYTHON_MODEL_TIMEOUT_S) if models_path else None,
     )
     print(f"Manifold canvas: http://127.0.0.1:{server.server_port}", flush=True)
     if server.watch_dsl_path is not None:

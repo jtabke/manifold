@@ -7,22 +7,39 @@ import {
   checkDeclaredModel,
   parseModelDeclaration,
   type DeclaredModelCheck,
+  type ModelCall,
+  type ModelCallResult,
   type ModelDeclaration,
   type ModelHost,
 } from "./declaredModel.ts";
-import type { RegionSession } from "./document.ts";
+import { scenarioPage } from "./designScenarios.ts";
+import type { Page, RegionSession } from "./document.ts";
+import {
+  MAX_FIT_RUNS,
+  evaluateFit,
+  fitRunCount,
+  fitRuns,
+  planFitRuns,
+  type Fit,
+  type FitRun,
+} from "./modelApproximation.ts";
 import {
   EVALUATE,
   setLiveApprovals,
   type LiveApprovals,
 } from "./liveModelClient.ts";
-import type { ExternalComputeNodeSpec } from "./externalComputeNode.ts";
+import type {
+  ExternalComputeCachedReceipt,
+  ExternalComputeNodeSpec,
+} from "./externalComputeNode.ts";
 import {
   executeExternalNodes,
   inspectExternalNodes,
 } from "./externalNodeRun.ts";
 import {
   PYTHON_MODEL_ADAPTER,
+  fitDomain,
+  modelInputs,
   modelFromCanvas,
   pythonModelNode,
   runPythonModelNode,
@@ -45,11 +62,36 @@ export type PythonModelState = Readonly<{
   errors: Readonly<Record<string, string>>;
   /** Approved and fast enough to answer while a value moves. */
   live: LiveApprovals;
+  /** Runs that take long enough to report. */
+  runs: Readonly<Record<string, { seconds: number; progress?: number }>>;
+  /** Results before the code last changed, by input key. */
+  previous: Readonly<Record<string, readonly ExternalComputeCachedReceipt[]>>;
+  fits: Readonly<Record<string, FitState>>;
+  /** Pictures and tables, by model and exact inputs. */
+  shown: ReadonlyMap<string, Shown>;
 }>;
+export type FitState = Readonly<
+  | { step: "running"; done: number; total: number }
+  | { step: "failed"; error: string }
+  | { step: "ready"; sha256: string; fit: Fit; runs: readonly FitRun[] }
+>;
+export type ShownItem = Readonly<
+  | { kind: "columns"; columns: readonly ShownColumn[] }
+  | { kind: "grid"; rows: readonly (readonly (number | null)[])[] }
+  | { kind: "image"; png: string }
+  | { kind: "error"; message: string }
+>;
+export type ShownColumn = {
+  name: string;
+  values: readonly (number | string | null)[];
+};
+export type Shown = Readonly<Record<string, ShownItem>>;
 
 const LIST = "/api/python-models";
 /** A slower model keeps its stored results and runs only after an edit. */
 const LIVE_MS = 25;
+/** A model slower than this runs only when a person asks. */
+const MANUAL_MS = 5000;
 /** Keeps each request inside the server's size limit. */
 const MAX_CALLS = 1000;
 
@@ -59,6 +101,10 @@ let state: PythonModelState = {
   running: false,
   errors: {},
   live: {},
+  runs: {},
+  previous: {},
+  fits: {},
+  shown: new Map(),
 };
 const listeners = new Set<() => void>();
 function update(change: Partial<PythonModelState>) {
@@ -77,7 +123,10 @@ export const pythonModels = {
 
 const FOLDER_KEY = "manifold.python-folder";
 /** Send one request to the local server, or throw its reason. */
-async function post(action: "folder" | "save", body: unknown) {
+async function post(
+  action: "folder" | "save" | "source" | "edit" | "stop",
+  body: unknown,
+) {
   const response = await fetch(`${LIST}/${action}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -111,7 +160,11 @@ let listed = "";
 let restored = false;
 /** Read the models folder. Reading never runs code. */
 export async function refreshPythonModels(): Promise<void> {
-  let body: { folder?: string | null; models?: Record<string, unknown>[] };
+  let body: {
+    folder?: string | null;
+    models?: Record<string, unknown>[];
+    running?: PythonModelState["runs"];
+  };
   try {
     const response = await fetch(LIST, { cache: "no-store" });
     if (!response.ok) throw Error();
@@ -133,6 +186,7 @@ export async function refreshPythonModels(): Promise<void> {
   if (text === listed) return;
   listed = text;
   update({
+    runs: body.running ?? {},
     folder: typeof body.folder === "string" ? body.folder : null,
     models: (body.models ?? []).map((m): PythonModelEntry => {
       const id = String(m.id);
@@ -155,19 +209,26 @@ const tooSlow = new Set<string>();
 /** Offer approved, fast models to the worksheet. True when that changed. */
 function updateLive(): boolean {
   const live = Object.fromEntries(
-    Object.keys(state.approved).flatMap((model) => {
+    Object.keys(state.approved).flatMap((model): [string, string | Fit][] => {
       const sha256 = approvedVersion(model);
-      return sha256 &&
-        !tooSlow.has(sha256) &&
-        (times.get(sha256) ?? Infinity) <= LIVE_MS
-        ? [[model, sha256]]
+      const fit = state.fits[model];
+      if (!sha256) return [];
+      if (!tooSlow.has(sha256) && (times.get(sha256) ?? Infinity) <= LIVE_MS)
+        return [[model, sha256]];
+      return fit?.step === "ready" && fit.sha256 === sha256
+        ? [[model, fit.fit]]
         : [];
     }),
   );
-  if (JSON.stringify(live) === JSON.stringify(state.live)) return false;
+  const names = Object.keys(live);
+  if (
+    names.length === Object.keys(state.live).length &&
+    names.every((name) => live[name] === state.live[name])
+  )
+    return false;
   setLiveApprovals(live, (model, status) => {
     const sha256 = live[model];
-    if (status === 504 && sha256) tooSlow.add(sha256);
+    if (status === 504 && typeof sha256 === "string") tooSlow.add(sha256);
     // Never change what the page computes from in the middle of a calculation.
     queueMicrotask(() => {
       if (status === 409) void refreshPythonModels();
@@ -179,32 +240,128 @@ function updateLive(): boolean {
 }
 let recompute = () => {};
 
-function hostFor(model: string, sha256: string): ModelHost {
+const shownKey = (
+  model: string,
+  sha256: string,
+  inputs: Readonly<Record<string, number>>,
+) =>
+  JSON.stringify([
+    model,
+    sha256,
+    Object.entries(inputs).sort(([a], [b]) => (a < b ? -1 : 1)),
+  ]);
+const MAX_SHOWN = 24;
+function remember(key: string, item: Shown) {
+  const shown = new Map(state.shown);
+  shown.delete(key);
+  shown.set(key, item);
+  while (shown.size > MAX_SHOWN) shown.delete(shown.keys().next().value!);
+  update({ shown });
+}
+
+async function evaluate(
+  model: string,
+  sha256: string,
+  calls: readonly (ModelCall & { show?: true })[],
+): Promise<(ModelCallResult & { shown?: Shown })[]> {
+  const response = await fetch(EVALUATE, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model, sha256, calls, allowExecution: true }),
+  });
+  const body = await response.json();
+  if (!response.ok) {
+    if (response.status === 409) await refreshPythonModels();
+    throw Error(body.error ?? "The model could not run.");
+  }
+  const each = body.elapsedMs / calls.length;
+  times.set(sha256, Math.min(times.get(sha256) ?? Infinity, each));
+  return body.results;
+}
+function hostFor(model: string, sha256: string, show = false): ModelHost {
   return async (calls) => {
-    const results = [];
+    const results: ModelCallResult[] = [];
     for (let i = 0; i < calls.length; i += MAX_CALLS) {
-      const response = await fetch(EVALUATE, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model,
-          sha256,
-          calls: calls.slice(i, i + MAX_CALLS),
-          allowExecution: true,
-        }),
-      });
-      const body = await response.json();
-      if (!response.ok) {
-        if (response.status === 409) await refreshPythonModels();
-        throw Error(body.error ?? "The model could not run.");
-      }
-      const each = body.elapsedMs / Math.min(calls.length, MAX_CALLS);
-      times.set(sha256, Math.min(times.get(sha256) ?? Infinity, each));
-      results.push(...body.results);
+      const part = calls.slice(i, i + MAX_CALLS);
+      const single = show && part.length === 1;
+      const answers = await evaluate(
+        model,
+        sha256,
+        single ? [{ ...part[0], show: true }] : part,
+      );
+      const { shown } = answers[0];
+      if (single && shown)
+        remember(shownKey(model, sha256, part[0].inputs), shown);
+      results.push(...answers);
     }
     return results;
   };
 }
+
+/** Pictures and tables for the block's present inputs. */
+export function shownFor(
+  page: Page,
+  spec: ExternalComputeNodeSpec,
+): { key: string; load: () => Promise<void> } | undefined {
+  const { model } = pythonModelNode(spec)!;
+  const sha256 = approvedVersion(model);
+  const inputs = sha256 && modelInputs(page, spec);
+  if (!inputs) return undefined;
+  const key = shownKey(model, sha256, inputs);
+  return {
+    key,
+    async load() {
+      if (!state.shown.has(key))
+        await hostFor(model, sha256, true)([{ inputs, factors: {} }]);
+    },
+  };
+}
+export const isSlow = (model: string) => {
+  const sha256 = approvedVersion(model);
+  const ms = sha256 ? (times.get(sha256) ?? 0) : 0;
+  return { slow: ms > LIVE_MS, manual: ms > MANUAL_MS, ms };
+};
+
+export type PythonSource = {
+  sha256: string;
+  files: { name: string; text: string }[];
+  omitted: number;
+};
+export const readPythonSource = (model: string): Promise<PythonSource> =>
+  post("source", { model });
+const approvedKey = (model: string) =>
+  `manifold.python-approved ${state.folder} ${model}`;
+/** The code as it was when the person last pressed Run. */
+export function approvedSource(model: string): PythonSource | undefined {
+  try {
+    return JSON.parse(localStorage.getItem(approvedKey(model)) ?? "null");
+  } catch {
+    return undefined;
+  }
+}
+async function rememberApproval(model: string, sha256: string) {
+  try {
+    const source = await readPythonSource(model);
+    if (source.sha256 === sha256)
+      localStorage.setItem(approvedKey(model), JSON.stringify(source));
+  } catch {
+    // Without it, the next change is shown as a whole file.
+  }
+}
+/** Replace the model's file. It still runs only after approval. */
+export async function editPythonSource(
+  model: string,
+  sha256: string,
+  text: string,
+): Promise<void> {
+  await post("edit", { model, sha256, text });
+  await refreshPythonModels();
+}
+export async function stopPythonModel(model: string): Promise<void> {
+  stopping.add(model);
+  await post("stop", { model });
+}
+const stopping = new Set<string>();
 
 /** The version a person approved, while the folder still holds that version. */
 export function approvedVersion(model: string): string | undefined {
@@ -217,6 +374,10 @@ export function approvedVersion(model: string): string | undefined {
 export type PythonModelRunner = {
   /** Call only from a person's own action. */
   approveAndRun: (model: string) => Promise<void>;
+  /** Fit a fast stand-in to many runs of a slow, approved model. */
+  approximate: (spec: ExternalComputeNodeSpec) => Promise<void>;
+  /** Put a table on the canvas as ordinary data, below the block. */
+  addData: (name: string, csv: string, region: string | undefined) => void;
   sync: () => Promise<void>;
 };
 
@@ -237,7 +398,8 @@ export function createPythonModelRunner(
     const nodes = inspectExternalNodes(page).filter(
       (n) =>
         n.adapterId === PYTHON_MODEL_ADAPTER &&
-        approvedVersion(modelOf(n.region, n.panel)),
+        approvedVersion(modelOf(n.region, n.panel)) &&
+        (byHand || !isSlow(modelOf(n.region, n.panel)).manual),
     );
     if (!nodes.length) return true;
     // Storing a result now would discard the steps a person can still redo.
@@ -258,7 +420,11 @@ export function createPythonModelRunner(
           return runPythonModelNode(
             request,
             sha256,
-            hostFor(model, sha256),
+            async (calls) => {
+              const results = await hostFor(model, sha256, true)(calls);
+              addToFit(model, sha256, calls, results);
+              return results;
+            },
             outputs,
           );
         },
@@ -311,22 +477,121 @@ export function createPythonModelRunner(
           tried.approved === state.approved
         )
           break;
+        const { approved } = state;
         tried = (await pass(byHand))
-          ? { document: session.document, approved: state.approved }
+          ? { document: session.document, approved }
           : undefined;
       } while (again);
     } finally {
       busy = false;
     }
   }
+  const receiptsOf = (model: string) =>
+    session.state.regions
+      .flatMap((r) =>
+        (r.liveView?.panels ?? []).flatMap((p) =>
+          p.kind === "external" && pythonModelNode(p.external)?.model === model
+            ? [p.external.cachedReceipt, ...(p.external.otherReceipts ?? [])]
+            : [],
+        ),
+      )
+      .filter((r) => r !== undefined);
+  /** A real run makes the stand-in exact at that point. */
+  function addToFit(
+    model: string,
+    sha256: string,
+    calls: readonly ModelCall[],
+    results: readonly ModelCallResult[],
+  ) {
+    const old = state.fits[model];
+    if (old?.step !== "ready" || old.sha256 !== sha256) return;
+    const added = calls.flatMap((c, i): FitRun[] => {
+      const r = results[i];
+      const inside = !("error" in evaluateFit(old.fit, c.inputs));
+      return "error" in r || !inside
+        ? []
+        : [{ inputs: c.inputs, outputs: r.outputs }];
+    });
+    if (!added.length) return;
+    try {
+      const runs = [...added, ...old.runs].slice(0, MAX_FIT_RUNS);
+      const fit = fitRuns(old.fit.ranges, old.fit.fixed, runs);
+      update({ fits: { ...state.fits, [model]: { ...old, fit, runs } } });
+    } catch {
+      // The previous stand-in is still valid.
+    }
+  }
   return {
     sync,
+    addData(name, csv, region) {
+      const { layout, regions } = session.state;
+      const at = (region && layout[region]) || session.state.origin;
+      const height =
+        regions.find((r) => r.id === region)?.liveView?.height ?? 0;
+      session.importData(name, csv, { x: at.x, y: at.y + height + 40 });
+    },
+    async approximate(spec) {
+      const { model, units } = pythonModelNode(spec)!;
+      const sha256 = approvedVersion(model);
+      if (!sha256) throw Error("Run the model first.");
+      const set = (fit: FitState) =>
+        update({ fits: { ...state.fits, [model]: fit } });
+      stopping.delete(model);
+      try {
+        const { ranges, fixed } = fitDomain(session.state, spec, units);
+        // Start with the present design in every corner, so the approximation is
+        // exact for the values already on the canvas.
+        const present = session.state.contexts.map(
+          (c) => modelInputs(scenarioPage(session.state, c.id), spec)!,
+        );
+        const plan = [
+          ...present,
+          ...planFitRuns(ranges, fixed, fitRunCount(ranges.length)),
+        ];
+        const runs: FitRun[] = [];
+        for (const [done, inputs] of plan.entries()) {
+          if (stopping.has(model)) throw Error("Stopped.");
+          set({ step: "running", done, total: plan.length });
+          const [r] = await evaluate(model, sha256, [{ inputs, factors: {} }]);
+          // A run that fails somewhere leaves a gap, not a wrong value.
+          if (!("error" in r)) runs.push({ inputs, outputs: r.outputs });
+        }
+        set({
+          step: "ready",
+          sha256,
+          fit: fitRuns(ranges, fixed, runs),
+          runs,
+        });
+        if (updateLive()) session.recompute();
+      } catch (error) {
+        set({ step: "failed", error: (error as Error).message });
+      }
+    },
     async approveAndRun(model) {
       const entry = state.models.find((m) => m.id === model);
       if (!entry?.sha256)
         throw Error("This model is not in the models folder.");
       pressed = true;
-      update({ approved: { ...state.approved, [model]: entry.sha256 } });
+      stopping.delete(model);
+      // One update, so that no reader sees a half-made approval.
+      const fresh = state.approved[model] !== entry.sha256;
+      update({
+        approved: { ...state.approved, [model]: entry.sha256 },
+        ...(fresh
+          ? {
+              previous: {
+                ...state.previous,
+                [model]: receiptsOf(model).filter(
+                  (r) => r.adapterDigest !== entry.sha256,
+                ),
+              },
+              fits: Object.fromEntries(
+                Object.entries(state.fits).filter(([name]) => name !== model),
+              ),
+            }
+          : {}),
+      });
+      if (fresh) void rememberApproval(model, entry.sha256);
       await sync();
     },
   };
@@ -341,8 +606,11 @@ export function checkPythonBlock(
   const { model } = pythonModelNode(spec)!;
   const sha256 = approvedVersion(model);
   if (!sha256) throw Error("Run the model first.");
-  return checkDeclaredModel(
-    modelFromCanvas(session, spec, title),
-    hostFor(model, sha256),
-  );
+  return checkDeclaredModel(modelFromCanvas(session, spec, title), (calls) => {
+    const fit = state.live[model];
+    // A slow function is tested through its approximation.
+    return fit && typeof fit !== "string"
+      ? Promise.resolve(calls.map((c) => evaluateFit(fit, c.inputs)))
+      : hostFor(model, sha256)(calls);
+  });
 }

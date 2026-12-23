@@ -230,8 +230,39 @@ results and limits. An input whose name already exists on the canvas connects to
 - A result is shown only for the inputs it was computed from. If the function fails or has not
   run, its results are unavailable and its limits do not pass.
 
-This needs a function that answers within about 25 ms. A slower one reruns after each edit
-instead, and the solver cannot change its inputs.
+#### Read and change the code
+
+**Code** shows the function. When the file changes, for example because an agent edited it, the
+block shows the changed lines before you run it, and each result then shows its earlier value.
+**Edit** changes the file from the canvas. **Save and run** refuses code that does not parse.
+
+#### Show plots, tables and images
+
+Return anything that is not a single number, and the block shows it below the results. Leave
+these names out of the return annotation.
+
+| Return | Shown as |
+| --- | --- |
+| `{"time (s)": [...], "pack": [...], "case": [...]}` or a DataFrame | Lines across the first column, or a table if a column holds text |
+| `[...]` or `(x, y)` | A line |
+| A 2-D list or array | A map |
+| A matplotlib figure | An image |
+
+**Add to canvas** turns columns into ordinary canvas data, which you can plot and compare.
+
+#### Slow models
+
+A function that takes more than about 25 ms cannot follow a moving value. It reruns after each
+edit, and one that takes more than 5 seconds runs only when you press **Run**. The block shows
+the time and a **Stop** button. To show progress, accept `progress=None` and call
+`progress(0.4)` in the function.
+
+**Explore with an approximation** runs the model at 24 or more points across the ranges of its
+inputs and your operating corners, then estimates the rest. You can then drag values and use
+the solver. The block states the typical error, and **≈** marks checks that rest on an estimate.
+Press **Run** to confirm the design you choose; the approximation is exact wherever the model
+has run. It gives no result outside those ranges. It is lost when you reload the page or change
+the code, and the CLI never uses one.
 
 ## Configure the workspace
 

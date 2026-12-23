@@ -376,3 +376,57 @@ export function modelFromCanvas(
       }),
   };
 }
+
+/** The block's inputs in the function's own units, unless one has no value. */
+export function modelInputs(
+  page: Page,
+  spec: ExternalComputeNodeSpec,
+): Record<string, number> | undefined {
+  const at = evaluateExternalNodeStatus(page, spec);
+  if (at.missingInputs.length) return undefined;
+  const { units } = pythonModelNode(spec)!;
+  return Object.fromEntries(
+    Object.entries(at.resolvedInputs).map(([name, si]) => [
+      name,
+      toModel(si, units[name] ?? ""),
+    ]),
+  );
+}
+
+/** Where an approximation should hold: every stated range, and every value that an
+ * operating corner or the present design uses. */
+export function fitDomain(
+  page: Page,
+  spec: ExternalComputeNodeSpec,
+  units: Readonly<Record<string, string>>,
+): {
+  ranges: { name: string; low: number; high: number }[];
+  fixed: Record<string, number>;
+} {
+  const seen = page.contexts.map((c) => {
+    const inputs = modelInputs(scenarioPage(page, c.id), spec);
+    if (!inputs) throw Error("Give every input a value first.");
+    return inputs;
+  });
+  const ranges = [];
+  const fixed: Record<string, number> = {};
+  for (const [name, id] of Object.entries(spec.inputBindings)) {
+    const quantity = page.regions.find((r) => r.id === id)?.quantity;
+    const unit = units[name] ?? "";
+    const values = [
+      ...seen.map((s) => s[name]),
+      ...[quantity?.low, quantity?.high].flatMap((v) =>
+        v === undefined ? [] : [toModel(v, unit)],
+      ),
+    ];
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    if (high > low) ranges.push({ name, low, high });
+    else fixed[name] = low;
+  }
+  if (!ranges.length)
+    throw Error(
+      "Give at least one input a range, so there is something to explore.",
+    );
+  return { ranges, fixed };
+}

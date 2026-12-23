@@ -138,6 +138,29 @@ try {
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect(result).toHaveText("45.59 °C");
 
+    // A design map calls the function from its own background worker.
+    await page.getByRole("button", { name: "Insert", exact: true }).click();
+    await page.getByRole("button", { name: /Quick Add/ }).click();
+    await page
+      .getByLabel("Search blocks, cards, or type an equation")
+      .fill("design space map");
+    await page.keyboard.press("Enter");
+    let passing = 0;
+    for (let i = 0; i <= 16; i++)
+      for (let j = 0; j <= 16; j++) {
+        const loss = (32.5 + (65 * i) / 16) ** 2 * 0.0079 + 8;
+        const r = 0.54 * (80 / 84) * (30 / 31);
+        const peak =
+          12.5 +
+          (25 * j) / 16 +
+          1.8 * loss * r * (1 - Math.exp(-90 / (r * 45)));
+        if (peak <= 95) passing++;
+      }
+    await expect(page.getByText(`${passing} / 289 pass`).first()).toBeVisible({
+      timeout: 20000,
+    });
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+
     // Changed code never runs until the person approves that version.
     const code = join(folder, "inverter.py");
     writeFileSync(

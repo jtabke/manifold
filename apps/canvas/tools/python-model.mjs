@@ -119,6 +119,7 @@ export async function openPythonModel({
   child.on("close", (code) => fail(`The model process ended (exit ${code}).`));
   child.stdin.on("error", () => {});
   createInterface({ input: child.stdout }).on("line", (line) => {
+    if (line.startsWith('{"progress"')) return;
     const waiting = pending;
     pending = undefined;
     try {

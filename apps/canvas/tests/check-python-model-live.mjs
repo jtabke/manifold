@@ -19,7 +19,16 @@ import { parseModelDeclaration } from "../src/regions/declaredModel.ts";
 import { RegionSession } from "../src/regions/document.ts";
 import { evaluateExternalNodeStatus } from "../src/regions/externalComputeNode.ts";
 import { batched, setLiveModelHost } from "../src/regions/liveModels.ts";
+import { lineDiff } from "../src/regions/lineDiff.ts";
+import {
+  evaluateFit,
+  fitErrorPct,
+  fitRunCount,
+  fitRuns,
+  planFitRuns,
+} from "../src/regions/modelApproximation.ts";
 import { addPythonModel } from "../src/regions/pythonModel.ts";
+import { studyWorkerPage } from "../src/regions/renderers/studyWorkerPage.ts";
 import { runUnifiedStudy } from "../src/regions/unifiedStudy.ts";
 import { project, sweep } from "../src/regions/worksheetProjection.ts";
 import { openLiveModels } from "../tools/python-model-live.mjs";
@@ -157,6 +166,21 @@ try {
   assert(count.requests <= 3 && count.points >= 400, JSON.stringify(count));
   session.undo();
 
+  // Background workers get a reduced page. It must compute the same values, and with
+  // no function at hand it must have none, never the typed placeholder.
+  const reduced = structuredClone(studyWorkerPage(session.state));
+  const costOf = (page) => {
+    const p = project(page);
+    return p.solved.values.get("bom_cost")?.value;
+  };
+  near(costOf(reduced), reference(nominal).bom_cost);
+  setLiveModelHost(undefined);
+  assert.equal(
+    costOf(structuredClone(studyWorkerPage(session.state))),
+    undefined,
+  );
+  setLiveModelHost(counted(live.host));
+
   // Other units are refused, not converted by accident.
   session.write(block.inputs.i_load, "i_load = 65 mm");
   assert.match(
@@ -215,6 +239,86 @@ try {
   setLiveModelHost(undefined);
   assert.equal(valueOf(partial, fragile.outputs.stress), undefined);
 
+  {
+    // A stand-in for a slow model: exact at its runs, honest about its error, and
+    // silent outside its range.
+    const ranges = [
+      { name: "a", low: 1, high: 5 },
+      { name: "b", low: -2, high: 2 },
+    ];
+    const fixed = { c: 3 };
+    const truth = ({ a, b, c }) => ({ y: c * a * a + Math.sin(b) * a, k: 7 });
+    const runs = planFitRuns(ranges, fixed, fitRunCount(2)).map((inputs) => ({
+      inputs,
+      outputs: truth(inputs),
+    }));
+    const fit = fitRuns(ranges, fixed, runs);
+    for (const r of runs)
+      near(evaluateFit(fit, r.inputs).outputs.y, r.outputs.y);
+    const misses = planFitRuns(ranges, fixed, 400)
+      .slice(200)
+      .map((x) => Math.abs(evaluateFit(fit, x).outputs.y - truth(x).y))
+      .sort((p, q) => p - q);
+    assert(
+      misses[Math.floor(misses.length * 0.9)] <= fit.outputs.y.error,
+      "the stated error is not optimistic",
+    );
+    assert(fitErrorPct(fit, ["y", "k"]) < 5);
+    assert.equal(fitErrorPct(fit, ["other"]), 100);
+    assert.match(
+      evaluateFit(fit, { a: 6, b: 0, c: 3 }).error,
+      /covers a from 1 to 5/,
+    );
+    assert.match(evaluateFit(fit, { a: 2, b: 0, c: 4 }).error, /holds c at 3/);
+    // One more real run makes it exact there.
+    const at = { a: 2.3, b: 0.7, c: 3 };
+    const better = fitRuns(ranges, fixed, [
+      ...runs,
+      { inputs: at, outputs: truth(at) },
+    ]);
+    near(evaluateFit(better, at).outputs.y, truth(at).y);
+    assert.throws(() => fitRuns(ranges, fixed, runs.slice(0, 2)), /too few/);
+    // Every check that rests on it is marked.
+    setLiveModelHost(() => ({
+      version: "fit",
+      approximate: true,
+      run: (calls) =>
+        calls.map(({ load }) => ({ outputs: { stress: load }, tracked: {} })),
+    }));
+    const { gates } = runUnifiedStudy(partial.state, { gates: true }).gates;
+    assert.deepEqual(
+      gates.map((g) => [g.label, !!g.approximate]),
+      [
+        ["stress <= 100", true],
+        ["plain <= 3", false],
+      ],
+    );
+    setLiveModelHost(undefined);
+  }
+
+  {
+    const show = (d) =>
+      d.map((l) => ({ same: " ", added: "+", removed: "-" })[l.kind] + l.text);
+    assert.deepEqual(show(lineDiff("a\nb\nc\nd", "a\nx\nc\nd\ne")), [
+      " a",
+      "-b",
+      "+x",
+      " c",
+      " d",
+      "+e",
+    ]);
+    assert.deepEqual(show(lineDiff("same", "same")), [" same"]);
+    const [before, after] = ["1\n1\n2\n1", "1\n2\n1\n1\n3"];
+    const d = lineDiff(before, after);
+    const side = (skip) =>
+      d
+        .filter((l) => l.kind !== skip)
+        .map((l) => l.text)
+        .join("\n");
+    assert.equal(side("added"), before);
+    assert.equal(side("removed"), after);
+  }
+
   // The CLI solves and checks through the function, only with approval.
   const ws = createHeadlessWorkspace();
   editCanvasWorkspace(ws, {
@@ -253,7 +357,7 @@ try {
   const solved = cli("study", file, "--request", request, ...approved);
   assert.equal(solved.body.solve.solved, true);
   console.log(
-    "Live Python functions: values, plots, compiled slopes, solver, scatter, units, honest failures and CLI pass.",
+    "Live Python functions: values, plots, compiled slopes, solver, scatter, units, honest failures, approximation, code changes and CLI pass.",
   );
 } finally {
   setLiveModelHost(undefined);

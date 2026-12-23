@@ -62,6 +62,8 @@ class _Worker:
             encoding="utf-8",
         )
         self.replies: queue.Queue[str | None] = queue.Queue()
+        self.progress: float | None = None
+        self.stopped = False
         threading.Thread(target=self._read, daemon=True).start()
         hello = self._reply(timeout_s)
         if "error" in hello:
@@ -71,6 +73,10 @@ class _Worker:
     def _read(self) -> None:
         assert self.process.stdout
         for line in self.process.stdout:
+            if line.startswith('{"progress"'):
+                with contextlib.suppress(ValueError):
+                    self.progress = json.loads(line)["progress"]
+                continue
             self.replies.put(line)
         self.replies.put(None)
 
@@ -84,6 +90,8 @@ class _Worker:
             ) from None
         if line is None:
             self.close()
+            if self.stopped:
+                raise ModelError("Stopped.", 499)
             raise ModelError("The model process ended unexpectedly.", 502)
         try:
             return json.loads(line)
@@ -97,6 +105,7 @@ class _Worker:
 
     def evaluate(self, calls: list[Any], timeout_s: float) -> list[Any]:
         assert self.process.stdin
+        self.progress = None
         try:
             self.process.stdin.write(json.dumps({"id": 1, "calls": calls}) + "\n")
             self.process.stdin.flush()
@@ -122,6 +131,8 @@ class PythonModels:
         self._workers: dict[str, tuple[str, _Worker]] = {}
         self._sources: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
         self._lock = threading.Lock()
+        self._busy: dict[str, threading.Lock] = {}
+        self._running: dict[str, tuple[float, _Worker]] = {}
 
     def _inside(self, path: Path) -> Path:
         resolved = path.resolve()
@@ -251,7 +262,75 @@ class PythonModels:
                 )
             except (ModelError, OSError) as exc:
                 models.append({"id": model_id, "error": str(exc)})
-        return {"folder": str(self.root), "models": models}
+        now = time.perf_counter()
+        # Short runs are over before anyone could read about them.
+        running = {
+            model: {
+                "seconds": int(now - started),
+                **({"progress": worker.progress} if worker.progress is not None else {}),
+            }
+            for model, (started, worker) in list(self._running.items())
+            if now - started > 1
+        }
+        return {
+            "folder": str(self.root),
+            "models": models,
+            **({"running": running} if running else {}),
+        }
+
+    def stop(self, body: dict[str, Any]) -> dict[str, Any]:
+        """End a run. The next one starts the model again."""
+        model = body.get("model")
+        run = self._running.get(model) if isinstance(model, str) else None
+        if run:
+            run[1].stopped = True
+            with contextlib.suppress(OSError):
+                run[1].process.kill()
+        return {"stopped": run is not None}
+
+    def source(self, body: dict[str, Any]) -> dict[str, Any]:
+        """The code that one approval covers, main file first."""
+        path = self._declarations().get(body.get("model", ""))
+        if path is None:
+            raise ModelError("This model is not in the models folder.", 404)
+        _, file, function, sha256 = self._describe(path)
+        beside = [p for p in sorted(file.parent.glob("*.py")) if p.is_file() and p != file]
+        files, total = [], 0
+        for source in [file, *beside]:
+            data = source.read_bytes()
+            total += len(data)
+            if total > MAX_SOURCE_BYTES:
+                break
+            files.append({"name": source.name, "text": data.decode("utf-8", "replace")})
+        return {
+            "sha256": sha256,
+            "function": function,
+            "files": files,
+            "omitted": len(beside) + 1 - len(files),
+        }
+
+    def edit(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Replace the model's own file, if it is still the version that was edited."""
+        if set(body) != {"model", "sha256", "text"} or not isinstance(body["text"], str):
+            raise ModelError("Expected model, sha256 and text.")
+        if len(body["text"].encode()) > MAX_SOURCE_BYTES:
+            raise ModelError("The file is too large.")
+        path = self._declarations().get(body["model"]) if isinstance(body["model"], str) else None
+        if path is None:
+            raise ModelError("This model is not in the models folder.", 404)
+        _, file, function, sha256 = self._describe(path)
+        if sha256 != body["sha256"]:
+            raise ModelError("The file changed since you opened it. Open it again.", 409)
+        try:
+            compile(body["text"], file.name, "exec", dont_inherit=True)
+        except (SyntaxError, ValueError) as exc:
+            raise ModelError(f"Not saved. {exc}") from exc
+        draft = file.with_name(f".{file.name}.saving")
+        draft.write_text(body["text"], encoding="utf-8")
+        draft.chmod(file.stat().st_mode & 0o777)
+        draft.replace(file)
+        self._sources.pop(file, None)
+        return {"sha256": self._digest(file, function)}
 
     def evaluate(self, body: dict[str, Any]) -> dict[str, Any]:
         timeout_ms = body.pop("timeoutMs", None)
@@ -268,9 +347,15 @@ class PythonModels:
         if not isinstance(calls, list) or not 1 <= len(calls) <= MAX_CALLS:
             raise ModelError(f"Expected 1 to {MAX_CALLS} calls.")
         for call in calls:
-            if not isinstance(call, dict) or set(call) != {"inputs", "factors"}:
+            if (
+                not isinstance(call, dict)
+                or not {"inputs", "factors"} <= set(call) <= {"inputs", "factors", "show"}
+                or call.get("show", True) is not True
+            ):
                 raise ModelError("Each call needs inputs and factors.")
-            for values in call.values():
+            if "show" in call and len(calls) > 1:
+                raise ModelError("Show one call at a time.")
+            for values in (call["inputs"], call["factors"]):
                 if not isinstance(values, dict) or any(
                     type(v) not in (int, float) for v in values.values()
                 ):
@@ -279,6 +364,9 @@ class PythonModels:
         if path is None:
             raise ModelError("This model is not in the models folder.", 404)
         with self._lock:
+            busy = self._busy.setdefault(body["model"], threading.Lock())
+        # One model answers one request at a time; others do not wait for it.
+        with busy:
             _, file, function, sha256 = self._describe(path)
             if body["sha256"] != sha256:
                 raise ModelError("The code changed. Review it and run it again.", 409)
@@ -294,7 +382,11 @@ class PythonModels:
                     raise ModelError("The code changed. Review it and run it again.", 409)
                 loaded = self._workers[body["model"]] = (sha256, worker)
             started = time.perf_counter()
-            results = loaded[1].evaluate(calls, timeout_s)
+            self._running[body["model"]] = (started, loaded[1])
+            try:
+                results = loaded[1].evaluate(calls, timeout_s)
+            finally:
+                self._running.pop(body["model"], None)
             elapsed_ms = (time.perf_counter() - started) * 1000
             return {"sha256": sha256, "results": results, "elapsedMs": round(elapsed_ms, 3)}
 

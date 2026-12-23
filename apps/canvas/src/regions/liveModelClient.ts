@@ -1,10 +1,11 @@
 /** Blocking access to approved models on the local canvas server, for the page and
  * for its background workers. Only fast models are offered here. */
 import type { ModelCallResult } from "./declaredModel.ts";
+import { evaluateFit, type Fit } from "./modelApproximation.ts";
 import { setLiveModelHost, type LiveModel } from "./liveModels.ts";
 
-/** Model name -> approved version of its code. */
-export type LiveApprovals = Readonly<Record<string, string>>;
+/** Model name -> approved version of its code, or a stand-in fitted to its runs. */
+export type LiveApprovals = Readonly<Record<string, string | Fit>>;
 export const EVALUATE = "/api/python-models/evaluate";
 /** A model that takes longer than this for one request is no longer live. */
 const TIMEOUT_MS = 2000;
@@ -51,19 +52,25 @@ export function setLiveApprovals(
   approvals = next;
   onFailure = failed ?? onFailure;
   const models = new Map<string, LiveModel>(
-    Object.entries(next).map(([model, sha256]) => [
+    Object.entries(next).map(([model, sha256]): [string, LiveModel] => [
       model,
-      {
-        version: sha256,
-        run: (calls) => {
-          const results: ModelCallResult[] = [];
-          for (let i = 0; i < calls.length; i += MAX_CALLS)
-            results.push(
-              ...request(model, sha256, calls.slice(i, i + MAX_CALLS)),
-            );
-          return results;
-        },
-      },
+      typeof sha256 !== "string"
+        ? {
+            version: `fit ${sha256.points.length}`,
+            approximate: true,
+            run: (calls) => calls.map((inputs) => evaluateFit(sha256, inputs)),
+          }
+        : {
+            version: sha256,
+            run: (calls) => {
+              const results: ModelCallResult[] = [];
+              for (let i = 0; i < calls.length; i += MAX_CALLS)
+                results.push(
+                  ...request(model, sha256, calls.slice(i, i + MAX_CALLS)),
+                );
+              return results;
+            },
+          },
     ]),
   );
   setLiveModelHost(models.size ? (node) => models.get(node.model) : undefined);

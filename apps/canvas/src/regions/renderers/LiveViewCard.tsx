@@ -585,6 +585,7 @@ export function LiveViewCard({
           fallback={<div className="cs-loading">Loading Python model…</div>}
         >
           <PythonModelCard
+            region={region}
             page={page}
             spec={panel.external}
             title={panel.title ?? view.title}

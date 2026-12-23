@@ -63,6 +63,8 @@ export type UnifiedGate = {
   pass: boolean;
   /** The gate could not be evaluated. It never counts as a pass. */
   unresolved?: true;
+  /** Judged with an approximation of a slow model. A real run must confirm it. */
+  approximate?: true;
   message: string;
 };
 
@@ -842,6 +844,19 @@ export function createUnifiedEvaluator(
       }
     }
 
+    for (const slot of slots) {
+      const { live } = slot.projection;
+      if (!live || ![...live.values()].some((l) => l.fn.approximate)) continue;
+      for (const g of gates)
+        if (
+          g.scenarioId === slot.id &&
+          (g.domain !== "worksheet" ||
+            ancestors(slot.projection, g.sourceId).some(
+              (id) => live.get(id)?.fn.approximate,
+            ))
+        )
+          g.approximate = true;
+    }
     return summarizeGates(gates, {
       worksheet: worksheetN,
       geometry: geometryN,

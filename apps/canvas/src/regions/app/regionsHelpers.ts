@@ -43,6 +43,8 @@ export type LinkMenuState = {
 };
 
 export type SystemHealth = {
+  /** Some checks used an approximation of a slow model. */
+  approximate?: boolean;
   total: number;
   passed: number;
   failing: number;
@@ -700,6 +702,7 @@ export function computeSystemHealth(
       passed: ev.gates.length - ev.violatedCount,
       failing: ev.violatedCount,
       pass: ev.pass,
+      ...(ev.gates.some((g) => g.approximate) ? { approximate: true } : {}),
     };
   } catch {
     return null;

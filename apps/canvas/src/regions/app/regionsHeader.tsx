@@ -1,3 +1,4 @@
+import type { SystemHealth } from "./regionsHelpers";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import {
   ArrowLeft,
@@ -124,12 +125,7 @@ export interface RegionsHeaderProps {
       { context: string; output: string; input?: string } | undefined
     >
   >;
-  systemHealth: {
-    total: number;
-    passed: number;
-    failing: number;
-    pass: boolean;
-  } | null;
+  systemHealth: SystemHealth | null;
   jointSolverOpen: boolean;
   setJointSolverOpen: Dispatch<SetStateAction<boolean>>;
   causalTarget: string | undefined;
@@ -702,7 +698,7 @@ export function RegionsHeader({
             <span className="er-health-dot" aria-hidden="true" />
             <span>
               {systemHealth.pass
-                ? `${systemHealth.passed}/${systemHealth.total} Gates`
+                ? `${systemHealth.approximate ? "≈ " : ""}${systemHealth.passed}/${systemHealth.total} Gates`
                 : `${systemHealth.failing} Failing · Solve`}
             </span>
           </button>
