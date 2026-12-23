@@ -1,0 +1,53 @@
+{
+  "manifoldModel": 1,
+  "name": "1U inverter in Python",
+  "python": { "file": "inverter.py", "function": "evaluate" },
+  "inputs": {
+    "i_load": { "value": 65, "unit": "A", "role": "requirement" },
+    "t_amb": { "value": 25, "unit": "°C", "role": "environment" },
+    "r_ds": {
+      "value": 0.0079,
+      "unit": "ohm",
+      "role": "decision",
+      "range": [0.003, 0.02]
+    },
+    "r_th_base": {
+      "value": 0.54,
+      "unit": "K/W",
+      "role": "decision",
+      "range": [0.25, 1.2]
+    },
+    "w_sink": {
+      "value": 84,
+      "unit": "mm",
+      "role": "decision",
+      "range": [40, 140]
+    },
+    "r_fan": {
+      "value": 31,
+      "unit": "mm",
+      "role": "decision",
+      "range": [15, 45]
+    },
+    "c_th": {
+      "value": 45,
+      "unit": "J/K",
+      "role": "uncertain",
+      "range": [30, 60]
+    }
+  },
+  "gates": [
+    { "output": "t_junction", "max": 95, "unit": "°C" },
+    {
+      "output": "t_peak",
+      "max": 95,
+      "unit": "°C",
+      "label": "Surge peak <= 95 °C"
+    },
+    { "output": "fan_gap", "min": 10, "unit": "mm" },
+    { "output": "bom_cost", "max": 36 }
+  ],
+  "corners": {
+    "hot": { "label": "Hot ambient", "inputs": { "t_amb": 58 } }
+  }
+}

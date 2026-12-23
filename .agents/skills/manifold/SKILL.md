@@ -72,6 +72,10 @@ Prefer these high-leverage entry points before dropping to low-level per-region 
   Discover them with `capabilities --topic canvas`; inspect positions and run `inspect_canvas`
   queries with `canvas FILE [--request FILE]`. Check `omitted` in `dsl --export` before
   rebuilding a workspace from text.
+- **Python models**: if the model is already in Python, keep it there. Write a small declaration
+  and run `check-model DECLARATION.json`; add `--allow-execution` only after the user approves
+  running the file. It returns the same gates, critique, flip and yield. Wrap uncertain
+  intermediate results in `track(name, value)`, and report `notRun`.
 - **Corners**: a corner is the same design under other conditions. Use a DSL `corner` or
   `saveScenario` with `inherit: true`. Without it, the scenario is a frozen alternative.
 - **External compute nodes**: `external FILE` lists nodes and staleness. Run them with

@@ -4,6 +4,7 @@ import { lstat, link, unlink, open } from "node:fs/promises";
 import { readBoundedText } from "./read-bounded.mjs";
 import { resolve, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { openPythonModel } from "./python-model.mjs";
 
 const help = `Manifold agent CLI (experimental, protocolVersion 1; Node 22.18+)
 Usage: manifold <command> [workspace.json] [options]
@@ -46,6 +47,8 @@ Usage: manifold <command> [workspace.json] [options]
   dsl FILE --patch FILE --output FILE  Patch a workspace from a System DSL file into a new candidate
   ci-check FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--report FILE] [--format json|markdown]
                                        Verify gates and optional Monte Carlo yield on .manifold or .msys; exits 3 on fail
+  check-model DECLARATION.json [--allow-execution] [--python PATH] [--yield-sigma PCT] [--min-yield PCT]
+                                       Check a Python model: gates, corners, critique, flip and yield
   models FILE [--compact]              Discover models and public ports/requests
   model FILE --model ID [--compact]    Inspect one discovered model
   edit FILE --changes FILE --output FILE  Apply an atomic JSON edit batch
@@ -136,6 +139,18 @@ function parse(args) {
       "format",
     ],
     canvas: ["request"],
+    "check-model": [
+      "allow-execution",
+      "python",
+      "timeout-ms",
+      "max-evaluations",
+      "min-yield",
+      "yield-sigma",
+      "yield-samples",
+      "yield-seed",
+      "report",
+      "format",
+    ],
     external: ["node", "allow-execution", "output", "timeout-ms"],
     edit: ["changes", "output"],
     validate: ["strict"],
@@ -311,7 +326,18 @@ function parse(args) {
       Number(options["timeout-ms"]) > 2147483647)
   )
     fail("--timeout-ms must be an integer between 1 and 2147483647");
-  if (command === "ci-check") {
+  if (options["max-evaluations"] !== undefined) {
+    if (
+      !/^\d{1,7}$/.test(options["max-evaluations"]) ||
+      Number(options["max-evaluations"]) < 1
+    )
+      fail("--max-evaluations must be an integer between 1 and 9999999");
+    options["max-evaluations"] = Number(options["max-evaluations"]);
+  }
+  if (command === "check-model" && !options["allow-execution"])
+    for (const name of ["report", "format"])
+      if (options[name]) fail(`--${name} requires --allow-execution`);
+  if (command === "ci-check" || command === "check-model") {
     if (options.format !== undefined) {
       if (options.format !== "json" && options.format !== "markdown")
         fail("--format must be json or markdown");
@@ -494,11 +520,13 @@ async function main() {
         compareWorkspaces,
       },
       { canvasAgentCapabilities, editCanvasWorkspace, inspectCanvasWorkspace },
+      { checkDeclaredModel, modelCheckMarkdown, parseModelDeclaration },
     ] = await Promise.all([
       import("../src/regions/app/canvasStorageBudget.ts"),
       import("../src/headless.ts"),
       import("../src/agent.ts"),
       import("../src/agentCanvas.ts"),
+      import("../src/regions/declaredModel.ts"),
     ]);
     async function readPlan(path) {
       return jsonFile(
@@ -538,11 +566,12 @@ async function main() {
       owners.push(workspace);
       return workspace;
     }
-    const workspace = paths.length
-      ? command === "ci-check"
-        ? await loadCiWorkspace(paths[0])
-        : await load(paths[0])
-      : undefined;
+    const workspace =
+      paths.length && command !== "check-model"
+        ? command === "ci-check"
+          ? await loadCiWorkspace(paths[0])
+          : await load(paths[0])
+        : undefined;
     let data;
     switch (command) {
       case "capabilities":
@@ -680,6 +709,73 @@ async function main() {
           options.request ? await readPlan(options.request) : {},
         );
         break;
+      case "check-model": {
+        const path = resolve(paths[0]);
+        const plan = await readPlan(path);
+        let declaration;
+        try {
+          declaration = parseModelDeclaration(plan);
+        } catch (error) {
+          throw new CliError("INVALID_DECLARATION", error.message);
+        }
+        const file = resolve(dirname(path), declaration.file);
+        if (!options["allow-execution"]) {
+          data = {
+            declaration: { ...declaration, file },
+            executed: false,
+            next: `Review ${file}, then add --allow-execution to run it with your permissions.`,
+          };
+          break;
+        }
+        const running = await openPythonModel({
+          file,
+          functionName: declaration.function,
+          python: options.python,
+          ...(options["timeout-ms"] !== undefined
+            ? { timeoutMs: Number(options["timeout-ms"]) }
+            : {}),
+        }).catch((error) => {
+          throw new CliError("MODEL_FAILED", error.message, 4);
+        });
+        try {
+          const yieldSigmaPct =
+            options["yield-sigma"] ??
+            (options["min-yield"] !== undefined ? 5 : undefined);
+          const check = await checkDeclaredModel(
+            declaration,
+            async (calls) => {
+              checkInterrupted();
+              return running.evaluate(calls).catch((error) => {
+                throw new CliError("MODEL_FAILED", error.message, 4);
+              });
+            },
+            {
+              ...(yieldSigmaPct !== undefined ? { yieldSigmaPct } : {}),
+              ...(options["min-yield"] !== undefined
+                ? { minYieldPct: options["min-yield"] }
+                : {}),
+              ...(options["yield-samples"] !== undefined
+                ? { yieldSamples: options["yield-samples"] }
+                : {}),
+              ...(options["yield-seed"] !== undefined
+                ? { yieldSeed: options["yield-seed"] }
+                : {}),
+              ...(options["max-evaluations"] !== undefined
+                ? { maxEvaluations: options["max-evaluations"] }
+                : {}),
+            },
+          );
+          data = {
+            source: running.source,
+            ...check,
+            markdown: modelCheckMarkdown(check, running.source),
+          };
+        } finally {
+          running.close();
+        }
+        if (!data.pass) process.exitCode = 3;
+        break;
+      }
       case "external": {
         if (!options["allow-execution"]) {
           if (options.output || options["timeout-ms"])
@@ -904,7 +1000,7 @@ async function main() {
       );
       data = { ...data, report: reportPath };
     }
-    if (command === "ci-check" && options.format === "markdown") {
+    if (options.format === "markdown") {
       process.stdout.write(
         data.markdown.endsWith("\n") ? data.markdown : data.markdown + "\n",
       );

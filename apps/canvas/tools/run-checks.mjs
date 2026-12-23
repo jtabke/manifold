@@ -190,6 +190,7 @@ const names = [
   "check-agent-canvas.mjs",
   "check-external-honesty.mjs",
   "check-decision-flip.mjs",
+  "check-declared-model.mjs",
   "check-headless-parity.mjs",
   "check-structured-math-and-feedback.mjs",
   "check-acausal-solver.mjs",

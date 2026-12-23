@@ -68,6 +68,7 @@ must not exist. Options are command-specific; unknown or duplicate options rejec
 | `dsl` | `FILE --export [--include-ids] [--include-layout]` \| `--from-dsl FILE --output FILE` \| `FILE --patch FILE --output FILE` | Export a deterministic multi-domain `.msys` declarative text representation (`subsystem`, `variant`, `corner`, `closure`, `blueprint`, `ode`, `mission`, `catalog`, `bom`, `external`), build a fresh native workspace from DSL source, or patch an existing workspace atomically by symbol name. |
 | `ci-check` | `FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--yield-seed N] [--report FILE] [--format json\|markdown]` | Verify all multi-domain gates, validation status, and optional Monte Carlo yield on a `.manifold` or `.msys` file and optionally write a Markdown PR report (exit 0 on pass, 3 on failure). |
 | `canvas` | `FILE [--request FILE]` | Inspect canvas objects, positions, scenarios, groups and plots, or run any [`inspect_canvas`](mcp.md) query except `indexedCsv` from a JSON request. |
+| `check-model` | `DECLARATION.json [--allow-execution] [--python PATH] [--yield-sigma PCT] [--min-yield PCT] [--format markdown] [--report FILE]` | Check a [Python model](#python-models) with the worksheet's gates, corners, critique, flip and yield. |
 | `external` | `FILE [--node ID] [--allow-execution --output FILE]` | List external compute nodes and their state. With `--allow-execution`, run them and store the results in a new file. |
 | `validate` | `FILE [--strict]` | Admission/content report; strict mode exits 3 when issues exist. |
 | `diff` | `BASELINE CANDIDATE` | Document IDs, shared-identity flag and semantic region, model, plot study and scenario changes. |
@@ -1229,6 +1230,61 @@ for a schema. Use `canvas FILE` with `{"deletionIds": ["<ID>"]}` to check a dele
 `extractIndexedCsv` and `indexedCsv` queries read stored large files through a running
 canvas, so use MCP for those. In TypeScript, import `editCanvasWorkspace`,
 `inspectCanvasWorkspace` and `canvasAgentCapabilities` from `manifold-canvas/agent-canvas`.
+
+### Python models
+
+`check-model` gives a plain Python function the worksheet's checks: gates, operating corners,
+critique, flip and yield. The model stays in Python. You add one declaration file:
+
+```json
+{
+  "manifoldModel": 1,
+  "name": "Bracket",
+  "python": { "file": "bracket.py", "function": "evaluate" },
+  "inputs": {
+    "force": { "value": 40, "unit": "N", "role": "requirement" },
+    "width": { "value": 10, "unit": "mm", "role": "decision", "range": [5, 20] }
+  },
+  "gates": [{ "output": "stress", "max": 200, "unit": "MPa" }],
+  "corners": { "gust": { "label": "Gust", "inputs": { "force": 60 } } }
+}
+```
+
+```python
+def evaluate(x, track):
+    moment = track("moment", x["force"] * 0.12)
+    return {"stress": 6 * moment / (x["width"] * 1e-3 * 0.004**2) / 1e6}
+```
+
+- The function takes a dict of inputs in the declared units and returns a dict of numbers.
+- `track(name, value)` is optional. It records an intermediate result and lets `flip` test an
+  error in it. Use the value it returns.
+- `role` and `range` mean the same as `@role` and `@bounds`. A `range` on an input that is not
+  a decision states what is plausible.
+- A gate has `max`, `min` or both. A corner lists only the inputs it changes.
+
+Without approval, the command validates and prints the declaration. It runs nothing. After
+you review the Python file, run it:
+
+```sh
+node apps/canvas/tools/manifold.mjs check-model bracket.model.json --allow-execution \
+  --yield-sigma 3 --min-yield 95 --format markdown
+```
+
+**This runs the file with your permissions. It is not a sandbox.** MCP does not expose it.
+
+- An exception, or a missing or non-finite output, makes the gate unresolved. It never passes.
+- The design is evaluated again at the end. Different results fail the check as
+  `not-repeatable`.
+- `notRun` lists what was not checked. Units inside the function and open loops are always
+  there, because Manifold sees only the numbers that go in and out.
+- `--python PATH` selects an interpreter, such as one in a virtual environment.
+  `--timeout-ms` limits each batch (default 60,000). `--max-evaluations` limits function runs
+  (default 20,000); analyses that need more are listed in `notRun`.
+- Exit codes: 0 pass, 3 fail, 4 the model could not run, 2 invalid declaration.
+
+See the [Python inverter](../examples/python-inverter/inverter.py) and its
+[declaration](../examples/python-inverter/inverter.model.json).
 
 ### External compute nodes
 

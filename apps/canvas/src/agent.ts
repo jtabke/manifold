@@ -409,6 +409,8 @@ const CAPABILITY_TOPIC_SUMMARIES: Record<string, string> = {
   multiFidelity:
     "Trust-Region RBF L0+L2 multi-fidelity optimizer over explicit external compute adapters (CLI multi-fidelity --allow-execution).",
   dsl: "System DSL (.msys) export, build and atomic patching; export lists omitted content.",
+  pythonModel:
+    "Run the same checks on a plain Python function (CLI check-model).",
   ciCheck: "PR/CI gate checker for .manifold and .msys with optional yield.",
   worksheet:
     "Worksheet authoring, semantic @symbol addressing, quantity roles/bounds/changeCost (setQuantitySpec), notes, and compact inspection.",
@@ -446,6 +448,7 @@ function buildFullAgentCapabilities() {
       "model",
       "canvas",
       "external",
+      "check-model",
       "edit",
       "validate",
       "diff",
@@ -457,6 +460,8 @@ function buildFullAgentCapabilities() {
       multiFidelity:
         "Use multi-fidelity FILE --request FILE --allow-execution [--output FILE] or optimizeMultiFidelityWorkspace(workspace, request) to run Trust-Region RBF multi-fidelity optimization combining Manifold's fast L0 worksheet model with a high-fidelity L2 external adapter (pure-TS or local Python worker including fea.plate_2d, cad.solid, circuit.ac, ode.rk45, materials.beam). Requires explicit allowExecution:true / --allow-execution, respects persisted quantity roles and bounds, and returns recommendedEdits for atomic application.",
       dsl: "Use dsl FILE --export [--include-ids] [--include-layout] or exportWorkspaceDsl(workspace, options) to export deterministic Git-diffable System DSL, dsl --from-dsl FILE --output FILE (createWorkspaceFromDsl) to build a new workspace, and dsl FILE --patch FILE --output FILE or the applyDslPatch edit operation to patch an existing workspace atomically.",
+      pythonModel:
+        "Use check-model DECLARATION.json to validate a declaration {manifoldModel:1,name,python:{file,function},inputs:{name:{value,unit?,role?,range?}},gates:[{output,max?,min?,unit?,label?}],corners?:{id:{label?,inputs}}} without running it. After the user reviews the Python file and approves, add --allow-execution, with optional --python, --yield-sigma, --min-yield, --timeout-ms, --max-evaluations, --format markdown and --report FILE. The function takes a dict of inputs and optionally track(name,value), and returns a dict of numbers. Read pass, gates, critique, flip, yield, repeatable and notRun. Exit 0 pass, 3 fail, 4 the model could not run.",
       ciCheck:
         "Use ci-check FILE [--min-yield PCT] [--yield-sigma PCT] [--yield-samples N] [--report FILE] [--format json|markdown] or ciCheckWorkspace(workspace, options) to verify all multi-domain gates, validation status, and optional Monte Carlo yield on a .manifold or .msys file, list non-failing model critique findings, and emit a Markdown PR report (exit 0 on pass, 3 on failure).",
       scopedInstances:
@@ -666,6 +671,7 @@ export function agentCapabilities(
       },
       dsl: { dsl: d.dsl, symbolAddressing: d.symbolAddressing },
       ciCheck: { ciCheck: d.ciCheck },
+      pythonModel: { pythonModel: d.pythonModel, execution: full.execution },
       worksheet: {
         symbolAddressing: d.symbolAddressing,
         worksheetInputEdit: d.worksheetInputEdit,
