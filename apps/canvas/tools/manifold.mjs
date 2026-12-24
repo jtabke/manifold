@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Local agent CLI: no server, prompts, network executor, or in-place writes. */
-import { lstat, link, unlink, open } from "node:fs/promises";
+import { lstat, link, readdir, stat, unlink, open } from "node:fs/promises";
 import { readBoundedText } from "./read-bounded.mjs";
 import { resolve, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -172,7 +172,7 @@ function parse(args) {
     ],
     edit: ["changes", "output"],
     validate: ["strict"],
-    diff: [],
+    diff: ["models", "python", "timeout-ms", "allow-execution"],
     compute: ["request", "output", "timeout-ms"],
   };
   if (!Object.hasOwn(specs, command ?? "")) fail("Unknown command; use --help");
@@ -355,11 +355,14 @@ function parse(args) {
   if (command === "check-model" && !options["allow-execution"])
     for (const name of ["report", "format"])
       if (options[name]) fail(`--${name} requires --allow-execution`);
-  if (command === "study" || command === "ci-check") {
+  if (command === "study" || command === "ci-check" || command === "diff") {
     if (options.models && !options["allow-execution"])
       fail("--models runs Python code and requires --allow-execution");
-    for (const name of ["python", "timeout-ms", "allow-execution"])
-      if (options[name] && !options.models) fail(`--${name} requires --models`);
+    for (const name of ["python", "timeout-ms"])
+      if (options[name] && !options.models && !options["allow-execution"])
+        fail(
+          `--${name} requires --models or a project folder with --allow-execution`,
+        );
   }
   if (command === "ci-check" || command === "check-model") {
     if (options.format !== undefined) {
@@ -558,24 +561,65 @@ async function main() {
         path,
       );
     }
-    async function load(path) {
-      path = resolve(path);
-      const text = await readBoundedText(path, MAX_CANVAS_FILE_BYTES);
-      inputs.push({ path, text });
-      const workspace = await openHeadlessWorkspace(text);
-      owners.push(workspace);
-      return workspace;
+    async function resolveProjectInput(inputPath) {
+      const resolved = resolve(inputPath);
+      const info = await stat(resolved).catch(() => null);
+      if (info?.isDirectory()) {
+        const entries = await readdir(resolved);
+        const msys = entries.includes("manifold.msys")
+          ? "manifold.msys"
+          : entries.filter((e) => e.endsWith(".msys")).sort()[0];
+        if (!msys)
+          throw new CliError(
+            "INVALID_ARGUMENT",
+            `Project folder "${resolved}" has no manifold.msys file.`,
+          );
+        const subModels = join(resolved, "models");
+        const subInfo = await stat(subModels).catch(() => null);
+        return {
+          file: join(resolved, msys),
+          isDsl: true,
+          modelsDir: subInfo?.isDirectory() ? subModels : resolved,
+          answerFile: entries.includes("answer.json")
+            ? join(resolved, "answer.json")
+            : undefined,
+        };
+      }
+      const lower = resolved.toLowerCase();
+      return {
+        file: resolved,
+        isDsl: lower.endsWith(".msys") || lower.endsWith(".dsl"),
+        modelsDir: undefined,
+        answerFile: undefined,
+      };
     }
-    async function loadCiWorkspace(path) {
-      path = resolve(path);
-      const text = await readBoundedText(path, MAX_CANVAS_FILE_BYTES);
-      inputs.push({ path, text });
-      const lower = path.toLowerCase();
-      const isDslExtension = lower.endsWith(".msys") || lower.endsWith(".dsl");
+    const primaryInput =
+      paths.length && command !== "check-model"
+        ? await resolveProjectInput(paths[0])
+        : undefined;
+    if (
+      (command === "study" || command === "ci-check" || command === "diff") &&
+      options["allow-execution"] &&
+      !options.models &&
+      primaryInput?.modelsDir
+    ) {
+      options.models = primaryInput.modelsDir;
+    }
+    if (
+      (command === "study" || command === "ci-check") &&
+      options["allow-execution"] &&
+      !options.models
+    ) {
+      fail("--allow-execution requires --models or a project folder");
+    }
+    async function load(path, allowDslFallback = false) {
+      const target = await resolveProjectInput(path);
+      const text = await readBoundedText(target.file, MAX_CANVAS_FILE_BYTES);
+      inputs.push({ path: target.file, text });
       let workspace;
-      if (isDslExtension) {
+      if (target.isDsl) {
         workspace = createWorkspaceFromDsl(text);
-      } else {
+      } else if (allowDslFallback) {
         let isJson = false;
         try {
           JSON.parse(text);
@@ -586,9 +630,24 @@ async function main() {
         workspace = isJson
           ? await openHeadlessWorkspace(text)
           : createWorkspaceFromDsl(text);
+      } else {
+        workspace = await openHeadlessWorkspace(text);
+      }
+      if (target.answerFile) {
+        const rawAnswer = JSON.parse(
+          await readBoundedText(target.answerFile, 262_144),
+        );
+        const { editCanvasWorkspace } = await canvasAgent();
+        editCanvasWorkspace(workspace, {
+          expectedDocumentId: workspace.read().id,
+          edits: [{ operation: "setAnswer", answer: rawAnswer }],
+        });
       }
       owners.push(workspace);
       return workspace;
+    }
+    async function loadCiWorkspace(path) {
+      return load(path, true);
     }
     if (options.models && command !== "external") {
       const { setLiveModelHost } = await import("../src/regions/liveModels.ts");
@@ -981,9 +1040,57 @@ async function main() {
         if (!data.pass) process.exitCode = 3;
         break;
       }
-      case "diff":
-        data = compareWorkspaces(workspace, await load(paths[1]));
+      case "diff": {
+        const candidate = await load(paths[1]);
+        const structural = compareWorkspaces(workspace, candidate);
+        const beforeGates = studyWorkspace(workspace, { gates: true }).gates;
+        const afterGates = studyWorkspace(candidate, { gates: true }).gates;
+        const beforeByKey = new Map(
+          beforeGates.gates.map((g) => [`${g.scenarioLabel}::${g.label}`, g]),
+        );
+        const afterByKey = new Map(
+          afterGates.gates.map((g) => [`${g.scenarioLabel}::${g.label}`, g]),
+        );
+        const keys = [
+          ...new Set([...beforeByKey.keys(), ...afterByKey.keys()]),
+        ].sort();
+        const gateDeltas = keys.map((key) => {
+          const b = beforeByKey.get(key);
+          const a = afterByKey.get(key);
+          const beforeMargin = b && Number.isFinite(b.margin) ? b.margin : null;
+          const afterMargin = a && Number.isFinite(a.margin) ? a.margin : null;
+          const marginDelta =
+            beforeMargin !== null && afterMargin !== null
+              ? afterMargin - beforeMargin
+              : null;
+          const regression = !!(
+            (b?.pass && a && !a.pass) ||
+            (marginDelta !== null && marginDelta < -1e-9)
+          );
+          return {
+            scenario: a?.scenarioLabel ?? b?.scenarioLabel ?? "Original",
+            label: a?.label ?? b?.label ?? key,
+            unit: a?.unit ?? b?.unit ?? "",
+            beforePass: b ? b.pass : null,
+            afterPass: a ? a.pass : null,
+            beforeMargin,
+            afterMargin,
+            marginDelta,
+            ...(a?.outOfRegime ? { outOfRegime: a.outOfRegime } : {}),
+            regression,
+          };
+        });
+        data = {
+          ...structural,
+          gates: {
+            beforePass: beforeGates.pass,
+            afterPass: afterGates.pass,
+            regressions: gateDeltas.filter((g) => g.regression).length,
+            deltas: gateDeltas,
+          },
+        };
         break;
+      }
       case "compute": {
         const request = workspace
           .models()

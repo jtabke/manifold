@@ -139,6 +139,12 @@ function formatAnnotations(
   if (quantity?.changeCost !== undefined) {
     parts.push(`@cost(${formatDslNum(quantity.changeCost)})`);
   }
+  if (quantity?.provenance) {
+    parts.push(`@provenance(${quantity.provenance})`);
+  }
+  if (quantity?.sourceNote) {
+    parts.push(`@source(${escapeDslString(quantity.sourceNote)})`);
+  }
   if (options.includeIds && id) parts.push(`@id(${id})`);
   if (options.includeLayout && at) {
     parts.push(`@at(${Math.round(at.x)}, ${Math.round(at.y)})`);
@@ -939,10 +945,39 @@ export function exportPageToDsl(
     );
   }
 
-  // Reactive External Compute Nodes (`external` panels)
+  // Reactive External Compute Nodes (`external` panels), ordered topologically by dataBindings
   const usedExternalSlugs = new Set<string>();
-  for (const entry of sortPanels(externalPanels)) {
+  const sortedExternals = sortPanels(externalPanels);
+  const externalSlugByKey = new Map<string, string>();
+  const externalEntries = sortedExternals.map((entry) => {
     const slug = uniqueSlug(entry.slugBase, usedExternalSlugs);
+    externalSlugByKey.set(`${entry.region.id}:${entry.panelId}`, slug);
+    return { entry, slug };
+  });
+  const orderedExternals = topologicalSort(
+    externalEntries,
+    (item) => item.slug,
+    (item) => {
+      const db = item.entry.spec.options?.dataBindings;
+      if (!db || typeof db !== "object" || Array.isArray(db)) return [];
+      const deps: string[] = [];
+      for (const ref of Object.values(db as Record<string, unknown>)) {
+        if (
+          ref &&
+          typeof ref === "object" &&
+          typeof (ref as Record<string, unknown>).region === "string" &&
+          typeof (ref as Record<string, unknown>).panel === "string"
+        ) {
+          const r = ref as Record<string, string>;
+          const up = externalSlugByKey.get(`${r.region}:${r.panel}`);
+          if (up) deps.push(up);
+        }
+      }
+      return deps;
+    },
+    (a, b) => a.slug.localeCompare(b.slug),
+  );
+  for (const { entry, slug } of orderedExternals) {
     const ann = formatAnnotations(
       undefined,
       entry.region.id,
@@ -958,6 +993,40 @@ export function exportPageToDsl(
     )) {
       body.push(`  in ${port} = ${atSymbolRef(rid)}`);
     }
+    const rawDataBindings = spec.options?.dataBindings;
+    let exportedDataBindings = false;
+    if (
+      rawDataBindings &&
+      typeof rawDataBindings === "object" &&
+      !Array.isArray(rawDataBindings)
+    ) {
+      const entries = Object.entries(
+        rawDataBindings as Record<string, unknown>,
+      ).sort(([a], [b]) => a.localeCompare(b));
+      const lines: string[] = [];
+      let allResolved = entries.length > 0;
+      for (const [port, ref] of entries) {
+        if (
+          ref &&
+          typeof ref === "object" &&
+          typeof (ref as Record<string, unknown>).region === "string" &&
+          typeof (ref as Record<string, unknown>).panel === "string" &&
+          typeof (ref as Record<string, unknown>).port === "string"
+        ) {
+          const r = ref as Record<string, string>;
+          const upSlug = externalSlugByKey.get(`${r.region}:${r.panel}`);
+          if (upSlug) {
+            lines.push(`  data_in ${port} = ${upSlug}.${r.port}`);
+            continue;
+          }
+        }
+        allResolved = false;
+      }
+      if (allResolved) {
+        body.push(...lines);
+        exportedDataBindings = true;
+      }
+    }
     for (const [port, rid] of Object.entries(spec.outputBindings ?? {}).sort(
       ([a], [b]) => a.localeCompare(b),
     )) {
@@ -965,6 +1034,7 @@ export function exportPageToDsl(
     }
     if (spec.options) {
       for (const key of Object.keys(spec.options).sort()) {
+        if (key === "dataBindings" && exportedDataBindings) continue;
         const val = spec.options[key];
         if (val !== undefined) {
           body.push(`  opt ${key} = ${JSON.stringify(val)}`);

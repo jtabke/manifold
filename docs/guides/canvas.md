@@ -298,6 +298,27 @@ Tag input rows with provenance (`datasheet`, `bench-calibrated`, `first-principl
 Python block against measured data, drop a bench CSV onto the canvas and click
 **Compare bench CSV** on the block to inspect RMSE, signed bias and worst-row error.
 
+#### Open a Git-native project folder
+
+Keep `manifold.msys`, plain `.py` models, part CSVs, bench CSVs and an optional `answer.json`
+in one folder checked into Git (see [`docs/examples/darpa-pod/`](../examples/darpa-pod/manifold.msys)).
+Start the canvas on that folder:
+
+```sh
+MANIFOLD_PROJECT=docs/examples/darpa-pod make canvas
+```
+
+Manifold opens `manifold.msys` automatically, watches it for two-way sync, and discovers the
+folder's Python models (or `models/` subfolder) while keeping execution human-approved. In CI
+and pull requests, run the exact same folder from the CLI:
+
+```sh
+node apps/canvas/tools/manifold.mjs ci-check docs/examples/darpa-pod --allow-execution
+node apps/canvas/tools/manifold.mjs diff base-dir candidate-dir --allow-execution
+```
+
+`diff` reports per-corner gate margin deltas and flags regressions alongside structural changes.
+
 #### Read and change the code
 
 **Code** shows the function. When the file changes, for example because an agent edited it, the

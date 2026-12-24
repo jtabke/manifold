@@ -446,6 +446,7 @@ export function compileBomSpec(
 export function compileExternalSpec(
   page: Page,
   ext: DslExternal,
+  externalTargets?: ReadonlyMap<string, { region: string; panel: string }>,
 ): ExternalComputeNodeSpec {
   const inputBindings: Record<string, string> = {};
   for (const b of ext.inputs) {
@@ -455,14 +456,39 @@ export function compileExternalSpec(
   for (const b of ext.outputs) {
     outputBindings[b.port] = resolveRefOrThrow(page, b.ref, b.line);
   }
+  const options: Record<string, unknown> | undefined =
+    ext.options && Object.keys(ext.options).length > 0
+      ? structuredClone(ext.options)
+      : ext.dataInputs?.length
+        ? {}
+        : undefined;
+  if (ext.dataInputs?.length && options) {
+    const dataBindings: Record<
+      string,
+      { region: string; panel: string; port: string }
+    > = {};
+    for (const db of ext.dataInputs) {
+      const target = externalTargets?.get(db.upstreamId);
+      if (!target) {
+        throw new SystemDslError(
+          `Unknown upstream external block "${db.upstreamId}" in data_in ${db.port}. Declare upstream external blocks before downstream ones.`,
+          db.line,
+        );
+      }
+      dataBindings[db.port] = {
+        region: target.region,
+        panel: target.panel,
+        port: db.upstreamPort,
+      };
+    }
+    options.dataBindings = dataBindings;
+  }
   return {
     adapterId: ext.adapterId,
     adapterVersion: ext.adapterVersion,
     inputBindings,
     outputBindings,
-    ...(ext.options && Object.keys(ext.options).length > 0
-      ? { options: structuredClone(ext.options) }
-      : {}),
+    ...(options && Object.keys(options).length > 0 ? { options } : {}),
   };
 }
 
@@ -571,7 +597,7 @@ function createDomainLiveView(
   at: Point | undefined,
   size: { width: number; height: number },
   panel: LivePanel,
-): void {
+): string {
   const view: LiveView = {
     title,
     width: size.width,
@@ -582,6 +608,7 @@ function createDomainLiveView(
   try {
     const rid = staged.createLiveView(view, at);
     symbols[`${domain}:${id}`] = rid;
+    return rid;
   } catch (err) {
     throw new SystemDslError(
       `${errorLabel} "${id}" failed: ${(err as Error).message}`,
@@ -854,9 +881,10 @@ export function buildDomainBlocks(
   }
 
   // 5. Reactive External Compute Node live views (`external`, never auto-executing!)
+  const externalTargets = new Map<string, { region: string; panel: string }>();
   for (const ext of parsed.externals) {
-    const spec = compileExternalSpec(staged.state, ext);
-    createDomainLiveView(
+    const spec = compileExternalSpec(staged.state, ext, externalTargets);
+    const viewId = createDomainLiveView(
       staged,
       symbols,
       "external",
@@ -868,6 +896,7 @@ export function buildDomainBlocks(
       { width: 560, height: 360 },
       { id: ext.id, title: ext.title, kind: "external", external: spec },
     );
+    externalTargets.set(ext.id, { region: viewId, panel: ext.id });
   }
 }
 
@@ -1095,8 +1124,10 @@ export function patchDomainBlocks(
   }
 
   // 5. Patch or add Reactive External Compute Nodes (`external`, never auto-executing!)
+  const patchedExternals = new Map<string, { region: string; panel: string }>();
   for (const ext of parsed.externals) {
-    const spec = compileExternalSpec(staged.state, ext);
+    const spec = compileExternalSpec(staged.state, ext, patchedExternals);
+    let resolvedPanelId = ext.id;
     patchDomainPanel(
       "external",
       ext.id,
@@ -1105,6 +1136,7 @@ export function patchDomainBlocks(
       ext.explicitId,
       ext.at,
       (panelId, curPanel) => {
+        resolvedPanelId = panelId;
         let nextSpec = spec;
         if (curPanel?.kind === "external" && curPanel.external.cachedReceipt) {
           const curDeclarative = { ...curPanel.external };
@@ -1129,6 +1161,16 @@ export function patchDomainBlocks(
       },
       { width: 560, height: 360 },
     );
+    const region = staged.state.regions.find((r) =>
+      r.liveView?.panels.some(
+        (p) => p.kind === "external" && p.id === resolvedPanelId,
+      ),
+    );
+    if (region)
+      patchedExternals.set(ext.id, {
+        region: region.id,
+        panel: resolvedPanelId,
+      });
   }
 
   return unchanged;

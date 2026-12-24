@@ -194,6 +194,7 @@ const names = [
   "check-python-model-block.mjs",
   "check-python-model-live.mjs",
   "check-python-model-dag.mjs",
+  "check-project-folder.mjs",
   "check-answer-page.mjs",
   "check-headless-parity.mjs",
   "check-structured-math-and-feedback.mjs",

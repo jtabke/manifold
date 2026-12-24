@@ -143,6 +143,50 @@ try {
   console.log(
     "Python DAG browser: 3-block scalar + waveform chaining, live updates, duplicate auto-prefixing and Wire UI pass.",
   );
+
+  // Opening a Git-native project folder (--project) auto-loads manifold.msys and its Python blocks.
+  const projectServer = spawn(
+    process.env.PYTHON || "python3",
+    ["server.py", "--port", "0", "--project", folder],
+    {
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      stdio: ["ignore", "pipe", "ignore"],
+    },
+  );
+  try {
+    const projectUrl = await new Promise((resolve, reject) => {
+      projectServer.once("close", () =>
+        reject(Error("The project canvas server stopped.")),
+      );
+      createInterface({ input: projectServer.stdout }).on("line", (line) => {
+        const found = /Manifold canvas: (\S+)/.exec(line);
+        if (found) resolve(found[1]);
+      });
+    });
+    await withCanvasBrowser(async (browser) => {
+      const { page, errors } = await openCanvasPage(browser, {
+        viewport: { width: 1600, height: 1000 },
+        url: projectUrl,
+      });
+      await expect(
+        page.locator('[data-python-model="power_budget"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-python-model="thermal_network"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-python-model="optics_defocus"]'),
+      ).toBeVisible();
+      await expect(
+        page
+          .locator('[data-python-model="thermal_network"]')
+          .locator('[data-python-data-in="duty_profile"]'),
+      ).toContainText("Pod power budget");
+      expect(errors).toEqual([]);
+    });
+  } finally {
+    projectServer.kill();
+  }
 } finally {
   server.kill();
   rmSync(folder, { recursive: true, force: true });

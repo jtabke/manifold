@@ -11,9 +11,12 @@ import { MAX_PAGE_REGIONS, type Point, type Region } from "./document.ts";
 import {
   MAX_CHANGE_COST,
   MIN_CHANGE_COST,
+  QUANTITY_PROVENANCES,
   QUANTITY_ROLES,
+  isQuantityProvenance,
   isQuantityRole,
   normalizeQuantitySpec,
+  type QuantityProvenance,
   type QuantityRole,
   type QuantitySpec,
 } from "./quantityRoles.ts";
@@ -438,12 +441,14 @@ function extractAnnotations(
   let low: number | undefined;
   let high: number | undefined;
   let changeCost: number | undefined;
+  let provenance: QuantityProvenance | undefined;
+  let sourceNote: string | undefined;
   let id: string | undefined;
   let at: Point | undefined;
 
   while (true) {
     const match = text.match(
-      /(?:^|\s+)@(unit|role|bounds|cost|id|at)\(([^()]*)\)\s*$/,
+      /(?:^|\s+)@(unit|role|bounds|cost|provenance|source|id|at)\(([^()]*)\)\s*$/,
     );
     if (!match) {
       const bad = text.match(/(?:^|\s+)@([A-Za-z_][A-Za-z0-9_]*)\b/);
@@ -451,7 +456,7 @@ function extractAnnotations(
         const afterAt = text.slice(bad.index!).trim();
         if (afterAt.startsWith("@")) {
           fail(
-            `Malformed or unsupported annotation "${afterAt}". Supported annotations are @unit(...), @role(...), @bounds(...), @cost(...), @id(...), and @at(x, y).`,
+            `Malformed or unsupported annotation "${afterAt}". Supported annotations are @unit(...), @role(...), @bounds(...), @cost(...), @provenance(...), @source(...), @id(...), and @at(x, y).`,
             line,
             sourceLine,
             (bad.index ?? 0) + 1,
@@ -560,6 +565,59 @@ function extractAnnotations(
         );
       }
       changeCost = c;
+    } else if (kind === "provenance") {
+      if (!allowUnit) {
+        fail(
+          "@provenance(...) is only allowed on input and eq statements.",
+          line,
+          sourceLine,
+          col,
+        );
+      }
+      if (!isQuantityProvenance(arg)) {
+        fail(
+          `Invalid @provenance(${arg}). Expected one of: ${QUANTITY_PROVENANCES.join(", ")}.`,
+          line,
+          sourceLine,
+          col,
+        );
+      }
+      provenance = arg;
+    } else if (kind === "source") {
+      if (!allowUnit) {
+        fail(
+          "@source(...) is only allowed on input and eq statements.",
+          line,
+          sourceLine,
+          col,
+        );
+      }
+      let decoded = arg;
+      if (arg.startsWith('"')) {
+        try {
+          decoded = JSON.parse(arg);
+        } catch {
+          fail(
+            `Malformed quoted string in @source(${arg}).`,
+            line,
+            sourceLine,
+            col,
+          );
+        }
+      }
+      if (
+        typeof decoded !== "string" ||
+        !decoded.trim() ||
+        decoded.length > 160
+      ) {
+        fail(
+          "Provide a non-empty citation of 1–160 characters inside @source(...).",
+          line,
+          sourceLine,
+          col,
+        );
+      }
+      sourceNote = decoded.trim();
     } else if (kind === "id") {
       if (!arg || !SAFE_ID_RE.test(arg)) {
         fail(
@@ -605,6 +663,8 @@ function extractAnnotations(
     ...(low !== undefined ? { low } : {}),
     ...(high !== undefined ? { high } : {}),
     ...(changeCost !== undefined ? { changeCost } : {}),
+    ...(provenance !== undefined ? { provenance } : {}),
+    ...(sourceNote !== undefined ? { sourceNote } : {}),
   });
 
   return { body: text, unit, ...(quantity ? { quantity } : {}), id, at };

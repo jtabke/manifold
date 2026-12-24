@@ -170,6 +170,13 @@ export type DslExternalBinding = {
   line: number;
 };
 
+export type DslExternalDataBinding = {
+  port: string;
+  upstreamId: string;
+  upstreamPort: string;
+  line: number;
+};
+
 export type DslExternal = {
   id: string;
   title: string;
@@ -177,6 +184,7 @@ export type DslExternal = {
   adapterVersion: string;
   inputs: DslExternalBinding[];
   outputs: DslExternalBinding[];
+  dataInputs?: DslExternalDataBinding[];
   options?: Record<string, unknown>;
   line: number;
   explicitId?: string;
@@ -2438,8 +2446,10 @@ export function parseExternalBlock(
   let adapterVersion: string | undefined;
   const inputs: DslExternalBinding[] = [];
   const outputs: DslExternalBinding[] = [];
+  const dataInputs: DslExternalDataBinding[] = [];
   const seenInputs = new Set<string>();
   const seenOutputs = new Set<string>();
+  const seenDataInputs = new Set<string>();
   const options: Record<string, unknown> = {};
   let hasOptions = false;
 
@@ -2461,6 +2471,7 @@ export function parseExternalBlock(
         adapterVersion,
         inputs,
         outputs,
+        ...(dataInputs.length ? { dataInputs } : {}),
         ...(hasOptions ? { options } : {}),
         line: openLine,
         ...(header.explicitId ? { explicitId: header.explicitId } : {}),
@@ -2552,6 +2563,30 @@ export function parseExternalBlock(
       }
       seen.add(port);
       list.push({ port, ref, line: lineNo });
+      continue;
+    }
+
+    if (/^data_in\s+/.test(trimmed)) {
+      const m = trimmed.match(
+        /^data_in\s+([A-Za-z0-9][A-Za-z0-9._-]{0,63})\s*=\s*([A-Za-z][A-Za-z0-9_-]{0,79})\.([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/,
+      );
+      if (!m || !EXTERNAL_PORT_RE.test(m[1]) || !EXTERNAL_PORT_RE.test(m[3])) {
+        ctx.fail(
+          `Invalid external data binding "${trimmed}". Expected: data_in <port> = <externalId>.<upstreamPort>.`,
+          lineNo,
+          sourceLine,
+        );
+      }
+      const [, port, upstreamId, upstreamPort] = m;
+      if (seenDataInputs.has(port)) {
+        ctx.fail(
+          `Duplicate data input port "${port}" in external "${extId}".`,
+          lineNo,
+          sourceLine,
+        );
+      }
+      seenDataInputs.add(port);
+      dataInputs.push({ port, upstreamId, upstreamPort, line: lineNo });
       continue;
     }
 

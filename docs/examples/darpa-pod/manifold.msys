@@ -1,0 +1,87 @@
+workspace "DARPA Pod — Power, Thermal & Optics"
+
+# Power budget inputs
+input duty = 0.45 @role(decision) @bounds(0.1, 0.9) @provenance(first-principles)
+input p_peak = 65 W @role(decision) @bounds(20 W, 120 W) @provenance(datasheet) @source("Payload ICD Table 3")
+input p_idle = 10 W @provenance(datasheet)
+input eta_reg = 0.88 @provenance(datasheet) @source("DC-DC converter datasheet")
+input period = 120 s @provenance(first-principles)
+
+# Power budget outputs & limit
+eq p_avg = 0 W
+eq p_heat = 0 W
+check p_avg <= 60 W
+
+# Thermal network inputs, outputs & limit
+input t_amb = 25 degC @role(environment) @provenance(first-principles)
+input r_sink = 0.55 K/W @role(decision) @bounds(0.25 K/W, 1.5 K/W) @provenance(estimate)
+input c_th = 95 J/K @provenance(estimate)
+input optics_coupling = 0.55 @provenance(estimate)
+eq t_peak = 0 degC
+eq t_optics = 0 degC
+check t_peak <= 85 degC
+
+# Optics defocus inputs, outputs & limit
+input t_ref = 20 degC @provenance(bench-calibrated)
+input focal_length = 50 mm @role(decision) @bounds(25 mm, 100 mm) @provenance(datasheet)
+input cte_ppm = 12 @role(decision) @bounds(1, 25) @provenance(datasheet) @source("Al 6061-T6 / Titanium housing")
+input f_number = 2 @provenance(datasheet)
+input wavelength_um = 0.85 um @provenance(datasheet)
+eq defocus_um = 0 um
+eq spot_rms_um = 0 um
+check spot_rms_um <= 15 um
+
+corner hot_peak "Hot peak" {
+  t_amb = 50 degC
+  duty = 0.65
+}
+
+external power_budget "Pod power budget" {
+  adapter "python.model" version "1"
+  in duty = @duty
+  in eta_reg = @eta_reg
+  in p_idle = @p_idle
+  in p_peak = @p_peak
+  in period = @period
+  out p_avg -> @p_avg
+  out p_heat -> @p_heat
+  opt dataOutputs = ["duty_profile"]
+  opt file = "power_budget.py"
+  opt function = "evaluate"
+  opt model = "power_budget"
+  opt units = {"duty":"1","p_peak":"W","p_idle":"W","eta_reg":"1","period":"s","p_avg":"W","p_heat":"W"}
+}
+
+external thermal_network "Transient thermal network" {
+  adapter "python.model" version "1"
+  in c_th = @c_th
+  in optics_coupling = @optics_coupling
+  in p_heat = @p_heat
+  in r_sink = @r_sink
+  in t_amb = @t_amb
+  data_in duty_profile = power_budget.duty_profile
+  out t_optics -> @t_optics
+  out t_peak -> @t_peak
+  opt dataInputs = ["duty_profile"]
+  opt dataOutputs = ["temp_trace"]
+  opt file = "thermal_network.py"
+  opt function = "evaluate"
+  opt model = "thermal_network"
+  opt units = {"p_heat":"W","t_amb":"°C","r_sink":"K/W","c_th":"J/K","optics_coupling":"1","t_peak":"°C","t_optics":"°C"}
+}
+
+external optics_defocus "Thermo-elastic optical defocus" {
+  adapter "python.model" version "1"
+  in cte_ppm = @cte_ppm
+  in f_number = @f_number
+  in focal_length = @focal_length
+  in t_optics = @t_optics
+  in t_ref = @t_ref
+  in wavelength_um = @wavelength_um
+  out defocus_um -> @defocus_um
+  out spot_rms_um -> @spot_rms_um
+  opt file = "optics_defocus.py"
+  opt function = "evaluate"
+  opt model = "optics_defocus"
+  opt units = {"t_optics":"°C","t_ref":"°C","focal_length":"mm","cte_ppm":"1","f_number":"1","wavelength_um":"um","defocus_um":"um","spot_rms_um":"um"}
+}

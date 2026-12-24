@@ -130,6 +130,9 @@ import { MEMORY_STORAGE, restoreMemory } from "../workspaceMemory";
 import { useWorkspaceMemory } from "./useWorkspaceMemory";
 import { useModels } from "./useModels";
 import { PythonModelRunnerContext, usePythonModels } from "./usePythonModels";
+import { applyDslPatch } from "../systemDsl";
+import { resolveAnswer, validateAnswer } from "../answerPage";
+import { resolveSymbolReferenceStrict } from "../systemDslSymbols";
 import type {
   InvestigationView,
   InvestigationPath,
@@ -352,6 +355,48 @@ export default function Regions({
     [artifacts, artifactHeights],
   );
   const pythonRunner = usePythonModels(session);
+  // Open a Git-native project folder (--project / MANIFOLD_PROJECT) automatically on a blank canvas.
+  const projectLoaded = useRef(false);
+  useEffect(() => {
+    if (projectLoaded.current) return;
+    projectLoaded.current = true;
+    const isEmpty =
+      !session.state.regions.length &&
+      !session.state.models?.length &&
+      !session.state.plots.length &&
+      !!session.document.views.entries().next().done;
+    if (!isEmpty) return;
+    let cancelled = false;
+    void fetch("/api/project", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((info) => {
+        if (
+          cancelled ||
+          !info?.enabled ||
+          !info.hasDsl ||
+          typeof info.dsl !== "string"
+        )
+          return;
+        if (session.state.regions.length > 0) return;
+        applyDslPatch(session, info.dsl);
+        if (info.answer) {
+          validateAnswer(session.state, info.answer, true);
+          session.setAnswer(
+            resolveAnswer(info.answer, (ref) =>
+              ref.startsWith("@")
+                ? resolveSymbolReferenceStrict(session.state, ref)
+                : ref,
+            ),
+          );
+        }
+      })
+      .catch(() => {
+        // Not running against a project server; stay on the blank canvas.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
   /** The person's choice; without one, a document that has an answer opens on it. */
   const [reading, setReading] = useState<"answer" | "working">();
   const views = useMemo(() => canvasViewSelection(session), [session]);

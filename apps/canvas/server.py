@@ -598,6 +598,37 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_json({"error": "Unknown artifact action"}, 404)
 
+    def project_request(self) -> None:
+        host = self.headers.get("Host", "")
+        allowed_hosts, origins = self._allowed_hosts_and_origins()
+        origin = self.headers.get("Origin")
+        if host not in allowed_hosts or (origin is not None and origin not in origins):
+            self.send_json({"error": "Use the local canvas origin"}, 403)
+            return
+        project_dir: Path | None = self.server.project_dir
+        if project_dir is None:
+            self.send_json({"enabled": False}, 200)
+            return
+        dsl_path: Path | None = self.server.watch_dsl_path
+        payload: dict[str, object] = {
+            "enabled": True,
+            "name": project_dir.name,
+            "dslFile": dsl_path.name if dsl_path is not None else None,
+            "hasDsl": False,
+        }
+        if dsl_path is not None:
+            with self.server._dsl_sync_lock:
+                status, state = self._read_watch_dsl_state(dsl_path, include_text=True)
+            if status == 200:
+                payload["hasDsl"] = True
+                payload["dsl"] = state["dsl"]
+                payload["sha256"] = state["sha256"]
+        answer_path = project_dir / "answer.json"
+        if answer_path.is_file() and answer_path.stat().st_size <= 262_144:
+            with contextlib.suppress(ValueError, OSError):
+                payload["answer"] = json.loads(answer_path.read_text(encoding="utf-8"))
+        self.send_json(payload, 200)
+
     def _read_watch_dsl_state(self, target: Path, *, include_text: bool) -> tuple[int, dict]:
         try:
             st = target.stat()
@@ -936,6 +967,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         requested = urlparse(self.path).path
+        if requested == "/api/project":
+            self.project_request()
+            return
         if requested == "/api/dsl-sync/status":
             self.dsl_sync_request("status")
             return
@@ -998,9 +1032,13 @@ class CanvasServer(ThreadingHTTPServer):
         watch_dsl_path: Path | None = None,
         external_compute_workers: int | None = None,
         python_models: PythonModels | None = None,
+        project_dir: Path | None = None,
     ):
         super().__init__(address, handler)
         self.dev_port = dev_port
+        self.project_dir: Path | None = (
+            Path(project_dir).resolve() if project_dir is not None else None
+        )
         self.watch_dsl_path: Path | None = (
             Path(watch_dsl_path).resolve() if watch_dsl_path is not None else None
         )
@@ -1061,6 +1099,12 @@ if __name__ == "__main__":
     parser.add_argument("--dev-port", type=int, default=58311,
                         help="Exact local Vite port allowed by API origin checks")
     parser.add_argument(
+        "--project",
+        type=str,
+        default=None,
+        help="Git-native Manifold project folder (manifold.msys + Python models; env: MANIFOLD_PROJECT)",
+    )
+    parser.add_argument(
         "--watch-dsl",
         type=str,
         default=None,
@@ -1075,23 +1119,44 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not 0 <= args.port <= 65535 or not 1 <= args.dev_port <= 65535:
         parser.error("Ports must be within 1..65535 (server port 0 selects an ephemeral port)")
+    raw_project = args.project if args.project is not None else os.environ.get("MANIFOLD_PROJECT")
+    project_dir = (
+        Path(raw_project).expanduser().resolve()
+        if raw_project and raw_project.strip()
+        else None
+    )
+    if project_dir is not None and not project_dir.is_dir():
+        parser.error(f"--project is not a folder: {project_dir}")
     raw_watch_dsl = args.watch_dsl if args.watch_dsl is not None else os.environ.get("MANIFOLD_WATCH_DSL")
     watch_dsl_path = (
         Path(raw_watch_dsl).expanduser().resolve()
         if raw_watch_dsl and raw_watch_dsl.strip()
         else None
     )
+    if watch_dsl_path is None and project_dir is not None:
+        preferred = project_dir / "manifold.msys"
+        if preferred.is_file():
+            watch_dsl_path = preferred
+        else:
+            candidates = sorted(project_dir.glob("*.msys"))
+            watch_dsl_path = candidates[0] if candidates else preferred
     raw_models = args.models if args.models is not None else os.environ.get("MANIFOLD_MODELS")
     models_path = Path(raw_models).expanduser().resolve() if raw_models and raw_models.strip() else None
+    if models_path is None and project_dir is not None:
+        sub = project_dir / "models"
+        models_path = sub if sub.is_dir() else project_dir
     if models_path and not models_path.is_dir():
         parser.error(f"--models is not a folder: {models_path}")
     server = CanvasServer(
         ("127.0.0.1", args.port),
         dev_port=args.dev_port,
         watch_dsl_path=watch_dsl_path,
+        project_dir=project_dir,
         python_models=PythonModels(models_path, timeout_s=PYTHON_MODEL_TIMEOUT_S) if models_path else None,
     )
     print(f"Manifold canvas: http://127.0.0.1:{server.server_port}", flush=True)
+    if server.project_dir is not None:
+        print(f"Project folder: {server.project_dir}", flush=True)
     if server.watch_dsl_path is not None:
         print(f"Live DSL watch: {server.watch_dsl_path}", flush=True)
     if server.python_models is not None:
