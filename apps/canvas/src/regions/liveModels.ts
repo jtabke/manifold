@@ -5,7 +5,7 @@
  * `batched` gathers the many points of a sweep into one request. Without a host, or
  * for a slow model, a block keeps using its stored results. */
 import { same, type Quantity } from "../notebook/math.ts";
-import type { ModelCallResult } from "./declaredModel.ts";
+import type { ModelCallResult, RegimeCheck } from "./declaredModel.ts";
 import type { ExternalComputeNodeSpec } from "./externalComputeNode.ts";
 import {
   fromModel,
@@ -129,6 +129,11 @@ export type LiveFunction = Readonly<{
     inputs: readonly number[],
     dataInputs?: Readonly<Record<string, string>>,
   ) => string;
+  /** Physical validity regime checks reported by the model at these inputs. */
+  callRegimes?: (
+    inputs: readonly number[],
+    dataInputs?: Readonly<Record<string, string>>,
+  ) => readonly RegimeCheck[];
   /** Throws when the worksheet value cannot be this input. */
   check: (index: number, name: string, value: Quantity) => void;
 }>;
@@ -193,6 +198,11 @@ export function liveFunction(
       if (value === undefined || !Number.isFinite(value))
         throw Error(`${node.model} did not return a finite "${port}".`);
       return fromModel(value, node.units[port] ?? "");
+    },
+    callRegimes(si, dataInputs) {
+      const result = invoke(si, dataInputs);
+      if ("error" in result) return [];
+      return result.regimes ?? [];
     },
     ...(dataOutputs
       ? {

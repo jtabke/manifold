@@ -303,6 +303,41 @@ class PythonModelTests(unittest.TestCase):
         )["results"][0]
         self.assertIn("not cached", missing["error"])
 
+    def test_validity_regimes_via_helper_and_return_dict(self) -> None:
+        (self.root / "regime.py").write_text(
+            '"""Regime."""\n'
+            'def evaluate(reynolds: "1" = 1500, valid=None) -> {"nu": "1"}:\n'
+            '    if valid:\n'
+            '        valid("laminar", reynolds < 2300, f"Re={reynolds:g} >= 2300")\n'
+            '    return {"nu": 3.66, "_valid": {"positive": reynolds > 0}}\n'
+        )
+        listed = {m["id"]: m for m in self.models.list()["models"]}
+        self.assertEqual(list(listed["regime"]["declaration"]["inputs"]), ["reynolds"])
+        ok_res = self.models.evaluate(
+            {
+                "model": "regime",
+                "sha256": listed["regime"]["sha256"],
+                "allowExecution": True,
+                "calls": [{"inputs": {"reynolds": 1200}, "factors": {}}],
+            }
+        )["results"][0]
+        self.assertEqual(ok_res["outputs"], {"nu": 3.66})
+        self.assertTrue(all(r["ok"] for r in ok_res["regimes"]))
+
+        bad_res = self.models.evaluate(
+            {
+                "model": "regime",
+                "sha256": listed["regime"]["sha256"],
+                "allowExecution": True,
+                "calls": [{"inputs": {"reynolds": 4000}, "factors": {}}],
+            }
+        )["results"][0]
+        self.assertEqual(bad_res["outputs"], {"nu": 3.66})
+        breached = [r for r in bad_res["regimes"] if not r["ok"]]
+        self.assertEqual(len(breached), 1)
+        self.assertEqual(breached[0]["name"], "laminar")
+        self.assertIn("4000", breached[0]["detail"])
+
     def test_http_needs_a_folder_and_the_local_origin(self) -> None:
         for models in (None, self.models):
             server = CanvasServer(("127.0.0.1", 0), python_models=models)

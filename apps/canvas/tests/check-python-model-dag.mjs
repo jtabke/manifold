@@ -1,6 +1,7 @@
 /** Composable multi-block Python DAG: scalar + structured waveform chaining,
  * namespaced duplicate instances, rewiring, live solver, compiled kernel and agent parity. */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHeadlessWorkspace } from "manifold-canvas/headless";
 import {
@@ -23,6 +24,7 @@ import {
   rebindPythonModel,
   runPythonModelNode,
 } from "../src/regions/pythonModel.ts";
+import { verifyPythonAgainstCsv } from "../src/regions/pythonBenchVerify.ts";
 import { runUnifiedStudy } from "../src/regions/unifiedStudy.ts";
 import { project } from "../src/regions/worksheetProjection.ts";
 import {
@@ -254,6 +256,48 @@ try {
     runUnifiedStudy(session.state, { gates: true }),
   );
   assert.equal(verified.gates.pass, true);
+
+  // Physics DRC: breaching a validity regime (paraxial f/# < 1.4) marks downstream
+  // checks out-of-regime and prevents a clean pass, even when the algebraic limit passes.
+  session.write(optics.inputs.f_number, "f_number = 1.0");
+  const outOfRegime = batched(() =>
+    runUnifiedStudy(session.state, { gates: true }),
+  );
+  assert.equal(outOfRegime.gates.pass, false);
+  const flagged = outOfRegime.gates.gates.find((g) => g.outOfRegime);
+  assert.ok(flagged, "Expected outOfRegime flag on gate");
+  assert.match(flagged.outOfRegime, /paraxial/);
+  session.undo();
+
+  // Bench CSV verification: run optics_defocus against bench_optics.csv in one batch.
+  const benchCsv = readFileSync(`${example}bench_optics.csv`, "utf8");
+  const csvId = session.importData("bench_optics.csv", benchCsv, {
+    x: 0,
+    y: 900,
+  });
+  const opticsSpec = session.state.regions.find((r) => r.id === optics.view)
+    .liveView.panels[0].external;
+  const opticsFolder = pythonModelFolder(example);
+  try {
+    const loaded = await opticsFolder.model({
+      model: "optics_defocus",
+      file: "optics_defocus.py",
+      function: "evaluate",
+    });
+    const bench = await verifyPythonAgainstCsv(
+      session.state,
+      opticsSpec,
+      csvId,
+      loaded.evaluate,
+    );
+    assert.equal(bench.rowsEvaluated, 5);
+    assert.equal(bench.outputs.length, 1);
+    assert.equal(bench.outputs[0].output, "spot_rms_um");
+    assert(Number.isFinite(bench.outputs[0].rmse) && bench.outputs[0].rmse < 3);
+    assert.equal(bench.regimeBreaches, 0);
+  } finally {
+    await opticsFolder.close();
+  }
 } finally {
   setLiveModelHost(undefined);
   await live.close();
@@ -307,6 +351,14 @@ try {
         region: "$opt1",
         bindings: { t_optics: "@t_peak" },
       },
+      {
+        operation: "setQuantitySpec",
+        region: "@cam1_cte_ppm",
+        quantity: {
+          provenance: "datasheet",
+          sourceNote: "Al 6061-T6 ASM Handbook",
+        },
+      },
     ],
   });
   assert.ok(res.documentId);
@@ -317,6 +369,11 @@ try {
   const opt1 = inspected.find((b) => b.prefix === "cam1");
   assert.equal(thm.dataBindings.duty_profile.port, "duty_profile");
   assert.equal(opt1.inputBindings.t_optics.name, "t_peak");
+  assert.equal(opt1.inputBindings.cte_ppm.provenance, "datasheet");
+  assert.equal(
+    opt1.inputBindings.cte_ppm.sourceNote,
+    "Al 6061-T6 ASM Handbook",
+  );
 }
 
 console.log(

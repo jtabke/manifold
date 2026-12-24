@@ -278,6 +278,26 @@ def evaluate(duty_profile: "data" = None, r_sink: "K/W" = 0.65) -> {
 Structured payloads pass between Python workers by content handle, so dragging upstream
 inputs, running corners, and invoking the solver all stay live through the full chain.
 
+#### Physics validity regimes, provenance and bench CSV verification
+
+Design checks test whether requirements pass; **validity regimes** test whether the physics
+model itself still applies. Accept `valid=None` in a Python model and call
+`valid(name, ok, detail)` (or return `"_valid": {"laminar": re < 2300}`):
+
+```python
+def evaluate(t_optics: "°C" = 40, f_number: "1" = 2.0, valid=None) -> {"spot_rms_um": "um <= 15"}:
+    if valid:
+        valid("paraxial", f_number >= 1.4, f"f/{f_number:g} violates paraxial blur model")
+    ...
+```
+
+When a regime is breached, the block shows an **Out of model regime** banner and any
+downstream check fails with the exact regime violation instead of reporting a clean pass.
+Tag input rows with provenance (`datasheet`, `bench-calibrated`, `first-principles`,
+`surrogate`, `estimate`) and an optional `sourceNote` via `setQuantitySpec`. To check a
+Python block against measured data, drop a bench CSV onto the canvas and click
+**Compare bench CSV** on the block to inspect RMSE, signed bias and worst-row error.
+
 #### Read and change the code
 
 **Code** shows the function. When the file changes, for example because an agent edited it, the

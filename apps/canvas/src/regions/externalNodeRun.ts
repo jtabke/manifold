@@ -53,6 +53,7 @@ export type ExternalNodeResult = Pick<
 > & {
   outputs?: Readonly<Record<string, unknown>>;
   dataOutputs?: Readonly<Record<string, string>>;
+  regimes?: readonly { name: string; ok: boolean; detail?: string }[];
 };
 
 export type ExternalNodeRun = {
@@ -329,6 +330,9 @@ export async function executeExternalNodes(
         receipt.dataOutputs && Object.keys(receipt.dataOutputs).length
           ? { ...receipt.dataOutputs }
           : undefined;
+      const regimes = receipt.regimes?.length
+        ? receipt.regimes.map((r) => ({ ...r }))
+        : undefined;
       const identity = {
         ...(receipt.backend ? { backend: receipt.backend } : {}),
         ...(receipt.substituted ? { substituted: receipt.substituted } : {}),
@@ -349,6 +353,7 @@ export async function executeExternalNodes(
         adapterDigest: receipt.adapterDigest,
         outputs,
         ...(dataOutputs ? { dataOutputs } : {}),
+        ...(regimes ? { regimes } : {}),
         executedAt: receipt.executedAt,
         elapsedMs: receipt.elapsedMs,
         ...identity,

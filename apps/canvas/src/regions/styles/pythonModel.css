@@ -57,6 +57,63 @@
 .pm-card[data-python-state="error"] .pm-say[data-python-say] {
   color: var(--canvas-danger);
 }
+.pm-regime {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--canvas-danger) 45%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--canvas-danger) 12%, transparent);
+  color: var(--canvas-danger);
+  font-size: 12px;
+  & svg {
+    flex: none;
+    margin-top: 2px;
+  }
+  & div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  & strong {
+    font-weight: 650;
+  }
+  & span {
+    color: var(--canvas-text);
+  }
+}
+.pm-regime-ok {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--canvas-muted);
+}
+.pm-prov {
+  font-style: normal;
+  font-size: 10.5px;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--canvas-muted);
+  background: var(--canvas-surface-soft);
+  &[data-provenance="estimate"] {
+    color: var(--canvas-warning);
+  }
+}
+.pm-bench {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-self: stretch;
+  padding: 7px 8px;
+  border: 1px solid var(--canvas-border);
+  border-radius: 8px;
+  background: var(--canvas-surface-soft);
+}
+.pm-bench-results {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
 .pm-inputs {
   display: grid;
   grid-template-columns: 1fr 1fr;

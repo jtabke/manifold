@@ -663,6 +663,7 @@ export async function runPythonModelNode(
     ...(result.dataOutputs && Object.keys(result.dataOutputs).length
       ? { dataOutputs: result.dataOutputs }
       : {}),
+    ...(result.regimes?.length ? { regimes: result.regimes } : {}),
   };
 }
 
@@ -814,6 +815,7 @@ export function inspectPythonModels(page: Page) {
     const view = page.regions.find((r) => r.id === region)?.liveView;
     const panelObj = view?.panels.find((item) => item.id === panel);
     const status = evaluateExternalNodeStatus(page, spec, p);
+    const regimes = p.externalRegimes?.get(`${region}:${panel}`);
     return {
       region,
       panel,
@@ -824,15 +826,21 @@ export function inspectPythonModels(page: Page) {
       ...(node.prefix ? { prefix: node.prefix } : {}),
       state: status.state,
       missingInputs: [...status.missingInputs],
+      ...(regimes?.length ? { regimes: regimes.map((r) => ({ ...r })) } : {}),
       inputBindings: Object.fromEntries(
-        Object.entries(spec.inputBindings).map(([port, id]) => [
-          port,
-          {
-            region: id,
-            name: p.statements.get(id)?.name ?? port,
-            unit: node.units[port] ?? "",
-          },
-        ]),
+        Object.entries(spec.inputBindings).map(([port, id]) => {
+          const qSpec = page.regions.find((r) => r.id === id)?.quantity;
+          return [
+            port,
+            {
+              region: id,
+              name: p.statements.get(id)?.name ?? port,
+              unit: node.units[port] ?? "",
+              ...(qSpec?.provenance ? { provenance: qSpec.provenance } : {}),
+              ...(qSpec?.sourceNote ? { sourceNote: qSpec.sourceNote } : {}),
+            },
+          ];
+        }),
       ),
       outputBindings: Object.fromEntries(
         Object.entries(spec.outputBindings).map(([port, id]) => [

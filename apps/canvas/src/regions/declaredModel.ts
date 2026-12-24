@@ -72,11 +72,19 @@ export type ModelCall = Readonly<{
   dataInputs?: Readonly<Record<string, unknown>>;
   dataOutputs?: readonly string[];
 }>;
+export type RegimeCheck = Readonly<{
+  name: string;
+  ok: boolean;
+  detail?: string;
+}>;
+
 export type ModelCallResult = Readonly<
   | {
       outputs: Readonly<Record<string, number>>;
       /** Results the function reported through `track`. */
       tracked: Readonly<Record<string, number>>;
+      /** Physical validity regime checks reported by the model. */
+      regimes?: readonly RegimeCheck[];
       /** Content-addressed handles (or payloads in direct worker mode) for declared data outputs. */
       dataOutputs?: Readonly<Record<string, string>>;
     }

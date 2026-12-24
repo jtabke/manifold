@@ -25,6 +25,13 @@ import {
 import { immutable, readMap } from "../notebook/immutable.ts";
 import { deeplyFrozen } from "./immutableJson.ts";
 import type { Page, Region, Plot } from "./document.ts";
+export type ExternalRegimeItem = Readonly<{
+  model: string;
+  name: string;
+  ok: boolean;
+  detail?: string;
+}>;
+
 export type Projection = Readonly<{
   solved: Solved;
   statements: ReadonlyMap<string, Statement>;
@@ -39,6 +46,8 @@ export type Projection = Readonly<{
   external?: ExternalDependence;
   /** Content-addressed handles for non-scalar external data outputs, keyed by `region:panel`. */
   externalDataOutputs?: ReadonlyMap<string, Readonly<Record<string, string>>>;
+  /** Physical validity regime checks reported by external blocks, keyed by `region:panel` and output row IDs. */
+  externalRegimes?: ReadonlyMap<string, readonly ExternalRegimeItem[]>;
   /** Rows computed by an approved function, which follow any change of input. */
   live?: ReadonlyMap<string, LiveRow>;
 }>;
@@ -577,9 +586,11 @@ function evaluateExternalNodesBindings(
 ): {
   overrides: Record<string, Quantity>;
   dataOutputs: Map<string, Readonly<Record<string, string>>>;
+  regimes: Map<string, readonly ExternalRegimeItem[]>;
 } {
   const overrides: Record<string, Quantity> = Object.create(null);
   const dataOutputs = new Map<string, Readonly<Record<string, string>>>();
+  const regimes = new Map<string, readonly ExternalRegimeItem[]>();
   const { statements, solved, errors, sources } = baseProjection;
   const values = solved.values;
 
@@ -637,13 +648,27 @@ function evaluateExternalNodesBindings(
       dataOutputs.set(entry.key, Object.freeze({ ...receipt.dataOutputs }));
       injectedAny = true;
     }
+    if (receipt.regimes?.length) {
+      const model =
+        typeof spec.options?.model === "string"
+          ? spec.options.model
+          : spec.adapterId;
+      const items = Object.freeze(
+        receipt.regimes.map((r) => Object.freeze({ model, ...r })),
+      );
+      regimes.set(entry.key, items);
+      for (const targetRegionId of Object.values(spec.outputBindings ?? {})) {
+        if (!nodeUpstreamIds.has(targetRegionId))
+          regimes.set(targetRegionId, items);
+      }
+    }
 
     if (injectedAny) {
       appliedNodes?.add(idx);
     }
   }
 
-  return { overrides, dataOutputs };
+  return { overrides, dataOutputs, regimes };
 }
 
 function collectStateSpaceExportMissions(
@@ -1260,11 +1285,13 @@ export function createWorksheetProjection() {
       entries: ExternalNodeEntry[] | undefined,
     ): {
       live?: ReadonlyMap<string, LiveRow>;
-      liveDataNodes?: readonly {
+      liveNodes?: readonly {
         key: string;
+        model: string;
         fn: LiveFunction;
         inputs: readonly string[];
         args: readonly string[];
+        outputIds: readonly string[];
       }[];
       stored?: ExternalNodeEntry[];
     } => {
@@ -1411,6 +1438,15 @@ export function createWorksheetProjection() {
                 },
               }
             : {}),
+          callRegimes(si) {
+            const own =
+              c.fn.callRegimes?.(si.slice(0, ownCount), resolveData(si)) ?? [];
+            const up = upResolvers.flatMap(
+              (u) =>
+                u.plan.fn.callRegimes?.(u.indices.map((idx) => si[idx])) ?? [],
+            );
+            return [...up, ...own];
+          },
         };
         const plan: ResolvedPlan = {
           inputs: allInputs,
@@ -1421,11 +1457,13 @@ export function createWorksheetProjection() {
         return plan;
       };
 
-      const liveDataNodes: {
+      const liveNodes: {
         key: string;
+        model: string;
         fn: LiveFunction;
         inputs: readonly string[];
         args: readonly string[];
+        outputIds: readonly string[];
       }[] = [];
       for (const c of candidates.values()) {
         const plan = resolvePlan(c.entry.key, new Set());
@@ -1433,14 +1471,18 @@ export function createWorksheetProjection() {
           stored.push(c.entry);
           continue;
         }
-        if (plan.fn.dataOutputs?.length && plan.fn.callData) {
-          liveDataNodes.push({
-            key: c.entry.key,
-            fn: plan.fn,
-            inputs: plan.inputs,
-            args: plan.args,
-          });
-        }
+        const model =
+          typeof c.entry.spec.options?.model === "string"
+            ? c.entry.spec.options.model
+            : c.entry.spec.adapterId;
+        liveNodes.push({
+          key: c.entry.key,
+          model,
+          fn: plan.fn,
+          inputs: plan.inputs,
+          args: plan.args,
+          outputIds: c.outputs.map(([, id]) => id),
+        });
         for (const [port, id] of c.outputs) {
           const template = state.solved.values.get(statements.get(id)!.name)!;
           live.set(id, {
@@ -1466,13 +1508,13 @@ export function createWorksheetProjection() {
       }
       return {
         ...(live.size ? { live } : {}),
-        ...(liveDataNodes.length ? { liveDataNodes } : {}),
+        ...(liveNodes.length ? { liveNodes } : {}),
         ...(stored.length ? { stored } : {}),
       };
     };
     const {
       live,
-      liveDataNodes,
+      liveNodes,
       stored: externalNodes,
     } = bindLiveNodes(allExternalNodes);
     // The typed text of these rows is a placeholder. No reader of the page may take
@@ -1497,7 +1539,8 @@ export function createWorksheetProjection() {
       string,
       Readonly<Record<string, string>>
     >();
-    if (live || liveDataNodes?.length) {
+    const externalRegimes = new Map<string, readonly ExternalRegimeItem[]>();
+    if (live || liveNodes?.length) {
       if (live) {
         calculations.splice(
           0,
@@ -1512,17 +1555,28 @@ export function createWorksheetProjection() {
         }
         state = solvePrepared(calculations);
       }
-      for (const node of liveDataNodes ?? []) {
+      for (const node of liveNodes ?? []) {
         const vals = node.args.map((name) => state.solved.values.get(name));
         if (vals.some((q) => !q || !Number.isFinite(q.value))) continue;
         try {
           vals.forEach((q, i) => node.fn.check(i, node.args[i], q!));
           const si = vals.map((q) => q!.value);
-          const handles: Record<string, string> = {};
-          for (const port of node.fn.dataOutputs ?? [])
-            handles[port] = node.fn.callData!(port, si);
-          if (Object.keys(handles).length)
-            externalDataOutputs.set(node.key, Object.freeze(handles));
+          if (node.fn.dataOutputs?.length && node.fn.callData) {
+            const handles: Record<string, string> = {};
+            for (const port of node.fn.dataOutputs)
+              handles[port] = node.fn.callData(port, si);
+            if (Object.keys(handles).length)
+              externalDataOutputs.set(node.key, Object.freeze(handles));
+          }
+          const regimes = node.fn.callRegimes?.(si);
+          if (regimes?.length) {
+            const items = Object.freeze(
+              regimes.map((r) => Object.freeze({ model: node.model, ...r })),
+            );
+            externalRegimes.set(node.key, items);
+            for (const outId of node.outputIds)
+              externalRegimes.set(outId, items);
+          }
         } catch {
           // Reported through scalar rows or stays absent when upstream fails.
         }
@@ -1549,6 +1603,9 @@ export function createWorksheetProjection() {
       bindings: frozenBindings,
       ...(externalDataOutputs.size
         ? { externalDataOutputs: readMap(externalDataOutputs) }
+        : {}),
+      ...(externalRegimes.size
+        ? { externalRegimes: readMap(externalRegimes) }
         : {}),
       ...(live && { live }),
     });
@@ -1583,6 +1640,9 @@ export function createWorksheetProjection() {
         ...(externalDataOutputs.size
           ? { externalDataOutputs: readMap(externalDataOutputs) }
           : {}),
+        ...(externalRegimes.size
+          ? { externalRegimes: readMap(externalRegimes) }
+          : {}),
         ...(live && { live }),
       });
     };
@@ -1604,6 +1664,9 @@ export function createWorksheetProjection() {
         for (const [k, v] of next.dataOutputs) {
           if (!externalDataOutputs.has(k)) addedData = true;
           externalDataOutputs.set(k, v);
+        }
+        for (const [k, v] of next.regimes) {
+          externalRegimes.set(k, v);
         }
         if (!addedKeys.length && !addedData) break;
         for (const k of addedKeys) {
@@ -1654,6 +1717,9 @@ export function createWorksheetProjection() {
         errors: readMap([...state.solved.errors, ...errors]),
         ...(externalDataOutputs.size
           ? { externalDataOutputs: readMap(externalDataOutputs) }
+          : {}),
+        ...(externalRegimes.size
+          ? { externalRegimes: readMap(externalRegimes) }
           : {}),
         external,
       });

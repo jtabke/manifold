@@ -46,6 +46,10 @@ import {
   rebindPythonModel,
   runPythonModelNode,
 } from "./pythonModel.ts";
+import {
+  verifyPythonAgainstCsv,
+  type BenchVerificationResult,
+} from "./pythonBenchVerify.ts";
 
 export type PythonModelEntry = Readonly<{
   id: string;
@@ -399,6 +403,11 @@ export type PythonModelRunner = {
   addData: (name: string, csv: string, region: string | undefined) => void;
   /** Rewire scalar or data input ports on a block through the domain command. */
   rebind: (request: Parameters<typeof rebindPythonModel>[1]) => void;
+  /** Compare an approved Python block against a measured bench CSV on the canvas. */
+  verifyBench: (
+    spec: ExternalComputeNodeSpec,
+    csvRegionId: string,
+  ) => Promise<BenchVerificationResult>;
   sync: () => Promise<void>;
 };
 
@@ -546,6 +555,17 @@ export function createPythonModelRunner(
     sync,
     rebind(request) {
       rebindPythonModel(session, request);
+    },
+    async verifyBench(spec, csvRegionId) {
+      const { model } = pythonModelNode(spec)!;
+      const sha256 = approvedVersion(model);
+      if (!sha256) throw Error("Run the model first.");
+      return verifyPythonAgainstCsv(
+        session.state,
+        spec,
+        csvRegionId,
+        hostFor(model, sha256),
+      );
     },
     addData(name, csv, region) {
       const { layout, regions } = session.state;

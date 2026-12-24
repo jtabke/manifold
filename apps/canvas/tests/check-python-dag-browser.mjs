@@ -2,7 +2,7 @@
  * -> optics, live dragging through all three blocks, duplicate auto-prefixing and Wire UI. */
 import { expect } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -103,6 +103,40 @@ try {
       .selectOption({ label: "t_peak" });
     await expect(second.locator('[data-python-port="t_optics"]')).toContainText(
       "t_optics ← t_peak",
+    );
+
+    // Physics validity regime: nominal f_number=2 is valid; f_number=1 breaches paraxial regime.
+    const primary = opticsCards.first();
+    await expect(primary.locator('[data-python-regime="ok"]')).toContainText(
+      "linear_cte",
+    );
+    await primary.locator('[data-python-port="f_number"] button').click();
+    const fNumRow = page.locator(
+      '.er-region[data-kind="quantity"].is-selected',
+    );
+    await fNumRow.locator(".er-math, math").first().dblclick();
+    await editor.fill("f_number = 1.0");
+    await editor.press("Escape");
+    await expect(
+      primary.locator('[data-python-regime="breached"]'),
+    ).toContainText("paraxial");
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(primary.locator('[data-python-regime="ok"]')).toBeVisible();
+
+    // Bench CSV comparison runs the approved model across measured test points.
+    const benchCsv = readFileSync(join(folder, "bench_optics.csv"), "utf8");
+    await page.getByLabel("Import CSV file").setInputFiles({
+      name: "bench_optics.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(benchCsv),
+    });
+    await primary.locator("[data-python-bench-toggle]").click();
+    await primary.locator("[data-python-bench-run]").click();
+    await expect(primary.locator("[data-python-bench-results]")).toContainText(
+      "5 bench rows",
+    );
+    await expect(primary.locator("[data-python-bench-results]")).toContainText(
+      "RMSE",
     );
     expect(errors).toEqual([]);
   });

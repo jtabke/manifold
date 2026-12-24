@@ -212,12 +212,20 @@ import {
 } from "./equationDisplay.ts";
 import { worksheetDisplayUnit } from "./worksheetDisplayUnit.ts";
 import {
+  QUANTITY_PROVENANCES,
   QUANTITY_ROLES,
   normalizeQuantitySpec,
+  type QuantityProvenance,
   type QuantityRole,
   type QuantitySpec,
 } from "./quantityRoles.ts";
-export { QUANTITY_ROLES, type QuantityRole, type QuantitySpec };
+export {
+  QUANTITY_PROVENANCES,
+  QUANTITY_ROLES,
+  type QuantityProvenance,
+  type QuantityRole,
+  type QuantitySpec,
+};
 import type { NumberFormat } from "../notebook/numberFormat.ts";
 import { MAX_PAGE_REGIONS } from "./resultSnapshot.ts";
 export { MAX_PAGE_REGIONS };
@@ -227,6 +235,8 @@ export type QuantitySpecEdit = {
   low?: number | null;
   high?: number | null;
   changeCost?: number | null;
+  provenance?: QuantityProvenance | null;
+  sourceNote?: string | null;
 };
 export type Region = {
   id: string;
@@ -2306,11 +2316,18 @@ export class RegionSession {
       if (typeof changes !== "object" || Array.isArray(changes)) {
         throw Error("Specify a quantity metadata object or null.");
       }
-      const allowed = new Set(["role", "low", "high", "changeCost"]);
+      const allowed = new Set([
+        "role",
+        "low",
+        "high",
+        "changeCost",
+        "provenance",
+        "sourceNote",
+      ]);
       for (const k of Object.keys(changes)) {
         if (!allowed.has(k)) {
           throw Error(
-            `Unknown quantity metadata field "${k}". Expected role, low, high, or changeCost.`,
+            `Unknown quantity metadata field "${k}". Expected role, low, high, changeCost, provenance, or sourceNote.`,
           );
         }
       }
@@ -2318,9 +2335,13 @@ export class RegionSession {
         changes.role === undefined &&
         changes.low === undefined &&
         changes.high === undefined &&
-        changes.changeCost === undefined
+        changes.changeCost === undefined &&
+        changes.provenance === undefined &&
+        changes.sourceNote === undefined
       ) {
-        throw Error("Specify a role, low, high, or changeCost change.");
+        throw Error(
+          "Specify a role, low, high, changeCost, provenance, or sourceNote change.",
+        );
       }
       const merged: QuantitySpec = { ...(old.quantity ?? {}) };
       if (changes.role === null) delete merged.role;
@@ -2332,6 +2353,12 @@ export class RegionSession {
       if (changes.changeCost === null) delete merged.changeCost;
       else if (changes.changeCost !== undefined)
         merged.changeCost = changes.changeCost;
+      if (changes.provenance === null) delete merged.provenance;
+      else if (changes.provenance !== undefined)
+        merged.provenance = changes.provenance;
+      if (changes.sourceNote === null) delete merged.sourceNote;
+      else if (changes.sourceNote !== undefined)
+        merged.sourceNote = changes.sourceNote;
       const normalized = normalizeQuantitySpec(merged);
       if (normalized) region.quantity = normalized;
       else delete region.quantity;

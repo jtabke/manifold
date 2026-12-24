@@ -65,6 +65,8 @@ export type UnifiedGate = {
   unresolved?: true;
   /** Judged with an approximation of a slow model. A real run must confirm it. */
   approximate?: true;
+  /** An upstream physics model breached its declared validity regime. Never counts as a pass. */
+  outOfRegime?: string;
   message: string;
 };
 
@@ -358,6 +360,7 @@ export function createUnifiedEvaluator(
     cornerInputs?: Readonly<Record<string, Readonly<Record<string, number>>>>,
   ): UnifiedEvalSummary => {
     const gates: UnifiedGate[] = [];
+    const slotOverrides = new Map<string, Record<string, number>>();
     let worksheetN = 0;
     let geometryN = 0;
     let transientN = 0;
@@ -369,6 +372,7 @@ export function createUnifiedEvaluator(
       for (const [id, v] of Object.entries(overrides ?? {}))
         if (!slot.pinnedIds.has(id)) ov[id] = v;
       Object.assign(ov, cornerInputs?.[slot.id]);
+      slotOverrides.set(slot.id, ov);
       const hasOv = Object.keys(ov).length > 0;
 
       // Results that no external run covers at these inputs. Everything that
@@ -845,7 +849,69 @@ export function createUnifiedEvaluator(
     }
 
     for (const slot of slots) {
-      const { live } = slot.projection;
+      const { live, externalRegimes } = slot.projection;
+      const breachedByRow = new Map<string, string[]>();
+      const addBreach = (id: string, text: string) => {
+        const list = breachedByRow.get(id) ?? [];
+        if (!list.includes(text)) list.push(text);
+        breachedByRow.set(id, list);
+      };
+      // Check live functions at the evaluated trial values (falls back to projection values).
+      if (live) {
+        const trialOverrides = slotOverrides.get(slot.id);
+        for (const [id, l] of live) {
+          if (!l.fn.callRegimes) continue;
+          const si = l.inputs.map((inId, idx): number => {
+            if (trialOverrides && Object.hasOwn(trialOverrides, inId))
+              return trialOverrides[inId];
+            if (slot.kernel) {
+              const v = slot.kernel.valueOf(inId);
+              if (v !== undefined && Number.isFinite(v)) return v;
+            }
+            const name = l.dependencies[idx];
+            return slot.projection.solved.values.get(name)?.value ?? NaN;
+          });
+          if (si.some((v) => !Number.isFinite(v))) continue;
+          try {
+            for (const r of l.fn.callRegimes(si)) {
+              if (!r.ok)
+                addBreach(id, r.detail ? `${r.name} (${r.detail})` : r.name);
+            }
+          } catch {
+            // Unresolved errors are handled separately.
+          }
+        }
+      }
+      if (externalRegimes) {
+        for (const [id, list] of externalRegimes) {
+          if (live?.has(id)) continue;
+          for (const r of list) {
+            if (!r.ok)
+              addBreach(id, r.detail ? `${r.name} (${r.detail})` : r.name);
+          }
+        }
+      }
+      if (breachedByRow.size) {
+        for (const g of gates) {
+          if (g.scenarioId !== slot.id || g.unresolved) continue;
+          const reasons: string[] = [];
+          const checkIds =
+            g.domain === "worksheet"
+              ? [g.sourceId, ...ancestors(slot.projection, g.sourceId)]
+              : [...breachedByRow.keys()];
+          for (const id of checkIds) {
+            for (const text of breachedByRow.get(id) ?? [])
+              if (!reasons.includes(text)) reasons.push(text);
+          }
+          if (reasons.length) {
+            const summary = reasons.join("; ");
+            g.outOfRegime = summary;
+            g.pass = false;
+            g.relMargin = Math.min(g.relMargin, -0.01);
+            g.message = `Out of model regime: ${summary}`;
+          }
+        }
+      }
       if (!live || ![...live.values()].some((l) => l.fn.approximate)) continue;
       for (const g of gates)
         if (

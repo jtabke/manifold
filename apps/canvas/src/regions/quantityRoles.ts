@@ -25,6 +25,16 @@ export const QUANTITY_ROLES = [
 
 export type QuantityRole = (typeof QUANTITY_ROLES)[number];
 
+export const QUANTITY_PROVENANCES = [
+  "datasheet",
+  "bench-calibrated",
+  "first-principles",
+  "surrogate",
+  "estimate",
+] as const;
+
+export type QuantityProvenance = (typeof QUANTITY_PROVENANCES)[number];
+
 export type QuantitySpec = {
   /** Engineering role of this quantity. */
   role?: QuantityRole;
@@ -34,16 +44,34 @@ export type QuantitySpec = {
   high?: number;
   /** Relative cost of moving this variable during minimum-effort solving (> 0, default 1). */
   changeCost?: number;
+  /** Evidence provenance of this input/parameter. */
+  provenance?: QuantityProvenance;
+  /** Optional short citation, e.g. datasheet table or bench test ID. */
+  sourceNote?: string;
 };
 
 export const MIN_CHANGE_COST = 1e-6;
 export const MAX_CHANGE_COST = 1e6;
 
 const ROLE_SET = new Set<string>(QUANTITY_ROLES);
-const SPEC_KEYS = new Set(["role", "low", "high", "changeCost"]);
+const PROVENANCE_SET = new Set<string>(QUANTITY_PROVENANCES);
+const SPEC_KEYS = new Set([
+  "role",
+  "low",
+  "high",
+  "changeCost",
+  "provenance",
+  "sourceNote",
+]);
 
 export function isQuantityRole(value: unknown): value is QuantityRole {
   return typeof value === "string" && ROLE_SET.has(value);
+}
+
+export function isQuantityProvenance(
+  value: unknown,
+): value is QuantityProvenance {
+  return typeof value === "string" && PROVENANCE_SET.has(value);
 }
 
 /** Structural validator used by workspace validation and external boundary parsers. */
@@ -82,6 +110,18 @@ export function isValidQuantitySpec(value: unknown): value is QuantitySpec {
   ) {
     return false;
   }
+  if (obj.provenance !== undefined && !isQuantityProvenance(obj.provenance)) {
+    return false;
+  }
+  if (
+    obj.sourceNote !== undefined &&
+    (typeof obj.sourceNote !== "string" ||
+      !obj.sourceNote.trim() ||
+      obj.sourceNote.length > 160 ||
+      /[\x00-\x1f\x7f]/.test(obj.sourceNote))
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -97,7 +137,7 @@ export function normalizeQuantitySpec(
   for (const key of Object.keys(raw)) {
     if (!SPEC_KEYS.has(key)) {
       throw Error(
-        `Unknown quantity metadata field "${key}". Expected role, low, high, or changeCost.`,
+        `Unknown quantity metadata field "${key}". Expected role, low, high, changeCost, provenance, or sourceNote.`,
       );
     }
   }
@@ -139,6 +179,25 @@ export function normalizeQuantitySpec(
       );
     }
     out.changeCost = raw.changeCost;
+  }
+  if (raw.provenance !== undefined) {
+    if (!isQuantityProvenance(raw.provenance)) {
+      throw Error(
+        `Invalid quantity provenance "${String(raw.provenance)}". Choose one of: ${QUANTITY_PROVENANCES.join(", ")}.`,
+      );
+    }
+    out.provenance = raw.provenance;
+  }
+  if (raw.sourceNote !== undefined) {
+    if (
+      typeof raw.sourceNote !== "string" ||
+      !raw.sourceNote.trim() ||
+      raw.sourceNote.length > 160 ||
+      /[\x00-\x1f\x7f]/.test(raw.sourceNote)
+    ) {
+      throw Error("Quantity sourceNote must be text of 1–160 characters.");
+    }
+    out.sourceNote = raw.sourceNote.trim();
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }

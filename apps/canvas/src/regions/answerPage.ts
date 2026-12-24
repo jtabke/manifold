@@ -373,7 +373,9 @@ export function answerModel(page: Page, answer: AnswerPage) {
             ? { margin: worst.relMargin }
             : {}),
           ...(worst.approximate ? { approximate: true } : {}),
-          ...(worst.unresolved ? { reason: worst.message } : {}),
+          ...(worst.unresolved || worst.outOfRegime
+            ? { reason: worst.message }
+            : {}),
         };
       };
       return [

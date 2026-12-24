@@ -19,12 +19,20 @@ export const PORT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const MAX_NODE_BINDINGS = 64;
 
+export type ExternalRegimeCheck = {
+  name: string;
+  ok: boolean;
+  detail?: string;
+};
+
 export type ExternalComputeCachedReceipt = {
   requestKey: string;
   adapterDigest: string;
   outputs: Record<string, number>; // SI base scalar values
   /** Content-addressed artifact handles for declared non-scalar data outputs. */
   dataOutputs?: Record<string, string>;
+  /** Physical validity regime checks reported by the model. */
+  regimes?: ExternalRegimeCheck[];
   executedAt: string;
   elapsedMs?: number;
   /** Implementation that produced the outputs, when the tool has several. */
@@ -329,6 +337,7 @@ export function validateExternalNodeSpec(
         "adapterDigest",
         "outputs",
         "dataOutputs",
+        "regimes",
         "executedAt",
         "elapsedMs",
         "backend",
@@ -391,6 +400,26 @@ export function validateExternalNodeSpec(
           throw Error(
             `cachedReceipt data output "${portName}" must be a short handle string.`,
           );
+        }
+      }
+    }
+    if (rc.regimes !== undefined) {
+      if (!Array.isArray(rc.regimes) || rc.regimes.length > 32) {
+        throw Error(
+          "cachedReceipt.regimes must be a list of at most 32 checks.",
+        );
+      }
+      for (const item of rc.regimes) {
+        checkNodeFields(
+          item,
+          ["name", "ok", "detail"],
+          "Check cachedReceipt.regimes fields.",
+        );
+        if (!isValidNodeId(item.name, 80) || typeof item.ok !== "boolean") {
+          throw Error("Each regime check needs a short name and boolean ok.");
+        }
+        if (item.detail !== undefined && !isValidNodeId(item.detail, 240)) {
+          throw Error("cachedReceipt.regimes[].detail must be a short string.");
         }
       }
     }

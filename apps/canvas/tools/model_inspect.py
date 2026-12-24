@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-HELPERS = {"track", "progress"}
+HELPERS = {"track", "progress", "valid"}
 DATA_KINDS = {"data", "array", "table", "series", "dict", "list", "json"}
 _NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 _RANGE = re.compile(rf"^(.*?)\s*\[\s*({_NUMBER})\s*,\s*({_NUMBER})\s*\]$")

@@ -6,7 +6,17 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Code2, Link2, Loader2, Play, Scale, Square, Zap } from "lucide-react";
+import {
+  Code2,
+  FlaskConical,
+  Link2,
+  Loader2,
+  Play,
+  Scale,
+  Square,
+  TriangleAlert,
+  Zap,
+} from "lucide-react";
 import { PythonModelRunnerContext } from "../app/usePythonModels";
 import type { DeclaredModelCheck } from "../declaredModel";
 import { scenarioPage } from "../designScenarios";
@@ -20,6 +30,7 @@ import {
   pythonModelLimits,
   pythonModelNode,
 } from "../pythonModel";
+import type { BenchVerificationResult } from "../pythonBenchVerify";
 import {
   approvedVersion,
   checkPythonBlock,
@@ -139,7 +150,44 @@ export function PythonModelCard({
   const [showCode, setShowCode] = useState(false);
   const [showWire, setShowWire] = useState(false);
   const [wireError, setWireError] = useState("");
+  const [showBench, setShowBench] = useState(false);
+  const [benchCsv, setBenchCsv] = useState("");
+  const [bench, setBench] = useState<{
+    busy?: boolean;
+    data?: BenchVerificationResult;
+    error?: string;
+  }>();
+  const csvDatasets = useMemo(
+    () =>
+      page.regions
+        .filter((r) => !!r.data)
+        .map((r) => ({ id: r.id, name: r.data!.name })),
+    [page.regions],
+  );
   const allBlocks = useMemo(() => inspectPythonModels(page), [page]);
+  const ownPanel = useMemo(
+    () =>
+      allBlocks.find((b) => b.region === region && b.model === node.model)
+        ?.panel ?? "python-1",
+    [allBlocks, region, node.model],
+  );
+  const regimes = useMemo(() => {
+    if (!region) return [];
+    return projection.externalRegimes?.get(`${region}:${ownPanel}`) ?? [];
+  }, [projection, region, ownPanel]);
+  const breachedRegimes = useMemo(
+    () => regimes.filter((r) => !r.ok),
+    [regimes],
+  );
+  const runBench = async (csvId: string) => {
+    if (!runner || !csvId) return;
+    setBench({ busy: true });
+    try {
+      setBench({ data: await runner.verifyBench(spec, csvId) });
+    } catch (e) {
+      setBench({ error: (e as Error).message });
+    }
+  };
   const dataProviders = useMemo(
     () =>
       allBlocks
@@ -269,6 +317,15 @@ export function PythonModelCard({
     const shown = value(id);
     const name = projection.statements.get(id)?.name ?? port;
     const label = name !== port ? `${port} ← ${name}` : name;
+    const qSpec = page.regions.find((r) => r.id === id)?.quantity;
+    const provTag =
+      qSpec?.provenance === "estimate"
+        ? "est."
+        : qSpec?.provenance === "bench-calibrated"
+          ? "bench"
+          : qSpec?.provenance === "first-principles"
+            ? "physics"
+            : qSpec?.provenance;
     return (
       <div key={port} className="pm-row" data-python-port={port}>
         {onTrace ? (
@@ -277,6 +334,15 @@ export function PythonModelCard({
           </button>
         ) : (
           <span title={label}>{label}</span>
+        )}
+        {provTag && (
+          <em
+            className="pm-prov"
+            data-provenance={qSpec?.provenance}
+            title={qSpec?.sourceNote ?? qSpec?.provenance}
+          >
+            {provTag}
+          </em>
         )}
         <b>
           {shown ?? "–"}
@@ -372,6 +438,25 @@ export function PythonModelCard({
       <p className="pm-say" aria-live="polite" data-python-say="">
         {say.text}
       </p>
+      {breachedRegimes.length > 0 && (
+        <div className="pm-regime" role="alert" data-python-regime="breached">
+          <TriangleAlert size={13} aria-hidden="true" />
+          <div>
+            <strong>Out of model regime</strong>
+            {breachedRegimes.map((r) => (
+              <span key={r.name}>
+                {r.name}
+                {r.detail ? ` — ${r.detail}` : ""}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      {breachedRegimes.length === 0 && regimes.length > 0 && (
+        <p className="pm-regime-ok" data-python-regime="ok">
+          Regime valid ({regimes.map((r) => r.name).join(", ")})
+        </p>
+      )}
       {(run1?.progress !== undefined || fitting) && (
         <progress
           value={fitting ? fitting.done / fitting.total : run1!.progress}
@@ -586,6 +671,81 @@ export function PythonModelCard({
               ? fit.error
               : "Runs the model at spread-out inputs, then estimates the rest, so you can drag values and use the solver."}
           </p>
+        </div>
+      )}
+      {approved && (live || current) && csvDatasets.length > 0 && !readOnly && (
+        <div className="pm-flip" aria-live="polite">
+          <button
+            type="button"
+            className="cl-try-btn"
+            data-python-bench-toggle=""
+            aria-expanded={showBench}
+            onClick={() => {
+              const next = !showBench;
+              setShowBench(next);
+              if (next && !benchCsv && csvDatasets[0])
+                setBenchCsv(csvDatasets[0].id);
+            }}
+          >
+            <FlaskConical size={12} /> Compare bench CSV
+          </button>
+          {showBench && (
+            <div className="pm-bench" data-python-bench="">
+              <div className="pm-wire-row">
+                <select
+                  aria-label="Bench CSV dataset"
+                  value={benchCsv || csvDatasets[0]?.id || ""}
+                  onChange={(e) => setBenchCsv(e.target.value)}
+                >
+                  {csvDatasets.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="cl-try-btn"
+                  data-python-bench-run=""
+                  disabled={bench?.busy}
+                  onClick={() =>
+                    void runBench(benchCsv || csvDatasets[0]?.id || "")
+                  }
+                >
+                  {bench?.busy ? "Comparing…" : "Compare"}
+                </button>
+              </div>
+              {bench?.error && (
+                <p className="pm-say" role="alert">
+                  {bench.error}
+                </p>
+              )}
+              {bench?.data && (
+                <div className="pm-bench-results" data-python-bench-results="">
+                  <p className="pm-say">
+                    {bench.data.rowsEvaluated} bench rows from{" "}
+                    {bench.data.csvName}
+                    {bench.data.regimeBreaches > 0
+                      ? ` · ${bench.data.regimeBreaches} out of regime`
+                      : ""}
+                  </p>
+                  {bench.data.outputs.map((o) => (
+                    <div key={o.output} className="pm-row">
+                      <span>{o.output}</span>
+                      <b>
+                        RMSE {Number(o.rmse.toPrecision(3))}
+                        {o.unit ? ` ${o.unit}` : ""} · bias{" "}
+                        {o.bias >= 0 ? "+" : ""}
+                        {Number(o.bias.toPrecision(3))} · max{" "}
+                        {Number(o.maxAbsError.toPrecision(3))} (row {o.worstRow}
+                        )
+                      </b>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
       {approved &&

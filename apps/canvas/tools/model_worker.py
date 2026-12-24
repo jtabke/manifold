@@ -135,9 +135,27 @@ def _evaluate(
 ) -> dict[str, Any]:
     factors = call["factors"]
     tracked: dict[str, float] = {}
+    regimes: list[dict[str, Any]] = []
+    seen_regimes: set[str] = set()
+
+    def record_regime(name: str, ok: Any, detail: Any = "") -> bool:
+        if not isinstance(name, str) or not name.strip() or len(name) > 80:
+            raise ValueError(f"valid needs a short regime name, got {name!r}")
+        key = name.strip()
+        if key in seen_regimes:
+            return bool(ok)
+        seen_regimes.add(key)
+        passed = bool(ok)
+        entry: dict[str, Any] = {"name": key, "ok": passed}
+        if detail:
+            entry["detail"] = str(detail).strip()[:200]
+        regimes.append(entry)
+        return passed
+
     helpers = {
         "track": lambda name, value: track(name, value),
         "progress": lambda fraction: report(min(1.0, max(0.0, _number("progress", fraction)))),
+        "valid": record_regime,
     }
 
     def track(name: str, value: Any) -> Any:
@@ -162,11 +180,18 @@ def _evaluate(
             raise TypeError(
                 f"the function returned {type(returned).__name__}, not a dict"
             )
+        raw_valid = returned.get("_valid")
+        if isinstance(raw_valid, dict):
+            for k, v in raw_valid.items():
+                if isinstance(v, str):
+                    record_regime(str(k), not v.strip(), v)
+                else:
+                    record_regime(str(k), bool(v))
         wanted_data = set(call.get("dataOutputs") or ())
         outputs = {
             str(k): _number(str(k), v)
             for k, v in returned.items()
-            if str(k) not in wanted_data and not _is_shown(v)
+            if str(k) != "_valid" and str(k) not in wanted_data and not _is_shown(v)
         }
         data_outputs: dict[str, Any] = {}
         for name in wanted_data:
@@ -183,9 +208,16 @@ def _evaluate(
     return {
         "outputs": {k: v for k, v in outputs.items() if math.isfinite(v)},
         "tracked": {k: v for k, v in tracked.items() if math.isfinite(v)},
+        **({"regimes": regimes} if regimes else {}),
         **({"dataOutputs": data_outputs} if data_outputs else {}),
         **(
-            {"shown": {str(k): _shown(str(k), v) for k, v in returned.items() if _is_shown(v)}}
+            {
+                "shown": {
+                    str(k): _shown(str(k), v)
+                    for k, v in returned.items()
+                    if str(k) != "_valid" and _is_shown(v)
+                }
+            }
             if call.get("show")
             else {}
         ),
@@ -194,7 +226,7 @@ def _evaluate(
 
 def _call_style(name: str, function: Callable[..., Any]) -> tuple[str, list[str]]:
     parameters = inspect.signature(function).parameters
-    helpers = [key for key in parameters if key in ("track", "progress")]
+    helpers = [key for key in parameters if key in ("track", "progress", "valid")]
     inputs = [p for key, p in parameters.items() if key not in helpers]
     if inputs and all(p.default is not p.empty for p in inputs):
         return "named", helpers
