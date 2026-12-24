@@ -108,6 +108,8 @@ export type ExternalComputeRequest = Readonly<{
   adapterId: string;
   adapterVersion: string;
   inputs: Readonly<Record<string, ExternalComputeValue>>;
+  /** Resolved content-addressed artifact handles for non-scalar data input ports. */
+  dataInputs?: Readonly<Record<string, string>>;
   options?: Readonly<Record<string, unknown>>;
 }>;
 

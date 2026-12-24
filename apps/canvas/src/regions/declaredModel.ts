@@ -59,18 +59,26 @@ export type ModelDeclaration = {
   corners: readonly DeclaredCorner[];
   /** Results without a limit, or all results of a function that lists them. */
   outputs?: readonly { name: string; unit: string }[];
+  /** Non-scalar structured/array input port names (default None/{}/[]). */
+  dataInputs?: readonly string[];
+  /** Non-scalar structured/array output port names passed by handle to downstream blocks. */
+  dataOutputs?: readonly string[];
 };
 
 /** One run of the function: complete inputs, and factors for tracked results. */
 export type ModelCall = Readonly<{
   inputs: Readonly<Record<string, number>>;
   factors: Readonly<Record<string, number>>;
+  dataInputs?: Readonly<Record<string, unknown>>;
+  dataOutputs?: readonly string[];
 }>;
 export type ModelCallResult = Readonly<
   | {
       outputs: Readonly<Record<string, number>>;
       /** Results the function reported through `track`. */
       tracked: Readonly<Record<string, number>>;
+      /** Content-addressed handles (or payloads in direct worker mode) for declared data outputs. */
+      dataOutputs?: Readonly<Record<string, string>>;
     }
   | { error: string }
 >;
@@ -132,6 +140,8 @@ export function parseModelDeclaration(raw: unknown): ModelDeclaration {
       "outputs",
       "gates",
       "corners",
+      "dataInputs",
+      "dataOutputs",
     ],
     "the model declaration",
   );
@@ -142,8 +152,24 @@ export function parseModelDeclaration(raw: unknown): ModelDeclaration {
   const file = text(python.file, "python.file", 400);
   if (!file.endsWith(".py")) throw Error("python.file must name a .py file.");
 
-  const inputEntries = Object.entries(record(root.inputs, "inputs"));
-  if (!inputEntries.length || inputEntries.length > 128)
+  const parseDataPorts = (rawPorts: unknown, what: string): string[] => {
+    if (rawPorts === undefined) return [];
+    if (!Array.isArray(rawPorts) || rawPorts.length > 32)
+      throw Error(`${what} must be a list of at most 32 port names.`);
+    const seen = new Set<string>();
+    return rawPorts.map((item) => {
+      const name = identifier(item, what);
+      if (seen.has(name)) throw Error(`Duplicate port "${name}" in ${what}.`);
+      seen.add(name);
+      return name;
+    });
+  };
+  const dataInputs = parseDataPorts(root.dataInputs, "dataInputs");
+  const dataOutputs = parseDataPorts(root.dataOutputs, "dataOutputs");
+  const inputEntries = Object.entries(
+    root.inputs === undefined ? {} : record(root.inputs, "inputs"),
+  );
+  if ((!inputEntries.length && !dataInputs.length) || inputEntries.length > 128)
     throw Error("Declare 1–128 inputs.");
   const inputs = inputEntries.map(([key, value]): DeclaredInput => {
     const name = identifier(key, "Input");
@@ -190,7 +216,7 @@ export function parseModelDeclaration(raw: unknown): ModelDeclaration {
   const rawGates = root.gates ?? [];
   if (!Array.isArray(rawGates) || rawGates.length > 64)
     throw Error("Declare at most 64 gates.");
-  if (!rawGates.length && !outputs.length)
+  if (!rawGates.length && !outputs.length && !dataOutputs.length)
     throw Error("Declare the results: gates, outputs or both.");
   const gates = rawGates.flatMap((value, i): DeclaredGate[] => {
     const at = `gates[${i}]`;
@@ -249,6 +275,8 @@ export function parseModelDeclaration(raw: unknown): ModelDeclaration {
     gates,
     corners,
     ...(outputs.length ? { outputs } : {}),
+    ...(dataInputs.length ? { dataInputs } : {}),
+    ...(dataOutputs.length ? { dataOutputs } : {}),
   };
 }
 

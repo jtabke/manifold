@@ -37,6 +37,8 @@ export type Projection = Readonly<{
   texts: Readonly<Record<string, string>>;
   /** Present only when external compute nodes set worksheet values. */
   external?: ExternalDependence;
+  /** Content-addressed handles for non-scalar external data outputs, keyed by `region:panel`. */
+  externalDataOutputs?: ReadonlyMap<string, Readonly<Record<string, string>>>;
   /** Rows computed by an approved function, which follow any change of input. */
   live?: ReadonlyMap<string, LiveRow>;
 }>;
@@ -391,6 +393,48 @@ function fastSyncHash128(text: string): string {
   return `ext1-${hex(h1)}${hex(h2)}${hex(h3)}${hex(h4)}`;
 }
 
+type DataBindingRef = Readonly<{ region: string; panel: string; port: string }>;
+type ExternalNodeEntry = Readonly<{
+  region: string;
+  panel: string;
+  key: string;
+  spec: ExternalComputeNodePanelSpec;
+}>;
+
+function nodeDataBindings(
+  spec: ExternalComputeNodePanelSpec,
+): Record<string, DataBindingRef> | undefined {
+  const raw = spec.options?.dataBindings;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, DataBindingRef> = {};
+  let any = false;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (
+      v &&
+      typeof v === "object" &&
+      !Array.isArray(v) &&
+      typeof (v as Record<string, unknown>).region === "string" &&
+      typeof (v as Record<string, unknown>).panel === "string" &&
+      typeof (v as Record<string, unknown>).port === "string"
+    ) {
+      out[k] = {
+        region: (v as Record<string, string>).region,
+        panel: (v as Record<string, string>).panel,
+        port: (v as Record<string, string>).port,
+      };
+      any = true;
+    }
+  }
+  return any ? out : undefined;
+}
+
+function hasDataOutputs(spec: ExternalComputeNodePanelSpec): boolean {
+  return (
+    Array.isArray(spec.options?.dataOutputs) &&
+    spec.options.dataOutputs.length > 0
+  );
+}
+
 /** Pure, synchronous input signature resolver shared by projection and externalComputeNode.ts. */
 export function inspectExternalNodeProjection(
   projection: Projection,
@@ -398,11 +442,14 @@ export function inspectExternalNodeProjection(
 ): {
   missingInputs: string[];
   resolvedInputs: Record<string, number>;
+  resolvedDataInputs: Record<string, string>;
   currentKey: string;
 } {
   const missingInputs: string[] = [];
   const resolvedInputs: Record<string, number> = Object.create(null);
+  const resolvedDataInputs: Record<string, string> = Object.create(null);
   const signatureInputs: [string, number, number[], number][] = [];
+  const signatureData: [string, string][] = [];
   const portNames = Object.keys(spec.inputBindings ?? {}).sort();
 
   for (const portName of portNames) {
@@ -426,11 +473,28 @@ export function inspectExternalNodeProjection(
     ]);
   }
 
+  const dataBindings = nodeDataBindings(spec);
+  if (dataBindings) {
+    for (const portName of Object.keys(dataBindings).sort()) {
+      const ref = dataBindings[portName];
+      const handle = projection.externalDataOutputs?.get(
+        `${ref.region}:${ref.panel}`,
+      )?.[ref.port];
+      if (!handle) {
+        missingInputs.push(portName);
+        continue;
+      }
+      resolvedDataInputs[portName] = handle;
+      signatureData.push([portName, handle]);
+    }
+  }
+
   const canonical = JSON.stringify({
     v: 1,
     adapterId: spec.adapterId,
     adapterVersion: spec.adapterVersion,
     inputs: signatureInputs,
+    ...(signatureData.length ? { dataInputs: signatureData } : {}),
     missing: missingInputs,
     options: canonicalizeExternalValue(spec.options ?? {}),
   });
@@ -438,6 +502,7 @@ export function inspectExternalNodeProjection(
   return {
     missingInputs,
     resolvedInputs,
+    resolvedDataInputs,
     currentKey: fastSyncHash128(canonical),
   };
 }
@@ -459,7 +524,8 @@ export function rowSettingView(region: Region): Region["liveView"] {
   const panels = liveView?.panels.filter(
     (panel) =>
       (panel.kind === "external" &&
-        Object.keys(panel.external.outputBindings ?? {}).length > 0) ||
+        (Object.keys(panel.external.outputBindings ?? {}).length > 0 ||
+          hasDataOutputs(panel.external))) ||
       (panel.kind === "mission" && !!panel.mission.exportBindings?.length),
   );
   return panels?.length ? { ...liveView!, panels } : undefined;
@@ -467,17 +533,23 @@ export function rowSettingView(region: Region): Region["liveView"] {
 
 function collectExternalComputeNodes(
   page: Page,
-): ExternalComputeNodePanelSpec[] | undefined {
-  let result: ExternalComputeNodePanelSpec[] | undefined;
+): ExternalNodeEntry[] | undefined {
+  let result: ExternalNodeEntry[] | undefined;
   for (const r of page.regions) {
     const panels = r.liveView?.panels;
     if (!panels) continue;
     for (const panel of panels) {
       if (
         panel.kind === "external" &&
-        Object.keys(panel.external.outputBindings ?? {}).length > 0
+        (Object.keys(panel.external.outputBindings ?? {}).length > 0 ||
+          hasDataOutputs(panel.external))
       ) {
-        (result ??= []).push(panel.external);
+        (result ??= []).push({
+          region: r.id,
+          panel: panel.id,
+          key: `${r.id}:${panel.id}`,
+          spec: panel.external,
+        });
       }
     }
   }
@@ -494,22 +566,27 @@ export function evaluateExternalComputeOutputBindings(
 ): Readonly<Record<string, Quantity>> {
   const nodes = collectExternalComputeNodes(page);
   if (!nodes) return Object.freeze({});
-  return evaluateExternalNodesBindings(nodes, baseProjection);
+  return evaluateExternalNodesBindings(nodes, baseProjection).overrides;
 }
 
 function evaluateExternalNodesBindings(
-  nodes: readonly ExternalComputeNodePanelSpec[],
+  nodes: readonly ExternalNodeEntry[],
   baseProjection: Projection,
   protectedUpstreamIds: Set<string> = new Set(),
   appliedNodes?: Set<number>,
-): Record<string, Quantity> {
+): {
+  overrides: Record<string, Quantity>;
+  dataOutputs: Map<string, Readonly<Record<string, string>>>;
+} {
   const overrides: Record<string, Quantity> = Object.create(null);
+  const dataOutputs = new Map<string, Readonly<Record<string, string>>>();
   const { statements, solved, errors, sources } = baseProjection;
   const values = solved.values;
 
   for (let idx = 0; idx < nodes.length; idx++) {
     if (appliedNodes?.has(idx)) continue;
-    const spec = nodes[idx];
+    const entry = nodes[idx];
+    const spec = entry.spec;
     if (!spec.cachedReceipt) continue;
 
     const { missingInputs, currentKey } = inspectExternalNodeProjection(
@@ -556,13 +633,17 @@ function evaluateExternalNodesBindings(
       });
       injectedAny = true;
     }
+    if (receipt.dataOutputs && Object.keys(receipt.dataOutputs).length > 0) {
+      dataOutputs.set(entry.key, Object.freeze({ ...receipt.dataOutputs }));
+      injectedAny = true;
+    }
 
     if (injectedAny) {
       appliedNodes?.add(idx);
     }
   }
 
-  return overrides;
+  return { overrides, dataOutputs };
 }
 
 function collectStateSpaceExportMissions(
@@ -1176,15 +1257,36 @@ export function createWorksheetProjection() {
     let state = solvePrepared(calculations, {}, before?.state);
     /** Split nodes into approved functions and stored results. */
     const bindLiveNodes = (
-      nodes: ExternalComputeNodePanelSpec[] | undefined,
+      entries: ExternalNodeEntry[] | undefined,
     ): {
       live?: ReadonlyMap<string, LiveRow>;
-      stored?: ExternalComputeNodePanelSpec[];
+      liveDataNodes?: readonly {
+        key: string;
+        fn: LiveFunction;
+        inputs: readonly string[];
+        args: readonly string[];
+      }[];
+      stored?: ExternalNodeEntry[];
     } => {
+      if (!entries?.length) return {};
       const live = new Map<string, LiveRow>();
-      const stored = nodes?.filter((spec) => {
+      type Candidate = {
+        entry: ExternalNodeEntry;
+        fn: LiveFunction;
+        inputs: readonly string[];
+        args: readonly string[];
+        outputs: [string, string][];
+        dataBindings?: Record<string, DataBindingRef>;
+      };
+      const candidates = new Map<string, Candidate>();
+      const stored: ExternalNodeEntry[] = [];
+      for (const entry of entries) {
+        const { spec } = entry;
         const fn = liveFunction(spec);
-        if (!fn) return true;
+        if (!fn) {
+          stored.push(entry);
+          continue;
+        }
         const inputs = fn.ports.map((port) => spec.inputBindings[port]);
         const names = inputs.map((id) => statements.get(id)?.name);
         const outputs = Object.entries(spec.outputBindings);
@@ -1198,23 +1300,161 @@ export function createWorksheetProjection() {
               !state.solved.values.has(s.name)
             );
           })
-        )
-          return true;
-        const args = names as string[];
-        for (const [port, id] of outputs) {
+        ) {
+          stored.push(entry);
+          continue;
+        }
+        candidates.set(entry.key, {
+          entry,
+          fn,
+          inputs,
+          args: names as string[],
+          outputs,
+          dataBindings: nodeDataBindings(spec),
+        });
+      }
+
+      type ResolvedPlan = {
+        inputs: readonly string[];
+        args: readonly string[];
+        fn: LiveFunction;
+      };
+      const resolved = new Map<string, ResolvedPlan | null>();
+      const resolvePlan = (
+        nodeKey: string,
+        visiting: Set<string>,
+      ): ResolvedPlan | null => {
+        if (resolved.has(nodeKey)) return resolved.get(nodeKey)!;
+        if (visiting.has(nodeKey)) return null;
+        const c = candidates.get(nodeKey);
+        if (!c) return null;
+        if (!c.dataBindings) {
+          const plan: ResolvedPlan = {
+            inputs: c.inputs,
+            args: c.args,
+            fn: c.fn,
+          };
+          resolved.set(nodeKey, plan);
+          return plan;
+        }
+        visiting.add(nodeKey);
+        const allInputs = [...c.inputs];
+        const allArgs = [...c.args];
+        const indexOf = new Map<string, number>(
+          allInputs.map((id, idx) => [id, idx]),
+        );
+        const checksByIndex = new Map<
+          number,
+          ((name: string, q: Quantity) => void)[]
+        >();
+        c.inputs.forEach((_, idx) => {
+          checksByIndex.set(idx, [(name, q) => c.fn.check(idx, name, q)]);
+        });
+        const upResolvers: {
+          port: string;
+          upPort: string;
+          plan: ResolvedPlan;
+          indices: number[];
+        }[] = [];
+        for (const [port, ref] of Object.entries(c.dataBindings)) {
+          const upKey = `${ref.region}:${ref.panel}`;
+          const upPlan = resolvePlan(upKey, visiting);
+          if (!upPlan?.fn.callData) {
+            visiting.delete(nodeKey);
+            resolved.set(nodeKey, null);
+            return null;
+          }
+          const indices = upPlan.inputs.map((id, upIdx) => {
+            let idx = indexOf.get(id);
+            if (idx === undefined) {
+              idx = allInputs.length;
+              indexOf.set(id, idx);
+              allInputs.push(id);
+              allArgs.push(upPlan.args[upIdx]);
+            }
+            const list = checksByIndex.get(idx) ?? [];
+            list.push((name, q) => upPlan.fn.check(upIdx, name, q));
+            checksByIndex.set(idx, list);
+            return idx;
+          });
+          upResolvers.push({ port, upPort: ref.port, plan: upPlan, indices });
+        }
+        visiting.delete(nodeKey);
+        const ownCount = c.inputs.length;
+        const resolveData = (si: readonly number[]) => {
+          const data: Record<string, string> = {};
+          for (const up of upResolvers) {
+            const upSi = up.indices.map((idx) => si[idx]);
+            data[up.port] = up.plan.fn.callData!(up.upPort, upSi);
+          }
+          return data;
+        };
+        const wrapped: LiveFunction = {
+          approximate:
+            c.fn.approximate || upResolvers.some((u) => u.plan.fn.approximate),
+          ports: allArgs,
+          ...(c.fn.dataOutputs ? { dataOutputs: c.fn.dataOutputs } : {}),
+          check(index, name, q) {
+            for (const fn of checksByIndex.get(index) ?? []) fn(name, q);
+          },
+          call(port, si) {
+            return c.fn.call(port, si.slice(0, ownCount), resolveData(si));
+          },
+          ...(c.fn.callData
+            ? {
+                callData(port, si) {
+                  return c.fn.callData!(
+                    port,
+                    si.slice(0, ownCount),
+                    resolveData(si),
+                  );
+                },
+              }
+            : {}),
+        };
+        const plan: ResolvedPlan = {
+          inputs: allInputs,
+          args: allArgs,
+          fn: wrapped,
+        };
+        resolved.set(nodeKey, plan);
+        return plan;
+      };
+
+      const liveDataNodes: {
+        key: string;
+        fn: LiveFunction;
+        inputs: readonly string[];
+        args: readonly string[];
+      }[] = [];
+      for (const c of candidates.values()) {
+        const plan = resolvePlan(c.entry.key, new Set());
+        if (!plan) {
+          stored.push(c.entry);
+          continue;
+        }
+        if (plan.fn.dataOutputs?.length && plan.fn.callData) {
+          liveDataNodes.push({
+            key: c.entry.key,
+            fn: plan.fn,
+            inputs: plan.inputs,
+            args: plan.args,
+          });
+        }
+        for (const [port, id] of c.outputs) {
           const template = state.solved.values.get(statements.get(id)!.name)!;
           live.set(id, {
-            fn,
+            fn: plan.fn,
             port,
-            inputs,
-            dependencies: args,
+            inputs: plan.inputs,
+            dependencies: plan.args,
             native: {
-              args,
+              args: plan.args,
               call(values) {
-                values.forEach((q, i) => fn.check(i, args[i], q));
+                values.forEach((q, i) => plan.fn.check(i, plan.args[i], q));
                 return {
                   ...template,
-                  value: fn.call(
+                  value: plan.fn.call(
                     port,
                     values.map((q) => q.value),
                   ),
@@ -1223,17 +1463,21 @@ export function createWorksheetProjection() {
             },
           });
         }
-        return false;
-      });
+      }
       return {
         ...(live.size ? { live } : {}),
-        ...(stored?.length ? { stored } : {}),
+        ...(liveDataNodes.length ? { liveDataNodes } : {}),
+        ...(stored.length ? { stored } : {}),
       };
     };
-    const { live, stored: externalNodes } = bindLiveNodes(allExternalNodes);
+    const {
+      live,
+      liveDataNodes,
+      stored: externalNodes,
+    } = bindLiveNodes(allExternalNodes);
     // The typed text of these rows is a placeholder. No reader of the page may take
     // it for the equation, so each row says that its value comes from elsewhere.
-    for (const spec of allExternalNodes ?? [])
+    for (const { spec } of allExternalNodes ?? [])
       for (const id of Object.values(spec.outputBindings)) {
         const s = statements.get(id);
         if (s?.relation === "=")
@@ -1249,19 +1493,40 @@ export function createWorksheetProjection() {
             },
           });
       }
-    if (live) {
-      calculations.splice(
-        0,
-        calculations.length,
-        ...withLiveRows(calculations, live),
-      );
-      for (const [id, l] of live) {
-        kinds[id] = "equation";
-        bindings[id] = Object.fromEntries(
-          l.dependencies.map((name, i) => [name, l.inputs[i]]),
+    const externalDataOutputs = new Map<
+      string,
+      Readonly<Record<string, string>>
+    >();
+    if (live || liveDataNodes?.length) {
+      if (live) {
+        calculations.splice(
+          0,
+          calculations.length,
+          ...withLiveRows(calculations, live),
         );
+        for (const [id, l] of live) {
+          kinds[id] = "equation";
+          bindings[id] = Object.fromEntries(
+            l.dependencies.map((name, i) => [name, l.inputs[i]]),
+          );
+        }
+        state = solvePrepared(calculations);
       }
-      state = solvePrepared(calculations);
+      for (const node of liveDataNodes ?? []) {
+        const vals = node.args.map((name) => state.solved.values.get(name));
+        if (vals.some((q) => !q || !Number.isFinite(q.value))) continue;
+        try {
+          vals.forEach((q, i) => node.fn.check(i, node.args[i], q!));
+          const si = vals.map((q) => q!.value);
+          const handles: Record<string, string> = {};
+          for (const port of node.fn.dataOutputs ?? [])
+            handles[port] = node.fn.callData!(port, si);
+          if (Object.keys(handles).length)
+            externalDataOutputs.set(node.key, Object.freeze(handles));
+        } catch {
+          // Reported through scalar rows or stays absent when upstream fails.
+        }
+      }
     }
     let external: ExternalDependence | undefined;
     const externalValues = new Map<string, Quantity>();
@@ -1282,6 +1547,9 @@ export function createWorksheetProjection() {
       sources: frozenSources,
       texts: frozenTexts,
       bindings: frozenBindings,
+      ...(externalDataOutputs.size
+        ? { externalDataOutputs: readMap(externalDataOutputs) }
+        : {}),
       ...(live && { live }),
     });
     const applyTransientOverrides = (
@@ -1312,6 +1580,9 @@ export function createWorksheetProjection() {
         texts: frozenTexts,
         bindings: frozenBindings,
         ...(external && { external }),
+        ...(externalDataOutputs.size
+          ? { externalDataOutputs: readMap(externalDataOutputs) }
+          : {}),
         ...(live && { live }),
       });
     };
@@ -1322,16 +1593,21 @@ export function createWorksheetProjection() {
       const appliedNodes = new Set<number>();
       const maxPasses = externalNodes.length;
       for (let pass = 0; pass < maxPasses; pass++) {
-        const nextOverrides = evaluateExternalNodesBindings(
+        const next = evaluateExternalNodesBindings(
           externalNodes,
           projection,
           protectedUpstreamIds,
           appliedNodes,
         );
-        const addedKeys = Object.keys(nextOverrides);
-        if (!addedKeys.length) break;
+        const addedKeys = Object.keys(next.overrides);
+        let addedData = false;
+        for (const [k, v] of next.dataOutputs) {
+          if (!externalDataOutputs.has(k)) addedData = true;
+          externalDataOutputs.set(k, v);
+        }
+        if (!addedKeys.length && !addedData) break;
         for (const k of addedKeys) {
-          cumulativeOverrides[k] = nextOverrides[k];
+          cumulativeOverrides[k] = next.overrides[k];
         }
         applyTransientOverrides(state, cumulativeOverrides);
         if (appliedNodes.size >= externalNodes.length) break;
@@ -1339,7 +1615,7 @@ export function createWorksheetProjection() {
 
       // Decide which outputs have a usable result. A result computed from an
       // upstream node's placeholder is not usable either.
-      const nodes = externalNodes.map((spec) => {
+      const nodes = externalNodes.map(({ spec }) => {
         const upstream = new Set<string>();
         for (const id of Object.values(spec.inputBindings ?? {})) {
           upstream.add(id);
@@ -1376,6 +1652,9 @@ export function createWorksheetProjection() {
         ...projection,
         solved: state.solved,
         errors: readMap([...state.solved.errors, ...errors]),
+        ...(externalDataOutputs.size
+          ? { externalDataOutputs: readMap(externalDataOutputs) }
+          : {}),
         external,
       });
     }

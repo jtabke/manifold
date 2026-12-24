@@ -6,7 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Code2, Loader2, Play, Scale, Square, Zap } from "lucide-react";
+import { Code2, Link2, Loader2, Play, Scale, Square, Zap } from "lucide-react";
 import { PythonModelRunnerContext } from "../app/usePythonModels";
 import type { DeclaredModelCheck } from "../declaredModel";
 import { scenarioPage } from "../designScenarios";
@@ -15,7 +15,11 @@ import {
   evaluateExternalNodeStatus,
   type ExternalComputeNodeSpec,
 } from "../externalComputeNode";
-import { pythonModelLimits, pythonModelNode } from "../pythonModel";
+import {
+  inspectPythonModels,
+  pythonModelLimits,
+  pythonModelNode,
+} from "../pythonModel";
 import {
   approvedVersion,
   checkPythonBlock,
@@ -133,6 +137,42 @@ export function PythonModelCard({
   const codeChanged =
     !!entry?.sha256 && !approved && (oldCode || codeMoved(spec, entry));
   const [showCode, setShowCode] = useState(false);
+  const [showWire, setShowWire] = useState(false);
+  const [wireError, setWireError] = useState("");
+  const allBlocks = useMemo(() => inspectPythonModels(page), [page]);
+  const dataProviders = useMemo(
+    () =>
+      allBlocks
+        .filter((b) => b.region !== region && (b.dataOutputs?.length ?? 0) > 0)
+        .flatMap((b) =>
+          (b.dataOutputs ?? []).map((port) => ({
+            value: `${b.region}\0${b.panel}\0${port}`,
+            region: b.region,
+            panel: b.panel,
+            port,
+            label: `${b.title}.${port}`,
+          })),
+        ),
+    [allBlocks, region],
+  );
+  const ownOutputs = useMemo(
+    () => new Set(Object.values(spec.outputBindings)),
+    [spec.outputBindings],
+  );
+  const scalarSources = useMemo(
+    () =>
+      page.regions.flatMap((r) => {
+        if (r.data || r.liveView || ownOutputs.has(r.id)) return [];
+        const s = projection.statements.get(r.id);
+        if (!s || s.relation !== "=" || s.anonymous) return [];
+        return [{ id: r.id, name: s.name }];
+      }),
+    [page.regions, projection, ownOutputs],
+  );
+  const hasDataPorts =
+    (node.dataInputs?.length ?? 0) > 0 || (node.dataOutputs?.length ?? 0) > 0;
+  const blockTitle = (id: string) =>
+    allBlocks.find((b) => b.region === id)?.title ?? id;
   const before = state.previous[node.model]?.find(
     (r) => r.requestKey === status.currentKey,
   );
@@ -228,14 +268,15 @@ export function PythonModelCard({
     const unit = node.units[port] ?? "";
     const shown = value(id);
     const name = projection.statements.get(id)?.name ?? port;
+    const label = name !== port ? `${port} ← ${name}` : name;
     return (
       <div key={port} className="pm-row" data-python-port={port}>
         {onTrace ? (
-          <button type="button" onClick={() => onTrace(id)}>
-            {name}
+          <button type="button" onClick={() => onTrace(id)} title={label}>
+            {label}
           </button>
         ) : (
-          <span>{name}</span>
+          <span title={label}>{label}</span>
         )}
         <b>
           {shown ?? "–"}
@@ -275,6 +316,20 @@ export function PythonModelCard({
         <code>
           {node.function}() in {node.file}
         </code>
+        {!readOnly && !!runner && !!region && (
+          <button
+            type="button"
+            className="cl-try-btn"
+            data-python-wire-toggle=""
+            aria-expanded={showWire}
+            onClick={() => {
+              setWireError("");
+              setShowWire((v) => !v);
+            }}
+          >
+            <Link2 size={12} /> Wire
+          </button>
+        )}
         {entry?.sha256 && (
           <button
             type="button"
@@ -331,10 +386,141 @@ export function PythonModelCard({
           onSaved={run}
         />
       )}
+      {showWire && !readOnly && !!runner && !!region && (
+        <div className="pm-wire" data-python-wire="">
+          {Object.entries(spec.inputBindings).map(([port, id]) => (
+            <label key={port} className="pm-wire-row">
+              <span>{port}</span>
+              <select
+                aria-label={`Source for ${port}`}
+                value={id}
+                onChange={(e) => {
+                  setWireError("");
+                  try {
+                    runner.rebind({
+                      region,
+                      bindings: { [port]: e.target.value },
+                    });
+                  } catch (err) {
+                    setWireError((err as Error).message);
+                  }
+                }}
+              >
+                {scalarSources.map((src) => (
+                  <option key={src.id} value={src.id}>
+                    {src.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          {(node.dataInputs ?? []).map((port) => {
+            const bound = node.dataBindings?.[port];
+            const currentValue = bound
+              ? `${bound.region}\0${bound.panel}\0${bound.port}`
+              : "";
+            return (
+              <label key={`data:${port}`} className="pm-wire-row">
+                <span>{port} (data)</span>
+                <select
+                  aria-label={`Data source for ${port}`}
+                  value={currentValue}
+                  onChange={(e) => {
+                    setWireError("");
+                    const v = e.target.value;
+                    try {
+                      if (!v) {
+                        runner.rebind({
+                          region,
+                          dataBindings: { [port]: null },
+                        });
+                      } else {
+                        const [srcRegion, srcPanel, srcPort] = v.split("\0");
+                        runner.rebind({
+                          region,
+                          dataBindings: {
+                            [port]: {
+                              region: srcRegion,
+                              panel: srcPanel,
+                              port: srcPort,
+                            },
+                          },
+                        });
+                      }
+                    } catch (err) {
+                      setWireError((err as Error).message);
+                    }
+                  }}
+                >
+                  <option value="">Default (none)</option>
+                  {dataProviders.map((prov) => (
+                    <option key={prov.value} value={prov.value}>
+                      {prov.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            );
+          })}
+          {wireError && (
+            <p className="pm-say" role="alert">
+              {wireError}
+            </p>
+          )}
+        </div>
+      )}
       <h4>Inputs</h4>
       <div className="pm-inputs">
         {Object.entries(spec.inputBindings).map(([port, id]) => row(port, id))}
       </div>
+      {hasDataPorts && (
+        <div className="pm-data-ports" data-python-data-ports="">
+          {(node.dataInputs ?? []).map((port) => {
+            const bound = node.dataBindings?.[port];
+            const ready =
+              bound &&
+              !!projection.externalDataOutputs?.get(
+                `${bound.region}:${bound.panel}`,
+              )?.[bound.port];
+            return (
+              <div
+                key={`in:${port}`}
+                className="pm-row"
+                data-python-data-in={port}
+              >
+                <span>
+                  {bound
+                    ? `${port} ← ${blockTitle(bound.region)}.${bound.port}`
+                    : port}
+                </span>
+                <b>{bound ? (ready ? "data" : "waiting") : "default"}</b>
+              </div>
+            );
+          })}
+          {(node.dataOutputs ?? []).map((port) => {
+            const ownPanel =
+              allBlocks.find(
+                (b) => b.region === region && b.model === node.model,
+              )?.panel ?? "python-1";
+            const ready =
+              !!receipt?.dataOutputs?.[port] ||
+              (region &&
+                !!projection.externalDataOutputs?.get(
+                  `${region}:${ownPanel}`,
+                )?.[port]);
+            return (
+              <div
+                key={`out:${port}`}
+                className="pm-row"
+                data-python-data-out={port}
+              >
+                <span>{port} →</span>
+                <b>{ready ? "data" : "–"}</b>
+              </div>
+            );
+          })}
+        </div>
+      )}
       <h4>Results</h4>
       <div data-python-old={oldCode || undefined}>
         {Object.entries(spec.outputBindings).map(([port, id]) => {

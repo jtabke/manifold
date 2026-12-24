@@ -23,6 +23,8 @@ export type ExternalComputeCachedReceipt = {
   requestKey: string;
   adapterDigest: string;
   outputs: Record<string, number>; // SI base scalar values
+  /** Content-addressed artifact handles for declared non-scalar data outputs. */
+  dataOutputs?: Record<string, string>;
   executedAt: string;
   elapsedMs?: number;
   /** Implementation that produced the outputs, when the tool has several. */
@@ -326,6 +328,7 @@ export function validateExternalNodeSpec(
         "requestKey",
         "adapterDigest",
         "outputs",
+        "dataOutputs",
         "executedAt",
         "elapsedMs",
         "backend",
@@ -368,6 +371,27 @@ export function validateExternalNodeSpec(
         throw Error(
           `cachedReceipt output "${portName}" must be a finite scalar number.`,
         );
+      }
+    }
+    if (rc.dataOutputs !== undefined) {
+      if (
+        !rc.dataOutputs ||
+        typeof rc.dataOutputs !== "object" ||
+        Array.isArray(rc.dataOutputs)
+      ) {
+        throw Error(
+          "cachedReceipt.dataOutputs must be a port-to-handle string map.",
+        );
+      }
+      for (const [portName, handle] of Object.entries(rc.dataOutputs)) {
+        if (!PORT_NAME_PATTERN.test(portName)) {
+          throw Error(`Invalid cachedReceipt data output port "${portName}".`);
+        }
+        if (!isValidNodeId(handle, 256)) {
+          throw Error(
+            `cachedReceipt data output "${portName}" must be a short handle string.`,
+          );
+        }
       }
     }
   }

@@ -85,7 +85,7 @@ import {
   validateAnswer,
 } from "./answerPage.ts";
 import { parseModelDeclaration } from "./declaredModel.ts";
-import { addPythonModel } from "./pythonModel.ts";
+import { addPythonModel, rebindPythonModel } from "./pythonModel.ts";
 import { deleteSelection } from "./selectionOperations.ts";
 import { isResponseColor } from "./responsePlot.ts";
 import { createModelAnalysis } from "./modelAnalysisCommands.ts";
@@ -729,12 +729,78 @@ export function editCanvas(
           session.setResultDisplayUnit(id, unit);
       }
     } else if (operation === "addPythonModel") {
+      const bindings =
+        edit.bindings !== undefined
+          ? Object.fromEntries(
+              Object.entries(object(edit.bindings)).map(([port, ref]) => [
+                port,
+                target(ref),
+              ]),
+            )
+          : undefined;
+      const dataBindings =
+        edit.dataBindings !== undefined
+          ? Object.fromEntries(
+              Object.entries(object(edit.dataBindings)).map(([port, raw]) => {
+                const ref = object(raw);
+                return [
+                  port,
+                  {
+                    region: target(ref.region),
+                    ...(ref.panel === undefined
+                      ? {}
+                      : { panel: text(ref.panel) }),
+                    port: text(ref.port),
+                  },
+                ];
+              }),
+            )
+          : undefined;
       created = addPythonModel(session, {
         model: text(edit.model),
         declaration: parseModelDeclaration(edit.declaration),
+        ...(edit.prefix === undefined ? {} : { prefix: text(edit.prefix) }),
+        ...(edit.title === undefined ? {} : { title: text(edit.title) }),
+        ...(bindings ? { bindings } : {}),
+        ...(dataBindings ? { dataBindings } : {}),
         ...(edit.at === undefined ? {} : { at: at(edit.at) }),
         scope: resolveModelScope(session, edit.scope, target),
       }).view;
+    } else if (operation === "rebindPythonModel") {
+      const bindings =
+        edit.bindings !== undefined
+          ? Object.fromEntries(
+              Object.entries(object(edit.bindings)).map(([port, ref]) => [
+                port,
+                target(ref),
+              ]),
+            )
+          : undefined;
+      const dataBindings =
+        edit.dataBindings !== undefined
+          ? Object.fromEntries(
+              Object.entries(object(edit.dataBindings)).map(([port, raw]) => {
+                if (raw === null) return [port, null];
+                const ref = object(raw);
+                return [
+                  port,
+                  {
+                    region: target(ref.region),
+                    ...(ref.panel === undefined
+                      ? {}
+                      : { panel: text(ref.panel) }),
+                    port: text(ref.port),
+                  },
+                ];
+              }),
+            )
+          : undefined;
+      rebindPythonModel(session, {
+        region: target(edit.region),
+        ...(edit.panel === undefined ? {} : { panel: text(edit.panel) }),
+        ...(bindings ? { bindings } : {}),
+        ...(dataBindings ? { dataBindings } : {}),
+      });
     } else if (operation === "createLiveView") {
       const scope = resolveModelScope(session, edit.scope, target);
       created = session.createLiveView(

@@ -15,12 +15,16 @@ import {
   type PythonModelNode,
 } from "./pythonModelUnits.ts";
 
+export type LiveModelCall = Readonly<{
+  inputs: Readonly<Record<string, number>>;
+  dataInputs?: Readonly<Record<string, string>>;
+  dataOutputs?: readonly string[];
+}>;
+
 export type LiveModel = Readonly<{
   /** Changes whenever the code does. */
   version: string;
-  run: (
-    calls: readonly Readonly<Record<string, number>>[],
-  ) => readonly ModelCallResult[];
+  run: (calls: readonly LiveModelCall[]) => readonly ModelCallResult[];
   /** Results are estimates that a real run must confirm. */
   approximate?: boolean;
 }>;
@@ -41,7 +45,7 @@ export function onLiveModelChange(listener: () => void): void {
   changed.add(listener);
 }
 
-type Wanted = { model: LiveModel; inputs: Readonly<Record<string, number>> };
+type Wanted = { model: LiveModel; call: LiveModelCall };
 let gathering: Map<string, Wanted> | undefined;
 
 function remember(key: string, result: ModelCallResult) {
@@ -51,15 +55,15 @@ function remember(key: string, result: ModelCallResult) {
 function answer(
   key: string,
   model: LiveModel,
-  inputs: Readonly<Record<string, number>>,
+  call: LiveModelCall,
 ): ModelCallResult {
   const known = answers.get(key);
   if (known) return known;
   if (gathering) {
-    gathering.set(key, { model, inputs });
+    gathering.set(key, { model, call });
     return { error: "Waiting for the model." };
   }
-  const [result] = model.run([inputs]);
+  const [result] = model.run([call]);
   remember(key, result);
   return result;
 }
@@ -68,7 +72,7 @@ function answer(
  * other's results reach the model together. `compute` must be free to run again. */
 export function batched<T>(compute: () => T): T {
   if (!host || gathering) return compute();
-  for (let round = 0; round < 6; round++) {
+  for (let round = 0; round < 8; round++) {
     const wanted = (gathering = new Map<string, Wanted>());
     let result: { value: T } | undefined;
     try {
@@ -91,7 +95,7 @@ export function batched<T>(compute: () => T): T {
     }
     for (const [model, entries] of groups)
       model
-        .run(entries.map(([, w]) => w.inputs))
+        .run(entries.map(([, w]) => w.call))
         .forEach((r, i) => remember(entries[i][0], r));
   }
   return compute();
@@ -111,11 +115,36 @@ export type LiveFunction = Readonly<{
   approximate: boolean;
   /** Port names in a fixed order; `call` takes values in this order. */
   ports: readonly string[];
+  /** Declared non-scalar data output port names, if any. */
+  dataOutputs?: readonly string[];
   /** SI value of one result. Throws the reason when there is none. */
-  call: (port: string, inputs: readonly number[]) => number;
+  call: (
+    port: string,
+    inputs: readonly number[],
+    dataInputs?: Readonly<Record<string, string>>,
+  ) => number;
+  /** Content-addressed handle for a declared data output port. */
+  callData?: (
+    port: string,
+    inputs: readonly number[],
+    dataInputs?: Readonly<Record<string, string>>,
+  ) => string;
   /** Throws when the worksheet value cannot be this input. */
   check: (index: number, name: string, value: Quantity) => void;
 }>;
+
+function callKey(
+  prefix: string,
+  si: readonly number[],
+  dataInputs?: Readonly<Record<string, string>>,
+): string {
+  if (!dataInputs) return prefix + si.join(",");
+  const dataPart = Object.keys(dataInputs)
+    .sort()
+    .map((k) => `${k}=${dataInputs[k]}`)
+    .join("&");
+  return `${prefix}${si.join(",")}|${dataPart}`;
+}
 
 /** The block's function, when a person approved it and it is fast enough. */
 export function liveFunction(
@@ -127,10 +156,29 @@ export function liveFunction(
   const ports = Object.keys(spec.inputBindings).sort();
   const units = ports.map((p) => node.units[p] ?? "");
   const wanted = units.map(unitDimension);
-  const prefix = JSON.stringify([node.model, model.version, ports, units]);
+  const dataOutputs = node.dataOutputs?.length ? node.dataOutputs : undefined;
+  const prefix = JSON.stringify([
+    node.model,
+    model.version,
+    ports,
+    units,
+    dataOutputs ?? null,
+  ]);
+  const invoke = (
+    si: readonly number[],
+    dataInputs?: Readonly<Record<string, string>>,
+  ) =>
+    answer(callKey(prefix, si, dataInputs), model, {
+      inputs: Object.fromEntries(
+        ports.map((p, i) => [p, toModel(si[i], units[i])]),
+      ),
+      ...(dataInputs && Object.keys(dataInputs).length ? { dataInputs } : {}),
+      ...(dataOutputs ? { dataOutputs } : {}),
+    });
   return {
     approximate: !!model.approximate,
     ports,
+    ...(dataOutputs ? { dataOutputs } : {}),
     check(index, name, q) {
       const w = wanted[index];
       if (w && (!same(w.dimension, q.dimension) || w.absolute !== !!q.absolute))
@@ -138,18 +186,33 @@ export function liveFunction(
           `${name} has other units than ${node.model} expects (${units[index] || "a plain number"}).`,
         );
     },
-    call(port, si) {
-      const result = answer(
-        prefix + si.join(","),
-        model,
-        Object.fromEntries(ports.map((p, i) => [p, toModel(si[i], units[i])])),
-      );
+    call(port, si, dataInputs) {
+      const result = invoke(si, dataInputs);
       if ("error" in result) throw Error(`${node.model}: ${result.error}`);
       const value = result.outputs[port];
       if (value === undefined || !Number.isFinite(value))
         throw Error(`${node.model} did not return a finite "${port}".`);
       return fromModel(value, node.units[port] ?? "");
     },
+    ...(dataOutputs
+      ? {
+          callData(
+            port: string,
+            si: readonly number[],
+            dataInputs?: Readonly<Record<string, string>>,
+          ) {
+            const result = invoke(si, dataInputs);
+            if ("error" in result)
+              throw Error(`${node.model}: ${result.error}`);
+            const handle = result.dataOutputs?.[port];
+            if (!handle)
+              throw Error(
+                `${node.model} did not return data output "${port}".`,
+              );
+            return handle;
+          },
+        }
+      : {}),
   };
 }
 

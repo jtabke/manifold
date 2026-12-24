@@ -39,9 +39,11 @@ import {
 import {
   PYTHON_MODEL_ADAPTER,
   fitDomain,
+  modelDataInputs,
   modelInputs,
   modelFromCanvas,
   pythonModelNode,
+  rebindPythonModel,
   runPythonModelNode,
 } from "./pythonModel.ts";
 
@@ -244,11 +246,15 @@ const shownKey = (
   model: string,
   sha256: string,
   inputs: Readonly<Record<string, number>>,
+  dataInputs?: Readonly<Record<string, string>>,
 ) =>
   JSON.stringify([
     model,
     sha256,
     Object.entries(inputs).sort(([a], [b]) => (a < b ? -1 : 1)),
+    dataInputs
+      ? Object.entries(dataInputs).sort(([a], [b]) => (a < b ? -1 : 1))
+      : null,
   ]);
 const MAX_SHOWN = 24;
 function remember(key: string, item: Shown) {
@@ -291,7 +297,15 @@ function hostFor(model: string, sha256: string, show = false): ModelHost {
       );
       const { shown } = answers[0];
       if (single && shown)
-        remember(shownKey(model, sha256, part[0].inputs), shown);
+        remember(
+          shownKey(
+            model,
+            sha256,
+            part[0].inputs,
+            part[0].dataInputs as Readonly<Record<string, string>> | undefined,
+          ),
+          shown,
+        );
       results.push(...answers);
     }
     return results;
@@ -307,12 +321,17 @@ export function shownFor(
   const sha256 = approvedVersion(model);
   const inputs = sha256 && modelInputs(page, spec);
   if (!inputs) return undefined;
-  const key = shownKey(model, sha256, inputs);
+  const dataInputs = modelDataInputs(page, spec);
+  const key = shownKey(model, sha256, inputs, dataInputs);
   return {
     key,
     async load() {
       if (!state.shown.has(key))
-        await hostFor(model, sha256, true)([{ inputs, factors: {} }]);
+        await hostFor(
+          model,
+          sha256,
+          true,
+        )([{ inputs, factors: {}, ...(dataInputs ? { dataInputs } : {}) }]);
     },
   };
 }
@@ -378,6 +397,8 @@ export type PythonModelRunner = {
   approximate: (spec: ExternalComputeNodeSpec) => Promise<void>;
   /** Put a table on the canvas as ordinary data, below the block. */
   addData: (name: string, csv: string, region: string | undefined) => void;
+  /** Rewire scalar or data input ports on a block through the domain command. */
+  rebind: (request: Parameters<typeof rebindPythonModel>[1]) => void;
   sync: () => Promise<void>;
 };
 
@@ -523,6 +544,9 @@ export function createPythonModelRunner(
   }
   return {
     sync,
+    rebind(request) {
+      rebindPythonModel(session, request);
+    },
     addData(name, csv, region) {
       const { layout, regions } = session.state;
       const at = (region && layout[region]) || session.state.origin;

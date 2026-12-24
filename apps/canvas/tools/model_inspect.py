@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 HELPERS = {"track", "progress"}
+DATA_KINDS = {"data", "array", "table", "series", "dict", "list", "json"}
 _NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 _RANGE = re.compile(rf"^(.*?)\s*\[\s*({_NUMBER})\s*,\s*({_NUMBER})\s*\]$")
 _LIMIT = re.compile(rf"\s*(<=|>=|≤|≥)\s*({_NUMBER})")
@@ -33,6 +34,16 @@ def _number(node: ast.expr | None) -> float | int | None:
     except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
         return None
     return value if type(value) in (int, float) else None
+
+
+def _is_data_default(node: ast.expr | None) -> bool:
+    if node is None:
+        return False
+    try:
+        value = ast.literal_eval(node)
+    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+        return False
+    return value is None or isinstance(value, (dict, list, tuple))
 
 
 def _text(node: ast.expr | None) -> str:
@@ -80,14 +91,18 @@ def _returned_keys(function: ast.FunctionDef) -> list[str]:
 
 def _describe(function: ast.FunctionDef, file: str) -> dict[str, Any] | None:
     inputs: dict[str, Any] = {}
+    data_inputs: list[str] = []
     for arg, default in _parameters(function):
         if arg.arg in HELPERS:
+            continue
+        unit = _text(arg.annotation)
+        if unit.lower() in DATA_KINDS and _is_data_default(default):
+            data_inputs.append(arg.arg)
             continue
         value = _number(default)
         if value is None:
             return None
         entry: dict[str, Any] = {"value": value}
-        unit = _text(arg.annotation)
         ranged = _RANGE.match(unit)
         if ranged:
             unit = ranged[1]
@@ -96,16 +111,20 @@ def _describe(function: ast.FunctionDef, file: str) -> dict[str, Any] | None:
         if unit:
             entry["unit"] = unit
         inputs[arg.arg] = entry
-    if not inputs or function.args.vararg or function.args.kwarg:
+    if (not inputs and not data_inputs) or function.args.vararg or function.args.kwarg:
         return None
 
     outputs: dict[str, Any] = {}
+    data_outputs: list[str] = []
     gates: list[dict[str, Any]] = []
     if isinstance(function.returns, ast.Dict):
         for key, value in zip(function.returns.keys, function.returns.values, strict=True):
             if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
                 continue
             text = _text(value)
+            if text.lower() in DATA_KINDS:
+                data_outputs.append(key.value)
+                continue
             limits = _LIMIT.findall(text)
             unit = _LIMIT.sub("", text).strip()
             outputs[key.value] = {"unit": unit} if unit else {}
@@ -116,7 +135,7 @@ def _describe(function: ast.FunctionDef, file: str) -> dict[str, Any] | None:
                 gates.append(gate)
     else:
         outputs = {name: {} for name in _returned_keys(function)}
-    if not outputs:
+    if not outputs and not data_outputs:
         return None
     return {
         "manifoldModel": 1,
@@ -126,6 +145,8 @@ def _describe(function: ast.FunctionDef, file: str) -> dict[str, Any] | None:
         "inputs": inputs,
         "outputs": outputs,
         "gates": gates,
+        **({"dataInputs": data_inputs} if data_inputs else {}),
+        **({"dataOutputs": data_outputs} if data_outputs else {}),
     }
 
 

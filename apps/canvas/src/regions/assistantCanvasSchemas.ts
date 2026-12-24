@@ -613,11 +613,51 @@ export const definitions = {
     properties: {
       model: string,
       declaration: { type: "object" },
+      prefix: string,
+      title: string,
+      bindings: {
+        type: "object",
+        additionalProperties: string,
+      },
+      dataBindings: {
+        type: "object",
+        additionalProperties: {
+          type: "object",
+          properties: { region: string, panel: string, port: string },
+          required: ["region", "port"],
+          additionalProperties: false,
+        },
+      },
       scope: string,
       at: point,
       as: string,
     },
     required: ["model", "declaration"],
+  },
+  rebindPythonModel: {
+    properties: {
+      region: string,
+      panel: string,
+      bindings: {
+        type: "object",
+        additionalProperties: string,
+      },
+      dataBindings: {
+        type: "object",
+        additionalProperties: {
+          anyOf: [
+            {
+              type: "object",
+              properties: { region: string, panel: string, port: string },
+              required: ["region", "port"],
+              additionalProperties: false,
+            },
+            { type: "null" },
+          ],
+        },
+      },
+    },
+    required: ["region"],
   },
   createLiveView: {
     properties: { view: liveViewSchema, scope: string, at: point, as: string },
@@ -1116,7 +1156,7 @@ export function assistantCapabilities() {
       answer:
         "setAnswer writes the document's answer page: question, answer text with {row reference} where a live value belongs, decisions, assumptions, checks and cautions. Rows accept IDs, $aliases and @names. It holds no numbers of its own except options and slider ends, which use the row's own unit. inspect_canvas with answer:true returns the page with each check's state and margin, and for each decision and assumption the values that work. answer:null removes the page.",
       pythonModel:
-        'To show a Python function on the canvas, save NAME.py in the models folder the user chose (Insert, Python model). Describe it in its signature: def evaluate(load: "A" = 65, width: "mm [40, 140]" = 84) -> {"temp": "°C <= 95"}. Every input needs a number default; [low, high] marks what the solver may choose. Then use addPythonModel with model (the path in that folder without .py), declaration and optional at, scope and as. The CLI prints the declaration as source with check-model NAME.py, without running it. Declaration: {manifoldModel:1,name,python:{file,function},inputs:{name:{value,unit?,role?,range?}},gates:[{output,max?,min?,unit?}],corners?:{id:{label?,inputs}}}. State each judgement call as its own input, so the user can change it. The edit adds input rows, a block, result rows, limits and corners in one Undo step. An input whose name already exists connects to that row. Results stay unresolved until the user presses Run on the block; you cannot run it or approve it. After that the function is live: equations, plots, studies and the solver work through it. It asks again when the code changes. Keep one call under about 25 ms, or it only reruns after edits. Results that are not single numbers are shown on the block: a dict of equal columns or (x, y) as lines, a 2-D list as a map, a matplotlib figure as an image. A slow function may accept progress=None and call progress(fraction). When you change the file, the user sees the changed lines before approving, so keep each change small. Read results with liveView:{id,panel:"python-1"}. For files, once the user approves the code, study and ci-check accept --models FOLDER --allow-execution, and external FILE stores results.',
+        'To show a Python function on the canvas, save NAME.py in the models folder the user chose (Insert, Python model). Describe it in its signature: def evaluate(load: "A" = 65, width: "mm [40, 140]" = 84, profile: "data" = None) -> {"temp": "°C <= 95", "trace": "data"}. Scalar inputs need numeric defaults; [low, high] marks what the solver may choose. Parameters or return entries annotated "data" (with default None/{}/[]) declare structured/array data ports that pass between Python blocks by handle. Then use addPythonModel with model (path without .py), declaration and optional prefix (to instantiate multiple copies without name collisions), title, bindings ({port: rowId|$alias|symbol}), dataBindings ({port: {region, panel?, port}}), at, scope and as. Use rebindPythonModel to rewire scalar or data ports on an existing block, and inspect_canvas with pythonModels:true to discover blocks, ports and wiring. The CLI prints the declaration with check-model NAME.py, without running it. State each judgement call as its own input, so the user can change it. Chained blocks run in topological order across corners, live dragging, maps and the solver once approved by the user; you cannot run it or approve it. Keep one call under about 25 ms, or it only reruns after edits. Non-scalar results also plot on the block: a dict of equal columns or (x, y) as lines, a 2-D list as a map, a matplotlib figure as an image. A slow function may accept progress=None and call progress(fraction). Read results with liveView:{id,panel:"python-1"}. For files, once the user approves the code, study and ci-check accept --models FOLDER --allow-execution, and external FILE stores results.',
       goal: "Use inspect_canvas with goal:{plot} for a live plot's primary input, output, bounds, units, currentChecks and paged samples. All coordinates are base values. Convert a displayed value using base = displayed * scale + offset for that axis. Add target (output) and optionally near (input) for paged numerical solutions nearest to near or currentX first. Each solution includes x, y and assignment text. Check previewChecks for the nearest solution or change near to inspect another branch. No match or a gap is not proof of infeasibility. applyGoal takes plot, target and the selected solution x as near. It solves again against the staged worksheet and changes the active design input through the ordinary edit workflow. Use saveScenario with the solution text to retain an alternative instead.",
       investigations: {
         saved:

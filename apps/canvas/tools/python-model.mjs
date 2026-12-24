@@ -48,9 +48,19 @@ export async function modelDigest(file, functionName) {
   return digest.digest("hex");
 }
 
+const ARTIFACT_HANDLE = /^art:[0-9a-f]{16}$/;
+
 /** Models that saved canvas blocks may use, from one folder the user named. */
 export function pythonModelFolder(folder, options = {}) {
   const open = new Map();
+  const artifacts = new Map();
+  const putArtifact = (payload) => {
+    const raw = JSON.stringify(payload);
+    const handle =
+      "art:" + createHash("sha256").update(raw).digest("hex").slice(0, 16);
+    artifacts.set(handle, payload);
+    return handle;
+  };
   return {
     async model({ model, file, function: functionName }) {
       const root = await realpath(resolve(folder));
@@ -76,7 +86,30 @@ export function pythonModelFolder(folder, options = {}) {
             file: path,
             functionName,
           });
-          return (await entry.running).evaluate(calls);
+          const resolvedCalls = calls.map((call) => {
+            if (!call.dataInputs) return call;
+            const dataInputs = {};
+            for (const [port, value] of Object.entries(call.dataInputs)) {
+              if (typeof value === "string" && ARTIFACT_HANDLE.test(value)) {
+                if (!artifacts.has(value))
+                  throw Error(
+                    `Upstream data for "${port}" is not cached; rerun the upstream block.`,
+                  );
+                dataInputs[port] = artifacts.get(value);
+              } else {
+                dataInputs[port] = value;
+              }
+            }
+            return { ...call, dataInputs };
+          });
+          const results = await (await entry.running).evaluate(resolvedCalls);
+          return results.map((item) => {
+            if (!item || !item.dataOutputs) return item;
+            const handles = {};
+            for (const [port, payload] of Object.entries(item.dataOutputs))
+              handles[port] = putArtifact(payload);
+            return { ...item, dataOutputs: handles };
+          });
         },
       };
     },

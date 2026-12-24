@@ -206,7 +206,7 @@ try {
   setLiveModelHost(() => ({
     version: "1",
     run: (calls) =>
-      calls.map(({ load }) =>
+      calls.map(({ inputs: { load } }) =>
         load > 5
           ? { error: "ValueError: outside the table" }
           : { outputs: { stress: 10 * load }, tracked: {} },
@@ -232,7 +232,10 @@ try {
   setLiveModelHost(() => ({
     version: "2",
     run: (calls) =>
-      calls.map(({ load }) => ({ outputs: { stress: load }, tracked: {} })),
+      calls.map(({ inputs: { load } }) => ({
+        outputs: { stress: load },
+        tracked: {},
+      })),
   }));
   batched(() => project(partial.state));
   assert.equal(valueOf(partial, fragile.outputs.stress), 2);
@@ -283,7 +286,10 @@ try {
       version: "fit",
       approximate: true,
       run: (calls) =>
-        calls.map(({ load }) => ({ outputs: { stress: load }, tracked: {} })),
+        calls.map(({ inputs: { load } }) => ({
+          outputs: { stress: load },
+          tracked: {},
+        })),
     }));
     const { gates } = runUnifiedStudy(partial.state, { gates: true }).gates;
     assert.deepEqual(

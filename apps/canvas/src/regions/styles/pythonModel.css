@@ -62,6 +62,40 @@
   grid-template-columns: 1fr 1fr;
   column-gap: 20px;
 }
+.pm-data-ports {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 2px;
+  border-top: 1px dashed var(--canvas-border);
+  color: var(--canvas-muted);
+}
+.pm-wire {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--canvas-border);
+  border-radius: 8px;
+  background: var(--canvas-surface-soft);
+}
+.pm-wire-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--canvas-muted);
+  & select {
+    max-width: 62%;
+    padding: 3px 6px;
+    border: 1px solid var(--canvas-border);
+    border-radius: 5px;
+    background: var(--canvas-bg);
+    color: var(--canvas-text);
+    font: inherit;
+  }
+}
 .pm-row {
   display: flex;
   align-items: baseline;

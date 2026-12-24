@@ -36,14 +36,19 @@ export function openLiveModels(folder, options = {}) {
         const found = ask({ node: target });
         known.set(key, {
           version: found.sha256 ?? "unavailable",
-          run(inputs) {
+          run(calls) {
             // The reason reaches every check that needed this model.
-            if (found.error) return inputs.map(() => ({ error: found.error }));
+            if (found.error) return calls.map(() => ({ error: found.error }));
             const reply = ask({
               node: target,
-              calls: inputs.map((i) => ({ inputs: i, factors: {} })),
+              calls: calls.map((c) => ({
+                inputs: c.inputs,
+                factors: {},
+                ...(c.dataInputs ? { dataInputs: c.dataInputs } : {}),
+                ...(c.dataOutputs ? { dataOutputs: c.dataOutputs } : {}),
+              })),
             });
-            return reply.results ?? inputs.map(() => ({ error: reply.error }));
+            return reply.results ?? calls.map(() => ({ error: reply.error }));
           },
         });
       }

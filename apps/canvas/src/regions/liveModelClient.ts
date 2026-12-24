@@ -2,7 +2,11 @@
  * for its background workers. Only fast models are offered here. */
 import type { ModelCallResult } from "./declaredModel.ts";
 import { evaluateFit, type Fit } from "./modelApproximation.ts";
-import { setLiveModelHost, type LiveModel } from "./liveModels.ts";
+import {
+  setLiveModelHost,
+  type LiveModel,
+  type LiveModelCall,
+} from "./liveModels.ts";
 
 /** Model name -> approved version of its code, or a stand-in fitted to its runs. */
 export type LiveApprovals = Readonly<Record<string, string | Fit>>;
@@ -17,7 +21,7 @@ let onFailure: ((model: string, status: number) => void) | undefined;
 function request(
   model: string,
   sha256: string,
-  calls: readonly Readonly<Record<string, number>>[],
+  calls: readonly LiveModelCall[],
 ): ModelCallResult[] {
   const http = new XMLHttpRequest();
   http.open("POST", EVALUATE, false);
@@ -26,7 +30,12 @@ function request(
     JSON.stringify({
       model,
       sha256,
-      calls: calls.map((inputs) => ({ inputs, factors: {} })),
+      calls: calls.map((call) => ({
+        inputs: call.inputs,
+        factors: {},
+        ...(call.dataInputs ? { dataInputs: call.dataInputs } : {}),
+        ...(call.dataOutputs ? { dataOutputs: call.dataOutputs } : {}),
+      })),
       allowExecution: true,
       timeoutMs: TIMEOUT_MS,
     }),
@@ -58,7 +67,8 @@ export function setLiveApprovals(
         ? {
             version: `fit ${sha256.points.length}`,
             approximate: true,
-            run: (calls) => calls.map((inputs) => evaluateFit(sha256, inputs)),
+            run: (calls) =>
+              calls.map((call) => evaluateFit(sha256, call.inputs)),
           }
         : {
             version: sha256,

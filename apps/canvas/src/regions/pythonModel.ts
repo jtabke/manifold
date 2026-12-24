@@ -21,25 +21,33 @@ import {
   pythonModelNode,
   toModel,
   written,
+  type PythonDataBinding,
 } from "./pythonModelUnits.ts";
 import { responseQuantity } from "./responsePlot.ts";
-import { project } from "./worksheetProjection.ts";
+import {
+  ancestors,
+  inspectExternalNodeProjection,
+  project,
+} from "./worksheetProjection.ts";
 
 export {
   PYTHON_MODEL_ADAPTER,
   pythonModelNode,
+  type PythonDataBinding,
   type PythonModelNode,
 } from "./pythonModelUnits.ts";
 
 const VERSION = "1";
 /** Folder-relative name of the declaration, without `.model.json`. */
 const MODEL_ID = /^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9 _./:-]{0,199}$/;
+const PREFIX = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
 
 export type AddPythonModelResult = {
   /** The block. */
   view: string;
   inputs: Record<string, string>;
   outputs: Record<string, string>;
+  dataBindings?: Record<string, PythonDataBinding>;
   checks: string[];
   corners: string[];
 };
@@ -49,20 +57,174 @@ const rowHeight = (text: string) => (text.includes("/") ? 82 : 58);
 const COLUMN = { card: 300, results: 760 };
 export const PYTHON_MODEL_WIDTH = 1010;
 
+/** All Python blocks currently on the page, with their panel IDs and declared data outputs. */
+function pythonBlocksOnPage(page: Page) {
+  return page.regions.flatMap((r) =>
+    (r.liveView?.panels ?? []).flatMap((panel) => {
+      if (panel.kind !== "external") return [];
+      const node = pythonModelNode(panel.external);
+      return node
+        ? [{ region: r.id, panel: panel.id, spec: panel.external, node }]
+        : [];
+    }),
+  );
+}
+
+/** Pick an automatic instance prefix when inserting a duplicate model from the UI. */
+export function nextPythonPrefix(
+  page: Page,
+  declaration: ModelDeclaration,
+): string | undefined {
+  const p = project(page);
+  const existing = new Set<string>();
+  for (const s of p.statements.values())
+    if (s.relation === "=" && !s.anonymous) existing.add(s.name);
+  const outputNames = new Set([
+    ...(declaration.outputs ?? []).map((o) => o.name),
+    ...declaration.gates.map((g) => g.output),
+  ]);
+  if (![...outputNames].some((name) => existing.has(name))) return undefined;
+  const stem =
+    declaration.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .replace(/^[0-9]/, "m$&")
+      .slice(0, 14) || "m";
+  for (let n = 2; n < 100; n++) {
+    const candidate = `${stem}_${n}`;
+    if (
+      ![...outputNames].some((name) => existing.has(`${candidate}_${name}`)) &&
+      !declaration.inputs.some((i) => existing.has(`${candidate}_${i.name}`))
+    )
+      return candidate;
+  }
+  return undefined;
+}
+
+/** Dimension of a row, even if it belongs to an uncomputed Python block output. */
+function rowQuantity(
+  page: Page,
+  projection: ReturnType<typeof project>,
+  id: string,
+): Quantity | undefined {
+  const q = responseQuantity(projection, id);
+  if (q) return q;
+  for (const block of pythonBlocksOnPage(page)) {
+    for (const [port, outId] of Object.entries(block.spec.outputBindings)) {
+      if (outId === id) return wantedQuantity(block.node.units[port] ?? "");
+    }
+  }
+  return undefined;
+}
+
+function resolveBindingTarget(
+  page: Page,
+  projection: ReturnType<typeof project>,
+  ref: string,
+  portName: string,
+  unit: string,
+): { id: string; name: string } {
+  const byId = projection.statements.get(ref);
+  let id: string | undefined;
+  let name: string | undefined;
+  if (byId && byId.relation === "=" && !byId.anonymous) {
+    id = ref;
+    name = byId.name;
+  } else {
+    const matches = projection.sources[ref] ?? [];
+    if (matches.length === 1) {
+      id = matches[0];
+      name = ref;
+    } else if (matches.length > 1) {
+      throw Error(
+        `Multiple rows define "${ref}". Bind "${portName}" by row ID instead.`,
+      );
+    }
+  }
+  if (!id || !name)
+    throw Error(`Unknown target "${ref}" for input "${portName}".`);
+  const region = page.regions.find((r) => r.id === id);
+  if (!region || region.data || region.liveView)
+    throw Error(`Input "${portName}" must bind to an equation or value row.`);
+  const q = rowQuantity(page, projection, id);
+  const wanted = wantedQuantity(unit);
+  if (
+    q &&
+    (!same(q.dimension, wanted.dimension) || !!q.absolute !== !!wanted.absolute)
+  )
+    throw Error(
+      `Cannot bind "${portName}" (${unit || "plain number"}) to "${name}" because their units do not match.`,
+    );
+  return { id, name };
+}
+
+function resolveDataBindingTarget(
+  page: Page,
+  target: { region: string; panel?: string; port: string },
+  inputPort: string,
+): PythonDataBinding {
+  const blocks = pythonBlocksOnPage(page).filter(
+    (b) =>
+      b.region === target.region && (!target.panel || b.panel === target.panel),
+  );
+  if (!blocks.length)
+    throw Error(
+      `Unknown upstream Python block "${target.region}" for data input "${inputPort}".`,
+    );
+  if (blocks.length > 1)
+    throw Error(
+      `Specify a panel ID for upstream block "${target.region}" on data input "${inputPort}".`,
+    );
+  const block = blocks[0];
+  if (!block.node.dataOutputs?.includes(target.port))
+    throw Error(
+      `Upstream block "${block.node.model}" does not declare data output "${target.port}".`,
+    );
+  return { region: block.region, panel: block.panel, port: target.port };
+}
+
 /** Add a block with its input rows, result rows, limits and corners. An input whose
- * name already exists on the canvas is connected to that row. Never runs code. */
+ * name already exists on the canvas (or is explicitly wired in `bindings`) is connected
+ * to that row. Pass `prefix` to create a namespaced instance alongside an existing one.
+ * Never runs code. */
 export function addPythonModel(
   session: RegionSession,
   request: {
     model: string;
     declaration: ModelDeclaration;
+    prefix?: string;
+    title?: string;
+    /** Explicit scalar input wiring: portName -> worksheet region ID or symbol name. */
+    bindings?: Readonly<Record<string, string>>;
+    /** Explicit non-scalar data input wiring: portName -> upstream Python block port. */
+    dataBindings?: Readonly<
+      Record<string, { region: string; panel?: string; port: string }>
+    >;
     at?: Point;
     scope?: string;
   },
 ): AddPythonModelResult {
-  const { declaration, scope } = request;
+  const { declaration, scope, bindings, dataBindings } = request;
   if (!MODEL_ID.test(request.model))
     throw Error("Name a model from the models folder, such as inverter.");
+  const prefix = request.prefix?.trim() || undefined;
+  if (prefix !== undefined && !PREFIX.test(prefix))
+    throw Error(
+      'Prefix must be an identifier such as "left" or "stage2" (letters, digits, underscore).',
+    );
+  const declaredInputs = new Set(declaration.inputs.map((i) => i.name));
+  for (const port of Object.keys(bindings ?? {}))
+    if (!declaredInputs.has(port))
+      throw Error(`Unknown input port "${port}" for model "${request.model}".`);
+  const declaredDataInputs = new Set(declaration.dataInputs ?? []);
+  for (const port of Object.keys(dataBindings ?? {}))
+    if (!declaredDataInputs.has(port))
+      throw Error(
+        `Unknown data input port "${port}" for model "${request.model}".`,
+      );
+  const scoped = (name: string) => (prefix ? `${prefix}_${name}` : name);
+
   return session.atomic((staged) => {
     const page = staged.state;
     const at = request.at ?? {
@@ -87,10 +249,28 @@ export function addPythonModel(
     };
 
     const inputs: Record<string, string> = {};
+    const inputNames: Record<string, string> = {};
+    const wiredComputed = new Set<string>();
     for (const input of declaration.inputs) {
-      const shared = existing.get(input.name);
+      const explicit = bindings?.[input.name];
+      if (explicit !== undefined) {
+        const target = resolveBindingTarget(
+          page,
+          before,
+          explicit,
+          input.name,
+          input.unit,
+        );
+        inputs[input.name] = target.id;
+        inputNames[input.name] = target.name;
+        if (before.kinds[target.id] !== "quantity")
+          wiredComputed.add(input.name);
+        continue;
+      }
+      const sym = scoped(input.name);
+      const shared = existing.get(sym);
       if (shared) {
-        const q = responseQuantity(before, shared);
+        const q = rowQuantity(page, before, shared);
         const wanted = wantedQuantity(input.unit);
         if (
           !q ||
@@ -98,16 +278,16 @@ export function addPythonModel(
           !!q.absolute !== !!wanted.absolute
         )
           throw Error(
-            `This canvas already has "${input.name}" with other units. Rename one of them.`,
+            `This canvas already has "${sym}" with other units. Rename one of them.`,
           );
         inputs[input.name] = shared;
+        inputNames[input.name] = sym;
+        if (before.kinds[shared] !== "quantity") wiredComputed.add(input.name);
         continue;
       }
-      const id = row(
-        `${input.name} = ${written(input.value, input.unit)}`,
-        "inputs",
-      );
+      const id = row(`${sym} = ${written(input.value, input.unit)}`, "inputs");
       inputs[input.name] = id;
+      inputNames[input.name] = sym;
       if (input.role || input.low !== undefined)
         staged.setQuantitySpec(id, {
           ...(input.role ? { role: input.role } : {}),
@@ -118,6 +298,30 @@ export function addPythonModel(
               }
             : {}),
         });
+    }
+
+    const resolvedDataBindings: Record<string, PythonDataBinding> = {};
+    const existingBlocks = pythonBlocksOnPage(page);
+    for (const port of declaration.dataInputs ?? []) {
+      const explicit = dataBindings?.[port];
+      if (explicit) {
+        resolvedDataBindings[port] = resolveDataBindingTarget(
+          page,
+          explicit,
+          port,
+        );
+      } else {
+        const providers = existingBlocks.filter((b) =>
+          b.node.dataOutputs?.includes(port),
+        );
+        if (providers.length === 1) {
+          resolvedDataBindings[port] = {
+            region: providers[0].region,
+            panel: providers[0].panel,
+            port,
+          };
+        }
+      }
     }
 
     const outputs: Record<string, string> = {};
@@ -135,13 +339,14 @@ export function addPythonModel(
       if (Object.hasOwn(inputs, gate.output))
         throw Error(`"${gate.output}" is both an input and a result.`);
       if (!outputs[gate.output]) {
-        if (existing.has(gate.output))
+        const sym = scoped(gate.output);
+        if (existing.has(sym))
           throw Error(
-            `This canvas already has "${gate.output}". Rename it, or use a new canvas.`,
+            `This canvas already has "${sym}". Rename it, or use a new canvas.`,
           );
         // The block sets this row; the zero only states its units.
         outputs[gate.output] = row(
-          `${gate.output} = ${written(0, gate.unit)}`,
+          `${sym} = ${written(0, gate.unit)}`,
           "results",
         );
         units[gate.output] = gate.unit;
@@ -151,45 +356,57 @@ export function addPythonModel(
     for (const gate of declaration.gates)
       checks.push(
         row(
-          `${gate.output} ${gate.kind === "max" ? "<=" : ">="} ${written(gate.limit, gate.unit)}`,
+          `${scoped(gate.output)} ${gate.kind === "max" ? "<=" : ">="} ${written(gate.limit, gate.unit)}`,
           "results",
         ),
       );
 
-    const corners = declaration.corners.map((corner) => {
+    const title =
+      request.title?.trim() ||
+      (prefix ? `${declaration.name} (${prefix})` : declaration.name);
+    const corners = declaration.corners.flatMap((corner) => {
+      const overrides = Object.entries(corner.inputs)
+        .filter(([name]) => !wiredComputed.has(name))
+        .map(([name, value]) => ({
+          region: inputs[name],
+          text: `${inputNames[name]} = ${written(value, units[name])}`,
+        }));
+      if (!overrides.length) return [];
       const taken = new Set(
         staged.state.contexts.map((c) => c.label.trim().toLowerCase()),
       );
       const label = taken.has(corner.label.toLowerCase())
-        ? `${corner.label} (${declaration.name})`.slice(0, 80)
+        ? `${corner.label} (${title})`.slice(0, 80)
         : corner.label;
-      staged.saveScenario(
-        label,
-        Object.entries(corner.inputs).map(([name, value]) => ({
-          region: inputs[name],
-          text: `${name} = ${written(value, units[name])}`,
-        })),
-        { inherit: true },
-      );
-      return label;
+      staged.saveScenario(label, overrides, { inherit: true });
+      return [label];
     });
 
+    const dataInputsList = declaration.dataInputs?.length
+      ? [...declaration.dataInputs]
+      : undefined;
+    const dataOutputsList = declaration.dataOutputs?.length
+      ? [...declaration.dataOutputs]
+      : undefined;
     const view = staged.createLiveView(
       {
-        title: declaration.name,
+        title,
         width: 420,
         height: Math.min(
           640,
           400 +
             22 *
-              (Math.ceil(declaration.inputs.length / 2) +
-                Object.keys(outputs).length),
+              (Math.ceil(
+                (declaration.inputs.length + (dataInputsList?.length ?? 0)) / 2,
+              ) +
+                Object.keys(outputs).length +
+                (dataOutputsList?.length ?? 0)),
         ),
         columns: 1,
         panels: [
           {
             id: "python-1",
-            title: declaration.name,
+            title,
             kind: "external",
             external: {
               adapterId: PYTHON_MODEL_ADAPTER,
@@ -201,6 +418,12 @@ export function addPythonModel(
                 file: declaration.file,
                 function: declaration.function,
                 units,
+                ...(prefix ? { prefix } : {}),
+                ...(dataInputsList ? { dataInputs: dataInputsList } : {}),
+                ...(dataOutputsList ? { dataOutputs: dataOutputsList } : {}),
+                ...(Object.keys(resolvedDataBindings).length
+                  ? { dataBindings: resolvedDataBindings }
+                  : {}),
               },
             },
           },
@@ -209,7 +432,158 @@ export function addPythonModel(
       { x: at.x + COLUMN.card, y: at.y },
       scope,
     );
-    return { view, inputs, outputs, checks, corners };
+    return {
+      view,
+      inputs,
+      outputs,
+      ...(Object.keys(resolvedDataBindings).length
+        ? { dataBindings: resolvedDataBindings }
+        : {}),
+      checks,
+      corners,
+    };
+  });
+}
+
+/** Rewire scalar and/or data input ports of an existing Python block atomically,
+ * checking units and rejecting feedback cycles. */
+export function rebindPythonModel(
+  session: RegionSession,
+  request: {
+    region: string;
+    panel?: string;
+    bindings?: Readonly<Record<string, string>>;
+    dataBindings?: Readonly<
+      Record<string, { region: string; panel?: string; port: string } | null>
+    >;
+  },
+): {
+  region: string;
+  panel: string;
+  inputBindings: Record<string, string>;
+  dataBindings: Record<string, PythonDataBinding>;
+} {
+  return session.atomic((staged) => {
+    const page = staged.state;
+    const region = page.regions.find((r) => r.id === request.region);
+    if (!region?.liveView)
+      throw Error(`Unknown Python model block "${request.region}".`);
+    const panels = region.liveView.panels.filter(
+      (p) =>
+        p.kind === "external" &&
+        p.external.adapterId === PYTHON_MODEL_ADAPTER &&
+        (!request.panel || p.id === request.panel),
+    );
+    if (!panels.length)
+      throw Error(`Region "${request.region}" has no matching Python block.`);
+    if (panels.length > 1)
+      throw Error(
+        `Specify panel ID for region "${request.region}" with multiple Python blocks.`,
+      );
+    const panel = panels[0];
+    if (panel.kind !== "external") throw Error("Expected an external panel.");
+    const spec = panel.external;
+    const node = pythonModelNode(spec)!;
+    const p = project(page);
+
+    const nextInputBindings = { ...spec.inputBindings };
+    const ownOutputs = new Set(Object.values(spec.outputBindings));
+    for (const [port, ref] of Object.entries(request.bindings ?? {})) {
+      if (!Object.hasOwn(spec.inputBindings, port))
+        throw Error(
+          `Unknown input port "${port}" on Python block "${node.model}".`,
+        );
+      const target = resolveBindingTarget(
+        page,
+        p,
+        ref,
+        port,
+        node.units[port] ?? "",
+      );
+      if (
+        ownOutputs.has(target.id) ||
+        [...ancestors(p, target.id)].some((a) => ownOutputs.has(a))
+      )
+        throw Error(
+          `Binding "${port}" to "${target.name}" would create a cycle through "${node.model}".`,
+        );
+      nextInputBindings[port] = target.id;
+    }
+
+    const nextDataBindings: Record<string, PythonDataBinding> = {
+      ...(node.dataBindings ?? {}),
+    };
+    const allowedDataInputs = new Set(node.dataInputs ?? []);
+    const allBlocks = pythonBlocksOnPage(page);
+    const reachesSelf = (startKey: string): boolean => {
+      const targetKey = `${region.id}:${panel.id}`;
+      const seen = new Set<string>();
+      const queue = [startKey];
+      while (queue.length) {
+        const cur = queue.shift()!;
+        if (cur === targetKey) return true;
+        if (seen.has(cur)) continue;
+        seen.add(cur);
+        const block = allBlocks.find((b) => `${b.region}:${b.panel}` === cur);
+        if (!block) continue;
+        for (const dep of Object.values(block.node.dataBindings ?? {}))
+          queue.push(`${dep.region}:${dep.panel}`);
+        for (const inId of Object.values(block.spec.inputBindings)) {
+          const upstreamIds = new Set([inId, ...ancestors(p, inId)]);
+          for (const other of allBlocks) {
+            if (
+              Object.values(other.spec.outputBindings).some((id) =>
+                upstreamIds.has(id),
+              )
+            )
+              queue.push(`${other.region}:${other.panel}`);
+          }
+        }
+      }
+      return false;
+    };
+    for (const [port, target] of Object.entries(request.dataBindings ?? {})) {
+      if (!allowedDataInputs.has(port))
+        throw Error(
+          `Unknown data input port "${port}" on Python block "${node.model}".`,
+        );
+      if (target === null) {
+        delete nextDataBindings[port];
+        continue;
+      }
+      const resolved = resolveDataBindingTarget(page, target, port);
+      if (reachesSelf(`${resolved.region}:${resolved.panel}`))
+        throw Error(
+          `Binding data input "${port}" to "${resolved.region}.${resolved.port}" would create a cycle.`,
+        );
+      nextDataBindings[port] = resolved;
+    }
+
+    const nextOptions: Record<string, unknown> = { ...(spec.options ?? {}) };
+    if (Object.keys(nextDataBindings).length)
+      nextOptions.dataBindings = nextDataBindings;
+    else delete nextOptions.dataBindings;
+
+    const { cachedReceipt: _, otherReceipts: __, ...restSpec } = spec;
+    const nextSpec: ExternalComputeNodeSpec = {
+      ...restSpec,
+      inputBindings: nextInputBindings,
+      options: nextOptions,
+    };
+    staged.setLiveView(region.id, {
+      ...region.liveView,
+      panels: region.liveView.panels.map((item) =>
+        item.id === panel.id && item.kind === "external"
+          ? { ...item, external: nextSpec }
+          : item,
+      ),
+    });
+    return {
+      region: region.id,
+      panel: panel.id,
+      inputBindings: nextInputBindings,
+      dataBindings: nextDataBindings,
+    };
   });
 }
 
@@ -223,17 +597,30 @@ function wantedQuantity(unit: string): Quantity {
 
 /** Run a block's function once, converting units both ways. */
 export async function runPythonModelNode(
-  request: Pick<ExternalComputeRequest, "adapterId" | "options" | "inputs">,
+  request: Pick<
+    ExternalComputeRequest,
+    "adapterId" | "options" | "inputs" | "dataInputs"
+  >,
   sha256: string,
   host: ModelHost,
   outputs: readonly string[],
 ): Promise<ExternalNodeResult> {
-  const { units } = pythonModelNode(request)!;
+  const node = pythonModelNode(request)!;
+  const { units, dataOutputs } = node;
   const started = Date.now();
   const inputs: Record<string, number> = {};
   for (const [name, q] of Object.entries(request.inputs))
     inputs[name] = toModel((q as Quantity).value, units[name] ?? "");
-  const [result] = await host([{ inputs, factors: {} }]);
+  const [result] = await host([
+    {
+      inputs,
+      factors: {},
+      ...(request.dataInputs && Object.keys(request.dataInputs).length
+        ? { dataInputs: request.dataInputs }
+        : {}),
+      ...(dataOutputs?.length ? { dataOutputs } : {}),
+    },
+  ]);
   const base = {
     adapterDigest: sha256,
     executedAt: new Date().toISOString(),
@@ -253,6 +640,17 @@ export async function runPythonModelNode(
         `The function did not return a finite ${missing.map((m) => `"${m}"`).join(", ")}.`,
       ],
     };
+  const missingData = (dataOutputs ?? []).filter(
+    (name) => !result.dataOutputs?.[name],
+  );
+  if (missingData.length)
+    return {
+      ...base,
+      status: "error",
+      diagnostics: [
+        `The function did not return data output ${missingData.map((m) => `"${m}"`).join(", ")}.`,
+      ],
+    };
   return {
     ...base,
     status: "ok",
@@ -262,6 +660,9 @@ export async function runPythonModelNode(
         fromModel(result.outputs[name], units[name] ?? ""),
       ]),
     ),
+    ...(result.dataOutputs && Object.keys(result.dataOutputs).length
+      ? { dataOutputs: result.dataOutputs }
+      : {}),
   };
 }
 
@@ -391,6 +792,65 @@ export function modelInputs(
       toModel(si, units[name] ?? ""),
     ]),
   );
+}
+
+/** Resolved upstream data handles for a block's wired data inputs, if all are ready. */
+export function modelDataInputs(
+  page: Page,
+  spec: ExternalComputeNodeSpec,
+): Record<string, string> | undefined {
+  const p = project(page);
+  const inspected = inspectExternalNodeProjection(p, spec);
+  if (inspected.missingInputs.length) return undefined;
+  return Object.keys(inspected.resolvedDataInputs).length
+    ? inspected.resolvedDataInputs
+    : undefined;
+}
+
+/** Inspect all Python model blocks on the page, including ports, data bindings and state. */
+export function inspectPythonModels(page: Page) {
+  const p = project(page);
+  return pythonBlocksOnPage(page).map(({ region, panel, spec, node }) => {
+    const view = page.regions.find((r) => r.id === region)?.liveView;
+    const panelObj = view?.panels.find((item) => item.id === panel);
+    const status = evaluateExternalNodeStatus(page, spec, p);
+    return {
+      region,
+      panel,
+      title: panelObj?.title ?? view?.title ?? node.model,
+      model: node.model,
+      file: node.file,
+      function: node.function,
+      ...(node.prefix ? { prefix: node.prefix } : {}),
+      state: status.state,
+      missingInputs: [...status.missingInputs],
+      inputBindings: Object.fromEntries(
+        Object.entries(spec.inputBindings).map(([port, id]) => [
+          port,
+          {
+            region: id,
+            name: p.statements.get(id)?.name ?? port,
+            unit: node.units[port] ?? "",
+          },
+        ]),
+      ),
+      outputBindings: Object.fromEntries(
+        Object.entries(spec.outputBindings).map(([port, id]) => [
+          port,
+          {
+            region: id,
+            name: p.statements.get(id)?.name ?? port,
+            unit: node.units[port] ?? "",
+          },
+        ]),
+      ),
+      ...(node.dataInputs?.length ? { dataInputs: [...node.dataInputs] } : {}),
+      ...(node.dataOutputs?.length
+        ? { dataOutputs: [...node.dataOutputs] }
+        : {}),
+      ...(node.dataBindings ? { dataBindings: { ...node.dataBindings } } : {}),
+    };
+  });
 }
 
 /** Where an approximation should hold: every stated range, and every value that an

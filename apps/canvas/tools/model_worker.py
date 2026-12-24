@@ -43,6 +43,25 @@ def _number(name: str, value: Any) -> float:
 MAX_SHOWN_VALUES = 100_000
 MAX_LINE_POINTS = 1000
 MAX_IMAGE_BYTES = 4_000_000
+MAX_DATA_BYTES = 2_000_000
+
+
+def _plain_data(value: Any) -> Any:
+    """Convert numpy/pandas/nested structures into bounded JSON-safe Python data."""
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, (int, float)):
+        return value if math.isfinite(value) else None
+    if hasattr(value, "to_dict") and hasattr(value, "columns"):
+        return _plain_data(value.to_dict("list"))
+    if hasattr(value, "tolist"):
+        return _plain_data(value.tolist())
+    if isinstance(value, dict):
+        return {str(k): _plain_data(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_data(v) for v in value]
+    number = _number("a data value", value)
+    return number if math.isfinite(number) else None
 
 
 def _is_shown(value: Any) -> bool:
@@ -132,6 +151,9 @@ def _evaluate(
 
     try:
         inputs = dict(call["inputs"])
+        data_inputs = call.get("dataInputs") or {}
+        if data_inputs:
+            inputs.update(data_inputs)
         if style == "named":
             returned = function(**inputs, **{h: helpers[h] for h in takes})
         else:
@@ -140,13 +162,28 @@ def _evaluate(
             raise TypeError(
                 f"the function returned {type(returned).__name__}, not a dict"
             )
-        outputs = {str(k): _number(str(k), v) for k, v in returned.items() if not _is_shown(v)}
+        wanted_data = set(call.get("dataOutputs") or ())
+        outputs = {
+            str(k): _number(str(k), v)
+            for k, v in returned.items()
+            if str(k) not in wanted_data and not _is_shown(v)
+        }
+        data_outputs: dict[str, Any] = {}
+        for name in wanted_data:
+            if name not in returned:
+                raise KeyError(f"missing data output {name!r}")
+            plain = _plain_data(returned[name])
+            encoded = json.dumps(plain, allow_nan=False, separators=(",", ":"))
+            if len(encoded.encode("utf-8")) > MAX_DATA_BYTES:
+                raise ValueError(f"data output {name!r} exceeds {MAX_DATA_BYTES} bytes")
+            data_outputs[name] = plain
     except Exception as exc:  # noqa: BLE001 - reported as an unresolved result
         return {"error": f"{type(exc).__name__}: {exc}"[:500]}
     # JSON has no NaN or infinity; a missing value reads as unresolved.
     return {
         "outputs": {k: v for k, v in outputs.items() if math.isfinite(v)},
         "tracked": {k: v for k, v in tracked.items() if math.isfinite(v)},
+        **({"dataOutputs": data_outputs} if data_outputs else {}),
         **(
             {"shown": {str(k): _shown(str(k), v) for k, v in returned.items() if _is_shown(v)}}
             if call.get("show")

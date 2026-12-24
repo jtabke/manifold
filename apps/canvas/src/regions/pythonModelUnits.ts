@@ -42,11 +42,21 @@ export const written = (value: number, unit: string) => {
   return `${value}${text ? ` ${text}` : ""}`;
 };
 
+export type PythonDataBinding = Readonly<{
+  region: string;
+  panel: string;
+  port: string;
+}>;
+
 export type PythonModelNode = Readonly<{
   model: string;
   file: string;
   function: string;
   units: Readonly<Record<string, string>>;
+  prefix?: string;
+  dataInputs?: readonly string[];
+  dataOutputs?: readonly string[];
+  dataBindings?: Readonly<Record<string, PythonDataBinding>>;
 }>;
 
 /** Identity and units stored in the block, or undefined for other nodes. */
@@ -56,6 +66,43 @@ export function pythonModelNode(
   if (spec.adapterId !== PYTHON_MODEL_ADAPTER) return undefined;
   const o = spec.options ?? {};
   const units = o.units;
+  const stringList = (v: unknown) =>
+    Array.isArray(v) && v.every((x) => typeof x === "string")
+      ? (v as readonly string[])
+      : undefined;
+  const rawDataBindings = o.dataBindings;
+  let dataBindings: Record<string, PythonDataBinding> | undefined;
+  if (
+    rawDataBindings &&
+    typeof rawDataBindings === "object" &&
+    !Array.isArray(rawDataBindings)
+  ) {
+    const entries: [string, PythonDataBinding][] = [];
+    for (const [k, v] of Object.entries(
+      rawDataBindings as Record<string, unknown>,
+    )) {
+      if (
+        v &&
+        typeof v === "object" &&
+        !Array.isArray(v) &&
+        typeof (v as Record<string, unknown>).region === "string" &&
+        typeof (v as Record<string, unknown>).panel === "string" &&
+        typeof (v as Record<string, unknown>).port === "string"
+      ) {
+        entries.push([
+          k,
+          {
+            region: (v as Record<string, string>).region,
+            panel: (v as Record<string, string>).panel,
+            port: (v as Record<string, string>).port,
+          },
+        ]);
+      }
+    }
+    if (entries.length) dataBindings = Object.fromEntries(entries);
+  }
+  const dataInputs = stringList(o.dataInputs);
+  const dataOutputs = stringList(o.dataOutputs);
   return {
     model: typeof o.model === "string" ? o.model : "",
     file: typeof o.file === "string" ? o.file : "",
@@ -64,6 +111,10 @@ export function pythonModelNode(
       units && typeof units === "object"
         ? (units as Record<string, string>)
         : {},
+    ...(typeof o.prefix === "string" && o.prefix ? { prefix: o.prefix } : {}),
+    ...(dataInputs?.length ? { dataInputs } : {}),
+    ...(dataOutputs?.length ? { dataOutputs } : {}),
+    ...(dataBindings ? { dataBindings } : {}),
   };
 }
 

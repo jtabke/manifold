@@ -50,7 +50,10 @@ export type ExternalNodeResult = Pick<
   | "elapsedMs"
   | "backend"
   | "substituted"
-> & { outputs?: Readonly<Record<string, unknown>> };
+> & {
+  outputs?: Readonly<Record<string, unknown>>;
+  dataOutputs?: Readonly<Record<string, string>>;
+};
 
 export type ExternalNodeRun = {
   region: string;
@@ -158,12 +161,38 @@ function executionOrder(page: Page, nodes: readonly ExternalNodeInfo[]) {
         upstream.add(id);
         for (const a of ancestors(p, id)) upstream.add(a);
       }
+      const spec = specOf(page, node);
+      const dataDeps = new Set<string>();
+      const rawDataBindings = spec.options?.dataBindings;
+      if (
+        rawDataBindings &&
+        typeof rawDataBindings === "object" &&
+        !Array.isArray(rawDataBindings)
+      ) {
+        for (const v of Object.values(
+          rawDataBindings as Record<string, unknown>,
+        )) {
+          if (
+            v &&
+            typeof v === "object" &&
+            typeof (v as Record<string, unknown>).region === "string" &&
+            typeof (v as Record<string, unknown>).panel === "string"
+          ) {
+            dataDeps.add(
+              `${(v as Record<string, string>).region}:${(v as Record<string, string>).panel}`,
+            );
+          }
+        }
+      }
       return [
         node,
         nodes.filter(
           (other) =>
             other !== node &&
-            Object.values(other.outputBindings).some((id) => upstream.has(id)),
+            (dataDeps.has(`${other.region}:${other.panel}`) ||
+              Object.values(other.outputBindings).some((id) =>
+                upstream.has(id),
+              )),
         ),
       ];
     }),
@@ -252,11 +281,37 @@ export async function executeExternalNodes(
         const q = responseQuantity(p, id)!;
         inputs[port] = { value: q.value, dimension: q.dimension };
       }
+      const dataInputs: Record<string, string> = {};
+      const rawDataBindings = spec.options?.dataBindings;
+      if (
+        rawDataBindings &&
+        typeof rawDataBindings === "object" &&
+        !Array.isArray(rawDataBindings)
+      ) {
+        for (const [port, ref] of Object.entries(
+          rawDataBindings as Record<string, unknown>,
+        )) {
+          if (
+            ref &&
+            typeof ref === "object" &&
+            typeof (ref as Record<string, unknown>).region === "string" &&
+            typeof (ref as Record<string, unknown>).panel === "string" &&
+            typeof (ref as Record<string, unknown>).port === "string"
+          ) {
+            const r = ref as Record<string, string>;
+            const handle = p.externalDataOutputs?.get(
+              `${r.region}:${r.panel}`,
+            )?.[r.port];
+            if (handle) dataInputs[port] = handle;
+          }
+        }
+      }
       const receipt = await execute(
         {
           adapterId: spec.adapterId,
           adapterVersion: spec.adapterVersion,
           inputs,
+          ...(Object.keys(dataInputs).length ? { dataInputs } : {}),
           ...(spec.options ? { options: spec.options } : {}),
         },
         Object.keys(spec.outputBindings),
@@ -270,6 +325,10 @@ export async function executeExternalNodes(
         if (typeof n === "number" && Number.isFinite(n))
           outputs[port] = Object.is(n, -0) ? 0 : n;
       }
+      const dataOutputs =
+        receipt.dataOutputs && Object.keys(receipt.dataOutputs).length
+          ? { ...receipt.dataOutputs }
+          : undefined;
       const identity = {
         ...(receipt.backend ? { backend: receipt.backend } : {}),
         ...(receipt.substituted ? { substituted: receipt.substituted } : {}),
@@ -289,6 +348,7 @@ export async function executeExternalNodes(
         requestKey: status.currentKey,
         adapterDigest: receipt.adapterDigest,
         outputs,
+        ...(dataOutputs ? { dataOutputs } : {}),
         executedAt: receipt.executedAt,
         elapsedMs: receipt.elapsedMs,
         ...identity,

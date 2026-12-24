@@ -204,7 +204,8 @@ export function createCanvasAssistant(
       }
       if (name === "inspect_canvas") {
         const snapshot = summarizeCanvas(session, args, inspect);
-        if ("answer" in snapshot) return freeze(snapshot);
+        if ("answer" in snapshot || "pythonModels" in snapshot)
+          return freeze(snapshot);
         const result = freeze({
           ...snapshot,
           references: [

@@ -10,6 +10,7 @@ This runs the user's own code with the user's own permissions. It is not a sandb
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import contextlib
 import hashlib
 import importlib.util
@@ -39,6 +40,8 @@ MAX_FILES = 2000
 MAX_DECLARATION_BYTES = 262_144
 MAX_CODE_BYTES = 16 * 1024 * 1024
 MAX_CALLS = 4096
+MAX_ARTIFACT_BYTES = 32 * 1024 * 1024
+ARTIFACT_HANDLE = re.compile(r"^art:[0-9a-f]{16}$")
 SKIPPED_FOLDERS = {"node_modules", "__pycache__", "venv", "site-packages"}
 
 
@@ -133,6 +136,33 @@ class PythonModels:
         self._lock = threading.Lock()
         self._busy: dict[str, threading.Lock] = {}
         self._running: dict[str, tuple[float, _Worker]] = {}
+        self._artifacts: OrderedDict[str, tuple[int, Any]] = OrderedDict()
+        self._artifact_bytes = 0
+
+    def _put_artifact(self, payload: Any) -> str:
+        raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(
+            "utf-8"
+        )
+        size = len(raw)
+        handle = "art:" + hashlib.sha256(raw).hexdigest()[:16]
+        with self._lock:
+            if handle in self._artifacts:
+                self._artifacts.move_to_end(handle)
+                return handle
+            while self._artifacts and self._artifact_bytes + size > MAX_ARTIFACT_BYTES:
+                _, (old_size, _) = self._artifacts.popitem(last=False)
+                self._artifact_bytes -= old_size
+            self._artifacts[handle] = (size, payload)
+            self._artifact_bytes += size
+        return handle
+
+    def _get_artifact(self, handle: str) -> tuple[bool, Any]:
+        with self._lock:
+            entry = self._artifacts.get(handle)
+            if entry is None:
+                return False, None
+            self._artifacts.move_to_end(handle)
+            return True, entry[1]
 
     def _inside(self, path: Path) -> Path:
         resolved = path.resolve()
@@ -346,10 +376,13 @@ class PythonModels:
         calls = body["calls"]
         if not isinstance(calls, list) or not 1 <= len(calls) <= MAX_CALLS:
             raise ModelError(f"Expected 1 to {MAX_CALLS} calls.")
-        for call in calls:
+        allowed_call_keys = {"inputs", "factors", "show", "dataInputs", "dataOutputs"}
+        prepared_calls: list[dict[str, Any]] = []
+        missing_errors: dict[int, str] = {}
+        for idx, call in enumerate(calls):
             if (
                 not isinstance(call, dict)
-                or not {"inputs", "factors"} <= set(call) <= {"inputs", "factors", "show"}
+                or not {"inputs", "factors"} <= set(call) <= allowed_call_keys
                 or call.get("show", True) is not True
             ):
                 raise ModelError("Each call needs inputs and factors.")
@@ -360,6 +393,39 @@ class PythonModels:
                     type(v) not in (int, float) for v in values.values()
                 ):
                     raise ModelError("Call values must be numbers.")
+            if "dataOutputs" in call:
+                outs = call["dataOutputs"]
+                if not isinstance(outs, list) or any(
+                    not isinstance(k, str) or not k.isidentifier() for k in outs
+                ):
+                    raise ModelError("dataOutputs must be a list of port names.")
+            resolved_data: dict[str, Any] = {}
+            if "dataInputs" in call:
+                d_in = call["dataInputs"]
+                if not isinstance(d_in, dict):
+                    raise ModelError("dataInputs must be an object.")
+                for port, value in d_in.items():
+                    if not isinstance(port, str) or not port.isidentifier():
+                        raise ModelError("dataInputs keys must be port names.")
+                    if isinstance(value, str) and ARTIFACT_HANDLE.fullmatch(value):
+                        ok, payload = self._get_artifact(value)
+                        if not ok:
+                            missing_errors[idx] = (
+                                f"Upstream data for '{port}' is not cached; rerun the upstream block."
+                            )
+                            break
+                        resolved_data[port] = payload
+                    else:
+                        resolved_data[port] = value
+            if idx not in missing_errors:
+                wire_call = {
+                    "inputs": call["inputs"],
+                    "factors": call["factors"],
+                    **({"show": True} if call.get("show") else {}),
+                    **({"dataInputs": resolved_data} if resolved_data else {}),
+                    **({"dataOutputs": call["dataOutputs"]} if call.get("dataOutputs") else {}),
+                }
+                prepared_calls.append((idx, wire_call))
         path = self._declarations().get(body["model"]) if isinstance(body["model"], str) else None
         if path is None:
             raise ModelError("This model is not in the models folder.", 404)
@@ -384,10 +450,25 @@ class PythonModels:
             started = time.perf_counter()
             self._running[body["model"]] = (started, loaded[1])
             try:
-                results = loaded[1].evaluate(calls, timeout_s)
+                raw_results = (
+                    loaded[1].evaluate([c for _, c in prepared_calls], timeout_s)
+                    if prepared_calls
+                    else []
+                )
             finally:
                 self._running.pop(body["model"], None)
             elapsed_ms = (time.perf_counter() - started) * 1000
+            results: list[Any] = [None] * len(calls)
+            for idx, message in missing_errors.items():
+                results[idx] = {"error": message}
+            for (idx, _), item in zip(prepared_calls, raw_results, strict=True):
+                if isinstance(item, dict) and "dataOutputs" in item:
+                    item = dict(item)
+                    item["dataOutputs"] = {
+                        port: self._put_artifact(payload)
+                        for port, payload in item["dataOutputs"].items()
+                    }
+                results[idx] = item
             return {"sha256": sha256, "results": results, "elapsedMs": round(elapsed_ms, 3)}
 
     def save(self, body: dict[str, Any]) -> dict[str, Any]:

@@ -1,5 +1,6 @@
 /** Canvas-specific assistant adapters over existing drawing, scene and worksheet owners. */
 import { inspectAnswer } from "./answerPage.ts";
+import { inspectPythonModels } from "./pythonModel.ts";
 import { freeze } from "@manifold/foundation";
 import {
   assistantCapabilities,
@@ -893,6 +894,7 @@ export function summarizeCanvas(
     "limit",
     "deletionIds",
     "answer",
+    "pythonModels",
     "compareScenarios",
     "candidates",
     "liveView",
@@ -936,6 +938,14 @@ export function summarizeCanvas(
     return {
       documentId: session.document.id,
       answer: inspectAnswer(session.state),
+    };
+  }
+  if (Object.hasOwn(options, "pythonModels")) {
+    if (options.pythonModels !== true || Object.keys(options).length > 1)
+      throw Error("Pass pythonModels:true alone to list Python model blocks.");
+    return {
+      documentId: session.document.id,
+      pythonModels: inspectPythonModels(session.state),
     };
   }
   let comparison;

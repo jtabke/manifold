@@ -236,6 +236,73 @@ class PythonModelTests(unittest.TestCase):
         (self.root / "double.py").write_text(good)
         self.assertEqual(self.models.evaluate(self.request())["results"][0]["outputs"], {"y": 6})
 
+    def test_data_ports_pass_by_content_handle_between_blocks(self) -> None:
+        (self.root / "wave.py").write_text(
+            '"""Wave."""\n'
+            'def evaluate(peak: "W" = 60, idle: "W" = 10) -> {"avg": "W", "profile": "data"}:\n'
+            '    return {"avg": 0.5 * (peak + idle), "profile": {"p": [peak, idle, peak]}}\n'
+        )
+        (self.root / "sink.py").write_text(
+            '"""Sink."""\n'
+            'def evaluate(profile: "data" = None, r: "K/W" = 0.5) -> {"t_peak": "°C <= 85"}:\n'
+            '    p = max(profile["p"]) if isinstance(profile, dict) else 10.0\n'
+            '    return {"t_peak": 25.0 + p * r}\n'
+        )
+        listed = {m["id"]: m for m in self.models.list()["models"]}
+        self.assertEqual(listed["wave"]["declaration"]["dataOutputs"], ["profile"])
+        self.assertEqual(listed["sink"]["declaration"]["dataInputs"], ["profile"])
+
+        w_res = self.models.evaluate(
+            {
+                "model": "wave",
+                "sha256": listed["wave"]["sha256"],
+                "allowExecution": True,
+                "calls": [
+                    {
+                        "inputs": {"peak": 80, "idle": 10},
+                        "factors": {},
+                        "dataOutputs": ["profile"],
+                    }
+                ],
+            }
+        )["results"][0]
+        self.assertEqual(w_res["outputs"]["avg"], 45.0)
+        handle = w_res["dataOutputs"]["profile"]
+        self.assertRegex(handle, r"^art:[0-9a-f]{16}$")
+
+        s_res = self.models.evaluate(
+            {
+                "model": "sink",
+                "sha256": listed["sink"]["sha256"],
+                "allowExecution": True,
+                "calls": [
+                    {
+                        "inputs": {"r": 0.5},
+                        "factors": {},
+                        "dataInputs": {"profile": handle},
+                    }
+                ],
+            }
+        )["results"][0]
+        self.assertEqual(s_res["outputs"]["t_peak"], 65.0)
+
+        # Unknown/evicted handles return a clear per-call error instead of crashing.
+        missing = self.models.evaluate(
+            {
+                "model": "sink",
+                "sha256": listed["sink"]["sha256"],
+                "allowExecution": True,
+                "calls": [
+                    {
+                        "inputs": {"r": 0.5},
+                        "factors": {},
+                        "dataInputs": {"profile": "art:0000000000000000"},
+                    }
+                ],
+            }
+        )["results"][0]
+        self.assertIn("not cached", missing["error"])
+
     def test_http_needs_a_folder_and_the_local_origin(self) -> None:
         for models in (None, self.models):
             server = CanvasServer(("127.0.0.1", 0), python_models=models)

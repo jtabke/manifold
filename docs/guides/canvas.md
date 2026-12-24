@@ -254,6 +254,30 @@ results and limits. An input whose name already exists on the canvas connects to
 - A result is shown only for the inputs it was computed from. If the function fails or has not
   run, its results are unavailable and its limits do not pass.
 
+#### Chain blocks and pass structured data
+
+Insert several Python blocks on one canvas to wire multi-domain models together (see
+[`docs/examples/darpa-pod/`](../examples/darpa-pod/power_budget.py)). Matching scalar input
+names connect automatically; inserting a second copy of the same model auto-prefixes its
+rows so multiple instances coexist without collisions. Press **Wire** on any block to rebind
+scalar inputs or structured data ports to upstream blocks (with unit and cycle checks and
+one-step Undo).
+
+To pass time series, ray bundles, tables or arrays directly between Python blocks without
+flattening them to scalars, annotate the parameter or return entry as `"data"` (with a
+default of `None`, `{}` or `[]`):
+
+```python
+def evaluate(duty_profile: "data" = None, r_sink: "K/W" = 0.65) -> {
+    "t_peak": "°C <= 85",
+    "temp_trace": "data",
+}:
+    ...
+```
+
+Structured payloads pass between Python workers by content handle, so dragging upstream
+inputs, running corners, and invoking the solver all stay live through the full chain.
+
 #### Read and change the code
 
 **Code** shows the function. When the file changes, for example because an agent edited it, the

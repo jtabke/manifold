@@ -1,4 +1,8 @@
-import { PYTHON_MODEL_WIDTH, addPythonModel } from "../pythonModel";
+import {
+  PYTHON_MODEL_WIDTH,
+  addPythonModel,
+  nextPythonPrefix,
+} from "../pythonModel";
 import type { PythonModelEntry } from "../pythonModelRunner";
 import type {
   Dispatch,
@@ -198,10 +202,29 @@ export function placePythonModel(
   if (!entry.declaration)
     return { message: entry.error ?? "This model cannot be added." };
   try {
+    const prefix = nextPythonPrefix(session.state, entry.declaration);
+    let place = { x: at.x - PYTHON_MODEL_WIDTH / 2, y: at.y + 70 };
+    const blocks = session.state.regions.flatMap((r) => {
+      if (!r.liveView?.panels.some((p) => p.kind === "external")) return [];
+      const pos = session.state.layout[r.id];
+      return pos ? [{ x: pos.x, y: pos.y, h: r.liveView.height ?? 480 }] : [];
+    });
+    const cardX = place.x + 300;
+    if (
+      blocks.some(
+        (b) => Math.abs(b.x - cardX) < 460 && Math.abs(b.y - place.y) < b.h,
+      )
+    ) {
+      place = {
+        x: place.x,
+        y: Math.max(...blocks.map((b) => b.y + b.h)) + 60,
+      };
+    }
     const added = addPythonModel(session, {
       model: entry.id,
       declaration: entry.declaration,
-      at: { x: at.x - PYTHON_MODEL_WIDTH / 2, y: at.y + 70 },
+      ...(prefix ? { prefix } : {}),
+      at: place,
       scope,
     });
     return {
