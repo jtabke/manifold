@@ -352,7 +352,11 @@ class Handler(BaseHTTPRequestHandler):
                 path = Path(folder.strip()).expanduser()
                 if not path.is_absolute() or not path.is_dir():
                     raise ValueError(f"{path} is not a folder. Enter its full path.")
-                chosen = PythonModels(path, timeout_s=PYTHON_MODEL_TIMEOUT_S)
+                chosen = PythonModels(
+                    path,
+                    timeout_s=PYTHON_MODEL_TIMEOUT_S,
+                    cache_dir=path / ".manifold-cache",
+                )
                 before, self.server.python_models = self.server.python_models, chosen
                 if before:
                     before.close()
@@ -369,7 +373,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if action == "list":
                 self.send_json(models.list())
-            elif action in ("save", "source", "edit", "stop"):
+            elif action in ("save", "source", "edit", "stop", "fit_get", "fit_save"):
                 self.send_json(getattr(models, action)(self._read_bounded_json_body(4_194_304)))
             else:
                 self.send_json(models.evaluate(self._read_bounded_json_body(4_194_304)))
@@ -838,8 +842,10 @@ class Handler(BaseHTTPRequestHandler):
             "/api/python-models/edit",
             "/api/python-models/stop",
             "/api/python-models/save",
+            "/api/python-models/fit-get",
+            "/api/python-models/fit-save",
         ):
-            self.python_models_request(self.path.rsplit("/", 1)[1])
+            self.python_models_request(self.path.rsplit("/", 1)[1].replace("-", "_"))
             return
         if self.path == "/api/external-compute/execute":
             self.external_compute_request("execute")
@@ -1147,12 +1153,21 @@ if __name__ == "__main__":
         models_path = sub if sub.is_dir() else project_dir
     if models_path and not models_path.is_dir():
         parser.error(f"--models is not a folder: {models_path}")
+    cache_root = project_dir if project_dir is not None else models_path
     server = CanvasServer(
         ("127.0.0.1", args.port),
         dev_port=args.dev_port,
         watch_dsl_path=watch_dsl_path,
         project_dir=project_dir,
-        python_models=PythonModels(models_path, timeout_s=PYTHON_MODEL_TIMEOUT_S) if models_path else None,
+        python_models=(
+            PythonModels(
+                models_path,
+                timeout_s=PYTHON_MODEL_TIMEOUT_S,
+                cache_dir=(cache_root / ".manifold-cache") if cache_root else None,
+            )
+            if models_path
+            else None
+        ),
     )
     print(f"Manifold canvas: http://127.0.0.1:{server.server_port}", flush=True)
     if server.project_dir is not None:

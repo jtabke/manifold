@@ -159,6 +159,16 @@ def read_models(path: Path) -> dict[str, dict[str, Any]]:
             model = _describe(node, path.name)
             if model:
                 found[node.name] = model
+    # Pair `<fn>_fast` with `<fn>` as a fast multi-fidelity surrogate instead of a duplicate model.
+    paired: list[str] = []
+    for name in list(found):
+        if name.endswith("_fast"):
+            base = name[: -len("_fast")]
+            if base in found:
+                found[base]["python"]["fastFunction"] = name
+                paired.append(name)
+    for name in paired:
+        found.pop(name, None)
     module = (ast.get_docstring(tree) or "").split("\n")[0].strip().rstrip(".")
     # A file with one model is usually named by its own first line.
     if module and len(found) == 1:

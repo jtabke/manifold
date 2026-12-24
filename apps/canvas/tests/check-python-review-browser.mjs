@@ -35,6 +35,17 @@ def evaluate(load: "[10, 60]" = 30, depth: "[20, 80]" = 50, wait: "[0, 9]" = 0, 
     return {"stress": 100 * load / depth, "mass": 0.2 * depth}
 `,
 );
+writeFileSync(
+  join(folder, "hybrid.py"),
+  `"""Hybrid."""
+import time
+def evaluate(load: "[10, 60]" = 30, depth: "[20, 80]" = 50) -> {"stress": "<= 90"}:
+    time.sleep(0.045)
+    return {"stress": 100 * load / depth + 2.5}
+def evaluate_fast(load: "[10, 60]" = 30, depth: "[20, 80]" = 50) -> {"stress": "<= 90"}:
+    return {"stress": 100 * load / depth}
+`,
+);
 const server = spawn(
   process.env.PYTHON || "python3",
   ["server.py", "--port", "0", "--models", folder],
@@ -192,6 +203,54 @@ try {
       await edit(page, "wait", "wait = 1");
       await expect(says).toContainText("Confirmed by a real run");
       await expect(stress).toHaveText("60");
+      expect(errors).toEqual([]);
+    }
+
+    // Reloading a fresh canvas restores Slow's persisted surrogate from .manifold-cache/fits/.
+    {
+      const { errors, block, says } = await start("Slow");
+      await block.locator("[data-python-run]").click();
+      await expect(says).toContainText("Confirmed by a real run", {
+        timeout: 15000,
+      });
+      await expect(block.locator("[data-python-fit]")).toHaveCount(0);
+      expect(errors).toEqual([]);
+    }
+
+    // Paired evaluate_fast enables immediate live exploration on slow models and reports discrepancy.
+    {
+      const { page, errors, block, says } = await start("Hybrid");
+      const stress = block.locator('[data-python-port="stress"] b');
+      await block.locator("[data-python-run]").click();
+      await expect(says).toContainText("Confirmed by a real run", {
+        timeout: 15000,
+      });
+      await expect(stress).toHaveText("62.5");
+      await expect(block.locator("[data-python-fidelity-gap]")).toContainText(
+        "stress -2.5",
+      );
+
+      const slider = page.getByRole("slider", { name: "Vary load" });
+      await page
+        .locator('.er-region[data-kind="quantity"]')
+        .filter({ hasText: "load" })
+        .first()
+        .locator("math")
+        .first()
+        .click();
+      await page.getByRole("button", { name: "Vary", exact: true }).click();
+      const track = await slider.boundingBox();
+      const y = track.y + track.height / 2;
+      await page.mouse.move(track.x + track.width / 2, y);
+      await page.mouse.down();
+      await page.mouse.move(track.x + track.width * 0.7, y, { steps: 6 });
+      await expect(says).toContainText("Fast model evaluate_fast() (≈)");
+      await expect(page.locator("[data-system-health]")).toContainText("≈");
+      await page.mouse.up();
+      await page.keyboard.press("Escape");
+      await expect(says).toContainText("Confirmed by a real run", {
+        timeout: 15000,
+      });
       expect(errors).toEqual([]);
     }
   });

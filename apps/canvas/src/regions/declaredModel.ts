@@ -54,6 +54,8 @@ export type ModelDeclaration = {
   /** Path to the Python file, relative to the declaration. */
   file: string;
   function: string;
+  /** Optional paired fast surrogate function in the same file (e.g. `evaluate_fast`). */
+  fastFunction?: string;
   inputs: readonly DeclaredInput[];
   gates: readonly DeclaredGate[];
   corners: readonly DeclaredCorner[];
@@ -156,9 +158,13 @@ export function parseModelDeclaration(raw: unknown): ModelDeclaration {
   if (root.manifoldModel !== 1)
     throw Error('Start the declaration with "manifoldModel": 1.');
   const python = record(root.python, "python");
-  only(python, ["file", "function"], "python");
+  only(python, ["file", "function", "fastFunction"], "python");
   const file = text(python.file, "python.file", 400);
   if (!file.endsWith(".py")) throw Error("python.file must name a .py file.");
+  const fastFunction =
+    python.fastFunction === undefined
+      ? undefined
+      : identifier(python.fastFunction, "python.fastFunction");
 
   const parseDataPorts = (rawPorts: unknown, what: string): string[] => {
     if (rawPorts === undefined) return [];
@@ -279,6 +285,7 @@ export function parseModelDeclaration(raw: unknown): ModelDeclaration {
     name: text(root.name ?? file, "name", 120),
     file,
     function: identifier(python.function ?? "evaluate", "python.function"),
+    ...(fastFunction ? { fastFunction } : {}),
     inputs,
     gates,
     corners,

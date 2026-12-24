@@ -56,7 +56,7 @@ class _Worker:
 
     def __init__(self, file: Path, function: str, timeout_s: float) -> None:
         self.process = subprocess.Popen(
-            [sys.executable, str(WORKER), str(file), function],
+            [sys.executable, "-B", str(WORKER), str(file), function],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -128,9 +128,15 @@ class _Worker:
 
 
 class PythonModels:
-    def __init__(self, root: Path, timeout_s: float = 60.0) -> None:
+    def __init__(
+        self,
+        root: Path,
+        timeout_s: float = 60.0,
+        cache_dir: Path | None = None,
+    ) -> None:
         self.root = root.resolve()
         self.timeout_s = timeout_s
+        self.cache_dir = cache_dir.resolve() if cache_dir is not None else None
         self._workers: dict[str, tuple[str, _Worker]] = {}
         self._sources: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
         self._lock = threading.Lock()
@@ -138,6 +144,40 @@ class PythonModels:
         self._running: dict[str, tuple[float, _Worker]] = {}
         self._artifacts: OrderedDict[str, tuple[int, Any]] = OrderedDict()
         self._artifact_bytes = 0
+
+    def _cache_file(self, bucket: str, name: str) -> Path | None:
+        if self.cache_dir is None:
+            return None
+        folder = self.cache_dir / bucket
+        with contextlib.suppress(OSError):
+            folder.mkdir(parents=True, exist_ok=True)
+            return folder / name
+        return None
+
+    def _write_cache_json(self, bucket: str, name: str, data: Any) -> None:
+        target = self._cache_file(bucket, name)
+        if target is None:
+            return
+        try:
+            encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(
+                "utf-8"
+            )
+            tmp = target.with_name(f".{name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_bytes(encoded)
+            tmp.replace(target)
+        except (OSError, ValueError):
+            pass
+
+    def _read_cache_json(self, bucket: str, name: str) -> Any:
+        if self.cache_dir is None:
+            return None
+        target = self.cache_dir / bucket / name
+        try:
+            if not target.is_file():
+                return None
+            return json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
 
     def _put_artifact(self, payload: Any) -> str:
         raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(
@@ -154,15 +194,67 @@ class PythonModels:
                 self._artifact_bytes -= old_size
             self._artifacts[handle] = (size, payload)
             self._artifact_bytes += size
+        self._write_cache_json("artifacts", f"{handle[4:]}.json", payload)
         return handle
 
     def _get_artifact(self, handle: str) -> tuple[bool, Any]:
         with self._lock:
             entry = self._artifacts.get(handle)
-            if entry is None:
-                return False, None
-            self._artifacts.move_to_end(handle)
-            return True, entry[1]
+            if entry is not None:
+                self._artifacts.move_to_end(handle)
+                return True, entry[1]
+        disk = self._read_cache_json("artifacts", f"{handle[4:]}.json")
+        if disk is not None:
+            self._put_artifact(disk)
+            return True, disk
+        return False, None
+
+    def _run_cache_key(
+        self, model: str, sha256: str, fidelity: str, call: dict[str, Any]
+    ) -> str | None:
+        if call.get("factors"):
+            return None
+        raw = json.dumps(
+            {
+                "m": model,
+                "s": sha256,
+                "f": fidelity,
+                "i": call["inputs"],
+                "di": call.get("dataInputs") or {},
+                "do": call.get("dataOutputs") or [],
+                "sh": bool(call.get("show")),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()[:24]
+
+    def fit_get(self, body: dict[str, Any]) -> dict[str, Any]:
+        if set(body) != {"model", "sha256"} or not all(isinstance(v, str) for v in body.values()):
+            raise ModelError("Expected model and sha256.")
+        key = hashlib.sha256(f"{body['model']}\0{body['sha256']}".encode()).hexdigest()[:24]
+        saved = self._read_cache_json("fits", f"{key}.json")
+        if isinstance(saved, dict) and saved.get("sha256") == body["sha256"]:
+            return {"found": True, "fit": saved.get("fit"), "runs": saved.get("runs", [])}
+        return {"found": False}
+
+    def fit_save(self, body: dict[str, Any]) -> dict[str, Any]:
+        if (
+            set(body) != {"model", "sha256", "fit", "runs"}
+            or not isinstance(body["model"], str)
+            or not isinstance(body["sha256"], str)
+            or not isinstance(body["fit"], dict)
+            or not isinstance(body["runs"], list)
+        ):
+            raise ModelError("Expected model, sha256, fit and runs.")
+        key = hashlib.sha256(f"{body['model']}\0{body['sha256']}".encode()).hexdigest()[:24]
+        self._write_cache_json(
+            "fits",
+            f"{key}.json",
+            {"model": body["model"], "sha256": body["sha256"], "fit": body["fit"], "runs": body["runs"]},
+        )
+        return {"saved": True}
 
     def _inside(self, path: Path) -> Path:
         resolved = path.resolve()
@@ -364,6 +456,9 @@ class PythonModels:
 
     def evaluate(self, body: dict[str, Any]) -> dict[str, Any]:
         timeout_ms = body.pop("timeoutMs", None)
+        fidelity = body.pop("fidelity", "full")
+        if fidelity not in ("full", "fast"):
+            raise ModelError("fidelity must be 'full' or 'fast'.")
         if timeout_ms is not None and (
             type(timeout_ms) not in (int, float) or not 0 < timeout_ms <= self.timeout_s * 1000
         ):
@@ -377,8 +472,9 @@ class PythonModels:
         if not isinstance(calls, list) or not 1 <= len(calls) <= MAX_CALLS:
             raise ModelError(f"Expected 1 to {MAX_CALLS} calls.")
         allowed_call_keys = {"inputs", "factors", "show", "dataInputs", "dataOutputs"}
-        prepared_calls: list[dict[str, Any]] = []
+        prepared_calls: list[tuple[int, dict[str, Any], str | None]] = []
         missing_errors: dict[int, str] = {}
+        cached_results: dict[int, Any] = {}
         for idx, call in enumerate(calls):
             if (
                 not isinstance(call, dict)
@@ -399,77 +495,131 @@ class PythonModels:
                     not isinstance(k, str) or not k.isidentifier() for k in outs
                 ):
                     raise ModelError("dataOutputs must be a list of port names.")
-            resolved_data: dict[str, Any] = {}
             if "dataInputs" in call:
                 d_in = call["dataInputs"]
                 if not isinstance(d_in, dict):
                     raise ModelError("dataInputs must be an object.")
-                for port, value in d_in.items():
+                for port in d_in:
                     if not isinstance(port, str) or not port.isidentifier():
                         raise ModelError("dataInputs keys must be port names.")
-                    if isinstance(value, str) and ARTIFACT_HANDLE.fullmatch(value):
-                        ok, payload = self._get_artifact(value)
-                        if not ok:
-                            missing_errors[idx] = (
-                                f"Upstream data for '{port}' is not cached; rerun the upstream block."
-                            )
-                            break
-                        resolved_data[port] = payload
-                    else:
-                        resolved_data[port] = value
-            if idx not in missing_errors:
-                wire_call = {
-                    "inputs": call["inputs"],
-                    "factors": call["factors"],
-                    **({"show": True} if call.get("show") else {}),
-                    **({"dataInputs": resolved_data} if resolved_data else {}),
-                    **({"dataOutputs": call["dataOutputs"]} if call.get("dataOutputs") else {}),
-                }
-                prepared_calls.append((idx, wire_call))
         path = self._declarations().get(body["model"]) if isinstance(body["model"], str) else None
         if path is None:
             raise ModelError("This model is not in the models folder.", 404)
+        worker_key = f"{body['model']}:{fidelity}"
         with self._lock:
-            busy = self._busy.setdefault(body["model"], threading.Lock())
+            busy = self._busy.setdefault(worker_key, threading.Lock())
         # One model answers one request at a time; others do not wait for it.
         with busy:
-            _, file, function, sha256 = self._describe(path)
+            declaration, file, base_function, sha256 = self._describe(path)
             if body["sha256"] != sha256:
                 raise ModelError("The code changed. Review it and run it again.", 409)
-            loaded = self._workers.get(body["model"])
-            if loaded and (loaded[0] != sha256 or not loaded[1].alive):
-                loaded[1].close()
-                loaded = None
-            if loaded is None:
-                worker = _Worker(file, function, self.timeout_s)
-                # The code must not have changed between the check and the load.
-                if self._digest(file, function) != sha256:
-                    worker.close()
-                    raise ModelError("The code changed. Review it and run it again.", 409)
-                loaded = self._workers[body["model"]] = (sha256, worker)
-            started = time.perf_counter()
-            self._running[body["model"]] = (started, loaded[1])
-            try:
-                raw_results = (
-                    loaded[1].evaluate([c for _, c in prepared_calls], timeout_s)
-                    if prepared_calls
-                    else []
+            function = base_function
+            if fidelity == "fast":
+                fast_fn = declaration.get("python", {}).get("fastFunction")
+                if not isinstance(fast_fn, str) or not fast_fn.isidentifier():
+                    raise ModelError("This model does not define a fast paired function.", 400)
+                function = fast_fn
+            cache_hits = 0
+            cached_model_ms = 0.0
+            for idx, call in enumerate(calls):
+                cache_key = (
+                    self._run_cache_key(body["model"], sha256, fidelity, call)
+                    if self.cache_dir is not None
+                    else None
                 )
-            finally:
-                self._running.pop(body["model"], None)
-            elapsed_ms = (time.perf_counter() - started) * 1000
+                if cache_key is not None:
+                    hit = self._read_cache_json("runs", f"{cache_key}.json")
+                    cached_item = (
+                        hit.get("result")
+                        if isinstance(hit, dict) and isinstance(hit.get("result"), dict)
+                        else hit
+                    )
+                    if isinstance(cached_item, dict) and "outputs" in cached_item:
+                        # Ensure any referenced dataOutputs artifacts are still present on disk.
+                        handles = cached_item.get("dataOutputs") or {}
+                        if all(self._get_artifact(h)[0] for h in handles.values()):
+                            cached_results[idx] = cached_item
+                            cache_hits += 1
+                            if isinstance(hit, dict) and isinstance(hit.get("runMs"), (int, float)):
+                                cached_model_ms += float(hit["runMs"])
+                            continue
+                resolved_data: dict[str, Any] = {}
+                if "dataInputs" in call:
+                    for port, value in call["dataInputs"].items():
+                        if isinstance(value, str) and ARTIFACT_HANDLE.fullmatch(value):
+                            ok, payload = self._get_artifact(value)
+                            if not ok:
+                                missing_errors[idx] = (
+                                    f"Upstream data for '{port}' is not cached; rerun the upstream block."
+                                )
+                                break
+                            resolved_data[port] = payload
+                        else:
+                            resolved_data[port] = value
+                if idx not in missing_errors:
+                    wire_call = {
+                        "inputs": call["inputs"],
+                        "factors": call["factors"],
+                        **({"show": True} if call.get("show") else {}),
+                        **({"dataInputs": resolved_data} if resolved_data else {}),
+                        **({"dataOutputs": call["dataOutputs"]} if call.get("dataOutputs") else {}),
+                    }
+                    prepared_calls.append((idx, wire_call, cache_key))
+
+            elapsed_ms = 0.0
+            raw_results: list[Any] = []
+            if prepared_calls:
+                loaded = self._workers.get(worker_key)
+                if loaded and (loaded[0] != sha256 or not loaded[1].alive):
+                    loaded[1].close()
+                    loaded = None
+                if loaded is None:
+                    worker = _Worker(file, function, self.timeout_s)
+                    # The code must not have changed between the check and the load.
+                    if self._digest(file, base_function) != sha256:
+                        worker.close()
+                        raise ModelError("The code changed. Review it and run it again.", 409)
+                    loaded = self._workers[worker_key] = (sha256, worker)
+                started = time.perf_counter()
+                self._running[body["model"]] = (started, loaded[1])
+                try:
+                    raw_results = loaded[1].evaluate([c for _, c, _ in prepared_calls], timeout_s)
+                finally:
+                    self._running.pop(body["model"], None)
+                elapsed_ms = (time.perf_counter() - started) * 1000
+            per_call_ms = elapsed_ms / len(prepared_calls) if prepared_calls else 0.0
+            model_ms = elapsed_ms + cached_model_ms
             results: list[Any] = [None] * len(calls)
+            for idx, item in cached_results.items():
+                results[idx] = item
             for idx, message in missing_errors.items():
                 results[idx] = {"error": message}
-            for (idx, _), item in zip(prepared_calls, raw_results, strict=True):
+            for (idx, _, cache_key), item in zip(prepared_calls, raw_results, strict=True):
                 if isinstance(item, dict) and "dataOutputs" in item:
                     item = dict(item)
                     item["dataOutputs"] = {
                         port: self._put_artifact(payload)
                         for port, payload in item["dataOutputs"].items()
                     }
+                if (
+                    cache_key is not None
+                    and isinstance(item, dict)
+                    and "error" not in item
+                    and "outputs" in item
+                ):
+                    self._write_cache_json(
+                        "runs",
+                        f"{cache_key}.json",
+                        {"result": item, "runMs": round(per_call_ms, 3)},
+                    )
                 results[idx] = item
-            return {"sha256": sha256, "results": results, "elapsedMs": round(elapsed_ms, 3)}
+            return {
+                "sha256": sha256,
+                "results": results,
+                "elapsedMs": round(elapsed_ms, 3),
+                "modelMs": round(model_ms, 3),
+                **({"cacheHits": cache_hits} if cache_hits else {}),
+            }
 
     def save(self, body: dict[str, Any]) -> dict[str, Any]:
         """Keep a file the user dropped on the canvas. Never replaces other code."""

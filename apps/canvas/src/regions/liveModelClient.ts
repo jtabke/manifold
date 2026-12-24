@@ -8,8 +8,12 @@ import {
   type LiveModelCall,
 } from "./liveModels.ts";
 
-/** Model name -> approved version of its code, or a stand-in fitted to its runs. */
-export type LiveApprovals = Readonly<Record<string, string | Fit>>;
+/** Model name -> approved code digest, a fast paired function, or a fitted stand-in. */
+export type LiveApproval =
+  | string
+  | Fit
+  | Readonly<{ sha256: string; fidelity: "fast" }>;
+export type LiveApprovals = Readonly<Record<string, LiveApproval>>;
 export const EVALUATE = "/api/python-models/evaluate";
 /** A model that takes longer than this for one request is no longer live. */
 const TIMEOUT_MS = 2000;
@@ -22,6 +26,7 @@ function request(
   model: string,
   sha256: string,
   calls: readonly LiveModelCall[],
+  fidelity: "full" | "fast" = "full",
 ): ModelCallResult[] {
   const http = new XMLHttpRequest();
   http.open("POST", EVALUATE, false);
@@ -30,6 +35,7 @@ function request(
     JSON.stringify({
       model,
       sha256,
+      ...(fidelity === "fast" ? { fidelity: "fast" } : {}),
       calls: calls.map((call) => ({
         inputs: call.inputs,
         factors: {},
@@ -61,26 +67,46 @@ export function setLiveApprovals(
   approvals = next;
   onFailure = failed ?? onFailure;
   const models = new Map<string, LiveModel>(
-    Object.entries(next).map(([model, sha256]): [string, LiveModel] => [
+    Object.entries(next).map(([model, approval]): [string, LiveModel] => [
       model,
-      typeof sha256 !== "string"
+      typeof approval === "string"
         ? {
-            version: `fit ${sha256.points.length}`,
-            approximate: true,
-            run: (calls) =>
-              calls.map((call) => evaluateFit(sha256, call.inputs)),
-          }
-        : {
-            version: sha256,
+            version: approval,
+            sha256: approval,
             run: (calls) => {
               const results: ModelCallResult[] = [];
               for (let i = 0; i < calls.length; i += MAX_CALLS)
                 results.push(
-                  ...request(model, sha256, calls.slice(i, i + MAX_CALLS)),
+                  ...request(model, approval, calls.slice(i, i + MAX_CALLS)),
                 );
               return results;
             },
-          },
+          }
+        : "fidelity" in approval
+          ? {
+              version: `fast ${approval.sha256}`,
+              sha256: approval.sha256,
+              approximate: true,
+              run: (calls) => {
+                const results: ModelCallResult[] = [];
+                for (let i = 0; i < calls.length; i += MAX_CALLS)
+                  results.push(
+                    ...request(
+                      model,
+                      approval.sha256,
+                      calls.slice(i, i + MAX_CALLS),
+                      "fast",
+                    ),
+                  );
+                return results;
+              },
+            }
+          : {
+              version: `fit ${approval.points.length}`,
+              approximate: true,
+              run: (calls) =>
+                calls.map((call) => evaluateFit(approval, call.inputs)),
+            },
     ]),
   );
   setLiveModelHost(models.size ? (node) => models.get(node.model) : undefined);

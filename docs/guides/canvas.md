@@ -339,19 +339,39 @@ these names out of the return annotation.
 
 **Add to canvas** turns columns into ordinary canvas data, which you can plot and compare.
 
-#### Slow models
+#### Slow models, disk cache and paired fast surrogates
 
 A function that takes more than about 25 ms cannot follow a moving value. It reruns after each
 edit, and one that takes more than 5 seconds runs only when you press **Run**. The block shows
 the time and a **Stop** button. To show progress, accept `progress=None` and call
 `progress(0.4)` in the function.
 
-**Explore with an approximation** runs the model at 24 or more points across the ranges of its
-inputs and your operating corners, then estimates the rest. You can then drag values and use
-the solver. The block states the typical error, and **≈** marks checks that rest on an estimate.
-Press **Run** to confirm the design you choose; the approximation is exact wherever the model
-has run. It gives no result outside those ranges. It is lost when you reload the page or change
-the code, and the CLI never uses one.
+The local server caches completed runs, structured data artifacts, and fitted approximations
+under `.manifold-cache/` (keyed by model code digest and exact inputs, ignored by Git).
+Reloading the canvas reuses cached runs and fitted approximations after you press **Run**,
+while keeping code execution human-approved.
+
+For multi-fidelity physics (for example, a fast reduced-order surrogate alongside a slower
+high-fidelity solver), define `<function>_fast` next to `<function>` in the same `.py` file
+(such as `evaluate_fast` beside `evaluate`):
+
+```python
+def evaluate(load: "W [10, 100]" = 40) -> {"t_peak": "°C <= 85"}:
+    ...  # high-fidelity solver
+
+def evaluate_fast(load: "W [10, 100]" = 40) -> {"t_peak": "°C <= 85"}:
+    ...  # fast surrogate for live dragging, maps and solver
+```
+
+Manifold pairs `evaluate_fast` automatically, uses it for live dragging and studies (marked
+**≈**), confirms the chosen design with `evaluate()`, and displays the signed discrepancy
+(**Fast vs. full**) right on the block.
+
+If a slow model does not define a paired fast function, **Explore with an approximation**
+runs the model at 24 or more points across the ranges of its inputs and your operating corners,
+fits a stand-in, persists it in `.manifold-cache/fits/`, and marks estimates with **≈** until
+confirmed by a real run. Changing the code invalidates the cache, and the CLI never uses an
+approximation.
 
 ## Configure the workspace
 

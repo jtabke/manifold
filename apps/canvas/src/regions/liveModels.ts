@@ -24,6 +24,8 @@ export type LiveModelCall = Readonly<{
 export type LiveModel = Readonly<{
   /** Changes whenever the code does. */
   version: string;
+  /** Exact approved code digest, when backed by a Python file on disk. */
+  sha256?: string;
   run: (calls: readonly LiveModelCall[]) => readonly ModelCallResult[];
   /** Results are estimates that a real run must confirm. */
   approximate?: boolean;
@@ -113,6 +115,8 @@ export function unbatched<T>(compute: () => T): T {
 
 export type LiveFunction = Readonly<{
   approximate: boolean;
+  /** Exact approved code digest, when backed by a Python file on disk. */
+  sha256?: string;
   /** Port names in a fixed order; `call` takes values in this order. */
   ports: readonly string[];
   /** Declared non-scalar data output port names, if any. */
@@ -182,6 +186,7 @@ export function liveFunction(
     });
   return {
     approximate: !!model.approximate,
+    ...(model.sha256 ? { sha256: model.sha256 } : {}),
     ports,
     ...(dataOutputs ? { dataOutputs } : {}),
     check(index, name, q) {

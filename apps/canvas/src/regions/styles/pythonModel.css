@@ -88,6 +88,16 @@
   font-size: 11.5px;
   color: var(--canvas-muted);
 }
+.pm-gap {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--canvas-muted);
+  font-variant-numeric: tabular-nums;
+  & strong {
+    font-weight: 600;
+    color: var(--canvas-text);
+  }
+}
 .pm-prov {
   font-style: normal;
   font-size: 10.5px;

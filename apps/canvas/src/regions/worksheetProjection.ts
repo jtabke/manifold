@@ -1419,6 +1419,7 @@ export function createWorksheetProjection() {
         const wrapped: LiveFunction = {
           approximate:
             c.fn.approximate || upResolvers.some((u) => u.plan.fn.approximate),
+          ...(c.fn.sha256 ? { sha256: c.fn.sha256 } : {}),
           ports: allArgs,
           ...(c.fn.dataOutputs ? { dataOutputs: c.fn.dataOutputs } : {}),
           check(index, name, q) {
@@ -1460,11 +1461,47 @@ export function createWorksheetProjection() {
       const liveNodes: {
         key: string;
         model: string;
+        spec: ExternalComputeNodePanelSpec;
         fn: LiveFunction;
         inputs: readonly string[];
         args: readonly string[];
         outputIds: readonly string[];
       }[] = [];
+      const confirmedFor = (
+        spec: ExternalComputeNodePanelSpec,
+        fn: LiveFunction,
+        values: readonly Quantity[],
+      ): ExternalComputeNodePanelSpec["cachedReceipt"] => {
+        if (!fn.approximate || nodeDataBindings(spec)) return undefined;
+        if (!spec.cachedReceipt && !spec.otherReceipts?.length)
+          return undefined;
+        const ports = Object.keys(spec.inputBindings ?? {}).sort();
+        if (ports.length !== values.length) return undefined;
+        const signatureInputs: [string, number, number[], number][] = [];
+        for (let i = 0; i < ports.length; i++) {
+          const q = values[i];
+          if (!q || !Number.isFinite(q.value)) return undefined;
+          const cleanVal = Object.is(q.value, -0) ? 0 : q.value;
+          signatureInputs.push([
+            ports[i],
+            cleanVal,
+            normalizeExternalDim(q.dimension),
+            q.absolute ? 1 : 0,
+          ]);
+        }
+        const canonical = JSON.stringify({
+          v: 1,
+          adapterId: spec.adapterId,
+          adapterVersion: spec.adapterVersion,
+          inputs: signatureInputs,
+          missing: [],
+          options: canonicalizeExternalValue(spec.options ?? {}),
+        });
+        const receipt = externalReceiptFor(spec, fastSyncHash128(canonical));
+        if (!receipt) return undefined;
+        if (fn.sha256 && receipt.adapterDigest !== fn.sha256) return undefined;
+        return receipt;
+      };
       for (const c of candidates.values()) {
         const plan = resolvePlan(c.entry.key, new Set());
         if (!plan) {
@@ -1478,6 +1515,7 @@ export function createWorksheetProjection() {
         liveNodes.push({
           key: c.entry.key,
           model,
+          spec: c.entry.spec,
           fn: plan.fn,
           inputs: plan.inputs,
           args: plan.args,
@@ -1494,6 +1532,17 @@ export function createWorksheetProjection() {
               args: plan.args,
               call(values) {
                 values.forEach((q, i) => plan.fn.check(i, plan.args[i], q));
+                const confirmed = confirmedFor(c.entry.spec, plan.fn, values);
+                if (
+                  confirmed &&
+                  typeof confirmed.outputs[port] === "number" &&
+                  Number.isFinite(confirmed.outputs[port])
+                ) {
+                  return {
+                    ...template,
+                    value: confirmed.outputs[port],
+                  };
+                }
                 return {
                   ...template,
                   value: plan.fn.call(

@@ -9,6 +9,7 @@ dist/
 results.json
 .DS_Store
 .manifold/
+.manifold-cache/
 
 # Local credentials and machine-specific configuration.
 .env

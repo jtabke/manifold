@@ -77,7 +77,13 @@ export function PythonModelCard({
     () => evaluateExternalNodeStatus(page, spec, projection),
     [page, spec, projection],
   );
-  const live = state.live[node.model] !== undefined && !!approved;
+  const liveApproval = state.live[node.model];
+  const live = liveApproval !== undefined && !!approved;
+  const pairedFast =
+    live &&
+    typeof liveApproval === "object" &&
+    "fidelity" in liveApproval &&
+    liveApproval.fidelity === "fast";
   const receipt = externalReceiptFor(spec, status.currentKey);
   const oldCode =
     !live &&
@@ -134,14 +140,30 @@ export function PythonModelCard({
   const error = pressed || failure || state.errors[node.model];
   const speed = isSlow(node.model);
   const fit = state.fits[node.model];
-  const fitted = live && speed.slow && fit?.step === "ready" ? fit : undefined;
+  const fitted =
+    live && speed.slow && fit?.step === "ready" && !pairedFast
+      ? fit
+      : undefined;
+  const approxMode = !!(fitted || pairedFast);
   /** A real run of the present code for exactly these inputs. */
   const confirmed = !!receipt && receipt.adapterDigest === entry?.sha256;
-  const current = fitted
+  const current = approxMode
     ? confirmed
     : live || (status.state === "current" && !oldCode);
   // A verdict belongs to one design and one version of the code.
-  useEffect(() => setCheck(undefined), [page, approved, fitted?.fit]);
+  useEffect(
+    () => setCheck(undefined),
+    [page, approved, fitted?.fit, pairedFast],
+  );
+  const gap = approved ? state.fidelityGap[node.model] : undefined;
+  const gapEntries = gap
+    ? Object.entries(gap).filter(
+        ([port, delta]) =>
+          Number.isFinite(delta) &&
+          Math.abs(delta) > 1e-9 &&
+          Object.hasOwn(spec.outputBindings, port),
+      )
+    : [];
   const run1 = state.running ? state.runs[node.model] : undefined;
   const fitting = fit?.step === "running" ? fit : undefined;
   const busy = state.running || !!fitting;
@@ -227,7 +249,7 @@ export function PythonModelCard({
   const view = useMemo(() => shownFor(page, spec), [page, spec, state]);
   const shown = view && state.shown.get(view.key);
   // Pictures follow a moving value a moment later, so they never hold it up.
-  const wantsView = !!view && !shown && live && !fitted;
+  const wantsView = !!view && !shown && live && !approxMode;
   useEffect(() => {
     if (!wantsView) return;
     const timer = setTimeout(() => void view!.load().catch(() => {}), 60);
@@ -274,25 +296,30 @@ export function PythonModelCard({
                       : current
                         ? {
                             state: "live",
-                            text: fitted
+                            text: approxMode
                               ? "Confirmed by a real run."
                               : live
                                 ? "Live. Results follow every change."
                                 : "Up to date. Reruns when an input changes.",
                           }
-                        : fitted
+                        : pairedFast
                           ? {
                               state: "changed",
-                              text: `Approximate, usually within ${fitErrorPct(fitted.fit, Object.keys(spec.outputBindings)).toPrecision(2)}% of each result's range. Run to confirm.`,
+                              text: `Fast model ${entry?.declaration?.fastFunction ?? "fast"}() (≈). Press Run to confirm with ${node.function}().`,
                             }
-                          : state.running
-                            ? { state: "idle", text: "Running…" }
-                            : {
+                          : fitted
+                            ? {
                                 state: "changed",
-                                text: !spec.cachedReceipt
-                                  ? "Not run yet."
-                                  : `The inputs changed since the last run.${speed.manual ? ` A run takes about ${Math.round(speed.ms / 1000)} s.` : ""}`,
-                              };
+                                text: `Approximate, usually within ${fitErrorPct(fitted.fit, Object.keys(spec.outputBindings)).toPrecision(2)}% of each result's range. Run to confirm.`,
+                              }
+                            : state.running
+                              ? { state: "idle", text: "Running…" }
+                              : {
+                                  state: "changed",
+                                  text: !spec.cachedReceipt
+                                    ? "Not run yet."
+                                    : `The inputs changed since the last run.${speed.manual ? ` A run takes about ${Math.round(speed.ms / 1000)} s.` : ""}`,
+                                };
   const canRun =
     !readOnly &&
     !!runner &&
@@ -455,6 +482,18 @@ export function PythonModelCard({
       {breachedRegimes.length === 0 && regimes.length > 0 && (
         <p className="pm-regime-ok" data-python-regime="ok">
           Regime valid ({regimes.map((r) => r.name).join(", ")})
+        </p>
+      )}
+      {gapEntries.length > 0 && (
+        <p className="pm-gap" data-python-fidelity-gap="">
+          <strong>{pairedFast ? "Fast vs. full:" : "Approx vs. full:"}</strong>{" "}
+          {gapEntries
+            .map(([port, delta]) => {
+              const unit = node.units[port];
+              const sign = delta >= 0 ? "+" : "";
+              return `${port} ${sign}${Number(delta.toPrecision(3))}${unit ? ` ${unit}` : ""}`;
+            })
+            .join(" · ")}
         </p>
       )}
       {(run1?.progress !== undefined || fitting) && (
@@ -655,7 +694,7 @@ export function PythonModelCard({
           }
         />
       )}
-      {approved && speed.slow && !fitted && !fitting && !readOnly && (
+      {approved && speed.slow && !approxMode && !fitting && !readOnly && (
         <div className="pm-flip">
           <button
             type="button"
@@ -750,7 +789,7 @@ export function PythonModelCard({
       )}
       {approved &&
         (live || current) &&
-        (!speed.slow || fitted) &&
+        (!speed.slow || approxMode) &&
         !readOnly && (
           <div className="pm-flip" aria-live="polite">
             <button

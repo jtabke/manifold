@@ -338,6 +338,156 @@ class PythonModelTests(unittest.TestCase):
         self.assertEqual(breached[0]["name"], "laminar")
         self.assertIn("4000", breached[0]["detail"])
 
+    def test_disk_cache_persists_runs_artifacts_and_fits_without_bypassing_approval(self) -> None:
+        cache_dir = Path(self.folder.name) / ".manifold-cache"
+        counter = Path(self.folder.name) / "count.txt"
+        (self.root / "cached.py").write_text(
+            '"""Cached."""\n'
+            "from pathlib import Path\n"
+            f"COUNT = Path({str(counter)!r})\n"
+            'def evaluate(x: "W" = 10) -> {"y": "W", "trace": "data"}:\n'
+            "    n = int(COUNT.read_text()) + 1 if COUNT.exists() else 1\n"
+            "    COUNT.write_text(str(n))\n"
+            '    return {"y": 3.0 * x, "trace": [x, 2 * x]}\n'
+        )
+        (self.root / "reader.py").write_text(
+            '"""Reader."""\n'
+            'def evaluate(trace: "data" = None) -> {"s": "W"}:\n'
+            '    return {"s": float(sum(trace or []))}\n'
+        )
+        first = PythonModels(self.root, timeout_s=5, cache_dir=cache_dir)
+        try:
+            listed = {m["id"]: m for m in first.list()["models"]}
+            sha = listed["cached"]["sha256"]
+            req = {
+                "model": "cached",
+                "sha256": sha,
+                "allowExecution": True,
+                "calls": [{"inputs": {"x": 5}, "factors": {}, "dataOutputs": ["trace"]}],
+            }
+            r1 = first.evaluate(req)
+            self.assertEqual(r1["results"][0]["outputs"]["y"], 15.0)
+            self.assertNotIn("cacheHits", r1)
+            self.assertEqual(int(counter.read_text()), 1)
+            handle = r1["results"][0]["dataOutputs"]["trace"]
+
+            # Save a fitted surrogate to disk cache.
+            self.assertEqual(
+                first.fit_save(
+                    {
+                        "model": "cached",
+                        "sha256": sha,
+                        "fit": {"ranges": {"x": [1, 20]}, "fixed": {}, "points": []},
+                        "runs": [{"inputs": {"x": 5}, "outputs": {"y": 15.0}}],
+                    }
+                ),
+                {"saved": True},
+            )
+        finally:
+            first.close()
+
+        # New process/instance restores run cache, artifact handles and fit from disk.
+        second = PythonModels(self.root, timeout_s=5, cache_dir=cache_dir)
+        try:
+            listed = {m["id"]: m for m in second.list()["models"]}
+            sha = listed["cached"]["sha256"]
+            # Cache must never bypass human execution approval.
+            with self.assertRaises(ModelError) as caught:
+                second.evaluate(
+                    {
+                        "model": "cached",
+                        "sha256": sha,
+                        "allowExecution": False,
+                        "calls": [{"inputs": {"x": 5}, "factors": {}, "dataOutputs": ["trace"]}],
+                    }
+                )
+            self.assertEqual(caught.exception.status, 403)
+
+            r2 = second.evaluate(
+                {
+                    "model": "cached",
+                    "sha256": sha,
+                    "allowExecution": True,
+                    "calls": [{"inputs": {"x": 5}, "factors": {}, "dataOutputs": ["trace"]}],
+                }
+            )
+            self.assertEqual(r2["cacheHits"], 1)
+            self.assertEqual(r2["results"][0]["outputs"]["y"], 15.0)
+            self.assertEqual(r2["results"][0]["dataOutputs"]["trace"], handle)
+            self.assertEqual(int(counter.read_text()), 1)
+
+            # Downstream resolves the persisted artifact handle from disk.
+            down = second.evaluate(
+                {
+                    "model": "reader",
+                    "sha256": listed["reader"]["sha256"],
+                    "allowExecution": True,
+                    "calls": [{"inputs": {}, "factors": {}, "dataInputs": {"trace": handle}}],
+                }
+            )
+            self.assertEqual(down["results"][0]["outputs"]["s"], 15.0)
+
+            got_fit = second.fit_get({"model": "cached", "sha256": sha})
+            self.assertTrue(got_fit["found"])
+            self.assertEqual(len(got_fit["runs"]), 1)
+            self.assertFalse(second.fit_get({"model": "cached", "sha256": "other"})["found"])
+
+            # Editing the code invalidates the cache digest and reruns.
+            (self.root / "cached.py").write_text(
+                (self.root / "cached.py").read_text().replace("3.0 * x", "4.0 * x")
+            )
+            new_sha = {m["id"]: m for m in second.list()["models"]}["cached"]["sha256"]
+            self.assertNotEqual(new_sha, sha)
+            r3 = second.evaluate(
+                {
+                    "model": "cached",
+                    "sha256": new_sha,
+                    "allowExecution": True,
+                    "calls": [{"inputs": {"x": 5}, "factors": {}}],
+                }
+            )
+            self.assertNotIn("cacheHits", r3)
+            self.assertEqual(r3["results"][0]["outputs"]["y"], 20.0)
+            self.assertEqual(int(counter.read_text()), 2)
+        finally:
+            second.close()
+
+    def test_paired_fast_function_detected_and_runs_with_fidelity_fast(self) -> None:
+        (self.root / "hybrid.py").write_text(
+            '"""Hybrid."""\n'
+            'def evaluate(x: "[1, 10]" = 4) -> {"y": "<= 50"}:\n'
+            '    return {"y": x * x + 1.5}\n'
+            'def evaluate_fast(x: "[1, 10]" = 4) -> {"y": "<= 50"}:\n'
+            '    return {"y": x * x}\n'
+        )
+        listed = {m["id"]: m for m in self.models.list()["models"]}
+        self.assertIn("hybrid", listed)
+        self.assertNotIn("hybrid:evaluate_fast", listed)
+        self.assertEqual(listed["hybrid"]["declaration"]["python"]["fastFunction"], "evaluate_fast")
+        sha = listed["hybrid"]["sha256"]
+
+        full = self.models.evaluate(
+            {
+                "model": "hybrid",
+                "sha256": sha,
+                "allowExecution": True,
+                "calls": [{"inputs": {"x": 4}, "factors": {}}],
+            }
+        )["results"][0]
+        fast = self.models.evaluate(
+            {
+                "model": "hybrid",
+                "sha256": sha,
+                "fidelity": "fast",
+                "allowExecution": True,
+                "calls": [{"inputs": {"x": 4}, "factors": {}}],
+            }
+        )["results"][0]
+        self.assertEqual(full["outputs"]["y"], 17.5)
+        self.assertEqual(fast["outputs"]["y"], 16.0)
+        # Models without a fastFunction reject fidelity="fast".
+        self.rejects(400, fidelity="fast")
+
     def test_http_needs_a_folder_and_the_local_origin(self) -> None:
         for models in (None, self.models):
             server = CanvasServer(("127.0.0.1", 0), python_models=models)

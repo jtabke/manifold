@@ -26,6 +26,7 @@ import {
 import {
   EVALUATE,
   setLiveApprovals,
+  type LiveApproval,
   type LiveApprovals,
 } from "./liveModelClient.ts";
 import type {
@@ -73,6 +74,8 @@ export type PythonModelState = Readonly<{
   /** Results before the code last changed, by input key. */
   previous: Readonly<Record<string, readonly ExternalComputeCachedReceipt[]>>;
   fits: Readonly<Record<string, FitState>>;
+  /** Signed discrepancy (fast/approx minus full) at the last confirmed run, by model and output port. */
+  fidelityGap: Readonly<Record<string, Readonly<Record<string, number>>>>;
   /** Pictures and tables, by model and exact inputs. */
   shown: ReadonlyMap<string, Shown>;
 }>;
@@ -110,6 +113,7 @@ let state: PythonModelState = {
   runs: {},
   previous: {},
   fits: {},
+  fidelityGap: {},
   shown: new Map(),
 };
 const listeners = new Set<() => void>();
@@ -130,7 +134,14 @@ export const pythonModels = {
 const FOLDER_KEY = "manifold.python-folder";
 /** Send one request to the local server, or throw its reason. */
 async function post(
-  action: "folder" | "save" | "source" | "edit" | "stop",
+  action:
+    | "folder"
+    | "save"
+    | "source"
+    | "edit"
+    | "stop"
+    | "fit-get"
+    | "fit-save",
   body: unknown,
 ) {
   const response = await fetch(`${LIST}/${action}`, {
@@ -212,24 +223,44 @@ export async function refreshPythonModels(): Promise<void> {
 const times = new Map<string, number>();
 const tooSlow = new Set<string>();
 
+function sameApproval(
+  a: LiveApproval | undefined,
+  b: LiveApproval | undefined,
+): boolean {
+  return (
+    a === b ||
+    (!!a &&
+      !!b &&
+      typeof a === "object" &&
+      typeof b === "object" &&
+      "fidelity" in a &&
+      "fidelity" in b &&
+      a.sha256 === b.sha256 &&
+      a.fidelity === b.fidelity)
+  );
+}
+
 /** Offer approved, fast models to the worksheet. True when that changed. */
 function updateLive(): boolean {
   const live = Object.fromEntries(
-    Object.keys(state.approved).flatMap((model): [string, string | Fit][] => {
+    Object.keys(state.approved).flatMap((model): [string, LiveApproval][] => {
       const sha256 = approvedVersion(model);
       const fit = state.fits[model];
+      const entry = state.models.find((m) => m.id === model);
       if (!sha256) return [];
       if (!tooSlow.has(sha256) && (times.get(sha256) ?? Infinity) <= LIVE_MS)
         return [[model, sha256]];
-      return fit?.step === "ready" && fit.sha256 === sha256
-        ? [[model, fit.fit]]
-        : [];
+      if (fit?.step === "ready" && fit.sha256 === sha256)
+        return [[model, fit.fit]];
+      if (entry?.declaration?.fastFunction)
+        return [[model, { sha256, fidelity: "fast" }]];
+      return [];
     }),
   );
   const names = Object.keys(live);
   if (
     names.length === Object.keys(state.live).length &&
-    names.every((name) => live[name] === state.live[name])
+    names.every((name) => sameApproval(live[name], state.live[name]))
   )
     return false;
   setLiveApprovals(live, (model, status) => {
@@ -273,22 +304,37 @@ async function evaluate(
   model: string,
   sha256: string,
   calls: readonly (ModelCall & { show?: true })[],
+  fidelity: "full" | "fast" = "full",
 ): Promise<(ModelCallResult & { shown?: Shown })[]> {
   const response = await fetch(EVALUATE, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, sha256, calls, allowExecution: true }),
+    body: JSON.stringify({
+      model,
+      sha256,
+      ...(fidelity === "fast" ? { fidelity: "fast" } : {}),
+      calls,
+      allowExecution: true,
+    }),
   });
   const body = await response.json();
   if (!response.ok) {
     if (response.status === 409) await refreshPythonModels();
     throw Error(body.error ?? "The model could not run.");
   }
-  const each = body.elapsedMs / calls.length;
-  times.set(sha256, Math.min(times.get(sha256) ?? Infinity, each));
+  if (fidelity === "full") {
+    const ms = typeof body.modelMs === "number" ? body.modelMs : body.elapsedMs;
+    const each = ms / calls.length;
+    times.set(sha256, Math.min(times.get(sha256) ?? Infinity, each));
+  }
   return body.results;
 }
-function hostFor(model: string, sha256: string, show = false): ModelHost {
+function hostFor(
+  model: string,
+  sha256: string,
+  show = false,
+  fidelity: "full" | "fast" = "full",
+): ModelHost {
   return async (calls) => {
     const results: ModelCallResult[] = [];
     for (let i = 0; i < calls.length; i += MAX_CALLS) {
@@ -298,6 +344,7 @@ function hostFor(model: string, sha256: string, show = false): ModelHost {
         model,
         sha256,
         single ? [{ ...part[0], show: true }] : part,
+        fidelity,
       );
       const { shown } = answers[0];
       if (single && shown)
@@ -452,6 +499,7 @@ export function createPythonModelRunner(
             sha256,
             async (calls) => {
               const results = await hostFor(model, sha256, true)(calls);
+              await recordFidelityGap(model, sha256, calls, results);
               addToFit(model, sha256, calls, results);
               return results;
             },
@@ -526,6 +574,91 @@ export function createPythonModelRunner(
         ),
       )
       .filter((r) => r !== undefined);
+  function persistFit(
+    model: string,
+    sha256: string,
+    fit: Fit,
+    runs: readonly FitRun[],
+  ) {
+    void post("fit-save", { model, sha256, fit, runs }).catch(() => {});
+  }
+  async function restorePersistedFit(model: string, sha256: string) {
+    try {
+      const saved = await post("fit-get", { model, sha256 });
+      if (
+        saved?.found &&
+        saved.fit &&
+        approvedVersion(model) === sha256 &&
+        state.fits[model]?.step !== "ready"
+      ) {
+        update({
+          fits: {
+            ...state.fits,
+            [model]: {
+              step: "ready",
+              sha256,
+              fit: saved.fit as Fit,
+              runs: (saved.runs ?? []) as FitRun[],
+            },
+          },
+        });
+        if (updateLive()) recompute();
+      }
+    } catch {
+      // Cache is optional; ignore unavailable disk cache.
+    }
+  }
+  async function recordFidelityGap(
+    model: string,
+    sha256: string,
+    calls: readonly ModelCall[],
+    results: readonly ModelCallResult[],
+  ) {
+    const idx = calls.length - 1;
+    if (idx < 0) return;
+    const call = calls[idx];
+    const real = results[idx];
+    if ("error" in real) return;
+    const entry = state.models.find((m) => m.id === model);
+    let approxOutputs: Readonly<Record<string, number>> | undefined;
+    if (entry?.declaration?.fastFunction) {
+      try {
+        const [fast] = await evaluate(
+          model,
+          sha256,
+          [
+            {
+              inputs: call.inputs,
+              factors: {},
+              ...(call.dataInputs ? { dataInputs: call.dataInputs } : {}),
+            },
+          ],
+          "fast",
+        );
+        if (fast && !("error" in fast)) approxOutputs = fast.outputs;
+      } catch {
+        // Ignore fast-model comparison failures so full results still land.
+      }
+    } else {
+      const old = state.fits[model];
+      if (old?.step === "ready" && old.sha256 === sha256) {
+        const est = evaluateFit(old.fit, call.inputs);
+        if (!("error" in est)) approxOutputs = est.outputs;
+      }
+    }
+    if (!approxOutputs) return;
+    const gap: Record<string, number> = {};
+    for (const [port, realVal] of Object.entries(real.outputs)) {
+      const fastVal = approxOutputs[port];
+      if (
+        typeof fastVal === "number" &&
+        Number.isFinite(fastVal) &&
+        Number.isFinite(realVal)
+      )
+        gap[port] = fastVal - realVal;
+    }
+    update({ fidelityGap: { ...state.fidelityGap, [model]: gap } });
+  }
   /** A real run makes the stand-in exact at that point. */
   function addToFit(
     model: string,
@@ -547,6 +680,7 @@ export function createPythonModelRunner(
       const runs = [...added, ...old.runs].slice(0, MAX_FIT_RUNS);
       const fit = fitRuns(old.fit.ranges, old.fit.fixed, runs);
       update({ fits: { ...state.fits, [model]: { ...old, fit, runs } } });
+      persistFit(model, sha256, fit, runs);
     } catch {
       // The previous stand-in is still valid.
     }
@@ -600,12 +734,14 @@ export function createPythonModelRunner(
           // A run that fails somewhere leaves a gap, not a wrong value.
           if (!("error" in r)) runs.push({ inputs, outputs: r.outputs });
         }
+        const fit = fitRuns(ranges, fixed, runs);
         set({
           step: "ready",
           sha256,
-          fit: fitRuns(ranges, fixed, runs),
+          fit,
           runs,
         });
+        persistFit(model, sha256, fit, runs);
         if (updateLive()) session.recompute();
       } catch (error) {
         set({ step: "failed", error: (error as Error).message });
@@ -632,10 +768,18 @@ export function createPythonModelRunner(
               fits: Object.fromEntries(
                 Object.entries(state.fits).filter(([name]) => name !== model),
               ),
+              fidelityGap: Object.fromEntries(
+                Object.entries(state.fidelityGap).filter(
+                  ([name]) => name !== model,
+                ),
+              ),
             }
           : {}),
       });
-      if (fresh) void rememberApproval(model, entry.sha256);
+      if (fresh) {
+        void rememberApproval(model, entry.sha256);
+        await restorePersistedFit(model, entry.sha256);
+      }
       await sync();
     },
   };
@@ -651,10 +795,12 @@ export function checkPythonBlock(
   const sha256 = approvedVersion(model);
   if (!sha256) throw Error("Run the model first.");
   return checkDeclaredModel(modelFromCanvas(session, spec, title), (calls) => {
-    const fit = state.live[model];
+    const live = state.live[model];
+    if (live && typeof live === "object" && "fidelity" in live)
+      return hostFor(model, sha256, false, "fast")(calls);
     // A slow function is tested through its approximation.
-    return fit && typeof fit !== "string"
-      ? Promise.resolve(calls.map((c) => evaluateFit(fit, c.inputs)))
+    return live && typeof live !== "string"
+      ? Promise.resolve(calls.map((c) => evaluateFit(live, c.inputs)))
       : hostFor(model, sha256)(calls);
   });
 }
