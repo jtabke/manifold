@@ -813,10 +813,72 @@
 }
 
 /* Empty-Canvas Non-Blocking Starter Workbench Gallery */
+.sw-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 6px 5px 14px;
+  & label {
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--canvas-text);
+  }
+  & > div {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    padding: 7px 7px 7px 15px;
+    border: 1px solid var(--canvas-border);
+    border-radius: 13px;
+    background: var(--canvas-bg);
+    &:focus-within {
+      border-color: var(--canvas-accent);
+      box-shadow: 0 0 0 3px var(--canvas-accent-tint);
+    }
+  }
+  & textarea {
+    flex: 1;
+    min-width: 0;
+    max-height: 130px;
+    padding: 7px 0;
+    border: 0;
+    outline: none;
+    resize: none;
+    field-sizing: content;
+    background: none;
+    color: var(--canvas-text);
+    font: inherit;
+    font-size: 15px;
+    line-height: 1.45;
+    &::placeholder {
+      color: var(--canvas-muted);
+    }
+  }
+}
+.er-app .sw-ask button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--canvas-accent-strong);
+  color: var(--canvas-on-accent);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  &:disabled {
+    background: var(--canvas-surface-soft);
+    color: var(--canvas-muted);
+    cursor: default;
+  }
+}
 .sw-gallery {
   position: fixed;
   left: 50%;
-  bottom: 58px;
+  bottom: clamp(100px, 13vh, 150px);
   transform: translateX(-50%);
   z-index: var(--z-starter-gallery, 25);
   width: min(920px, calc(100vw - 28px));
@@ -875,7 +937,7 @@
 }
 .sw-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(164px, 1fr));
   gap: 8px;
 }
 .er-app .sw-card,
@@ -1700,8 +1762,8 @@
   background: rgba(8, 11, 16, 0.85);
   border: 1px solid rgba(148, 163, 184, 0.12);
   & button {
-    flex: 1;
-    min-width: 0;
+    flex: 0 1 auto;
+    min-width: 34px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -2110,5 +2172,33 @@
   &:hover {
     color: var(--canvas-text);
     border-color: var(--canvas-accent);
+  }
+}
+
+/* Five short words fit where five words with icons did not. Only the name of the
+   selected object may be cut. */
+.er-app .ei-tabs button {
+  flex: 1 0 auto;
+  min-width: 0;
+  padding: 5px 9px;
+  font-size: 12.5px;
+  & svg {
+    display: none;
+  }
+  &[data-inspector-tab="selection"] {
+    flex-shrink: 1;
+  }
+}
+
+@media (max-width: 860px) {
+  .sw-cards {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(170px, 1fr);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .sw-head .sw-palette-btn {
+    display: none;
   }
 }

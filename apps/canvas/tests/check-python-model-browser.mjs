@@ -129,9 +129,11 @@ try {
     await editor.fill("i_load = 80 A");
     await editor.press("Escape");
     const health = page.locator("[data-system-health]");
-    await expect(health).toContainText("1 Failing");
+    await expect(health).toContainText("1 check fails");
     await health.click();
-    await expect(page.locator(".js-banner").first()).toContainText(/8\/8/);
+    await expect(page.locator(".js-banner").first()).toContainText(
+      /All 8 checks pass/,
+    );
     await expect(page.locator(".js-var-row").first()).toBeVisible();
     if (shots) await page.screenshot({ path: `${shots}/python-solve.png` });
     await page.keyboard.press("Escape");

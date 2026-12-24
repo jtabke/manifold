@@ -423,7 +423,9 @@ export function createHeadlessEdits(
         "INVALID_INPUT",
         kind === "note"
           ? "Note text would be interpreted as mathematics; use an equation instead"
-          : "Use mathematical source for an equation",
+          : /[<>≤≥]/.test(text)
+            ? `"${text.slice(0, 80)}" is not a check. Put one named value on the left, such as usable >= needed.`
+            : `"${text.slice(0, 80)}" is not an equation. Start with a name, such as load = 5 W.`,
         { kind },
       );
   }

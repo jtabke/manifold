@@ -2,9 +2,12 @@
  * validated scoped Physics Block Library, live 2D Blueprints, and Mission
  * Timeline strips. Zero mock data; every template is immediately editable,
  * undoable, and closed-loop ready. */
+import weatherStation from "../../../../docs/examples/weather-station.edits.json" with { type: "json" };
+import { editCanvas } from "./assistantCanvasEdits.ts";
 import type { RegionSession } from "./document.ts";
 
 export type StarterWorkbenchId =
+  | "weather-station"
   | "evtol-trade"
   | "power-inverter"
   | "rocket-stages"
@@ -14,34 +17,33 @@ export type StarterWorkbenchMeta = {
   id: StarterWorkbenchId;
   title: string;
   subtitle: string;
-  badge: string;
 };
 
 export const STARTER_WORKBENCHES: readonly StarterWorkbenchMeta[] = [
   {
+    id: "weather-station",
+    title: "Remote weather station",
+    subtitle: "Which battery and panel last the winter?",
+  },
+  {
     id: "evtol-trade",
-    title: "eVTOL / Drone Trade",
-    subtitle: "Hover + Cruise + Multi-Arch Energy + 2D CAD Blueprint + Mission",
-    badge: "Aerospace",
+    title: "Drone or electric aircraft",
+    subtitle: "Battery, hybrid or fuel for a given range?",
   },
   {
     id: "power-inverter",
-    title: "1U Power Inverter",
-    subtitle:
-      "Parametric 2D Enclosure + Thermal Duty Cycle + BOM Synthesizer + Bench Calibration",
-    badge: "Electronics",
+    title: "Power inverter",
+    subtitle: "Which parts survive a hot day at full load?",
   },
   {
     id: "rocket-stages",
-    title: "2-Stage Rocket Δv",
-    subtitle: "Scoped Stage 1 + Stage 2 side-by-side + Orbital Δv Gate",
-    badge: "Propulsion",
+    title: "Two-stage rocket",
+    subtitle: "Can it reach orbit with this payload?",
   },
   {
     id: "drive-spar",
-    title: "Drive + Spar CAD",
-    subtitle: "Motor Thermal RC + Cantilever Spar + 2D Beam Cross-Section",
-    badge: "Structures",
+    title: "Motor and wing spar",
+    subtitle: "Does the motor stay cool and the spar hold?",
   },
 ];
 
@@ -50,6 +52,14 @@ export function populateStarterWorkbench(
   id: StarterWorkbenchId,
 ) {
   session.atomic((s) => {
+    if (id === "weather-station") {
+      s.renameDocument("Remote weather station");
+      editCanvas(s, {
+        expectedDocumentId: s.document.id,
+        edits: weatherStation.edits,
+      });
+      return;
+    }
     if (id === "evtol-trade") {
       s.renameDocument("eVTOL Multi-Architecture Workbench");
       const hover = s.instantiatePhysicsBlock({

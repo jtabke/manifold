@@ -86,6 +86,8 @@ import {
   useLayoutEffect,
   useMemo,
   useSyncExternalStore,
+  Suspense,
+  lazy,
   useRef,
   useState,
 } from "react";
@@ -194,6 +196,10 @@ import {
 import { frameBounds, organizeFrames, type CanvasFrame } from "../selection";
 import { STORAGE, type Artifact, type ArtifactFocus } from "../artifacts";
 
+const AnswerView = lazy(() =>
+  import("../renderers/AnswerView").then((m) => ({ default: m.AnswerView })),
+);
+
 export default function Regions({
   initial,
   theme,
@@ -272,7 +278,7 @@ export default function Regions({
   );
   const reviewHost = useRef<HTMLDivElement>(null);
   const [assistantAnchor, setAssistantAnchor] = useState<
-    Point & { focus?: string[]; question?: string }
+    Point & { focus?: string[]; question?: string; submit?: boolean }
   >({
     x: 200,
     y: 120,
@@ -346,6 +352,8 @@ export default function Regions({
     [artifacts, artifactHeights],
   );
   const pythonRunner = usePythonModels(session);
+  /** The person's choice; without one, a document that has an answer opens on it. */
+  const [reading, setReading] = useState<"answer" | "working">();
   const views = useMemo(() => canvasViewSelection(session), [session]);
   useSyncExternalStore(views.subscribe, session.notificationVersion);
   const page = session.state;
@@ -419,6 +427,7 @@ export default function Regions({
   const [externalReview, setExternalReview] = useState<string>();
   const [liveInputs, showLiveInputs] = useState<Record<string, number>>();
   const [agentPreview, setAgentPreview] = useState<Page | null>();
+  const [agentQuestion, setAgentQuestion] = useState<string>();
   const [designs, setDesigns] = useState<DesignPair>();
   const pair =
     designs &&
@@ -2187,10 +2196,15 @@ export default function Regions({
     assistantPoint,
     navigation,
   });
-  const openAssistant = (at: Point, focus?: string[], question?: string) => {
+  const openAssistant = (
+    at: Point,
+    focus?: string[],
+    question?: string,
+    submit?: boolean,
+  ) => {
     if (!workspaceEdits.finish() || !setAssistantOpen(true)) return false;
     searchFocus.current = undefined;
-    setAssistantAnchor({ x: at.x, y: at.y, focus, question });
+    setAssistantAnchor({ x: at.x, y: at.y, focus, question, submit });
     setAssistantPoint(canvasPoint(at.x, at.y));
     setAssistantPresentation((value) => ({ ...value, minimized: false }));
     return true;
@@ -2205,6 +2219,23 @@ export default function Regions({
     setSelectionDetail(undefined);
     setSelected(id);
   };
+  // A proposal is judged by the answer it leads to.
+  const answerPage = agentPreview ?? page;
+  const blankPage =
+    !answerPage.regions.length &&
+    !answerPage.models?.length &&
+    !answerPage.plots.length &&
+    !modelFrames.length &&
+    !drawingEntries.length &&
+    !session.artifacts.length &&
+    !dashboard &&
+    !systemActive;
+  const showAnswer =
+    !!answerPage.answer &&
+    !dashboard &&
+    !systemActive &&
+    !exploration &&
+    reading !== "working";
   const previewInput = comparingBaseline ? undefined : exploration?.input;
   const canvasEditors: Omit<EditorProps, "area"> = {
     editBuffers,
@@ -2999,6 +3030,8 @@ export default function Regions({
               : undefined
           }
           data-workspace={focusWorkspace ? "focus" : "standard"}
+          data-view={showAnswer ? "answer" : undefined}
+          data-empty={blankPage ? "" : undefined}
           data-density={density.density}
           aria-busy={hierarchy.transitioning}
           data-trial={trial || "combined"}
@@ -3093,6 +3126,14 @@ export default function Regions({
             }}
           />
           <RegionsHeader
+            view={
+              answerPage.answer
+                ? {
+                    showing: showAnswer ? "answer" : "working",
+                    show: setReading,
+                  }
+                : undefined
+            }
             theme={theme}
             chooseTheme={chooseTheme}
             workspaceFile={workspaceFile}
@@ -3311,6 +3352,7 @@ export default function Regions({
             setAssistantPresentation={setAssistantPresentation}
             externalReview={externalReview}
             setAgentPreview={setAgentPreview}
+            setAgentQuestion={setAgentQuestion}
             showDesign={showDesign}
             revealCanvasObject={revealCanvasObject}
             assistantAnchor={assistantAnchor}
@@ -3332,397 +3374,447 @@ export default function Regions({
               ]}
               onCanvasVisible={setAreaCanvasVisible}
             >
-              <div
-                ref={canvas}
-                tabIndex={-1}
-                className={`er-canvas ${relationshipNav.focus?.mode === "arrange" ? "is-relationship-focused" : ""} ${marquee ? "is-box-selecting" : ""} ${navigation.className}`}
-                aria-label="Empty engineering page"
-                {...canvasHandlers}
-              >
-                <RegionsCanvasTopOverlays
-                  page={page}
-                  p={p}
-                  canvas={canvas}
-                  hierarchy={hierarchy}
-                  navigateAfterEditing={navigateAfterEditing}
-                  systemOpen={systemOpen}
-                  systemInput={systemInput}
-                  openSystem={openSystem}
-                  modelTrace={modelTrace}
-                  setModelTrace={setModelTrace}
-                  datasetStates={datasetStates}
-                  activeData={activeData}
-                  activeRelation={activeRelation}
-                  relationshipNav={relationshipNav}
-                  setDataSelection={setDataSelection}
-                  setAreaSelection={setAreaSelection}
-                  setSelected={setSelected}
-                />
+              <>
+                {agentQuestion !== undefined && blankPage && (
+                  <div className="er-working" role="status">
+                    <h2>Working it out</h2>
+                    <p>{agentQuestion}</p>
+                    <progress aria-label="Working" />
+                  </div>
+                )}
+                {showAnswer && (
+                  <Suspense fallback={null}>
+                    <AnswerView
+                      page={answerPage}
+                      answer={answerPage.answer!}
+                      onKeep={
+                        agentPreview
+                          ? undefined
+                          : (values) => {
+                              try {
+                                session.assignInputs(values);
+                                setMessage("Kept. Undo puts it back.");
+                              } catch (error) {
+                                setMessage((error as Error).message);
+                              }
+                            }
+                      }
+                      onShowRow={(id) => {
+                        setReading("working");
+                        if (!agentPreview)
+                          requestAnimationFrame(() => revealCanvasObject(id));
+                      }}
+                      onAsk={(question) =>
+                        openAssistant(
+                          { x: window.innerWidth / 2, y: 120 },
+                          undefined,
+                          question,
+                        )
+                      }
+                    />
+                  </Suspense>
+                )}
                 <div
-                  className="er-scroll-surface"
-                  style={{ width: SCROLL_SURFACE, height: SCROLL_SURFACE }}
+                  ref={canvas}
+                  tabIndex={-1}
+                  inert={showAnswer}
+                  className={`er-canvas ${relationshipNav.focus?.mode === "arrange" ? "is-relationship-focused" : ""} ${marquee ? "is-box-selecting" : ""} ${navigation.className}`}
+                  aria-label="Empty engineering page"
+                  {...canvasHandlers}
                 >
-                  <RegionsWorldContent
-                    worldOverlays={
-                      <RegionsWorldOverlays
-                        width={width}
-                        height={height}
-                        zoom={zoom}
-                        page={page}
-                        p={p}
-                        accepted={accepted}
-                        session={session}
-                        canvas={canvas}
-                        guideLayer={spatial.guideLayer}
-                        marqueeElement={marqueeElement}
-                        places={places}
-                        contexts={contexts}
-                        artifacts={artifacts}
-                        linkDrag={linkDrag}
-                        linkFrame={linkFrame}
-                        linkReview={linkReview}
-                        linkMenu={linkMenu}
-                        setLinkMenu={setLinkMenu}
-                        menuChoices={menuChoices}
-                        menuSource={menuSource}
-                        connectChoices={connectChoices}
-                        connectionPreview={connectionPreview}
-                        connectionNodes={connectionNodes}
-                        createLivePlot={createLivePlot}
-                        acceptConnection={acceptConnection}
-                        openValueTrace={openValueTrace}
-                        navigateLink={navigateLink}
-                        setArtifactFocus={setArtifactFocus}
-                        fresh={fresh}
-                        setDraft={setDraft}
-                        setDraftLinks={setDraftLinks}
-                        setSelectionSpan={setSelectionSpan}
-                        inspectConnections={inspectConnections}
-                        selectedFrames={selectedFrames}
-                        marquee={marquee}
-                        overlay={overlay}
-                        trialsExpand={trials.expand}
-                        dependencyEdges={dependencyEdges}
-                        selectedId={selectedId}
-                        related={related}
-                        setSelected={setSelected}
-                        setTerm={setTerm}
-                        dataDrag={dataDrag}
-                        dataReview={dataReview}
-                        setDataReview={setDataReview}
-                        readCanvasFrames={readCanvasFrames}
-                        setAreaSelection={setAreaSelection}
-                        setDataSelection={setDataSelection}
-                        setMessage={setMessage}
-                      />
-                    }
-                    renderCard={renderCard}
+                  <RegionsCanvasTopOverlays
+                    page={page}
+                    p={p}
+                    canvas={canvas}
+                    hierarchy={hierarchy}
+                    navigateAfterEditing={navigateAfterEditing}
+                    systemOpen={systemOpen}
+                    systemInput={systemInput}
+                    openSystem={openSystem}
+                    modelTrace={modelTrace}
+                    setModelTrace={setModelTrace}
+                    datasetStates={datasetStates}
+                    activeData={activeData}
+                    activeRelation={activeRelation}
+                    relationshipNav={relationshipNav}
+                    setDataSelection={setDataSelection}
+                    setAreaSelection={setAreaSelection}
+                    setSelected={setSelected}
+                  />
+                  <div
+                    className="er-scroll-surface"
+                    style={{ width: SCROLL_SURFACE, height: SCROLL_SURFACE }}
+                  >
+                    <RegionsWorldContent
+                      worldOverlays={
+                        <RegionsWorldOverlays
+                          width={width}
+                          height={height}
+                          zoom={zoom}
+                          page={page}
+                          p={p}
+                          accepted={accepted}
+                          session={session}
+                          canvas={canvas}
+                          guideLayer={spatial.guideLayer}
+                          marqueeElement={marqueeElement}
+                          places={places}
+                          contexts={contexts}
+                          artifacts={artifacts}
+                          linkDrag={linkDrag}
+                          linkFrame={linkFrame}
+                          linkReview={linkReview}
+                          linkMenu={linkMenu}
+                          setLinkMenu={setLinkMenu}
+                          menuChoices={menuChoices}
+                          menuSource={menuSource}
+                          connectChoices={connectChoices}
+                          connectionPreview={connectionPreview}
+                          connectionNodes={connectionNodes}
+                          createLivePlot={createLivePlot}
+                          acceptConnection={acceptConnection}
+                          openValueTrace={openValueTrace}
+                          navigateLink={navigateLink}
+                          setArtifactFocus={setArtifactFocus}
+                          fresh={fresh}
+                          setDraft={setDraft}
+                          setDraftLinks={setDraftLinks}
+                          setSelectionSpan={setSelectionSpan}
+                          inspectConnections={inspectConnections}
+                          selectedFrames={selectedFrames}
+                          marquee={marquee}
+                          overlay={overlay}
+                          trialsExpand={trials.expand}
+                          dependencyEdges={dependencyEdges}
+                          selectedId={selectedId}
+                          related={related}
+                          setSelected={setSelected}
+                          setTerm={setTerm}
+                          dataDrag={dataDrag}
+                          dataReview={dataReview}
+                          setDataReview={setDataReview}
+                          readCanvasFrames={readCanvasFrames}
+                          setAreaSelection={setAreaSelection}
+                          setDataSelection={setDataSelection}
+                          setMessage={setMessage}
+                        />
+                      }
+                      renderCard={renderCard}
+                      session={session}
+                      page={page}
+                      working={working}
+                      acceptedDocument={acceptedDocument}
+                      p={p}
+                      accepted={accepted}
+                      original={original}
+                      livePage={livePage}
+                      trialPage={trialPage}
+                      slicePage={slicePage}
+                      places={places}
+                      width={width}
+                      height={height}
+                      zoom={zoom}
+                      viewportWidth={viewportWidth}
+                      canvasRenders={renders.current}
+                      canvasLens={canvasLens}
+                      altHeld={altHeld}
+                      setAltHeld={setAltHeld}
+                      systemActive={systemActive}
+                      dashboard={dashboard}
+                      artifactMode={artifactMode}
+                      quiet={quiet}
+                      explicit={explicit}
+                      focusWorkspace={focusWorkspace}
+                      designPanel={designPanel}
+                      compare={compare}
+                      setCompare={setCompare}
+                      comparison={comparison}
+                      comparisonContext={comparisonContext}
+                      overlay={overlay}
+                      setOverlay={setOverlay}
+                      canvas={canvas}
+                      editor={editor}
+                      skipBlur={skipBlur}
+                      canvasProbes={canvasProbes}
+                      searchFocus={searchFocus}
+                      editBuffers={editBuffers}
+                      workspaceEdits={workspaceEdits}
+                      drawingToolbar={drawingToolbar}
+                      navigation={navigation}
+                      views={views}
+                      drawing={drawing}
+                      drawingEntries={drawingEntries}
+                      independentViews={independentViews}
+                      analysisFrames={analysisFrames}
+                      optimizationFrames={optimizationFrames}
+                      optimizationResponses={optimizationResponses}
+                      modelFrames={modelFrames}
+                      drawingActions={drawingActions}
+                      selectedDrawings={selectedDrawings}
+                      spatial={spatial}
+                      hierarchy={hierarchy}
+                      chrome={chrome}
+                      datasetStates={datasetStates}
+                      relationshipNav={relationshipNav}
+                      canvasEditors={canvasEditors}
+                      hiddenObjects={hiddenObjects}
+                      artifacts={artifacts}
+                      setArtifacts={setArtifacts}
+                      artifactFocus={artifactFocus}
+                      setArtifactFocus={setArtifactFocus}
+                      setArtifactHeights={setArtifactHeights}
+                      linkedArtifact={linkedArtifact}
+                      linkedName={linkedName}
+                      linkedRequirement={linkedRequirement}
+                      selected={selected}
+                      setSelected={setSelected}
+                      selectedId={selectedId}
+                      canvasSelection={canvasSelection}
+                      setCanvasSelection={setCanvasSelection}
+                      areaSelection={areaSelection}
+                      setAreaSelection={setAreaSelection}
+                      setSelectionDetail={setSelectionDetail}
+                      editing={editing}
+                      writing={writing}
+                      editingGroup={editingGroup}
+                      commit={commit}
+                      groupTab={groupTab}
+                      begin={begin}
+                      setReferenceEditor={setReferenceEditor}
+                      palette={palette}
+                      paletteOpen={paletteOpen}
+                      term={term}
+                      setTerm={setTerm}
+                      setMessage={setMessage}
+                      beforeModelAction={beforeModelAction}
+                      setCalculationEdit={setCalculationEdit}
+                      closeValueTrace={closeValueTrace}
+                      prepareModel={prepareModel}
+                      objectLabel={objectLabel}
+                      startBranchPeel={startBranchPeel}
+                      startSocketGesture={startSocketGesture}
+                      systemFailure={systemFailure}
+                      setSystemFailure={setSystemFailure}
+                      investigateFailure={investigateFailure}
+                      systemResponse={systemResponse}
+                      setSystemResponse={setSystemResponse}
+                      systemPath={systemPath}
+                      setSystemPath={setSystemPath}
+                      systemReference={systemReference}
+                      setSystemReference={setSystemReference}
+                      writeSystemInput={writeSystemInput}
+                      systemPositions={systemPositions}
+                      setSystemPositions={setSystemPositions}
+                      systemOutput={systemOutput}
+                      systemInput={systemInput}
+                      setSystemInput={setSystemInput}
+                      systemAnchor={systemAnchor}
+                      setSystemAnchor={setSystemAnchor}
+                      systemOpen={systemOpen}
+                      systemInvestigating={systemInvestigating}
+                      setSystemInvestigating={setSystemInvestigating}
+                      setModelConnection={setModelConnection}
+                      setModelConnectionTarget={setModelConnectionTarget}
+                      enterSystemModel={enterSystemModel}
+                      followSystemQuantity={followSystemQuantity}
+                      openSystem={openSystem}
+                      closeSystem={closeSystem}
+                      internalInvestigation={internalInvestigation}
+                      internalAt={internalAt}
+                      linked={linked}
+                      setCanvasLink={setCanvasLink}
+                      live={live}
+                      liveControls={liveControls}
+                      pinnedRedlinePair={pinnedRedlinePair}
+                      branchPeel={branchPeel}
+                      sizingClosure={sizingClosure}
+                      setSizingClosure={setSizingClosure}
+                      socketWire={socketWire}
+                      activeData={activeData}
+                      setDataSelection={setDataSelection}
+                      relatedData={relatedData}
+                      dataRelatedIds={dataRelatedIds}
+                      dataSymbols={dataSymbols}
+                      dataDrag={dataDrag}
+                      collapsedData={collapsedData}
+                      toggleDataset={toggleDataset}
+                      chooseData={chooseData}
+                      openDataReview={openDataReview}
+                      agentPreview={agentPreview}
+                      inspectorFocusId={inspectorFocusId}
+                      pinnedResults={pinnedResults}
+                      revealCanvasObject={revealCanvasObject}
+                      expansionId={expansionId}
+                      focusedInput={focusedInput}
+                      related={related}
+                      previewInput={previewInput}
+                      variation={variation}
+                      measurementTrial={measurementTrial}
+                      exploration={exploration}
+                      gestureActive={gestureActive}
+                      lastEdit={lastEdit}
+                      linkMenu={linkMenu}
+                      connectionNodes={connectionNodes}
+                      valueTrace={valueTrace}
+                      setTraceRequest={setTraceRequest}
+                      traceSource={traceSource}
+                      scrubFor={scrubFor}
+                      inspectConnections={inspectConnections}
+                      setModelTrace={setModelTrace}
+                      chooseTerm={chooseTerm}
+                      trialsExpand={trials.expand}
+                      trialsScrub={trials.scrub}
+                      inspectResultId={inspectResultId}
+                      navigateLink={navigateLink}
+                      openValueTrace={openValueTrace}
+                      revealWorksheetObject={revealWorksheetObject}
+                      commandContextFor={commandContextFor}
+                      dispatchCommand={dispatchCommand}
+                      executeCommand={executeCommand}
+                      openActionMenu={openActionMenu}
+                      investigate={investigate}
+                      acceptGoal={acceptGoal}
+                      trialFromProbe={trialFromProbe}
+                      trialState={trialState}
+                      setTrialDisplay={setTrialDisplay}
+                      shareLive={shareLive}
+                      askAboutObject={askAboutObject}
+                      requireIndexedEdit={requireIndexedEdit}
+                      showAnalysis={showAnalysis}
+                      indexedPlacement={indexedPlacement}
+                      changeIndexedLinks={changeIndexedLinks}
+                      linkCsv={linkCsv}
+                      extractCsv={extractCsv}
+                      openLiveDesign={openLiveDesign}
+                      outcomeTrial={outcomeTrial}
+                      startVariation={startVariation}
+                      finishAsTrial={finishAsTrial}
+                      finishValue={finishValue}
+                      revertExploration={revertExploration}
+                      exploreValue={exploreValue}
+                      acceptExploration={acceptExploration}
+                      clearRecovery={clearRecovery}
+                      setInput={setInput}
+                      createArtifact={createArtifact}
+                      math={math}
+                      togglePlotMath={togglePlotMath}
+                      branch={branch}
+                      focusCreatedObject={focusCreatedObject}
+                      undo={undo}
+                      attachmentAt={attachmentAt}
+                      attachmentId={attachmentId}
+                      showComparison={showComparison}
+                    />
+                  </div>
+                  <RegionsCanvasPostWorld
                     session={session}
                     page={page}
-                    working={working}
-                    acceptedDocument={acceptedDocument}
-                    p={p}
                     accepted={accepted}
-                    original={original}
-                    livePage={livePage}
-                    trialPage={trialPage}
-                    slicePage={slicePage}
-                    places={places}
-                    width={width}
-                    height={height}
-                    zoom={zoom}
-                    viewportWidth={viewportWidth}
-                    canvasRenders={renders.current}
-                    canvasLens={canvasLens}
-                    altHeld={altHeld}
-                    setAltHeld={setAltHeld}
-                    systemActive={systemActive}
-                    dashboard={dashboard}
-                    artifactMode={artifactMode}
-                    quiet={quiet}
-                    explicit={explicit}
-                    focusWorkspace={focusWorkspace}
-                    designPanel={designPanel}
-                    compare={compare}
-                    setCompare={setCompare}
-                    comparison={comparison}
-                    comparisonContext={comparisonContext}
-                    overlay={overlay}
-                    setOverlay={setOverlay}
+                    p={p}
+                    acceptedDocument={acceptedDocument}
                     canvas={canvas}
-                    editor={editor}
-                    skipBlur={skipBlur}
-                    canvasProbes={canvasProbes}
-                    searchFocus={searchFocus}
-                    editBuffers={editBuffers}
+                    activeTabId={tabs.active}
+                    hierarchyScope={hierarchy.scope}
                     workspaceEdits={workspaceEdits}
-                    drawingToolbar={drawingToolbar}
-                    navigation={navigation}
-                    views={views}
-                    drawing={drawing}
-                    drawingEntries={drawingEntries}
-                    independentViews={independentViews}
-                    analysisFrames={analysisFrames}
-                    optimizationFrames={optimizationFrames}
-                    optimizationResponses={optimizationResponses}
-                    modelFrames={modelFrames}
-                    drawingActions={drawingActions}
-                    selectedDrawings={selectedDrawings}
-                    spatial={spatial}
-                    hierarchy={hierarchy}
-                    chrome={chrome}
-                    datasetStates={datasetStates}
-                    relationshipNav={relationshipNav}
-                    canvasEditors={canvasEditors}
-                    hiddenObjects={hiddenObjects}
-                    artifacts={artifacts}
-                    setArtifacts={setArtifacts}
-                    artifactFocus={artifactFocus}
-                    setArtifactFocus={setArtifactFocus}
-                    setArtifactHeights={setArtifactHeights}
-                    linkedArtifact={linkedArtifact}
-                    linkedName={linkedName}
-                    linkedRequirement={linkedRequirement}
-                    selected={selected}
-                    setSelected={setSelected}
-                    selectedId={selectedId}
-                    canvasSelection={canvasSelection}
-                    setCanvasSelection={setCanvasSelection}
-                    areaSelection={areaSelection}
-                    setAreaSelection={setAreaSelection}
-                    setSelectionDetail={setSelectionDetail}
-                    editing={editing}
-                    writing={writing}
-                    editingGroup={editingGroup}
-                    commit={commit}
-                    groupTab={groupTab}
-                    begin={begin}
-                    setReferenceEditor={setReferenceEditor}
-                    palette={palette}
-                    paletteOpen={paletteOpen}
-                    term={term}
-                    setTerm={setTerm}
-                    setMessage={setMessage}
                     beforeModelAction={beforeModelAction}
-                    setCalculationEdit={setCalculationEdit}
-                    closeValueTrace={closeValueTrace}
-                    prepareModel={prepareModel}
-                    objectLabel={objectLabel}
-                    startBranchPeel={startBranchPeel}
-                    startSocketGesture={startSocketGesture}
-                    systemFailure={systemFailure}
-                    setSystemFailure={setSystemFailure}
-                    investigateFailure={investigateFailure}
-                    systemResponse={systemResponse}
-                    setSystemResponse={setSystemResponse}
-                    systemPath={systemPath}
-                    setSystemPath={setSystemPath}
-                    systemReference={systemReference}
-                    setSystemReference={setSystemReference}
-                    writeSystemInput={writeSystemInput}
-                    systemPositions={systemPositions}
-                    setSystemPositions={setSystemPositions}
-                    systemOutput={systemOutput}
-                    systemInput={systemInput}
-                    setSystemInput={setSystemInput}
-                    systemAnchor={systemAnchor}
-                    setSystemAnchor={setSystemAnchor}
-                    systemOpen={systemOpen}
-                    systemInvestigating={systemInvestigating}
-                    setSystemInvestigating={setSystemInvestigating}
-                    setModelConnection={setModelConnection}
-                    setModelConnectionTarget={setModelConnectionTarget}
-                    enterSystemModel={enterSystemModel}
-                    followSystemQuantity={followSystemQuantity}
-                    openSystem={openSystem}
-                    closeSystem={closeSystem}
-                    internalInvestigation={internalInvestigation}
-                    internalAt={internalAt}
-                    linked={linked}
-                    setCanvasLink={setCanvasLink}
-                    live={live}
-                    liveControls={liveControls}
-                    pinnedRedlinePair={pinnedRedlinePair}
-                    branchPeel={branchPeel}
-                    sizingClosure={sizingClosure}
-                    setSizingClosure={setSizingClosure}
-                    socketWire={socketWire}
-                    activeData={activeData}
-                    setDataSelection={setDataSelection}
-                    relatedData={relatedData}
-                    dataRelatedIds={dataRelatedIds}
-                    dataSymbols={dataSymbols}
-                    dataDrag={dataDrag}
-                    collapsedData={collapsedData}
-                    toggleDataset={toggleDataset}
-                    chooseData={chooseData}
-                    openDataReview={openDataReview}
-                    agentPreview={agentPreview}
-                    inspectorFocusId={inspectorFocusId}
-                    pinnedResults={pinnedResults}
-                    revealCanvasObject={revealCanvasObject}
-                    expansionId={expansionId}
-                    focusedInput={focusedInput}
-                    related={related}
-                    previewInput={previewInput}
-                    variation={variation}
-                    measurementTrial={measurementTrial}
-                    exploration={exploration}
-                    gestureActive={gestureActive}
-                    lastEdit={lastEdit}
-                    linkMenu={linkMenu}
-                    connectionNodes={connectionNodes}
+                    sharingLive={sharingLive}
+                    shareLive={shareLive}
+                    investigation={investigation}
+                    openStudy={openStudy}
+                    askAboutObject={askAboutObject}
+                    placeLiveView={placeLiveView}
+                    focusCreatedObject={focusCreatedObject}
+                    xray={xray}
+                    xrayAvailable={xrayAvailable}
+                    setXray={setXray}
                     valueTrace={valueTrace}
                     setTraceRequest={setTraceRequest}
                     traceSource={traceSource}
-                    scrubFor={scrubFor}
-                    inspectConnections={inspectConnections}
-                    setModelTrace={setModelTrace}
-                    chooseTerm={chooseTerm}
-                    trialsExpand={trials.expand}
-                    trialsScrub={trials.scrub}
-                    inspectResultId={inspectResultId}
-                    navigateLink={navigateLink}
                     openValueTrace={openValueTrace}
-                    revealWorksheetObject={revealWorksheetObject}
-                    commandContextFor={commandContextFor}
-                    dispatchCommand={dispatchCommand}
-                    executeCommand={executeCommand}
-                    openActionMenu={openActionMenu}
-                    investigate={investigate}
-                    acceptGoal={acceptGoal}
-                    trialFromProbe={trialFromProbe}
-                    trialState={trialState}
+                    pinResult={pinResult}
+                    exploration={exploration}
+                    trialsScrub={trials.scrub}
+                    setSelectionDetail={setSelectionDetail}
                     setTrialDisplay={setTrialDisplay}
-                    shareLive={shareLive}
-                    askAboutObject={askAboutObject}
-                    requireIndexedEdit={requireIndexedEdit}
-                    showAnalysis={showAnalysis}
-                    indexedPlacement={indexedPlacement}
-                    changeIndexedLinks={changeIndexedLinks}
-                    linkCsv={linkCsv}
-                    extractCsv={extractCsv}
-                    openLiveDesign={openLiveDesign}
-                    outcomeTrial={outcomeTrial}
                     startVariation={startVariation}
-                    finishAsTrial={finishAsTrial}
-                    finishValue={finishValue}
                     revertExploration={revertExploration}
-                    exploreValue={exploreValue}
-                    acceptExploration={acceptExploration}
-                    clearRecovery={clearRecovery}
-                    setInput={setInput}
-                    createArtifact={createArtifact}
-                    math={math}
-                    togglePlotMath={togglePlotMath}
-                    branch={branch}
-                    focusCreatedObject={focusCreatedObject}
-                    undo={undo}
-                    attachmentAt={attachmentAt}
-                    attachmentId={attachmentId}
-                    showComparison={showComparison}
+                    closeValueTrace={closeValueTrace}
+                    scrubFor={scrubFor}
                   />
                 </div>
-                <RegionsCanvasPostWorld
-                  session={session}
-                  page={page}
-                  accepted={accepted}
-                  p={p}
-                  acceptedDocument={acceptedDocument}
-                  canvas={canvas}
-                  activeTabId={tabs.active}
-                  hierarchyScope={hierarchy.scope}
-                  workspaceEdits={workspaceEdits}
-                  beforeModelAction={beforeModelAction}
-                  sharingLive={sharingLive}
-                  shareLive={shareLive}
-                  investigation={investigation}
-                  openStudy={openStudy}
-                  askAboutObject={askAboutObject}
-                  placeLiveView={placeLiveView}
-                  focusCreatedObject={focusCreatedObject}
-                  xray={xray}
-                  xrayAvailable={xrayAvailable}
-                  setXray={setXray}
-                  valueTrace={valueTrace}
-                  setTraceRequest={setTraceRequest}
-                  traceSource={traceSource}
-                  openValueTrace={openValueTrace}
-                  pinResult={pinResult}
-                  exploration={exploration}
-                  trialsScrub={trials.scrub}
-                  setSelectionDetail={setSelectionDetail}
-                  setTrialDisplay={setTrialDisplay}
-                  startVariation={startVariation}
-                  revertExploration={revertExploration}
-                  closeValueTrace={closeValueTrace}
-                  scrubFor={scrubFor}
-                />
-              </div>
-              {selectionBounds && showSelectionTools && (
-                <RegionsSelectionToolbar
-                  bounds={selectionBounds}
-                  spatial={spatial}
-                  hiddenObjects={hiddenObjects}
-                  canvas={canvas}
-                  zoom={zoom}
-                  page={page}
-                  accepted={accepted}
-                  session={session}
-                  hierarchy={hierarchy}
-                  canvasSelection={canvasSelection}
-                  setCanvasSelection={setCanvasSelection}
-                  setSelected={setSelected}
-                  setAreaSelection={setAreaSelection}
-                  setSeek={setSeek}
-                  setSizingClosure={setSizingClosure}
-                  setCausalTarget={setCausalTarget}
-                  setMessage={setMessage}
-                  quickContext={quickContext}
-                  quickCommands={quickCommands}
-                  quickPlot={quickPlot}
-                  single={single}
-                  singleSearch={singleSearch}
-                  searchesSelected={searchesSelected}
-                  selectedFrames={selectedFrames}
-                  canLink={canLink}
-                  linked={linked}
-                  closureCandidate={closureCandidate}
-                  selectionEdits={selectionEdits}
-                  selectionDelete={selectionDelete}
-                  selectionDuplicate={selectionDuplicate}
-                  foldSelection={foldSelection}
-                  revealCanvasObject={revealCanvasObject}
-                  linkSelected={linkSelected}
-                  executeCommand={executeCommand}
-                  placeSearch={placeSearch}
-                  openLiveDesign={openLiveDesign}
-                  createLiveView={createLiveView}
-                  groupSelection={groupSelection}
-                  fitSelection={fitSelection}
-                  organizeSelection={organizeSelection}
-                  pickConnection={pickConnection}
-                  prepareModel={prepareModel}
-                />
-              )}
-              {!dashboard && !systemActive && !presenting && (
-                <TacticalHud
-                  docked
-                  page={page}
-                  canvas={canvas}
-                  zoom={zoom}
-                  lens={canvasLens}
-                  setLens={setCanvasLens}
-                  minimap={showMinimap}
-                  toggleMinimap={() => setShowMinimap((prev) => !prev)}
-                  selectedId={canvasSelection[0] ?? selected}
-                  probes={canvasProbes.current}
-                  visible={hierarchy.visible}
-                />
-              )}
+                {selectionBounds && showSelectionTools && (
+                  <RegionsSelectionToolbar
+                    bounds={selectionBounds}
+                    spatial={spatial}
+                    hiddenObjects={hiddenObjects}
+                    canvas={canvas}
+                    zoom={zoom}
+                    page={page}
+                    accepted={accepted}
+                    session={session}
+                    hierarchy={hierarchy}
+                    canvasSelection={canvasSelection}
+                    setCanvasSelection={setCanvasSelection}
+                    setSelected={setSelected}
+                    setAreaSelection={setAreaSelection}
+                    setSeek={setSeek}
+                    setSizingClosure={setSizingClosure}
+                    setCausalTarget={setCausalTarget}
+                    setMessage={setMessage}
+                    quickContext={quickContext}
+                    quickCommands={quickCommands}
+                    quickPlot={quickPlot}
+                    single={single}
+                    singleSearch={singleSearch}
+                    searchesSelected={searchesSelected}
+                    selectedFrames={selectedFrames}
+                    canLink={canLink}
+                    linked={linked}
+                    closureCandidate={closureCandidate}
+                    selectionEdits={selectionEdits}
+                    selectionDelete={selectionDelete}
+                    selectionDuplicate={selectionDuplicate}
+                    foldSelection={foldSelection}
+                    revealCanvasObject={revealCanvasObject}
+                    linkSelected={linkSelected}
+                    executeCommand={executeCommand}
+                    placeSearch={placeSearch}
+                    openLiveDesign={openLiveDesign}
+                    createLiveView={createLiveView}
+                    groupSelection={groupSelection}
+                    fitSelection={fitSelection}
+                    organizeSelection={organizeSelection}
+                    pickConnection={pickConnection}
+                    prepareModel={prepareModel}
+                  />
+                )}
+                {!dashboard && !systemActive && !presenting && (
+                  <TacticalHud
+                    docked
+                    page={page}
+                    canvas={canvas}
+                    zoom={zoom}
+                    lens={canvasLens}
+                    setLens={setCanvasLens}
+                    minimap={showMinimap}
+                    toggleMinimap={() => setShowMinimap((prev) => !prev)}
+                    selectedId={canvasSelection[0] ?? selected}
+                    probes={canvasProbes.current}
+                    visible={hierarchy.visible}
+                  />
+                )}
+              </>
             </WorkspaceAreas>
           </RegionsWorkspaceDock>
           <RegionsOverlays
+            onAskFirst={(question) =>
+              openAssistant(
+                { x: window.innerWidth / 2, y: 120 },
+                undefined,
+                question,
+                true,
+              )
+            }
             session={session}
             page={page}
             working={working}
@@ -3832,7 +3924,7 @@ export default function Regions({
             systemActive={systemActive}
             agentPreview={agentPreview}
             explorer={explorer}
-            assistantOpen={assistantOpen}
+            assistantOpen={assistantOpen && !assistantPresentation.minimized}
             addPalette={addPalette}
             setAddPalette={setAddPalette}
             dropQuickDesignSpace={dropQuickDesignSpace}

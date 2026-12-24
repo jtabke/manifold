@@ -391,3 +391,57 @@
     justify-content: flex-start;
   }
 }
+
+/* A whole proposed answer is judged by reading it, not change by change. */
+.ar-answer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  margin-bottom: 20px;
+  padding: 9px 9px 9px 18px;
+  border: 1px solid color-mix(in srgb, var(--canvas-accent) 45%, transparent);
+  border-radius: 14px;
+  background: var(--canvas-surface-soft);
+  box-shadow: 0 12px 38px var(--canvas-shadow);
+  color: var(--canvas-text);
+  font-size: 15px;
+  pointer-events: auto;
+  & p {
+    margin: 0 12px 0 0;
+    color: var(--canvas-muted);
+    & b {
+      color: var(--canvas-text);
+      font-weight: 600;
+    }
+  }
+}
+.er-app .ar-answer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--canvas-text);
+  font-size: 15px;
+  font-weight: 550;
+  cursor: pointer;
+  &:hover {
+    background: color-mix(in srgb, var(--canvas-text) 9%, transparent);
+  }
+  &.ar-apply {
+    background: var(--canvas-accent-strong);
+    color: var(--canvas-on-accent);
+    &:hover {
+      filter: brightness(1.12);
+    }
+  }
+}
+.er-app[data-view="answer"]
+  .assistant-proposal
+  > :not(h4, .assistant-proposal-explanation) {
+  display: none;
+}

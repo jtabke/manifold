@@ -1,4 +1,5 @@
 /** Transient assistant proposals. The existing RegionSession remains the only writer. */
+import { sameJson } from "./immutableJson.ts";
 import {
   inspectIndexedCsv,
   prepareIndexedExtracts,
@@ -203,6 +204,7 @@ export function createCanvasAssistant(
       }
       if (name === "inspect_canvas") {
         const snapshot = summarizeCanvas(session, args, inspect);
+        if ("answer" in snapshot) return freeze(snapshot);
         const result = freeze({
           ...snapshot,
           references: [
@@ -440,6 +442,13 @@ export function createCanvasAssistant(
           ...plan.value,
         });
         const entry = { proposal, plan, preview, inputs };
+        // A document has one answer, so a newer one replaces an earlier offer.
+        if (preview?.answer && !sameJson(preview.answer, session.state.answer))
+          for (const old of proposals.values())
+            if (old.proposal.status === "pending" && old.preview?.answer) {
+              old.preview = undefined;
+              old.proposal = freeze({ ...old.proposal, status: "dismissed" });
+            }
         // Granting direct access never applies an older pending proposal.
         const result = permissions === "direct-edits" ? apply(entry) : proposal;
         proposals.set(proposal.id, entry);

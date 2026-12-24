@@ -58,6 +58,11 @@ import type { useWorkspaceChrome } from "./useWorkspaceChrome";
 import type { canvasWorkspace, createEditBuffers } from "./workspaceFiles";
 
 export interface RegionsHeaderProps {
+  /** Present when the document has an answer page. */
+  view?: {
+    showing: "answer" | "working";
+    show: (view: "answer" | "working") => void;
+  };
   theme: CanvasTheme;
   chooseTheme: (theme: CanvasTheme) => void;
   workspaceFile: RefObject<HTMLInputElement | null>;
@@ -161,6 +166,7 @@ export interface RegionsHeaderProps {
 }
 
 export function RegionsHeader({
+  view,
   theme,
   chooseTheme,
   workspaceFile,
@@ -559,6 +565,20 @@ export function RegionsHeader({
             </span>
           )}
         </div>
+        {view && (
+          <div className="er-view-switch" role="group" aria-label="View">
+            {(["answer", "working"] as const).map((name) => (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={view.showing === name}
+                onClick={() => view.show(name)}
+              >
+                {name === "answer" ? "Answer" : "Working"}
+              </button>
+            ))}
+          </div>
+        )}
         {contexts.length === 1 && page.regions.length > 0 && (
           <button
             type="button"
@@ -574,7 +594,7 @@ export function RegionsHeader({
             }}
           >
             <GitBranch size={13} aria-hidden="true" />
-            <span>+ Corner</span>
+            <span>+ Condition</span>
           </button>
         )}
         {contexts.length > 1 && (
@@ -686,8 +706,8 @@ export function RegionsHeader({
             aria-pressed={jointSolverOpen}
             title={
               systemHealth.pass
-                ? `All ${systemHealth.total} unified gates pass (Math + 2D + ODE + Corners) — click to open Unified Inspector`
-                : `${systemHealth.failing} of ${systemHealth.total} unified gates failing — click to run Joint Solve All`
+                ? `All ${systemHealth.total} checks pass. Open the details.`
+                : `${systemHealth.failing} of ${systemHealth.total} checks fail. Look for a fix.`
             }
             onClick={() => {
               setCausalTarget(undefined);
@@ -698,8 +718,8 @@ export function RegionsHeader({
             <span className="er-health-dot" aria-hidden="true" />
             <span>
               {systemHealth.pass
-                ? `${systemHealth.approximate ? "≈ " : ""}${systemHealth.passed}/${systemHealth.total} Gates`
-                : `${systemHealth.failing} Failing · Solve`}
+                ? `${systemHealth.approximate ? "≈ " : ""}${systemHealth.passed}/${systemHealth.total} checks`
+                : `${systemHealth.failing} ${systemHealth.failing === 1 ? "check fails" : "checks fail"} · Fix`}
             </span>
           </button>
         )}

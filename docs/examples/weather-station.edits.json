@@ -1,0 +1,288 @@
+{
+  "edits": [
+    {
+      "operation": "createEquation",
+      "as": "panel",
+      "text": "panel = 80 W"
+    },
+    {
+      "operation": "createEquation",
+      "as": "battery",
+      "text": "battery = 35 Ah"
+    },
+    {
+      "operation": "createEquation",
+      "as": "volts",
+      "text": "volts = 12 V"
+    },
+    {
+      "operation": "createEquation",
+      "as": "interval",
+      "text": "interval = 10 min"
+    },
+    {
+      "operation": "createEquation",
+      "as": "idle",
+      "text": "idle = 0.4 W"
+    },
+    {
+      "operation": "createEquation",
+      "as": "sending",
+      "text": "sending = 4 W"
+    },
+    {
+      "operation": "createEquation",
+      "as": "session",
+      "text": "session = 20 s"
+    },
+    {
+      "operation": "createEquation",
+      "as": "losses",
+      "text": "losses = 0.85"
+    },
+    {
+      "operation": "createEquation",
+      "as": "dark",
+      "text": "dark = 168 h"
+    },
+    {
+      "operation": "createEquation",
+      "as": "recovery",
+      "text": "recovery = 168 h"
+    },
+    {
+      "operation": "createEquation",
+      "as": "cold",
+      "text": "cold = 0.7"
+    },
+    {
+      "operation": "createEquation",
+      "as": "depth",
+      "text": "depth = 0.5"
+    },
+    {
+      "operation": "createEquation",
+      "as": "sun",
+      "text": "sun = 0.75 h"
+    },
+    {
+      "operation": "createEquation",
+      "as": "charging",
+      "text": "charging = 0.6"
+    },
+    {
+      "operation": "createEquation",
+      "as": "draw",
+      "text": "draw = (idle + sending*session/interval)/losses"
+    },
+    {
+      "operation": "createEquation",
+      "as": "daily",
+      "text": "daily = draw*24 h"
+    },
+    {
+      "operation": "createEquation",
+      "as": "needed",
+      "text": "needed = draw*dark"
+    },
+    {
+      "operation": "createEquation",
+      "as": "stored",
+      "text": "stored = battery*volts*cold*depth"
+    },
+    {
+      "operation": "createEquation",
+      "as": "harvest",
+      "text": "harvest = panel*sun*charging"
+    },
+    {
+      "operation": "createEquation",
+      "as": "target",
+      "text": "target = daily + needed*24 h/recovery"
+    },
+    {
+      "operation": "createEquation",
+      "as": "lasts",
+      "text": "stored >= needed"
+    },
+    {
+      "operation": "createEquation",
+      "as": "recharges",
+      "text": "harvest >= target"
+    },
+    {
+      "operation": "setAnswer",
+      "answer": {
+        "question": "Which battery and solar panel does a remote weather station need to run all winter? It reports over a cellular modem every 10 minutes.",
+        "answer": "Fit a {$panel} solar panel and a {$battery} lead-acid battery.",
+        "decisions": [
+          {
+            "region": "$panel",
+            "label": "Solar panel",
+            "options": [
+              {
+                "label": "60 W",
+                "values": [
+                  {
+                    "region": "$panel",
+                    "value": "60 W"
+                  }
+                ]
+              },
+              {
+                "label": "80 W",
+                "values": [
+                  {
+                    "region": "$panel",
+                    "value": "80 W"
+                  }
+                ]
+              },
+              {
+                "label": "100 W",
+                "values": [
+                  {
+                    "region": "$panel",
+                    "value": "100 W"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "region": "$battery",
+            "label": "12 V battery",
+            "options": [
+              {
+                "label": "24 Ah",
+                "values": [
+                  {
+                    "region": "$battery",
+                    "value": "24 Ah"
+                  }
+                ]
+              },
+              {
+                "label": "35 Ah",
+                "values": [
+                  {
+                    "region": "$battery",
+                    "value": "35 Ah"
+                  }
+                ]
+              },
+              {
+                "label": "50 Ah",
+                "values": [
+                  {
+                    "region": "$battery",
+                    "value": "50 Ah"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "assumptions": [
+          {
+            "region": "$sun",
+            "label": "Winter sun",
+            "basis": "estimate",
+            "why": "Hours of full sun a day that reach the tilted panel in midwinter. Hills, trees and snow reduce it.",
+            "low": 0.25,
+            "high": 2
+          },
+          {
+            "region": "$idle",
+            "label": "Draw between reports",
+            "basis": "estimate",
+            "why": "Logger, sensors and a sleeping modem. A heated sensor needs far more.",
+            "low": 0.1,
+            "high": 1.2
+          },
+          {
+            "region": "$session",
+            "label": "Modem time per report",
+            "basis": "estimate",
+            "why": "Weak signal and retries make this much longer.",
+            "low": 5,
+            "high": 120
+          },
+          {
+            "region": "$dark",
+            "label": "Longest dark spell",
+            "basis": "estimate",
+            "why": "Days with no useful sun, for example under snow.",
+            "low": 72,
+            "high": 336
+          },
+          {
+            "region": "$recovery",
+            "label": "Time to recharge",
+            "basis": "estimate",
+            "why": "How soon the battery must be full again.",
+            "low": 72,
+            "high": 336
+          },
+          {
+            "region": "$cold",
+            "label": "Battery left when cold and old",
+            "basis": "estimate",
+            "why": "Lead-acid batteries lose capacity in frost and with age.",
+            "low": 0.4,
+            "high": 0.95
+          },
+          {
+            "region": "$depth",
+            "label": "Share you may use",
+            "basis": "estimate",
+            "why": "Emptying a lead-acid battery further shortens its life.",
+            "low": 0.3,
+            "high": 0.8
+          },
+          {
+            "region": "$charging",
+            "label": "Solar charging efficiency",
+            "basis": "estimate",
+            "why": "Panel temperature, dirt, wiring, controller and battery losses.",
+            "low": 0.4,
+            "high": 0.8
+          },
+          {
+            "region": "$sending",
+            "label": "Extra draw while sending",
+            "basis": "estimate",
+            "why": "An average over the session, not the peak.",
+            "low": 2,
+            "high": 10
+          },
+          {
+            "region": "$interval",
+            "label": "Time between reports",
+            "basis": "given",
+            "low": 5,
+            "high": 60
+          }
+        ],
+        "checks": [
+          {
+            "region": "$recharges",
+            "label": "Recharges in a week"
+          },
+          {
+            "region": "$lasts",
+            "label": "Lasts a week without sun"
+          }
+        ],
+        "cautions": [
+          "Look up or measure winter sun where the panel will stand. It decides the panel size.",
+          "Measure the station's real use for a day, with the modem and SIM you will fit.",
+          "Use a charge controller that suits lead-acid batteries and corrects for temperature."
+        ]
+      }
+    },
+    {
+      "operation": "organizeWorkspace"
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import { shapeCapabilities } from "./guide.mjs";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { localCanvasUrl } from "./canvas-url.mjs";
@@ -282,7 +283,14 @@ export async function startCanvasMcp({
           abort();
           return;
         }
-        browser.send(JSON.stringify({ type: "tool", id, name, args }));
+        browser.send(
+          JSON.stringify({
+            type: "tool",
+            id,
+            name,
+            args: name === "capabilities" ? {} : args,
+          }),
+        );
       });
       if (name === "look_at_canvas") {
         const { data, ...metadata } = result;
@@ -300,7 +308,9 @@ export async function startCanvasMcp({
           ],
         };
       }
-      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+      const shown =
+        name === "capabilities" ? shapeCapabilities(result, args) : result;
+      return { content: [{ type: "text", text: JSON.stringify(shown) }] };
     } catch (error) {
       return {
         isError: true,

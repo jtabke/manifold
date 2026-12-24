@@ -58,6 +58,22 @@ import type { AssistantCanvasPort } from "../assistantCanvas";
 import { useAssistantWindow } from "../app/useAssistantWindow";
 import { assistantLiveLabel } from "../assistantTimeline";
 
+const firstQuestions = [
+  {
+    label: "Size something",
+    prompt: "Which pump do I need to lift 2,000 litres 15 metres every night?",
+  },
+  {
+    label: "Choose between parts",
+    prompt:
+      "Which battery and solar panel does a remote weather station need to run all winter?",
+  },
+  {
+    label: "Check an idea",
+    prompt:
+      "Can an aluminium tube 2 m long carry a 40 kg load at its end without bending more than 20 mm?",
+  },
+];
 const starters = [
   {
     label: "Explain this work",
@@ -77,6 +93,7 @@ const starters = [
 ];
 
 export function CanvasAssistant({
+  onWorking,
   session,
   reviewHost,
   setPreview,
@@ -107,7 +124,9 @@ export function CanvasAssistant({
   }) => void;
   reveal: (id: string, input?: string) => Promise<boolean>;
   canvas: AssistantCanvasPort;
-  anchor: Point & { focus?: string[]; question?: string };
+  /** The question being worked on, or nothing. */
+  onWorking?: (question: string | undefined) => void;
+  anchor: Point & { focus?: string[]; question?: string; submit?: boolean };
   session: RegionSession;
   trialPage?: Page;
   scope?: string;
@@ -140,6 +159,13 @@ export function CanvasAssistant({
     resolve,
   } = assistant;
   const [prompt, setPrompt] = useState("");
+  const blank =
+    !session.state.regions.length &&
+    !session.state.models?.length &&
+    !session.state.plots.length &&
+    !!session.document.views.entries().next().done &&
+    !session.artifacts.length;
+  const [asked, setAsked] = useState<string>();
   const [screenshots, setScreenshots] = useState<
     readonly AssistantScreenshot[]
   >([]);
@@ -312,6 +338,12 @@ export function CanvasAssistant({
     previousQuestion.current = anchor;
     // Never send automatically or overwrite a question already being written.
     const question = anchor.question;
+    if (anchor.submit) {
+      // The person already pressed Enter on this question.
+      setPrompt(question);
+      setAsked(question);
+      return;
+    }
     setPrompt((draft) => (draft.trim() ? draft : question));
     draftRevision.current++;
   }, [anchor]);
@@ -389,6 +421,16 @@ export function CanvasAssistant({
       setScreenshotError("");
     }
   };
+  useEffect(() => {
+    if (!asked || prompt !== asked || !canSend || connecting) return;
+    setAsked(undefined);
+    void send();
+  }, [asked, prompt, canSend, connecting]);
+  const working = busy || asked ? (turns.at(-1)?.prompt ?? asked) : undefined;
+  useEffect(() => {
+    onWorking?.(working);
+    return () => onWorking?.(undefined);
+  }, [working]);
   const pendingCount = proposals.filter(
     (proposal) => proposal.status === "pending",
   ).length;
@@ -669,15 +711,24 @@ export function CanvasAssistant({
                     <h3>
                       {contextual
                         ? focus.primary?.label
-                        : "Work through this canvas"}
+                        : blank
+                          ? "What are you trying to decide?"
+                          : "Work through this canvas"}
                     </h3>
                     <p>
                       {contextual
                         ? "Choose a question to edit, or write your own."
-                        : "Ask about a calculation or check an assumption. Type @ to include specific objects."}
+                        : blank
+                          ? "Describe the situation and what you know. The agent works out an answer that you can check and change."
+                          : "Ask about a calculation or check an assumption. Type @ to include specific objects."}
                     </p>
                     <div className="assistant-starters">
-                      {(contextual ? suggested : starters).map((starter) => (
+                      {(contextual
+                        ? suggested
+                        : blank
+                          ? firstQuestions
+                          : starters
+                      ).map((starter) => (
                         <button
                           key={starter.label}
                           type="button"

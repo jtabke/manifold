@@ -32,6 +32,7 @@
   --z-selection-marquee: 31;
   --z-selection-bar: 32;
   --z-floating-toolbar: 32;
+  --z-answer: 38;
   --z-authoring-bar: 40;
   --z-toast: 40;
   --z-header: 50;
@@ -264,4 +265,99 @@
       }
     }
   }
+}
+
+/* Reading an answer needs none of the canvas tools. They return with the working. */
+.er-app[data-view="answer"]
+  :is(
+    .canvas-tabs,
+    .drawing-toolbar-host,
+    .er-corner-add,
+    .er-scenario-bar,
+    .er-health-pill,
+    .wc-toolbar-grip,
+    .er-view-tools,
+    .er-inspector-toggle,
+    .er-review-pill,
+    .er-canvas-actions-trigger,
+    .assistant-restore
+  ) {
+  display: none !important;
+}
+.er-app .er-view-switch {
+  display: inline-flex;
+  flex: none;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 10px;
+  background: var(--canvas-surface-soft);
+  & button {
+    padding: 4px 12px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--canvas-muted);
+    font-size: 13px;
+    font-weight: 550;
+    cursor: pointer;
+    &[aria-pressed="true"] {
+      background: var(--canvas-bg);
+      color: var(--canvas-text);
+      box-shadow: 0 1px 3px var(--canvas-shadow);
+    }
+    &:hover {
+      color: var(--canvas-text);
+    }
+  }
+}
+
+/* An empty page has nothing to inspect, step through or filter. */
+.er-app[data-empty]
+  :is(.cs-lens-dock, .canvas-tabs-spacer > *, .canvas-explore) {
+  visibility: hidden;
+}
+
+/* While the agent builds the first answer, the page says so instead of inviting text. */
+.er-working {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-answer);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  padding: 0 24px 12vh;
+  background: var(--canvas-bg);
+  color: var(--canvas-muted);
+  font-size: 15px;
+  text-align: center;
+  & h2 {
+    margin: 0;
+    font-size: 25px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--canvas-text);
+  }
+  & p {
+    margin: 0;
+    max-width: 56ch;
+    text-wrap: pretty;
+  }
+  & progress {
+    width: 220px;
+    height: 3px;
+    margin-top: 10px;
+    accent-color: var(--canvas-accent);
+  }
+}
+
+/* No pointer position on the canvas matters while the answer is read. */
+.er-app[data-view="answer"] .er-message {
+  inset: auto auto 24px 50% !important;
+  transform: translateX(-50%);
+}
+
+/* A drawing tool needs the whole page. */
+.er-app:has(.er-canvas[data-drawing-mode]) .sw-gallery {
+  display: none;
 }

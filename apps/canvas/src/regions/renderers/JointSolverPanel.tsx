@@ -1,3 +1,4 @@
+import { gateReading } from "./gateReading";
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -43,6 +44,10 @@ export function JointSolverPanel({
   onCommitInputs,
 }: Props) {
   const hasMultipleCorners = page.contexts.length > 1;
+  /** Offer a switch only for something this page has. */
+  const hasPanel = (kind: "blueprint" | "mission") =>
+    page.regions.some((r) => r.liveView?.panels.some((p) => p.kind === kind)) ||
+    (kind === "mission" && !!page.networks?.some((n) => n.transient));
   const [includeGeometry, setIncludeGeometry] = useState(true);
   const [includeTransient, setIncludeTransient] = useState(true);
   const [allScenarios, setAllScenarios] = useState(true);
@@ -103,12 +108,14 @@ export function JointSolverPanel({
           {data && (
             <span>
               {data.totalGates} gate{data.totalGates === 1 ? "" : "s"}
-              {data.counts.geometry > 0 ? ` · ${data.counts.geometry} 2D` : ""}
+              {data.counts.geometry > 0
+                ? `, ${data.counts.geometry} clearances`
+                : ""}
               {data.counts.transient > 0
-                ? ` · ${data.counts.transient} ODE`
+                ? `, ${data.counts.transient} time histories`
                 : ""}
               {data.counts.scenarios > 1
-                ? ` · ${data.counts.scenarios} corners`
+                ? ` under ${data.counts.scenarios} conditions`
                 : ""}
             </span>
           )}
@@ -125,22 +132,26 @@ export function JointSolverPanel({
 
       {/* Domain Scope Toggles */}
       <div className="js-scope-bar">
-        <button
-          type="button"
-          className="js-scope-pill"
-          aria-pressed={includeGeometry}
-          onClick={() => setIncludeGeometry((v) => !v)}
-        >
-          2D Clearances
-        </button>
-        <button
-          type="button"
-          className="js-scope-pill"
-          aria-pressed={includeTransient}
-          onClick={() => setIncludeTransient((v) => !v)}
-        >
-          Transient ODEs
-        </button>
+        {hasPanel("blueprint") && (
+          <button
+            type="button"
+            className="js-scope-pill"
+            aria-pressed={includeGeometry}
+            onClick={() => setIncludeGeometry((v) => !v)}
+          >
+            Clearances
+          </button>
+        )}
+        {hasPanel("mission") && (
+          <button
+            type="button"
+            className="js-scope-pill"
+            aria-pressed={includeTransient}
+            onClick={() => setIncludeTransient((v) => !v)}
+          >
+            Over time
+          </button>
+        )}
         {hasMultipleCorners && (
           <button
             type="button"
@@ -148,7 +159,7 @@ export function JointSolverPanel({
             aria-pressed={allScenarios}
             onClick={() => setAllScenarios((v) => !v)}
           >
-            <Layers size={11} /> All {page.contexts.length} Corners
+            <Layers size={11} /> All {page.contexts.length} conditions
           </button>
         )}
       </div>
@@ -168,7 +179,7 @@ export function JointSolverPanel({
             value={activeObjective ? activeObjective.id : ""}
             onChange={(e) => setObjectiveId(e.target.value)}
           >
-            <option value="">Feasibility only (Solve to Pass)</option>
+            <option value="">Just make every check pass</option>
             {resolvedEquations.map((eq) => (
               <option key={eq.id} value={eq.id}>
                 Optimize: {eq.name}
@@ -234,7 +245,7 @@ export function JointSolverPanel({
                   <strong>
                     {activeObjective
                       ? `Optimized ${activeObjective.name} (${data.afterPassCount}/${data.totalGates} pass)`
-                      : `Joint fix found (${data.beforePassCount} → ${data.afterPassCount}/${data.totalGates} pass)`}
+                      : `Found a fix. All ${data.totalGates} checks pass.`}
                   </strong>
                   <small>
                     Converged in {data.iterations} Levenberg-Marquardt{" "}
@@ -277,7 +288,7 @@ export function JointSolverPanel({
 
           {data.excludedInputs.length > 0 && (
             <div className="ei-hint-muted" data-joint-excluded="">
-              Held fixed by role:{" "}
+              Not changed:{" "}
               {data.excludedInputs
                 .map((e) => `${e.name} (${e.reason ?? e.role})`)
                 .join(", ")}
@@ -346,9 +357,7 @@ export function JointSolverPanel({
             <section className="js-section">
               <div className="js-sec-head">
                 <span>
-                  {data.solved
-                    ? "Recommended Joint Vector"
-                    : "Best-Effort Point"}
+                  {data.solved ? "Suggested changes" : "Best-Effort Point"}
                 </span>
                 <div className="js-sec-acts">
                   <button
@@ -378,7 +387,7 @@ export function JointSolverPanel({
                         </>
                       ) : (
                         <>
-                          <Zap size={12} /> Commit Fix
+                          <Zap size={12} /> Apply
                         </>
                       )}
                     </button>
@@ -476,7 +485,7 @@ export function JointSolverPanel({
           {/* Unified Gate Scorecard */}
           <section className="js-section">
             <div className="js-sec-head">
-              <span>Unified Gate Scorecard</span>
+              <span>Checks</span>
             </div>
             <div className="js-gate-list">
               {data.gates.map((g) => (
@@ -494,10 +503,7 @@ export function JointSolverPanel({
                       <small>{g.scenarioLabel}</small>
                     )}
                   </div>
-                  <span className="js-gate-val">
-                    {formatCompactNumber(g.afterValue)}
-                    {g.unit ? ` ${g.unit}` : ""}
-                  </span>
+                  <span className="js-gate-val">{gateReading(proj, g)}</span>
                   <span
                     className="js-gate-status"
                     data-pass={g.afterPass ? "true" : "false"}

@@ -1,4 +1,9 @@
 import {
+  answerWithout,
+  validateAnswer,
+  type AnswerPage,
+} from "./answerPage.ts";
+import {
   architectureRoutes,
   branchContext,
   planArchitecture,
@@ -295,6 +300,8 @@ export type Page = {
   problems?: EngineeringProblem[];
   closures?: SizingClosureLoop[];
   networks?: ConservationNetworkSpec[];
+  /** What the document concludes, for the person who decides. */
+  answer?: AnswerPage;
 };
 export type ConnectionEdit = {
   source: string;
@@ -1178,7 +1185,29 @@ export class RegionSession {
       if (kept.length) next.networks = kept;
       else delete next.networks;
     }
+    if (next.answer) next.answer = answerWithout(next.answer, removed);
     this.apply(next);
+  }
+  setAnswer(answer: AnswerPage | null): void {
+    const next = clone(this.state);
+    if (answer === null) delete next.answer;
+    else {
+      validateAnswer(this.state, answer);
+      next.answer = clone(answer);
+    }
+    if (!sameJson(next.answer, this.state.answer)) this.apply(next);
+  }
+  /** Assign several inputs in one Undo step, in SI. */
+  assignInputs(values: Readonly<Record<string, number>>): void {
+    this.atomic((staged) => {
+      for (const [id, value] of Object.entries(values)) {
+        const result = staged.write(
+          id,
+          proposeValue(staged.state, id, value).text,
+        );
+        if (!result.ok) throw Error(result.error);
+      }
+    });
   }
   setConservationNetwork(spec: ConservationNetworkSpec): string {
     const entry = clone(spec);
@@ -3173,6 +3202,21 @@ export class RegionSession {
       if (plot.at || placements[plot.id] || !placements[plot.output]) continue;
       edit.plot(plot.id)!.at = positionsBefore[plot.id];
       ids.push(plot.id);
+    }
+    // A row without a saved position follows the rows before it. Now that those are
+    // placed it would slide away, so it keeps the place this layout left it in.
+    for (const { id, text } of this.state.regions) {
+      if (
+        this.state.layout[id] ||
+        placements[id] ||
+        !text.trim() ||
+        !movable.has(id) ||
+        grouped.has(id) ||
+        modelParent(this.state, id)
+      )
+        continue;
+      edit.layout[id] = positionsBefore[id];
+      ids.push(id);
     }
     markAutomatic(edit.page, ids, true);
     this.apply(edit.page);

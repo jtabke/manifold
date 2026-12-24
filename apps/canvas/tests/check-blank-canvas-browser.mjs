@@ -13,9 +13,7 @@ const saved = () => readWorkspace(page);
 try {
   // No feature flags, templates, model boundary, or prior workspace.
   await page.goto(base);
-  await expect(
-    page.getByRole("heading", { name: "A page to think on." }),
-  ).toBeVisible();
+  await expect(page.getByLabel("What are you trying to decide?")).toBeVisible();
   await expect(page.locator(".er-region")).toHaveCount(0);
   await expect(page.locator(".workshop-guide")).toHaveCount(0);
   await expect(
@@ -152,9 +150,7 @@ try {
   await page.getByRole("button", { name: "File", exact: true }).click();
   await page.getByRole("button", { name: "New canvas", exact: true }).click();
   await expect(page).toHaveURL(/canvas=[a-f0-9-]{36}/);
-  await expect(
-    page.getByRole("heading", { name: "A page to think on." }),
-  ).toBeVisible();
+  await expect(page.getByLabel("What are you trying to decide?")).toBeVisible();
   await expect(page.locator(".er-region")).toHaveCount(0);
   await page.goto(originalURL);
   await expect(page.locator('[data-result-for="P"]')).toContainText("60 W");

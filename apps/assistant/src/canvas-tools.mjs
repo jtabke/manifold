@@ -1,3 +1,4 @@
+import { shapeCapabilities } from "./guide.mjs";
 import {
   worksheetObject,
   targetInputs,
@@ -762,6 +763,11 @@ export function canvasTools(
             ],
             additionalProperties: false,
           },
+          answer: {
+            type: "boolean",
+            description:
+              "Read the answer page: its text, choices, assumptions, checks and where each assumption changes the outcome.",
+          },
           compareScenarios: {
             type: "object",
             properties: {
@@ -1067,8 +1073,27 @@ export function canvasTools(
       name: "capabilities",
       label: "Read edit capabilities",
       description:
-        "Discover the supported edit operations and exact JSON batch schema.",
-      parameters: emptyParameters,
+        "Read the schemas that most edits need, and the names of further operations and topics. Pass operations or topics for their details.",
+      parameters: {
+        type: "object",
+        properties: {
+          operations: {
+            type: "array",
+            maxItems: 12,
+            items: { type: "string", maxLength: 80 },
+          },
+          topics: {
+            type: "array",
+            maxItems: 6,
+            items: { type: "string", maxLength: 80 },
+          },
+          full: {
+            type: "boolean",
+            description: "The whole document, about 260 KB.",
+          },
+        },
+        additionalProperties: false,
+      },
     },
     {
       name: "prepare_edit",
@@ -1104,6 +1129,18 @@ export function canvasTools(
     .map((tool) => ({
       ...tool,
       async execute(_id, args, signal) {
+        if (tool.name === "capabilities") {
+          const full = await call(tool.name, {}, signal);
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(shapeCapabilities(full, args)),
+              },
+            ],
+            details: {},
+          };
+        }
         const result = await call(tool.name, args, signal);
         if (tool.name === "look_at_canvas") {
           if (

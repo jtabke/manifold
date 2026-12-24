@@ -217,6 +217,33 @@ function Review({
   const count = effects
     ? `${edits} ${edits === 1 ? "edit" : "edits"} · ${effects} ${effects === 1 ? "effect" : "effects"}`
     : changes.length + " " + (changes.length === 1 ? "change" : "changes");
+  // The proposed answer is on screen in full, so this bar only asks for the decision.
+  if (visible?.answer && !expanded && name === undefined)
+    return (
+      <div className="ar-layer">
+        <section
+          className="ar-answer"
+          aria-label="Agent edit preview"
+          data-canvas-controls=""
+        >
+          <p>
+            <b>Not added yet.</b> Try things first if you like.
+            {feedback && <span role="alert"> {feedback}</span>}
+          </p>
+          <button type="button" onClick={() => resolve(proposal, false)}>
+            Dismiss
+          </button>
+          <button
+            type="button"
+            className="ar-apply"
+            disabled={busy || exploring}
+            onClick={() => setFeedback(resolve(proposal, true) ?? "")}
+          >
+            <Check size={15} /> Use this answer
+          </button>
+        </section>
+      </div>
+    );
   return (
     <div className="ar-layer">
       {!stale && !exploring && !collapsed && (

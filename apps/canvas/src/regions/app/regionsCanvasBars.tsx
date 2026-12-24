@@ -505,6 +505,7 @@ export interface RegionsWorkspaceDockProps {
   >;
   externalReview: string | undefined;
   setAgentPreview: Dispatch<SetStateAction<Page | null | undefined>>;
+  setAgentQuestion: (question: string | undefined) => void;
   showDesign: (id: string) => void;
   revealCanvasObject: (
     id: string,
@@ -569,14 +570,6 @@ export function RegionsWorkspaceDock({
   setCanvasLens,
   showMinimap,
   setShowMinimap,
-  hasSearchViews,
-  quickDesignAvailable,
-  hasBlueprintOrMission,
-  setAddPalette,
-  dropQuickDesignSpace,
-  setCausalTarget,
-  setJointSolverOpen,
-  downloadDesignBrief,
   live,
   setLive,
   liveSelection,
@@ -643,6 +636,7 @@ export function RegionsWorkspaceDock({
   setAssistantPresentation,
   externalReview,
   setAgentPreview,
+  setAgentQuestion,
   showDesign,
   revealCanvasObject,
   assistantAnchor,
@@ -668,97 +662,6 @@ export function RegionsWorkspaceDock({
                   minimap={showMinimap}
                   toggleMinimap={() => setShowMinimap((prev) => !prev)}
                 />
-              ) : undefined
-            }
-            workflowRail={
-              !dashboard && !presenting ? (
-                <nav
-                  className="wf-rail"
-                  aria-label="Engineering workflow stages"
-                  data-workflow-rail=""
-                >
-                  <button
-                    type="button"
-                    className="wf-step"
-                    data-state={page.regions.length ? "done" : "next"}
-                    title="Open Shift+A Quick Add palette"
-                    onClick={() =>
-                      setAddPalette({
-                        open: true,
-                        at: {
-                          x: Math.round(window.innerWidth / 2),
-                          y: Math.round(window.innerHeight / 2 - 60),
-                        },
-                      })
-                    }
-                  >
-                    <span>1</span> Model
-                  </button>
-                  <span className="wf-sep" aria-hidden="true">
-                    ›
-                  </span>
-                  <button
-                    type="button"
-                    className="wf-step"
-                    data-state={
-                      hasSearchViews
-                        ? "done"
-                        : quickDesignAvailable
-                          ? "next"
-                          : "idle"
-                    }
-                    disabled={!quickDesignAvailable && !hasSearchViews}
-                    title={
-                      hasSearchViews
-                        ? "Add another 2D Design Space Map"
-                        : "1-click Design Space Map: auto-discover drivers & constraints"
-                    }
-                    onClick={() => dropQuickDesignSpace()}
-                  >
-                    <span>2</span>{" "}
-                    {!hasSearchViews && quickDesignAvailable
-                      ? "+ Explore Space"
-                      : "Explore"}
-                  </button>
-                  <span className="wf-sep" aria-hidden="true">
-                    ›
-                  </span>
-                  <button
-                    type="button"
-                    className="wf-step"
-                    data-state={
-                      hasBlueprintOrMission
-                        ? "done"
-                        : hasSearchViews
-                          ? "next"
-                          : "idle"
-                    }
-                    disabled={!page.regions.length}
-                    data-open-joint-solver=""
-                    title="Open Unified Multi-Domain Joint Solver (Math + 2D Clearances + Transient ODEs + Corners)"
-                    onClick={() => {
-                      setCausalTarget(undefined);
-                      setJointSolverOpen((v) => !v);
-                    }}
-                  >
-                    <span>3</span> Solve All
-                  </button>
-                  <span className="wf-sep" aria-hidden="true">
-                    ›
-                  </span>
-                  <button
-                    type="button"
-                    className="wf-step"
-                    data-state={
-                      hasBlueprintOrMission && hasSearchViews ? "next" : "idle"
-                    }
-                    disabled={!page.regions.length}
-                    title="Export standalone HTML Engineering Design Brief"
-                    onClick={downloadDesignBrief}
-                  >
-                    <span>4</span> Brief
-                  </button>
-                </nav>
               ) : undefined
             }
             live={
@@ -1201,6 +1104,7 @@ export function RegionsWorkspaceDock({
         ),
         assistant: (assistantOpen || keepAssistantMounted) && (
           <CanvasAssistant
+            onWorking={setAgentQuestion}
             reviewHost={externalReview ? undefined : reviewHost}
             setPreview={setAgentPreview}
             showDesign={showDesign}

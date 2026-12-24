@@ -1,3 +1,4 @@
+import { gateReading } from "./gateReading";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -106,6 +107,10 @@ export function EngineeringInspectorDock({
 
   // System Health & Joint Solve state
   const hasMultipleCorners = page.contexts.length > 1;
+  /** Offer a switch only for something this page has. */
+  const hasPanel = (kind: "blueprint" | "mission") =>
+    page.regions.some((r) => r.liveView?.panels.some((p) => p.kind === kind)) ||
+    (kind === "mission" && !!page.networks?.some((n) => n.transient));
   const [includeGeometry, setIncludeGeometry] = useState(true);
   const [includeTransient, setIncludeTransient] = useState(true);
   const [allScenarios, setAllScenarios] = useState(true);
@@ -230,11 +235,11 @@ export function EngineeringInspectorDock({
             role="tab"
             aria-selected={tab === "system"}
             data-inspector-tab="system"
-            title="System Health & Joint Solve"
+            title="Checks, and a fix when one fails"
             onClick={() => setTab("system")}
           >
             <Zap size={13} />
-            <span>System & Solve</span>
+            <span>Checks</span>
           </button>
           <button
             type="button"
@@ -252,8 +257,7 @@ export function EngineeringInspectorDock({
             role="tab"
             aria-selected={tab === "study"}
             data-inspector-tab="study"
-            title="Pareto Frontier, Monte Carlo Yield & Variant Sweep"
-            style={{ flex: "0 1 auto", padding: "5px 6px" }}
+            title="Trade-offs, scatter and variants"
             onClick={() => setTab("study")}
           >
             <BarChart3 size={12} />
@@ -264,24 +268,22 @@ export function EngineeringInspectorDock({
             role="tab"
             aria-selected={tab === "dsl"}
             data-inspector-tab="dsl"
-            title="Bidirectional Live System DSL"
-            style={{ flex: "0 1 auto", padding: "5px 6px" }}
+            title="The page as text"
             onClick={() => setTab("dsl")}
           >
             <Code2 size={12} />
-            <span>DSL</span>
+            <span>Text</span>
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={tab === "compute"}
             data-inspector-tab="compute"
-            title="Opt-In External Compute Runner"
-            style={{ flex: "0 1 auto", padding: "5px 6px" }}
+            title="Run an external tool"
             onClick={() => setTab("compute")}
           >
             <Cpu size={12} />
-            <span>Compute</span>
+            <span>Tools</span>
           </button>
         </div>
         <button
@@ -298,22 +300,26 @@ export function EngineeringInspectorDock({
       {tab === "system" && (
         <div className="ei-scroll">
           <div className="js-scope-bar">
-            <button
-              type="button"
-              className="js-scope-pill"
-              aria-pressed={includeGeometry}
-              onClick={() => setIncludeGeometry((v) => !v)}
-            >
-              2D Clearances
-            </button>
-            <button
-              type="button"
-              className="js-scope-pill"
-              aria-pressed={includeTransient}
-              onClick={() => setIncludeTransient((v) => !v)}
-            >
-              Transient ODEs
-            </button>
+            {hasPanel("blueprint") && (
+              <button
+                type="button"
+                className="js-scope-pill"
+                aria-pressed={includeGeometry}
+                onClick={() => setIncludeGeometry((v) => !v)}
+              >
+                Clearances
+              </button>
+            )}
+            {hasPanel("mission") && (
+              <button
+                type="button"
+                className="js-scope-pill"
+                aria-pressed={includeTransient}
+                onClick={() => setIncludeTransient((v) => !v)}
+              >
+                Over time
+              </button>
+            )}
             {hasMultipleCorners && (
               <button
                 type="button"
@@ -321,7 +327,7 @@ export function EngineeringInspectorDock({
                 aria-pressed={allScenarios}
                 onClick={() => setAllScenarios((v) => !v)}
               >
-                <Layers size={11} /> All {page.contexts.length} Corners
+                <Layers size={11} /> All {page.contexts.length} conditions
               </button>
             )}
           </div>
@@ -340,7 +346,7 @@ export function EngineeringInspectorDock({
                 value={activeObjective ? activeObjective.id : ""}
                 onChange={(e) => setObjectiveId(e.target.value)}
               >
-                <option value="">Feasibility only (Solve to Pass)</option>
+                <option value="">Just make every check pass</option>
                 {resolvedEquations.map((eq) => (
                   <option key={eq.id} value={eq.id}>
                     Optimize: {eq.name}
@@ -389,20 +395,17 @@ export function EngineeringInspectorDock({
                   <>
                     <CheckCircle2 size={15} />
                     <div>
-                      <strong>
-                        All {data.totalGates}/{data.totalGates} unified gates
-                        pass
-                      </strong>
+                      <strong>All {data.totalGates} checks pass</strong>
                       <small>
-                        Verified across Math
+                        Checked with the equations
                         {data.counts.geometry > 0
-                          ? ` · ${data.counts.geometry} 2D`
+                          ? `, ${data.counts.geometry} clearances`
                           : ""}
                         {data.counts.transient > 0
-                          ? ` · ${data.counts.transient} ODE`
+                          ? `, ${data.counts.transient} time histories`
                           : ""}
                         {data.counts.scenarios > 1
-                          ? ` · ${data.counts.scenarios} corners`
+                          ? ` under ${data.counts.scenarios} conditions`
                           : ""}
                       </small>
                     </div>
@@ -414,7 +417,7 @@ export function EngineeringInspectorDock({
                       <strong>
                         {activeObjective
                           ? `Optimized ${activeObjective.name} (${data.afterPassCount}/${data.totalGates} pass)`
-                          : `Joint fix found (${data.beforePassCount} → ${data.afterPassCount}/${data.totalGates} pass)`}
+                          : `Found a fix. All ${data.totalGates} checks pass.`}
                       </strong>
                       <small>
                         {(() => {
@@ -423,7 +426,7 @@ export function EngineeringInspectorDock({
                           );
                           const topLever = data.changes[0];
                           if (failingGate && topLever) {
-                            return `Limiting: ${failingGate.label} (${failingGate.scenarioLabel}) · #1 lever: ${topLever.name} ${topLever.deltaPct >= 0 ? "+" : ""}${topLever.deltaPct.toFixed(0)}%`;
+                            return `Limited by ${failingGate.label} (${failingGate.scenarioLabel}) · biggest change: ${topLever.name} ${topLever.deltaPct >= 0 ? "+" : ""}${topLever.deltaPct.toFixed(0)}%`;
                           }
                           return `Converged in ${data.iterations} Levenberg-Marquardt ${data.iterations === 1 ? "step" : "steps"}.`;
                         })()}
@@ -465,7 +468,7 @@ export function EngineeringInspectorDock({
 
               {data.excludedInputs.length > 0 && (
                 <div className="ei-hint-muted" data-joint-excluded="">
-                  Held fixed by role:{" "}
+                  Not changed:{" "}
                   {data.excludedInputs
                     .map((e) => `${e.name} (${e.reason ?? e.role})`)
                     .join(", ")}
@@ -568,9 +571,7 @@ export function EngineeringInspectorDock({
                 <section className="js-section">
                   <div className="js-sec-head">
                     <span>
-                      {data.solved
-                        ? "Recommended Joint Vector"
-                        : "Best-Effort Point"}
+                      {data.solved ? "Suggested changes" : "Best-Effort Point"}
                     </span>
                     <div className="js-sec-acts">
                       <button
@@ -600,7 +601,7 @@ export function EngineeringInspectorDock({
                             </>
                           ) : (
                             <>
-                              <Zap size={12} /> Commit Fix
+                              <Zap size={12} /> Apply
                             </>
                           )}
                         </button>
@@ -717,7 +718,7 @@ export function EngineeringInspectorDock({
 
               <section className="js-section">
                 <div className="js-sec-head">
-                  <span>Unified Gate Scorecard</span>
+                  <span>Checks</span>
                   <small className="ei-hint-muted">Hover to highlight</small>
                 </div>
                 <div className="js-gate-list">
@@ -748,8 +749,7 @@ export function EngineeringInspectorDock({
                           )}
                         </div>
                         <span className="js-gate-val">
-                          {formatCompactNumber(g.afterValue)}
-                          {g.unit ? ` ${g.unit}` : ""}
+                          {gateReading(proj, g)}
                         </span>
                         <span
                           className="js-gate-status"

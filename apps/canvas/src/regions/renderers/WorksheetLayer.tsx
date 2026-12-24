@@ -1,3 +1,4 @@
+import { worksheetInputUnit } from "../worksheetInputUnit";
 import { bindingReading, indexedBindingViews } from "../indexedBindings";
 import type { IndexedMetric } from "../indexedMetrics";
 import { indexedLinks } from "../indexedLinks";
@@ -508,7 +509,14 @@ export function WorksheetLayer({
         (condition
           ? condition.pass !== trialCheck?.pass
           : s?.relation === "=" && q && trialValue?.value !== q.value),
-      margin = condition && constraintMargin(p, id),
+      margin =
+        condition &&
+        constraintMargin(
+          p,
+          id,
+          page.regions.find((r) => r.id === p.bindings[id]?.[s!.name])
+            ?.displayUnit,
+        ),
       other = s && original?.solved.values.get(s.name),
       kind = p.kinds[id],
       linkedNote =
@@ -1000,8 +1008,12 @@ export function WorksheetLayer({
                 (compact ||
                   kind === "equation" ||
                   (kind === "quantity" &&
+                    q &&
                     (!quantityLiteral(s.expression) ||
-                      !!region.displayUnit))) &&
+                      // The typed value already reads in its own unit.
+                      (!!region.displayUnit &&
+                        worksheetInputUnit(s, q).label !==
+                          region.displayUnit)))) &&
                 q &&
                 !error && (
                   <span className="er-result-controls">

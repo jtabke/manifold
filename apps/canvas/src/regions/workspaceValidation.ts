@@ -1,3 +1,4 @@
+import { answerReferences, validateAnswer } from "./answerPage.ts";
 import { isNumberFormat } from "../notebook/numberFormat.ts";
 import { lookupSource } from "./indexedInputs.ts";
 import { validateIndexedBindings } from "./indexedBindings.ts";
@@ -400,6 +401,11 @@ export function validateWorkspaceData(
   validateEngineeringProblems(p, id);
   if (p.closures !== undefined) validateSizingClosures(p, p.closures, id);
   if (p.networks !== undefined) validateConservationNetworks(p, p.networks);
+  if (p.answer !== undefined) {
+    validateAnswer(p, p.answer, true);
+    const rows = new Set(p.regions.map((r) => r.id));
+    if (answerReferences(p.answer).some((ref) => !rows.has(ref))) fail();
+  }
   for (const problem of p.problems ?? [])
     if (problem.investigations !== undefined)
       validateSavedInvestigations(problem.id, problem.investigations);

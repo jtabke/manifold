@@ -108,8 +108,8 @@ export function CanvasSearch(props: Props) {
   useEffect(() => {
     if (seen || !placeholder.current) return;
     const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) show(true);
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) show(true);
       },
       { rootMargin: "240px" },
     );

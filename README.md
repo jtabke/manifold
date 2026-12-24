@@ -105,6 +105,7 @@ Drop raw test CSVs (like this [simulated heater run](docs/guides/heater-cycle.cs
 
 Every meaningful capability on the canvas — inspecting equations, evaluating gates, running joint solves, sweeping BOMs, and editing parameters — executes through the same validated domain commands, Undo rules, and portable `.manifold` format with human-owned trust controls:
 
+- **From a question:** Type what you want to decide. The agent builds an [answer page](docs/guides/canvas.md#ask-a-question-and-check-the-answer) that shows its choice, what the choice depends on and where it stops working.
 - **On a `.manifold` file:** [Install the tools](docs/guides/agent-tools.md) and use the [CLI](docs/reference/cli.md) to inspect, edit, diff, and compute reviewable candidate files. See the [agent guide](docs/guides/agents.md) and [bundled skill](.agents/skills/manifold/SKILL.md).
 - **On a live canvas:** [Connect an MCP client](docs/guides/agent-tools.md#use-an-installed-agent-from-the-canvas) with explicit read/write grants ([MCP reference](docs/reference/mcp.md)), or use the optional built-in [canvas assistant](docs/guides/canvas.md#ask-the-canvas-assistant-experimental).
 - **On a Python model:** Keep the model in Python and run the same checks with [`check-model`](docs/reference/cli.md#python-models): what fails, what would flip the result, and what was not checked. Or put it on the canvas as a [live block](docs/guides/canvas.md#use-a-python-model).

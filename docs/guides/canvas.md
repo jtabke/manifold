@@ -44,6 +44,30 @@ an empty canvas to start with the equations and response plot already in place.
 To try the change without saving it, undo the edit and [vary the input](#adjust-a-value-or-explore-alternatives).
 Next, [map which combinations of voltage and resistance meet the limit](surface-study.md).
 
+## Ask a question and check the answer
+
+On an empty page, type what you are trying to decide and press **Enter**. The agent builds the
+equations and an answer page. This needs a model provider in the
+[assistant settings](#ask-the-canvas-assistant-experimental). To see a finished page without
+one, open the example **Remote weather station**.
+
+The **Answer** page shows:
+
+- **The answer,** with live values. Select a value to see how it is worked out.
+- **What you can choose.** Each option says whether it works, and what it fails.
+- **What it depends on.** Each slider is green where the answer still works and striped where it
+  does not. The assumption closest to changing the answer comes first. **Estimate** marks a
+  number that the agent supplied; **You said** marks yours.
+- **What must be true,** with the distance to each limit.
+- **Before you rely on this,** which lists what to verify.
+
+Moving anything is a trial. **Keep** saves it as one Undo step, and **Put back** drops it. An
+answer from the agent is added only when you choose **Use this answer**.
+
+**Working** shows the equations. The page holds no numbers of its own, so it always agrees with
+them. The checks cover what the page states. They do not show that the equations or the
+estimates are right, and two runs of an agent can make different estimates.
+
 ## Find a workflow
 
 - [Write equations](#equations-and-data), [use scientific math and units](#scientific-scalar-math) or [trace a result](#trace-worksheet-values).

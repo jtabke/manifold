@@ -1,4 +1,5 @@
 /** Canvas-specific assistant adapters over existing drawing, scene and worksheet owners. */
+import { inspectAnswer } from "./answerPage.ts";
 import { freeze } from "@manifold/foundation";
 import {
   assistantCapabilities,
@@ -891,6 +892,7 @@ export function summarizeCanvas(
     "offset",
     "limit",
     "deletionIds",
+    "answer",
     "compareScenarios",
     "candidates",
     "liveView",
@@ -928,6 +930,14 @@ export function summarizeCanvas(
     "exteriorSources",
     "tabIds",
   ]);
+  if (Object.hasOwn(options, "answer")) {
+    if (options.answer !== true || Object.keys(options).length > 1)
+      throw Error("Pass answer:true alone to read the answer page.");
+    return {
+      documentId: session.document.id,
+      answer: inspectAnswer(session.state),
+    };
+  }
   let comparison;
   if (Object.hasOwn(options, "compareScenarios")) {
     const pair = object(options.compareScenarios);

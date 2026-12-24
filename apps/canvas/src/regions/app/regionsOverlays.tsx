@@ -425,6 +425,8 @@ export function RegionsTopModals({
 }
 
 export interface RegionsOverlaysProps {
+  /** The person's first question on an empty page. */
+  onAskFirst: (question: string) => void;
   session: RegionSession;
   page: Page;
   working: Page;
@@ -635,6 +637,7 @@ export interface RegionsOverlaysProps {
 }
 
 export function RegionsOverlays({
+  onAskFirst,
   session,
   page,
   working,
@@ -1189,6 +1192,7 @@ export function RegionsOverlays({
         </div>
       )}
       {!page.regions.length &&
+        !!session.document.views.entries().next().done &&
         !page.models?.length &&
         !page.plots.length &&
         !editing &&
@@ -1202,6 +1206,7 @@ export function RegionsOverlays({
         !inspectorOpen && (
           <Suspense fallback={null}>
             <StarterWorkbenches
+              onAsk={onAskFirst}
               onSelect={(id) => {
                 try {
                   const summary = populateStarterWorkbench(session, id);
@@ -1323,11 +1328,7 @@ export function RegionsOverlays({
                 setMessage((err as Error).message);
               }
             }}
-            onAddDesignSpace={() =>
-              dropQuickDesignSpace(
-                canvasPoint(addPalette.at.x, addPalette.at.y),
-              )
-            }
+            onAddDesignSpace={() => dropQuickDesignSpace()}
             onAddBlueprint={() => {
               try {
                 const pt = canvasPoint(addPalette.at.x, addPalette.at.y);

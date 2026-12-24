@@ -1,9 +1,15 @@
+import { displayWorksheetValue } from "./worksheetDisplayUnit.ts";
 import { display, type Quantity } from "../notebook/math.ts";
 import type { Projection } from "./worksheetProjection.ts";
 
 /** Signed distance to the limit, in the comparison's own dimension. Never
  * subtract rounded readings or treat a temperature interval as an absolute. */
-export function constraintMargin(p: Projection, id: string) {
+export function constraintMargin(
+  p: Projection,
+  id: string,
+  /** Unit in which the checked result is shown. */
+  unit?: string,
+) {
   const check = p.solved.constraints.get(id);
   if (!check || p.errors.has(id)) return;
   const { statement, bound, pass } = check;
@@ -14,7 +20,8 @@ export function constraintMargin(p: Projection, id: string) {
     : actual.value - bound.value;
   if (!Number.isFinite(slack)) return;
   const quantity: Quantity = { dimension: actual.dimension, value: slack || 0 };
-  const size = display({ ...quantity, value: Math.abs(slack) });
+  const amount = { ...quantity, value: Math.abs(slack) };
+  const size = unit ? displayWorksheetValue(amount, unit) : display(amount);
   const text = pass
     ? `${size} margin`
     : slack === 0

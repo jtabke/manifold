@@ -1,10 +1,12 @@
-import { Compass, Layers, Rocket, Sparkles, Zap } from "lucide-react";
+import { useState } from "react";
+import { ArrowUp, CloudSun, Compass, Layers, Rocket, Zap } from "lucide-react";
 import {
   STARTER_WORKBENCHES,
   type StarterWorkbenchId,
 } from "../starterWorkbenches";
 
 type Props = {
+  onAsk: (question: string) => void;
   onSelect: (id: StarterWorkbenchId) => void;
   onOpenPalette: () => void;
 };
@@ -12,9 +14,12 @@ type Props = {
 /** Non-blocking bottom-center Starter Workbench Strip shown only on an empty
  * canvas so engineers can launch a complete multi-physics workspace in 1 click
  * or click anywhere on the canvas to start writing equations. */
-export function StarterWorkbenches({ onSelect, onOpenPalette }: Props) {
+export function StarterWorkbenches({ onAsk, onSelect, onOpenPalette }: Props) {
+  const [question, setQuestion] = useState("");
   const iconFor = (id: StarterWorkbenchId) =>
-    id === "evtol-trade" ? (
+    id === "weather-station" ? (
+      <CloudSun size={15} />
+    ) : id === "evtol-trade" ? (
       <Compass size={15} />
     ) : id === "power-inverter" ? (
       <Zap size={15} />
@@ -33,10 +38,38 @@ export function StarterWorkbenches({ onSelect, onOpenPalette }: Props) {
       data-canvas-controls=""
       onPointerDown={(e) => e.stopPropagation()}
     >
+      <form
+        className="sw-ask"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (question.trim()) onAsk(question.trim());
+        }}
+      >
+        <label htmlFor="sw-question">What are you trying to decide?</label>
+        <div>
+          <textarea
+            id="sw-question"
+            rows={1}
+            value={question}
+            maxLength={5000}
+            placeholder="Which battery and solar panel does a remote weather station need?"
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing)
+                return;
+              e.preventDefault();
+              e.currentTarget.form?.requestSubmit();
+            }}
+          />
+          <button type="submit" disabled={!question.trim()}>
+            <ArrowUp size={16} aria-hidden="true" />
+            Work it out
+          </button>
+        </div>
+      </form>
       <div className="sw-head">
-        <span>
-          <Sparkles size={13} /> Start a live engineering workbench
-        </span>
+        <span>Or open an example</span>
         <button
           type="button"
           className="sw-palette-btn"
@@ -56,7 +89,6 @@ export function StarterWorkbenches({ onSelect, onOpenPalette }: Props) {
             <div className="sw-card-top">
               {iconFor(item.id)}
               <strong>{item.title}</strong>
-              <span className="sw-badge">{item.badge}</span>
             </div>
             <small>{item.subtitle}</small>
           </button>

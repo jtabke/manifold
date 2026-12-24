@@ -79,6 +79,11 @@ import {
   type ConservationNetworkSpec,
 } from "./conservationPorts.ts";
 import { resolveSymbolReferenceStrict } from "./systemDslSymbols.ts";
+import {
+  answerDisplayUnits,
+  resolveAnswer,
+  validateAnswer,
+} from "./answerPage.ts";
 import { parseModelDeclaration } from "./declaredModel.ts";
 import { addPythonModel } from "./pythonModel.ts";
 import { deleteSelection } from "./selectionOperations.ts";
@@ -711,6 +716,18 @@ export function editCanvas(
         resolveBranchSearch(edit, target),
         inspect?.(),
       );
+    } else if (operation === "setAnswer") {
+      if (edit.answer === null) session.setAnswer(null);
+      else {
+        // Check the shape before following any reference in it.
+        validateAnswer(session.state, edit.answer, true);
+        session.setAnswer(resolveAnswer(edit.answer, target));
+        // The working then reads in the same units as the answer.
+        for (const [id, unit] of Object.entries(
+          answerDisplayUnits(session.state),
+        ))
+          session.setResultDisplayUnit(id, unit);
+      }
     } else if (operation === "addPythonModel") {
       created = addPythonModel(session, {
         model: text(edit.model),

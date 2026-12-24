@@ -852,9 +852,8 @@ export function RegionsWorldContent(props: RegionsWorldContentProps) {
           !modelFrames.length &&
           !drawingEntries.length && (
             <div className="er-empty">
-              <h1>A page to think on.</h1>
-              <p>Start typing, or click anywhere to write.</p>
-              <small>Equations, notes, or a CSV dropped here.</small>
+              <p>Or start typing, or click anywhere to write.</p>
+              <small>Drop a CSV or a Python file here to use it.</small>
             </div>
           )}
         <Suspense

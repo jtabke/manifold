@@ -45,7 +45,7 @@ export function DecisionFlipSection({
   return (
     <section className="js-section" data-decision-flip="">
       <div className="js-sec-head">
-        <span>What would flip this?</span>
+        <span>What would change this?</span>
         <div className="js-sec-acts">
           <button
             type="button"

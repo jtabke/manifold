@@ -54,6 +54,11 @@ export function dslOmissions(
     "The link from a mission to a saved problem is not exported.",
   );
   add(
+    "answer",
+    page.answer ? ["answer"] : [],
+    "The answer page is not exported.",
+  );
+  add(
     "plot",
     page.plots.map((p) => p.id),
     "Plots and their design spaces are not exported.",

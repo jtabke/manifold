@@ -356,8 +356,8 @@ export function AmbientCausalOverlay({
       tone: Zone["tone"];
       items: Box[];
     }[] = [
-      { id: "inputs", label: "Inputs & Parameters", tone: "input", items: [] },
-      { id: "model", label: "Physics & Gates", tone: "model", items: [] },
+      { id: "inputs", label: "Inputs", tone: "input", items: [] },
+      { id: "model", label: "Calculations & checks", tone: "model", items: [] },
       { id: "data", label: "Catalogs & Bench Data", tone: "data", items: [] },
       {
         id: "verify",

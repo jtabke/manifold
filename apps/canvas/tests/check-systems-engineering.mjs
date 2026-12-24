@@ -1122,6 +1122,14 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
       0,
       `Starter "${starter.id}" had equation errors: ${[...proj.errors.values()].join("; ")}`,
     );
+    if (starter.id === "weather-station") {
+      // An answer and the equations behind it, and nothing else.
+      assert.equal(s.state.regions.length, 22);
+      assert(s.state.answer && !s.state.models?.length);
+      s.undo();
+      assert.equal(s.state.regions.length, 0);
+      continue;
+    }
     assert(
       (s.state.models?.length ?? 0) >= 2 ||
         s.state.regions.filter((r) => !!r.liveView).length >= 3,
