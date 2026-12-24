@@ -29,6 +29,7 @@ import {
   type LiveApproval,
   type LiveApprovals,
 } from "./liveModelClient.ts";
+import { setModelDiskDigests } from "./liveModels.ts";
 import type {
   ExternalComputeCachedReceipt,
   ExternalComputeNodeSpec,
@@ -202,21 +203,25 @@ export async function refreshPythonModels(): Promise<void> {
   const text = JSON.stringify(body);
   if (text === listed) return;
   listed = text;
+  const nextModels = (body.models ?? []).map((m): PythonModelEntry => {
+    const id = String(m.id);
+    if (typeof m.error === "string") return { id, error: m.error };
+    const base = { id, file: String(m.file), sha256: String(m.sha256) };
+    try {
+      return { ...base, declaration: parseModelDeclaration(m.declaration) };
+    } catch (error) {
+      return { ...base, error: (error as Error).message };
+    }
+  });
   update({
     runs: body.running ?? {},
     folder: typeof body.folder === "string" ? body.folder : null,
-    models: (body.models ?? []).map((m): PythonModelEntry => {
-      const id = String(m.id);
-      if (typeof m.error === "string") return { id, error: m.error };
-      const base = { id, file: String(m.file), sha256: String(m.sha256) };
-      try {
-        return { ...base, declaration: parseModelDeclaration(m.declaration) };
-      } catch (error) {
-        return { ...base, error: (error as Error).message };
-      }
-    }),
+    models: nextModels,
   });
-  if (updateLive()) recompute();
+  const digests: Record<string, string> = {};
+  for (const m of nextModels) if (m.sha256) digests[m.id] = m.sha256;
+  const digestsChanged = setModelDiskDigests(digests);
+  if (updateLive() || digestsChanged) recompute();
 }
 
 /** Fastest time for one evaluation, by version of the code. */

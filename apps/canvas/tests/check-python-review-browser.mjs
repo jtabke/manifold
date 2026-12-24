@@ -122,13 +122,18 @@ try {
         page.locator(".er-region", { hasText: "time (min)" }),
       ).not.toHaveCount(0);
 
-      // Changed code is shown as a change, and its effect beside each result.
+      // Changed code is shown as a change, invalidates stale green checks, and shows "was" after Run.
       writeFileSync(pack, readFileSync(pack, "utf8").replace("0.01", "0.02"));
       await expect(says).toContainText("pack.py changed");
       await expect(block.locator('[data-line="removed"]')).toContainText(
         "0.01",
       );
       await expect(block.locator('[data-line="added"]')).toContainText("0.02");
+      // Stale results and green checks must disappear until the new code is run.
+      await expect(peak.locator("b")).toHaveText("–");
+      await expect(
+        page.locator('.er-region[data-kind="constraint"][data-pass="true"]'),
+      ).toHaveCount(0);
       if (shots) await page.screenshot({ path: `${shots}/review-diff.png` });
       await block.locator("[data-python-run]").click();
       await expect(peak.locator("b")).toHaveText("52 °C");

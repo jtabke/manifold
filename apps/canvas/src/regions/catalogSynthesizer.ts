@@ -10,6 +10,7 @@ import { compileDagKernel } from "./compiledKernel.ts";
 import { readCsv } from "./dataSources.ts";
 import type { Page } from "./document.ts";
 import { canVaryInput } from "./exploration.ts";
+import { batched } from "./liveModels.ts";
 import {
   effectiveQuantityRole,
   isRoleSolverAdjustable,
@@ -76,6 +77,7 @@ export type SynthesizedBomRow = {
   worstMargin: number;
   violatedCount: number;
   worstGateLabel?: string;
+  outOfRegime?: string;
   pareto: boolean;
   rank: number;
 };
@@ -523,19 +525,23 @@ export function evaluateCatalogSynthesizer(
         ...closures.map((c) => c.loop.targetId),
       ]);
 
+  const hasMultiCornerOrLive =
+    page.contexts.length > 1 || (p.live?.size ?? 0) > 0;
   const liveEval =
     spec.includeLiveConstraints !== false
       ? createUnifiedEvaluator(page, {
           includeGeometry: true,
           includeTransient: true,
-          allScenarios: false,
-          requirementIds: [], // worksheet reqs already evaluated by compiled kernel
+          allScenarios: page.contexts.length > 1,
+          requirementIds: hasMultiCornerOrLive ? reqIds : [],
           sweptIds: allSwept,
         })
       : null;
   const hasLiveGates =
     !!liveEval &&
-    (liveEval.counts.geometryPanels > 0 || liveEval.counts.transientPanels > 0);
+    (liveEval.counts.geometryPanels > 0 ||
+      liveEval.counts.transientPanels > 0 ||
+      hasMultiCornerOrLive);
   let lastLiveCounts = { geometry: 0, transient: 0 };
 
   // Precompute requirement labels outside the hot combo loop
@@ -555,6 +561,7 @@ export function evaluateCatalogSynthesizer(
     violatedCount: number;
     violationSum: number;
     worstGateLabel?: string;
+    outOfRegime?: string;
   } | null => {
     let objVal: number | null = null;
     let secVal: number | undefined;
@@ -562,6 +569,7 @@ export function evaluateCatalogSynthesizer(
     let violatedCount = 0;
     let violationSum = 0;
     let worstGateLabel: string | undefined;
+    let outOfRegime: string | undefined;
 
     if (kernel) {
       const res = kernel.evaluate(inputs);
@@ -570,27 +578,31 @@ export function evaluateCatalogSynthesizer(
       if (obj == null || !Number.isFinite(obj)) return null;
       objVal = obj;
       secVal = spec.secondaryId ? kernel.valueOf(spec.secondaryId) : undefined;
-      const reqs = kernel.requirements;
-      for (let ri = 0; ri < reqs.length; ri++) {
-        const cr = reqs[ri];
-        const subj = res.regs[cr.subjectReg];
-        const bnd = res.regs[cr.boundReg];
-        if (!Number.isFinite(subj) || !Number.isFinite(bnd)) return null;
-        const scale = Math.max(1e-6, Math.abs(bnd));
-        const rawMargin =
-          cr.relation === "<=" || cr.relation === "<" ? bnd - subj : subj - bnd;
-        const relMargin = rawMargin / scale;
-        if (relMargin < worstMargin) {
-          worstMargin = relMargin;
-          worstGateLabel = kernelReqLabels[ri];
-        }
-        const violated =
-          cr.relation === "<" || cr.relation === ">"
-            ? rawMargin <= 0
-            : rawMargin < 0;
-        if (violated) {
-          violatedCount++;
-          violationSum += Math.max(0, -relMargin);
+      if (!hasMultiCornerOrLive || !liveEval) {
+        const reqs = kernel.requirements;
+        for (let ri = 0; ri < reqs.length; ri++) {
+          const cr = reqs[ri];
+          const subj = res.regs[cr.subjectReg];
+          const bnd = res.regs[cr.boundReg];
+          if (!Number.isFinite(subj) || !Number.isFinite(bnd)) return null;
+          const scale = Math.max(1e-6, Math.abs(bnd));
+          const rawMargin =
+            cr.relation === "<=" || cr.relation === "<"
+              ? bnd - subj
+              : subj - bnd;
+          const relMargin = rawMargin / scale;
+          if (relMargin < worstMargin) {
+            worstMargin = relMargin;
+            worstGateLabel = kernelReqLabels[ri];
+          }
+          const violated =
+            cr.relation === "<" || cr.relation === ">"
+              ? rawMargin <= 0
+              : rawMargin < 0;
+          if (violated) {
+            violatedCount++;
+            violationSum += Math.max(0, -relMargin);
+          }
         }
       }
     } else {
@@ -614,45 +626,55 @@ export function evaluateCatalogSynthesizer(
       const secQ = secSt ? solved.values.get(secSt.name) : undefined;
       secVal = secQ && Number.isFinite(secQ.value) ? secQ.value : undefined;
 
-      for (const rid of reqIds) {
-        const st = p.statements.get(rid);
-        const c = solved.constraints.get(rid);
-        const actual = st ? solved.values.get(st.name) : undefined;
-        if (!st || !c || !actual) continue;
-        const scale = Math.max(1e-6, Math.abs(c.bound.value));
-        const rawMargin =
-          st.relation === "<=" || st.relation === "<"
-            ? c.bound.value - actual.value
-            : actual.value - c.bound.value;
-        const relMargin = rawMargin / scale;
-        if (relMargin < worstMargin) {
-          worstMargin = relMargin;
-          worstGateLabel = p.texts[rid] || st.name;
-        }
-        if (!c.pass) {
-          violatedCount++;
-          violationSum += Math.max(0, -relMargin);
+      if (!hasMultiCornerOrLive || !liveEval) {
+        for (const rid of reqIds) {
+          const st = p.statements.get(rid);
+          const c = solved.constraints.get(rid);
+          const actual = st ? solved.values.get(st.name) : undefined;
+          if (!st || !c || !actual) continue;
+          const scale = Math.max(1e-6, Math.abs(c.bound.value));
+          const rawMargin =
+            st.relation === "<=" || st.relation === "<"
+              ? c.bound.value - actual.value
+              : actual.value - c.bound.value;
+          const relMargin = rawMargin / scale;
+          if (relMargin < worstMargin) {
+            worstMargin = relMargin;
+            worstGateLabel = p.texts[rid] || st.name;
+          }
+          if (!c.pass) {
+            violatedCount++;
+            violationSum += Math.max(0, -relMargin);
+          }
         }
       }
     }
 
-    // Automatically enforce live 2D Blueprint clearances & State-Space transient limits!
+    // Automatically enforce live 2D Blueprint clearances, State-Space transient limits,
+    // all operating corners, and Python validity regimes!
     if (hasLiveGates && liveEval) {
       const liveRes = liveEval.evaluate(inputs);
       lastLiveCounts = {
         geometry: liveRes.counts.geometry,
         transient: liveRes.counts.transient,
       };
+      const regimeReasons: string[] = [];
       for (const g of liveRes.gates) {
+        if (g.outOfRegime && !regimeReasons.includes(g.outOfRegime))
+          regimeReasons.push(g.outOfRegime);
         if (g.relMargin < worstMargin) {
           worstMargin = g.relMargin;
-          worstGateLabel = g.label;
+          worstGateLabel =
+            liveRes.counts.scenarios > 1
+              ? `${g.label} (${g.scenarioLabel})`
+              : g.label;
         }
         if (!g.pass) {
           violatedCount++;
           violationSum += Math.max(0, -g.relMargin);
         }
       }
+      if (regimeReasons.length) outOfRegime = regimeReasons.join("; ");
     }
 
     if (!Number.isFinite(worstMargin)) worstMargin = 1;
@@ -662,11 +684,12 @@ export function evaluateCatalogSynthesizer(
         spec.secondaryId && secVal !== undefined && Number.isFinite(secVal)
           ? secVal
           : worstMargin,
-      pass: violatedCount === 0,
+      pass: violatedCount === 0 && !outOfRegime,
       worstMargin,
       violatedCount,
       violationSum,
       ...(worstGateLabel ? { worstGateLabel } : {}),
+      ...(outOfRegime ? { outOfRegime } : {}),
     };
   };
 
@@ -679,83 +702,87 @@ export function evaluateCatalogSynthesizer(
       : objTerm + (r.violatedCount * 10 + r.violationSum * 100) * objMag;
   };
 
-  const rows: SynthesizedBomRow[] = [];
-  for (let idx = 0; idx < combos.length; idx++) {
-    const combo = combos[idx];
-    const inputs: Record<string, number> = {
-      ...(overrides ?? {}),
-      ...combo.discreteInputs,
-    };
-    for (const cd of contDefs) {
-      inputs[cd.id] = overrides?.[cd.id] ?? cd.base;
-    }
+  const rows = batched((): SynthesizedBomRow[] => {
+    const evaluated: SynthesizedBomRow[] = [];
+    for (let idx = 0; idx < combos.length; idx++) {
+      const combo = combos[idx];
+      const inputs: Record<string, number> = {
+        ...(overrides ?? {}),
+        ...combo.discreteInputs,
+      };
+      for (const cd of contDefs) {
+        inputs[cd.id] = overrides?.[cd.id] ?? cd.base;
+      }
 
-    let bestEval = evalPoint(inputs);
-    if (!bestEval) continue;
-    let bestScore = scoreFor(bestEval);
+      let bestEval = evalPoint(inputs);
+      if (!bestEval) continue;
+      let bestScore = scoreFor(bestEval);
 
-    // Fast bounded coordinate pattern search over continuous sizing variables
-    if (doOpt) {
-      const steps = contDefs.map((cd) =>
-        Math.max(1e-5, (cd.hi - cd.lo) * 0.18),
-      );
-      for (let round = 0; round < 5; round++) {
-        let improved = false;
-        for (let ci = 0; ci < contDefs.length; ci++) {
-          const cd = contDefs[ci];
-          const cur = inputs[cd.id];
-          for (const dir of [-1, 1]) {
-            const cand = Math.max(
-              cd.lo,
-              Math.min(cd.hi, cur + dir * steps[ci]),
-            );
-            if (Math.abs(cand - cur) < 1e-12) continue;
-            inputs[cd.id] = cand;
-            const ev = evalPoint(inputs);
-            if (ev) {
-              const sc = scoreFor(ev);
-              if (sc < bestScore - 1e-12) {
-                bestScore = sc;
-                bestEval = ev;
-                improved = true;
-                break;
+      // Fast bounded coordinate pattern search over continuous sizing variables
+      if (doOpt) {
+        const steps = contDefs.map((cd) =>
+          Math.max(1e-5, (cd.hi - cd.lo) * 0.18),
+        );
+        for (let round = 0; round < 5; round++) {
+          let improved = false;
+          for (let ci = 0; ci < contDefs.length; ci++) {
+            const cd = contDefs[ci];
+            const cur = inputs[cd.id];
+            for (const dir of [-1, 1]) {
+              const cand = Math.max(
+                cd.lo,
+                Math.min(cd.hi, cur + dir * steps[ci]),
+              );
+              if (Math.abs(cand - cur) < 1e-12) continue;
+              inputs[cd.id] = cand;
+              const ev = evalPoint(inputs);
+              if (ev) {
+                const sc = scoreFor(ev);
+                if (sc < bestScore - 1e-12) {
+                  bestScore = sc;
+                  bestEval = ev;
+                  improved = true;
+                  break;
+                }
               }
+              inputs[cd.id] = cur;
             }
-            inputs[cd.id] = cur;
+          }
+          if (!improved) {
+            for (let ci = 0; ci < steps.length; ci++) steps[ci] *= 0.45;
           }
         }
-        if (!improved) {
-          for (let ci = 0; ci < steps.length; ci++) steps[ci] *= 0.45;
-        }
       }
-    }
 
-    rows.push({
-      id: `bom-${idx + 1}`,
-      label: combo.parts.map((pt) => pt.label).join(" + "),
-      parts: combo.parts,
-      inputs: { ...inputs },
-      continuousSummary: contDefs.map((cd) => ({
-        id: cd.id,
-        name: cd.name,
-        value: inputs[cd.id],
-        displayValue: cd.fromBase(inputs[cd.id]),
-        unit: cd.unit,
-      })),
-      objective: bestEval.objective,
-      objectiveDisplay: objMeta.toDisp(bestEval.objective),
-      secondary: bestEval.secondary,
-      secondaryDisplay: secMeta.toDisp(bestEval.secondary),
-      pass: bestEval.pass,
-      worstMargin: bestEval.worstMargin,
-      violatedCount: bestEval.violatedCount,
-      ...(bestEval.worstGateLabel
-        ? { worstGateLabel: bestEval.worstGateLabel }
-        : {}),
-      pareto: false,
-      rank: 0,
-    });
-  }
+      evaluated.push({
+        id: `bom-${idx + 1}`,
+        label: combo.parts.map((pt) => pt.label).join(" + "),
+        parts: combo.parts,
+        inputs: { ...inputs },
+        continuousSummary: contDefs.map((cd) => ({
+          id: cd.id,
+          name: cd.name,
+          value: inputs[cd.id],
+          displayValue: cd.fromBase(inputs[cd.id]),
+          unit: cd.unit,
+        })),
+        objective: bestEval.objective,
+        objectiveDisplay: objMeta.toDisp(bestEval.objective),
+        secondary: bestEval.secondary,
+        secondaryDisplay: secMeta.toDisp(bestEval.secondary),
+        pass: bestEval.pass,
+        worstMargin: bestEval.worstMargin,
+        violatedCount: bestEval.violatedCount,
+        ...(bestEval.worstGateLabel
+          ? { worstGateLabel: bestEval.worstGateLabel }
+          : {}),
+        ...(bestEval.outOfRegime ? { outOfRegime: bestEval.outOfRegime } : {}),
+        pareto: false,
+        rank: 0,
+      });
+    }
+    return evaluated;
+  });
 
   // Mark Pareto-optimal feasible rows in O(N log N) via 2D sweep-line (objective vs secondary metric)
   const feasible = rows.filter((r) => r.pass);

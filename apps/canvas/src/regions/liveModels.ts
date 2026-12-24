@@ -33,6 +33,7 @@ export type LiveModel = Readonly<{
 export type LiveModelHost = (node: PythonModelNode) => LiveModel | undefined;
 
 let host: LiveModelHost | undefined;
+let diskDigests: ReadonlyMap<string, string> = new Map();
 const changed = new Set<() => void>();
 const MAX_ANSWERS = 50_000;
 const answers = new Map<string, ModelCallResult>();
@@ -42,6 +43,24 @@ export function setLiveModelHost(next: LiveModelHost | undefined): void {
   host = next;
   answers.clear();
   changed.forEach((listener) => listener());
+}
+/** Record the latest on-disk code digest for each known Python model so stale
+ * receipts from older code never appear as passing checks. */
+export function setModelDiskDigests(
+  next: Readonly<Record<string, string>>,
+): boolean {
+  const map = new Map(Object.entries(next));
+  if (
+    map.size === diskDigests.size &&
+    [...map].every(([k, v]) => diskDigests.get(k) === v)
+  )
+    return false;
+  diskDigests = map;
+  changed.forEach((listener) => listener());
+  return true;
+}
+export function modelDiskDigest(model: string): string | undefined {
+  return diskDigests.get(model);
 }
 export function onLiveModelChange(listener: () => void): void {
   changed.add(listener);

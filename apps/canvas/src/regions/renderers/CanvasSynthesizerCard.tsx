@@ -402,6 +402,7 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
                 data-bom-row={row.id}
                 data-pass={row.pass ? "true" : "false"}
                 data-pareto={row.pareto ? "true" : undefined}
+                data-out-of-regime={row.outOfRegime ? "true" : undefined}
                 data-hover={hoverId === row.id ? "true" : undefined}
                 onMouseEnter={() => setHoverId(row.id)}
                 onMouseLeave={() => setHoverId(null)}
@@ -410,13 +411,21 @@ export function CanvasSynthesizerCard({ page, spec, onChangeSpec }: Props) {
                   {row.pareto ? "★" : ""}
                   {row.rank}
                 </td>
-                <td className="cs-synth-name" title={row.label}>
+                <td
+                  className="cs-synth-name"
+                  title={
+                    row.outOfRegime
+                      ? `${row.label} — Out of model regime: ${row.outOfRegime}`
+                      : row.label
+                  }
+                >
                   <span
                     className="cs-synth-dot"
                     data-pass={row.pass ? "true" : "false"}
                     data-pareto={row.pareto ? "true" : undefined}
                   />
                   {row.label}
+                  {row.outOfRegime ? " (regime)" : ""}
                 </td>
                 <td className="cs-synth-num">
                   {formatCompactNumber(row.objectiveDisplay)}

@@ -10,6 +10,7 @@ import { readCsv } from "./dataSources.ts";
 import type { Page } from "./document.ts";
 import type { EngineeringProblem } from "./engineeringProblems.ts";
 import { createLiveSolver, type LiveRequest } from "./liveDesign.ts";
+import { batched } from "./liveModels.ts";
 
 export type HardwareOption = {
   id: string;
@@ -132,170 +133,181 @@ export function evaluateHardwareCatalog(
   const sign = (goals[goalIdx]?.mode ?? "max") === "max" ? 1 : -1;
 
   const baseSolve = createLiveSolver(page, problem, request.stress);
-  const baseRes = baseSolve({ ...request, free: [], budget: 1 });
-  const baseScore = baseRes.point.scores[goalIdx];
+  const { evaluated } = batched(() => {
+    const baseRes = baseSolve({ ...request, free: [], budget: 1 });
+    const baseScore = baseRes.point.scores[goalIdx];
 
-  const evaluated: EvaluatedHardwareOption[] = [];
+    const out: EvaluatedHardwareOption[] = [];
 
-  for (const opt of options) {
-    if (!opt || typeof opt.name !== "string" || !opt.name.trim())
-      throw Error("Each hardware option needs a non-empty name.");
-    if (
-      !opt.overrides ||
-      typeof opt.overrides !== "object" ||
-      Array.isArray(opt.overrides) ||
-      !Object.keys(opt.overrides).length
-    )
-      throw Error(`Hardware option "${opt.name}" needs at least one override.`);
-
-    const branchEdits: Record<string, AssumptionEdit> = {};
-    const directInputs: Record<string, number> = { ...request.inputs };
-    const lockedIds = new Set<string>();
-    const summaryParts: string[] = [];
-
-    for (const [id, dispVal] of Object.entries(opt.overrides)) {
-      if (typeof dispVal !== "number" || !Number.isFinite(dispVal))
+    for (const opt of options) {
+      if (!opt || typeof opt.name !== "string" || !opt.name.trim())
+        throw Error("Each hardware option needs a non-empty name.");
+      if (
+        !opt.overrides ||
+        typeof opt.overrides !== "object" ||
+        Array.isArray(opt.overrides) ||
+        !Object.keys(opt.overrides).length
+      )
         throw Error(
-          `Hardware option "${opt.name}" has a non-numeric override for ${id}.`,
+          `Hardware option "${opt.name}" needs at least one override.`,
         );
-      const meta = byId.get(id);
-      if (!meta)
-        throw Error(`Unknown input "${id}" in hardware option "${opt.name}".`);
-      const baseVal = scaleUnitValue(dispVal, meta.scale) + meta.offset;
-      summaryParts.push(
-        `${meta.name} ${shortNum(dispVal)}${meta.unit ? " " + meta.unit : ""}`,
-      );
-      lockedIds.add(id);
 
-      if (meta.axis) {
-        directInputs[id] = baseVal;
-        if (baseVal < meta.axis.low || baseVal > meta.axis.high) {
-          const low = Math.min(meta.axis.low, baseVal);
-          const high = Math.max(meta.axis.high, baseVal);
-          branchEdits[id] = {
-            low: branchValue(meta, low),
-            high: branchValue(meta, high),
-          };
-        }
-      } else if (meta.cases.length > 0) {
-        branchEdits[id] = {
-          overrides: Object.fromEntries(
-            meta.cases.map((ci) => [ci, branchValue(meta, baseVal)]),
-          ),
-        };
-      } else {
-        if (Math.abs(baseVal - meta.value) > 1e-12) {
-          const lo = Math.min(meta.value, baseVal);
-          const hi = Math.max(meta.value, baseVal);
-          const pad = hi > lo ? 0 : Math.max(Math.abs(baseVal) * 0.1, 1e-3);
-          branchEdits[id] = {
-            include: true,
-            low: branchValue(meta, lo - pad),
-            high: branchValue(meta, hi + pad),
-          };
-          directInputs[id] = baseVal;
-        }
-      }
-    }
+      const branchEdits: Record<string, AssumptionEdit> = {};
+      const directInputs: Record<string, number> = { ...request.inputs };
+      const lockedIds = new Set<string>();
+      const summaryParts: string[] = [];
 
-    const summary = summaryParts.slice(0, 4).join(" · ");
-
-    try {
-      const hasBranchEdit = Object.keys(branchEdits).length > 0;
-      let targetProblem = problem;
-      let targetLive: LiveRequest = {
-        ...request,
-        inputs: directInputs,
-      };
-      if (hasBranchEdit) {
-        const branched = branchStudy(
-          page,
-          problem,
-          request,
-          opt.name.trim(),
-          branchEdits,
-          {},
-        );
-        targetProblem = { ...problem, ...branched.settings };
-        targetLive = {
-          ...branched.live,
-          inputs: {
-            ...branched.live.inputs,
-            ...Object.fromEntries(
-              Object.entries(directInputs).filter(([k]) =>
-                Object.hasOwn(branched.live.inputs, k),
-              ),
-            ),
-          },
-        };
-      }
-
-      const freeVars = optimizeContinuous
-        ? targetProblem.space.variables
-            .map((v) => v.id)
-            .filter((id) => !lockedIds.has(id))
-        : [];
-      const cap = adaptiveCapacity(
-        targetProblem.space,
-        targetLive.stress ? targetProblem.stress : undefined,
-      );
-      const solveOpt = createLiveSolver(page, targetProblem, targetLive.stress);
-      const optRes = solveOpt({
-        ...targetLive,
-        free: freeVars,
-        budget: freeVars.length ? Math.min(cap, 32) : 1,
-      });
-
-      // Cross-check the continuous coordinates inside the original reference study
-      const refInputs = { ...request.inputs };
-      for (const v of problem.space.variables) {
-        if (Object.hasOwn(optRes.point.inputs, v.id)) {
-          refInputs[v.id] = Math.max(
-            v.low,
-            Math.min(v.high, optRes.point.inputs[v.id]),
+      for (const [id, dispVal] of Object.entries(opt.overrides)) {
+        if (typeof dispVal !== "number" || !Number.isFinite(dispVal))
+          throw Error(
+            `Hardware option "${opt.name}" has a non-numeric override for ${id}.`,
           );
+        const meta = byId.get(id);
+        if (!meta)
+          throw Error(
+            `Unknown input "${id}" in hardware option "${opt.name}".`,
+          );
+        const baseVal = scaleUnitValue(dispVal, meta.scale) + meta.offset;
+        summaryParts.push(
+          `${meta.name} ${shortNum(dispVal)}${meta.unit ? " " + meta.unit : ""}`,
+        );
+        lockedIds.add(id);
+
+        if (meta.axis) {
+          directInputs[id] = baseVal;
+          if (baseVal < meta.axis.low || baseVal > meta.axis.high) {
+            const low = Math.min(meta.axis.low, baseVal);
+            const high = Math.max(meta.axis.high, baseVal);
+            branchEdits[id] = {
+              low: branchValue(meta, low),
+              high: branchValue(meta, high),
+            };
+          }
+        } else if (meta.cases.length > 0) {
+          branchEdits[id] = {
+            overrides: Object.fromEntries(
+              meta.cases.map((ci) => [ci, branchValue(meta, baseVal)]),
+            ),
+          };
+        } else {
+          if (Math.abs(baseVal - meta.value) > 1e-12) {
+            const lo = Math.min(meta.value, baseVal);
+            const hi = Math.max(meta.value, baseVal);
+            const pad = hi > lo ? 0 : Math.max(Math.abs(baseVal) * 0.1, 1e-3);
+            branchEdits[id] = {
+              include: true,
+              low: branchValue(meta, lo - pad),
+              high: branchValue(meta, hi + pad),
+            };
+            directInputs[id] = baseVal;
+          }
         }
       }
-      const refRes = baseSolve({
-        ...request,
-        inputs: refInputs,
-        free: [],
-        budget: 1,
-      });
 
-      const score = optRes.point.scores[goalIdx];
-      evaluated.push({
-        id: opt.id,
-        name: opt.name.trim(),
-        source: opt.source,
-        summary,
-        score,
-        delta: score != null && baseScore != null ? score - baseScore : null,
-        pass: optRes.point.pass,
-        match: optRes.match,
-        referenceScore: refRes.point.scores[goalIdx],
-        referenceMatch: refRes.match,
-        appliedCount: Object.keys(opt.overrides).length,
-        inputs: !hasBranchEdit ? optRes.point.inputs : undefined,
-        branchEdit: hasBranchEdit ? branchEdits : undefined,
-      });
-    } catch (e) {
-      evaluated.push({
-        id: opt.id,
-        name: opt.name.trim(),
-        source: opt.source,
-        summary,
-        score: null,
-        delta: null,
-        pass: false,
-        match: false,
-        referenceScore: baseScore,
-        referenceMatch: baseRes.match,
-        appliedCount: Object.keys(opt.overrides).length,
-        error: (e as Error).message,
-      });
+      const summary = summaryParts.slice(0, 4).join(" · ");
+
+      try {
+        const hasBranchEdit = Object.keys(branchEdits).length > 0;
+        let targetProblem = problem;
+        let targetLive: LiveRequest = {
+          ...request,
+          inputs: directInputs,
+        };
+        if (hasBranchEdit) {
+          const branched = branchStudy(
+            page,
+            problem,
+            request,
+            opt.name.trim(),
+            branchEdits,
+            {},
+          );
+          targetProblem = { ...problem, ...branched.settings };
+          targetLive = {
+            ...branched.live,
+            inputs: {
+              ...branched.live.inputs,
+              ...Object.fromEntries(
+                Object.entries(directInputs).filter(([k]) =>
+                  Object.hasOwn(branched.live.inputs, k),
+                ),
+              ),
+            },
+          };
+        }
+
+        const freeVars = optimizeContinuous
+          ? targetProblem.space.variables
+              .map((v) => v.id)
+              .filter((id) => !lockedIds.has(id))
+          : [];
+        const cap = adaptiveCapacity(
+          targetProblem.space,
+          targetLive.stress ? targetProblem.stress : undefined,
+        );
+        const solveOpt = createLiveSolver(
+          page,
+          targetProblem,
+          targetLive.stress,
+        );
+        const optRes = solveOpt({
+          ...targetLive,
+          free: freeVars,
+          budget: freeVars.length ? Math.min(cap, 32) : 1,
+        });
+
+        // Cross-check the continuous coordinates inside the original reference study
+        const refInputs = { ...request.inputs };
+        for (const v of problem.space.variables) {
+          if (Object.hasOwn(optRes.point.inputs, v.id)) {
+            refInputs[v.id] = Math.max(
+              v.low,
+              Math.min(v.high, optRes.point.inputs[v.id]),
+            );
+          }
+        }
+        const refRes = baseSolve({
+          ...request,
+          inputs: refInputs,
+          free: [],
+          budget: 1,
+        });
+
+        const score = optRes.point.scores[goalIdx];
+        out.push({
+          id: opt.id,
+          name: opt.name.trim(),
+          source: opt.source,
+          summary,
+          score,
+          delta: score != null && baseScore != null ? score - baseScore : null,
+          pass: optRes.point.pass,
+          match: optRes.match,
+          referenceScore: refRes.point.scores[goalIdx],
+          referenceMatch: refRes.match,
+          appliedCount: Object.keys(opt.overrides).length,
+          inputs: !hasBranchEdit ? optRes.point.inputs : undefined,
+          branchEdit: hasBranchEdit ? branchEdits : undefined,
+        });
+      } catch (e) {
+        out.push({
+          id: opt.id,
+          name: opt.name.trim(),
+          source: opt.source,
+          summary,
+          score: null,
+          delta: null,
+          pass: false,
+          match: false,
+          referenceScore: baseScore,
+          referenceMatch: baseRes.match,
+          appliedCount: Object.keys(opt.overrides).length,
+          error: (e as Error).message,
+        });
+      }
     }
-  }
+    return { evaluated: out };
+  });
 
   evaluated.sort((a, b) => {
     if (a.match !== b.match) return a.match ? -1 : 1;

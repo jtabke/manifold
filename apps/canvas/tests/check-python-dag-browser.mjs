@@ -182,6 +182,24 @@ try {
           .locator('[data-python-model="thermal_network"]')
           .locator('[data-python-data-in="duty_profile"]'),
       ).toContainText("Pod power budget");
+      // All three auto-loaded Python blocks are placed cleanly without overlapping each other.
+      const boxes = await Promise.all([
+        page.locator('[data-python-model="power_budget"]').boundingBox(),
+        page.locator('[data-python-model="thermal_network"]').boundingBox(),
+        page.locator('[data-python-model="optics_defocus"]').boundingBox(),
+      ]);
+      for (let i = 0; i < boxes.length; i++) {
+        expect(boxes[i]).not.toBeNull();
+        for (let j = i + 1; j < boxes.length; j++) {
+          const a = boxes[i];
+          const b = boxes[j];
+          const overlapX =
+            Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+          const overlapY =
+            Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+          expect(overlapX > 0 && overlapY > 0).toBe(false);
+        }
+      }
       expect(errors).toEqual([]);
     });
   } finally {

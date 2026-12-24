@@ -9,6 +9,7 @@ import {
   editCanvasWorkspace,
   inspectCanvasWorkspace,
 } from "manifold-canvas/agent-canvas";
+import { evaluateCatalogSynthesizer } from "../src/regions/catalogSynthesizer.ts";
 import { compileDagKernel } from "../src/regions/compiledKernel.ts";
 import { parseModelDeclaration } from "../src/regions/declaredModel.ts";
 import { RegionSession } from "../src/regions/document.ts";
@@ -268,6 +269,79 @@ try {
   assert.ok(flagged, "Expected outOfRegime flag on gate");
   assert.match(flagged.outOfRegime, /paraxial/);
   session.undo();
+
+  // Discrete OTS Catalog × 3-block Python DAG across operating corners + validity regimes.
+  // Restore clean nominal inputs and add Hot peak corner, then sweep heatsinks.csv x housings.csv.
+  session.write(thermal.inputs.t_amb, "t_amb = 25 degC");
+  session.write(optics.inputs.focal_length, "focal_length = 50 mm");
+  session.write(optics.inputs.cte_ppm, "cte_ppm = 12");
+  session.write(power.inputs.duty, "duty = 0.45");
+  session.write(power.inputs.p_peak, "p_peak = 65 W");
+  session.branch({ inherit: true });
+  session.write(thermal.inputs.t_amb, "t_amb = 50 degC");
+  session.write(power.inputs.duty, "duty = 0.65");
+  session.switchContext("original");
+  const heatsinksId = session.importData(
+    "heatsinks.csv",
+    readFileSync(`${example}heatsinks.csv`, "utf8"),
+    { x: 0, y: 1200 },
+  );
+  const housingsId = session.importData(
+    "housings.csv",
+    readFileSync(`${example}housings.csv`, "utf8"),
+    { x: 400, y: 1200 },
+  );
+  const bom = evaluateCatalogSynthesizer(session.state, {
+    objectiveId: optics.outputs.spot_rms_um,
+    objectiveMode: "min",
+    secondaryId: thermal.outputs.t_peak,
+    secondaryMode: "min",
+    catalogs: [
+      {
+        datasetId: heatsinksId,
+        labelColumn: "Part",
+        columnBindings: {
+          r_sink: thermal.inputs.r_sink,
+          c_th: thermal.inputs.c_th,
+        },
+      },
+      {
+        datasetId: housingsId,
+        labelColumn: "Part",
+        columnBindings: {
+          cte_ppm: optics.inputs.cte_ppm,
+          f_number: optics.inputs.f_number,
+        },
+      },
+    ],
+    optimizeContinuous: false,
+  });
+  assert.equal(bom.totalCombos, 16);
+  assert(
+    bom.feasibleCount > 0 && bom.feasibleCount < 16,
+    `Expected some feasible and some infeasible BOM combos, got ${bom.feasibleCount}/16`,
+  );
+  // Compact heatsink fails Hot peak thermal check across every housing.
+  for (const r of bom.rows.filter((x) => x.label.startsWith("HS-Compact-Al"))) {
+    assert.equal(r.pass, false, `Expected ${r.label} to fail Hot peak`);
+  }
+  // Fast f/1.1 housing breaches the paraxial validity regime and MUST be rejected.
+  const fastLensRows = bom.rows.filter((x) =>
+    x.label.includes("Ti6Al4V-Fast-f1.1"),
+  );
+  assert.equal(fastLensRows.length, 4);
+  for (const r of fastLensRows) {
+    assert.equal(r.pass, false, `Expected ${r.label} to fail paraxial regime`);
+    assert.match(r.outOfRegime ?? "", /paraxial/);
+  }
+  // Skived heatsink + Titanium housing passes all corners & validity regimes.
+  const skivedTi = bom.rows.find(
+    (x) => x.label === "HS-Skived-CuAl + Ti6Al4V-f2.0",
+  );
+  assert.ok(skivedTi, "Expected HS-Skived-CuAl + Ti6Al4V-f2.0 row");
+  assert.equal(skivedTi.pass, true);
+  assert.equal(skivedTi.outOfRegime, undefined);
+  session.deleteRegions([heatsinksId, housingsId]);
 
   // Bench CSV verification: run optics_defocus against bench_optics.csv in one batch.
   const benchCsv = readFileSync(`${example}bench_optics.csv`, "utf8");

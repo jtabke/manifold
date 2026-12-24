@@ -1,0 +1,5 @@
+Part,r_sink,c_th,mass_g,cost_usd
+HS-Compact-Al,0.95,60,110,18
+HS-Mid-Extruded,0.62,90,210,34
+HS-Skived-CuAl,0.48,115,310,68
+HS-VaporChamber,0.34,140,390,145

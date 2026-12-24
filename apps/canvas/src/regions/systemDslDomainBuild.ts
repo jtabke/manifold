@@ -1125,16 +1125,32 @@ export function patchDomainBlocks(
 
   // 5. Patch or add Reactive External Compute Nodes (`external`, never auto-executing!)
   const patchedExternals = new Map<string, { region: string; panel: string }>();
+  const extColumnX = staged.state.origin.x + 480;
+  let nextExtY = staged.state.origin.y;
+  for (const r of staged.state.regions) {
+    if (!r.liveView?.panels.some((p) => p.kind === "external")) continue;
+    const p = staged.state.layout[r.id];
+    if (p && Math.abs(p.x - extColumnX) < 420)
+      nextExtY = Math.max(nextExtY, p.y + (r.liveView.height ?? 360) + 24);
+  }
   for (const ext of parsed.externals) {
     const spec = compileExternalSpec(staged.state, ext, patchedExternals);
     let resolvedPanelId = ext.id;
+    const defaultAt = ext.at ?? { x: extColumnX, y: nextExtY };
+    const matchedBefore = findMatchingLivePanel(
+      staged.state,
+      "external",
+      ext.id,
+      ext.title,
+      ext.explicitId,
+    );
     patchDomainPanel(
       "external",
       ext.id,
       ext.title,
       ext.line,
       ext.explicitId,
-      ext.at,
+      defaultAt,
       (panelId, curPanel) => {
         resolvedPanelId = panelId;
         let nextSpec = spec;
@@ -1161,6 +1177,7 @@ export function patchDomainBlocks(
       },
       { width: 560, height: 360 },
     );
+    if (!matchedBefore && !ext.at) nextExtY += 384;
     const region = staged.state.regions.find((r) =>
       r.liveView?.panels.some(
         (p) => p.kind === "external" && p.id === resolvedPanelId,

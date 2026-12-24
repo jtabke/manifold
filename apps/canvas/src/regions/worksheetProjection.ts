@@ -2,6 +2,7 @@ import { bindingReading } from "./indexedReadings.ts";
 import {
   batched,
   liveFunction,
+  modelDiskDigest,
   onLiveModelChange,
   unbatched,
   type LiveFunction,
@@ -606,7 +607,14 @@ function evaluateExternalNodesBindings(
     );
     // Honest staleness / unresolved guard: NEVER inject stale or unresolved receipts.
     const receipt = externalReceiptFor(spec, currentKey);
-    if (missingInputs.length > 0 || !receipt) {
+    const modelId =
+      typeof spec.options?.model === "string" ? spec.options.model : undefined;
+    const diskSha = modelId ? modelDiskDigest(modelId) : undefined;
+    const codeStale =
+      !!diskSha &&
+      !!receipt?.adapterDigest &&
+      receipt.adapterDigest !== diskSha;
+    if (missingInputs.length > 0 || !receipt || codeStale) {
       continue;
     }
 

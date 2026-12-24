@@ -319,10 +319,19 @@ node apps/canvas/tools/manifold.mjs diff base-dir candidate-dir --allow-executio
 
 `diff` reports per-corner gate margin deltas and flags regressions alongside structural changes.
 
+#### Discrete OTS catalogs with Python models
+
+Import one or more CSV part catalogs (such as [`heatsinks.csv`](../examples/darpa-pod/heatsinks.csv)
+and [`housings.csv`](../examples/darpa-pod/housings.csv)) and bind their columns to inputs of
+a Python block chain in the BOM Synthesizer or `run_study`. Manifold batches the discrete
+combination sweep across all operating corners and rejects any hardware combination that
+violates a requirement or breaches a Python block's validity regime (`outOfRegime`).
+
 #### Read and change the code
 
 **Code** shows the function. When the file changes, for example because an agent edited it, the
-block shows the changed lines before you run it, and each result then shows its earlier value.
+block shows the changed lines before you run it, dependent worksheet checks stop showing stale
+green passes until you press **Run**, and each result then shows its earlier value.
 **Edit** changes the file from the canvas. **Save and run** refuses code that does not parse.
 
 #### Show plots, tables and images
