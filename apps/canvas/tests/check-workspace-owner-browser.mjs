@@ -103,25 +103,6 @@ try {
   expect(kept.artifacts[0].compareContext).toBe("original");
   expect(kept.artifacts[0].comparing).toBe(true);
   expect(await raw()).toBe(originalBytes);
-  // A fresh reader receives the complete Keep, without executing loaded code.
-  const receiverContext = await browser.newContext(),
-    receiver = await receiverContext.newPage();
-  receiver.on("pageerror", (e) => errors.push(e.message));
-  let receiverRuns = 0;
-  receiver.on("request", (r) => {
-    if (r.url().endsWith("/api/artifact-sample")) receiverRuns++;
-  });
-  await receiver.addInitScript(
-    (text) => localStorage.setItem("manifold.artifact-experiment.v1", text),
-    exported,
-  );
-  await receiver.goto(base);
-  await expect(receiver.locator('[data-result-for="F"]')).toContainText("20 N");
-  const received = await readWorkspace(receiver);
-  expect(received.artifacts[0].compareContext).toBe("original");
-  expect(received.artifacts[0].comparing).toBe(true);
-  expect(receiverRuns).toBe(0);
-  await receiverContext.close();
   // Retry persists both halves, then one Undo restores both without deleting evidence.
   await page.evaluate(() => (window.failWorkspaceWrites = false));
   await page

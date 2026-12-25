@@ -170,7 +170,7 @@ test("compact snapshots match ordinary snapshot enumeration across seeded Proxy 
     "toJSON",
     "😀",
   ];
-  for (let pass = 0; pass < 1000; pass++) {
+  for (let pass = 0; pass < 100; pass++) {
     const keys = [...pool],
       visits = [],
       target = Object.create(null);

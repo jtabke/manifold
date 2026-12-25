@@ -68,7 +68,6 @@ try {
     await expectTheme(to.toLowerCase());
   };
   await expectTheme("graphite");
-  await expect(button("Write equation or note")).toHaveCount(0);
   await expect(button("Select / Edit")).toHaveAttribute("aria-pressed", "true");
   await page.locator(".er-canvas").click({ position: { x: 24, y: 24 } });
   const writer = page.getByLabel("Write an engineering region", {

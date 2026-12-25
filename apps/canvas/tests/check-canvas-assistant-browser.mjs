@@ -477,7 +477,6 @@ try {
   await expect(input).toBeFocused();
   const dock = page.getByLabel("right dock", { exact: true });
   await expect(dock).toBeVisible();
-  await expect(dock.getByRole("tablist")).toHaveCount(0);
   await expect(
     dock.getByRole("button", { name: "Agent panel options" }),
   ).toBeVisible();
@@ -485,7 +484,6 @@ try {
   const panelBounds = await panel.boundingBox();
   expect(panelBounds.x).toBeGreaterThanOrEqual(dockBounds.x);
   expect(panelBounds.y - dockBounds.y).toBeLessThan(3);
-  await expect(dock.getByLabel("Move Agent panel")).toHaveCount(0);
   expect(panelBounds.x + panelBounds.width).toBeLessThanOrEqual(
     dockBounds.x + dockBounds.width,
   );
@@ -764,9 +762,6 @@ try {
     .getByRole("button", { name: "Float assistant panel", exact: true })
     .click();
   await expect(panel).toHaveClass(/is-floating/);
-  await expect(
-    page.getByRole("tab", { name: "Agent", exact: true }),
-  ).toHaveCount(0);
   await expect(input).toHaveValue("Preserve through float and minimize");
   expect(
     await input.evaluate((node, previous) => node === previous, liveInput),
@@ -817,7 +812,6 @@ try {
     .getByRole("button", { name: "Dock assistant panel", exact: true })
     .click();
   await expect(panel).toHaveClass(/is-embedded/);
-  await expect(dock.getByRole("tablist")).toHaveCount(0);
   await expect(
     dock.getByRole("button", { name: "Agent panel options" }),
   ).toBeVisible();

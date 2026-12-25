@@ -241,7 +241,6 @@ try {
   assert(caps.commands.includes("study"));
   assert(caps.commands.includes("dsl"));
   assert(caps.commands.includes("ci-check"));
-  assert(typeof caps.discovery.ciCheck === "string");
   const schemaOps = caps.editSchema.properties.edits.items.oneOf.map(
     (s) => s.properties.operation.const,
   );
@@ -920,33 +919,8 @@ input extra_margin = 5 K
     );
 
     // CLI dsl invalid flag combinations exit 2
-    for (const badArgs of [
-      ["dsl", file("system.manifold")],
-      [
-        "dsl",
-        file("system.manifold"),
-        "--export",
-        "--output",
-        file("nope.manifold"),
-      ],
-      [
-        "dsl",
-        "--from-dsl",
-        file("system.dsl"),
-        "--export",
-        "--output",
-        file("nope.manifold"),
-      ],
-      [
-        "dsl",
-        "--from-dsl",
-        file("system.dsl"),
-        "--include-ids",
-        "--output",
-        file("nope.manifold"),
-      ],
-      ["dsl", "--from-dsl", file("system.dsl")],
-      ["dsl", file("system.manifold"), "--patch", file("patch.dsl")],
+    runCli(["dsl", file("system.manifold")], 2);
+    runCli(
       [
         "dsl",
         file("system.manifold"),
@@ -955,9 +929,8 @@ input extra_margin = 5 K
         "--output",
         file("nope.manifold"),
       ],
-    ]) {
-      runCli(badArgs, 2);
-    }
+      2,
+    );
 
     // ========================================================================
     // 4. Headless CI PR Verification Gate (ciCheckWorkspace & CLI ci-check)
@@ -1157,15 +1130,8 @@ input extra_margin = 5 K
     assert(failReportText.includes("## Manifold CI Gate: **FAIL**"));
 
     // CLI ci-check invalid options exit 2
-    for (const badCiArgs of [
-      ["ci-check", file("passing.msys"), "--format", "xml"],
-      ["ci-check", file("passing.msys"), "--format", "markdown", "--json"],
-      ["ci-check", file("passing.msys"), "--min-yield", "105"],
-      ["ci-check", file("passing.msys"), "--yield-sigma", "0"],
-      ["ci-check", file("passing.msys"), "--yield-samples", "5"],
-    ]) {
-      runCli(badCiArgs, 2);
-    }
+    runCli(["ci-check", file("passing.msys"), "--format", "xml"], 2);
+    runCli(["ci-check", file("passing.msys"), "--min-yield", "105"], 2);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

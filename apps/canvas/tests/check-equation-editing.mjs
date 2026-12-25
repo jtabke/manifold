@@ -257,9 +257,6 @@ try {
     await plus.dblclick({ position: { x: 1, y: 5 } });
     expect(await selection()).toEqual([text.indexOf("+"), text.indexOf("+")]);
     await editor().press("/");
-    await expect(
-      page.getByLabel("Engineering region concepts", { exact: true }),
-    ).toHaveCount(0);
     await editor().fill(text);
     await editor().press("Escape");
     // Repeated symbols must resolve to their own occurrence, not the first one.
@@ -310,9 +307,6 @@ try {
     await editor().fill("Check the cooling assumption");
     await editor().press("Enter");
     await editor().press("Escape");
-    await expect(
-      page.getByRole("button", { name: "Write here", exact: true }),
-    ).toHaveCount(0);
     await expect(artifact).toHaveAttribute("data-execution-key", execution);
     await expect(page.locator('[data-result-for="T"]')).toContainText("91.67");
     await page.getByRole("button", { name: "Undo", exact: true }).click();

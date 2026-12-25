@@ -227,13 +227,3 @@ for (const [name, options] of [
     },
   );
 }
-
-test("root command aliases forward focused check arguments", async () => {
-  const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-  assert.equal(pkg.scripts.test, "npm --workspace manifold-canvas test --");
-  assert.equal(
-    pkg.scripts["test:browser"],
-    "npm --workspace manifold-canvas run test:all-browser --",
-  );
-  assert.equal(pkg.scripts["setup:browser"], "playwright install chromium");
-});

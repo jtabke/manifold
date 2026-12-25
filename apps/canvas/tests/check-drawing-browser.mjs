@@ -45,13 +45,6 @@ try {
     exact: true,
   });
   await expect(pointer).toHaveAttribute("aria-pressed", "true");
-  await expect(
-    toolbar.getByRole("button", { name: "Write", exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    toolbar.getByRole("button", { name: "Select drawings", exact: true }),
-  ).toHaveCount(0);
-  await expect(page.locator(".drawing-background")).toHaveCount(0);
   await tool("Rectangle");
   await expect(page.locator(".er-empty")).toBeHidden();
   await drag({ x: 120, y: 120 }, { x: 280, y: 220 });

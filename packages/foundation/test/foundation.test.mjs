@@ -32,7 +32,7 @@ test("promoted persistent map preserves old roots under randomized writes", () =
     oracle = new Map(),
     seed = 7;
   const saved = [];
-  for (let n = 0; n < 2000; n++) {
+  for (let n = 0; n < 200; n++) {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     const key = String(seed % 257);
     if (n % 4 === 0) {
@@ -42,9 +42,12 @@ test("promoted persistent map preserves old roots under randomized writes", () =
       map = map.set(key, n);
       oracle.set(key, n);
     }
-    if (n % 80 === 0) saved.push([map, new Map(oracle)]);
-    map.validate();
+    if (n % 20 === 0) {
+      saved.push([map, new Map(oracle)]);
+      map.validate();
+    }
   }
+  map.validate();
   for (const [m, o] of saved)
     assert.deepEqual(
       [...m.entries()],

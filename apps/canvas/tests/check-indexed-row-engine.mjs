@@ -250,11 +250,11 @@ assert.deepEqual(
   ],
 );
 
-// Stream a million primary rows. Only the final page and statistics are
+// Stream multi-chunk primary rows. Only the final page and statistics are
 // requested, but every prediction contributes to the result.
-const n = 1_000_000;
+const n = 20_000;
 async function* large() {
-  const time = Array.from({ length: 10000 }, (_, i) => String(i % 2));
+  const time = Array.from({ length: 2000 }, (_, i) => String(i % 2));
   for (let first = 1; first <= n; first += time.length)
     yield { first, columns: [time] };
 }

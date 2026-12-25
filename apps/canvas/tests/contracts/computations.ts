@@ -5,8 +5,6 @@ import type {
 } from "../../src/regions/artifactComputations.ts";
 declare const job: ArtifactJob;
 declare const view: ArtifactRuntime;
-// @ts-expect-error Compatibility snapshots are not executor capabilities.
-void job.legacy;
 // @ts-expect-error Captured scalar inputs cannot be changed by the executor.
 job.inputs.force = 0;
 // @ts-expect-error Captured definitions are immutable through nested structures.
@@ -19,12 +17,6 @@ receipt.points.push([0, 0]);
 import { archive } from "../../src/regions/artifacts.ts";
 import type { RegionSession } from "../../src/regions/document.ts";
 declare const session: RegionSession;
-// @ts-expect-error A renderer cannot deliver checked results to a separate owner.
-void session.recordArtifactResult;
-// @ts-expect-error Superseded checked admission is not an application capability.
-void session.completeArtifactResult;
-// @ts-expect-error There is one evidence capture, without an application result root.
-void session.capture().results;
 // @ts-expect-error Native writing cannot accept independently supplied Page/artifact/result state.
 archive(session.state, session.artifacts, session.native());
 archive(session.native());

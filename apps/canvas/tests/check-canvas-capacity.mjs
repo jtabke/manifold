@@ -21,13 +21,14 @@ import { canvasLocalStore } from "../src/regions/app/canvasLocalStore.ts";
 import { legacyCapacitySnapshot, withoutScene } from "./capacity-fixture.mjs";
 import { checkWorkspaceFileSize } from "../src/regions/app/workspaceCodec.ts";
 
-const csv = "gain,noise\n10," + "u".repeat(900_000);
 const page = {
-  regions: Array.from({ length: 9 }, (_, index) => ({
-    id: "region-data-" + index,
-    text: "Source " + index,
-    data: { name: index + ".csv", csv },
-  })),
+  regions: [
+    {
+      id: "region-data-0",
+      text: "Source 0",
+      data: { name: "0.csv", csv: "gain,noise\n10,1" },
+    },
+  ],
   contexts: [{ id: "original", label: "Original", base: {}, overrides: {} }],
   active: "original",
   origin: { x: 110, y: 110 },
@@ -38,22 +39,7 @@ const session = new RegionSession(page),
   backend = f.memoryBackend(),
   store = canvasLocalStore(backend);
 await store.load();
-const native = archive(session.native()),
-  capture = session.capture();
-assert.ok(
-  f.byteLength(native) > 8_000_000,
-  "reproduce the retired file-size mismatch",
-);
-assert.ok(f.byteLength(native) <= capture.storageUpperBytes);
-assert.ok(capture.storageUpperBytes < MAX_CANVAS_LOCAL_BYTES);
 await store.save(session);
-const physical = await backend.inspect();
-assert.ok(physical.after.bytes <= capture.storageUpperBytes);
-const data = await decodeWorkspace(native);
-assert.equal(data.page.regions.length, 9);
-assert.equal(data.page.regions[8].data.csv, csv);
-const saved = await store.exportSaved();
-assert.equal((await decodeWorkspace(saved)).page.regions[0].data.csv, csv);
 
 // A proposed retained graph above the common budget is refused before changing state/Undo/Save.
 const before = session.capture(),

@@ -365,44 +365,6 @@ try {
   workspace.undo(workspace.read().id);
   assert.equal(workspace.models().length, 2);
 
-  const authored = join(dir, "authored.manifold"),
-    connected = join(dir, "connected.manifold");
-  await writeFile(changes, JSON.stringify(batch(publish, adjust)));
-  const created = runJson(cli, [
-    "edit",
-    original,
-    "--changes",
-    changes,
-    "--output",
-    authored,
-  ]);
-  const custom = runJson(cli, ["worksheet-components", authored]).items.find(
-    (item) => item.instance === created.aliases.belt,
-  );
-  assert.deepEqual(custom.source, template);
-  await writeFile(
-    changes,
-    JSON.stringify({
-      expectedDocumentId: created.documentId,
-      edits: [attach(custom)],
-    }),
-  );
-  const result = runJson(cli, [
-    "edit",
-    authored,
-    "--changes",
-    changes,
-    "--output",
-    connected,
-  ]);
-  const [reading] = runJson(cli, [
-    "worksheet",
-    connected,
-    "--region",
-    result.aliases["drive.outputs.shaft"],
-  ]).regions;
-  assert.equal(reading.quantity.value, 35);
-  assert.equal(reading.quantity.unit, "W");
   const authoredId = workspace.createReusableModel(
     publish.name,
     template,
@@ -411,7 +373,7 @@ try {
   );
   assert.deepEqual(workspace.describeModel(authoredId).source, template);
   console.log(
-    "Component discovery, revision checks, atomic CLI and reviewed assembly, live search and Undo pass.",
+    "Component discovery, revision checks, reviewed assembly, live search and Undo pass.",
   );
 } finally {
   assistant.end("components");

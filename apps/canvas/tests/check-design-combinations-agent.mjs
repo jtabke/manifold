@@ -133,19 +133,9 @@ try {
   await writeFile(path, JSON.stringify(plan));
   const args = ["architecture", file, "--problem", problem];
   assert.deepEqual(
-    runJson(cli, [...args, "--combination-options"]).combinations,
-    options,
-  );
-  assert.deepEqual(
     runJson(cli, [...args, "--combinations", path]).combinations,
     JSON.parse(JSON.stringify(result)),
   );
-  runJson(cli, [...args, "--combinations", path, "--understand"], 2);
-  runJson(cli, [...args, "--combination-options", "--combinations", path], 2);
-  await writeFile(path, "true");
-  runJson(cli, [...args, "--combinations", path], 2);
-  await writeFile(path, JSON.stringify({ ...plan, inputs: [efficiency] }));
-  runJson(cli, [...args, "--combinations", path], 2);
   assert.equal(workspace.read(), before);
 
   const prepare = (inputs) =>

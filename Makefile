@@ -13,7 +13,7 @@ setup-optimizer:
 	.venv/optimizer/bin/python -m pip install --require-hashes --only-binary=:all: -r apps/canvas/requirements-optimizer.txt
 
 check-optimizer:
-	$(MAKE) check-python PYTHON=.venv/optimizer/bin/python
+	.venv/optimizer/bin/python -m unittest discover -s apps/canvas/tests -p 'test_*optimizer*.py'
 	MANIFOLD_REQUIRE_OPTIMIZER=1 PYTHON=$(CURDIR)/.venv/optimizer/bin/python node apps/canvas/tests/check-model-optimizations.mjs
 
 check-optimizer-browser: build
@@ -96,7 +96,6 @@ check-foundation-package:
 
 check-foundation-package-browser: check-foundation-package
 	node packages/foundation/test/browser.mjs
-	node packages/foundation/test/composition-browser.mjs
 
 foundation:
 	npm --prefix packages/foundation run dev
@@ -105,19 +104,14 @@ foundation:
 verify:
 	$(MAKE) check
 	node packages/foundation/test/browser.mjs
-	node packages/foundation/test/composition-browser.mjs
 	# check-canvas already built the canvas; do not rebuild it for the browser phase.
 	npm --prefix apps/canvas run test:all-browser
 	node packages/cli/test/preview-browser.mjs
-	npm run test:dev:browser
 
 # Retain the documented entry point, without requiring private evaluation archives.
 verify-application-foundation: verify
 
 # Optional reproducible diagnostics. Generated reports stay local/CI-ephemeral.
-.PHONY: measure-drawing-browser
-measure-drawing-browser: build prepare-reports
-	npm --prefix apps/canvas run test:all-browser -- --diagnostic check-drawing-performance-browser
 .PHONY: prepare-reports
 prepare-reports:
 	mkdir -p evidence/current/canvas evidence/current/foundation

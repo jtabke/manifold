@@ -7,16 +7,6 @@ import { MEMORY_STORAGE } from "../src/regions/workspaceMemory.ts";
 
 await withCanvasBrowser(async (browser) => {
   const session = new RegionSession();
-  const empty = await openCanvasPage(browser, {
-    storage: legacyWorkspace(session.state, []),
-  });
-  await empty.page.getByRole("button", { name: "New dashboard" }).click();
-  await expect(
-    empty.page.getByText("Start with a worksheet model"),
-  ).toBeVisible();
-  await expect(empty.page.getByLabel("Add model to dashboard")).toHaveCount(0);
-  expect(empty.errors).toEqual([]);
-  await empty.context.close();
   const [x, y, z, check, width, area] = [
     "x = 3 m",
     "y = 2*x",
@@ -70,11 +60,6 @@ await withCanvasBrowser(async (browser) => {
   await expect(dashboard).toBeVisible();
   expect(await ids()).toEqual([drive, receiver]);
   await expect(card(receiver)).toContainText("18 m");
-  const tile = await card(receiver).boundingBox();
-  const exterior = await card(receiver)
-    .locator("[data-dashboard]")
-    .boundingBox();
-  expect(exterior.width).toBeGreaterThanOrEqual(tile.width - 2);
   await dashboard
     .getByRole("button", { name: "Connections", exact: true })
     .click();

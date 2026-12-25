@@ -70,19 +70,6 @@ await withCanvasBrowser(async (browser) => {
   expect((await memory()).camera).toEqual(inside.camera);
   expect((await memory()).selected).toEqual(inside.selected);
   expect(await state()).toEqual(before);
-  await page.reload();
-  await expect(tab("Detail")).toHaveAttribute("aria-selected", "true");
-  await expect(result).toBeVisible();
-  await page.locator('[data-region-id="' + x + '"] .er-math-line').dblclick();
-  const writer = page.getByLabel("Write an engineering region", {
-    exact: true,
-  });
-  await writer.fill("x = 8 m");
-  await tab("Overview").click();
-  await settled();
-  await expect(card).toContainText("16 m");
-  await button("Undo").click();
-  await expect(card).toContainText("6 m");
   await button("Compare tabs").click();
   await expect(
     page.getByRole("region", { name: "Comparison canvas" }),

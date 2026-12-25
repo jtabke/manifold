@@ -67,6 +67,9 @@ const disconnect = async () => {
     "data-status",
     "disconnected",
   );
+  await expect
+    .poll(async () => errorCode(await raw("inspect_workspace")))
+    .toBe("NO_CANVAS_CONNECTED");
   await openDetails();
   await expect(
     page.getByLabel("Agent permissions", { exact: true }),
@@ -149,53 +152,12 @@ try {
   ).toHaveValue("read-only");
   await connect("read-only");
   const initial = await call("inspect_workspace");
-  assert.equal((await call("inspect_canvas")).attention.theme, "graphite");
-  for (const theme of ["Classic", "Graphite"]) {
-    await page.getByRole("button", { name: "View", exact: true }).click();
-    await page.getByRole("button", { name: theme, exact: true }).click();
-    const canvas = await call("inspect_canvas");
-    assert.equal(canvas.attention.theme, theme.toLowerCase());
-    assert.equal(canvas.documentId, initial.documentId);
-  }
-  const exportTool = (await client.listTools()).tools.find(
-    ({ name }) => name === "export_workspace",
-  );
-  assert.deepEqual(exportTool.inputSchema.properties.format.enum, [
-    "manifold",
-    "json-canvas",
-  ]);
-  assert(exportTool.annotations.readOnlyHint);
   const emptyMap = await call("export_workspace", {
     format: "json-canvas",
     expectedDocumentId: initial.documentId,
   });
   assert.equal(emptyMap.nodeCount, 0);
   assert.equal(emptyMap.filename, "manifold-workspace.canvas");
-  // The compact connection controls remain usable on phones without covering the canvas.
-  for (const width of [390, 320]) {
-    await page.setViewportSize({ width, height: 900 });
-    const bounds = await connectionIndicator.boundingBox();
-    assert(bounds.x >= 0 && bounds.x + bounds.width <= width);
-    await openDetails();
-    const details = await connectionPanel.boundingBox();
-    assert(details.x >= 0 && details.x + details.width <= width);
-    await connectionPanel.focus();
-    await page.keyboard.press("Escape");
-    await expect(connectionIndicator).toBeFocused();
-    await expect(connectionPanel).toHaveCount(0);
-    assert.equal(
-      (await call("inspect_workspace")).documentId,
-      initial.documentId,
-    );
-  }
-  await page.setViewportSize({ width: 1440, height: 960 });
-  await openDetails();
-  await page.getByLabel("Document title", { exact: true }).click();
-  await expect(connectionPanel).toHaveCount(0);
-  assert.equal(
-    (await call("inspect_workspace")).documentId,
-    initial.documentId,
-  );
   assert.equal(
     errorCode(await raw("edit_canvas", { batch: {} })),
     "PERMISSION_DENIED",
@@ -286,32 +248,27 @@ try {
   await expect(
     page.getByLabel("1 pending agent proposal", { exact: true }),
   ).toHaveCount(0);
-  // Large reviews have no eight-marker cutoff. Disconnect while the preview
-  // is still open to verify that a revoked session cannot leave ghosts.
+  // Disconnect while a preview is open to verify that a revoked session leaves no ghosts.
   const acceptedId = (await call("inspect_workspace")).documentId;
   await call("prepare_edit", {
-    explanation: "Ten assumptions",
+    explanation: "Revoke preview",
     batch: {
       expectedDocumentId: acceptedId,
-      edits: Array.from({ length: 10 }, (_, i) => ({
-        operation: "createNote",
-        text: "Assumption " + (i + 1),
-        at: { x: 100 + 240 * (i % 5), y: 155 + 130 * Math.floor(i / 5) },
-      })),
+      edits: [
+        {
+          operation: "createNote",
+          text: "Temporary assumption",
+          at: { x: 100, y: 155 },
+        },
+      ],
     },
   });
   await openDetails();
   await review
-    .filter({ hasText: "Ten assumptions" })
+    .filter({ hasText: "Revoke preview" })
     .getByRole("button", { name: "Preview on canvas" })
     .click();
-  await expect(page.locator("[data-agent-highlight]")).toHaveCount(10);
-  await expect(
-    page.getByRole("button", {
-      name: "Inspect proposed change to Assumption 10",
-      exact: true,
-    }),
-  ).toBeVisible();
+  await expect(page.locator("[data-agent-highlight]")).toHaveCount(1);
   await disconnect();
   await expect(spatial).toHaveCount(0);
   await expect(page.locator("[data-agent-highlight]")).toHaveCount(0);

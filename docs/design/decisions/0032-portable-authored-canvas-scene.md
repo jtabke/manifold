@@ -98,9 +98,8 @@ The [scene workload](../../../apps/canvas/tools/measure-canvas-scene.mjs) uses 1
 layouts over a pinned CSV and checked receipt; move Saves keep the original 16 KiB hashing guard,
 write no source bytes and preserve zero-write unchanged recovery.
 
-[Input/render/memory observations](../../../apps/canvas/tests/check-canvas-scene-performance-browser.mjs)
-use fresh Chrome processes, real gestures and page-side frame opportunities, DOM and forced-GC page-JS
-guards. Summed browser-process RSS is diagnostic and may double-count shared pages. These bounded
+Historical input/render/memory observations used fresh Chrome processes, real gestures and page-side
+frame opportunities, DOM and forced-GC page-JS guards. Summed browser-process RSS is diagnostic and may double-count shared pages. These bounded
 workloads do not establish every renderer/source/tool's capacity or a cross-device latency promise.
 New schemas/validation/migration add production code; the unchanged baseline and net LOC/decisions
 remain recorded. Revisit component/index representations if measured workloads justify another physical
