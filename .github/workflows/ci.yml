@@ -212,7 +212,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -237,7 +237,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx --no-install playwright install chromium
-      - run: node apps/canvas/tools/run-browser-parallel.mjs --shard ${{ matrix.shard }}/8 --workers 4 --retries 1 --artifacts-dir /tmp/browser-artifacts-${{ matrix.shard }}
+      - run: node apps/canvas/tools/run-browser-parallel.mjs --shard ${{ matrix.shard }}/12 --workers 3 --retries 1 --artifacts-dir /tmp/browser-artifacts-${{ matrix.shard }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
