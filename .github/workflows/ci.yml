@@ -1,5 +1,8 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 concurrency:
@@ -72,21 +75,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      - id: dist-cache
-        uses: actions/cache@v5
-        with:
-          path: apps/canvas/dist
-          key: canvas-dist-${{ runner.os }}-${{ hashFiles('package-lock.json', 'apps/canvas/package.json', 'apps/canvas/vite.config.ts', 'apps/canvas/index.html', 'apps/canvas/src/**', 'apps/canvas/public/**', 'packages/foundation/src/**', 'scripts/dev-config.mjs') }}
       - uses: actions/setup-node@v6
-        if: steps.dist-cache.outputs.cache-hit != 'true'
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: package-lock.json
-      - if: steps.dist-cache.outputs.cache-hit != 'true'
-        run: make setup
-      - if: steps.dist-cache.outputs.cache-hit != 'true'
-        run: npm --prefix apps/canvas run build:bundle
+      - run: make setup
+      - run: npm --prefix apps/canvas run build:bundle
       - uses: actions/upload-artifact@v7
         with:
           name: canvas-dist
@@ -217,7 +212,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -242,7 +237,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx --no-install playwright install chromium
-      - run: node apps/canvas/tools/run-browser-parallel.mjs --shard ${{ matrix.shard }}/12 --workers 3 --retries 1 --artifacts-dir /tmp/browser-artifacts-${{ matrix.shard }}
+      - run: node apps/canvas/tools/run-browser-parallel.mjs --shard ${{ matrix.shard }}/8 --workers 4 --retries 1 --artifacts-dir /tmp/browser-artifacts-${{ matrix.shard }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -328,4 +323,28 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx --no-install playwright install chromium
-      - run: make check-optimizer check-optimizer-browser-prebuilt
+      - name: Run optimizer checks in parallel
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          pids=()
+          names=()
+          launch() {
+            names+=("$1")
+            ( eval "$2" ) >"$tmp/$1.log" 2>&1 &
+            pids+=($!)
+          }
+          launch optimizer-python ".venv/optimizer/bin/python -m unittest discover -s apps/canvas/tests -p 'test_*optimizer*.py'"
+          launch optimizer-node "MANIFOLD_REQUIRE_OPTIMIZER=1 PYTHON=$PWD/.venv/optimizer/bin/python node apps/canvas/tests/check-model-optimizations.mjs"
+          launch optimizer-browser "make check-optimizer-browser-prebuilt"
+          failed=0
+          for i in "${!pids[@]}"; do
+            if ! wait "${pids[$i]}"; then
+              failed=1
+              echo "::error::numerical group ${names[$i]} failed"
+            fi
+            echo "=== ${names[$i]} ==="
+            cat "$tmp/${names[$i]}.log"
+          done
+          exit "$failed"
