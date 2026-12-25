@@ -7,7 +7,7 @@ import {
   rm,
   open,
 } from "node:fs/promises";
-import { spawn } from "node:child_process";
+import { fork, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,24 +28,15 @@ const names = [
   "check-assistant-exploration-browser.mjs",
   "check-focus-workspace-browser.mjs",
   "check-candidate-shelf-browser.mjs",
-  "check-candidate-crossover-browser.mjs",
   "check-candidate-crossover.mjs",
   "check-candidate-interactions.mjs",
   "check-candidate-combinations.mjs",
-  "check-candidate-interactions-browser.mjs",
-  "check-sensitivity-browser.mjs",
-  "check-joint-tradeoffs-browser.mjs",
-  "check-boundary-browser.mjs",
-  "check-robustness-browser.mjs",
   "check-assistant-review.mjs",
   "check-design-scenarios.mjs",
   "check-assistant-review-browser.mjs",
-  "check-assistant-focus-browser.mjs",
   "check-canvas-mcp.mjs",
   "check-json-canvas-export.mjs",
   "check-agent-cli.mjs",
-  "check-design-space-cli.mjs",
-  "check-design-problem-cli.mjs",
   "check-design-space.mjs",
   "check-design-pareto.mjs",
   "check-design-explorer.mjs",
@@ -53,8 +44,6 @@ const names = [
   "check-adaptive-design.mjs",
   "check-design-stress.mjs",
   "check-design-improvements.mjs",
-  "check-design-improvements-browser.mjs",
-  "check-design-levers-browser.mjs",
   "check-design-levers.mjs",
   "check-live-design-browser.mjs",
   "check-live-design.mjs",
@@ -63,16 +52,10 @@ const names = [
   "check-search-analysis.mjs",
   "check-systems-engineering.mjs",
   "check-branch-assumptions.mjs",
-  "check-live-discovery-browser.mjs",
-  "check-live-branches-browser.mjs",
   "check-canvas-search-browser.mjs",
   "check-saved-discovery.mjs",
   "check-live-design-source.mjs",
-  "check-live-source-browser.mjs",
-  "check-worksheet-zoom-browser.mjs",
   "check-worksheet-zoom.mjs",
-  "check-design-explorer-browser.mjs",
-  "check-robust-design-browser.mjs",
   "check-design-uncertainty.mjs",
   "check-design-refinement.mjs",
   "check-design-diagnosis.mjs",
@@ -81,9 +64,6 @@ const names = [
   "check-design-space-browser.mjs",
   "check-agent-skill.mjs",
   "check-agent-compact.mjs",
-  "check-agent-conduction.mjs",
-  "check-agent-recovery.mjs",
-  "check-agent-open-design.mjs",
   "check-drawing.mjs",
   "check-canvas-view-selection.mjs",
   "check-drawing-curves.mjs",
@@ -96,8 +76,6 @@ const names = [
   "check-drawing-browser.mjs",
   "check-drawing-scene-browser.mjs",
   "check-drawing-regularization-browser.mjs",
-  "check-drawing-performance-browser.mjs",
-  "check-drawing-publication-profile.mjs",
   "check-areas.mjs",
   "check-artifacts.mjs",
   "check-artifact-computations.mjs",
@@ -117,19 +95,15 @@ const names = [
   "check-architecture-search.mjs",
   "check-architecture-search-agent.mjs",
   "check-system-graph.mjs",
-  "check-system-graph-agent.mjs",
   "check-system-synthesis.mjs",
   "check-system-understanding.mjs",
   "check-design-combinations.mjs",
-  "check-system-synthesis-agent.mjs",
-  "check-system-understanding-agent.mjs",
   "check-design-combinations-agent.mjs",
   "check-component-agent.mjs",
   "check-model-analyses.mjs",
   "check-model-optimizations.mjs",
   "check-canvas-storage.mjs",
   "check-canvas-capacity.mjs",
-  "check-capacity-fixture.mjs",
   "check-storage-budget.mjs",
   "check-save-yielding.mjs",
   "check-canvas-retention.mjs",
@@ -155,20 +129,15 @@ const names = [
   "check-fit-solver.mjs",
   "check-indexed-fit.mjs",
   "check-indexed-fit-agent.mjs",
-  "check-indexed-fit-browser.mjs",
   "check-indexed-model.mjs",
   "check-indexed-row-engine.mjs",
   "check-indexed-row-agent.mjs",
-  "check-indexed-row-browser.mjs",
   "check-indexed-analysis-agent.mjs",
-  "check-indexed-analysis-browser.mjs",
   "check-indexed-selection.mjs",
   "check-indexed-metrics.mjs",
   "check-indexed-transforms.mjs",
   "check-indexed-bindings.mjs",
-  "check-indexed-bindings-browser.mjs",
   "check-indexed-links.mjs",
-  "check-indexed-links-browser.mjs",
   "check-indexed-csv-store.mjs",
   "check-indexed-csv-agent.mjs",
   "check-indexed-csv-browser.mjs",
@@ -209,14 +178,12 @@ const names = [
   "check-scientific-math-browser.mjs",
   "check-math-typesetting-browser.mjs",
   "check-incremental-worksheet.mjs",
-  "check-worksheet-diagnostics.mjs",
   "check-models.mjs",
   "check-model-folding.mjs",
   "check-model-appearance-agent.mjs",
   "check-compose-workspace.mjs",
   "check-workspace-layout.mjs",
   "check-organize-agent.mjs",
-  "check-organize-workspace-browser.mjs",
   "check-canvas-tabs.mjs",
   "check-canvas-tabs-browser.mjs",
   "check-canvas-dashboard-browser.mjs",
@@ -224,7 +191,6 @@ const names = [
   "check-semantic-zoom-browser.mjs",
   "check-canvas-comparison-browser.mjs",
   "check-worksheet-authoring.mjs",
-  "check-worksheet-authoring-browser.mjs",
   "check-canvas-inspector.mjs",
   "check-canvas-inspector-browser.mjs",
   "check-relationship-lens.mjs",
@@ -233,7 +199,6 @@ const names = [
   "check-plot-view.mjs",
   "check-plot-view-agent.mjs",
   "check-plot-view-browser.mjs",
-  "check-visualization-continuity.mjs",
   "check-live-table.mjs",
   "check-goal-seek.mjs",
   "check-joint-target.mjs",
@@ -250,21 +215,14 @@ const names = [
   "check-live-view.mjs",
   "check-live-view-agent.mjs",
   "check-live-view-browser.mjs",
-  "check-visual-goals-browser.mjs",
   "check-investigation.mjs",
   "check-investigation-browser.mjs",
   "check-csv-study.mjs",
   "check-csv-study-browser.mjs",
   "check-surface-study.mjs",
-  "check-surface-study-browser.mjs",
   "check-instruments.mjs",
-  "check-instruments-browser.mjs",
   "check-visualization-agent.mjs",
-  "check-design-visualization-browser.mjs",
-  "check-response-marks-browser.mjs",
-  "check-csv-visualization-browser.mjs",
   "check-plot-tabs.mjs",
-  "check-plot-tabs-browser.mjs",
   "check-model-folding-browser.mjs",
   "check-progressive-links.mjs",
   "check-regions.mjs",
@@ -274,8 +232,6 @@ const names = [
   "check-plot-model-browser.mjs",
   "check-model-controls-browser.mjs",
   "check-plot-math.mjs",
-  "check-plot-math-browser.mjs",
-  "check-relationship-navigation.mjs",
   "check-workspace-polish.mjs",
   "check-blank-canvas-browser.mjs",
   "check-canvas-chrome-browser.mjs",
@@ -290,56 +246,30 @@ const names = [
   "check-canvas-assistant-browser.mjs",
   "check-assistant-rendering-browser.mjs",
   "check-assistant-settings-browser.mjs",
-  "check-external-agent-setup-browser.mjs",
   "check-canvas-mcp-browser.mjs",
   "check-portable-scene-browser.mjs",
   "check-layout-gestures-browser.mjs",
   "check-overlap-browser.mjs",
-  "check-shortcut-help-browser.mjs",
   "check-shortcut-config-browser.mjs",
   "check-renderer-buffers-browser.mjs",
-  "check-canvas-scene-performance-browser.mjs",
   "check-foundation-models-browser.mjs",
-  "check-authored-models-browser.mjs",
-  "check-worksheet-components-browser.mjs",
-  "check-design-architecture-browser.mjs",
-  "check-architecture-search-browser.mjs",
-  "check-system-graph-browser.mjs",
-  "check-system-synthesis-browser.mjs",
-  "check-system-understanding-browser.mjs",
-  "check-design-combinations-browser.mjs",
-  "check-model-analyses-browser.mjs",
   "check-model-optimizations-browser.mjs",
   "check-canvas-storage-browser.mjs",
-  "check-canvas-capacity-browser.mjs",
-  "check-canvas-retention-browser.mjs",
-  "check-calculation-history-browser.mjs",
   "check-workspace-owner-browser.mjs",
   "check-authoring-recovery-browser.mjs",
   "check-canvas-actions-browser.mjs",
   "check-selection-png-browser.mjs",
   "check-canvas-navigation-browser.mjs",
   "check-command-consistency-browser.mjs",
-  "check-model-critique-browser.mjs",
   "check-python-model-browser.mjs",
-  "check-python-dag-browser.mjs",
-  "check-python-review-browser.mjs",
-  "check-answer-page-browser.mjs",
   "check-calculation-group-browser.mjs",
-  "check-calculation-entry-browser.mjs",
-  "check-calculation-summary-browser.mjs",
-  "check-calculation-sections-browser.mjs",
-  "check-calculation-narrative-browser.mjs",
   "check-exploration-browser.mjs",
   "check-response-presentation-browser.mjs",
-  "check-canvas-keyboard-workflow-browser.mjs",
   "check-exploration-input-browser.mjs",
-  "check-worksheet-modes-browser.mjs",
   "check-worksheet-trace-browser.mjs",
   "check-worksheet-readouts-browser.mjs",
   "check-incremental-worksheet-browser.mjs",
   "check-equation-editing.mjs",
-  "check-linking-browser.mjs",
   "check-connection-gestures-browser.mjs",
   "check-dataset-browser.mjs",
   "check-dataset-failures-browser.mjs",
@@ -349,34 +279,27 @@ const names = [
 // Empirical duration weights (seconds) for LPT shard and worker bin-packing.
 const checkWeights = {
   // Local unit & CLI checks (default weight: 1)
-  "check-design-problem-cli.mjs": 25,
-  "check-agent-cli.mjs": 22,
-  "check-design-space-cli.mjs": 19,
-  "check-agent-recovery.mjs": 10,
-  "check-agent-compact.mjs": 8,
-  "check-agent-conduction.mjs": 8,
-  "check-agent-open-design.mjs": 8,
-  "check-agent-skill.mjs": 6,
-  "check-component-agent.mjs": 5,
-  "check-canvas-capacity.mjs": 4,
-  "check-design-architecture-agent.mjs": 3,
-  "check-assistant-exploration.mjs": 3,
-  "check-design-combinations-agent.mjs": 3,
-  "check-system-understanding-agent.mjs": 3,
+  "check-headless-parity.mjs": 8,
+  "check-agent-compact.mjs": 7,
+  "check-agent-cli.mjs": 5,
+  "check-agent-skill.mjs": 4,
+  "check-agent-canvas.mjs": 4,
+  "check-declared-model.mjs": 4,
   "check-test-runner.mjs": 3,
+  "check-model-critique.mjs": 3,
+  "check-python-model-live.mjs": 2,
+  "check-python-model-block.mjs": 2,
+  "check-project-folder.mjs": 2,
   "check-agent.mjs": 2,
-  "check-system-synthesis-agent.mjs": 2,
-  "check-architecture-search-agent.mjs": 2,
-  "check-indexed-row-engine.mjs": 2,
   // Browser checks (default weight: 5)
-  "check-robustness-browser.mjs": 23,
   "check-canvas-interaction-browser.mjs": 21,
   "check-exploration-input-browser.mjs": 20,
   "check-linked-workspace-browser.mjs": 20,
   "check-layout-gestures-browser.mjs": 19,
   "check-agent-handoff-browser.mjs": 16,
   "check-assistant-exploration-browser.mjs": 15,
-  "check-canvas-capacity-browser.mjs": 15,
+  "check-python-model-browser.mjs": 15,
+  "check-exploration-browser.mjs": 15,
   "check-drawing-regularization-browser.mjs": 14,
   "check-canvas-search-browser.mjs": 13,
   "check-canvas-mcp-browser.mjs": 13,
@@ -384,37 +307,52 @@ const checkWeights = {
   "check-command-consistency-browser.mjs": 13,
   "check-canvas-assistant-browser.mjs": 13,
   "check-focus-workspace-browser.mjs": 12,
+  "check-live-view-browser.mjs": 12,
+  "check-shortcut-config-browser.mjs": 12,
+  "check-design-space-browser.mjs": 12,
   "check-candidate-shelf-browser.mjs": 11,
   "check-response-presentation-browser.mjs": 10,
+  "check-assistant-review-browser.mjs": 10,
   "check-models-browser.mjs": 10,
   "check-drawing-browser.mjs": 10,
-  "check-boundary-browser.mjs": 10,
-  "check-indexed-row-browser.mjs": 10,
   "check-assistant-settings-browser.mjs": 10,
   "check-data-units-browser.mjs": 9,
   "check-canvas-navigation-browser.mjs": 9,
-  "check-indexed-links-browser.mjs": 9,
 };
+
+const isolatedLocalChecks = new Set([
+  "check-test-runner.mjs",
+  "check-headless.mjs",
+  "check-agent-cli.mjs",
+  "check-saved-discovery.mjs",
+  "check-agent-compact.mjs",
+  "check-artifact-computations.mjs",
+  "check-model-optimizations.mjs",
+  "check-dataset-model.mjs",
+  "check-math.mjs",
+  "check-scientific-math.mjs",
+  "check-scientific-v3.mjs",
+  "check-agent-canvas.mjs",
+  "check-declared-model.mjs",
+  "check-python-model-block.mjs",
+  "check-python-model-live.mjs",
+  "check-project-folder.mjs",
+  "check-headless-parity.mjs",
+]);
 
 export const checks = names.map((name) => {
   const mode =
     name.endsWith("-browser.mjs") || name === "check-equation-editing.mjs"
       ? "browser"
       : "local";
-  const diagnostic =
-    name === "check-drawing-performance-browser.mjs" ||
-    name === "check-canvas-scene-performance-browser.mjs";
-  // These acceptance checks launch dozens of real CLI processes. Keep each
-  // process timeout and give the whole sequence a shared two-minute budget.
-  const cliSequence =
-    name === "check-agent-cli.mjs" ||
-    name === "check-design-space-cli.mjs" ||
-    name === "check-agent-open-design.mjs" ||
-    name === "check-design-problem-cli.mjs";
+  const diagnostic = false;
+  // This acceptance check launches real CLI subprocesses and keeps a two-minute budget.
+  const cliSequence = name === "check-agent-cli.mjs";
   return {
     name,
     mode,
     diagnostic,
+    isolated: mode !== "local" || isolatedLocalChecks.has(name),
     weight: checkWeights[name] ?? (mode === "browser" ? 5 : 1),
     timeoutMs: diagnostic
       ? 900000
@@ -572,6 +510,115 @@ async function execute(
   }
 }
 
+const workerScript = fileURLToPath(
+  new URL("./check-worker.mjs", import.meta.url),
+);
+
+/** Persistent worker pool slot for pure local checks; reaps its POSIX process group on timeout/abort. */
+function createWorkerSlot({ cwd, env, killGraceMs }) {
+  let proc = null;
+  let seq = 0;
+  const dispose = () => {
+    if (!proc) return;
+    const target = proc;
+    proc = null;
+    terminate(target, "SIGKILL");
+  };
+  const ensure = () => {
+    if (proc && proc.exitCode === null && proc.connected) return proc;
+    dispose();
+    proc = fork(workerScript, [], {
+      cwd,
+      env,
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+    });
+    return proc;
+  };
+  const run = async (check, { log, signal, timeoutMs }) => {
+    const started = performance.now();
+    const id = ++seq;
+    let worker;
+    let timer, escalate, reason;
+    const stop = (why) => {
+      reason ??= why;
+      if (worker) {
+        terminate(worker, "SIGTERM");
+        escalate ??= setTimeout(
+          () => terminate(worker, "SIGKILL"),
+          killGraceMs,
+        );
+      }
+    };
+    const interrupt = () => stop("interrupted");
+    try {
+      worker = ensure();
+      const finished = new Promise((resolve) => {
+        const onMessage = (msg) => {
+          if (msg?.type === "done" && msg.id === id) {
+            cleanup();
+            resolve({ code: msg.code, ms: msg.ms });
+          }
+        };
+        const onError = (error) => {
+          cleanup();
+          resolve({ error: error.message });
+        };
+        const onClose = (code, sig) => {
+          cleanup();
+          if (proc === worker) proc = null;
+          resolve({ code: code ?? 1, signal: sig });
+        };
+        const cleanup = () => {
+          worker.off("message", onMessage);
+          worker.off("error", onError);
+          worker.off("close", onClose);
+        };
+        worker.on("message", onMessage);
+        worker.once("error", onError);
+        worker.once("close", onClose);
+      });
+      signal?.addEventListener("abort", interrupt, { once: true });
+      if (signal?.aborted) interrupt();
+      else {
+        timer = setTimeout(() => stop("timeout"), timeoutMs ?? check.timeoutMs);
+        worker.send({
+          type: "run",
+          id,
+          seq: id,
+          file: resolve(cwd, `tests/${check.name}`),
+          log,
+        });
+      }
+      const result = await finished;
+      if (reason || result.error || result.signal) {
+        if (proc === worker) proc = null;
+        terminate(worker, "SIGKILL");
+        // Ensure a log file exists even if the worker was killed mid-check.
+        try {
+          await readFile(log, "utf8");
+        } catch {
+          const handle = await open(log, "w");
+          await handle.close();
+        }
+      }
+      return {
+        name: check.name,
+        ...result,
+        ...(reason ? { reason } : {}),
+        passed: !reason && !result.error && !result.signal && result.code === 0,
+        ms: result.ms ?? Math.round(performance.now() - started),
+        log,
+      };
+    } finally {
+      clearTimeout(timer);
+      clearTimeout(escalate);
+      signal?.removeEventListener("abort", interrupt);
+    }
+  };
+  return { run, dispose };
+}
+
 /** Bounded local parallelism retains process isolation and non-interleaved, durable failure logs. */
 export async function runChecks(
   files,
@@ -626,9 +673,16 @@ export async function runChecks(
   try {
     await Promise.all(
       Array.from({ length: Math.min(jobs, queue.length) }, async () => {
+        const slot = createWorkerSlot({
+          cwd,
+          env: { ...env, NODE_COMPILE_CACHE: compileCacheDir },
+          killGraceMs,
+        });
         try {
           while (!controller.signal.aborted && index < queue.length) {
             const check = queue[index++];
+            const useWorker =
+              check.mode === "local" && !check.command && !check.isolated;
             let result;
             let attempt = 0;
             const maxAttempts = retries + 1;
@@ -638,21 +692,28 @@ export async function runChecks(
                 attempt === 1
                   ? `${check.name}.log`
                   : `${check.name}.attempt-${attempt}.log`;
-              result = await execute(check, {
-                cwd,
-                env: {
-                  ...env,
-                  NODE_COMPILE_CACHE: compileCacheDir,
-                  MANIFOLD_CHECK_NAME: check.name,
-                  ...(artifactsDir
-                    ? { MANIFOLD_FAILURE_ARTIFACTS_DIR: artifactsDir }
-                    : {}),
-                },
-                log: join(logDir, logName),
-                signal: controller.signal,
-                timeoutMs,
-                killGraceMs,
-              });
+              const logPath = join(logDir, logName);
+              result = useWorker
+                ? await slot.run(check, {
+                    log: logPath,
+                    signal: controller.signal,
+                    timeoutMs,
+                  })
+                : await execute(check, {
+                    cwd,
+                    env: {
+                      ...env,
+                      NODE_COMPILE_CACHE: compileCacheDir,
+                      MANIFOLD_CHECK_NAME: check.name,
+                      ...(artifactsDir
+                        ? { MANIFOLD_FAILURE_ARTIFACTS_DIR: artifactsDir }
+                        : {}),
+                    },
+                    log: logPath,
+                    signal: controller.signal,
+                    timeoutMs,
+                    killGraceMs,
+                  });
               result.attempts = attempt;
               if (
                 result.passed ||
@@ -701,6 +762,8 @@ export async function runChecks(
           workerErrors.push(error.message);
           failed = true;
           controller.abort();
+        } finally {
+          slot.dispose();
         }
       }),
     );

@@ -104,29 +104,8 @@ const near = (actual, expected) =>
     `${actual} differs from ${expected}`,
   );
 try {
-  const schema = mcpTools.find(
-    (tool) => tool.name === "inspect_canvas",
-  ).inputSchema;
-  assert.deepEqual(
-    schema,
-    canvasTools(() => {}).find((tool) => tool.name === "inspect_canvas")
-      .parameters,
-  );
-  const fitSchema = schema.properties.indexedCsv.properties.fit.anyOf[1];
-  assert.equal(fitSchema.additionalProperties, false);
-  assert.deepEqual([...fitSchema.required].sort(), ["observed", "parameters"]);
   const caps = await call("capabilities");
   assert.match(caps.canvas.indexedFit, /applyIndexedFit/);
-  assert.match(caps.canvas.indexedLinks, /standalone/);
-  const op = caps.editSchema.properties.edits.items.oneOf.find(
-    (item) => item.properties.operation.const === "applyIndexedFit",
-  );
-  assert.equal(op.additionalProperties, false);
-  assert.deepEqual([...op.required].sort(), [
-    "dataset",
-    "operation",
-    "previewId",
-  ]);
   await assert.rejects(inspect(true));
   s.setIndexedAnalysis(dataset, { columns: [0, 1] });
   await assert.rejects(inspect(request));

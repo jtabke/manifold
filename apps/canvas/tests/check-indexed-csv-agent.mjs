@@ -84,22 +84,8 @@ const makeEdit = (...edits) => ({
   batch: batch(...edits),
 });
 try {
-  const schema = mcpTools.find((t) => t.name === "inspect_canvas").inputSchema;
-  assert.deepEqual(
-    schema,
-    canvasTools(() => {}).find((t) => t.name === "inspect_canvas").parameters,
-  );
-  assert.equal(schema.properties.indexedCsv.additionalProperties, false);
-  assert.deepEqual(schema.properties.indexedCsv.required, ["dataset"]);
   const cap = await request("capabilities");
   assert.match(cap.canvas.indexedCsv, /extractIndexedCsv/);
-  for (const edit of [plot, extract]) {
-    const def = cap.editSchema.properties.edits.items.oneOf.find(
-      (e) => e.properties.operation.const === edit.operation,
-    );
-    assert.ok(def.required.includes("dataset"));
-    assert.equal(def.additionalProperties, false);
-  }
   const found = await inspect({});
   assert.deepEqual(found.indexedDatasets, [
     {

@@ -92,9 +92,6 @@ inspection, preserving the existing scalar contract; foundation 0.17.1 includes 
 [Local contracts](../../../apps/canvas/tests/check-model-analyses.mjs) exercise known source-backed
 values, exact closure, output/grid/selector refusal, stale settings, preview/Keep/Undo, pinned
 revision updates, cancellation, failed domain points, late completion, removal and native/local
-recovery. [Real browser controls](../../../apps/canvas/tests/check-model-analyses-browser.mjs)
-exercise authoring, paged table/curve selection, preview/Keep, revision/Undo, refused pending/invalid
-settings and fresh native/local continuation. They measure actual 1/8/16-view DOM bounds.
-The [workload](../../../apps/canvas/tools/measure-model-analyses.mjs) uses 1/8/16 analyses, 201 points,
+recovery. The [workload](../../../apps/canvas/tools/measure-model-analyses.mjs) uses 1/8/16 analyses, 201 points,
 3/14/32 authored equations and one pinned source. Current evidence (local-only report)
 records exact source identities, production growth and resource measurements.

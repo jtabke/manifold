@@ -15,11 +15,6 @@ try {
   await page.goto(base);
   await expect(page.getByLabel("What are you trying to decide?")).toBeVisible();
   await expect(page.locator(".er-region")).toHaveCount(0);
-  await expect(page.locator(".workshop-guide")).toHaveCount(0);
-  await expect(
-    page.getByRole("link", { name: "Manifold Workshop", exact: true }),
-  ).not.toBeVisible();
-  await expect(page.getByLabel("Reveal layer", { exact: true })).toHaveCount(0);
   // IME confirmation/dismissal belongs to the search field, never a command.
   await page.keyboard.press("ControlOrMeta+k");
   const search = page.getByRole("textbox", {

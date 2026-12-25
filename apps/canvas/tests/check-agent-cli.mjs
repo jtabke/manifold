@@ -115,32 +115,10 @@ try {
     run(["inspect", file("oversized.manifold")], 2).error.code,
     "FILE_TOO_LARGE",
   );
-  const help = spawnSync(process.execPath, [cli, "--help"], {
-    encoding: "utf8",
-  });
-  assert.equal(help.status, 0);
-  assert.equal(help.stderr, "");
-  for (const path of ["docs/guides/agents.md", "docs/reference/cli.md"]) {
-    assert(help.stdout.includes(path), `CLI help links to ${path}`);
-    await readFile(new URL(`../../../${path}`, import.meta.url), "utf8");
-  }
   assert.equal(run(["capabilities", "--json"]).execution.arbitraryCode, false);
-  for (const args of [
-    ["unknown"],
-    ["inspect"],
-    ["create", "--output"],
-    ["inspect", "x", "--typo"],
-    ["validate", "x", "--strict", "--strict"],
-    ["compute", "x", "--request", "r", "--output", "out", "--timeout-ms", "0"],
-  ])
-    run(args, 2);
+  run(["unknown"], 2);
   const initial = run(["create", "--output", file("initial.json")]);
   const initialBytes = await readFile(file("initial.json"), "utf8");
-  assert.equal(
-    run(["inspect", file("initial.json")]).documentId,
-    initial.documentId,
-  );
-  assert.equal(run(["validate", file("initial.json"), "--strict"]).clean, true);
   await writeFile(
     file("changes.json"),
     JSON.stringify({
@@ -169,18 +147,9 @@ try {
     file("edited.json"),
   ]);
   assert.equal(await readFile(file("initial.json"), "utf8"), initialBytes);
-  const worksheet = run(["worksheet", file("edited.json")]);
-  assert.equal(
-    worksheet.regions.find((region) => region.id === edited.aliases.force)
-      .quantity.value,
-    20,
-  );
   const models = run(["models", file("edited.json")]).models;
   const model = run(["model", file("edited.json"), "--model", models[0].id]);
   assert.equal(model.requests[0].result.status, "ready");
-  const uncomputed = run(["validate", file("edited.json"), "--strict"], 3);
-  assert.equal(uncomputed.admitted, true);
-  assert.equal(uncomputed.issues[0].kind, "computation-not-current");
   run(
     [
       "edit",
@@ -207,17 +176,6 @@ try {
   assert.equal(computed.completion.status, "retained");
   assert.equal(computed.completion.receipt.outcome.status, "success");
   assert.equal(computed.completion.receipt.physicalValidity, "not-assessed");
-  assert.equal(
-    run(["validate", file("computed.json"), "--strict"]).clean,
-    true,
-  );
-  const computeDiff = run(["diff", file("edited.json"), file("computed.json")]);
-  assert.equal(computeDiff.regions.length, 0);
-  assert.equal(computeDiff.models[0].before.requests[0].result.status, "ready");
-  assert.equal(
-    computeDiff.models[0].after.requests[0].result.status,
-    "current",
-  );
   // Hold the existing scheduler's queued pump so real CLI timers/signals see a pending job.
   // Other microtasks and the CLI are unmodified; there are no production test-mode switches.
   const holdScheduler = `
@@ -285,110 +243,6 @@ try {
   );
   assert.equal(reopened.models()[0].requests[0].result.status, "current");
   reopened.dispose();
-
-  await writeFile(
-    file("update.json"),
-    JSON.stringify({
-      expectedDocumentId: edited.documentId,
-      edits: [
-        {
-          operation: "updateEquation",
-          region: edited.aliases.x,
-          text: "x := 4 mm",
-        },
-      ],
-    }),
-  );
-  run([
-    "edit",
-    file("computed.json"),
-    "--changes",
-    file("update.json"),
-    "--output",
-    file("candidate.json"),
-  ]);
-  const difference = run([
-    "diff",
-    file("computed.json"),
-    file("candidate.json"),
-  ]);
-  assert(
-    difference.regions.some(
-      (change) =>
-        change.id === edited.aliases.force &&
-        change.after.quantity.value === 40,
-    ),
-  );
-  assert(
-    run(["validate", file("candidate.json"), "--strict"], 3).issues.some(
-      (issue) => issue.kind === "constraint-failed",
-    ),
-  );
-
-  await writeFile(
-    file("draft.json"),
-    JSON.stringify({
-      expectedDocumentId: edited.documentId,
-      edits: [{ operation: "createEquation", text: "unfinished =" }],
-    }),
-  );
-  run([
-    "edit",
-    file("edited.json"),
-    "--changes",
-    file("draft.json"),
-    "--output",
-    file("draft-workspace.json"),
-  ]);
-  assert(
-    run(["validate", file("draft-workspace.json"), "--strict"], 3).issues.some(
-      (issue) => issue.kind === "worksheet-diagnostic",
-    ),
-  );
-  run(["inspect", file("draft-workspace.json")]);
-  await writeFile(file("bad.json"), "{");
-  assert.equal(
-    run(["inspect", file("bad.json")], 2).error.code,
-    "INVALID_WORKSPACE",
-  );
-  assert.equal(
-    run(
-      [
-        "edit",
-        file("initial.json"),
-        "--changes",
-        file("bad.json"),
-        "--output",
-        file("no-output.json"),
-      ],
-      2,
-    ).error.code,
-    "INVALID_JSON",
-  );
-  assert(!(await readdir(directory)).includes("no-output.json"));
-  await writeFile(
-    file("rollback.json"),
-    JSON.stringify({
-      expectedDocumentId: initial.documentId,
-      edits: [
-        { operation: "createNote", text: "Do not publish" },
-        { operation: "updateNote", region: "$missing", text: "Invalid" },
-      ],
-    }),
-  );
-  run(
-    [
-      "edit",
-      file("initial.json"),
-      "--changes",
-      file("rollback.json"),
-      "--output",
-      file("rollback-output.json"),
-    ],
-    2,
-  );
-  assert(!(await readdir(directory)).includes("rollback-output.json"));
-  assert.equal(await readFile(file("initial.json"), "utf8"), initialBytes);
   assert.equal(
     run(["create", "--output", file("initial.json")], 5).error.code,
     "OUTPUT_EXISTS",

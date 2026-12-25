@@ -97,6 +97,9 @@ try {
     .getByRole("button", { name: "Open workspace", exact: true })
     .click();
   await (await cancelledChooser).setFiles([]);
+  await expect(
+    page.getByRole("button", { name: "Open workspace", exact: true }),
+  ).toHaveCount(0);
   expect(page.url()).toBe(originalURL);
   const choosing = page.waitForEvent("filechooser");
   await page.keyboard.press("Control+o");

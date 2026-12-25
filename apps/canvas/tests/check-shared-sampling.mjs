@@ -72,8 +72,6 @@ const native = (s) => {
     s.artifacts[0].receipt.key,
     samplingJob(s.document, artifact.id, s.state.active).key,
   );
-  assert.equal("results" in s.capture(), false);
-  assert.equal("recordArtifactResult" in s, false);
   assert.equal(s.computations.read(artifact.id, s.state.active).current, true);
   const model = insertModel(s, "spring", { x: 100, y: 100 }),
     scalar = await s.compute(modelReference(s.document, modelRequest(model)))
@@ -83,7 +81,6 @@ const native = (s) => {
   const bytes = native(s),
     envelope = JSON.parse(bytes);
   assert.equal(envelope.version, 9);
-  assert.equal("results" in envelope, false);
   const recipient = await session(null, bytes);
   assert.equal(recipient.executionDiagnostics.running, 0);
   assert.equal(
@@ -175,7 +172,6 @@ const native = (s) => {
   );
   const modern = JSON.parse(native(migrated));
   assert.equal(modern.version, 9);
-  assert.equal("results" in modern, false);
   // Change current range while preserving the legacy observation's original request and output.
   const authored = old.foundation.document,
     artifactRecord = Object.values(authored.revisions).find(

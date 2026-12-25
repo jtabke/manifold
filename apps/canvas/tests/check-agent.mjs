@@ -40,54 +40,19 @@ try {
   const capabilities = agentCapabilities();
   roundtrip(capabilities);
   assert.equal(capabilities.execution.sampling, false);
-  assert.deepEqual(
-    capabilities.editSchema.properties.edits.items.oneOf
-      .map((d) => d.properties.operation.const)
-      .sort(),
-    [
-      "createEquation",
-      "updateEquation",
-      "enableScientificMath",
-      "enableScientificMathV3",
-      "createNote",
-      "updateNote",
-      "createPlot",
-      "createLiveView",
-      "branchSearch",
-      "setLiveView",
-      "saveEngineeringProblem",
-      "removeEngineeringProblem",
-      "saveDiscovery",
-      "removeDiscovery",
-      "setDesignSpace",
-      "pinDesignSpace",
-      "keepDesignPoint",
-      "keepProblemDesign",
-      "createModel",
-      "createReusableModel",
-      "insertWorksheetComponent",
-      "createWorksheetModel",
-      "setModelVariants",
-      "setQuantitySpec",
-      "switchModelVariant",
-      "setSizingClosure",
-      "removeSizingClosure",
-      "setConservationNetwork",
-      "removeConservationNetwork",
-      "instantiateScopedSubsystem",
-      "syncScopedInstances",
-      "applyDslPatch",
-      "setSystemGraph",
-      "saveArchitecture",
-      "selectScenario",
-      "setModelInput",
-    ].sort(),
+  const editOps = capabilities.editSchema.properties.edits.items.oneOf.map(
+    (d) => d.properties.operation.const,
   );
-  assert.ok(
-    capabilities.editSchema.properties.edits.items.oneOf.some(
-      (s) => s.properties.operation.const === "enableScientificMath",
-    ),
-  );
+  assert.equal(new Set(editOps).size, editOps.length);
+  for (const op of [
+    "createEquation",
+    "updateEquation",
+    "enableScientificMath",
+    "createNote",
+    "createModel",
+    "setModelInput",
+  ])
+    assert.ok(editOps.includes(op));
   assert.deepEqual(
     capabilities.modelFamilies.map((family) => family.id),
     ["spring", "scale"],

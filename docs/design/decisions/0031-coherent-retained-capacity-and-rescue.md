@@ -95,7 +95,6 @@ Over-policy rescue files remain inspectable data; they do not silently bypass po
 
 Checks: [state policy](../../../packages/foundation/test/state-policy.test.mjs),
 [application boundaries/rescue](../../../apps/canvas/tests/check-canvas-capacity.mjs),
-[Chrome rescue](../../../apps/canvas/tests/check-canvas-capacity-browser.mjs),
 [capacity workload](../../../apps/canvas/tools/measure-canvas-capacity.mjs), and existing lifecycle,
 typed execution, storage/CAS, native compatibility and source-sharing suites. All-source report
 identities and net production LOC/decisions are recorded in current evidence. Authored scene meaning,

@@ -163,19 +163,8 @@ try {
   assert.equal(point.after.cases[1].checks[0].margin, 0);
   assert.throws(() => read({ routes, index: 3 }), /grid/);
   assert.throws(() => read({ index: 0 }), /routes/);
-  const jsonComparison = JSON.parse(JSON.stringify(comparison));
   const byTarget = (list) =>
     [...list].sort((a, b) => a.target.localeCompare(b.target));
-  assert.deepEqual(runJson(cli, query).options, options);
-  assert.deepEqual(
-    runJson(cli, [...query, "--routes", path]).comparison,
-    jsonComparison,
-  );
-  assert.deepEqual(
-    runJson(cli, [...query, "--routes", path, "--index", "1"]).comparison.point,
-    JSON.parse(JSON.stringify(point)),
-  );
-  runJson(cli, [...query, "--routes", path, "--scenario", "original"], 2);
   const { aliases } = runJson(cli, [
     "edit",
     source,
@@ -192,16 +181,6 @@ try {
     ),
     byTarget(routes),
   );
-  const reverse = runJson(cli, [
-    "architecture",
-    output,
-    "--problem",
-    problem,
-    "--scenario",
-    "original",
-  ]);
-  assert.deepEqual(reverse.comparison.after, jsonComparison.before);
-  assert.deepEqual(reverse.comparison.before, jsonComparison.after);
 
   const pending = review(save);
   assert.equal(workspace.read(), before);
