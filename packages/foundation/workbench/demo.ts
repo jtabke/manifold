@@ -3,7 +3,6 @@ import {
   createSchemas,
   createMethods,
   reference,
-  wholeSelector,
   asset,
   MemoryResources,
   empty,
@@ -183,4 +182,3 @@ export async function demo(hash: Hash) {
     resources,
   };
 }
-export { wholeSelector };

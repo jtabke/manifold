@@ -421,7 +421,7 @@ export function fromPlain(p: PlainDocument, schemas: Schemas): Document {
     }
     return SharedMap.from(values.map((value) => [value, true] as const));
   };
-  if (p.identities) {
+  if (p.identities !== undefined) {
     assert(object(p.identities), "Invalid identity ledgers");
     fields(p.identities, [
       "items",

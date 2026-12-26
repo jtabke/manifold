@@ -154,11 +154,11 @@ export function createWorkspace(
   const scheduler =
     config.scheduler ??
     createTaskScheduler({ concurrency: maxJobs, maxQueued: 0 });
-  let doc = d.fromPlain(d.toPlain(initial.document), config.schemas),
-    resources = initial.resources,
+  let doc: d.Document,
+    resources: Resources,
     original = initial.original,
-    receipts = SharedMap.empty<Receipt>(),
-    byKey = SharedMap.empty<string>(),
+    receipts: SharedMap<Receipt>,
+    byKey: SharedMap<string>,
     binding = 0,
     serial = 0,
     busy = false,
@@ -185,15 +185,13 @@ export function createWorkspace(
         receiptBytes(receipt) + (left ?? 0) + (right ?? 0),
       evidenceMemo,
     ) ?? 0;
-  const usedAlternatives = new Set(
-    [...doc.alternatives.entries()].map(([id]) => id),
-  );
+  const usedAlternatives = new Set<string>();
   const history: { selection: d.Selection; changes: d.Changes }[] = [],
     future: { selection: d.Selection; changes: d.Changes }[] = [],
     previewGuards = new WeakMap<Preview, SelectionGuard>(),
     listeners = new Set<(event: Event) => void>(),
     jobs = new Map<string, Job>(),
-    usedRoots = new Set([doc.id]),
+    usedRoots = new Set<string>(),
     reservedRevisions = new Set<string>();
   const stamp = (): Stamp =>
     Object.freeze({ root: doc.id, evidence: doc.evidenceSequence, binding });
@@ -296,23 +294,41 @@ export function createWorkspace(
     );
     return candidate;
   }
-  const loaded = load({ ...initial, document: doc });
-  receipts = loaded.rs;
-  byKey = loaded.index;
-  doc = Object.freeze({
-    ...doc,
-    evidenceSequence: loaded.order,
-    allocated: Object.freeze({
-      ...doc.allocated,
-      receipts: SharedMap.from([
-        ...doc.allocated.receipts.entries(),
-        ...[...receipts.entries()].map(([id]) => [id, true] as const),
-      ]),
-    }),
-  });
-  const continuous = restoreLayout(initial, { document: doc, receipts });
-  receipts = continuous.receipts;
-  doc = validateState(validateDocument(continuous.document));
+  function adopt(next: Loaded, candidateResources = next.resources) {
+    // Public callers may build Loaded themselves; revalidate its entire plain contract before adoption.
+    const candidate = d.fromPlain(d.toPlain(next.document), config.schemas),
+      retained = load({ ...next, document: candidate });
+    const validated = Object.freeze({
+      ...candidate,
+      evidenceSequence: retained.order,
+      allocated: Object.freeze({
+        ...candidate.allocated,
+        receipts: SharedMap.from([
+          ...candidate.allocated.receipts.entries(),
+          ...[...retained.rs.entries()].map(([id]) => [id, true] as const),
+        ]),
+      }),
+    });
+    const continuous = restoreLayout(next, {
+      document: validated,
+      receipts: retained.rs,
+    });
+    validateDocument(continuous.document);
+    validateState(continuous.document, continuous.receipts, candidateResources);
+    return {
+      document: continuous.document,
+      receipts: continuous.receipts,
+      index: retained.index,
+      resources: candidateResources,
+    };
+  }
+  const initialState = adopt(initial);
+  doc = initialState.document;
+  resources = initialState.resources;
+  receipts = initialState.receipts;
+  byKey = initialState.index;
+  usedRoots.add(doc.id);
+  for (const [id] of doc.alternatives.entries()) usedAlternatives.add(id);
   let lifecycle = 0;
   const reviews = new WeakMap<
     object,
@@ -520,6 +536,39 @@ export function createWorkspace(
       if (entered) busy = false;
     }
   }
+  function stepHistory(
+    expected: Stamp,
+    id: string,
+    from: { selection: d.Selection; changes: d.Changes }[],
+    to: { selection: d.Selection; changes: d.Changes }[],
+    emptyMessage: string,
+    allowPreview: boolean,
+  ) {
+    return guarded(
+      expected,
+      () => {
+        const entry = from.at(-1);
+        assert(entry, emptyMessage);
+        assert(!doc.readOnly, "Read-only document");
+        if (!allowPreview)
+          assert(!preview, "Finish the active preview before Redo");
+        const next = validateState(
+          validateDocument(d.restore(doc, entry.selection, id)),
+        );
+        to.push({
+          selection: d.selection(doc),
+          changes: entry.changes,
+        });
+        from.pop();
+        doc = next;
+        usedRoots.add(id);
+        original = undefined;
+        notify(entry.changes);
+        return doc;
+      },
+      id,
+    );
+  }
   return Object.freeze({
     reader: Object.freeze({
       read: () => doc,
@@ -622,54 +671,23 @@ export function createWorkspace(
         );
       },
       undo(expected: Stamp, id: string) {
-        return guarded(
+        return stepHistory(
           expected,
-          () => {
-            const previous = history.at(-1);
-            assert(previous, "No retained Undo");
-            assert(!doc.readOnly, "Read-only document");
-            const next = validateState(
-              validateDocument(d.restore(doc, previous.selection, id)),
-            );
-            future.push({
-              selection: d.selection(doc),
-              changes: previous.changes,
-            });
-            doc = next;
-            history.pop();
-            usedRoots.add(id);
-            original = undefined;
-            notify(previous.changes);
-            return doc;
-          },
           id,
+          history,
+          future,
+          "No retained Undo",
+          true,
         );
       },
       redo(expected: Stamp, id: string) {
-        return guarded(
+        return stepHistory(
           expected,
-          () => {
-            const next = future.at(-1);
-            assert(next, "No retained Redo");
-            assert(
-              !doc.readOnly && !preview,
-              "Finish the active preview before Redo",
-            );
-            const restored = validateState(
-              validateDocument(d.restore(doc, next.selection, id)),
-            );
-            history.push({
-              selection: d.selection(doc),
-              changes: next.changes,
-            });
-            future.pop();
-            doc = restored;
-            usedRoots.add(id);
-            original = undefined;
-            notify(next.changes);
-            return doc;
-          },
           id,
+          future,
+          history,
+          "No retained Redo",
+          false,
         );
       },
       preview(
@@ -757,41 +775,13 @@ export function createWorkspace(
         return guarded(
           expected,
           () => {
-            // Public callers may build Loaded themselves; revalidate its entire plain contract before adoption.
-            const candidate = d.fromPlain(
-                d.toPlain(next.document),
-                config.schemas,
-              ),
-              retained = load({ ...next, document: candidate });
-            const validated = Object.freeze({
-              ...candidate,
-              evidenceSequence: retained.order,
-              allocated: Object.freeze({
-                ...candidate.allocated,
-                receipts: SharedMap.from([
-                  ...candidate.allocated.receipts.entries(),
-                  ...[...retained.rs.entries()].map(
-                    ([id]) => [id, true] as const,
-                  ),
-                ]),
-              }),
-            });
-            const continuous = restoreLayout(next, {
-              document: validated,
-              receipts: retained.rs,
-            });
-            validateDocument(continuous.document);
-            validateState(
-              continuous.document,
-              continuous.receipts,
-              nextResources ?? next.resources,
-            );
+            const adopted = adopt(next, nextResources);
             for (const j of jobs.values()) j.cancel();
-            doc = continuous.document;
-            resources = nextResources ?? next.resources;
+            doc = adopted.document;
+            resources = adopted.resources;
             original = next.original;
-            receipts = continuous.receipts;
-            byKey = retained.index;
+            receipts = adopted.receipts;
+            byKey = adopted.index;
             binding++;
             preview = undefined;
             history.length = 0;

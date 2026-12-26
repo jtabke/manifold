@@ -19,6 +19,7 @@ import { storage, type Fault, type Head } from "./storage.ts";
 import type { RecordBackend, Writes } from "./record-backend.ts";
 import {
   StorageEpochChanged,
+  digest,
   type ReadSnapshot,
   type SnapshotLimits,
   type Inspection,
@@ -53,8 +54,6 @@ type Reuse = {
   assets: Map<string, number>;
 };
 type RecordData = Record<string, Json>;
-const digest = (v: unknown): v is string =>
-  typeof v === "string" && /^sha256:[a-f0-9]{64}$/.test(v);
 /** Soft planning budget, never used inside the backend's atomic transaction. */
 function saveWork() {
   let deadline = performance.now() + 8;

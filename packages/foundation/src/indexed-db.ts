@@ -78,11 +78,12 @@ export async function indexedBackend(
       ]);
     return state(current ?? null, epoch ?? 0, revision ?? 0);
   }
-  async function run<T>(
+  async function withTx<T>(
+    stores: string | string[],
     mode: IDBTransactionMode,
     fn: (tx: IDBTransaction) => Promise<T>,
   ): Promise<T> {
-    const tx = database.transaction(["assets", "packages", "head"], mode),
+    const tx = database.transaction(stores, mode),
       done = complete(tx);
     // Request batches can still be settling when a transaction error arrives.
     void done.catch(() => {});
@@ -97,6 +98,12 @@ export async function indexedBackend(
       await done.catch(() => {});
       throw error;
     }
+  }
+  function run<T>(
+    mode: IDBTransactionMode,
+    fn: (tx: IDBTransaction) => Promise<T>,
+  ): Promise<T> {
+    return withTx(["assets", "packages", "head"], mode, fn);
   }
   function scan(tx: IDBTransaction) {
     return {
@@ -130,12 +137,12 @@ export async function indexedBackend(
         }),
     };
   }
-  async function read<T>(store: string, key: string): Promise<T | undefined> {
-    const tx = database.transaction(store, "readonly"),
-      done = complete(tx);
-    const value = await request(tx.objectStore(store).get(key));
-    await done;
-    return value as T | undefined;
+  function read<T>(store: string, key: string): Promise<T | undefined> {
+    return withTx(
+      store,
+      "readonly",
+      (tx) => request(tx.objectStore(store).get(key)) as Promise<T | undefined>,
+    );
   }
   async function write(
     store: string,
@@ -282,14 +289,13 @@ export async function indexedBackend(
         return result;
       });
     },
-    async loseAsset(key: string) {
-      const tx = database.transaction(["assets", "head"], "readwrite"),
-        done = complete(tx);
-      const previous = await dbState(tx);
-      tx.objectStore("assets").delete(key);
-      tx.objectStore("head").put(advanceClock(previous.epoch), "epoch");
-      tx.objectStore("head").put(advanceClock(previous.revision), "revision");
-      await done;
+    loseAsset(key: string) {
+      return withTx(["assets", "head"], "readwrite", async (tx) => {
+        const previous = await dbState(tx);
+        tx.objectStore("assets").delete(key);
+        tx.objectStore("head").put(advanceClock(previous.epoch), "epoch");
+        tx.objectStore("head").put(advanceClock(previous.revision), "revision");
+      });
     },
     close: () => database.close(),
   });

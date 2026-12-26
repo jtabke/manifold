@@ -313,9 +313,6 @@ export function createScalarModels(
   );
   let nodeEvaluations = 0,
     instancesVisited = 0;
-  function definition(v: Json) {
-    modelDefinition(v);
-  }
   function loaded(result: ProjectionResult): Projection {
     if (result.status !== "resolved") throw new ModelFailure(result);
     return result.projection;
@@ -325,13 +322,13 @@ export function createScalarModels(
       p.type === "model-definition",
       "Selected content is not a model definition",
     );
-    definition(p.value);
-    return p.value as unknown as ModelDefinition;
+    modelDefinition(p.value);
+    return p.value;
   }
   const schemas: Schema[] = [
     {
       id: "scalar-model-definition@1",
-      validate: definition,
+      validate: modelDefinition,
       references(b) {
         modelDefinition(b);
         return Object.values(b.children).map((c) => c.model);

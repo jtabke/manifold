@@ -160,18 +160,18 @@ export const instance = (
   inputs: f.ModelInstance["inputs"] = {},
 ): f.ModelInstance => ({ model, inputs, interpretation: scope });
 export const expected = (unit: string) => ({ ...scope, unit });
-export const body = (v: unknown) => v as f.Json;
 export function create(
   item: string,
   schema: string,
   value: unknown,
   id = item + "-v1",
 ): f.Command {
+  f.json(value);
   return {
     kind: "create",
     item,
     label: item,
-    revision: { id, item, schema, required: true, body: body(value) },
+    revision: { id, item, schema, required: true, body: value },
   };
 }
 export function pressure(item: string): f.Request {

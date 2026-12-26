@@ -241,7 +241,6 @@ export function createSchemas(
         )
           return { status: "unsupported", reason: "Source cell selector" };
         if (
-          !Number.isInteger(s.row) ||
           Number(s.row) < 0 ||
           Number(s.row) >= Number(b.rows) ||
           Number(s.column) < 0 ||
@@ -431,9 +430,7 @@ export function createMethods(
         "Invalid method resource limits",
       );
     assert(
-      typeof method.input === "string" &&
-        typeof method.output === "string" &&
-        typeof method.validateInput === "function" &&
+      typeof method.validateInput === "function" &&
         typeof method.validateOutput === "function",
       "Invalid typed method",
     );

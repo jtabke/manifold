@@ -43,10 +43,11 @@ function checked<T>(
 function command(item: string, body: unknown): f.Command {
   const previous = f.current(w.reader.read(), item);
   f.assert(previous, "Item unavailable");
+  f.json(body);
   return {
     kind: "revise",
     item,
-    revision: { ...previous, id: id(), body: d.body(body) },
+    revision: { ...previous, id: id(), body },
   };
 }
 function apply(commands: readonly f.Command[], resources?: f.Resources) {
@@ -125,13 +126,13 @@ function render() {
         w.reader.resources(),
       );
       const binding = body.inputs.displacement;
-      const value =
-        binding?.kind === "value"
-          ? binding.value
-          : projection.status === "resolved"
-            ? (projection.projection.value as unknown as f.ModelDefinition)
-                .nodes.x
-            : undefined;
+      let value: number | f.ModelNode | undefined;
+      if (binding?.kind === "value") value = binding.value;
+      else if (projection.status === "resolved") {
+        const definition = projection.projection.value;
+        f.modelDefinition(definition);
+        value = definition.nodes.x;
+      }
       sync(
         "x-" + item,
         typeof value === "number"
@@ -150,10 +151,9 @@ function render() {
     port("pair-instance", f.modelNode(["right"], "k"));
   $("template-head").textContent =
     "Latest spring revision · " + f.current(doc, "spring")!.id;
-  sync(
-    "stiffness",
-    String((f.current(doc, "stiffness")!.body as unknown as f.Scalar).value),
-  );
+  const stiffness = f.current(doc, "stiffness")!.body;
+  f.scalar(stiffness);
+  sync("stiffness", String(stiffness.value));
   $("preview-result").textContent = w.reader.preview()
     ? result("preview")
     : "No preview";
@@ -166,10 +166,12 @@ function render() {
   );
   $("counters").textContent =
     `${doc.items.size} authored items · ${doc.revisions.size} revisions · ${w.reader.evidence().size} receipts · ${executions} external executions`;
+  const stamp = w.reader.stamp();
   $("saved").textContent =
     saved &&
-    f.canonical(saved as unknown as f.Json) ===
-      f.canonical(w.reader.stamp() as unknown as f.Json)
+    saved.root === stamp.root &&
+    saved.evidence === stamp.evidence &&
+    saved.binding === stamp.binding
       ? "Saved locally"
       : "Unsaved";
   $<HTMLButtonElement>("undo").disabled = w.diagnostics().undoSteps === 0;
