@@ -257,6 +257,8 @@ export function InspectorComputeTab({
   const [nodeCreated, setNodeCreated] = useState(false);
 
   const capAbortRef = useRef<AbortController | null>(null);
+  const runAbortRef = useRef<AbortController | null>(null);
+  const activeAdapterKeyRef = useRef("");
 
   const loadCapabilities = useCallback(async () => {
     capAbortRef.current?.abort();
@@ -280,6 +282,7 @@ export function InspectorComputeTab({
     void loadCapabilities();
     return () => {
       capAbortRef.current?.abort();
+      runAbortRef.current?.abort();
     };
   }, [loadCapabilities]);
 
@@ -290,11 +293,17 @@ export function InspectorComputeTab({
       adapters[0]
     );
   }, [adapters, selectedKey]);
+  activeAdapterKeyRef.current = selected
+    ? `${selected.id}@${selected.version}`
+    : "";
 
   const activePreset = selected ? ADAPTER_PRESETS[selected.id] : undefined;
 
   // Reset input form defaults whenever selected adapter changes
   useEffect(() => {
+    runAbortRef.current?.abort();
+    runAbortRef.current = null;
+    setRunning(false);
     if (!selected) return;
     const key = `${selected.id}@${selected.version}`;
     if (selectedKey !== key) setSelectedKey(key);
@@ -380,13 +389,17 @@ export function InspectorComputeTab({
   }, [activePreset, presetOption, optionsJson]);
 
   const handleRun = async () => {
-    if (!selected || running) return;
+    if (!selected || runAbortRef.current) return;
+    const adapter = selected;
+    const adapterKey = `${adapter.id}@${adapter.version}`;
+    const controller = new AbortController();
+    runAbortRef.current = controller;
     setRunning(true);
     setClientError("");
     try {
       const rawInputs: Record<string, number | number[]> = {};
 
-      for (const port of selected.inputs) {
+      for (const port of adapter.inputs) {
         const text = (inputDrafts[port.name] ?? "").trim();
         if (!text) {
           if (port.optional) continue;
@@ -416,27 +429,45 @@ export function InspectorComputeTab({
 
       const parsedOpts = buildCurrentOptions();
 
-      const res = await executeExternalCompute({
-        adapterId: selected.id,
-        adapterVersion: selected.version,
-        inputs: rawInputs,
-        options: parsedOpts,
-        allowExecution: true,
-      });
+      const res = await executeExternalCompute(
+        {
+          adapterId: adapter.id,
+          adapterVersion: adapter.version,
+          inputs: rawInputs,
+          options: parsedOpts,
+          allowExecution: true,
+        },
+        controller.signal,
+      );
+      if (
+        controller.signal.aborted ||
+        activeAdapterKeyRef.current !== adapterKey
+      ) {
+        return;
+      }
 
       setReceipt({
         status: res.status,
         adapterDigest: res.adapterDigest,
         elapsedMs: res.elapsedMs,
         diagnostics: res.diagnostics ?? [],
-        outputs: normalizeResponseOutputs(selected, res.outputs),
+        outputs: normalizeResponseOutputs(adapter, res.outputs),
         physicalValidity: res.physicalValidity,
         source: res.source,
       });
     } catch (err) {
+      if (
+        controller.signal.aborted ||
+        activeAdapterKeyRef.current !== adapterKey
+      ) {
+        return;
+      }
       setClientError(err instanceof Error ? err.message : String(err));
     } finally {
-      setRunning(false);
+      if (runAbortRef.current === controller) {
+        runAbortRef.current = null;
+        setRunning(false);
+      }
     }
   };
 

@@ -372,9 +372,11 @@ export function CommandPalette({
             {page.regions
               .filter(
                 (r) =>
-                  `${p.statements.get(r.id)?.name || ""} ${r.label || ""} ${r.data?.name || ""} ${r.text}`
+                  !(r.liveView || r.data) &&
+                  r.text &&
+                  `${p.statements.get(r.id)?.name || ""} ${r.label || ""} ${r.text}`
                     .toLowerCase()
-                    .includes(qLower) && r.text,
+                    .includes(qLower),
               )
               .map((r) => {
                 const st = p.statements.get(r.id);

@@ -1,5 +1,5 @@
 import { Plus, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Page } from "../document";
 import { readCsv } from "../dataSources";
 import { project } from "../worksheetProjection";
@@ -102,9 +102,15 @@ export function LiveQueryEditor({
   const columns = normalize ? [...fields, "Normalized"] : fields;
   const filtered = (() => {
     try {
-      return columnLabels(describeLiveQuery(page, query));
+      const { sort: _, ...withoutSort } = query;
+      return columnLabels(describeLiveQuery(page, withoutSort));
     } catch {
-      return columns;
+      return group
+        ? [
+            ...group.by.map((c) => columns[c] ?? `c${c}`),
+            `${group.op}(${columns[group.column] ?? `c${group.column}`})`,
+          ]
+        : columns;
     }
   })();
   return (
@@ -452,6 +458,14 @@ export function LiveQueryEditor({
   );
 }
 
+function formatFilterValue(value: string | number) {
+  return typeof value === "number"
+    ? Number.isFinite(value)
+      ? String(value)
+      : ""
+    : value;
+}
+
 function FilterValue({
   value,
   change,
@@ -459,8 +473,21 @@ function FilterValue({
   value: string | number;
   change: (value: string | number) => void;
 }) {
-  const [text, write] = useState(String(value));
+  const [text, write] = useState(() => formatFilterValue(value));
+  const emitted = useRef<{ value: string | number } | null>(null);
   const numeric = typeof value === "number";
+  useEffect(() => {
+    if (emitted.current && Object.is(emitted.current.value, value)) {
+      emitted.current = null;
+      return;
+    }
+    emitted.current = null;
+    write(formatFilterValue(value));
+  }, [value]);
+  const emit = (next: string | number) => {
+    emitted.current = { value: next };
+    change(next);
+  };
   return (
     <>
       <label>
@@ -472,7 +499,7 @@ function FilterValue({
           required={numeric}
           onChange={(e) => {
             write(e.target.value);
-            change(numeric ? e.target.valueAsNumber : e.target.value);
+            emit(numeric ? e.target.valueAsNumber : e.target.value);
           }}
         />
       </label>
@@ -481,11 +508,11 @@ function FilterValue({
         <select
           value={numeric ? "number" : "text"}
           onChange={(e) => {
-            if (e.target.value === "text") change(text);
+            if (e.target.value === "text") emit(text);
             else {
-              const n = Number(text);
+              const n = text.trim() ? Number(text) : NaN;
               write(Number.isFinite(n) ? String(n) : "");
-              change(Number.isFinite(n) ? n : NaN);
+              emit(Number.isFinite(n) ? n : NaN);
             }
           }}
         >

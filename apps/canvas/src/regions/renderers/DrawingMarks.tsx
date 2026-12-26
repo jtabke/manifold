@@ -186,11 +186,20 @@ const DrawingMark = memo(function DrawingMark({
   const hitPoints = useMemo(
     () =>
       ink?.centerline ??
-      (["area", "rectangle", "text", "ellipse"].includes(entry.mark.kind)
+      (["area", "rectangle", "text", "ellipse"].includes(entry.mark.kind) ||
+      isCurve(entry.mark.kind)
         ? undefined
         : shape!.points.map((p) => `${p.x},${p.y}`).join(" ")),
     [entry.mark.kind, shape, ink],
   );
+  const hitStroke = {
+    className: "drawing-hit",
+    fill: "none",
+    stroke: "transparent",
+    strokeWidth: entry.mark.width + 14 / zoom,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+  };
   return (
     <g
       data-drawing-id={entry.id}
@@ -231,16 +240,10 @@ const DrawingMark = memo(function DrawingMark({
         />
       ) : ["rectangle", "text", "ellipse"].includes(entry.mark.kind) ? (
         <rect {...bounds} fill="transparent" />
+      ) : isCurve(entry.mark.kind) ? (
+        <path {...hitStroke} d={curvePath(entry.mark.kind, shape!.points)} />
       ) : (
-        <polyline
-          className="drawing-hit"
-          points={hitPoints}
-          fill="none"
-          stroke="transparent"
-          strokeWidth={entry.mark.width + 14 / zoom}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        <polyline {...hitStroke} points={hitPoints} />
       )}
       {ink ? (
         <InkView mark={entry.mark} path={ink} />

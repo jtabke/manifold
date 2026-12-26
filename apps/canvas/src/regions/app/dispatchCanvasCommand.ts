@@ -268,7 +268,7 @@ export function dispatchCanvasCommand(
             !accepted.errors.has(i),
         );
         worksheet.pickLink(
-          undefined,
+          source,
           target.ids?.find((i) => i !== source),
         );
       } else if (id) {

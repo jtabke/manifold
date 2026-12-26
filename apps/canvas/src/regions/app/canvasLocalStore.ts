@@ -235,13 +235,14 @@ export function canvasLocalStore(backend: Backend, hash: f.Hash = f.webHash) {
         });
       });
     },
-    async inspect(limits: f.SnapshotLimits = {}) {
-      await tail;
-      const inspection = await backend.inspect(limits);
-      if (inspection.snapshot.state.head)
-        await read(inspection.snapshot, limits);
-      reviews.add(inspection);
-      return inspection;
+    inspect(limits: f.SnapshotLimits = {}) {
+      return serial(async () => {
+        const inspection = await backend.inspect(limits);
+        if (inspection.snapshot.state.head)
+          await read(inspection.snapshot, limits);
+        reviews.add(inspection);
+        return inspection;
+      });
     },
     reclaim(
       inspection: Awaited<ReturnType<Backend["inspect"]>>,

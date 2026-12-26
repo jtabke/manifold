@@ -32,7 +32,7 @@ function Numeric({
   change,
 }: {
   name: string;
-  value: number;
+  value?: number;
   change: (value: number) => void;
 }) {
   return (
@@ -41,7 +41,9 @@ function Numeric({
       type="number"
       step="any"
       required
-      defaultValue={Number(value.toPrecision(15))}
+      defaultValue={
+        Number.isFinite(value) ? Number(value!.toPrecision(15)) : ""
+      }
       onChange={(e) => change(e.currentTarget.valueAsNumber)}
     />
   );
@@ -76,7 +78,7 @@ export function DesignSetup({
   const { variables, requirements, cases, objective } = draft;
   const { inputs, outputs } = options;
   const p = project(page);
-  const axis = (id: string) => inputs.find((i) => i.id === id)!;
+  const axis = (id: string) => inputs.find((i) => i.id === id);
   const toBase = (a: Axis, value: number) =>
     worksheetInputUnit(
       p.statements.get(a.id),
@@ -99,7 +101,7 @@ export function DesignSetup({
     report("");
     set({ ...draft, ...patch });
   };
-  const out = outputs.find((o) => o.id === objective.id)!;
+  const out = outputs.find((o) => o.id === objective.id);
   const count = variables.reduce((n, v) => n * v.steps, 1);
   const issue = checkCurrent ? designGridIssue(draft) : undefined;
   function submit(action?: (s: DesignSpace) => void) {
@@ -162,7 +164,9 @@ export function DesignSetup({
                   objective: {
                     id: objective.id,
                     mode,
-                    ...(mode === "target" ? { target: out.value } : {}),
+                    ...(mode === "target"
+                      ? { target: out?.value ?? objective.target }
+                      : {}),
                   },
                 });
               }}
@@ -173,7 +177,7 @@ export function DesignSetup({
             </select>
             <select
               aria-label="Design objective"
-              value={out.id}
+              value={objective.id}
               onChange={(e) => {
                 const id = e.target.value;
                 change({
@@ -181,12 +185,13 @@ export function DesignSetup({
                     ...objective,
                     id,
                     ...(objective.mode === "target"
-                      ? { target: outputs.find((o) => o.id === id)!.value }
+                      ? { target: outputs.find((o) => o.id === id)?.value }
                       : {}),
                   },
                 });
               }}
             >
+              {!out && <option value={objective.id}>Unavailable</option>}
               <DesignOptions
                 items={outputs.filter(
                   (o) => !draft.objectives?.some((g) => g.id === o.id),
@@ -195,9 +200,9 @@ export function DesignSetup({
             </select>
             {objective.mode === "target" && (
               <Numeric
-                key={out.id}
+                key={objective.id}
                 name="Objective target"
-                value={objective.target!}
+                value={objective.target}
                 change={(target) =>
                   change({ objective: { ...objective, target } })
                 }
@@ -230,40 +235,50 @@ export function DesignSetup({
                   <select
                     aria-label={"Variable " + (j + 1)}
                     value={v.id}
-                    onChange={(e) =>
-                      edit(variable(axis(e.target.value), v.steps))
-                    }
+                    onChange={(e) => {
+                      const next = axis(e.target.value);
+                      if (next) edit(variable(next, v.steps));
+                    }}
                   >
-                    <DesignOptions items={[a, ...available]} />
+                    {!a && <option value={v.id}>Unavailable</option>}
+                    <DesignOptions items={a ? [a, ...available] : available} />
                   </select>
                 </label>
-                <label>
-                  Min
-                  <Numeric
-                    name={a.name + " minimum"}
-                    value={shown(v.low, a)}
-                    change={(n) => edit({ low: toBase(a, n) })}
-                  />
-                </label>
-                <label>
-                  Max
-                  <Numeric
-                    name={a.name + " maximum"}
-                    value={shown(v.high, a)}
-                    change={(n) => edit({ high: toBase(a, n) })}
-                  />
-                </label>
-                <label>
-                  Samples
-                  <Numeric
-                    name={a.name + " samples"}
-                    value={v.steps}
-                    change={(steps) => edit({ steps })}
-                  />
-                </label>
+                {a ? (
+                  <>
+                    <label>
+                      Min
+                      <Numeric
+                        name={a.name + " minimum"}
+                        value={shown(v.low, a)}
+                        change={(n) => edit({ low: toBase(a, n) })}
+                      />
+                    </label>
+                    <label>
+                      Max
+                      <Numeric
+                        name={a.name + " maximum"}
+                        value={shown(v.high, a)}
+                        change={(n) => edit({ high: toBase(a, n) })}
+                      />
+                    </label>
+                    <label>
+                      Samples
+                      <Numeric
+                        name={a.name + " samples"}
+                        value={v.steps}
+                        change={(steps) => edit({ steps })}
+                      />
+                    </label>
+                  </>
+                ) : (
+                  <small role="alert" style={{ gridColumn: "span 3" }}>
+                    This input is no longer editable.
+                  </small>
+                )}
                 <button
                   disabled={!j}
-                  aria-label={"Move " + a.name + " up"}
+                  aria-label={a ? "Move " + a.name + " up" : "Move variable up"}
                   onClick={() =>
                     change({
                       variables: variables.map((w, k) =>
@@ -276,7 +291,9 @@ export function DesignSetup({
                 </button>
                 <button
                   disabled={variables.length === 1}
-                  aria-label={"Fix " + a.name}
+                  aria-label={
+                    a ? "Fix " + a.name : "Remove unavailable variable"
+                  }
                   onClick={() =>
                     change({ variables: variables.filter((w) => w !== v) })
                   }
@@ -384,20 +401,36 @@ export function DesignSetup({
                         value={id}
                         onChange={(e) => {
                           const b = axis(e.target.value);
-                          edit({ inputs: { ...remove(id), [b.id]: b.value } });
+                          if (b)
+                            edit({
+                              inputs: { ...remove(id), [b.id]: b.value },
+                            });
                         }}
                       >
-                        <DesignOptions items={[a, ...extra]} />
+                        {!a && <option value={id}>Unavailable</option>}
+                        <DesignOptions items={a ? [a, ...extra] : extra} />
                       </select>
-                      <Numeric
-                        name={"Case " + (j + 1) + " " + a.name}
-                        value={shown(value, a)}
-                        change={(n) =>
-                          edit({ inputs: { ...c.inputs, [id]: toBase(a, n) } })
-                        }
-                      />
+                      {a ? (
+                        <Numeric
+                          name={"Case " + (j + 1) + " " + a.name}
+                          value={shown(value, a)}
+                          change={(n) =>
+                            edit({
+                              inputs: { ...c.inputs, [id]: toBase(a, n) },
+                            })
+                          }
+                        />
+                      ) : (
+                        <small role="alert">
+                          This input is no longer editable.
+                        </small>
+                      )}
                       <button
-                        aria-label={"Remove " + a.name + " override"}
+                        aria-label={
+                          a
+                            ? "Remove " + a.name + " override"
+                            : "Remove unavailable override"
+                        }
                         disabled={Object.keys(c.inputs).length === 1}
                         onClick={() => edit({ inputs: remove(id) })}
                       >

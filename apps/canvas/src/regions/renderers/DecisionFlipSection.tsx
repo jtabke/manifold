@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Scale } from "lucide-react";
 import {
   analyzeDecisionFlip,
@@ -6,7 +6,7 @@ import {
   type DecisionFlipResult,
 } from "../decisionFlip";
 import type { Page } from "../document";
-import { needsWorker, runFlip } from "./jointSolveWork";
+import { needsWorker, runSolveJob } from "./jointSolveWork";
 
 /** On request, shows the smallest error in each assumption that reverses the
  * verdict on the design the solver is showing. */
@@ -22,19 +22,49 @@ export function DecisionFlipSection({
     error?: string;
     busy?: true;
   }>();
+  const jobRef = useRef<{ id: number; controller: AbortController } | null>(
+    null,
+  );
+  const nextId = useRef(0);
   const key = JSON.stringify(options);
   // A verdict belongs to one model and one design.
-  useEffect(() => setResult(undefined), [page, key]);
+  useEffect(() => {
+    jobRef.current?.controller.abort();
+    jobRef.current = null;
+    setResult(undefined);
+    return () => {
+      jobRef.current?.controller.abort();
+      jobRef.current = null;
+    };
+  }, [page, key]);
 
   const run = () => {
+    jobRef.current?.controller.abort();
+    const id = ++nextId.current;
     if (needsWorker(page)) {
+      const controller = new AbortController();
+      jobRef.current = { id, controller };
       setResult({ busy: true });
-      runFlip(page, options).then(
-        (data) => setResult((r) => (r?.busy ? { data } : r)),
-        (e) => setResult((r) => (r?.busy ? { error: e.message } : r)),
+      runSolveJob<DecisionFlipResult>(
+        { page, flip: options },
+        controller.signal,
+      ).then(
+        (data) => {
+          if (jobRef.current?.id === id && !controller.signal.aborted) {
+            jobRef.current = null;
+            setResult({ data });
+          }
+        },
+        (e) => {
+          if (jobRef.current?.id === id && !controller.signal.aborted) {
+            jobRef.current = null;
+            setResult({ error: (e as Error).message });
+          }
+        },
       );
       return;
     }
+    jobRef.current = null;
     try {
       setResult({ data: analyzeDecisionFlip(page, options) });
     } catch (e) {

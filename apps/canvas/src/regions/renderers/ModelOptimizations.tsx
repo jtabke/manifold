@@ -3,6 +3,7 @@ import * as f from "@manifold/foundation";
 import type { RegionSession, Point } from "../document";
 import type { EditBuffers } from "../app/workspaceFiles";
 import { inspectModel, modelReference } from "../modelCommands";
+import { canvasSchemas } from "../app/canvasDocument";
 import {
   optimizationRequest,
   optimizationCapability,
@@ -106,7 +107,10 @@ function OptimizationCard({
       receipt: string;
     } | null>(null);
   const status = useRef<HTMLParagraphElement>(null);
-  const job = useRef<ReturnType<RegionSession["compute"]> | undefined>(
+  const optimizationJob = useRef<
+      ReturnType<RegionSession["compute"]> | undefined
+    >(undefined),
+    responseJob = useRef<ReturnType<RegionSession["compute"]> | undefined>(
       undefined,
     ),
     alive = useRef(true);
@@ -114,7 +118,8 @@ function OptimizationCard({
     alive.current = true;
     return () => {
       alive.current = false;
-      job.current?.cancel();
+      optimizationJob.current?.cancel();
+      responseJob.current?.cancel();
     };
   }, []);
   const edits = () =>
@@ -163,7 +168,7 @@ function OptimizationCard({
         );
       }
       f.assert(alive.current, "Optimization closed");
-      job.current = session.compute(
+      optimizationJob.current = session.compute(
         view.reference,
         alternative ? { alternative: alternative.id } : "baseline",
       );
@@ -246,6 +251,55 @@ function OptimizationCard({
     !session.foundation.preview() &&
     result.status === "current" &&
     output?.success;
+  const inputPort = info?.definition.inputs[body.input];
+  const inputNode = inputPort && info.definition.nodes[inputPort.node];
+  const currentInputUnit =
+    inputNode?.kind === "input" ? inputNode.unit : undefined;
+  const currentOutputUnit = (() => {
+    if (!info) return undefined;
+    try {
+      const out = f.project(
+        document,
+        modelReference(document, body.instance.item, f.modelPort(body.output)),
+        canvasSchemas,
+        session.foundation.resources(),
+      );
+      return out.status === "resolved" && f.object(out.projection.value)
+        ? String(out.projection.value.unit)
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  const canUseCaptured = result.status === "current" || !info;
+  const targetLabel =
+    info?.definition.outputs[body.output]?.label ||
+    (canUseCaptured ? captured?.scalar.y.label : undefined) ||
+    body.output;
+  const targetUnit =
+    currentOutputUnit ||
+    (canUseCaptured ? captured?.scalar.y.unit : undefined) ||
+    "";
+  const sweepLabel =
+    info?.definition.inputs[body.input]?.label ||
+    (canUseCaptured ? captured?.scalar.x.label : undefined) ||
+    body.input;
+  const sweepUnit =
+    currentInputUnit ||
+    (canUseCaptured ? captured?.scalar.x.unit : undefined) ||
+    "";
+  const sampleResponse = (points?: number) =>
+    act(() => {
+      f.assert(receipt, "No reviewed receipt");
+      const response = computeOptimizationResponse(
+        session,
+        view,
+        receipt,
+        points,
+      );
+      setSelectedResponse(response.item);
+      responseJob.current = response.job;
+    });
   return (
     <section
       className="im-card ma-card"
@@ -308,18 +362,9 @@ function OptimizationCard({
           : body.mode === "minimize"
             ? "Make smaller"
             : "Make larger"}
-        :{" "}
-        {captured?.scalar.y.label ||
-          info?.definition.outputs[body.output]?.label ||
-          body.output}
-        {body.mode === "target"
-          ? ` = ${body.target} ${captured?.scalar.y.unit || ""}`
-          : ""}
-        . Change only{" "}
-        {captured?.scalar.x.label ||
-          info?.definition.inputs[body.input]?.label ||
-          body.input}{" "}
-        in [{body.low}, {body.high}] {captured?.scalar.x.unit || ""}.
+        : {targetLabel}
+        {body.mode === "target" ? ` = ${body.target} ${targetUnit}` : ""}.
+        Change only {sweepLabel} in [{body.low}, {body.high}] {sweepUnit}.
       </p>
       {output?.candidate && captured && (
         <p>
@@ -388,7 +433,7 @@ function OptimizationCard({
           {result.status === "pending" && (
             <button
               onClick={() => {
-                job.current?.cancel();
+                optimizationJob.current?.cancel();
                 status.current?.focus();
               }}
             >
@@ -477,42 +522,21 @@ function OptimizationCard({
         {receipt?.outcome.status === "success" && (
           <div className="im-actions">
             <button
-              disabled={responseResult?.status === "pending"}
-              onClick={() =>
-                act(() => {
-                  const response = computeOptimizationResponse(
-                    session,
-                    view,
-                    receipt,
-                  );
-                  setSelectedResponse(response.item);
-                  job.current = response.job;
-                })
-              }
+              disabled={reviewing || responseResult?.status === "pending"}
+              onClick={() => sampleResponse()}
             >
               Compute response plot
             </button>
             <button
-              disabled={responseResult?.status === "pending"}
-              onClick={() =>
-                act(() => {
-                  const response = computeOptimizationResponse(
-                    session,
-                    view,
-                    receipt,
-                    2,
-                  );
-                  setSelectedResponse(response.item);
-                  job.current = response.job;
-                })
-              }
+              disabled={reviewing || responseResult?.status === "pending"}
+              onClick={() => sampleResponse(2)}
             >
               Check endpoint outputs
             </button>
             {responseResult?.status === "pending" && (
               <button
                 onClick={() => {
-                  job.current?.cancel();
+                  responseJob.current?.cancel();
                   status.current?.focus();
                 }}
               >

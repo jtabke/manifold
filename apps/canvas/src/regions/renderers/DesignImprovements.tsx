@@ -1,5 +1,5 @@
 import { withLiveModels } from "../liveModelClient";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { Page } from "../document";
 import type { DesignProblem } from "../designExplorer";
@@ -49,14 +49,34 @@ function useScan(
   { page, space, result, stress, limits, stale }: ImprovementProps,
   options?: ImprovementOptions,
 ) {
+  const request = useMemo(
+    () =>
+      options && !stale
+        ? ({
+            // Replay the exact samples already on screen, including any extension.
+            page: studyWorkerPage(page),
+            space,
+            points: result.points,
+            stress,
+            limits,
+            options,
+          } satisfies ImprovementRequest)
+        : undefined,
+    [page, space, result, stress, limits, stale, options],
+  );
   const [answer, set] = useState<{
-    options: ImprovementOptions;
+    request: ImprovementRequest;
     reply: ImprovementReply;
   }>();
   useEffect(() => {
-    if (!options || stale) return;
-    let worker: Worker | undefined;
-    const fail = (error: string) => set({ options, reply: { error } });
+    if (!request) return;
+    let worker: Worker | undefined,
+      live = true;
+    const finish = (reply: ImprovementReply) => {
+      worker?.terminate();
+      if (live) set({ request, reply });
+      live = false;
+    };
     try {
       worker = withLiveModels(
         new Worker(
@@ -65,26 +85,22 @@ function useScan(
         ),
       );
       worker.onmessage = ({ data }: MessageEvent<ImprovementReply>) =>
-        set({ options, reply: data });
+        finish(data);
       worker.onerror = worker.onmessageerror = () =>
-        fail(
-          "Could not test these changes. Reopen Design Explorer and try again.",
-        );
-      // Replay the exact samples already on screen, including any extension.
-      worker.postMessage({
-        page: studyWorkerPage(page),
-        space,
-        points: result.points,
-        stress,
-        limits,
-        options,
-      } satisfies ImprovementRequest);
+        finish({
+          error:
+            "Could not test these changes. Reopen Design Explorer and try again.",
+        });
+      worker.postMessage(request);
     } catch (e) {
-      fail((e as Error).message);
+      finish({ error: (e as Error).message });
     }
-    return () => worker?.terminate();
-  }, [page, space, result, stress, limits, stale, options]);
-  return options && answer?.options === options ? answer.reply : undefined;
+    return () => {
+      live = false;
+      worker?.terminate();
+    };
+  }, [request]);
+  return request && answer?.request === request ? answer.reply : undefined;
 }
 
 const labels = {

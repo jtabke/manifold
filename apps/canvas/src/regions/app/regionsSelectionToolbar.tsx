@@ -520,22 +520,22 @@ export function RegionsSelectionToolbar({
             disabled={
               !canvasSelection.some((id) => accepted.statements.has(id))
             }
-            onClick={() =>
-              pickConnection(
-                undefined,
+            onClick={() => {
+              const source =
                 canvasSelection.length === 2
                   ? canvasSelection.find(
                       (id) =>
-                        id !==
-                        canvasSelection.find(
-                          (id) =>
-                            accepted.statements.get(id)?.relation === "=" &&
-                            !accepted.errors.has(id),
-                        ),
+                        accepted.statements.get(id)?.relation === "=" &&
+                        !accepted.errors.has(id),
                     )
+                  : undefined;
+              pickConnection(
+                source,
+                source
+                  ? canvasSelection.find((id) => id !== source)
                   : undefined,
-              )
-            }
+              );
+            }}
           >
             <Link2 size={13} />
             Connect

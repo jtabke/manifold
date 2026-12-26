@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { lineDiff, type DiffLine } from "../lineDiff";
 import {
   approvedSource,
   editPythonSource,
+  pythonModels,
   readPythonSource,
   type PythonSource,
 } from "../pythonModelRunner";
@@ -23,17 +24,31 @@ export function PythonCode({
   const [source, setSource] = useState<PythonSource>();
   const [draft, setDraft] = useState<string>();
   const [error, setError] = useState("");
+  const runnerState = useSyncExternalStore(
+    pythonModels.subscribe,
+    pythonModels.get,
+  );
+  const approvedSha = runnerState.approved[model];
   useEffect(() => {
     let current = true;
+    setError("");
     readPythonSource(model).then(
-      (s) => current && setSource(s),
+      (s) => {
+        if (!current) return;
+        setError("");
+        setSource(s);
+      },
       (e) => current && setError((e as Error).message),
     );
     return () => {
       current = false;
     };
   }, [model, sha256]);
-  const before = useMemo(() => approvedSource(model), [model, source]);
+  const before = useMemo(
+    () =>
+      source && approvedSha === source.sha256 ? source : approvedSource(model),
+    [model, source, approvedSha, runnerState.folder, runnerState.running],
+  );
   if (error && draft === undefined) return <p className="pm-say">{error}</p>;
   if (!source) return <p className="pm-say">Reading the file…</p>;
 

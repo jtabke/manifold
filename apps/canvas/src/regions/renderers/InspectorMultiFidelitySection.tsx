@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -40,6 +40,12 @@ type NamedEquation = {
   id: string;
   name: string;
 };
+
+function scalarPortFallback(
+  port: ExternalAdapterSpec["inputs"][number],
+): number {
+  return typeof port.default === "number" ? port.default : (port.min ?? 1);
+}
 
 type Props = {
   page: Page;
@@ -142,29 +148,66 @@ export function InspectorMultiFidelitySection({
     }
   }, [resolvedEquations, objectiveId]);
 
+  const initializedInputsRef = useRef(false);
   useEffect(() => {
-    if (selectedInputIds.length === 0 && decisionInputs.length > 0) {
-      setSelectedInputIds(decisionInputs.slice(0, 2).map((d) => d.id));
-    }
-  }, [decisionInputs, selectedInputIds.length]);
+    const validIds = new Set(decisionInputs.map((d) => d.id));
+    setSelectedInputIds((prev) => {
+      const kept = prev.filter((id) => validIds.has(id));
+      if (
+        !initializedInputsRef.current &&
+        kept.length === 0 &&
+        decisionInputs.length > 0
+      ) {
+        initializedInputsRef.current = true;
+        return decisionInputs.slice(0, 2).map((d) => d.id);
+      }
+      if (decisionInputs.length > 0) {
+        initializedInputsRef.current = true;
+      }
+      return kept.length === prev.length ? prev : kept;
+    });
+  }, [decisionInputs]);
 
+  const lastAdapterKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!selectedAdapter) return;
+    const adapterKey = `${selectedAdapter.id}@${selectedAdapter.version}`;
     const byLower = new Map<string, string>();
     for (const inp of editableInputs)
       byLower.set(inp.name.toLowerCase(), inp.id);
     for (const eq of resolvedEquations)
       byLower.set(eq.name.toLowerCase(), eq.id);
-    const next: Record<string, string> = {};
-    for (const port of selectedAdapter.inputs) {
-      if ((port.kind ?? "scalar") !== "scalar") continue;
-      const matched = byLower.get(port.name.toLowerCase());
-      if (matched) next[port.name] = matched;
-      else if (port.default !== undefined && typeof port.default === "number")
-        next[port.name] = String(port.default);
-      else if (!port.optional) next[port.name] = String(port.min ?? 1);
-    }
-    setPortMappings(next);
+    const validTargets = new Set([
+      ...editableInputs.map((i) => i.id),
+      ...resolvedEquations.map((e) => e.id),
+    ]);
+
+    const adapterChanged = lastAdapterKeyRef.current !== adapterKey;
+    lastAdapterKeyRef.current = adapterKey;
+
+    setPortMappings((prev) => {
+      const next: Record<string, string> = {};
+      let changed = adapterChanged;
+      for (const port of selectedAdapter.inputs) {
+        if ((port.kind ?? "scalar") !== "scalar") continue;
+        if (!adapterChanged && Object.hasOwn(prev, port.name)) {
+          const existing = prev[port.name]!;
+          if (existing === "" || validTargets.has(existing)) {
+            next[port.name] = existing;
+            continue;
+          }
+          changed = true;
+        }
+        next[port.name] = byLower.get(port.name.toLowerCase()) ?? "";
+        if (!adapterChanged && prev[port.name] !== next[port.name]) {
+          changed = true;
+        }
+      }
+      if (!changed && Object.keys(prev).length === Object.keys(next).length) {
+        return prev;
+      }
+      return next;
+    });
   }, [selectedAdapter, editableInputs, resolvedEquations]);
 
   const toggleInput = (id: string) => {
@@ -229,7 +272,12 @@ export function InspectorMultiFidelitySection({
       for (const port of selectedAdapter.inputs) {
         if ((port.kind ?? "scalar") !== "scalar") continue;
         const raw = (portMappings[port.name] ?? "").trim();
-        if (!raw) continue;
+        if (!raw) {
+          if (!port.optional) {
+            inputMap[port.name] = scalarPortFallback(port);
+          }
+          continue;
+        }
         if (regionById.has(raw)) {
           inputMap[port.name] = raw;
         } else {
@@ -386,7 +434,9 @@ export function InspectorMultiFidelitySection({
                       }
                     >
                       <option value="">
-                        {port.optional ? "(default)" : "(static)"}
+                        {port.optional
+                          ? "(default)"
+                          : `(static: ${scalarPortFallback(port)})`}
                       </option>
                       {editableInputs.map((inp) => (
                         <option key={inp.id} value={inp.id}>

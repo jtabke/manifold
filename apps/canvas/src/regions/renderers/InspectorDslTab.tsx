@@ -94,13 +94,21 @@ export function InspectorDslTab({ page, onApplyDsl }: Props) {
 
   const gutterRef = useRef<HTMLDivElement>(null);
   const lastSyncedShaRef = useRef<string | null>(null);
-  lastSyncedShaRef.current = lastSyncedSha256;
   const onApplyDslRef = useRef(onApplyDsl);
   onApplyDslRef.current = onApplyDsl;
   const canvasExportRef = useRef(canvasExport);
   canvasExportRef.current = canvasExport;
   const syncBusyRef = useRef<"pull" | "push" | null>(null);
-  syncBusyRef.current = syncBusy;
+
+  const setLastSyncedSha = useCallback((sha: string | null) => {
+    lastSyncedShaRef.current = sha;
+    setLastSyncedSha256(sha);
+  }, []);
+
+  const setSyncBusyState = useCallback((next: "pull" | "push" | null) => {
+    syncBusyRef.current = next;
+    setSyncBusy(next);
+  }, []);
 
   // Keep synced with live canvas edits when the user has no unsaved text edits
   useEffect(() => {
@@ -120,18 +128,20 @@ export function InspectorDslTab({ page, onApplyDsl }: Props) {
           cache: "no-store",
           signal: controller.signal,
         });
-        if (!resp.ok) return;
+        if (!resp.ok || controller.signal.aborted) return;
         const json: unknown = await resp.json();
-        if (!isRecord(json) || json.enabled !== true) return;
+        if (
+          controller.signal.aborted ||
+          !isRecord(json) ||
+          json.enabled !== true
+        )
+          return;
         const filename =
           typeof json.filename === "string" ? json.filename : null;
         const exists = json.exists === true;
         const mtimeMs = typeof json.mtimeMs === "number" ? json.mtimeMs : null;
         const sha256 = typeof json.sha256 === "string" ? json.sha256 : null;
         setFileSync({ enabled: true, filename, exists, mtimeMs, sha256 });
-        if (sha256) {
-          setLastSyncedSha256((prev) => prev ?? sha256);
-        }
       } catch {
         // Static preview or endpoint unavailable: stay silent
       }
@@ -143,7 +153,7 @@ export function InspectorDslTab({ page, onApplyDsl }: Props) {
   const performPull = useCallback(
     async (opts: { shouldApply: boolean; trigger: "manual" | "auto" }) => {
       if (syncBusyRef.current) return;
-      setSyncBusy("pull");
+      setSyncBusyState("pull");
       try {
         const resp = await fetch(DSL_SYNC_PULL_ENDPOINT, {
           method: "GET",
@@ -176,7 +186,7 @@ export function InspectorDslTab({ page, onApplyDsl }: Props) {
           typeof json.filename === "string" ? json.filename : null;
 
         setSource(pulledText);
-        setLastSyncedSha256(pulledSha);
+        setLastSyncedSha(pulledSha);
         setFileSync((prev) => ({
           enabled: true,
           filename: pulledName ?? prev.filename,
@@ -226,10 +236,10 @@ export function InspectorDslTab({ page, onApplyDsl }: Props) {
           text: err instanceof Error ? err.message : String(err),
         });
       } finally {
-        setSyncBusy(null);
+        setSyncBusyState(null);
       }
     },
-    [],
+    [setLastSyncedSha, setSyncBusyState],
   );
 
   // Poll /api/dsl-sync/status every 2s when Auto-Pull is enabled
@@ -246,7 +256,13 @@ export function InspectorDslTab({ page, onApplyDsl }: Props) {
         });
         if (!resp.ok || cancelled) return;
         const json: unknown = await resp.json();
-        if (!isRecord(json) || json.enabled !== true || cancelled) return;
+        if (
+          !isRecord(json) ||
+          json.enabled !== true ||
+          cancelled ||
+          syncBusyRef.current
+        )
+          return;
         const diskSha = typeof json.sha256 === "string" ? json.sha256 : null;
         const diskMtime =
           typeof json.mtimeMs === "number" ? json.mtimeMs : null;
@@ -275,13 +291,34 @@ export function InspectorDslTab({ page, onApplyDsl }: Props) {
 
   const handlePush = async () => {
     if (syncBusyRef.current) return;
-    setSyncBusy("push");
+    setSyncBusyState("push");
     try {
       const payload: { dsl: string; expectedSha256?: string } = {
         dsl: source,
       };
-      if (lastSyncedSha256 !== null) {
-        payload.expectedSha256 = lastSyncedSha256;
+      if (lastSyncedShaRef.current !== null) {
+        payload.expectedSha256 = lastSyncedShaRef.current;
+      } else {
+        // Without a prior pull/push, guard against overwriting an existing disk file.
+        let diskExists = fileSync.exists;
+        try {
+          const statusResp = await fetch(DSL_SYNC_STATUS_ENDPOINT, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+          });
+          if (statusResp.ok) {
+            const statusJson: unknown = await statusResp.json();
+            if (isRecord(statusJson) && statusJson.enabled === true) {
+              diskExists = statusJson.exists === true;
+            }
+          }
+        } catch {
+          // Fall back to last observed fileSync.exists
+        }
+        if (diskExists) {
+          payload.expectedSha256 = "";
+        }
       }
       const resp = await fetch(DSL_SYNC_PUSH_ENDPOINT, {
         method: "POST",
@@ -332,7 +369,7 @@ export function InspectorDslTab({ page, onApplyDsl }: Props) {
       const newSha = typeof json.sha256 === "string" ? json.sha256 : null;
       const newMtime = typeof json.mtimeMs === "number" ? json.mtimeMs : null;
       const newName = typeof json.filename === "string" ? json.filename : null;
-      setLastSyncedSha256(newSha);
+      setLastSyncedSha(newSha);
       setFileSync((prev) => ({
         enabled: true,
         filename: newName ?? prev.filename,
@@ -352,7 +389,7 @@ export function InspectorDslTab({ page, onApplyDsl }: Props) {
         text: err instanceof Error ? err.message : String(err),
       });
     } finally {
-      setSyncBusy(null);
+      setSyncBusyState(null);
     }
   };
 

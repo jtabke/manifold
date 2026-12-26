@@ -81,7 +81,9 @@ function ModelCard({
   editBuffers: EditBuffers;
 }) {
   const [error, setError] = useState(""),
-    [selectedSource, setSelectedSource] = useState(""),
+    [selectedSources, setSelectedSources] = useState<Record<string, string>>(
+      {},
+    ),
     [connections, setConnections] = useState<ReadonlySet<string>>(
       () => new Set(),
     ),
@@ -207,6 +209,7 @@ function ModelCard({
                   f.object(source.projection.value)
                 ? Number(source.projection.value.value)
                 : node.default;
+        const selectedSource = selectedSources[port] ?? "";
         return (
           <div className="im-input" key={port} data-model-input={port}>
             <ModelInput
@@ -266,8 +269,16 @@ function ModelCard({
                       aria-label={`Source for ${exposed.label}`}
                       value={selectedSource}
                       onChange={(e) => {
-                        setSelectedSource(e.target.value);
-                        setReviewed(undefined);
+                        const nextSource = e.target.value;
+                        setSelectedSources((current) => ({
+                          ...current,
+                          [port]: nextSource,
+                        }));
+                        setReviewed((current) =>
+                          current?.review.destination.port === port
+                            ? undefined
+                            : current,
+                        );
                       }}
                     >
                       <option value="">
@@ -308,7 +319,13 @@ function ModelCard({
                         ))}
                     </select>
                     <form
-                      onChange={() => setReviewed(undefined)}
+                      onChange={() =>
+                        setReviewed((current) =>
+                          current?.review.destination.port === port
+                            ? undefined
+                            : current,
+                        )
+                      }
                       onSubmit={(e) => {
                         e.preventDefault();
                         const data = new FormData(e.currentTarget);
@@ -633,6 +650,12 @@ function ModelCard({
     </section>
   );
 }
+function resetInputField(field: HTMLInputElement | null) {
+  if (!field) return;
+  // form.reset() clears the DOM dirty-value flag so upstream defaultValue updates still flow to .value.
+  if (field.form) field.form.reset();
+  else field.value = field.defaultValue;
+}
 function ModelInput({
   id,
   buffers,
@@ -668,7 +691,7 @@ function ModelInput({
       submitted.current !== undefined &&
       input.current
     ) {
-      input.current.value = input.current.defaultValue;
+      resetInputField(input.current);
       submitted.current = undefined;
     }
     wasPreviewing.current = previewing;
@@ -730,7 +753,7 @@ function ModelInput({
             if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
-              event.currentTarget.value = event.currentTarget.defaultValue;
+              resetInputField(event.currentTarget);
               submitted.current = undefined;
               cancelPreview?.();
             }

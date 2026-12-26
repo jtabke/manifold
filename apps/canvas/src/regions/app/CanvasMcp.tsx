@@ -178,7 +178,12 @@ export function CanvasMcp({
   }, []);
   useEffect(() => {
     if (endpoint && requestedEndpoint()) clearMcpFragment();
-    return disconnect;
+    return () => {
+      disconnect();
+      setStatus("disconnected");
+      setView(undefined);
+      setAgent("External agent");
+    };
   }, [endpoint, session, disconnect]);
   const receiveRequest = useCallback(
     (candidate: string) => {

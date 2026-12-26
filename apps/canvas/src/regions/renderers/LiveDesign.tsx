@@ -1536,6 +1536,8 @@ function NumberEdit({
   disabled: boolean;
   onCommit: (n: number) => void;
 }) {
+  const cancelled = useRef(false);
+  const reset = value === undefined ? "" : String(value);
   return (
     <input
       type="number"
@@ -1546,9 +1548,13 @@ function NumberEdit({
       defaultValue={value === undefined ? "" : disabled ? fmt(value) : value}
       disabled={disabled}
       title={fmt(min) + " – " + fmt(max)}
+      onFocus={() => {
+        cancelled.current = false;
+      }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
-          e.currentTarget.value = String(value);
+          cancelled.current = true;
+          e.currentTarget.value = reset;
           e.currentTarget.blur();
         }
         if (e.key === "Enter") {
@@ -1558,8 +1564,12 @@ function NumberEdit({
       }}
       onBlur={(e) => {
         const el = e.currentTarget;
+        if (cancelled.current) {
+          cancelled.current = false;
+          return;
+        }
         if (el.value !== "" && el.validity.valid) onCommit(el.valueAsNumber);
-        else el.value = String(value);
+        else el.value = reset;
       }}
     />
   );

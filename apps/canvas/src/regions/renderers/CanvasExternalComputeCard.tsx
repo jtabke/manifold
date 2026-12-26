@@ -18,8 +18,14 @@ import {
 import { scenarioPage } from "../designScenarios";
 import { withExternalReceipt } from "../externalComputeNode";
 import { executeExternalCompute } from "../externalComputeClient";
+import { readingUnit } from "../../notebook/math";
+import { readingText, typesetUnit } from "../../notebook/numberFormat";
 import { formatCompactNumber } from "../solverMath";
-import { displayWorksheetValue } from "../worksheetDisplayUnit";
+import {
+  displayWorksheetValue,
+  preferredWorksheetUnit,
+  worksheetReading,
+} from "../worksheetDisplayUnit";
 import { externalReceiptFor, project } from "../worksheetProjection";
 
 type Props = {
@@ -423,14 +429,30 @@ export function CanvasExternalComputeCard({
               const st = projection.statements.get(regionId);
               const q = st ? projection.solved.values.get(st.name) : undefined;
               const region = regionById.get(regionId);
-              const formattedDisplay =
+              const format = region?.numberFormat ?? page.numberFormat;
+              const reading =
                 !missing && q
-                  ? displayWorksheetValue(
-                      q,
-                      region?.displayUnit,
-                      region?.numberFormat ?? page.numberFormat,
-                    )
+                  ? worksheetReading(q, region?.displayUnit, format)
                   : undefined;
+              const formattedDisplay = reading
+                ? readingText(reading)
+                : undefined;
+              const preferredUnit =
+                !missing && q
+                  ? preferredWorksheetUnit(q, region?.displayUnit)
+                  : undefined;
+              const displayDiffersFromSi =
+                !!q &&
+                siVal !== undefined &&
+                !!reading &&
+                (preferredUnit
+                  ? Math.abs(preferredUnit.fromBase(q.value) - siVal) >
+                    1e-12 *
+                      Math.max(
+                        Math.abs(preferredUnit.fromBase(q.value)),
+                        Math.abs(siVal),
+                      )
+                  : q.absolute || reading.unit !== typesetUnit(readingUnit(q)));
 
               return (
                 <div
@@ -500,9 +522,7 @@ export function CanvasExternalComputeCard({
                         </strong>
                         {formattedDisplay &&
                           siVal !== undefined &&
-                          !formattedDisplay.includes(
-                            formatCompactNumber(siVal),
-                          ) && (
+                          displayDiffersFromSi && (
                             <span
                               style={{
                                 marginLeft: 5,

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   CrossoverRequest,
   CrossoverPoint,
@@ -106,6 +106,12 @@ export function InteractionFindings({
   const ref = map.reference.y * map.xs.length + map.reference.x;
   const group = match && "changes" in match ? match : undefined;
   const [onlyGroups, filter] = useState(!!group);
+  const activeOnlyGroups = onlyGroups && !!groups?.findings.length;
+  useEffect(() => {
+    if (onlyGroups && !groups?.findings.length) {
+      filter(false);
+    }
+  }, [onlyGroups, groups?.findings.length]);
   const start = group?.baseline ?? map.points[ref];
   return (
     <>
@@ -165,7 +171,7 @@ export function InteractionFindings({
           )}
           <div className="ix-list" aria-label="Discovered interactions">
             {findings
-              .filter((f) => !onlyGroups || "changes" in f)
+              .filter((f) => !activeOnlyGroups || "changes" in f)
               .map((f, i) => (
                 <button
                   key={i}

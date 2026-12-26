@@ -178,13 +178,12 @@ export function CanvasActionMenu({
       holding.current = false;
       event.preventDefault();
       event.stopPropagation();
+      setMarking(false);
+      setRevealed(true);
       if (moved.current) {
         const index = current.current.active;
         if (index === undefined) dismiss();
         else choose(index);
-      } else {
-        setMarking(false);
-        setRevealed(true);
       }
     };
     const cancel = () => dismiss();

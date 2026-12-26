@@ -757,6 +757,12 @@ export function useCanvasAssistant(
     }
   };
 
+  const discardHistory = () => {
+    latestTurns.current = [];
+    setTurns([]);
+    clearAssistantHistory(historyKey);
+  };
+
   return {
     connection,
     turns,
@@ -779,7 +785,7 @@ export function useCanvasAssistant(
     setPermissions,
     connect,
     disconnect: () => disconnect(),
-    discardHistory: () => clearAssistantHistory(historyKey),
+    discardHistory,
     send,
     stop,
     resolve,

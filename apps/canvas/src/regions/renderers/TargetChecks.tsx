@@ -73,7 +73,11 @@ export function StudyResult({
     result.find((c) => c.pass === undefined);
   return (
     <details className="tt-checks tt-study">
-      <summary data-status={fail ? "unknown" : "passed"}>
+      <summary
+        data-status={
+          !fail ? "passed" : fail.pass === false ? "failed" : "unknown"
+        }
+      >
         {result.filter((c) => c.pass).length}/{result.length} cases pass
         {fail &&
           " · " + fail.name + (fail.pass === false ? " failed" : " unresolved")}

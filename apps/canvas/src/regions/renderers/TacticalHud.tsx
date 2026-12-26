@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 import {
   Activity,
   Compass,
@@ -152,6 +159,7 @@ export function TacticalHud({
     h: 800,
   });
   const dragging = useRef(false);
+  const svgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
     if (!minimap) return;
@@ -268,22 +276,42 @@ export function TacticalHud({
     return { blips, minX, minY, worldW, worldH };
   }, [minimap, page, visible, probes, selectedId, viewport]);
 
-  function panToMinimapPoint(
-    bounds: DOMRect,
-    clientX: number,
-    clientY: number,
-  ) {
+  function panToMinimapPoint(clientX: number, clientY: number) {
     const el = canvas.current;
-    if (!el || !mapData) return;
+    const svg = svgRef.current;
+    if (!el || !mapData || !svg) return;
+    const bounds = svg.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0) return;
     const scale = canvasZoom(el, zoom);
-    const u = Math.max(0, Math.min(1, (clientX - bounds.left) / bounds.width));
-    const v = Math.max(0, Math.min(1, (clientY - bounds.top) / bounds.height));
+    // Invert SVG preserveAspectRatio="xMidYMid meet" letterboxing inside <svg>.
+    const svgScale = Math.min(
+      bounds.width / mapData.worldW,
+      bounds.height / mapData.worldH,
+    );
+    const renderedW = mapData.worldW * svgScale;
+    const renderedH = mapData.worldH * svgScale;
+    const offsetX = (bounds.width - renderedW) / 2;
+    const offsetY = (bounds.height - renderedH) / 2;
+    const u = Math.max(
+      0,
+      Math.min(1, (clientX - bounds.left - offsetX) / renderedW),
+    );
+    const v = Math.max(
+      0,
+      Math.min(1, (clientY - bounds.top - offsetY) / renderedH),
+    );
     const wx = mapData.minX + u * mapData.worldW;
     const wy = mapData.minY + v * mapData.worldH;
     el.scrollTo({
       left: Math.max(0, (wx - viewport.w / 2) * scale),
       top: Math.max(0, (wy - viewport.h / 2) * scale),
     });
+  }
+
+  function stopDragging(e: PointerEvent<HTMLDivElement>) {
+    dragging.current = false;
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId))
+      e.currentTarget.releasePointerCapture(e.pointerId);
   }
 
   return (
@@ -308,28 +336,19 @@ export function TacticalHud({
             e.preventDefault();
             dragging.current = true;
             e.currentTarget.setPointerCapture(e.pointerId);
-            panToMinimapPoint(
-              e.currentTarget.getBoundingClientRect(),
-              e.clientX,
-              e.clientY,
-            );
+            panToMinimapPoint(e.clientX, e.clientY);
           }}
           onPointerMove={(e) => {
             if (!dragging.current) return;
             e.stopPropagation();
-            panToMinimapPoint(
-              e.currentTarget.getBoundingClientRect(),
-              e.clientX,
-              e.clientY,
-            );
+            panToMinimapPoint(e.clientX, e.clientY);
           }}
-          onPointerUp={(e) => {
-            dragging.current = false;
-            if (e.currentTarget.hasPointerCapture(e.pointerId))
-              e.currentTarget.releasePointerCapture(e.pointerId);
-          }}
+          onPointerUp={stopDragging}
+          onPointerCancel={stopDragging}
+          onLostPointerCapture={stopDragging}
         >
           <svg
+            ref={svgRef}
             viewBox={`${mapData.minX} ${mapData.minY} ${mapData.worldW} ${mapData.worldH}`}
             preserveAspectRatio="xMidYMid meet"
           >

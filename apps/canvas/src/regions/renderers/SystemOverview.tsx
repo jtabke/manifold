@@ -696,8 +696,7 @@ export default function SystemOverview({
           if (!a || !b) return null;
           const detail = (id: string) =>
             !floating &&
-            (selected === id ||
-              (investigating && sourceOwner === id && !focusedModel));
+            (selected === id || (investigating && sourceOwner === id));
           const sourceModel = models.find((m) => m.id === e.from)!,
             targetModel = models.find((m) => m.id === e.to)!;
           const outputs = systemPortOutputs(page, sourceModel).slice(

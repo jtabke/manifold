@@ -479,7 +479,8 @@ function WorkspaceAreasInner({
               <div className="mw-column-areas">
                 {column.areas.map((area, ai) => {
                   const resolvedArtifact = artifactFor({ ...props, area }),
-                    object = area.object || props.selection;
+                    object = area.object || props.selection,
+                    pinned = !!(area.object || area.artifact);
                   return (
                     <div
                       key={area.id}
@@ -563,12 +564,12 @@ function WorkspaceAreasInner({
                             <>
                               <button
                                 aria-label={
-                                  area.object || area.artifact
-                                    ? "Unpin selection"
-                                    : "Pin selection"
+                                  pinned ? "Unpin selection" : "Pin selection"
                                 }
-                                aria-pressed={!!(area.object || area.artifact)}
-                                disabled={!object && !resolvedArtifact}
+                                aria-pressed={pinned}
+                                disabled={
+                                  !pinned && !object && !resolvedArtifact
+                                }
                                 title={
                                   area.object
                                     ? `Pinned to ${props.page.regions.find((r) => r.id === area.object)?.text || "object"}`
@@ -577,7 +578,7 @@ function WorkspaceAreasInner({
                                 onClick={() =>
                                   patch(
                                     area.id,
-                                    area.object || area.artifact
+                                    pinned
                                       ? {
                                           object: undefined,
                                           artifact: undefined,
@@ -762,6 +763,11 @@ function WorkspaceAreasInner({
                           }}
                           onPointerDown={(e) => {
                             e.preventDefault();
+                            const firstWrap = e.currentTarget.parentElement!;
+                            const secondWrap = firstWrap.nextElementSibling;
+                            const pairHeight =
+                              firstWrap.getBoundingClientRect().height +
+                              (secondWrap?.getBoundingClientRect().height ?? 0);
                             resize.current = {
                               type: "row",
                               column: column.id,
@@ -772,9 +778,7 @@ function WorkspaceAreasInner({
                                 area.weight,
                                 column.areas[ai + 1].weight,
                               ],
-                              height:
-                                e.currentTarget.parentElement!.parentElement!.getBoundingClientRect()
-                                  .height,
+                              height: Math.max(1, pairHeight),
                             };
                             document.body.classList.add("mw-resizing");
                           }}

@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { references } from "../../notebook/math";
 import type { Page, Point } from "../document";
 import type { project } from "../worksheetProjection";
 
@@ -424,19 +423,12 @@ export function AmbientCausalOverlay({
       dir: "up" | "down";
     }[] = [];
 
-    const nameToId = new Map<string, string>();
-    for (const [rid, stmt] of projection.statements) {
-      if (stmt.name) nameToId.set(stmt.name, rid);
-    }
-
     // 1. Upstream edges feeding into activeFocusId
-    const focusStmt = projection.statements.get(activeFocusId);
     const upstreamIds = new Set<string>();
-    if (focusStmt?.expression) {
-      for (const refName of references(focusStmt.expression)) {
-        const srcId = nameToId.get(refName);
-        if (srcId && srcId !== activeFocusId) upstreamIds.add(srcId);
-      }
+    for (const srcId of Object.values(
+      projection.bindings[activeFocusId] || {},
+    )) {
+      if (srcId && srcId !== activeFocusId) upstreamIds.add(srcId);
     }
     if (focusRegion.liveView) {
       for (const dep of liveViewDeps(focusRegion)) {
@@ -458,21 +450,15 @@ export function AmbientCausalOverlay({
     }
 
     // 2. Downstream edges driven by activeFocusId
-    const focusName = focusStmt?.name;
     for (const r of page.regions) {
       if (r.id === activeFocusId) continue;
       const to = boxes.get(r.id);
       if (!to) continue;
-      let driven = false;
-      if (focusName) {
-        const st = projection.statements.get(r.id);
-        if (st?.expression && references(st.expression).includes(focusName)) {
-          driven = true;
-        }
-      }
-      if (!driven && r.liveView && liveViewDeps(r).has(activeFocusId)) {
-        driven = true;
-      }
+      const driven =
+        Object.values(projection.bindings[r.id] || {}).includes(
+          activeFocusId,
+        ) ||
+        (!!r.liveView && liveViewDeps(r).has(activeFocusId));
       if (driven) {
         edges.push({
           key: `dn:${activeFocusId}->${r.id}`,
@@ -494,7 +480,7 @@ export function AmbientCausalOverlay({
       const route = routeWire(e.from, e.to, boxes, e.fromId, e.toId, rank);
       return { ...e, route };
     });
-  }, [lens, activeFocusId, boxes, page.regions, projection.statements]);
+  }, [lens, activeFocusId, boxes, page.regions, projection.bindings]);
 
   // Magnetic alignment hairlines while dragging any object near sibling baselines
   const snapGuides = useMemo(() => {

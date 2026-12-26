@@ -359,23 +359,22 @@ export default function Regions({
   const projectLoaded = useRef(false);
   useEffect(() => {
     if (projectLoaded.current) return;
-    projectLoaded.current = true;
     const isEmpty =
       !session.state.regions.length &&
       !session.state.models?.length &&
       !session.state.plots.length &&
       !!session.document.views.entries().next().done;
-    if (!isEmpty) return;
+    if (!isEmpty) {
+      projectLoaded.current = true;
+      return;
+    }
     let cancelled = false;
     void fetch("/api/project", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((info) => {
-        if (
-          cancelled ||
-          !info?.enabled ||
-          !info.hasDsl ||
-          typeof info.dsl !== "string"
-        )
+        if (cancelled) return;
+        projectLoaded.current = true;
+        if (!info?.enabled || !info.hasDsl || typeof info.dsl !== "string")
           return;
         if (session.state.regions.length > 0) return;
         applyDslPatch(session, info.dsl);
@@ -391,6 +390,7 @@ export default function Regions({
         }
       })
       .catch(() => {
+        if (!cancelled) projectLoaded.current = true;
         // Not running against a project server; stay on the blank canvas.
       });
     return () => {
@@ -2435,9 +2435,10 @@ export default function Regions({
       hierarchy.reveal(id);
       return;
     }
+    const escaped = CSS.escape(id);
     revealCanvasElement(
       canvas.current?.querySelector(
-        `[data-region-id="${id}"],[data-view-id="${id}"],[data-plot-id="${id}"],[data-model-id="${id}"],[data-data-relation-id="${id}"]`,
+        `[data-region-id="${escaped}"],[data-view-id="${escaped}"],[data-plot-id="${escaped}"],[data-model-id="${escaped}"],[data-data-relation-id="${escaped}"]`,
       ),
       { block: "nearest", inline: "nearest" },
     );
@@ -2497,13 +2498,15 @@ export default function Regions({
     revertExploration();
     return true;
   };
-  const revealWorksheetObject = (id: string) =>
-    revealCanvasElement(
+  const revealWorksheetObject = (id: string) => {
+    const escaped = CSS.escape(id);
+    return revealCanvasElement(
       canvas.current?.querySelector(
-        `[data-region-id="${id}"],[data-data-relation-id="${id}"]`,
+        `[data-region-id="${escaped}"],[data-data-relation-id="${escaped}"]`,
       ),
       { block: "nearest", inline: "nearest" },
     );
+  };
   const openValueTrace = (id: string, symbol?: string) => {
     if (!p.statements.has(id) || !finishCommandEdit()) return;
     const hidden = spatial.hidden.has(id);

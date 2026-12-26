@@ -751,26 +751,20 @@ function Experiment({
       if (e.key === "Backspace") {
         e.preventDefault();
         e.stopPropagation();
-        setModalTarget((prev) => {
-          if (!prev) return prev;
-          const next = prev.typed.slice(0, -1);
-          const n = Number(next);
-          if (next && Number.isFinite(n)) target(n);
-          else if (!next) target(prev.startLimit);
-          return { ...prev, typed: next };
-        });
+        const next = modalTarget.typed.slice(0, -1);
+        const n = Number(next);
+        if (next && Number.isFinite(n)) target(fromGoalDisplay(n));
+        else if (!next) target(modalTarget.startLimit);
+        setModalTarget((prev) => (prev ? { ...prev, typed: next } : prev));
         return;
       }
       if (/^[0-9.\-]$/.test(e.key)) {
         e.preventDefault();
         e.stopPropagation();
-        setModalTarget((prev) => {
-          if (!prev) return prev;
-          const next = prev.typed + e.key;
-          const n = Number(next);
-          if (Number.isFinite(n)) target(n);
-          return { ...prev, typed: next };
-        });
+        const next = modalTarget.typed + e.key;
+        const n = Number(next);
+        if (Number.isFinite(n)) target(fromGoalDisplay(n));
+        setModalTarget((prev) => (prev ? { ...prev, typed: next } : prev));
       }
     };
     window.addEventListener("pointermove", onMove);
@@ -936,8 +930,9 @@ function Experiment({
           <span>
             TARGET {direction === 1 ? "≥" : "≤"}{" "}
             <b>
-              {modalTarget.typed || (limit !== undefined ? fmt(limit) : "—")}{" "}
-              {goal.unit}
+              {modalTarget.typed ||
+                (limit !== undefined ? fmtScore(limit) : "—")}{" "}
+              {dispUnit}
             </b>
           </span>
           <small>

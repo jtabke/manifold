@@ -221,7 +221,7 @@ export function RelationshipExpansion({
   );
 }
 /** Keep the real scrub target reachable when the preview opens near a viewport edge. */
-export function useAnchor(anchor?: Element, input?: string) {
+export function useAnchor(anchor?: Element, input?: string, active = true) {
   const ref = useRef<HTMLElement>(null);
   const [at, setAt] = useState<{
     left: number;
@@ -296,8 +296,8 @@ export function useAnchor(anchor?: Element, input?: string) {
   const placeRef = useRef(place);
   placeRef.current = place;
   useLayoutEffect(() => {
-    placeRef.current();
-  }, [anchor, input]);
+    if (active) placeRef.current();
+  }, [anchor, input, active]);
   useEffect(() => {
     let raf = 0;
     const schedule = () => {
@@ -334,7 +334,7 @@ export function InlineExploration({
   accept: () => void;
   revert: () => void;
 }) {
-  const at = useAnchor(anchor, proposal.input);
+  const at = useAnchor(anchor, proposal.input, !busy);
   const input = accepted.statements.get(proposal.input);
   const previous = input && accepted.solved.values.get(input.name);
   const invalid = [...current.errors].some(

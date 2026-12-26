@@ -643,6 +643,7 @@ function useDrawingCanvas(
     if (
       tool === "select" &&
       !resize &&
+      !controlEntry &&
       target &&
       [...ids].some((id) => !scene.byId.has(id))
     ) {

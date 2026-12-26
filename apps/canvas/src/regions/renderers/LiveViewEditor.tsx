@@ -110,6 +110,29 @@ type Props = {
   cancel: () => void;
   error: string;
 };
+function specPanelSummary(page: Page, panel: LivePanel): string | undefined {
+  switch (panel.kind) {
+    case "external":
+      return `Adapter ${panel.external.adapterId}@${panel.external.adapterVersion} · ${Object.keys(panel.external.inputBindings).length} inputs · ${Object.keys(panel.external.outputBindings).length} outputs`;
+    case "crossover":
+      return `${viewKinds.crossover} · ${panel.crossover.series.length} series`;
+    case "matrix":
+      return `${viewKinds.matrix} · ${sourceLabel(page, panel.matrix.problemId)}`;
+    case "mission":
+      return `${viewKinds.mission} · ${
+        panel.mission.mode === "state-space"
+          ? `${panel.mission.states?.length ?? 0} states · ${panel.mission.phases?.length ?? 0} phases`
+          : `${panel.mission.segments.length} segments`
+      }`;
+    case "blueprint":
+      return `${viewKinds.blueprint} · ${panel.blueprint.preset}`;
+    case "synthesizer":
+      return `${viewKinds.synthesizer} · ${panel.synthesizer.catalogs.length} catalogs`;
+    default:
+      return undefined;
+  }
+}
+
 export function LiveViewEditor({
   page,
   view,
@@ -132,16 +155,19 @@ export function LiveViewEditor({
   );
   const [span, setSpan] = useState(panel?.span?.toString() ?? "");
   const id = panel && binding(panel);
+  const specSummary = panel && specPanelSummary(page, panel);
   const plot = page.plots.find((p) => p.id === id);
   const problem = page.problems?.find((p) => p.id === id);
   const kinds: LivePanel["kind"][] =
     panel && "query" in panel
       ? ["table", "scatter", "line", "bar", "custom"]
-      : panel?.kind === "external"
-        ? ["external"]
-        : plot
-          ? ["plot", "goal", "map", "space", "instruments"]
-          : ["value"];
+      : specSummary
+        ? [panel.kind]
+        : panel?.kind === "search"
+          ? ["search"]
+          : plot
+            ? ["plot", "goal", "map", "space", "instruments"]
+            : ["value"];
   const available = (kind: LivePanel["kind"]) =>
     kind === "space"
       ? !!plot?.study?.space
@@ -237,13 +263,8 @@ export function LiveViewEditor({
                   }
                 />
               </label>
-              {panel.kind === "external" ? (
-                <small className="lv-wide">
-                  Adapter {panel.external.adapterId}@
-                  {panel.external.adapterVersion} ·{" "}
-                  {Object.keys(panel.external.inputBindings).length} inputs ·{" "}
-                  {Object.keys(panel.external.outputBindings).length} outputs
-                </small>
+              {specSummary ? (
+                <small className="lv-wide">{specSummary}</small>
               ) : (
                 <>
                   <label>
@@ -390,6 +411,7 @@ export function LiveViewEditor({
                   plot range. Preview the change before applying it.
                 </small>
               ) : (
+                !specSummary &&
                 plot &&
                 (!plot.study?.surface || !plot.study?.instruments) && (
                   <small className="lv-wide">

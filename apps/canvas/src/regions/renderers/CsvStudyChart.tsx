@@ -249,7 +249,8 @@ export function CsvStudyChart({ data, view, selected, select, notes }: Props) {
   const readout =
     note === undefined ? point.label : point.label + " · " + notes.get(note);
   function hit(e: PointerEvent<SVGSVGElement>) {
-    const matrix = e.currentTarget.getScreenCTM()!;
+    const matrix = e.currentTarget.getScreenCTM();
+    if (!matrix) return;
     const pos = new DOMPoint(e.clientX, e.clientY).matrixTransform(
       matrix.inverse(),
     );
@@ -324,27 +325,30 @@ export function CsvStudyChart({ data, view, selected, select, notes }: Props) {
         onBlur={() => hover(false)}
         onPointerDown={(e) => {
           if (e.button !== 0) return;
-          const { x } = hit(e);
+          const at = hit(e);
+          if (!at) return;
           hover(true);
           e.currentTarget.setPointerCapture(e.pointerId);
-          setBrush({ start: x, end: x, pointer: e.pointerId });
+          setBrush({ start: at.x, end: at.x, pointer: e.pointerId });
         }}
         onPointerMove={(e) => {
           if (!e.isPrimary) return;
-          const { x } = hit(e);
+          const at = hit(e);
+          if (!at) return;
           hover(true);
           if (brush && brush.pointer === e.pointerId)
-            setBrush({ ...brush, end: x });
+            setBrush({ ...brush, end: at.x });
         }}
         onPointerUp={(e) => {
           if (!brush || brush.pointer !== e.pointerId) return;
-          const { x, nearest } = hit(e);
-          select(
-            Math.abs(x - brush.start) < 3
-              ? g.points[nearest].rows
-              : range(brush.start, x),
-            e.shiftKey || e.ctrlKey || e.metaKey,
-          );
+          const at = hit(e);
+          if (at)
+            select(
+              Math.abs(at.x - brush.start) < 3
+                ? g.points[at.nearest].rows
+                : range(brush.start, at.x),
+              e.shiftKey || e.ctrlKey || e.metaKey,
+            );
           setBrush(undefined);
         }}
         onLostPointerCapture={() => setBrush(undefined)}

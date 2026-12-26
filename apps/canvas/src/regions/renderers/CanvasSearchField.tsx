@@ -791,7 +791,7 @@ export function CanvasSearchField(props: Props) {
             >
               {props.label.score == null
                 ? "…"
-                : fmt(props.label.score) + " " + (scoreUnit ?? "")}
+                : fmtDisp(props.label.score) + " " + (scoreUnit ?? "")}
             </span>
           </span>
         )}

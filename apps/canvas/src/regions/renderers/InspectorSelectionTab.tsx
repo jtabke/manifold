@@ -262,9 +262,11 @@ export function InspectorSelectionTab({
 
   useEffect(() => {
     if (csvMeta && csvMeta.numCols.length >= 2) {
-      if (!csvMeta.numCols.includes(csvX)) setCsvX(csvMeta.numCols[0]);
-      if (!csvMeta.numCols.includes(csvY) || csvY === csvMeta.numCols[0]) {
-        setCsvY(csvMeta.numCols[1]);
+      const xValid = csvMeta.numCols.includes(csvX);
+      const nextX = xValid ? csvX : csvMeta.numCols[0];
+      if (!xValid) setCsvX(nextX);
+      if (!csvMeta.numCols.includes(csvY) || (!xValid && csvY === nextX)) {
+        setCsvY(csvMeta.numCols.find((c) => c !== nextX) ?? csvMeta.numCols[1]);
       }
     }
   }, [csvMeta, csvX, csvY]);
@@ -1326,6 +1328,9 @@ export function InspectorSelectionTab({
                                             : {
                                                 dragVarId: undefined,
                                                 dragProp: undefined,
+                                                ...(s.kind === "circle"
+                                                  ? { radiusId: undefined }
+                                                  : { widthId: undefined }),
                                               }),
                                         }
                                       : s,

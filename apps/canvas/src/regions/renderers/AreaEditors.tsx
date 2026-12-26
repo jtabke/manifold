@@ -392,6 +392,13 @@ function Relationships({
     </div>
   );
 }
+function tryRead<T>(fn: () => T): [T | undefined, string] {
+  try {
+    return [fn(), ""];
+  } catch (error) {
+    return [undefined, error instanceof Error ? error.message : String(error)];
+  }
+}
 function ComputedEditor(
   props: EditorProps & { bound: Page; artifact: Artifact },
 ) {
@@ -401,16 +408,14 @@ function ComputedEditor(
   const [editing, setEditing] = useState(false),
     [code, setCode] = useState(""),
     [codeError, setCodeError] = useState("");
-  let generated: ReturnType<typeof prepare> | undefined,
-    resolved: ReturnType<typeof names> | undefined,
-    live: ReturnType<typeof names> | undefined;
-  try {
-    generated = prepare(bound, a, props.session.document);
-    resolved = names(bound, a);
-    live = names(bound.active === props.page.active ? props.current : bound, a);
-  } catch {
-    /* Affected view reports its blocked state below. */
-  }
+  const [generated, prepareError] = tryRead(() =>
+    prepare(bound, a, props.session.document),
+  );
+  const [resolved, resolvedError] = tryRead(() => names(bound, a));
+  const [live, liveError] =
+    bound.active === props.page.active
+      ? tryRead(() => names(props.current, a))
+      : [resolved, resolvedError];
   const codeText = a.code || generated?.code || "",
     selected = area.object || props.selection;
   useEditBuffer(props.editBuffers, "area-code:" + area.id, {
@@ -426,32 +431,43 @@ function ComputedEditor(
       return false;
     },
   });
-  const ready = !!runtime?.current && runtime.job?.key === generated?.key;
+  const ready =
+    !!generated && !!runtime?.current && runtime.job?.key === generated.key;
   const context = props.page.contexts.find((c) => c.id === bound.active)?.label;
   useEffect(() => {
     setEditing(false);
+    setCodeError("");
   }, [a.id, bound.active, area.editor]);
   if (area.editor === "python") {
-    const bindings = generated
-      ? [
-          [
-            a.input,
-            resolved
-              ? `${resolved.x.name} · ${resolved.inputUnit.format(resolved.xq.value)}`
-              : "Input",
-          ],
-          ...Object.entries(generated.bindings).map(([, id]) => [
-            id,
-            `${resolved?.p.statements.get(id)?.name} · ${resolved?.p.solved.values.get(resolved.p.statements.get(id)?.name || "") ? display(resolved.p.solved.values.get(resolved.p.statements.get(id)!.name)!) : "unresolved"}`,
-          ]),
-        ]
-      : [];
+    const bindingEntries = Object.entries(
+      generated?.bindings ?? a.receipt?.bindings ?? {},
+    );
+    const bindings =
+      generated || resolved
+        ? [
+            [
+              a.input,
+              resolved
+                ? `${resolved.x.name} · ${resolved.inputUnit.format(resolved.xq.value)}`
+                : "Input",
+            ],
+            ...bindingEntries.map(([, id]) => {
+              const name = resolved?.p.statements.get(id)?.name;
+              const value = name
+                ? resolved?.p.solved.values.get(name)
+                : undefined;
+              return [
+                id,
+                `${name ?? id} · ${value ? display(value) : "unresolved"}`,
+              ];
+            }),
+          ]
+        : [];
     const alias =
       selected === a.input
         ? "a"
-        : Object.entries(generated?.bindings || {}).find(
-            ([, id]) => id === selected,
-          )?.[0];
+        : bindingEntries.find(([, id]) => id === selected)?.[0];
+    const sourceError = runtime?.error || prepareError || resolvedError;
     return (
       <div className="mw-python" aria-label="Python editor">
         <div className="mw-source-label">
@@ -460,6 +476,7 @@ function ComputedEditor(
             <button
               onClick={() => {
                 setCode(codeText);
+                setCodeError("");
                 setEditing(true);
               }}
             >
@@ -491,7 +508,14 @@ function ComputedEditor(
               spellCheck={false}
             />
             <div>
-              <button onClick={() => setEditing(false)}>Cancel</button>
+              <button
+                onClick={() => {
+                  setCodeError("");
+                  setEditing(false);
+                }}
+              >
+                Cancel
+              </button>
               <button
                 onClick={() => {
                   try {
@@ -539,7 +563,7 @@ function ComputedEditor(
             )}
           </pre>
         </details>
-        {runtime?.error && <p className="mw-error">{runtime.error}</p>}
+        {sourceError && <p className="mw-error">{sourceError}</p>}
       </div>
     );
   }
@@ -550,11 +574,14 @@ function ComputedEditor(
           ? "Retained samples are stale here. "
           : null}
         {runtime.error ||
+          prepareError ||
           (!resolved
-            ? "Resolve the source calculation."
-            : runtime.status === "ready"
-              ? "Run Python to refresh the checked response."
-              : "Calculating…")}
+            ? resolvedError || "Resolve the source calculation."
+            : !live
+              ? liveError || "Resolve the source calculation."
+              : runtime.status === "ready"
+                ? "Run Python to refresh the checked response."
+                : "Calculating…")}
       </div>
     );
   if (area.editor === "table")

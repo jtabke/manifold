@@ -41,6 +41,7 @@ import {
   type CommandSelection,
   type CommandTarget,
 } from "../interaction/commands";
+import { isCanvasControlEvent } from "../interaction/modalInput";
 import type { useCanvasNavigation } from "../interaction/useCanvasNavigation";
 import type { useRelationshipNavigation } from "../interaction/useRelationshipNavigation";
 import { plotChoices } from "../linking";
@@ -1364,6 +1365,8 @@ export function useRegionsCommands(o: UseRegionsCommandsOptions) {
     canvasSelection,
     selected,
     presenting,
+    dashboard: !!dashboard,
+    systemActive,
     reviewMode,
     editing: !!editing,
     palette: !!palette,
@@ -1373,6 +1376,8 @@ export function useRegionsCommands(o: UseRegionsCommandsOptions) {
     canvasSelection,
     selected,
     presenting,
+    dashboard: !!dashboard,
+    systemActive,
     reviewMode,
     editing: !!editing,
     palette: !!palette,
@@ -1380,18 +1385,27 @@ export function useRegionsCommands(o: UseRegionsCommandsOptions) {
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isCanvasControlEvent(e)) return;
       const el = document.activeElement as HTMLElement | null;
       if (
         el &&
         (el.tagName === "INPUT" ||
           el.tagName === "TEXTAREA" ||
           el.tagName === "SELECT" ||
-          el.isContentEditable)
+          el.isContentEditable ||
+          !!el.closest("dialog[open], [data-canvas-controls]"))
       )
         return;
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
       const cur = studioKeyRef.current;
-      if (cur.editing || cur.palette) return;
+      if (
+        cur.editing ||
+        cur.palette ||
+        cur.presenting ||
+        cur.dashboard ||
+        cur.systemActive
+      )
+        return;
       const focusId = cur.canvasSelection[0] ?? cur.selected;
       if (
         e.shiftKey &&
@@ -1408,7 +1422,6 @@ export function useRegionsCommands(o: UseRegionsCommandsOptions) {
       } else if (
         !e.shiftKey &&
         e.key === "p" &&
-        !cur.presenting &&
         (cur.reviewMode || !!focusId)
       ) {
         e.preventDefault();

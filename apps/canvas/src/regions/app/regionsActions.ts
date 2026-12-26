@@ -1531,10 +1531,7 @@ export function createCanvasKeyHandler(deps: {
       return;
     // Begin writing in the viewport without choosing an object type.
     // Preserve control activation, composition input, shortcuts and Space-pan.
-    if (
-      event.key.length === 1 &&
-      event.key !== " " &&
-      event.key !== "/" &&
+    const canAuthor =
       !event.metaKey &&
       !event.ctrlKey &&
       !event.altKey &&
@@ -1544,9 +1541,9 @@ export function createCanvasKeyHandler(deps: {
         "button,a,summary,[role=button]",
       ) &&
       !deps.editing &&
-      !deps.selected &&
-      !deps.canvasSelection.length &&
       !deps.palette &&
+      !deps.presenting &&
+      !deps.reviewMode &&
       !deps.concept &&
       !deps.referenceEditor &&
       !deps.history &&
@@ -1554,15 +1551,23 @@ export function createCanvasKeyHandler(deps: {
       !deps.exploration &&
       !deps.dataReview &&
       !deps.linkMenu &&
-      !deps.navigation.className
+      !deps.navigation.className;
+    if (
+      canAuthor &&
+      event.key.length === 1 &&
+      event.key !== " " &&
+      event.key !== "/" &&
+      !deps.selected &&
+      !deps.canvasSelection.length
     ) {
       event.preventDefault();
       deps.fresh(deps.writingPoint(), event.key);
       return;
     }
-    if (event.key === "/") {
+    if (canAuthor && event.key === "/") {
       event.preventDefault();
       deps.paletteOpen("slash");
+      return;
     }
     if (event.key === "Escape" && !event.defaultPrevented) {
       if (deps.session.foundation.preview()) {
@@ -1676,7 +1681,7 @@ export function createCanvasKeyHandler(deps: {
       else if (deps.history) deps.setHistory(false);
       else deps.setSelected(undefined);
     }
-    if (event.key === "Enter") {
+    if (canAuthor && event.key === "Enter") {
       event.preventDefault();
       if (
         deps.selected &&
@@ -1689,6 +1694,11 @@ export function createCanvasKeyHandler(deps: {
     }
     if (
       ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key) &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.isComposing &&
+      !event.defaultPrevented &&
       !deps.systemActive &&
       deps.selected &&
       deps.places[deps.selected]

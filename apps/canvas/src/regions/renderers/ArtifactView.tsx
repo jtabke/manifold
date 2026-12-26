@@ -1375,7 +1375,9 @@ function ArtifactPresentationView({
         <div className="er-artifact-code">
           <p>
             {draft === result.job?.code
-              ? "Model-derived Python"
+              ? a.code === undefined
+                ? "Model-derived Python"
+                : "Custom Python"
               : "Python draft · not run"}
           </p>
           <small>

@@ -567,9 +567,10 @@ export function CrossoverLens({ shelf }: { shelf: Shelf }) {
     if (!at?.request.second || at.y === undefined || !from || !a) return;
     const old = horizontal ? at.request : at.request.second;
     const value = number(from.value);
+    const finite = Number.isFinite(value);
     const next = draft({
       ...a,
-      ...(value !== a.current
+      ...(finite && value !== a.current
         ? { low: Math.min(a.current, value), high: Math.max(a.current, value) }
         : {}),
       samples: old.samples,
@@ -589,12 +590,16 @@ export function CrossoverLens({ shelf }: { shelf: Shelf }) {
       setAxis(input);
       setBounds(next);
     } else setSecond(next);
-    setFocus({
-      input: horizontal ? input : at.request.input,
-      second: horizontal ? at.request.second.input : input,
-      x: horizontal ? value : at.value,
-      y: horizontal ? at.y : value,
-    });
+    setFocus(
+      finite
+        ? {
+            input: horizontal ? input : at.request.input,
+            second: horizontal ? at.request.second.input : input,
+            x: horizontal ? value : at.value,
+            y: horizontal ? at.y : value,
+          }
+        : undefined,
+    );
   }
   function rotations(horizontal: boolean) {
     return second && reply?.map && held.length ? (

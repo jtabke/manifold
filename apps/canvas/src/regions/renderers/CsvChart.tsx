@@ -138,6 +138,7 @@ export function CsvChart({
         : [],
     [bin, data, view, items.length, histogram],
   );
+  const currentMember = Math.max(0, Math.min(member, rows.length - 1));
   const text = histogram
     ? `[${fmt(Number(item.x))}, ${fmt(item.end!)}${index === items.length - 1 ? "]" : ")"} · ${item.y} records`
     : `Row ${item.row} · ${item.x} → ${item.y}`;
@@ -322,19 +323,22 @@ export function CsvChart({
       {reveal && rows.length > 0 && (
         <div className="csv-viz-note">
           <span>
-            Bin {bin! + 1} · {member + 1} of {rows.length}
+            Bin {bin! + 1} · {currentMember + 1} of {rows.length}
           </span>
-          <button disabled={!member} onClick={() => setMember((i) => i - 1)}>
+          <button
+            disabled={!currentMember}
+            onClick={() => setMember(currentMember - 1)}
+          >
             Previous
           </button>
           <button
-            disabled={member + 1 >= rows.length}
-            onClick={() => setMember((i) => i + 1)}
+            disabled={currentMember + 1 >= rows.length}
+            onClick={() => setMember(currentMember + 1)}
           >
             Next
           </button>
-          <button onClick={() => reveal(rows[member] - 1)}>
-            Show row {rows[member]}
+          <button onClick={() => reveal(rows[currentMember] - 1)}>
+            Show row {rows[currentMember]}
           </button>
         </div>
       )}

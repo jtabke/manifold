@@ -269,20 +269,19 @@ export function FocusTrial({
     };
   });
   const multi = axes.length > 1;
+  const hasReference = axes.some((a) => a.reference !== undefined);
   const inputIds = axes.map((a) => a.input);
-  const referencePage = useMemo(
-    () =>
-      reference === undefined
-        ? undefined
-        : previewValues(page, [
-            { input, value: reference },
-            ...(others ?? []).map((o) => ({
-              input: o.input,
-              value: o.reference!,
-            })),
-          ]),
-    [page, input, reference, others],
-  );
+  const referencePage = useMemo(() => {
+    const points = [
+      ...(reference === undefined ? [] : [{ input, value: reference }]),
+      ...(others ?? []).flatMap((o) =>
+        o.reference === undefined
+          ? []
+          : [{ input: o.input, value: o.reference }],
+      ),
+    ];
+    return points.length ? previewValues(page, points) : undefined;
+  }, [page, input, reference, others]);
   const effects = useMemo(
     () =>
       explorationEffects(
@@ -322,7 +321,7 @@ export function FocusTrial({
       (p) => p.trial,
     )?.cases;
     const question = [
-      `In ${scenario}, compare the trial ${axes.map((a) => a.name + " = " + a.shown).join(", ")} with ${axes.map((a) => (multi ? a.name + " = " : "") + a.prior).join(", ")} (${reference === undefined ? "baseline" : "reference"}).`,
+      `In ${scenario}, compare the trial ${axes.map((a) => a.name + " = " + a.shown).join(", ")} with ${axes.map((a) => (multi ? a.name + " = " : "") + a.prior).join(", ")} (${hasReference ? "reference" : "baseline"}).`,
       response
         ? `${response.label} changes from ${(response.reference ?? response.current).value} to ${response.trial.value}.`
         : "",
@@ -398,7 +397,7 @@ export function FocusTrial({
                             "Vary " +
                             a.name +
                             " · " +
-                            (reference === undefined
+                            (a.reference === undefined
                               ? "Baseline "
                               : "Reference ") +
                             a.prior
@@ -466,11 +465,10 @@ export function FocusTrial({
                 }
                 onClick={() => referenceAction("recall")}
               >
-                <RotateCcw size={13} />{" "}
-                {reference === undefined ? "Baseline" : "Recall"}{" "}
+                <RotateCcw size={13} /> {hasReference ? "Recall" : "Baseline"}{" "}
                 {multi ? "design" : axes[0].prior}
               </button>
-              {reference !== undefined && (
+              {hasReference && (
                 <button onClick={() => referenceAction("clear")}>Clear</button>
               )}
             </div>

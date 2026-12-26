@@ -41,26 +41,30 @@ export async function bootstrapCanvas(): Promise<InitialWorkspace> {
   try {
     store = await openCanvasStore(STORAGE);
   } catch (error) {
-    let data: InitialWorkspace["data"];
+    const unavailableError = `Local storage is unavailable: ${(error as Error).message}. Export workspace to keep new work.`;
     let text: string | null = null;
     try {
-      if (localStorage.getItem(primaryMarkerKey(STORAGE)) !== "1") {
-        text = localStorage.getItem(STORAGE);
-        if (text) data = await decodeWorkspace(text, legacyScene);
-      }
+      if (localStorage.getItem(primaryMarkerKey(STORAGE)) === "1")
+        return { blocked: true, error: unavailableError };
+      text = localStorage.getItem(STORAGE);
+    } catch {
+      return { error: unavailableError };
+    }
+    if (!text) return { error: unavailableError };
+    try {
+      return {
+        data: await decodeWorkspace(text, legacyScene),
+        error: unavailableError,
+      };
     } catch {
       return {
         error:
           "Saved workspace could not be opened. Its raw copy is preserved; try Export saved work to recover a validated copy.",
         blocked: true,
-        legacyRescue: text ?? undefined,
+        legacyRescue: text,
         legacyScene,
       };
     }
-    return {
-      data,
-      error: `Local storage is unavailable: ${(error as Error).message}. Export workspace to keep new work.`,
-    };
   }
   try {
     const loaded = await store.load({}, legacyScene);

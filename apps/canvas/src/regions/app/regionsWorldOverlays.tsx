@@ -628,13 +628,18 @@ export function RegionsWorldOverlays({
           accept={(relation, placement, review) => {
             try {
               const frames = readCanvasFrames(),
-                anchor = frames.find(
-                  (f) =>
-                    f.id ===
-                    (placement === "source"
-                      ? relation.dataset
-                      : relation.output),
-                )!;
+                anchorId =
+                  placement === "source" ? relation.dataset : relation.output,
+                at =
+                  places[anchorId] || places[relation.dataset] || dataReview.at,
+                anchor = frames.find((f) => f.id === anchorId) || {
+                  id: anchorId,
+                  kind: "region" as const,
+                  x: at.x,
+                  y: at.y,
+                  width: 500,
+                  height: placement === "source" ? 250 : 70,
+                };
               const spot = placeDataResult(
                 placement === "model"
                   ? {
