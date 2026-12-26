@@ -67,15 +67,8 @@ export function validateWorkspaceData(
   artifacts: unknown,
   copy = true,
 ): { page: Page; artifacts: Artifact[] } {
-  const incoming = {
-    format: "manifold-region-artifacts",
-    version: 1,
-    page,
-    artifacts,
-  };
+  const incoming = { page, artifacts };
   const value = (copy ? structuredClone(incoming) : incoming) as {
-    format: string;
-    version: number;
     page: Page;
     artifacts: Artifact[];
   };
@@ -106,8 +99,6 @@ export function validateWorkspaceData(
     throw Error("Unsupported workspace archive.");
   };
   if (
-    value?.format !== "manifold-region-artifacts" ||
-    value.version !== 1 ||
     !object(value.page) ||
     !Array.isArray(value.artifacts) ||
     value.artifacts.length > 16

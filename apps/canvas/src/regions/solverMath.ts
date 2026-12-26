@@ -13,6 +13,42 @@ export const PRIMES = [
   2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53,
 ] as const;
 
+/** In-place partial-pivoting Gauss-Jordan elimination on an `n × totalCols`
+ * augmented matrix `[A | B]`. Returns `false` if singular or non-finite. */
+function gaussJordanEliminate(
+  M: number[][],
+  n: number,
+  totalCols: number,
+  pivotEps: number,
+): boolean {
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    let maxAbs = Math.abs(M[col][col]);
+    for (let r = col + 1; r < n; r++) {
+      const a = Math.abs(M[r][col]);
+      if (a > maxAbs) {
+        maxAbs = a;
+        pivot = r;
+      }
+    }
+    if (maxAbs < pivotEps || !Number.isFinite(maxAbs)) return false;
+    if (pivot !== col) {
+      const tmp = M[col];
+      M[col] = M[pivot];
+      M[pivot] = tmp;
+    }
+    const diag = M[col][col];
+    for (let c = col; c < totalCols; c++) M[col][c] /= diag;
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const factor = M[r][col];
+      if (Math.abs(factor) < 1e-16) continue;
+      for (let c = col; c < totalCols; c++) M[r][c] -= factor * M[col][c];
+    }
+  }
+  return true;
+}
+
 /** Solve N×N linear system `A * x = b` via Gauss-Jordan elimination with partial pivoting.
  * Returns `null` if the system is singular (pivot < `pivotEps`) or yields non-finite values. */
 export function solveLinearSystem(
@@ -24,31 +60,7 @@ export function solveLinearSystem(
   if (n === 0) return [];
   if (A.length !== n || A.some((row) => row.length !== n)) return null;
   const M = A.map((row, i) => [...row, b[i]]);
-  for (let col = 0; col < n; col++) {
-    let pivot = col;
-    let maxAbs = Math.abs(M[col][col]);
-    for (let r = col + 1; r < n; r++) {
-      const a = Math.abs(M[r][col]);
-      if (a > maxAbs) {
-        maxAbs = a;
-        pivot = r;
-      }
-    }
-    if (maxAbs < pivotEps || !Number.isFinite(maxAbs)) return null;
-    if (pivot !== col) {
-      const tmp = M[col];
-      M[col] = M[pivot];
-      M[pivot] = tmp;
-    }
-    const diag = M[col][col];
-    for (let c = col; c <= n; c++) M[col][c] /= diag;
-    for (let r = 0; r < n; r++) {
-      if (r === col) continue;
-      const factor = M[r][col];
-      if (Math.abs(factor) < 1e-16) continue;
-      for (let c = col; c <= n; c++) M[r][c] -= factor * M[col][c];
-    }
-  }
+  if (!gaussJordanEliminate(M, n, n + 1, pivotEps)) return null;
   const sol = M.map((row) => row[n]);
   return sol.every((v) => Number.isFinite(v)) ? sol : null;
 }
@@ -112,31 +124,7 @@ export function invertMatrix(
     aug[n + i] = 1;
     return aug;
   });
-  for (let col = 0; col < n; col++) {
-    let pivot = col;
-    let maxAbs = Math.abs(M[col][col]);
-    for (let r = col + 1; r < n; r++) {
-      const a = Math.abs(M[r][col]);
-      if (a > maxAbs) {
-        maxAbs = a;
-        pivot = r;
-      }
-    }
-    if (maxAbs < pivotEps || !Number.isFinite(maxAbs)) return null;
-    if (pivot !== col) {
-      const tmp = M[col];
-      M[col] = M[pivot];
-      M[pivot] = tmp;
-    }
-    const diag = M[col][col];
-    for (let c = col; c < 2 * n; c++) M[col][c] /= diag;
-    for (let r = 0; r < n; r++) {
-      if (r === col) continue;
-      const factor = M[r][col];
-      if (Math.abs(factor) < 1e-16) continue;
-      for (let c = col; c < 2 * n; c++) M[r][c] -= factor * M[col][c];
-    }
-  }
+  if (!gaussJordanEliminate(M, n, 2 * n, pivotEps)) return null;
   const inv: number[][] = new Array(n);
   for (let i = 0; i < n; i++) {
     const row = M[i].slice(n);

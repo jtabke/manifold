@@ -54,7 +54,7 @@ export function studyReferences(
       ...(study?.system?.variables.map((r) => r.input) ?? []),
       ...(study?.stress?.ranges.map((r) => r.input) ?? []),
       ...(study?.investigations ?? []).flatMap(({ request: r }) => [
-        r.output!,
+        ...(r.output ? [r.output] : []),
         ...("pair" in r
           ? [
               r.input,

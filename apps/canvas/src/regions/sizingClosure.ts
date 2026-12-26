@@ -377,6 +377,68 @@ function runMultiVariableNewton<TExtra>(
   };
 }
 
+function validateClosureOptions(
+  opts: { tolerance?: unknown; maxIterations?: unknown; damping?: unknown },
+  defaults: { tolerance: number; maxIterations: number; damping: number },
+  maxIterLimit = 40,
+): { tolerance: number; maxIterations: number; damping: number } {
+  const tolerance =
+    opts.tolerance === undefined ? defaults.tolerance : opts.tolerance;
+  const maxIterations =
+    opts.maxIterations === undefined
+      ? defaults.maxIterations
+      : opts.maxIterations;
+  const damping = opts.damping === undefined ? defaults.damping : opts.damping;
+  if (
+    typeof tolerance !== "number" ||
+    !Number.isFinite(tolerance) ||
+    tolerance <= 0 ||
+    tolerance > 1
+  )
+    throw Error("Choose a positive closure tolerance up to 1.");
+  if (
+    typeof maxIterations !== "number" ||
+    !Number.isSafeInteger(maxIterations) ||
+    maxIterations < 1 ||
+    maxIterations > maxIterLimit
+  )
+    throw Error(`Use between 1 and ${maxIterLimit} closure iterations.`);
+  if (
+    typeof damping !== "number" ||
+    !Number.isFinite(damping) ||
+    damping <= 0 ||
+    damping > 1
+  )
+    throw Error("Use a damping factor in (0, 1].");
+  return { tolerance, maxIterations, damping };
+}
+
+function secantOrDampedStep(
+  x: number,
+  residual: number,
+  damping: number,
+  prevX: number | undefined,
+  prevResidual: number | undefined,
+  maxRelJump: number,
+): number {
+  if (
+    prevX !== undefined &&
+    prevResidual !== undefined &&
+    Math.abs(residual - prevResidual) > 1e-12
+  ) {
+    const secant = x - (residual * (x - prevX)) / (residual - prevResidual);
+    const maxJump = Math.max(
+      Math.abs(residual) * 3,
+      Math.abs(x) * maxRelJump,
+      1,
+    );
+    if (Number.isFinite(secant) && Math.abs(secant - x) <= maxJump) {
+      return secant;
+    }
+  }
+  return x + damping * residual;
+}
+
 /** Implicit / coupled fixed-point sizing closure (e.g. MTOW_guess = MTOW_calc)
  * solved cleanly over Manifold's strict DAG evaluator without introducing raw
  * equation cycles. Uses adaptive secant with damped fixed-point fallback. */
@@ -389,19 +451,11 @@ export function solveSizingClosure(
     throw Error(
       "Choose distinct guess input and calculated balance output IDs.",
     );
-  const tolerance = req.tolerance ?? 1e-4;
-  const maxIterations = req.maxIterations ?? 24;
-  const damping = req.damping ?? 0.65;
-  if (!Number.isFinite(tolerance) || tolerance <= 0 || tolerance > 1)
-    throw Error("Choose a positive closure tolerance up to 1.");
-  if (
-    !Number.isSafeInteger(maxIterations) ||
-    maxIterations < 1 ||
-    maxIterations > 40
-  )
-    throw Error("Use between 1 and 40 closure iterations.");
-  if (!Number.isFinite(damping) || damping <= 0 || damping > 1)
-    throw Error("Use a damping factor in (0, 1].");
+  const { tolerance, maxIterations, damping } = validateClosureOptions(req, {
+    tolerance: 1e-4,
+    maxIterations: 24,
+    damping: 0.65,
+  });
 
   const base = project(page);
   const inputRegion = page.regions.find((r) => r.id === inputId);
@@ -474,22 +528,7 @@ export function solveSizingClosure(
     }
     if (iteration === maxIterations) break;
 
-    let nextX: number;
-    if (
-      prevX !== undefined &&
-      prevR !== undefined &&
-      Math.abs(residual - prevR) > 1e-12
-    ) {
-      const secant = x - (residual * (x - prevX)) / (residual - prevR);
-      const maxJump = Math.max(Math.abs(residual) * 3, Math.abs(x) * 0.5, 1);
-      if (Number.isFinite(secant) && Math.abs(secant - x) <= maxJump) {
-        nextX = secant;
-      } else {
-        nextX = x + damping * residual;
-      }
-    } else {
-      nextX = x + damping * residual;
-    }
+    const nextX = secantOrDampedStep(x, residual, damping, prevX, prevR, 0.5);
 
     if (!Number.isFinite(nextX)) break;
     prevX = x;
@@ -526,19 +565,11 @@ export function solveCoupledClosures(
 ): CoupledClosureResult {
   if (!Array.isArray(loops) || loops.length < 1 || loops.length > 32)
     throw Error("Provide between 1 and 32 coupled closure loops.");
-  const tolerance = options.tolerance ?? 1e-6;
-  const maxIterations = options.maxIterations ?? 30;
-  const damping = options.damping ?? 0.65;
-  if (!Number.isFinite(tolerance) || tolerance <= 0 || tolerance > 1)
-    throw Error("Choose a positive closure tolerance up to 1.");
-  if (
-    !Number.isSafeInteger(maxIterations) ||
-    maxIterations < 1 ||
-    maxIterations > 60
-  )
-    throw Error("Use between 1 and 60 coupled closure iterations.");
-  if (!Number.isFinite(damping) || damping <= 0 || damping > 1)
-    throw Error("Use a damping factor in (0, 1].");
+  const { tolerance, maxIterations, damping } = validateClosureOptions(
+    options,
+    { tolerance: 1e-6, maxIterations: 30, damping: 0.65 },
+    60,
+  );
 
   const base = project(page);
   const inputIdSet = new Set<string>();
@@ -732,29 +763,11 @@ export function validateSizingClosures(
         "Each guess input can be driven by at most one closure loop.",
       );
     seenInputs.add(loop.inputId);
-    if (
-      loop.tolerance !== undefined &&
-      (typeof loop.tolerance !== "number" ||
-        !Number.isFinite(loop.tolerance) ||
-        loop.tolerance <= 0 ||
-        loop.tolerance > 1)
-    )
-      throw Error("Choose a positive closure tolerance up to 1.");
-    if (
-      loop.maxIterations !== undefined &&
-      (!Number.isSafeInteger(loop.maxIterations) ||
-        loop.maxIterations < 1 ||
-        loop.maxIterations > 40)
-    )
-      throw Error("Use between 1 and 40 closure iterations.");
-    if (
-      loop.damping !== undefined &&
-      (typeof loop.damping !== "number" ||
-        !Number.isFinite(loop.damping) ||
-        loop.damping <= 0 ||
-        loop.damping > 1)
-    )
-      throw Error("Use a closure damping factor in (0, 1].");
+    validateClosureOptions(loop, {
+      tolerance: 1e-4,
+      maxIterations: 18,
+      damping: 0.65,
+    });
     if (loop.enabled !== undefined && typeof loop.enabled !== "boolean")
       throw Error("Closure enabled flag must be boolean.");
   }
@@ -865,21 +878,7 @@ export function convergeSizingClosures(
         return { result: lastResult, converged: true, diverged: false };
       }
 
-      let nextX: number;
-      if (
-        prevX !== undefined &&
-        prevR !== undefined &&
-        Math.abs(r - prevR) > 1e-12
-      ) {
-        const secant = x - (r * (x - prevX)) / (r - prevR);
-        const maxJump = Math.max(Math.abs(r) * 3, Math.abs(x) * 0.6, 1);
-        nextX =
-          Number.isFinite(secant) && Math.abs(secant - x) <= maxJump
-            ? secant
-            : x + c.damping * r;
-      } else {
-        nextX = x + c.damping * r;
-      }
+      let nextX = secantOrDampedStep(x, r, c.damping, prevX, prevR, 0.6);
 
       if (positiveOnly && nextX <= 0) {
         nextX = Math.max(1e-6, x * 0.25);

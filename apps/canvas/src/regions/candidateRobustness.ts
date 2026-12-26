@@ -1,6 +1,7 @@
 import { validatedStudySpace } from "./studySpace.ts";
 import { immutable } from "../notebook/immutable.ts";
 import { scaleUnitValue } from "../notebook/scientific.ts";
+import { fields } from "./candidateCrossover.ts";
 import { candidateHeaders } from "./candidateDesigns.ts";
 import { scenarioPage } from "./designScenarios.ts";
 import {
@@ -135,14 +136,6 @@ export function robustnessSampleLimit(
   );
 }
 
-function fields(value: unknown, allowed: string[]) {
-  return (
-    !!value &&
-    typeof value === "object" &&
-    !Array.isArray(value) &&
-    Object.keys(value).every((k) => allowed.includes(k))
-  );
-}
 function counts() {
   return { passed: 0, failed: 0, unresolved: 0 };
 }

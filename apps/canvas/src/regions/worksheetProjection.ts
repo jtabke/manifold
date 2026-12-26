@@ -445,6 +445,39 @@ function hasDataOutputs(spec: ExternalComputeNodePanelSpec): boolean {
   );
 }
 
+type ExternalSignatureInput = [string, number, number[], number];
+
+function externalSignatureInput(
+  portName: string,
+  q: Quantity,
+): ExternalSignatureInput {
+  const cleanVal = Object.is(q.value, -0) ? 0 : q.value;
+  return [
+    portName,
+    cleanVal,
+    normalizeExternalDim(q.dimension),
+    q.absolute ? 1 : 0,
+  ];
+}
+
+function externalRequestKey(
+  spec: ExternalComputeNodePanelSpec,
+  signatureInputs: readonly ExternalSignatureInput[],
+  signatureData: readonly [string, string][] = [],
+  missingInputs: readonly string[] = [],
+): string {
+  const canonical = JSON.stringify({
+    v: 1,
+    adapterId: spec.adapterId,
+    adapterVersion: spec.adapterVersion,
+    inputs: signatureInputs,
+    ...(signatureData.length ? { dataInputs: signatureData } : {}),
+    missing: missingInputs,
+    options: canonicalizeExternalValue(spec.options ?? {}),
+  });
+  return fastSyncHash128(canonical);
+}
+
 /** Pure, synchronous input signature resolver shared by projection and externalComputeNode.ts. */
 export function inspectExternalNodeProjection(
   projection: Projection,
@@ -458,7 +491,7 @@ export function inspectExternalNodeProjection(
   const missingInputs: string[] = [];
   const resolvedInputs: Record<string, number> = Object.create(null);
   const resolvedDataInputs: Record<string, string> = Object.create(null);
-  const signatureInputs: [string, number, number[], number][] = [];
+  const signatureInputs: ExternalSignatureInput[] = [];
   const signatureData: [string, string][] = [];
   const portNames = Object.keys(spec.inputBindings ?? {}).sort();
 
@@ -473,14 +506,9 @@ export function inspectExternalNodeProjection(
       missingInputs.push(portName);
       continue;
     }
-    const cleanVal = Object.is(q.value, -0) ? 0 : q.value;
-    resolvedInputs[portName] = cleanVal;
-    signatureInputs.push([
-      portName,
-      cleanVal,
-      normalizeExternalDim(q.dimension),
-      q.absolute ? 1 : 0,
-    ]);
+    const entry = externalSignatureInput(portName, q);
+    resolvedInputs[portName] = entry[1];
+    signatureInputs.push(entry);
   }
 
   const dataBindings = nodeDataBindings(spec);
@@ -499,21 +527,16 @@ export function inspectExternalNodeProjection(
     }
   }
 
-  const canonical = JSON.stringify({
-    v: 1,
-    adapterId: spec.adapterId,
-    adapterVersion: spec.adapterVersion,
-    inputs: signatureInputs,
-    ...(signatureData.length ? { dataInputs: signatureData } : {}),
-    missing: missingInputs,
-    options: canonicalizeExternalValue(spec.options ?? {}),
-  });
-
   return {
     missingInputs,
     resolvedInputs,
     resolvedDataInputs,
-    currentKey: fastSyncHash128(canonical),
+    currentKey: externalRequestKey(
+      spec,
+      signatureInputs,
+      signatureData,
+      missingInputs,
+    ),
   };
 }
 
@@ -566,17 +589,53 @@ function collectExternalComputeNodes(
   return result;
 }
 
-/** Cycle-safe reactive external compute cached-receipt output injector.
- * NEVER auto-executes adapters: only injects outputs when `cachedReceipt.requestKey`
- * matches the current synchronous upstream input signature, skipping any output
- * target that is an upstream input or ancestor of any bound input. */
-export function evaluateExternalComputeOutputBindings(
-  page: Page,
-  baseProjection: Projection,
-): Readonly<Record<string, Quantity>> {
-  const nodes = collectExternalComputeNodes(page);
-  if (!nodes) return Object.freeze({});
-  return evaluateExternalNodesBindings(nodes, baseProjection).overrides;
+function collectInputAncestors(
+  projection: Projection,
+  inputIds: Iterable<string>,
+): Set<string> {
+  const upstream = new Set<string>();
+  for (const id of inputIds) {
+    upstream.add(id);
+    for (const anc of ancestors(projection, id)) {
+      upstream.add(anc);
+    }
+  }
+  return upstream;
+}
+
+function extendProtectedUpstreamIds(
+  protectedUpstreamIds: Set<string>,
+  upstreamIds: Iterable<string>,
+): Set<string> {
+  const guardIds = new Set<string>(protectedUpstreamIds);
+  for (const id of upstreamIds) {
+    guardIds.add(id);
+    protectedUpstreamIds.add(id);
+  }
+  return guardIds;
+}
+
+function resolveOverrideTarget(
+  projection: Projection,
+  regionId: string,
+): { statement: Statement; baseQ: Quantity } | undefined {
+  const st = projection.statements.get(regionId);
+  if (!st || st.relation !== "=") return undefined;
+  if (projection.errors.has(regionId)) return undefined;
+  if (projection.sources[st.name]?.length !== 1) return undefined;
+  const baseQ = projection.solved.values.get(st.name);
+  if (!baseQ) return undefined;
+  return { statement: st, baseQ };
+}
+
+function freezeQuantityOverride(baseQ: Quantity, value: number): Quantity {
+  return Object.freeze({
+    ...baseQ,
+    value: Object.is(value, -0) ? 0 : value,
+    dimension: Object.isFrozen(baseQ.dimension)
+      ? baseQ.dimension
+      : Object.freeze([...baseQ.dimension] as Quantity["dimension"]),
+  });
 }
 
 function evaluateExternalNodesBindings(
@@ -595,22 +654,17 @@ function evaluateExternalNodesBindings(
   const dataOutputs = new Map<string, Readonly<Record<string, string>>>();
   const regimes = new Map<string, readonly ExternalRegimeItem[]>();
   const newlyResolvedOutputIds = new Set<string>();
-  const { statements, solved, errors, sources } = baseProjection;
-  const values = solved.values;
+  const { statements } = baseProjection;
 
   // Precompute each node's transitive upstream inputs and non-cyclic output
   // targets so downstream nodes wait until upstream external outputs resolve
   // instead of matching receipts against authored placeholder values.
-  const nodeUpstreams = nodes.map(({ spec }) => {
-    const upstream = new Set<string>();
-    for (const inputRegionId of Object.values(spec.inputBindings ?? {})) {
-      upstream.add(inputRegionId);
-      for (const anc of ancestors(baseProjection, inputRegionId)) {
-        upstream.add(anc);
-      }
-    }
-    return upstream;
-  });
+  const nodeUpstreams = nodes.map(({ spec }) =>
+    collectInputAncestors(
+      baseProjection,
+      Object.values(spec.inputBindings ?? {}),
+    ),
+  );
   const nodeOutputs = nodes.map(({ spec }, idx) =>
     Object.values(spec.outputBindings ?? {}).filter(
       (id) =>
@@ -656,11 +710,10 @@ function evaluateExternalNodesBindings(
     }
 
     // Cycle guard: never inject into any input binding or transitive ancestor.
-    const nodeUpstreamIds = new Set<string>(protectedUpstreamIds);
-    for (const id of upstream) {
-      nodeUpstreamIds.add(id);
-      protectedUpstreamIds.add(id);
-    }
+    const nodeUpstreamIds = extendProtectedUpstreamIds(
+      protectedUpstreamIds,
+      upstream,
+    );
 
     let injectedAny = false;
     for (const [portName, targetRegionId] of Object.entries(
@@ -669,20 +722,13 @@ function evaluateExternalNodesBindings(
       if (nodeUpstreamIds.has(targetRegionId)) continue;
       const rawVal = receipt.outputs[portName];
       if (typeof rawVal !== "number" || !Number.isFinite(rawVal)) continue;
-      const st = statements.get(targetRegionId);
-      if (!st || st.relation !== "=") continue;
-      if (errors.has(targetRegionId)) continue;
-      if (sources[st.name]?.length !== 1) continue;
-      const baseQ = values.get(st.name);
-      if (!baseQ) continue;
+      const target = resolveOverrideTarget(baseProjection, targetRegionId);
+      if (!target) continue;
 
-      overrides[st.name] = Object.freeze({
-        ...baseQ,
-        value: Object.is(rawVal, -0) ? 0 : rawVal,
-        dimension: Object.isFrozen(baseQ.dimension)
-          ? baseQ.dimension
-          : Object.freeze([...baseQ.dimension] as Quantity["dimension"]),
-      });
+      overrides[target.statement.name] = freezeQuantityOverride(
+        target.baseQ,
+        rawVal,
+      );
       newlyResolvedOutputIds.add(targetRegionId);
       injectedAny = true;
     }
@@ -760,25 +806,13 @@ function missionInputRegionIds(spec: StateSpaceExportMission): string[] {
   return ids;
 }
 
-/** Self-contained, zero-cycle state-space RK4 evaluator that computes requested
- * `exportBindings` (min | max | end | delta) from a base worksheet projection.
- * Skips any export target that is an upstream ancestor of mission inputs. */
-export function evaluateStateSpaceExportBindings(
-  page: Page,
-  baseProjection: Projection,
-): Readonly<Record<string, Quantity>> {
-  const missions = collectStateSpaceExportMissions(page);
-  if (!missions) return Object.freeze({});
-  return evaluateMissionsExportBindings(missions, baseProjection);
-}
-
 function evaluateMissionsExportBindings(
   missions: readonly StateSpaceExportMission[],
   baseProjection: Projection,
 ): Record<string, Quantity> {
   const overrides: Record<string, Quantity> = Object.create(null);
   const protectedUpstreamIds = new Set<string>();
-  const { statements, solved, errors, sources } = baseProjection;
+  const { statements, solved } = baseProjection;
   const values = solved.values;
 
   const readRaw = (id: string | undefined, fallback: number): number => {
@@ -796,15 +830,10 @@ function evaluateMissionsExportBindings(
 
     // Cycle guard: never export to any region that feeds (directly or transitively)
     // this mission's inputs or any previously evaluated mission's inputs.
-    const missionUpstreamIds = new Set<string>(protectedUpstreamIds);
-    for (const inputId of missionInputRegionIds(spec)) {
-      missionUpstreamIds.add(inputId);
-      protectedUpstreamIds.add(inputId);
-      for (const anc of ancestors(baseProjection, inputId)) {
-        missionUpstreamIds.add(anc);
-        protectedUpstreamIds.add(anc);
-      }
-    }
+    const missionUpstreamIds = extendProtectedUpstreamIds(
+      protectedUpstreamIds,
+      collectInputAncestors(baseProjection, missionInputRegionIds(spec)),
+    );
 
     const activeBindings = bindings.filter(
       (ex) => !missionUpstreamIds.has(ex.regionId),
@@ -1052,12 +1081,9 @@ function evaluateMissionsExportBindings(
     for (const ex of activeBindings) {
       const idx = idxById.get(ex.stateId);
       if (idx === undefined) continue;
-      const st = statements.get(ex.regionId);
-      if (!st || st.relation !== "=") continue;
-      if (errors.has(ex.regionId)) continue;
-      if (sources[st.name]?.length !== 1) continue;
-      const baseQ = values.get(st.name);
-      if (!baseQ) continue;
+      const target = resolveOverrideTarget(baseProjection, ex.regionId);
+      if (!target) continue;
+      const { statement: st, baseQ } = target;
       const metric = ex.metric ?? "max";
       let exported =
         metric === "min"
@@ -1086,13 +1112,7 @@ function evaluateMissionsExportBindings(
         exported += 273.15;
       }
 
-      overrides[st.name] = Object.freeze({
-        ...baseQ,
-        value: exported,
-        dimension: Object.isFrozen(baseQ.dimension)
-          ? baseQ.dimension
-          : Object.freeze([...baseQ.dimension] as Quantity["dimension"]),
-      });
+      overrides[st.name] = freezeQuantityOverride(baseQ, exported);
     }
   }
 
@@ -1524,27 +1544,16 @@ export function createWorksheetProjection() {
           return undefined;
         const ports = Object.keys(spec.inputBindings ?? {}).sort();
         if (ports.length !== values.length) return undefined;
-        const signatureInputs: [string, number, number[], number][] = [];
+        const signatureInputs: ExternalSignatureInput[] = [];
         for (let i = 0; i < ports.length; i++) {
           const q = values[i];
           if (!q || !Number.isFinite(q.value)) return undefined;
-          const cleanVal = Object.is(q.value, -0) ? 0 : q.value;
-          signatureInputs.push([
-            ports[i],
-            cleanVal,
-            normalizeExternalDim(q.dimension),
-            q.absolute ? 1 : 0,
-          ]);
+          signatureInputs.push(externalSignatureInput(ports[i], q));
         }
-        const canonical = JSON.stringify({
-          v: 1,
-          adapterId: spec.adapterId,
-          adapterVersion: spec.adapterVersion,
-          inputs: signatureInputs,
-          missing: [],
-          options: canonicalizeExternalValue(spec.options ?? {}),
-        });
-        const receipt = externalReceiptFor(spec, fastSyncHash128(canonical));
+        const receipt = externalReceiptFor(
+          spec,
+          externalRequestKey(spec, signatureInputs),
+        );
         if (!receipt) return undefined;
         if (fn.sha256 && receipt.adapterDigest !== fn.sha256) return undefined;
         return receipt;

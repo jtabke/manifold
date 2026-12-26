@@ -60,6 +60,22 @@ function request(
   return body.results;
 }
 
+function chunkedRunner(
+  model: string,
+  sha256: string,
+  fidelity: "full" | "fast" = "full",
+): LiveModel["run"] {
+  return (calls) => {
+    const results: ModelCallResult[] = [];
+    for (let i = 0; i < calls.length; i += MAX_CALLS) {
+      results.push(
+        ...request(model, sha256, calls.slice(i, i + MAX_CALLS), fidelity),
+      );
+    }
+    return results;
+  };
+}
+
 export function setLiveApprovals(
   next: LiveApprovals,
   failed?: (model: string, status: number) => void,
@@ -73,33 +89,14 @@ export function setLiveApprovals(
         ? {
             version: approval,
             sha256: approval,
-            run: (calls) => {
-              const results: ModelCallResult[] = [];
-              for (let i = 0; i < calls.length; i += MAX_CALLS)
-                results.push(
-                  ...request(model, approval, calls.slice(i, i + MAX_CALLS)),
-                );
-              return results;
-            },
+            run: chunkedRunner(model, approval),
           }
         : "fidelity" in approval
           ? {
               version: `fast ${approval.sha256}`,
               sha256: approval.sha256,
               approximate: true,
-              run: (calls) => {
-                const results: ModelCallResult[] = [];
-                for (let i = 0; i < calls.length; i += MAX_CALLS)
-                  results.push(
-                    ...request(
-                      model,
-                      approval.sha256,
-                      calls.slice(i, i + MAX_CALLS),
-                      "fast",
-                    ),
-                  );
-                return results;
-              },
+              run: chunkedRunner(model, approval.sha256, "fast"),
             }
           : {
               version: `fit ${approval.points.length}`,
@@ -111,7 +108,6 @@ export function setLiveApprovals(
   );
   setLiveModelHost(models.size ? (node) => models.get(node.model) : undefined);
 }
-export const liveApprovals = () => approvals;
 
 const MESSAGE = "manifold-live-models";
 /** Give a new worker the functions this page may use, before its first job. */

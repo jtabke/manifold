@@ -2214,6 +2214,26 @@ export class RegionSession {
       edit.plot(plot.id)!.view = { ...plot.view, yRange };
     }
   }
+  private applyDisplayUnit(
+    edit: PageEdit,
+    id: string,
+    region: Region,
+    value: string,
+    resolvedProject?: Projection,
+  ) {
+    const unit = value.trim();
+    if (unit) {
+      const quantity = responseQuantity(
+        resolvedProject ?? project(this.state),
+        id,
+      );
+      if (!quantity)
+        throw Error("Resolve this result before setting its display unit.");
+      worksheetDisplayUnit(quantity, unit);
+      region.displayUnit = unit;
+    } else delete region.displayUnit;
+    this.convertPlotLimits(edit, id, region.displayUnit);
+  }
   setEquationDisplay(id: string, changes: EquationDisplayEdit) {
     const { mode, width, unit, numberFormat, worksheetFormat } = changes;
     validateFormatChange(numberFormat);
@@ -2253,17 +2273,7 @@ export class RegionSession {
     else if (mode !== undefined) region.equationDisplay = mode;
     if (width === null) delete region.equationWidth;
     else if (width !== undefined) region.equationWidth = width;
-    if (unit !== undefined) {
-      const label = unit.trim();
-      if (label) {
-        const quantity = responseQuantity(p, id);
-        if (!quantity)
-          throw Error("Resolve this result before setting its display unit.");
-        worksheetDisplayUnit(quantity, label);
-        region.displayUnit = label;
-      } else delete region.displayUnit;
-      this.convertPlotLimits(edit, id, region.displayUnit);
-    }
+    if (unit !== undefined) this.applyDisplayUnit(edit, id, region, unit, p);
     if (
       old.numberFormat?.mode !== region.numberFormat?.mode ||
       old.numberFormat?.digits !== region.numberFormat?.digits ||
@@ -2279,15 +2289,7 @@ export class RegionSession {
     const edit = new PageEdit(this.state),
       region = edit.region(id);
     if (!region) throw Error("This result is no longer available.");
-    const unit = value.trim();
-    if (unit) {
-      const quantity = responseQuantity(project(this.state), id);
-      if (!quantity)
-        throw Error("Resolve this result before setting its display unit.");
-      worksheetDisplayUnit(quantity, unit);
-      region.displayUnit = unit;
-    } else delete region.displayUnit;
-    this.convertPlotLimits(edit, id, region.displayUnit);
+    this.applyDisplayUnit(edit, id, region, value);
     if (
       this.state.regions.find((r) => r.id === id)?.displayUnit !==
       region.displayUnit

@@ -19,14 +19,6 @@ import {
 } from "./indexedFitSchema.ts";
 import { sameResponseUnits } from "./responsePlot.ts";
 import { measurementUnit } from "./dataSources.ts";
-export {
-  indexedFitSchema,
-  type FitParameter,
-  type IndexedFitResult,
-  type IndexedFitSpec,
-  type FitPoint,
-  type FitEstimate,
-} from "./indexedFitSchema.ts";
 
 export type IndexedFitPreview = {
   key: string;

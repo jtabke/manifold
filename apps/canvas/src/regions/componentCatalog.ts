@@ -193,11 +193,10 @@ export function evaluateHardwareCatalog(
           if (Math.abs(baseVal - meta.value) > 1e-12) {
             const lo = Math.min(meta.value, baseVal);
             const hi = Math.max(meta.value, baseVal);
-            const pad = hi > lo ? 0 : Math.max(Math.abs(baseVal) * 0.1, 1e-3);
             branchEdits[id] = {
               include: true,
-              low: branchValue(meta, lo - pad),
-              high: branchValue(meta, hi + pad),
+              low: branchValue(meta, lo),
+              high: branchValue(meta, hi),
             };
             directInputs[id] = baseVal;
           }

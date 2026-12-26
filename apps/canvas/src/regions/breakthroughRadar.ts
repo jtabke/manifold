@@ -372,18 +372,22 @@ export function analyzeBreakthroughRadar(
     originalBounds[v.id] = [v.lo, v.hi];
   }
 
+  const inputIds = varSpecs.map((v) => v.id);
+  const solveJoint = (targetPage: Page, maxIterations: number) =>
+    solveJointSystem(targetPage, {
+      inputIds,
+      objectiveId,
+      objectiveMode: req.objectiveMode,
+      includeGeometry,
+      includeTransient,
+      allScenarios,
+      boundsScale,
+      bounds: originalBounds,
+      maxIterations,
+    });
+
   // Step 1: Solve constrained NLP to land at x*
-  const solveRes = solveJointSystem(page, {
-    inputIds: varSpecs.map((v) => v.id),
-    objectiveId,
-    objectiveMode: req.objectiveMode,
-    includeGeometry,
-    includeTransient,
-    allScenarios,
-    boundsScale,
-    bounds: originalBounds,
-    maxIterations: 80,
-  });
+  const solveRes = solveJoint(page, 80);
 
   const baselineObjective = solveRes.objectiveBefore ?? objQ.value;
   const optimalInputs: Record<string, number> = {};
@@ -627,38 +631,17 @@ export function analyzeBreakthroughRadar(
     ) {
       const dp = perturbationFraction * pScale;
       try {
-        const pagePlus = applyNumericOverridesToPage(
-          optPage,
-          { [paramId]: currentValue + dp },
-          true,
-        );
-        const pageMinus = applyNumericOverridesToPage(
-          optPage,
-          { [paramId]: currentValue - dp },
-          true,
-        );
-        const resPlus = solveJointSystem(pagePlus, {
-          inputIds: varSpecs.map((v) => v.id),
-          objectiveId,
-          objectiveMode: req.objectiveMode,
-          includeGeometry,
-          includeTransient,
-          allScenarios,
-          boundsScale,
-          bounds: originalBounds,
-          maxIterations: 50,
-        });
-        const resMinus = solveJointSystem(pageMinus, {
-          inputIds: varSpecs.map((v) => v.id),
-          objectiveId,
-          objectiveMode: req.objectiveMode,
-          includeGeometry,
-          includeTransient,
-          allScenarios,
-          boundsScale,
-          bounds: originalBounds,
-          maxIterations: 50,
-        });
+        const solvePerturbed = (delta: number) =>
+          solveJoint(
+            applyNumericOverridesToPage(
+              optPage,
+              { [paramId]: currentValue + delta },
+              true,
+            ),
+            50,
+          );
+        const resPlus = solvePerturbed(dp);
+        const resMinus = solvePerturbed(-dp);
         if (
           resPlus.solved &&
           resMinus.solved &&
@@ -717,7 +700,7 @@ export function analyzeBreakthroughRadar(
 
   // Step 5: Identify top bottleneck across constraints and technology levers
   const topConstraint = constraintShadowPrices.find(
-    (c) => c.active && (c.shadowPrice > 0 || !feasible),
+    (c) => c.active && c.shadowPrice > 0,
   );
   const topLever = technologyLevers.find(
     (t) => Math.abs(t.sensitivity) > 1e-12,

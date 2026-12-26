@@ -14,6 +14,7 @@ import {
   type ExternalComputeNodeSpec,
 } from "./externalComputeNode.ts";
 import type { ExternalNodeResult } from "./externalNodeRun.ts";
+import type { LivePanel } from "./liveView.ts";
 import {
   PYTHON_MODEL_ADAPTER,
   fromModel,
@@ -469,7 +470,7 @@ export function rebindPythonModel(
     if (!region?.liveView)
       throw Error(`Unknown Python model block "${request.region}".`);
     const panels = region.liveView.panels.filter(
-      (p) =>
+      (p): p is Extract<LivePanel, { kind: "external" }> =>
         p.kind === "external" &&
         p.external.adapterId === PYTHON_MODEL_ADAPTER &&
         (!request.panel || p.id === request.panel),
@@ -481,7 +482,6 @@ export function rebindPythonModel(
         `Specify panel ID for region "${request.region}" with multiple Python blocks.`,
       );
     const panel = panels[0];
-    if (panel.kind !== "external") throw Error("Expected an external panel.");
     const spec = panel.external;
     const node = pythonModelNode(spec)!;
     const p = project(page);

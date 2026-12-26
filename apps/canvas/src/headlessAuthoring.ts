@@ -5,6 +5,7 @@ import type { SystemSpec } from "./regions/systemGraph.ts";
 import type {
   ConservationNetworkSpec,
   QuantitySpecEdit,
+  Region,
   RegionSession,
   Point,
   SizingClosureLoop,
@@ -99,6 +100,17 @@ export function modelInfo(session: RegionSession, item: string) {
   return headlessOperation("inspectModel", () => inspectModel(session, item));
 }
 
+function isPlainTextRegion(region: Region): boolean {
+  return (
+    !region.liveView &&
+    !region.data &&
+    !region.indexedCsv &&
+    !region.indexedBinding &&
+    !region.external &&
+    !region.source
+  );
+}
+
 export function worksheetSnapshot(session: RegionSession) {
   const page = session.state,
     projection = project(page),
@@ -145,13 +157,7 @@ export function worksheetSnapshot(session: RegionSession) {
         quantity: quantity ? { ...quantity, unit: unitLabel(quantity) } : null,
         diagnostic,
         constraint: projection.solved.constraints.get(region.id) ?? null,
-        editable:
-          !region.liveView &&
-          !region.data &&
-          !region.indexedCsv &&
-          !region.indexedBinding &&
-          !region.external &&
-          !region.source,
+        editable: isPlainTextRegion(region),
       };
     }),
   });
@@ -429,6 +435,19 @@ export function createHeadlessEdits(
         { kind },
       );
   }
+  function assertCanvasCoordinates(at: WorksheetPosition): void {
+    if (
+      !at ||
+      !Number.isFinite(at.x) ||
+      !Number.isFinite(at.y) ||
+      Math.abs(at.x) > 1e6 ||
+      Math.abs(at.y) > 1e6
+    )
+      throw new HeadlessError(
+        "INVALID_INPUT",
+        "Choose canvas coordinates within ±1,000,000",
+      );
+  }
   function write(item: string, text: string, kind: "equation" | "note") {
     const region = session.state.regions.find((region) => region.id === item);
     if (!region)
@@ -436,14 +455,7 @@ export function createHeadlessEdits(
         item,
       });
     textInput(text, kind, region.mathVersion ?? 1);
-    if (
-      region.liveView ||
-      region.data ||
-      region.indexedCsv ||
-      region.indexedBinding ||
-      region.external ||
-      region.source
-    )
+    if (!isPlainTextRegion(region))
       throw new HeadlessError(
         "UNSUPPORTED_CONTENT",
         "Use a plain text worksheet region",
@@ -617,16 +629,7 @@ export function createHeadlessEdits(
       at: WorksheetPosition,
     ) {
       return run("createReusableModel", () => {
-        if (
-          !at ||
-          ![at.x, at.y].every(
-            (value) => Number.isFinite(value) && Math.abs(value) <= 1e6,
-          )
-        )
-          throw new HeadlessError(
-            "INVALID_INPUT",
-            "Choose canvas coordinates within ±1,000,000",
-          );
+        assertCanvasCoordinates(at);
         // Pin an instance of the new definition in this same staged edit.
         const definition = publishModel(session, name, source);
         return instantiateModel(
@@ -698,18 +701,7 @@ export function createHeadlessEdits(
             "INVALID_INPUT",
             "Provide members, inputs, and outputs arrays",
           );
-        if (
-          spec.at !== undefined &&
-          (!spec.at ||
-            !Number.isFinite(spec.at.x) ||
-            !Number.isFinite(spec.at.y) ||
-            Math.abs(spec.at.x) > 1e6 ||
-            Math.abs(spec.at.y) > 1e6)
-        )
-          throw new HeadlessError(
-            "INVALID_INPUT",
-            "Choose canvas coordinates within ±1,000,000",
-          );
+        if (spec.at !== undefined) assertCanvasCoordinates(spec.at);
         const id = `model-${crypto.randomUUID()}`;
         session.createWorksheetModel(
           {
@@ -843,18 +835,7 @@ export function createHeadlessEdits(
             "INVALID_INPUT",
             "Provide scoped subsystem instantiation options",
           );
-        if (
-          options.at !== undefined &&
-          (!options.at ||
-            !Number.isFinite(options.at.x) ||
-            !Number.isFinite(options.at.y) ||
-            Math.abs(options.at.x) > 1e6 ||
-            Math.abs(options.at.y) > 1e6)
-        )
-          throw new HeadlessError(
-            "INVALID_INPUT",
-            "Choose canvas coordinates within ±1,000,000",
-          );
+        if (options.at !== undefined) assertCanvasCoordinates(options.at);
         return instantiateScopedSubsystem(session, template, {
           ...options,
           ...(options.at ? { at: { x: options.at.x, y: options.at.y } } : {}),

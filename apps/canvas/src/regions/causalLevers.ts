@@ -25,6 +25,7 @@ import {
   ancestors,
   project,
   worksheetProjection,
+  type Projection,
 } from "./worksheetProjection.ts";
 
 export type CausalLeversRequest = {
@@ -108,13 +109,87 @@ function targetDisplayScale(
   };
 }
 
+type ResolvedCausalTarget =
+  | {
+      ok: true;
+      p: Projection;
+      stmt: NonNullable<ReturnType<Projection["statements"]["get"]>>;
+      kind: "equation" | "constraint";
+      isConstraint: boolean;
+      constraint: NonNullable<
+        ReturnType<Projection["solved"]["constraints"]["get"]>
+      > | null;
+      subjectId: string | undefined;
+      qty: Quantity;
+      disp: ReturnType<typeof targetDisplayScale>;
+      margin: number | undefined;
+    }
+  | { ok: false; error: string };
+
+function resolveCausalTarget(
+  page: Page,
+  targetId: string,
+): ResolvedCausalTarget {
+  const p = project(page);
+  const stmt = p.statements.get(targetId);
+  const kind = p.kinds[targetId];
+  if (!stmt || (kind !== "equation" && kind !== "constraint")) {
+    return {
+      ok: false,
+      error:
+        "Choose a resolved computed equation, check, or subsystem output to inspect causal levers.",
+    };
+  }
+  if (p.errors.has(targetId)) {
+    return {
+      ok: false,
+      error: `Resolve errors on ${stmt.name || targetId} before inspecting causal levers.`,
+    };
+  }
+
+  const isConstraint = kind === "constraint";
+  const constraint = isConstraint
+    ? (p.solved.constraints.get(targetId) ?? null)
+    : null;
+  const subjectId = isConstraint
+    ? (p.bindings[targetId]?.[stmt.name] ?? p.sources[stmt.name]?.[0])
+    : undefined;
+  const qty = isConstraint
+    ? (p.solved.values.get(stmt.name) ?? constraint?.bound)
+    : responseQuantity(p, targetId);
+  if (!qty || !Number.isFinite(qty.value)) {
+    return { ok: false, error: "Target quantity is unresolved." };
+  }
+
+  const disp = targetDisplayScale(page, subjectId ?? targetId, qty);
+  const margin =
+    isConstraint && constraint
+      ? stmt.relation === "<=" || stmt.relation === "<"
+        ? constraint.bound.value - qty.value
+        : qty.value - constraint.bound.value
+      : undefined;
+  return {
+    ok: true,
+    p,
+    stmt,
+    kind,
+    isConstraint,
+    constraint,
+    subjectId,
+    qty,
+    disp,
+    margin,
+  };
+}
+
 export function analyzeCausalLevers(
   page: Page,
   req: CausalLeversRequest,
 ): CausalLeversResult {
+  const model = page.models?.find((m) => m.id === req.target);
+  const targetId = model ? (model.outputs[0] ?? "") : req.target;
+
   if (req.allScenarios && page.contexts.length > 1) {
-    const model = page.models?.find((m) => m.id === req.target);
-    const targetId = model ? (model.outputs[0] ?? "") : req.target;
     const corners: {
       ctxId: string;
       label: string;
@@ -125,29 +200,9 @@ export function analyzeCausalLevers(
 
     for (const ctx of page.contexts) {
       const cPage = scenarioPage(page, ctx.id);
-      const cp = project(cPage);
-      const stmt = cp.statements.get(targetId);
-      const kind = cp.kinds[targetId];
-      if (!stmt || (kind !== "equation" && kind !== "constraint")) continue;
-      if (cp.errors.has(targetId)) continue;
-      const isConstraint = kind === "constraint";
-      const constraint = isConstraint
-        ? cp.solved.constraints.get(targetId)
-        : null;
-      const subjectId = isConstraint
-        ? (cp.bindings[targetId]?.[stmt.name] ?? cp.sources[stmt.name]?.[0])
-        : undefined;
-      const qty = isConstraint
-        ? (cp.solved.values.get(stmt.name) ?? constraint?.bound)
-        : responseQuantity(cp, targetId);
-      if (!qty || !Number.isFinite(qty.value)) continue;
-      const disp = targetDisplayScale(cPage, subjectId ?? targetId, qty);
-      const margin =
-        isConstraint && constraint
-          ? stmt.relation === "<=" || stmt.relation === "<"
-            ? constraint.bound.value - qty.value
-            : qty.value - constraint.bound.value
-          : undefined;
+      const resolved = resolveCausalTarget(cPage, targetId);
+      if (!resolved.ok) continue;
+      const { isConstraint, constraint, qty, disp, margin } = resolved;
       // Lower score = worse corner (lowest signed margin for constraints, or furthest from targetValue / highest for equations)
       const score =
         isConstraint && margin !== undefined
@@ -188,43 +243,21 @@ export function analyzeCausalLevers(
     }
   }
 
-  const model = page.models?.find((m) => m.id === req.target);
-  const targetId = model ? (model.outputs[0] ?? "") : req.target;
-  const p = project(page);
-  const stmt = p.statements.get(targetId);
-  const kind = p.kinds[targetId];
-  if (!stmt || (kind !== "equation" && kind !== "constraint")) {
-    throw Error(
-      "Choose a resolved computed equation, check, or subsystem output to inspect causal levers.",
-    );
-  }
-  if (p.errors.has(targetId)) {
-    throw Error(
-      `Resolve errors on ${stmt.name || targetId} before inspecting causal levers.`,
-    );
-  }
-
-  const isConstraint = kind === "constraint";
-  const constraint = isConstraint ? p.solved.constraints.get(targetId) : null;
-  const subjectId = isConstraint
-    ? (p.bindings[targetId]?.[stmt.name] ?? p.sources[stmt.name]?.[0])
-    : undefined;
-  const targetQty = isConstraint
-    ? (p.solved.values.get(stmt.name) ?? constraint?.bound)
-    : responseQuantity(p, targetId);
-  if (!targetQty || !Number.isFinite(targetQty.value)) {
-    throw Error("Target quantity is unresolved.");
-  }
-
-  const disp = targetDisplayScale(page, subjectId ?? targetId, targetQty);
+  const resolved = resolveCausalTarget(page, targetId);
+  if (!resolved.ok) throw Error(resolved.error);
+  const {
+    p,
+    stmt,
+    kind,
+    isConstraint,
+    constraint,
+    subjectId,
+    qty: targetQty,
+    disp,
+    margin: baseMargin,
+  } = resolved;
   const toDisp = (v: number) => (v - disp.offset) / disp.scale;
   const baseVal = targetQty.value;
-  const baseMargin =
-    isConstraint && constraint
-      ? stmt.relation === "<=" || stmt.relation === "<"
-        ? constraint.bound.value - baseVal
-        : baseVal - constraint.bound.value
-      : undefined;
 
   // Discover all editable upstream inputs driving targetId (and subjectId for constraints)
   const upstream = new Set<string>(ancestors(p, targetId));
@@ -368,6 +401,17 @@ export function analyzeCausalLevers(
     const xMin = positiveOnly ? x0 * 0.08 : x0 - Math.max(1, Math.abs(x0) * 4);
     const xMax = positiveOnly ? x0 * 6.0 : x0 + Math.max(1, Math.abs(x0) * 4);
     const clampX = (v: number) => Math.max(xMin, Math.min(xMax, v));
+    const formatFix = (val: number): CausalLeverFix => {
+      const dispV = d.fromBase(val);
+      const deltaPct =
+        Math.abs(x0) > 1e-12 ? ((val - x0) / Math.abs(x0)) * 100 : 0;
+      return {
+        value: val,
+        displayValue: dispV,
+        formatted: `${formatCompactNumber(dispV)}${d.unitLabel ? " " + d.unitLabel : ""}`,
+        deltaPct,
+      };
+    };
 
     // Aim slightly past 0 (+0.5% margin) for failing constraints so the fix cleanly passes
     const targetM = isConstraint
@@ -386,17 +430,7 @@ export function analyzeCausalLevers(
       const converged = isConstraint
         ? m > 0 && m <= Math.max(1e-4, Math.abs(metric0) * 0.08)
         : Math.abs(fCurr) <= Math.max(1e-6, Math.abs(targetM) * 1e-4);
-      if (converged) {
-        const dispV = d.fromBase(xCurr);
-        const deltaPct =
-          Math.abs(x0) > 1e-12 ? ((xCurr - x0) / Math.abs(x0)) * 100 : 0;
-        return {
-          value: xCurr,
-          displayValue: dispV,
-          formatted: `${formatCompactNumber(dispV)}${d.unitLabel ? " " + d.unitLabel : ""}`,
-          deltaPct,
-        };
-      }
+      if (converged) return formatFix(xCurr);
       const denom = fCurr - fPrev;
       if (Math.abs(denom) < 1e-14) break;
       let step = (fCurr * (xCurr - xPrev)) / denom;
@@ -419,15 +453,7 @@ export function analyzeCausalLevers(
         : Math.abs(finalM - targetM) <=
           Math.max(1e-4, Math.abs(targetM) * 0.005))
     ) {
-      const dispV = d.fromBase(xCurr);
-      const deltaPct =
-        Math.abs(x0) > 1e-12 ? ((xCurr - x0) / Math.abs(x0)) * 100 : 0;
-      return {
-        value: xCurr,
-        displayValue: dispV,
-        formatted: `${formatCompactNumber(dispV)}${d.unitLabel ? " " + d.unitLabel : ""}`,
-        deltaPct,
-      };
+      return formatFix(xCurr);
     }
     return undefined;
   };
@@ -450,7 +476,7 @@ export function analyzeCausalLevers(
     // For equations: deltaAtPlus10Pct is change in output; for constraints: change in signed margin
     const step10 = Math.abs(x0) > 1e-12 ? x0 * 0.1 : 0.1;
     const delta10 = derivative * step10;
-    const denom = Math.max(1e-9, Math.abs(isConstraint ? baseVal : baseVal));
+    const denom = Math.max(1e-9, Math.abs(baseVal));
     const elasticityPct = ((derivative * x0) / denom) * 100;
     const solveToPass = solveForDriver(d, derivative);
 

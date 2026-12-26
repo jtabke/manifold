@@ -1208,93 +1208,48 @@ export function evaluateBlueprint(
       s: EvaluatedParametricShape,
       e: { width: number; height: number },
     ): GapWitness => {
+      let vMinX: { x: number; y: number };
+      let vMaxX: { x: number; y: number };
+      let vMinY: { x: number; y: number };
+      let vMaxY: { x: number; y: number };
       if (s.kind === "circle") {
-        const halfW = s.radius;
-        const halfH = s.radius;
-        const left = s.x - halfW - -e.width / 2;
-        const right = e.width / 2 - (s.x + halfW);
-        const top = s.y - halfH - -e.height / 2;
-        const bottom = e.height / 2 - (s.y + halfH);
-        const minSide = Math.min(left, right, top, bottom);
-        if (minSide === left)
-          return {
-            gap: left,
-            ax: s.x - halfW,
-            ay: s.y,
-            bx: -e.width / 2,
-            by: s.y,
-          };
-        if (minSide === right)
-          return {
-            gap: right,
-            ax: s.x + halfW,
-            ay: s.y,
-            bx: e.width / 2,
-            by: s.y,
-          };
-        if (minSide === top)
-          return {
-            gap: top,
-            ax: s.x,
-            ay: s.y - halfH,
-            bx: s.x,
-            by: -e.height / 2,
-          };
-        return {
-          gap: bottom,
-          ax: s.x,
-          ay: s.y + halfH,
-          bx: s.x,
-          by: e.height / 2,
-        };
+        vMinX = { x: s.x - s.radius, y: s.y };
+        vMaxX = { x: s.x + s.radius, y: s.y };
+        vMinY = { x: s.x, y: s.y - s.radius };
+        vMaxY = { x: s.x, y: s.y + s.radius };
+      } else {
+        const verts = shapeWorldVertices(s);
+        vMinX = verts[0];
+        vMaxX = verts[0];
+        vMinY = verts[0];
+        vMaxY = verts[0];
+        for (const v of verts) {
+          if (v.x < vMinX.x) vMinX = v;
+          if (v.x > vMaxX.x) vMaxX = v;
+          if (v.y < vMinY.y) vMinY = v;
+          if (v.y > vMaxY.y) vMaxY = v;
+        }
       }
-      const verts = shapeWorldVertices(s);
-      let vMinX = verts[0];
-      let vMaxX = verts[0];
-      let vMinY = verts[0];
-      let vMaxY = verts[0];
-      for (const v of verts) {
-        if (v.x < vMinX.x) vMinX = v;
-        if (v.x > vMaxX.x) vMaxX = v;
-        if (v.y < vMinY.y) vMinY = v;
-        if (v.y > vMaxY.y) vMaxY = v;
-      }
-      const left = vMinX.x - -e.width / 2;
-      const right = e.width / 2 - vMaxX.x;
-      const top = vMinY.y - -e.height / 2;
-      const bottom = e.height / 2 - vMaxY.y;
+      const halfW = e.width / 2;
+      const halfH = e.height / 2;
+      const left = vMinX.x + halfW;
+      const right = halfW - vMaxX.x;
+      const top = vMinY.y + halfH;
+      const bottom = halfH - vMaxY.y;
       const minSide = Math.min(left, right, top, bottom);
       if (minSide === left)
-        return {
-          gap: left,
-          ax: vMinX.x,
-          ay: vMinX.y,
-          bx: -e.width / 2,
-          by: vMinX.y,
-        };
+        return { gap: left, ax: vMinX.x, ay: vMinX.y, bx: -halfW, by: vMinX.y };
       if (minSide === right)
         return {
           gap: right,
           ax: vMaxX.x,
           ay: vMaxX.y,
-          bx: e.width / 2,
+          bx: halfW,
           by: vMaxX.y,
         };
       if (minSide === top)
-        return {
-          gap: top,
-          ax: vMinY.x,
-          ay: vMinY.y,
-          bx: vMinY.x,
-          by: -e.height / 2,
-        };
-      return {
-        gap: bottom,
-        ax: vMaxY.x,
-        ay: vMaxY.y,
-        bx: vMaxY.x,
-        by: e.height / 2,
-      };
+        return { gap: top, ax: vMinY.x, ay: vMinY.y, bx: vMinY.x, by: -halfH };
+      return { gap: bottom, ax: vMaxY.x, ay: vMaxY.y, bx: vMaxY.x, by: halfH };
     };
 
     for (const c of spec.clearances ?? []) {

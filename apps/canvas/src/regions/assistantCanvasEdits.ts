@@ -221,6 +221,39 @@ function resolveBindings(raw: unknown, target: (value: unknown) => string) {
   );
 }
 
+type ResolvedDataBinding = { region: string; panel?: string; port: string };
+
+function resolveDataBindings(
+  raw: unknown,
+  target: (value: unknown) => string,
+  allowNull: true,
+): Record<string, ResolvedDataBinding | null>;
+function resolveDataBindings(
+  raw: unknown,
+  target: (value: unknown) => string,
+  allowNull?: false,
+): Record<string, ResolvedDataBinding>;
+function resolveDataBindings(
+  raw: unknown,
+  target: (value: unknown) => string,
+  allowNull = false,
+): Record<string, ResolvedDataBinding | null> {
+  return Object.fromEntries(
+    Object.entries(object(raw)).map(([port, entry]) => {
+      if (allowNull && entry === null) return [port, null];
+      const ref = object(entry);
+      return [
+        port,
+        {
+          region: target(ref.region),
+          ...(ref.panel === undefined ? {} : { panel: text(ref.panel) }),
+          port: text(ref.port),
+        },
+      ];
+    }),
+  );
+}
+
 function registerPortAliases(
   aliases: Map<string, string>,
   rawAlias: unknown,
@@ -508,7 +541,6 @@ export function editCanvas(
           "Expected a named row/stack group of 2–128 representations",
         );
       const members = edit.members.map((id) => representation(target(id)));
-      const known = knownObjects().ids;
       const { tools } = session.scene;
       const owners = new Set(
         members.map((id) =>
@@ -522,10 +554,8 @@ export function editCanvas(
         throw Error("Choose group members from one working scope.");
       if (
         new Set(members).size !== members.length ||
-        members.some(
-          (id) =>
-            !known.has(id) ||
-            session.scene.groups.some((group) => group.members.includes(id)),
+        members.some((id) =>
+          session.scene.groups.some((group) => group.members.includes(id)),
         )
       )
         throw Error(
@@ -734,30 +764,11 @@ export function editCanvas(
     } else if (operation === "addPythonModel") {
       const bindings =
         edit.bindings !== undefined
-          ? Object.fromEntries(
-              Object.entries(object(edit.bindings)).map(([port, ref]) => [
-                port,
-                target(ref),
-              ]),
-            )
+          ? resolveBindings(edit.bindings, target)
           : undefined;
       const dataBindings =
         edit.dataBindings !== undefined
-          ? Object.fromEntries(
-              Object.entries(object(edit.dataBindings)).map(([port, raw]) => {
-                const ref = object(raw);
-                return [
-                  port,
-                  {
-                    region: target(ref.region),
-                    ...(ref.panel === undefined
-                      ? {}
-                      : { panel: text(ref.panel) }),
-                    port: text(ref.port),
-                  },
-                ];
-              }),
-            )
+          ? resolveDataBindings(edit.dataBindings, target)
           : undefined;
       created = addPythonModel(session, {
         model: text(edit.model),
@@ -772,31 +783,11 @@ export function editCanvas(
     } else if (operation === "rebindPythonModel") {
       const bindings =
         edit.bindings !== undefined
-          ? Object.fromEntries(
-              Object.entries(object(edit.bindings)).map(([port, ref]) => [
-                port,
-                target(ref),
-              ]),
-            )
+          ? resolveBindings(edit.bindings, target)
           : undefined;
       const dataBindings =
         edit.dataBindings !== undefined
-          ? Object.fromEntries(
-              Object.entries(object(edit.dataBindings)).map(([port, raw]) => {
-                if (raw === null) return [port, null];
-                const ref = object(raw);
-                return [
-                  port,
-                  {
-                    region: target(ref.region),
-                    ...(ref.panel === undefined
-                      ? {}
-                      : { panel: text(ref.panel) }),
-                    port: text(ref.port),
-                  },
-                ];
-              }),
-            )
+          ? resolveDataBindings(edit.dataBindings, target, true)
           : undefined;
       rebindPythonModel(session, {
         region: target(edit.region),

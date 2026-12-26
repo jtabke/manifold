@@ -4,15 +4,10 @@
  * Projected Levenberg-Marquardt over reliability-shifted margins
  * `margin_k(x) - z_target * sigma_k(x) >= 0`, paired with deterministic Monte
  * Carlo verification over Manifold's compiled uncertainty engine. */
-import { unitLabel, type Quantity } from "../notebook/math.ts";
-import { compileDagKernel } from "./compiledKernel.ts";
+import { unitLabel } from "../notebook/math.ts";
 import type { Page } from "./document.ts";
 import { resolveSolverDecisionVariables } from "./quantityRoles.ts";
 import { responseQuantity } from "./responsePlot.ts";
-import {
-  compileSizingClosures,
-  convergeSizingClosures,
-} from "./sizingClosure.ts";
 import {
   createSeededRng,
   sampleStandardNormal,
@@ -20,6 +15,7 @@ import {
   solveLinearSystem,
 } from "./solverMath.ts";
 import { resolveSymbolReferenceStrict } from "./systemDslSymbols.ts";
+import { compileScalarEvaluator } from "./topologySynthesis.ts";
 import {
   createCompiledUncertaintyEngine,
   evaluateInputNoise,
@@ -30,7 +26,7 @@ import {
   type UncertaintyPropagationResult,
 } from "./uncertaintyCore.ts";
 import { createUnifiedEvaluator } from "./unifiedSystem.ts";
-import { project, worksheetProjection } from "./worksheetProjection.ts";
+import { project } from "./worksheetProjection.ts";
 
 // ============================================================================
 // Public RBDO Types
@@ -353,43 +349,7 @@ export function solveReliableDesign(
     | null = null;
   let objectiveBefore: number | undefined;
   if (objectiveId) {
-    const objId = objectiveId;
-    const objClosures = compileSizingClosures(page, p, sweptSet);
-    const objKernel =
-      engine.primaryKernel && engine.primaryKernel.regById.has(objId)
-        ? engine.primaryKernel
-        : compileDagKernel(page, [objId], [], sweptSet, p);
-    const objFallback = objKernel
-      ? null
-      : worksheetProjection.studySolver(page, [
-          objId,
-          ...sweptSet,
-          ...objClosures.map((c) => c.loop.targetId),
-        ]);
-    const objStmt = p.statements.get(objId);
-
-    evalObjective = (ov?: Readonly<Record<string, number>>): number => {
-      const map = ov ? { ...ov } : {};
-      if (objKernel) {
-        const res = objKernel.evaluate(map);
-        if (res.diverged) return NaN;
-        const v = objKernel.valueOf(objId);
-        return v !== undefined && Number.isFinite(v) ? v : NaN;
-      }
-      const qOverrides: Record<string, Quantity> = {};
-      for (const [id, val] of Object.entries(map)) {
-        const st = p.statements.get(id);
-        const q = responseQuantity(p, id);
-        if (st && q && Number.isFinite(val)) {
-          qOverrides[st.name] = { ...q, value: val };
-        }
-      }
-      const solved = objClosures.length
-        ? convergeSizingClosures(objClosures, qOverrides, objFallback!).result
-        : objFallback!(qOverrides);
-      const qVal = objStmt ? solved.values.get(objStmt.name) : undefined;
-      return qVal && Number.isFinite(qVal.value) ? qVal.value : NaN;
-    };
+    evalObjective = compileScalarEvaluator(page, p, objectiveId, sweptSet);
     objectiveBefore = evalObjective();
   }
 

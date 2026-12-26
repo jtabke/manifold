@@ -66,7 +66,6 @@ export function validateOptimizationResponse(
   revision: f.Revision,
 ) {
   if (revision.schema !== "canvas-model-response@1") return;
-  const same = (a: unknown, b: unknown) => sameJson(a, b);
   responseRequest(revision.body);
   const body = revision.body;
   const receipt = receipts.get(body.receipt);
@@ -82,7 +81,7 @@ export function validateOptimizationResponse(
       body.source.item === receipt.snapshot.origin.item &&
       body.source.selection.kind === "pin" &&
       body.source.selection.revision === receipt.snapshot.origin.revision &&
-      same(body.source.selector, receipt.snapshot.origin.selector),
+      sameJson(body.source.selector, receipt.snapshot.origin.selector),
     "Response source differs from optimization evidence",
   );
   const source = f.resolve(document, body.source);
@@ -98,7 +97,10 @@ export function validateOptimizationResponse(
   const capture = receipt.snapshot.input.body as unknown as OptimizationInput;
   const output = receipt.outcome.output.body as unknown as OptimizationOutput;
   f.assert(
-    same(body.capture, { ...capture.scalar, points: body.capture.points }) &&
+    sameJson(body.capture, {
+      ...capture.scalar,
+      points: body.capture.points,
+    }) &&
       body.target === capture.request.target &&
       body.current === capture.scalar.inputs[capture.scalar.x.port]!.value &&
       body.candidate === (output.candidate?.x ?? null),

@@ -120,6 +120,43 @@ export function findInverseLevers(
 
   const levers: InverseLever[] = [];
 
+  const solveBranch = (
+    title: string,
+    edit: Record<string, AssumptionEdit>,
+    onSolve: () => void,
+    inputOverride?: LiveRequest["inputs"],
+  ): LiveResult | undefined => {
+    try {
+      const branched = branchStudy(page, problem, request, title, edit, {});
+      const candProblem: EngineeringProblem = {
+        ...problem,
+        ...branched.settings,
+      };
+      const candSolve = createLiveSolver(
+        page,
+        candProblem,
+        branched.live.stress,
+      );
+      onSolve();
+      return candSolve({
+        ...branched.live,
+        ...(inputOverride
+          ? { inputs: { ...branched.live.inputs, ...inputOverride } }
+          : {}),
+        budget: Math.min(
+          evalBudget,
+          adaptiveCapacity(
+            candProblem.space,
+            branched.live.stress ? candProblem.stress : undefined,
+          ),
+        ),
+      });
+    } catch {
+      /* Skip invalid or out-of-domain branches. */
+      return undefined;
+    }
+  };
+
   // 1. In-space held variables: use the solver's own 1D constrained refinement
   // so interior feasible regions are found even when endpoints fail checks,
   // then bisect toward start to find the minimal move reaching the goal.
@@ -210,64 +247,37 @@ export function findInverseLevers(
               ? { low: branchValue(meta, target) }
               : { high: branchValue(meta, target) },
         };
-        try {
-          const branched = branchStudy(
-            page,
-            problem,
-            request,
-            problem.name + " · Expand " + meta.name,
-            edit,
-            {},
-          );
-          const candidateProblem: EngineeringProblem = {
-            ...problem,
-            ...branched.settings,
-          };
-          const candSolve = createLiveSolver(
-            page,
-            candidateProblem,
-            branched.live.stress,
-          );
-          remaining--;
-          const candLive: LiveRequest = {
-            ...branched.live,
-            inputs: { ...branched.live.inputs, [v.id]: target },
-            budget: Math.min(
-              evalBudget,
-              adaptiveCapacity(
-                candidateProblem.space,
-                branched.live.stress ? candidateProblem.stress : undefined,
-              ),
-            ),
-          };
-          const res = candSolve(candLive);
-          if (
-            isBetter(res) &&
-            (!best ||
-              (res.match && !best.result.match) ||
-              compareScore(
-                res.point.scores[goalIndex],
-                best.result.point.scores[goalIndex],
-              ) > 0)
-          ) {
-            levers.push({
-              id: v.id,
-              name: meta.name,
-              unit: meta.unit,
-              kind: "bound",
-              current: start,
-              proposed: target,
-              valueText: formatLeverValue(meta, target),
-              deltaText: formatLeverDelta(meta, start, target),
-              score: res.point.scores[goalIndex],
-              match: res.match,
-              pass: res.point.pass,
-              relativeStep: Math.abs(target - start) / span,
-              branchEdit: edit,
-            });
-          }
-        } catch {
-          /* Skip invalid or out-of-domain expansions. */
+        const res = solveBranch(
+          problem.name + " · Expand " + meta.name,
+          edit,
+          () => remaining--,
+          { [v.id]: target },
+        );
+        if (
+          res &&
+          isBetter(res) &&
+          (!best ||
+            (res.match && !best.result.match) ||
+            compareScore(
+              res.point.scores[goalIndex],
+              best.result.point.scores[goalIndex],
+            ) > 0)
+        ) {
+          levers.push({
+            id: v.id,
+            name: meta.name,
+            unit: meta.unit,
+            kind: "bound",
+            current: start,
+            proposed: target,
+            valueText: formatLeverValue(meta, target),
+            deltaText: formatLeverDelta(meta, start, target),
+            score: res.point.scores[goalIndex],
+            match: res.match,
+            pass: res.point.pass,
+            relativeStep: Math.abs(target - start) / span,
+            branchEdit: edit,
+          });
         }
       }
     }
@@ -314,54 +324,27 @@ export function findInverseLevers(
         const edit: Record<string, AssumptionEdit> = {
           [a.id]: { overrides },
         };
-        try {
-          const branched = branchStudy(
-            page,
-            problem,
-            request,
-            problem.name + " · " + a.name,
-            edit,
-            {},
-          );
-          const candProblem: EngineeringProblem = {
-            ...problem,
-            ...branched.settings,
-          };
-          const candSolve = createLiveSolver(
-            page,
-            candProblem,
-            branched.live.stress,
-          );
-          assumptionRemaining--;
-          const res = candSolve({
-            ...branched.live,
-            budget: Math.min(
-              evalBudget,
-              adaptiveCapacity(
-                candProblem.space,
-                branched.live.stress ? candProblem.stress : undefined,
-              ),
-            ),
-          });
-          if (!isBetter(res)) continue;
-          const proposed = pivot + shift;
-          if (
-            !bestCase ||
-            (res.match && !bestCase.result.match) ||
-            (res.match === bestCase.result.match &&
-              (res.match
-                ? Math.abs(factor) < Math.abs(bestCase.factor)
-                : compareScore(
-                    res.point.scores[goalIndex],
-                    bestCase.result.point.scores[goalIndex],
-                  ) > 0))
-          ) {
-            bestCase = { factor, proposed, result: res, edit };
-          }
-          if (bestCase?.result.match && Math.abs(factor) <= 0.15) break;
-        } catch {
-          /* Skip invalid perturbations (e.g. negative physical values). */
+        const res = solveBranch(
+          problem.name + " · " + a.name,
+          edit,
+          () => assumptionRemaining--,
+        );
+        if (!res || !isBetter(res)) continue;
+        const proposed = pivot + shift;
+        if (
+          !bestCase ||
+          (res.match && !bestCase.result.match) ||
+          (res.match === bestCase.result.match &&
+            (res.match
+              ? Math.abs(factor) < Math.abs(bestCase.factor)
+              : compareScore(
+                  res.point.scores[goalIndex],
+                  bestCase.result.point.scores[goalIndex],
+                ) > 0))
+        ) {
+          bestCase = { factor, proposed, result: res, edit };
         }
+        if (bestCase?.result.match && Math.abs(factor) <= 0.15) break;
       }
       if (bestCase) {
         levers.push({
@@ -403,50 +386,23 @@ export function findInverseLevers(
             high: branchValue(a, high),
           },
         };
-        try {
-          const branched = branchStudy(
-            page,
-            problem,
-            request,
-            problem.name + " · " + a.name,
-            edit,
-            {},
-          );
-          const candProblem: EngineeringProblem = {
-            ...problem,
-            ...branched.settings,
-          };
-          const candSolve = createLiveSolver(
-            page,
-            candProblem,
-            branched.live.stress,
-          );
-          assumptionRemaining--;
-          const res = candSolve({
-            ...branched.live,
-            inputs: { ...branched.live.inputs, [a.id]: proposed },
-            budget: Math.min(
-              evalBudget,
-              adaptiveCapacity(
-                candProblem.space,
-                branched.live.stress ? candProblem.stress : undefined,
-              ),
-            ),
-          });
-          if (!isBetter(res)) continue;
-          if (
-            !bestFixed ||
-            (res.match && !bestFixed.result.match) ||
-            (res.match === bestFixed.result.match &&
-              compareScore(
-                res.point.scores[goalIndex],
-                bestFixed.result.point.scores[goalIndex],
-              ) > 0)
-          ) {
-            bestFixed = { factor, proposed, result: res, edit };
-          }
-        } catch {
-          /* Skip invalid perturbations. */
+        const res = solveBranch(
+          problem.name + " · " + a.name,
+          edit,
+          () => assumptionRemaining--,
+          { [a.id]: proposed },
+        );
+        if (!res || !isBetter(res)) continue;
+        if (
+          !bestFixed ||
+          (res.match && !bestFixed.result.match) ||
+          (res.match === bestFixed.result.match &&
+            compareScore(
+              res.point.scores[goalIndex],
+              bestFixed.result.point.scores[goalIndex],
+            ) > 0)
+        ) {
+          bestFixed = { factor, proposed, result: res, edit };
         }
       }
       if (bestFixed) {

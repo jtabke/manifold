@@ -709,17 +709,16 @@ function summarizeMargins(
   };
 }
 
+type DebComparable = {
+  feasible: boolean;
+  violation: number;
+  signedObj: number;
+};
+
 /** Deb's feasibility-first comparison: true iff `a` is strictly better than `b`. */
-function isBetterCandidate(
-  a: SubproblemCandidate,
-  b: SubproblemCandidate,
-): boolean {
-  if (a.feasible && !b.feasible) return true;
-  if (!a.feasible && b.feasible) return false;
-  if (a.feasible && b.feasible) {
-    return a.signedObj < b.signedObj;
-  }
-  if (Math.abs(a.violation - b.violation) > 1e-12) {
+function isBetterDeb(a: DebComparable, b: DebComparable): boolean {
+  if (a.feasible !== b.feasible) return a.feasible;
+  if (!a.feasible && Math.abs(a.violation - b.violation) > 1e-12) {
     return a.violation < b.violation;
   }
   return a.signedObj < b.signedObj;
@@ -757,7 +756,7 @@ function solveTrustRegionSubproblem(
   const evaluate = (u: readonly number[]): SubproblemCandidate => {
     const clamped = projectBox(u);
     const cand = evalCorrected(clamped);
-    if (isBetterCandidate(cand, globalBest)) {
+    if (isBetterDeb(cand, globalBest)) {
       globalBest = cand;
     }
     return cand;
@@ -792,9 +791,7 @@ function solveTrustRegionSubproblem(
     seeds.push(evaluate(pt));
   }
 
-  seeds.sort((a, b) =>
-    isBetterCandidate(a, b) ? -1 : isBetterCandidate(b, a) ? 1 : 0,
-  );
+  seeds.sort((a, b) => (isBetterDeb(a, b) ? -1 : isBetterDeb(b, a) ? 1 : 0));
 
   // Pick up to 3 diverse starting points (always include best + distinct runners-up)
   const startPoints: SubproblemCandidate[] = [];
@@ -830,7 +827,7 @@ function solveTrustRegionSubproblem(
 
     for (let iter = 0; iter < maxIter; iter++) {
       simplex.sort((a, b) =>
-        isBetterCandidate(a, b) ? -1 : isBetterCandidate(b, a) ? 1 : 0,
+        isBetterDeb(a, b) ? -1 : isBetterDeb(b, a) ? 1 : 0,
       );
       const best = simplex[0]!;
       const worst = simplex[dim]!;
@@ -857,27 +854,25 @@ function solveTrustRegionSubproblem(
       }
       const reflected = evaluate(xr);
 
-      if (isBetterCandidate(reflected, best)) {
+      if (isBetterDeb(reflected, best)) {
         // Expansion
         const xe = new Array<number>(dim);
         for (let k = 0; k < dim; k++) {
           xe[k] = centroid[k]! + gamma * (reflected.u[k]! - centroid[k]!);
         }
         const expanded = evaluate(xe);
-        simplex[dim] = isBetterCandidate(expanded, reflected)
-          ? expanded
-          : reflected;
-      } else if (isBetterCandidate(reflected, secondWorst)) {
+        simplex[dim] = isBetterDeb(expanded, reflected) ? expanded : reflected;
+      } else if (isBetterDeb(reflected, secondWorst)) {
         simplex[dim] = reflected;
       } else {
         // Contraction (outside or inside)
-        const base = isBetterCandidate(reflected, worst) ? reflected : worst;
+        const base = isBetterDeb(reflected, worst) ? reflected : worst;
         const xc = new Array<number>(dim);
         for (let k = 0; k < dim; k++) {
           xc[k] = centroid[k]! + rho * (base.u[k]! - centroid[k]!);
         }
         const contracted = evaluate(xc);
-        if (isBetterCandidate(contracted, base)) {
+        if (isBetterDeb(contracted, base)) {
           simplex[dim] = contracted;
         } else {
           // Shrink toward best
@@ -916,7 +911,7 @@ function solveTrustRegionSubproblem(
       uPlus[i] = clamp(trial.u[i]! + stepI, lo[i]!, hi[i]!);
       if (Math.abs(uPlus[i]! - trial.u[i]!) > 1e-12) {
         const cPlus = evaluate(uPlus);
-        if (isBetterCandidate(cPlus, trial)) {
+        if (isBetterDeb(cPlus, trial)) {
           trial = cPlus;
           improved = true;
           continue;
@@ -927,7 +922,7 @@ function solveTrustRegionSubproblem(
       uMinus[i] = clamp(trial.u[i]! - stepI, lo[i]!, hi[i]!);
       if (Math.abs(uMinus[i]! - trial.u[i]!) > 1e-12) {
         const cMinus = evaluate(uMinus);
-        if (isBetterCandidate(cMinus, trial)) {
+        if (isBetterDeb(cMinus, trial)) {
           trial = cMinus;
           improved = true;
         }
@@ -945,7 +940,7 @@ function solveTrustRegionSubproblem(
         );
       }
       const cExtrap = evaluate(uExtrap);
-      current = isBetterCandidate(cExtrap, trial) ? cExtrap : trial;
+      current = isBetterDeb(cExtrap, trial) ? cExtrap : trial;
     } else {
       step *= 0.5;
     }
@@ -978,6 +973,7 @@ type ResolvedPageBridge = {
 
 async function createPageMultiFidelityBridge(
   request: PageMultiFidelityRequest,
+  bounds: readonly { min: number; max: number }[],
 ): Promise<ResolvedPageBridge> {
   const { page, objective, designInputs, l2Adapter } = request;
 
@@ -1032,7 +1028,7 @@ async function createPageMultiFidelityBridge(
   const initialVector: number[] = [];
   const sweptIds = new Set<string>();
 
-  for (const inp of designInputs) {
+  for (const [idx, inp] of designInputs.entries()) {
     const rid = resolveSymbolReferenceStrict(page, inp.id);
     const region = page.regions.find((r) => r.id === rid);
     if (!request.allowNonDecisionInputs) {
@@ -1046,19 +1042,7 @@ async function createPageMultiFidelityBridge(
         );
       }
     }
-    const lo = inp.min ?? region?.quantity?.low;
-    const hi = inp.max ?? region?.quantity?.high;
-    if (
-      lo === undefined ||
-      hi === undefined ||
-      !Number.isFinite(lo) ||
-      !Number.isFinite(hi) ||
-      lo >= hi
-    ) {
-      throw new Error(
-        `Design input "${inp.id}" must have finite bounds with min < max (explicit or stored in region.quantity).`,
-      );
-    }
+    const { min: lo, max: hi } = bounds[idx]!;
     inputRegionIds.push(rid);
     inputIdToRegion.set(inp.id, rid);
     sweptIds.add(rid);
@@ -1483,7 +1467,7 @@ export async function runMultiFidelityOptimization(
   let pageReceipts: ExternalComputeReceipt[] | undefined;
 
   if (request.page !== undefined) {
-    const bridge = await createPageMultiFidelityBridge(request);
+    const bridge = await createPageMultiFidelityBridge(request, bounds);
     initialX = bridge.initialVector;
     evalL0Raw = bridge.evalL0;
     evalL2Raw = bridge.evalL2;
@@ -1543,17 +1527,19 @@ export async function runMultiFidelityOptimization(
     ...l2C,
   });
 
-  const isBetterEvalPoint = (a: EvalPoint, b: EvalPoint): boolean => {
-    if (a.l2Feasible && !b.l2Feasible) return true;
-    if (!a.l2Feasible && b.l2Feasible) return false;
-    if (a.l2Feasible && b.l2Feasible) {
-      return sign * a.l2.objective < sign * b.l2.objective;
-    }
-    if (Math.abs(a.l2Violation - b.l2Violation) > 1e-12) {
-      return a.l2Violation < b.l2Violation;
-    }
-    return sign * a.l2.objective < sign * b.l2.objective;
-  };
+  const isBetterEvalPoint = (a: EvalPoint, b: EvalPoint): boolean =>
+    isBetterDeb(
+      {
+        feasible: a.l2Feasible,
+        violation: a.l2Violation,
+        signedObj: sign * a.l2.objective,
+      },
+      {
+        feasible: b.l2Feasible,
+        violation: b.l2Violation,
+        signedObj: sign * b.l2.objective,
+      },
+    );
 
   const samples: EvalPoint[] = [];
   const history: MultiFidelityIterationRecord[] = [];

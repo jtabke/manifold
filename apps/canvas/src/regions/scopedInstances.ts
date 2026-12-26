@@ -709,6 +709,35 @@ export function syncScopedInstances(
       const existingRegionIds = new Set(staged.state.regions.map((r) => r.id));
       const usedNames = collectUsedWorksheetNames(staged.state);
       const pendingDisplayUnits: { id: string; unit: string }[] = [];
+      const addTemplateRegion = (
+        kind: "input" | "equation",
+        symbol: string,
+        text: string,
+        displayUnit?: string,
+      ) => {
+        const scopedName = renameMap.get(symbol)!;
+        if (usedNames.has(scopedName)) {
+          throw Error(
+            `Cannot add template ${kind} "${scopedName}" to "${model.name}": symbol already exists.`,
+          );
+        }
+        usedNames.add(scopedName);
+        const id = staged.create(undefined, model.id);
+        const res = staged.write(id, text);
+        if (!res.ok) {
+          throw Error(
+            res.error ||
+              `Failed adding new ${kind} "${symbol}" on "${model.name}".`,
+          );
+        }
+        rows[symbol] = id;
+        existingRegionIds.add(id);
+        if (displayUnit) {
+          pendingDisplayUnits.push({ id, unit: displayUnit });
+        }
+        updatedRegions++;
+        instanceTouched = true;
+      };
 
       // 1. Sync inputs (preserving external bindings and user overrides when requested)
       for (const inp of template.inputs) {
@@ -745,29 +774,12 @@ export function syncScopedInstances(
           }
         } else {
           // Template added a brand-new input port
-          const scopedName = renameMap.get(inp.symbol)!;
-          if (usedNames.has(scopedName)) {
-            throw Error(
-              `Cannot add template input "${scopedName}" to "${model.name}": symbol already exists.`,
-            );
-          }
-          usedNames.add(scopedName);
-          const id = staged.create(undefined, model.id);
-          const text = rewriteTemplateEquation(inp.defaultText, renameMap, 3);
-          const res = staged.write(id, text);
-          if (!res.ok) {
-            throw Error(
-              res.error ||
-                `Failed adding new input "${inp.symbol}" on "${model.name}".`,
-            );
-          }
-          rows[inp.symbol] = id;
-          existingRegionIds.add(id);
-          if (inp.displayUnit) {
-            pendingDisplayUnits.push({ id, unit: inp.displayUnit });
-          }
-          updatedRegions++;
-          instanceTouched = true;
+          addTemplateRegion(
+            "input",
+            inp.symbol,
+            rewriteTemplateEquation(inp.defaultText, renameMap, 3),
+            inp.displayUnit,
+          );
         }
       }
 
@@ -797,28 +809,7 @@ export function syncScopedInstances(
           }
         } else {
           // Template added a brand-new internal equation
-          const scopedName = renameMap.get(eq.symbol)!;
-          if (usedNames.has(scopedName)) {
-            throw Error(
-              `Cannot add template equation "${scopedName}" to "${model.name}": symbol already exists.`,
-            );
-          }
-          usedNames.add(scopedName);
-          const id = staged.create(undefined, model.id);
-          const res = staged.write(id, desiredText);
-          if (!res.ok) {
-            throw Error(
-              res.error ||
-                `Failed adding new equation "${eq.symbol}" on "${model.name}".`,
-            );
-          }
-          rows[eq.symbol] = id;
-          existingRegionIds.add(id);
-          if (eq.displayUnit) {
-            pendingDisplayUnits.push({ id, unit: eq.displayUnit });
-          }
-          updatedRegions++;
-          instanceTouched = true;
+          addTemplateRegion("equation", eq.symbol, desiredText, eq.displayUnit);
         }
       }
 

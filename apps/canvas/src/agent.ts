@@ -11,9 +11,13 @@ import {
   resolveConservationNetworkRefs,
   type ConservationNetworkSpec,
   type ExportDslOptions,
+  type ExternalComputeL2Constraint,
   type HeadlessWorkspace,
   type ModelSource,
+  type MultiFidelityDesignInput,
+  type MultiFidelityGoal,
   type QuantitySpecEdit,
+  type RbfKernelKind,
   type SubsystemTemplate,
   type SubsystemVariant,
   type UnifiedStudyRequest,
@@ -62,11 +66,13 @@ import {
   resolveDiscoveryView,
   resolveProblemLimits,
 } from "./regions/designSpaceEdits.ts";
+import type { Quantity } from "./notebook/math.ts";
 import {
   functionsForVersion,
   scientificConstants,
   scientificUnits,
 } from "./notebook/scientific.ts";
+import { isQuantityValue } from "./regions/solverMath.ts";
 
 export const AGENT_PROTOCOL_VERSION = 1;
 const string = { type: "string", minLength: 1 };
@@ -611,14 +617,91 @@ function buildFullAgentCapabilities() {
   });
 }
 
+function buildCompactAgentCapabilities(
+  full: ReturnType<typeof buildFullAgentCapabilities>,
+) {
+  return freeze({
+    protocolVersion: full.protocolVersion,
+    stability: full.stability,
+    view: "compact" as const,
+    commands: full.commands,
+    execution: full.execution,
+    validation: full.validation,
+    aliases: full.aliases,
+    operations: Object.keys(operations).map((name) => ({
+      name,
+      required: [...required[name as keyof typeof required]],
+    })),
+    topics: Object.entries(CAPABILITY_TOPIC_SUMMARIES).map(
+      ([name, summary]) => ({ name, summary }),
+    ),
+    drillDown: {
+      topic: "capabilities --topic <topic>",
+      operation: "capabilities --operation <operation>",
+      full: "capabilities",
+    },
+  });
+}
+
+export type FullAgentCapabilities = ReturnType<
+  typeof buildFullAgentCapabilities
+>;
+export type CompactAgentCapabilities = ReturnType<
+  typeof buildCompactAgentCapabilities
+>;
+export type TopicAgentCapabilities = {
+  readonly protocolVersion: number;
+  readonly view: "topic";
+  readonly topic: string;
+  readonly summary: string;
+  readonly details: unknown;
+};
+export type OperationAgentCapabilities = {
+  readonly protocolVersion: number;
+  readonly view: "operation";
+  readonly operation: string;
+  readonly required: readonly string[];
+  readonly schema:
+    | FullAgentCapabilities["editSchema"]["properties"]["edits"]["items"]["oneOf"][number]
+    | undefined;
+};
+export type AgentCapabilitiesResult =
+  | FullAgentCapabilities
+  | CompactAgentCapabilities
+  | TopicAgentCapabilities
+  | OperationAgentCapabilities;
+
 /** Progressive capability discovery.
  * - Default (no args): full backward-compatible JSON contract.
  * - `{ compact: true }`: ~3.5 KB summary index of commands, operations, and topics.
  * - `{ topic }`: focused documentation & schemas for one capability topic.
  * - `{ operation }`: full JSON schema for a single edit operation. */
+export function agentCapabilities(options?: {
+  compact?: false;
+  topic?: undefined;
+  operation?: undefined;
+}): FullAgentCapabilities;
+export function agentCapabilities(options: {
+  compact: true;
+  topic?: undefined;
+  operation?: undefined;
+}): CompactAgentCapabilities;
+export function agentCapabilities(options: {
+  topic: string;
+  compact?: false;
+  operation?: undefined;
+}): TopicAgentCapabilities;
+export function agentCapabilities(options: {
+  operation: string;
+  compact?: false;
+  topic?: undefined;
+}): OperationAgentCapabilities;
 export function agentCapabilities(
   options?: AgentCapabilitiesOptions,
-): ReturnType<typeof buildFullAgentCapabilities> {
+): AgentCapabilitiesResult;
+export function agentCapabilities(
+  options?: AgentCapabilitiesOptions,
+): AgentCapabilitiesResult {
   const full = buildFullAgentCapabilities();
   if (!options) return full;
   const { compact, topic, operation } = options;
@@ -634,27 +717,7 @@ export function agentCapabilities(
     );
   }
   if (compact) {
-    return freeze({
-      protocolVersion: full.protocolVersion,
-      stability: full.stability,
-      view: "compact" as const,
-      commands: full.commands,
-      execution: full.execution,
-      validation: full.validation,
-      aliases: full.aliases,
-      operations: Object.keys(operations).map((name) => ({
-        name,
-        required: [...required[name as keyof typeof required]],
-      })),
-      topics: Object.entries(CAPABILITY_TOPIC_SUMMARIES).map(
-        ([name, summary]) => ({ name, summary }),
-      ),
-      drillDown: {
-        topic: "capabilities --topic <topic>",
-        operation: "capabilities --operation <operation>",
-        full: "capabilities",
-      },
-    }) as unknown as ReturnType<typeof buildFullAgentCapabilities>;
+    return buildCompactAgentCapabilities(full);
   }
   if (topic) {
     if (!Object.hasOwn(CAPABILITY_TOPIC_SUMMARIES, topic)) {
@@ -710,7 +773,7 @@ export function agentCapabilities(
       topic,
       summary: CAPABILITY_TOPIC_SUMMARIES[topic],
       details: topicPayload[topic],
-    }) as unknown as ReturnType<typeof buildFullAgentCapabilities>;
+    });
   }
   if (operation) {
     if (!Object.hasOwn(operations, operation)) {
@@ -727,7 +790,7 @@ export function agentCapabilities(
       operation,
       required: [...required[operation as keyof typeof required]],
       schema: opSchema,
-    }) as unknown as ReturnType<typeof buildFullAgentCapabilities>;
+    });
   }
   return full;
 }
@@ -829,67 +892,52 @@ function validateSubsystemTemplate(raw: unknown): SubsystemTemplate {
     invalid("Subsystem template description must be up to 500 characters");
   if (!Array.isArray(t.inputs) || !Array.isArray(t.equations))
     invalid("Subsystem template requires inputs and equations arrays");
-  const inputs = t.inputs.map((item) => {
-    const inp = record(item);
-    keys(inp, ["symbol", "defaultText", "displayUnit", "label"]);
-    if (typeof inp.symbol !== "string" || !inp.symbol.trim())
-      invalid("Template input requires a symbol");
+  const validateTemplateEntry = (
+    item: unknown,
+    kind: "input" | "equation",
+    textKey: "defaultText" | "text",
+  ) => {
+    const entry = record(item);
+    keys(entry, ["symbol", textKey, "displayUnit", "label"]);
+    if (typeof entry.symbol !== "string" || !entry.symbol.trim())
+      invalid(`Template ${kind} requires a symbol`);
+    const body = entry[textKey];
+    if (typeof body !== "string" || !body.trim() || body.length > 5000)
+      invalid(`Template ${kind} requires non-empty ${textKey}`);
     if (
-      typeof inp.defaultText !== "string" ||
-      !inp.defaultText.trim() ||
-      inp.defaultText.length > 5000
+      entry.displayUnit !== undefined &&
+      (typeof entry.displayUnit !== "string" ||
+        !entry.displayUnit.trim() ||
+        entry.displayUnit.length > 60)
     )
-      invalid("Template input requires non-empty defaultText");
+      invalid(`Template ${kind} displayUnit must be 1–60 characters`);
     if (
-      inp.displayUnit !== undefined &&
-      (typeof inp.displayUnit !== "string" ||
-        !inp.displayUnit.trim() ||
-        inp.displayUnit.length > 60)
+      entry.label !== undefined &&
+      (typeof entry.label !== "string" ||
+        !entry.label.trim() ||
+        entry.label.length > 80)
     )
-      invalid("Template input displayUnit must be 1–60 characters");
-    if (
-      inp.label !== undefined &&
-      (typeof inp.label !== "string" ||
-        !inp.label.trim() ||
-        inp.label.length > 80)
-    )
-      invalid("Template input label must be 1–80 characters");
+      invalid(`Template ${kind} label must be 1–80 characters`);
     return {
-      symbol: inp.symbol,
-      defaultText: inp.defaultText,
-      ...(inp.displayUnit !== undefined
-        ? { displayUnit: inp.displayUnit as string }
+      symbol: entry.symbol,
+      body,
+      ...(entry.displayUnit !== undefined
+        ? { displayUnit: entry.displayUnit }
         : {}),
-      ...(inp.label !== undefined ? { label: inp.label as string } : {}),
+      ...(entry.label !== undefined ? { label: entry.label } : {}),
     };
+  };
+  const inputs = t.inputs.map((item) => {
+    const { body, ...rest } = validateTemplateEntry(
+      item,
+      "input",
+      "defaultText",
+    );
+    return { ...rest, defaultText: body };
   });
   const equations = t.equations.map((item) => {
-    const eq = record(item);
-    keys(eq, ["symbol", "text", "displayUnit", "label"]);
-    if (typeof eq.symbol !== "string" || !eq.symbol.trim())
-      invalid("Template equation requires a symbol");
-    if (typeof eq.text !== "string" || !eq.text.trim() || eq.text.length > 5000)
-      invalid("Template equation requires non-empty text");
-    if (
-      eq.displayUnit !== undefined &&
-      (typeof eq.displayUnit !== "string" ||
-        !eq.displayUnit.trim() ||
-        eq.displayUnit.length > 60)
-    )
-      invalid("Template equation displayUnit must be 1–60 characters");
-    if (
-      eq.label !== undefined &&
-      (typeof eq.label !== "string" || !eq.label.trim() || eq.label.length > 80)
-    )
-      invalid("Template equation label must be 1–80 characters");
-    return {
-      symbol: eq.symbol,
-      text: eq.text,
-      ...(eq.displayUnit !== undefined
-        ? { displayUnit: eq.displayUnit as string }
-        : {}),
-      ...(eq.label !== undefined ? { label: eq.label as string } : {}),
-    };
+    const { body, ...rest } = validateTemplateEntry(item, "equation", "text");
+    return { ...rest, text: body };
   });
   if (
     !Array.isArray(t.outputs) ||
@@ -957,6 +1005,30 @@ export function editWorkspace(
         );
       if (value.startsWith("@")) return editor.resolveSymbolStrict(value);
       return value;
+    };
+    const resolveBindings = (raw: unknown) =>
+      raw === undefined
+        ? {}
+        : {
+            bindings: Object.fromEntries(
+              Object.entries(raw as Record<string, string>).map(
+                ([port, source]) => [port, target(source)],
+              ),
+            ),
+          };
+    const registerPortAliases = (
+      alias: unknown,
+      placed: {
+        inputs: Readonly<Record<string, string>>;
+        outputs: Readonly<Record<string, string>>;
+      },
+    ) => {
+      // Creation aliases cannot contain dots, so port paths never shadow
+      // another creation, even if an input is also an output.
+      if (!alias) return;
+      for (const kind of ["inputs", "outputs"] as const)
+        for (const [port, id] of Object.entries(placed[kind]))
+          aliases[`${alias}.${kind}.${port}`] = id;
     };
     for (const raw of batch.edits as unknown[]) {
       const edit = record(raw);
@@ -1272,21 +1344,10 @@ export function editWorkspace(
             revision: edit.revision as string,
             prefix: edit.prefix as string,
             ...(at && { at }),
-            ...(edit.bindings !== undefined && {
-              bindings: Object.fromEntries(
-                Object.entries(edit.bindings as Record<string, string>).map(
-                  ([port, source]) => [port, target(source)],
-                ),
-              ),
-            }),
+            ...resolveBindings(edit.bindings),
           });
           created = placed.id;
-          // Creation aliases cannot contain dots, so port paths never shadow
-          // another creation, even if an input is also an output.
-          if (edit.as)
-            for (const kind of ["inputs", "outputs"] as const)
-              for (const [port, id] of Object.entries(placed[kind]))
-                aliases[`${edit.as}.${kind}.${port}`] = id;
+          registerPortAliases(edit.as, placed);
           break;
         }
         case "createModel":
@@ -1367,13 +1428,7 @@ export function editWorkspace(
             {
               prefix: edit.prefix as string,
               ...(edit.name !== undefined ? { name: edit.name as string } : {}),
-              ...(edit.bindings !== undefined && {
-                bindings: Object.fromEntries(
-                  Object.entries(edit.bindings as Record<string, string>).map(
-                    ([port, source]) => [port, target(source)],
-                  ),
-                ),
-              }),
+              ...resolveBindings(edit.bindings),
               ...(at && { at }),
               ...(edit.folded !== undefined
                 ? { folded: edit.folded as boolean }
@@ -1381,10 +1436,7 @@ export function editWorkspace(
             },
           );
           created = placed.modelId;
-          if (edit.as)
-            for (const kind of ["inputs", "outputs"] as const)
-              for (const [port, id] of Object.entries(placed[kind]))
-                aliases[`${edit.as}.${kind}.${port}`] = id;
+          registerPortAliases(edit.as, placed);
           break;
         }
         case "syncScopedInstances":
@@ -1944,16 +1996,280 @@ export function validateWorkspace(workspace: HeadlessWorkspace) {
   });
 }
 
+function requireNonEmptyString(value: unknown, field: string): string {
+  if (typeof value !== "string" || !value.trim())
+    invalid(`Expected non-empty string for ${field}`);
+  return value;
+}
+
+function validateMultiFidelityRequest(
+  request: unknown,
+): WorkspaceMultiFidelityRequest {
+  try {
+    json(request);
+  } catch {
+    invalid("Expected a plain JSON multi-fidelity request with finite numbers");
+  }
+  const rec = record(request);
+  keys(rec, [
+    "objective",
+    "designInputs",
+    "goal",
+    "maxL2Evaluations",
+    "initialAnchorPoints",
+    "kernel",
+    "includeGeometry",
+    "includeTransient",
+    "allScenarios",
+    "allowNonDecisionInputs",
+    "l2Adapter",
+  ]);
+  const objective = requireNonEmptyString(rec.objective, "objective");
+  if (!Array.isArray(rec.designInputs) || rec.designInputs.length === 0)
+    invalid("Expected a non-empty designInputs array");
+  const designInputs: MultiFidelityDesignInput[] = rec.designInputs.map(
+    (item) => {
+      const inp = record(item);
+      keys(inp, ["id", "min", "max", "initial"]);
+      const id = requireNonEmptyString(inp.id, "designInputs[].id");
+      for (const bound of ["min", "max", "initial"] as const) {
+        const val = inp[bound];
+        if (
+          val !== undefined &&
+          (typeof val !== "number" || !Number.isFinite(val))
+        )
+          invalid(`Expected finite number for designInputs[].${bound}`);
+      }
+      return {
+        id,
+        ...(inp.min !== undefined ? { min: inp.min as number } : {}),
+        ...(inp.max !== undefined ? { max: inp.max as number } : {}),
+        ...(inp.initial !== undefined
+          ? { initial: inp.initial as number }
+          : {}),
+      };
+    },
+  );
+  let goal: MultiFidelityGoal | undefined;
+  if (rec.goal !== undefined) {
+    if (rec.goal !== "minimize" && rec.goal !== "maximize")
+      invalid('Expected goal to be "minimize" or "maximize"');
+    goal = rec.goal;
+  }
+  let maxL2Evaluations: number | undefined;
+  if (rec.maxL2Evaluations !== undefined) {
+    if (
+      typeof rec.maxL2Evaluations !== "number" ||
+      !Number.isSafeInteger(rec.maxL2Evaluations) ||
+      rec.maxL2Evaluations < 1
+    )
+      invalid("Expected maxL2Evaluations to be a positive integer");
+    maxL2Evaluations = rec.maxL2Evaluations;
+  }
+  let initialAnchorPoints: number | undefined;
+  if (rec.initialAnchorPoints !== undefined) {
+    if (
+      typeof rec.initialAnchorPoints !== "number" ||
+      !Number.isSafeInteger(rec.initialAnchorPoints) ||
+      rec.initialAnchorPoints < 0
+    )
+      invalid("Expected initialAnchorPoints to be a non-negative integer");
+    initialAnchorPoints = rec.initialAnchorPoints;
+  }
+  let kernel: RbfKernelKind | undefined;
+  if (rec.kernel !== undefined) {
+    if (rec.kernel !== "multiquadric" && rec.kernel !== "tps")
+      invalid('Expected kernel to be "multiquadric" or "tps"');
+    kernel = rec.kernel;
+  }
+  for (const flag of [
+    "includeGeometry",
+    "includeTransient",
+    "allScenarios",
+    "allowNonDecisionInputs",
+  ] as const) {
+    if (rec[flag] !== undefined && typeof rec[flag] !== "boolean")
+      invalid(`Expected boolean for ${flag}`);
+  }
+
+  const l2 = record(rec.l2Adapter);
+  keys(l2, [
+    "adapterId",
+    "adapterVersion",
+    "inputMap",
+    "outputPort",
+    "options",
+    "constraints",
+    "allowExecution",
+    "timeoutMs",
+    "transport",
+  ]);
+  const adapterId = requireNonEmptyString(l2.adapterId, "l2Adapter.adapterId");
+  const outputPort = requireNonEmptyString(
+    l2.outputPort,
+    "l2Adapter.outputPort",
+  );
+  const adapterVersion =
+    l2.adapterVersion !== undefined
+      ? requireNonEmptyString(l2.adapterVersion, "l2Adapter.adapterVersion")
+      : undefined;
+  if (l2.allowExecution !== undefined && typeof l2.allowExecution !== "boolean")
+    invalid("Expected boolean for l2Adapter.allowExecution");
+  let timeoutMs: number | undefined;
+  if (l2.timeoutMs !== undefined) {
+    if (
+      typeof l2.timeoutMs !== "number" ||
+      !Number.isFinite(l2.timeoutMs) ||
+      l2.timeoutMs <= 0
+    )
+      invalid("Expected positive finite number for l2Adapter.timeoutMs");
+    timeoutMs = l2.timeoutMs;
+  }
+  let transport: "auto" | "builtin-ts" | "python" | undefined;
+  if (l2.transport !== undefined) {
+    if (
+      l2.transport !== "auto" &&
+      l2.transport !== "builtin-ts" &&
+      l2.transport !== "python"
+    )
+      invalid(
+        'Expected l2Adapter.transport to be "auto", "builtin-ts", or "python"',
+      );
+    transport = l2.transport;
+  }
+  const options = l2.options !== undefined ? record(l2.options) : undefined;
+
+  const rawInputMap = record(l2.inputMap);
+  const inputMap: Record<
+    string,
+    string | Quantity | number | readonly number[]
+  > = {};
+  for (const [port, val] of Object.entries(rawInputMap)) {
+    if (!port.trim()) invalid("l2Adapter.inputMap keys must be non-empty");
+    if (typeof val === "string") {
+      if (!val.trim())
+        invalid(`l2Adapter.inputMap["${port}"] string must be non-empty`);
+      inputMap[port] = val;
+    } else if (typeof val === "number") {
+      if (!Number.isFinite(val))
+        invalid(`l2Adapter.inputMap["${port}"] number must be finite`);
+      inputMap[port] = val;
+    } else if (Array.isArray(val)) {
+      if (
+        val.length === 0 ||
+        val.some((n) => typeof n !== "number" || !Number.isFinite(n))
+      )
+        invalid(
+          `l2Adapter.inputMap["${port}"] vector must be a non-empty array of finite numbers`,
+        );
+      inputMap[port] = val as readonly number[];
+    } else if (isQuantityValue(val)) {
+      keys(val as Record<string, unknown>, ["value", "dimension", "absolute"]);
+      if (
+        !Number.isFinite(val.value) ||
+        val.dimension.some(
+          (d) => typeof d !== "number" || !Number.isFinite(d),
+        ) ||
+        (val.absolute !== undefined && typeof val.absolute !== "boolean")
+      )
+        invalid(`l2Adapter.inputMap["${port}"] contains invalid Quantity`);
+      inputMap[port] = val;
+    } else {
+      invalid(
+        `l2Adapter.inputMap["${port}"] must be a symbol ref, finite number, numeric vector, or Quantity`,
+      );
+    }
+  }
+
+  let constraints: ExternalComputeL2Constraint[] | undefined;
+  if (l2.constraints !== undefined) {
+    if (!Array.isArray(l2.constraints))
+      invalid("Expected l2Adapter.constraints to be an array");
+    constraints = l2.constraints.map((item) => {
+      const c = record(item);
+      keys(c, ["outputPort", "relation", "bound", "l0ConstraintId", "label"]);
+      const cPort = requireNonEmptyString(
+        c.outputPort,
+        "l2Adapter.constraints[].outputPort",
+      );
+      if (c.relation !== "<=" && c.relation !== ">=")
+        invalid('Expected l2Adapter.constraints[].relation to be "<=" or ">="');
+      let bound: number | string;
+      if (typeof c.bound === "number") {
+        if (!Number.isFinite(c.bound))
+          invalid("Expected finite number for l2Adapter.constraints[].bound");
+        bound = c.bound;
+      } else if (typeof c.bound === "string" && c.bound.trim()) {
+        bound = c.bound;
+      } else {
+        invalid(
+          "Expected finite number or non-empty symbol ref for l2Adapter.constraints[].bound",
+        );
+      }
+      const l0ConstraintId =
+        c.l0ConstraintId !== undefined
+          ? requireNonEmptyString(
+              c.l0ConstraintId,
+              "l2Adapter.constraints[].l0ConstraintId",
+            )
+          : undefined;
+      const label =
+        c.label !== undefined
+          ? requireNonEmptyString(c.label, "l2Adapter.constraints[].label")
+          : undefined;
+      return {
+        outputPort: cPort,
+        relation: c.relation,
+        bound,
+        ...(l0ConstraintId !== undefined ? { l0ConstraintId } : {}),
+        ...(label !== undefined ? { label } : {}),
+      };
+    });
+  }
+
+  return {
+    objective,
+    designInputs,
+    ...(goal !== undefined ? { goal } : {}),
+    ...(maxL2Evaluations !== undefined ? { maxL2Evaluations } : {}),
+    ...(initialAnchorPoints !== undefined ? { initialAnchorPoints } : {}),
+    ...(kernel !== undefined ? { kernel } : {}),
+    ...(rec.includeGeometry !== undefined
+      ? { includeGeometry: rec.includeGeometry as boolean }
+      : {}),
+    ...(rec.includeTransient !== undefined
+      ? { includeTransient: rec.includeTransient as boolean }
+      : {}),
+    ...(rec.allScenarios !== undefined
+      ? { allScenarios: rec.allScenarios as boolean }
+      : {}),
+    ...(rec.allowNonDecisionInputs !== undefined
+      ? { allowNonDecisionInputs: rec.allowNonDecisionInputs as boolean }
+      : {}),
+    l2Adapter: {
+      adapterId,
+      ...(adapterVersion !== undefined ? { adapterVersion } : {}),
+      inputMap,
+      outputPort,
+      ...(options !== undefined ? { options } : {}),
+      ...(constraints !== undefined ? { constraints } : {}),
+      ...(l2.allowExecution !== undefined
+        ? { allowExecution: l2.allowExecution as boolean }
+        : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(transport !== undefined ? { transport } : {}),
+    },
+  };
+}
+
 /** Run Trust-Region RBF multi-fidelity optimization (L0 worksheet + L2 external adapter).
  * Strictly requires `request.l2Adapter.allowExecution === true`. */
 export async function optimizeMultiFidelityWorkspace(
   workspace: HeadlessWorkspace,
   request: unknown,
 ) {
-  const rec = record(request);
-  const res = await workspace.optimizeMultiFidelity(
-    rec as unknown as WorkspaceMultiFidelityRequest,
-  );
+  const validated = validateMultiFidelityRequest(request);
+  const res = await workspace.optimizeMultiFidelity(validated);
   return freeze({
     protocolVersion: AGENT_PROTOCOL_VERSION,
     documentId: workspace.read().id,

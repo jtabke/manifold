@@ -452,6 +452,15 @@ function inspectExplorationQuery(
   );
 }
 
+function createPaginator(offset: number, limit: number) {
+  const portion = <T>(values: readonly T[]) => portionOf(values, offset, limit);
+  const pageRows = <T extends { rows: unknown[] }>(matrix: T) => {
+    const { items, pagination } = portion(matrix.rows);
+    return { ...matrix, rows: items, pagination };
+  };
+  return { portion, pageRows };
+}
+
 function inspectCandidatesQuery(
   page: Page,
   raw: unknown,
@@ -459,11 +468,7 @@ function inspectCandidatesQuery(
   offset: number,
   limit: number,
 ) {
-  const portion = <T>(values: readonly T[]) => portionOf(values, offset, limit);
-  const pageRows = <T extends { rows: unknown[] }>(matrix: T) => {
-    const { items, pagination } = portion(matrix.rows);
-    return { ...matrix, rows: items, pagination };
-  };
+  const { portion, pageRows } = createPaginator(offset, limit);
   const request = object(raw);
   fields(request, [
     "ids",
@@ -1013,12 +1018,8 @@ export function summarizeCanvas(
     throw Error("Use an offset ≥0 and a limit of 1–100 objects");
   const offset = rawOffset;
   const limit = rawLimit;
-  const portion = <T>(values: readonly T[]) => portionOf(values, offset, limit);
+  const { portion, pageRows } = createPaginator(offset, limit);
   const pagination = (total: number) => paginationOf(offset, limit, total);
-  const pageRows = <T extends { rows: unknown[] }>(matrix: T) => {
-    const { items, pagination } = portion(matrix.rows);
-    return { ...matrix, rows: items, pagination };
-  };
 
   const goal = Object.hasOwn(options, "goal")
     ? inspectGoal(session.state, options.goal, offset, limit)

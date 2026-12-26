@@ -237,8 +237,6 @@ export const DSL_IDENT_RE = /^[A-Za-z][A-Za-z0-9_-]{0,79}$/;
 export const SYMBOL_REF_RE = /^@?[A-Za-z_][A-Za-z0-9_.-]{0,160}$/;
 const AT_SYMBOL_REF_RE = /^@[A-Za-z_][A-Za-z0-9_.-]{0,160}$/;
 const EXTERNAL_ADAPTER_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const EXTERNAL_PORT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const EXTERNAL_OPT_KEY_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
 const RATE_KEYWORDS = new Set(["scale", "decay", "eq", "step", "clamp"]);
 
 const BLUEPRINT_REF_FIELDS: Record<
@@ -2537,7 +2535,7 @@ export function parseExternalBlock(
         : /^out\s+([A-Za-z0-9][A-Za-z0-9._-]{0,63})\s*->\s*(@?[A-Za-z_][A-Za-z0-9_.-]{0,160})$/;
       const m = trimmed.match(pattern);
       const kind = isIn ? "input" : "output";
-      if (!m || !EXTERNAL_PORT_RE.test(m[1])) {
+      if (!m) {
         ctx.fail(
           `Invalid external ${kind} binding "${trimmed}". Expected: ${isIn ? "in <port> = @sym" : "out <port> -> @sym"}.`,
           lineNo,
@@ -2570,7 +2568,7 @@ export function parseExternalBlock(
       const m = trimmed.match(
         /^data_in\s+([A-Za-z0-9][A-Za-z0-9._-]{0,63})\s*=\s*([A-Za-z][A-Za-z0-9_-]{0,79})\.([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/,
       );
-      if (!m || !EXTERNAL_PORT_RE.test(m[1]) || !EXTERNAL_PORT_RE.test(m[3])) {
+      if (!m) {
         ctx.fail(
           `Invalid external data binding "${trimmed}". Expected: data_in <port> = <externalId>.<upstreamPort>.`,
           lineNo,
@@ -2594,7 +2592,7 @@ export function parseExternalBlock(
       const m = trimmed.match(
         /^opt\s+([A-Za-z_][A-Za-z0-9_.-]{0,63})\s*=\s*([\s\S]+)$/,
       );
-      if (!m || !EXTERNAL_OPT_KEY_RE.test(m[1])) {
+      if (!m) {
         ctx.fail(
           `Invalid external option "${trimmed}". Expected: opt <key> = <JSON literal>.`,
           lineNo,

@@ -76,8 +76,6 @@ export type OptimizationOutput = {
   evaluations: number | null;
   iterations: number | null;
 };
-const json = (v: unknown) => v as f.Json;
-const same = (a: unknown, b: unknown) => sameJson(a, b);
 const finite = (v: unknown, max = 1e12): v is number =>
   typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max;
 export function backendIdentity(v: unknown): asserts v is Backend {
@@ -222,9 +220,13 @@ export function createModelOptimizations(
     });
     f.assert(
       r.version === OPTIMIZER_VERSION &&
-        same(r.program, lowerOptimization(input.scalar)) &&
+        sameJson(r.program, lowerOptimization(input.scalar)) &&
         r.program_sha256 === programDigest(r.program) &&
-        same(r.limits, { evaluations: 500, iterations: 200, wall_ms: 5000 }) &&
+        sameJson(r.limits, {
+          evaluations: 500,
+          iterations: 200,
+          wall_ms: 5000,
+        }) &&
         r.bounds[0] === input.scalar.low &&
         r.bounds[1] === input.scalar.high,
       "Numeric program or limits differ from captured scalar model",
@@ -275,7 +277,7 @@ export function createModelOptimizations(
       limits: r.limits,
     }))
       f.assert(
-        same(output[key], value),
+        sameJson(output[key], value),
         "Optimization result differs from captured " + key,
       );
     f.assert(
@@ -309,7 +311,7 @@ export function createModelOptimizations(
       );
     if (out.success)
       f.assert(
-        same(out.backend, r.backend) &&
+        sameJson(out.backend, r.backend) &&
           out.evaluations !== null &&
           out.evaluations >= 2 &&
           out.iterations !== null &&
@@ -372,7 +374,8 @@ export function createModelOptimizations(
           "Captured scalar target residual exceeds tolerance",
         );
     }
-    return json(output);
+    f.json(output);
+    return output;
   }
   const schema: f.Schema = {
     id: MODEL_OPTIMIZATION,
@@ -388,7 +391,7 @@ export function createModelOptimizations(
     assets: () => [],
     project(body, selector, resources, revision, reader) {
       optimizationRequest(body);
-      if (!same(selector, f.wholeSelector))
+      if (!sameJson(selector, f.wholeSelector))
         return {
           status: "unsupported",
           reason: "Inspect the whole optimization",
@@ -398,14 +401,6 @@ export function createModelOptimizations(
           status: "unavailable",
           reason: "Run explicitly to review the optional numerical runtime",
         };
-      const instance = reader.read(body.instance);
-      if (instance.status !== "resolved") return instance;
-      f.modelInstance(instance.projection.value);
-      const definition = reader.readFrom(
-        instance.projection,
-        instance.projection.value.model,
-      );
-      if (definition.status !== "resolved") return definition;
       // The selected revision schema is checked at authoring; lowering also rejects every unreviewed method.
       const sweepBody = {
         instance: body.instance,
@@ -416,8 +411,9 @@ export function createModelOptimizations(
         high: body.high,
         points: 2,
       };
+      f.json(sweepBody);
       const projected = analyses.schema.project!(
-        json(sweepBody),
+        sweepBody,
         selector,
         resources,
         revision,
@@ -448,11 +444,12 @@ export function createModelOptimizations(
         },
       };
       validateInput(input);
+      f.json(input);
       return {
         type: "typed-request@1",
         value: {
           method: optimizationMethodRef,
-          input: { schema: "canvas-optimization-input@1", body: json(input) },
+          input: { schema: "canvas-optimization-input@1", body: input },
           output: "canvas-optimization-output@1",
         },
       };

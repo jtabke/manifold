@@ -33,18 +33,22 @@ const bases = ["kg", "m", "s", "K", "A", "mol", "cd", "rad"] as const;
 const indices = bases.map((name) =>
   math.unit(1, name).dimensions.findIndex((n) => n === 1),
 );
-const scalarDimension: Dimension = Object.freeze<Dimension>([0, 0, 0, 0]);
-const radDimension: Dimension = Object.freeze<Dimension>([
+export const scalarDimension: Dimension = Object.freeze<Dimension>([
+  0, 0, 0, 0,
+]);
+export const radDimension: Dimension = Object.freeze<Dimension>([
   0, 0, 0, 0, 0, 0, 0, 1,
 ]);
-const ohmDimension: Dimension = Object.freeze<Dimension>([1, 2, -3, 0, -2]);
-const inductanceDimension: Dimension = Object.freeze<Dimension>([
+export const ohmDimension: Dimension = Object.freeze<Dimension>([
+  1, 2, -3, 0, -2,
+]);
+export const inductanceDimension: Dimension = Object.freeze<Dimension>([
   1, 2, -2, 0, -2,
 ]);
-const capacitanceDimension: Dimension = Object.freeze<Dimension>([
+export const capacitanceDimension: Dimension = Object.freeze<Dimension>([
   -1, -2, 4, 0, 2,
 ]);
-const hzDimension: Dimension = Object.freeze<Dimension>([0, 0, -1, 0]);
+export const hzDimension: Dimension = Object.freeze<Dimension>([0, 0, -1, 0]);
 export const scientificUnits = new Set([
   "W",
   "kW",
@@ -203,6 +207,20 @@ function normalizeDimension(raw: number[]): Dimension {
     if (Math.abs(raw[i]!) < 1e-12) raw[i] = 0;
   while (raw.length > 4 && raw[raw.length - 1] === 0) raw.pop();
   return [raw[0] ?? 0, raw[1] ?? 0, raw[2] ?? 0, raw[3] ?? 0, ...raw.slice(4)];
+}
+function addDimensions(
+  a: Dimension,
+  b: Dimension,
+  sign: 1 | -1 = 1,
+): Dimension {
+  const dim = new Array<number>(8);
+  for (let i = 0; i < 8; i++) dim[i] = (a[i] ?? 0) + sign * (b[i] ?? 0);
+  return normalizeDimension(dim);
+}
+function scaleDimension(a: Dimension, factor: number, divisor = 1): Dimension {
+  const dim = new Array<number>(8);
+  for (let i = 0; i < 8; i++) dim[i] = ((a[i] ?? 0) * factor) / divisor;
+  return normalizeDimension(dim);
 }
 function sameDimensions(a: Dimension, b: Dimension): boolean {
   for (let i = 0; i < 8; i++)
@@ -411,13 +429,10 @@ export function scientificBinary(
   if (op === "*" || op === "/") {
     if (op === "/" && b.value === 0) throw Error("Division by zero.");
     const value = finite(op === "*" ? a.value * b.value : a.value / b.value);
-    const dim = new Array<number>(8);
-    for (let i = 0; i < 8; i++)
-      dim[i] =
-        op === "*"
-          ? (a.dimension[i] ?? 0) + (b.dimension[i] ?? 0)
-          : (a.dimension[i] ?? 0) - (b.dimension[i] ?? 0);
-    return { value, dimension: normalizeDimension(dim) };
+    return {
+      value,
+      dimension: addDimensions(a.dimension, b.dimension, op === "*" ? 1 : -1),
+    };
   }
   if (op === "^") {
     if (!isDimensionless(b.dimension) || Math.abs(b.value) > 12)
@@ -426,9 +441,7 @@ export function scientificBinary(
     const value = finite(realPower(a.value, exp));
     if (isDimensionless(a.dimension) || exp === 0)
       return { value, dimension: scalarDimension };
-    const dim = new Array<number>(8);
-    for (let i = 0; i < 8; i++) dim[i] = (a.dimension[i] ?? 0) * exp;
-    return { value, dimension: normalizeDimension(dim) };
+    return { value, dimension: scaleDimension(a.dimension, exp) };
   }
   throw Error("Unsupported arithmetic operation.");
 }
@@ -447,9 +460,7 @@ export function scientificScalarCall(
     const value = finite(Math.cbrt(argument.value));
     if (isDimensionless(argument.dimension))
       return { value, dimension: scalarDimension };
-    const dim = new Array<number>(8);
-    for (let i = 0; i < 8; i++) dim[i] = (argument.dimension[i] ?? 0) / 3;
-    return { value, dimension: normalizeDimension(dim) };
+    return { value, dimension: scaleDimension(argument.dimension, 1, 3) };
   }
   if (!isDimensionless(argument.dimension))
     throw Error(`${name} needs a dimensionless argument.`);
@@ -599,11 +610,6 @@ export function scientificCall(
     return q.value;
   };
   if (version === 3 && Object.hasOwn(v3ComplexVectorFunctions, name)) {
-    const addDimensions = (a: Dimension, b: Dimension): Dimension => {
-      const dim = new Array<number>(8);
-      for (let i = 0; i < 8; i++) dim[i] = (a[i] ?? 0) + (b[i] ?? 0);
-      return normalizeDimension(dim);
-    };
     if (name === "z_mag" || name === "norm2") {
       const [a, b] = args;
       if (!sameDimensions(a.dimension, b.dimension))
@@ -841,9 +847,7 @@ export function scientificCall(
     const value = finite(Math.sqrt(a.value));
     if (isDimensionless(a.dimension))
       return { value, dimension: scalarDimension };
-    const dim = new Array<number>(8);
-    for (let i = 0; i < 8; i++) dim[i] = (a.dimension[i] ?? 0) / 2;
-    return { value, dimension: normalizeDimension(dim) };
+    return { value, dimension: scaleDimension(a.dimension, 1, 2) };
   }
   if (name === "sin" || name === "cos" || name === "tan") {
     const a = args[0];

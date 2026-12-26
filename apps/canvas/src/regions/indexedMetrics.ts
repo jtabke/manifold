@@ -11,7 +11,6 @@ import {
 
 export {
   indexedMetricOps,
-  indexedMetricSchema,
   type IndexedMetric,
   type IndexedMetricResult,
 } from "./indexedMetricSchema.ts";

@@ -429,7 +429,11 @@ export type {
 } from "./headlessAuthoring.ts";
 import type { ArtifactExecutor } from "./regions/artifactComputations.ts";
 import { MODEL_OUTPUT_REQUEST } from "./regions/modelResults.ts";
-import { HeadlessError, headlessOperation } from "./headlessErrors.ts";
+import {
+  HeadlessError,
+  headlessOperation,
+  type HeadlessErrorCode,
+} from "./headlessErrors.ts";
 export { HeadlessError, type HeadlessErrorCode } from "./headlessErrors.ts";
 
 export type {
@@ -669,31 +673,25 @@ function host(session: RegionSession, ownsSession = true) {
             state.failure = error;
           };
           const baseEdits = createHeadlessEdits(staged, txGuard, onFailure);
+          const run = <R>(fn: () => R, defaultCode?: HeadlessErrorCode): R => {
+            try {
+              txGuard();
+              return headlessOperation("resolveSymbol", fn, defaultCode);
+            } catch (error) {
+              onFailure(error);
+              throw error;
+            }
+          };
           const edits: HeadlessTransactionEdits = Object.freeze({
             ...baseEdits,
             resolveSymbol(ref: string): string | null {
-              try {
-                txGuard();
-                return headlessOperation("resolveSymbol", () =>
-                  resolveSymbolReference(staged.state, ref),
-                );
-              } catch (error) {
-                onFailure(error);
-                throw error;
-              }
+              return run(() => resolveSymbolReference(staged.state, ref));
             },
             resolveSymbolStrict(ref: string): string {
-              try {
-                txGuard();
-                return headlessOperation(
-                  "resolveSymbol",
-                  () => resolveSymbolReferenceStrict(staged.state, ref),
-                  "INVALID_INPUT",
-                );
-              } catch (error) {
-                onFailure(error);
-                throw error;
-              }
+              return run(
+                () => resolveSymbolReferenceStrict(staged.state, ref),
+                "INVALID_INPUT",
+              );
             },
           });
           registerSession(edits, staged);

@@ -129,6 +129,97 @@ function parseNumOrRef(
   return { num: n };
 }
 
+type TwoPortBranchConfig = {
+  paramKw: string;
+  paramLabel: string;
+  initLabel?: string;
+  build: (
+    id: string,
+    ports: [ConservationPortSpec, ConservationPortSpec],
+    parsed: { num?: number; ref?: string },
+    initVal?: number,
+  ) => ConservationComponentSpec;
+};
+
+const TWO_PORT_COMPONENTS: Record<string, TwoPortBranchConfig> = {
+  resistor: {
+    paramKw: "R",
+    paramLabel: "resistance",
+    build: (id, ports, parsed) => ({
+      id,
+      kind: "resistor",
+      ports,
+      ...(parsed.num !== undefined ? { resistance: parsed.num } : {}),
+      ...(parsed.ref !== undefined ? { resistanceId: parsed.ref } : {}),
+    }),
+  },
+  capacitor: {
+    paramKw: "C",
+    paramLabel: "capacitance",
+    initLabel: "initial delta effort",
+    build: (id, ports, parsed, initVal) => ({
+      id,
+      kind: "capacitor",
+      ports,
+      ...(parsed.num !== undefined ? { capacitance: parsed.num } : {}),
+      ...(parsed.ref !== undefined ? { capacitanceId: parsed.ref } : {}),
+      ...(initVal !== undefined ? { initialDeltaEffort: initVal } : {}),
+    }),
+  },
+  inductor: {
+    paramKw: "L",
+    paramLabel: "inductance",
+    initLabel: "initial flow",
+    build: (id, ports, parsed, initVal) => ({
+      id,
+      kind: "inductor",
+      ports,
+      ...(parsed.num !== undefined ? { inductance: parsed.num } : {}),
+      ...(parsed.ref !== undefined ? { inductanceId: parsed.ref } : {}),
+      ...(initVal !== undefined ? { initialFlow: initVal } : {}),
+    }),
+  },
+};
+
+/** Parse a `resistor`, `capacitor`, or `inductor` two-port component line. */
+function parseTwoPortComponent(
+  kw: string,
+  cfg: TwoPortBranchConfig,
+  tokens: { kind: "word" | "string"; value: string }[],
+  lineNo: number,
+  sourceLine: string,
+  ctx: DomainParserContext,
+): ConservationComponentSpec {
+  const cid = tokens[1]?.value ?? "";
+  const p0 = parsePortToken(tokens[2]?.value ?? "", lineNo, sourceLine, ctx);
+  const p1 = parsePortToken(tokens[3]?.value ?? "", lineNo, sourceLine, ctx);
+  if (tokens[4]?.value !== cfg.paramKw) {
+    ctx.fail(
+      `Expected "${cfg.paramKw} <num|@sym>" in ${kw}.`,
+      lineNo,
+      sourceLine,
+    );
+  }
+  const parsed = parseNumOrRef(
+    tokens[5]?.value,
+    cfg.paramLabel,
+    lineNo,
+    sourceLine,
+    ctx,
+  );
+  let initVal: number | undefined;
+  if (cfg.initLabel && tokens[6]?.value === "init") {
+    initVal = parseFiniteNum(
+      tokens[7]?.value,
+      cfg.initLabel,
+      lineNo,
+      sourceLine,
+      ctx,
+    );
+  }
+  return cfg.build(cid, [p0, p1], parsed, initVal);
+}
+
 /** Parse a `network <id> "<name>" { ... }` block into a `DslNetwork` AST node. */
 export function parseNetworkBlock(
   ctx: DomainParserContext,
@@ -280,127 +371,13 @@ export function parseNetworkBlock(
       continue;
     }
 
-    if (kw === "resistor") {
-      const cid = tokens[1]?.value;
-      const p0 = parsePortToken(
-        tokens[2]?.value ?? "",
-        lineNo,
-        sourceLine,
-        ctx,
+    const twoPortCfg = Object.hasOwn(TWO_PORT_COMPONENTS, kw)
+      ? TWO_PORT_COMPONENTS[kw]
+      : undefined;
+    if (twoPortCfg) {
+      components.push(
+        parseTwoPortComponent(kw, twoPortCfg, tokens, lineNo, sourceLine, ctx),
       );
-      const p1 = parsePortToken(
-        tokens[3]?.value ?? "",
-        lineNo,
-        sourceLine,
-        ctx,
-      );
-      if (tokens[4]?.value !== "R") {
-        ctx.fail('Expected "R <num|@sym>" in resistor.', lineNo, sourceLine);
-      }
-      const parsed = parseNumOrRef(
-        tokens[5]?.value,
-        "resistance",
-        lineNo,
-        sourceLine,
-        ctx,
-      );
-      components.push({
-        id: cid,
-        kind: "resistor",
-        ports: [p0, p1],
-        ...(parsed.num !== undefined ? { resistance: parsed.num } : {}),
-        ...(parsed.ref !== undefined ? { resistanceId: parsed.ref } : {}),
-      });
-      continue;
-    }
-
-    if (kw === "capacitor") {
-      const cid = tokens[1]?.value;
-      const p0 = parsePortToken(
-        tokens[2]?.value ?? "",
-        lineNo,
-        sourceLine,
-        ctx,
-      );
-      const p1 = parsePortToken(
-        tokens[3]?.value ?? "",
-        lineNo,
-        sourceLine,
-        ctx,
-      );
-      if (tokens[4]?.value !== "C") {
-        ctx.fail('Expected "C <num|@sym>" in capacitor.', lineNo, sourceLine);
-      }
-      const parsed = parseNumOrRef(
-        tokens[5]?.value,
-        "capacitance",
-        lineNo,
-        sourceLine,
-        ctx,
-      );
-      let initialDeltaEffort: number | undefined;
-      if (tokens[6]?.value === "init") {
-        initialDeltaEffort = parseFiniteNum(
-          tokens[7]?.value,
-          "initial delta effort",
-          lineNo,
-          sourceLine,
-          ctx,
-        );
-      }
-      components.push({
-        id: cid,
-        kind: "capacitor",
-        ports: [p0, p1],
-        ...(parsed.num !== undefined ? { capacitance: parsed.num } : {}),
-        ...(parsed.ref !== undefined ? { capacitanceId: parsed.ref } : {}),
-        ...(initialDeltaEffort !== undefined ? { initialDeltaEffort } : {}),
-      });
-      continue;
-    }
-
-    if (kw === "inductor") {
-      const cid = tokens[1]?.value;
-      const p0 = parsePortToken(
-        tokens[2]?.value ?? "",
-        lineNo,
-        sourceLine,
-        ctx,
-      );
-      const p1 = parsePortToken(
-        tokens[3]?.value ?? "",
-        lineNo,
-        sourceLine,
-        ctx,
-      );
-      if (tokens[4]?.value !== "L") {
-        ctx.fail('Expected "L <num|@sym>" in inductor.', lineNo, sourceLine);
-      }
-      const parsed = parseNumOrRef(
-        tokens[5]?.value,
-        "inductance",
-        lineNo,
-        sourceLine,
-        ctx,
-      );
-      let initialFlow: number | undefined;
-      if (tokens[6]?.value === "init") {
-        initialFlow = parseFiniteNum(
-          tokens[7]?.value,
-          "initial flow",
-          lineNo,
-          sourceLine,
-          ctx,
-        );
-      }
-      components.push({
-        id: cid,
-        kind: "inductor",
-        ports: [p0, p1],
-        ...(parsed.num !== undefined ? { inductance: parsed.num } : {}),
-        ...(parsed.ref !== undefined ? { inductanceId: parsed.ref } : {}),
-        ...(initialFlow !== undefined ? { initialFlow } : {}),
-      });
       continue;
     }
 

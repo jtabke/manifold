@@ -901,7 +901,7 @@ export function assimilateBenchTelemetry(
   const observations: ResolvedObservation[] = pendingObs.map((o) => ({
     inputs: o.inputs,
     observed: o.observed,
-    sigma: o.sigma ?? (fallbackSigma > 0 ? fallbackSigma : 1),
+    sigma: o.sigma ?? fallbackSigma,
   }));
 
   const m = observations.length;

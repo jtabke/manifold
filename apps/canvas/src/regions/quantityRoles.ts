@@ -74,98 +74,57 @@ export function isQuantityProvenance(
   return typeof value === "string" && PROVENANCE_SET.has(value);
 }
 
-/** Structural validator used by workspace validation and external boundary parsers. */
-export function isValidQuantitySpec(value: unknown): value is QuantitySpec {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const obj = value as Record<string, unknown>;
-  for (const key of Object.keys(obj)) {
-    if (!SPEC_KEYS.has(key)) return false;
+function parseQuantitySpec(
+  value: unknown,
+): { ok: true; spec: QuantitySpec } | { ok: false; error: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {
+      ok: false,
+      error: "Quantity metadata must be an object or null.",
+    };
   }
-  if (obj.role !== undefined && !isQuantityRole(obj.role)) return false;
-  if (
-    obj.low !== undefined &&
-    (typeof obj.low !== "number" || !Number.isFinite(obj.low))
-  ) {
-    return false;
-  }
-  if (
-    obj.high !== undefined &&
-    (typeof obj.high !== "number" || !Number.isFinite(obj.high))
-  ) {
-    return false;
-  }
-  if (
-    obj.low !== undefined &&
-    obj.high !== undefined &&
-    (obj.low as number) > (obj.high as number)
-  ) {
-    return false;
-  }
-  if (
-    obj.changeCost !== undefined &&
-    (typeof obj.changeCost !== "number" ||
-      !Number.isFinite(obj.changeCost) ||
-      obj.changeCost < MIN_CHANGE_COST ||
-      obj.changeCost > MAX_CHANGE_COST)
-  ) {
-    return false;
-  }
-  if (obj.provenance !== undefined && !isQuantityProvenance(obj.provenance)) {
-    return false;
-  }
-  if (
-    obj.sourceNote !== undefined &&
-    (typeof obj.sourceNote !== "string" ||
-      !obj.sourceNote.trim() ||
-      obj.sourceNote.length > 160 ||
-      /[\x00-\x1f\x7f]/.test(obj.sourceNote))
-  ) {
-    return false;
-  }
-  return true;
-}
-
-/** Validate and strip undefined keys; returns `undefined` if all metadata fields are cleared. */
-export function normalizeQuantitySpec(
-  spec: QuantitySpec | null | undefined,
-): QuantitySpec | undefined {
-  if (spec === null || spec === undefined) return undefined;
-  if (typeof spec !== "object" || Array.isArray(spec)) {
-    throw Error("Quantity metadata must be an object or null.");
-  }
-  const raw = spec as Record<string, unknown>;
+  const raw = value as Record<string, unknown>;
   for (const key of Object.keys(raw)) {
     if (!SPEC_KEYS.has(key)) {
-      throw Error(
-        `Unknown quantity metadata field "${key}". Expected role, low, high, changeCost, provenance, or sourceNote.`,
-      );
+      return {
+        ok: false,
+        error: `Unknown quantity metadata field "${key}". Expected role, low, high, changeCost, provenance, or sourceNote.`,
+      };
     }
   }
   const out: QuantitySpec = {};
   if (raw.role !== undefined) {
     if (!isQuantityRole(raw.role)) {
-      throw Error(
-        `Invalid quantity role "${String(raw.role)}". Choose one of: ${QUANTITY_ROLES.join(", ")}.`,
-      );
+      return {
+        ok: false,
+        error: `Invalid quantity role "${String(raw.role)}". Choose one of: ${QUANTITY_ROLES.join(", ")}.`,
+      };
     }
     out.role = raw.role;
   }
   if (raw.low !== undefined) {
     if (typeof raw.low !== "number" || !Number.isFinite(raw.low)) {
-      throw Error("Quantity lower bound must be a finite number.");
+      return {
+        ok: false,
+        error: "Quantity lower bound must be a finite number.",
+      };
     }
     out.low = Object.is(raw.low, -0) ? 0 : raw.low;
   }
   if (raw.high !== undefined) {
     if (typeof raw.high !== "number" || !Number.isFinite(raw.high)) {
-      throw Error("Quantity upper bound must be a finite number.");
+      return {
+        ok: false,
+        error: "Quantity upper bound must be a finite number.",
+      };
     }
     out.high = Object.is(raw.high, -0) ? 0 : raw.high;
   }
   if (out.low !== undefined && out.high !== undefined && out.low > out.high) {
-    throw Error(
-      `Quantity lower bound (${out.low}) cannot exceed upper bound (${out.high}).`,
-    );
+    return {
+      ok: false,
+      error: `Quantity lower bound (${out.low}) cannot exceed upper bound (${out.high}).`,
+    };
   }
   if (raw.changeCost !== undefined) {
     if (
@@ -174,17 +133,19 @@ export function normalizeQuantitySpec(
       raw.changeCost < MIN_CHANGE_COST ||
       raw.changeCost > MAX_CHANGE_COST
     ) {
-      throw Error(
-        `Quantity changeCost must be a finite number between ${MIN_CHANGE_COST} and ${MAX_CHANGE_COST}.`,
-      );
+      return {
+        ok: false,
+        error: `Quantity changeCost must be a finite number between ${MIN_CHANGE_COST} and ${MAX_CHANGE_COST}.`,
+      };
     }
     out.changeCost = raw.changeCost;
   }
   if (raw.provenance !== undefined) {
     if (!isQuantityProvenance(raw.provenance)) {
-      throw Error(
-        `Invalid quantity provenance "${String(raw.provenance)}". Choose one of: ${QUANTITY_PROVENANCES.join(", ")}.`,
-      );
+      return {
+        ok: false,
+        error: `Invalid quantity provenance "${String(raw.provenance)}". Choose one of: ${QUANTITY_PROVENANCES.join(", ")}.`,
+      };
     }
     out.provenance = raw.provenance;
   }
@@ -195,11 +156,29 @@ export function normalizeQuantitySpec(
       raw.sourceNote.length > 160 ||
       /[\x00-\x1f\x7f]/.test(raw.sourceNote)
     ) {
-      throw Error("Quantity sourceNote must be text of 1–160 characters.");
+      return {
+        ok: false,
+        error: "Quantity sourceNote must be text of 1–160 characters.",
+      };
     }
     out.sourceNote = raw.sourceNote.trim();
   }
-  return Object.keys(out).length > 0 ? out : undefined;
+  return { ok: true, spec: out };
+}
+
+/** Structural validator used by workspace validation and external boundary parsers. */
+export function isValidQuantitySpec(value: unknown): value is QuantitySpec {
+  return parseQuantitySpec(value).ok;
+}
+
+/** Validate and strip undefined keys; returns `undefined` if all metadata fields are cleared. */
+export function normalizeQuantitySpec(
+  spec: QuantitySpec | null | undefined,
+): QuantitySpec | undefined {
+  if (spec === null || spec === undefined) return undefined;
+  const parsed = parseQuantitySpec(spec);
+  if (!parsed.ok) throw Error(parsed.error);
+  return Object.keys(parsed.spec).length > 0 ? parsed.spec : undefined;
 }
 
 export function quantityRoleLabel(role: QuantityRole | undefined): string {
@@ -261,23 +240,6 @@ export function regionByIdMap(page: Page): Map<string, Region> {
   return new Map(page.regions.map((r) => [r.id, r]));
 }
 
-/** Check if an input ID may be varied by solvers under the document's quantity roles. */
-export function canSolverVaryInput(
-  page: Page,
-  p: Projection,
-  id: string,
-  options?: {
-    cornerOverrides?: ReadonlySet<string>;
-    allowNonDecisionInputs?: boolean;
-  },
-): boolean {
-  if (!canVaryInput(page, p, id)) return false;
-  if (options?.allowNonDecisionInputs) return true;
-  const region = page.regions.find((r) => r.id === id);
-  const role = effectiveQuantityRole(region, options?.cornerOverrides);
-  return isRoleSolverAdjustable(role);
-}
-
 export type ResolvedBounds = {
   lo: number;
   hi: number;
@@ -303,20 +265,14 @@ export function resolveQuantityBounds(
   }
   const qLow = region?.quantity?.low;
   const qHigh = region?.quantity?.high;
-  if (qLow !== undefined || qHigh !== undefined) {
-    const lo =
-      qLow !== undefined
-        ? qLow
-        : qHigh !== undefined
-          ? Math.min(defaultLo, qHigh)
-          : defaultLo;
-    const hi =
-      qHigh !== undefined
-        ? qHigh
-        : qLow !== undefined
-          ? Math.max(defaultHi, qLow)
-          : defaultHi;
-    return { lo, hi, source: "quantity" };
+  if (qLow !== undefined && qHigh !== undefined) {
+    return { lo: qLow, hi: qHigh, source: "quantity" };
+  }
+  if (qLow !== undefined) {
+    return { lo: qLow, hi: Math.max(defaultHi, qLow), source: "quantity" };
+  }
+  if (qHigh !== undefined) {
+    return { lo: Math.min(defaultLo, qHigh), hi: qHigh, source: "quantity" };
   }
   return { lo: defaultLo, hi: defaultHi, source: "scale" };
 }

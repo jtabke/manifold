@@ -687,6 +687,53 @@ export type ScopedBlockResult = {
   members: string[];
 };
 
+/** Validate a scoped prefix, verify no worksheet symbol collisions, and build the rename map. */
+function resolveScopedRenameMap(
+  page: Page,
+  requestedPrefix: string | undefined,
+  fallbackBase: string,
+  sourceNames: readonly string[],
+  baseOf: (sym: string) => string,
+  prefixKind: "block" | "instance",
+): { prefix: string; renameMap: Map<string, string> } {
+  const baseNames = sourceNames.map(baseOf);
+  const prefix = requestedPrefix?.trim()
+    ? requestedPrefix.trim()
+    : suggestScopedPrefix(page, fallbackBase, baseNames);
+  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(prefix)) {
+    throw Error(
+      `Start the ${prefixKind} prefix with a letter and use letters, numbers, or underscores.`,
+    );
+  }
+  const used = collectUsedNames(page);
+  for (const sym of baseNames) {
+    if (used.has(`${prefix}_${sym}`)) {
+      throw Error(
+        `Symbol "${prefix}_${sym}" already exists on the worksheet. Choose another prefix.`,
+      );
+    }
+  }
+  const renameMap = new Map<string, string>(
+    sourceNames.map((sym, i) => [sym, `${prefix}_${baseNames[i]}`]),
+  );
+  return { prefix, renameMap };
+}
+
+/** Project the updated page and fail fast if any newly created block member has an error. */
+function validateScopedMembers(
+  page: Page,
+  members: readonly string[],
+  label: string,
+): void {
+  const after = project(page);
+  for (const id of members) {
+    const err = after.errors.get(id);
+    if (err) {
+      throw Error(`${label} failed validation: ${err}`);
+    }
+  }
+}
+
 /** Instantiate a Starter Physics Library template as a locally scoped,
  * folded NestedModel with collision-free prefixed equations and variants. */
 export function planInstantiatePhysicsBlock(
@@ -703,25 +750,13 @@ export function planInstantiatePhysicsBlock(
     ...template.inputs.map((i) => i.symbol),
     ...template.equations.map((e) => e.symbol),
   ];
-  const prefix = req.prefix?.trim()
-    ? req.prefix.trim()
-    : suggestScopedPrefix(page, template.defaultPrefix, allLocal);
-  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(prefix)) {
-    throw Error(
-      "Start the block prefix with a letter and use letters, numbers, or underscores.",
-    );
-  }
-  const used = collectUsedNames(page);
-  for (const sym of allLocal) {
-    if (used.has(`${prefix}_${sym}`)) {
-      throw Error(
-        `Symbol "${prefix}_${sym}" already exists on the worksheet. Choose another prefix.`,
-      );
-    }
-  }
-
-  const renameMap = new Map<string, string>(
-    allLocal.map((sym) => [sym, `${prefix}_${sym}`]),
+  const { prefix, renameMap } = resolveScopedRenameMap(
+    page,
+    req.prefix,
+    template.defaultPrefix,
+    allLocal,
+    (sym) => sym,
+    "block",
   );
   const before = project(page);
   const edit = new PageEdit(page);
@@ -832,13 +867,7 @@ export function planInstantiatePhysicsBlock(
   nextPage.models = [...(nextPage.models ?? []), model];
   nextPage.layout[modelId] = anchor;
 
-  const after = project(nextPage);
-  for (const id of members) {
-    const err = after.errors.get(id);
-    if (err) {
-      throw Error(`Block "${modelName}" failed validation: ${err}`);
-    }
-  }
+  validateScopedMembers(nextPage, members, `Block "${modelName}"`);
 
   return {
     page: nextPage,
@@ -927,26 +956,13 @@ export function planDuplicateScopedModel(
   const allLocalNames = [
     ...new Set([...localSymbols, ...externalAliasSymbols]),
   ];
-  const baseNamesForCollision = allLocalNames.map(baseOf);
-  const prefix = req.prefix?.trim()
-    ? req.prefix.trim()
-    : suggestScopedPrefix(page, sourceModel.name, baseNamesForCollision);
-  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(prefix)) {
-    throw Error(
-      "Start the instance prefix with a letter and use letters, numbers, or underscores.",
-    );
-  }
-  const used = collectUsedNames(page);
-  for (const sym of baseNamesForCollision) {
-    if (used.has(`${prefix}_${sym}`)) {
-      throw Error(
-        `Symbol "${prefix}_${sym}" already exists on the worksheet. Choose another prefix.`,
-      );
-    }
-  }
-
-  const renameMap = new Map<string, string>(
-    allLocalNames.map((sym) => [sym, `${prefix}_${baseOf(sym)}`]),
+  const { prefix, renameMap } = resolveScopedRenameMap(
+    page,
+    req.prefix,
+    sourceModel.name,
+    allLocalNames,
+    baseOf,
+    "instance",
   );
 
   const edit = new PageEdit(page);
@@ -1077,13 +1093,7 @@ export function planDuplicateScopedModel(
   nextPage.models = [...(nextPage.models ?? []), clonedModel];
   nextPage.layout[modelId] = anchor;
 
-  const after = project(nextPage);
-  for (const id of members) {
-    const err = after.errors.get(id);
-    if (err) {
-      throw Error(`Duplicated block "${modelName}" failed validation: ${err}`);
-    }
-  }
+  validateScopedMembers(nextPage, members, `Duplicated block "${modelName}"`);
 
   return {
     page: nextPage,
@@ -1096,10 +1106,7 @@ export function planDuplicateScopedModel(
   };
 }
 
-/** Smart non-overlapping spatial Auto-Tidy layout across 3 clean engineering zones:
- * Zone 1 (x=40): Inputs, Gates & Constants
- * Zone 2 (x=640): Folded Subsystem Blocks (grouped by dependency depth)
- * Zone 3 (right of subsystems): Live Search Maps, Crossovers, Decision Matrices & Missions */
+/** Arrange loose regions, folded subsystem blocks, and LiveView cards into non-overlapping columns. */
 export function planAutoTidyCanvas(page: Page): {
   page: Page;
   movedCount: number;
@@ -1125,19 +1132,11 @@ export function planAutoTidyCanvas(page: Page): {
     }
   };
 
-  // Semantic 4-Zone Engineering Studio Auto-Tidy:
-  // Col 1 (x=40): Inputs & Constants | Col 2 (x=390): Derived Equations & Gates
-  // Below Col 1-2: CSV Catalogs & Bench Data (2-up) | Right (x=1055): Subsystems & Live Cards
   const isInputRegion = (r: Region): boolean => {
     if (r.data || r.liveView) return false;
     try {
       const st = parse(r.text, r.id, r.mathVersion ?? 1);
-      return (
-        !!st &&
-        !("comparison" in st) &&
-        !st.anonymous &&
-        references(st.expression).length === 0
-      );
+      return !st.anonymous && references(st.expression).length === 0;
     } catch {
       return false;
     }

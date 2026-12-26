@@ -285,6 +285,39 @@ function toleranceUnitScale(rawUnit: string): number | null {
   }
 }
 
+type ToleranceQualifier =
+  | "1sigma"
+  | "3sigma"
+  | "normal"
+  | "uniform"
+  | "interval"
+  | null;
+
+/** Convert a scalar tolerance magnitude and optional distribution qualifier into `(sigma, halfWidth, distribution)`. */
+function resolveToleranceMoments(
+  scalar: number,
+  qualifier: ToleranceQualifier,
+): {
+  sigma: number;
+  halfWidth: number;
+  distribution: InputUncertaintyDistribution;
+} {
+  if (qualifier === "1sigma" || qualifier === "normal") {
+    return { sigma: scalar, halfWidth: 3 * scalar, distribution: "normal" };
+  }
+  if (qualifier === "3sigma") {
+    return { sigma: scalar / 3, halfWidth: scalar, distribution: "normal" };
+  }
+  if (qualifier === "interval") {
+    return { sigma: scalar, halfWidth: scalar, distribution: "interval" };
+  }
+  return {
+    sigma: scalar / SQRT_3,
+    halfWidth: scalar,
+    distribution: "uniform",
+  };
+}
+
 /** Parse inline engineering tolerance annotations such as:
  *   - `"10 mOhm +- 5%"`
  *   - `"10 mOhm ± 5%"`
@@ -313,13 +346,7 @@ export function parseToleranceAnnotation(
   let tail = match[3].trim();
 
   // Extract optional trailing qualifier such as `(1σ)`, `(3σ)`, `(normal)`, `(uniform)`, `(interval)`
-  let qualifier:
-    | "1sigma"
-    | "3sigma"
-    | "normal"
-    | "uniform"
-    | "interval"
-    | null = null;
+  let qualifier: ToleranceQualifier = null;
   const qualMatch = tail.match(
     /^(.*?)\s*\(?\s*(1\s*[σs]|1\s*sigma|sigma|3\s*[σs]|3\s*sigma|normal|gaussian|uniform|rect|interval|wc|worst-case)\s*\)?$/i,
   );
@@ -338,35 +365,15 @@ export function parseToleranceAnnotation(
 
   // Percentage tolerance
   if (tail === "%") {
-    if (qualifier === "1sigma" || qualifier === "normal") {
-      return {
-        baseText,
-        sigmaPct: mag,
-        halfWidthPct: 3 * mag,
-        distribution: "normal",
-      };
-    }
-    if (qualifier === "3sigma") {
-      return {
-        baseText,
-        sigmaPct: mag / 3,
-        halfWidthPct: mag,
-        distribution: "normal",
-      };
-    }
-    if (qualifier === "interval") {
-      return {
-        baseText,
-        sigmaPct: mag,
-        halfWidthPct: mag,
-        distribution: "interval",
-      };
-    }
+    const { sigma, halfWidth, distribution } = resolveToleranceMoments(
+      mag,
+      qualifier,
+    );
     return {
       baseText,
-      halfWidthPct: mag,
-      sigmaPct: mag / SQRT_3,
-      distribution: "uniform",
+      sigmaPct: sigma,
+      halfWidthPct: halfWidth,
+      distribution,
     };
   }
 
@@ -392,40 +399,16 @@ export function parseToleranceAnnotation(
 
   const valSi = mag * scale;
   const unitOut = unitText ? unitText : undefined;
-
-  if (qualifier === "1sigma" || qualifier === "normal") {
-    return {
-      baseText,
-      sigmaAbs: valSi,
-      halfWidth: 3 * valSi,
-      ...(unitOut ? { unit: unitOut } : {}),
-      distribution: "normal",
-    };
-  }
-  if (qualifier === "3sigma") {
-    return {
-      baseText,
-      sigmaAbs: valSi / 3,
-      halfWidth: valSi,
-      ...(unitOut ? { unit: unitOut } : {}),
-      distribution: "normal",
-    };
-  }
-  if (qualifier === "interval") {
-    return {
-      baseText,
-      sigmaAbs: valSi,
-      halfWidth: valSi,
-      ...(unitOut ? { unit: unitOut } : {}),
-      distribution: "interval",
-    };
-  }
+  const { sigma, halfWidth, distribution } = resolveToleranceMoments(
+    valSi,
+    qualifier,
+  );
   return {
     baseText,
-    halfWidth: valSi,
-    sigmaAbs: valSi / SQRT_3,
+    sigmaAbs: sigma,
+    halfWidth,
     ...(unitOut ? { unit: unitOut } : {}),
-    distribution: "uniform",
+    distribution,
   };
 }
 
@@ -919,14 +902,14 @@ export function createCompiledUncertaintyEngine(
     const outputs: UncertainQuantitySummary[] = [];
     const gates: UncertainGateSummary[] = [];
 
-    // Helper to build UncertainQuantitySummary from (nominal, partials)
-    const buildQtySummary = (
-      id: string,
-      nominal: number,
+    // Helper to propagate FOSM variance + affine half-width over input noises
+    const propagateLinearVariance = (
       partials: Record<string, number>,
-    ): UncertainQuantitySummary => {
-      const meta =
-        outputMeta.get(id) ?? buildOutputMeta(page, baseProjection, id);
+    ): {
+      sigma: number;
+      affineHalf: number;
+      contributions: VarianceContribution[];
+    } => {
       let varSum = 0;
       let affineHalf = 0;
       const rawTerms: {
@@ -954,12 +937,7 @@ export function createCompiledUncertaintyEngine(
         });
       }
 
-      const sigma = Math.sqrt(varSum);
-      const relSigmaPct =
-        Number.isFinite(nominal) && Math.abs(nominal) > 1e-12
-          ? (sigma / Math.abs(nominal)) * 100
-          : 0;
-      const varianceBreakdown: VarianceContribution[] = rawTerms
+      const contributions: VarianceContribution[] = rawTerms
         .map((t) => ({
           inputId: t.inputId,
           inputName: t.inputName,
@@ -972,6 +950,31 @@ export function createCompiledUncertaintyEngine(
             b.varianceSharePct - a.varianceSharePct ||
             a.inputId.localeCompare(b.inputId),
         );
+
+      return {
+        sigma: Math.sqrt(varSum),
+        affineHalf,
+        contributions,
+      };
+    };
+
+    // Helper to build UncertainQuantitySummary from (nominal, partials)
+    const buildQtySummary = (
+      id: string,
+      nominal: number,
+      partials: Record<string, number>,
+    ): UncertainQuantitySummary => {
+      const meta =
+        outputMeta.get(id) ?? buildOutputMeta(page, baseProjection, id);
+      const {
+        sigma,
+        affineHalf,
+        contributions: varianceBreakdown,
+      } = propagateLinearVariance(partials);
+      const relSigmaPct =
+        Number.isFinite(nominal) && Math.abs(nominal) > 1e-12
+          ? (sigma / Math.abs(nominal)) * 100
+          : 0;
 
       return {
         id,
@@ -994,30 +997,11 @@ export function createCompiledUncertaintyEngine(
       nominalMargin: number,
       marginPartials: Record<string, number>,
     ): UncertainGateSummary => {
-      let varSum = 0;
-      let affineHalf = 0;
-      const rawTerms: {
-        inputId: string;
-        inputName: string;
-        variance: number;
-      }[] = [];
-
-      for (let i = 0; i < noises.length; i++) {
-        const u = noises[i];
-        const g = marginPartials[u.id] ?? 0;
-        const sens = Number.isFinite(g) ? g : 0;
-        const sigContrib = Math.abs(sens) * u.sigma;
-        const variance = sigContrib * sigContrib;
-        varSum += variance;
-        affineHalf += Math.abs(sens) * u.halfWidth;
-        rawTerms.push({
-          inputId: u.id,
-          inputName: u.name,
-          variance,
-        });
-      }
-
-      const marginSigma = Math.sqrt(varSum);
+      const {
+        sigma: marginSigma,
+        affineHalf,
+        contributions,
+      } = propagateLinearVariance(marginPartials);
       const worstCaseMargin = nominalMargin - affineHalf;
       const passProbability = !Number.isFinite(nominalMargin)
         ? 0
@@ -1034,18 +1018,13 @@ export function createCompiledUncertaintyEngine(
         passPct >= targetYieldPct - 1e-9 &&
         (targetCpk === undefined || cpk >= targetCpk - 1e-9);
 
-      const dominantDrivers: GateDominantDriver[] = rawTerms
-        .map((t) => ({
-          inputId: t.inputId,
-          inputName: t.inputName,
-          varianceSharePct: varSum > 0 ? (t.variance / varSum) * 100 : 0,
-        }))
+      const dominantDrivers: GateDominantDriver[] = contributions
         .filter((d) => d.varianceSharePct > 1e-9)
-        .sort(
-          (a, b) =>
-            b.varianceSharePct - a.varianceSharePct ||
-            a.inputId.localeCompare(b.inputId),
-        );
+        .map(({ inputId, inputName, varianceSharePct }) => ({
+          inputId,
+          inputName,
+          varianceSharePct,
+        }));
 
       return {
         id,

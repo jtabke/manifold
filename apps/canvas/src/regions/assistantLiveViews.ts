@@ -386,13 +386,9 @@ export function inspectLiveView(
           }),
       };
     }
-    if (panel.kind === "crossover") {
+    const evaluatePanel = <T extends object>(evaluate: () => T) => {
       try {
-        return {
-          ...base,
-          panel: panel.id,
-          crossover: evaluateCrossoverSweep(page, panel.crossover),
-        };
+        return { ...base, panel: panel.id, ...evaluate() };
       } catch (error) {
         return {
           ...base,
@@ -400,29 +396,22 @@ export function inspectLiveView(
           unavailable: (error as Error).message,
         };
       }
+    };
+    if (panel.kind === "crossover") {
+      return evaluatePanel(() => ({
+        crossover: evaluateCrossoverSweep(page, panel.crossover),
+      }));
     }
     if (panel.kind === "matrix") {
-      try {
-        return {
-          ...base,
-          panel: panel.id,
-          matrix: evaluateArchitectureMatrix(page, panel.matrix),
-        };
-      } catch (error) {
-        return {
-          ...base,
-          panel: panel.id,
-          unavailable: (error as Error).message,
-        };
-      }
+      return evaluatePanel(() => ({
+        matrix: evaluateArchitectureMatrix(page, panel.matrix),
+      }));
     }
     if (panel.kind === "mission") {
-      try {
+      return evaluatePanel(() => {
         const evaluated = evaluateMissionProfile(page, panel.mission);
         const { samples: _samples, stateSpace, ...missionSummary } = evaluated;
         return {
-          ...base,
-          panel: panel.id,
           mission: {
             ...missionSummary,
             ...(stateSpace
@@ -435,43 +424,17 @@ export function inspectLiveView(
               : {}),
           },
         };
-      } catch (error) {
-        return {
-          ...base,
-          panel: panel.id,
-          unavailable: (error as Error).message,
-        };
-      }
+      });
     }
     if (panel.kind === "blueprint") {
-      try {
-        return {
-          ...base,
-          panel: panel.id,
-          blueprint: evaluateBlueprint(page, panel.blueprint),
-        };
-      } catch (error) {
-        return {
-          ...base,
-          panel: panel.id,
-          unavailable: (error as Error).message,
-        };
-      }
+      return evaluatePanel(() => ({
+        blueprint: evaluateBlueprint(page, panel.blueprint),
+      }));
     }
     if (panel.kind === "synthesizer") {
-      try {
-        return {
-          ...base,
-          panel: panel.id,
-          synthesizer: evaluateCatalogSynthesizer(page, panel.synthesizer),
-        };
-      } catch (error) {
-        return {
-          ...base,
-          panel: panel.id,
-          unavailable: (error as Error).message,
-        };
-      }
+      return evaluatePanel(() => ({
+        synthesizer: evaluateCatalogSynthesizer(page, panel.synthesizer),
+      }));
     }
     if (panel.kind === "external") {
       const projection = project(page);

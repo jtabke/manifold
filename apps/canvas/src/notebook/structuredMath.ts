@@ -2,23 +2,20 @@
  * Preserves Manifold's exact SI dimensional invariants, finiteness checks,
  * and deep immutability without mutating or extending v1/v2/v3 scalar math. */
 import { same, type Dimension, type Quantity } from "./math.ts";
-import { canonicalUnit, scientificQuantity } from "./scientific.ts";
+import {
+  canonicalUnit,
+  capacitanceDimension,
+  hzDimension,
+  inductanceDimension,
+  ohmDimension,
+  radDimension,
+  scalarDimension,
+  scientificQuantity,
+} from "./scientific.ts";
 import { solveLinearSystem } from "../regions/solverMath.ts";
 
 export const MAX_STRUCTURED_DIM = 64;
 
-const scalarDimension: Dimension = Object.freeze<Dimension>([0, 0, 0, 0]);
-const radDimension: Dimension = Object.freeze<Dimension>([
-  0, 0, 0, 0, 0, 0, 0, 1,
-]);
-const ohmDimension: Dimension = Object.freeze<Dimension>([1, 2, -3, 0, -2]);
-const inductanceDimension: Dimension = Object.freeze<Dimension>([
-  1, 2, -2, 0, -2,
-]);
-const capacitanceDimension: Dimension = Object.freeze<Dimension>([
-  -1, -2, 4, 0, 2,
-]);
-const hzDimension: Dimension = Object.freeze<Dimension>([0, 0, -1, 0]);
 const radPerSDimension: Dimension = Object.freeze<Dimension>([
   0, 0, -1, 0, 0, 0, 0, 1,
 ]);

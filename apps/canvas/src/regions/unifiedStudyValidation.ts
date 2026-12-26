@@ -1,5 +1,5 @@
 /** Strict request validators, schema-key checks, and semantic symbol-reference
- * normalizers for all 16 `UnifiedStudyRequest` operations.
+ * normalizers for all 19 `UnifiedStudyRequest` operations.
  *
  * Strictly acyclic: this module never imports `unifiedStudy.ts`. Shared request
  * types live here and are re-exported from `unifiedStudy.ts`. */

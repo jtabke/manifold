@@ -586,36 +586,13 @@ function findMatchingLivePanel(
   return undefined;
 }
 
-function createDomainLiveView(
-  staged: RegionSession,
-  symbols: Record<string, string>,
-  domain: DomainPanelKind,
-  errorLabel: string,
-  id: string,
-  title: string,
-  line: number,
-  at: Point | undefined,
-  size: { width: number; height: number },
-  panel: LivePanel,
-): string {
-  const view: LiveView = {
-    title,
-    width: size.width,
-    height: size.height,
-    columns: 1,
-    panels: [panel],
-  };
-  try {
-    const rid = staged.createLiveView(view, at);
-    symbols[`${domain}:${id}`] = rid;
-    return rid;
-  } catch (err) {
-    throw new SystemDslError(
-      `${errorLabel} "${id}" failed: ${(err as Error).message}`,
-      line,
-    );
-  }
-}
+const DOMAIN_ERROR_LABEL: Record<DomainPanelKind, string> = {
+  blueprint: "Blueprint",
+  ode: "ODE",
+  mission: "Mission",
+  bom: "BOM",
+  external: "External",
+};
 
 function resolveCornerOverrides(
   page: Page,
@@ -782,142 +759,33 @@ export function applyClosures(
   return unchanged;
 }
 
-/** Build `catalog`, `blueprint`, `ode`, `bom`, and `external` blocks onto a fresh staged session. */
-export function buildDomainBlocks(
+/** Build or patch `catalog`, `blueprint`, `ode`, `mission`, `bom`, and `external` blocks onto a staged session. */
+function applyDomainBlocks(
   staged: RegionSession,
   parsed: ParsedSystemDsl,
   symbols: Record<string, string>,
-): void {
-  // 1. Embedded CSV catalogs (`catalog`)
-  const catalogIdMap = new Map<string, string>();
-  for (const cat of parsed.catalogs) {
-    try {
-      const at = cat.at ?? findFreeCatalogSpot(staged.state);
-      const rid = staged.importData(cat.label, cat.csv, at);
-      catalogIdMap.set(cat.id, rid);
-      catalogIdMap.set(slugifyId(cat.label, cat.id), rid);
-      symbols[`catalog:${cat.id}`] = rid;
-    } catch (err) {
-      throw new SystemDslError(
-        `Catalog "${cat.id}" failed: ${(err as Error).message}`,
-        cat.line,
-      );
-    }
-  }
-
-  // 2. 2D CAD Blueprint live views (`blueprint`)
-  for (const bp of parsed.blueprints) {
-    const spec = compileBlueprintSpec(staged.state, bp);
-    createDomainLiveView(
-      staged,
-      symbols,
-      "blueprint",
-      "Blueprint",
-      bp.id,
-      bp.title,
-      bp.line,
-      bp.at,
-      { width: 640, height: 440 },
-      { id: bp.id, title: bp.title, kind: "blueprint", blueprint: spec },
-    );
-  }
-
-  // 3. Coupled State-Space ODE live views (`ode`)
-  for (const ode of parsed.odes) {
-    const spec = compileOdeSpec(staged.state, ode);
-    createDomainLiveView(
-      staged,
-      symbols,
-      "ode",
-      "ODE",
-      ode.id,
-      ode.title,
-      ode.line,
-      ode.at,
-      { width: 640, height: 440 },
-      { id: ode.id, title: ode.title, kind: "mission", mission: spec },
-    );
-  }
-
-  // Energy-store missions (`mission`)
-  for (const mission of parsed.missions) {
-    const spec = compileMissionSpec(mission, (ref, line) =>
-      resolveRefOrThrow(staged.state, ref, line),
-    );
-    createDomainLiveView(
-      staged,
-      symbols,
-      "mission",
-      "Mission",
-      mission.id,
-      mission.title,
-      mission.line,
-      mission.at,
-      { width: 760, height: 410 },
-      { id: mission.id, title: mission.title, kind: "mission", mission: spec },
-    );
-  }
-
-  // 4. Hybrid Discrete-Continuous BOM Synthesizer live views (`bom`)
-  for (const bom of parsed.boms) {
-    const spec = compileBomSpec(staged.state, bom, catalogIdMap);
-    createDomainLiveView(
-      staged,
-      symbols,
-      "bom",
-      "BOM",
-      bom.id,
-      bom.title,
-      bom.line,
-      bom.at,
-      { width: 700, height: 480 },
-      { id: bom.id, title: bom.title, kind: "synthesizer", synthesizer: spec },
-    );
-  }
-
-  // 5. Reactive External Compute Node live views (`external`, never auto-executing!)
-  const externalTargets = new Map<string, { region: string; panel: string }>();
-  for (const ext of parsed.externals) {
-    const spec = compileExternalSpec(staged.state, ext, externalTargets);
-    const viewId = createDomainLiveView(
-      staged,
-      symbols,
-      "external",
-      "External",
-      ext.id,
-      ext.title,
-      ext.line,
-      ext.at,
-      { width: 560, height: 360 },
-      { id: ext.id, title: ext.title, kind: "external", external: spec },
-    );
-    externalTargets.set(ext.id, { region: viewId, panel: ext.id });
-  }
-}
-
-/** Patch or add `catalog`, `blueprint`, `ode`, `bom`, and `external` blocks onto a live staged session. */
-export function patchDomainBlocks(
-  staged: RegionSession,
-  parsed: ParsedSystemDsl,
-  symbols: Record<string, string>,
-  updated: string[],
-  added: string[],
+  patch?: { updated: string[]; added: string[] },
 ): number {
   let unchanged = 0;
 
-  // 1. Patch or add embedded CSV catalogs (`catalog`)
+  // 1. Embedded CSV catalogs (`catalog`)
   const catalogIdMap = new Map<string, string>();
+  const registerCatalog = (cat: DslCatalog, rid: string) => {
+    catalogIdMap.set(cat.id, rid);
+    catalogIdMap.set(slugifyId(cat.label, cat.id), rid);
+    symbols[`catalog:${cat.id}`] = rid;
+  };
   for (const cat of parsed.catalogs) {
-    const existing = findMatchingCatalogRegion(staged.state, cat);
+    const existing = patch
+      ? findMatchingCatalogRegion(staged.state, cat)
+      : undefined;
     if (existing && existing.data) {
       const sameCatalog =
         existing.data.name === cat.label &&
         canonicalCsvSignature(existing.data.name, existing.data.csv) ===
           canonicalCsvSignature(cat.label, cat.csv);
       if (sameCatalog) {
-        catalogIdMap.set(cat.id, existing.id);
-        catalogIdMap.set(slugifyId(cat.label, cat.id), existing.id);
-        symbols[`catalog:${cat.id}`] = existing.id;
+        registerCatalog(cat, existing.id);
         unchanged++;
       } else {
         try {
@@ -936,10 +804,8 @@ export function patchDomainBlocks(
             }
           }
           staged.deleteRegions([existing.id]);
-          catalogIdMap.set(cat.id, newId);
-          catalogIdMap.set(slugifyId(cat.label, cat.id), newId);
-          symbols[`catalog:${cat.id}`] = newId;
-          updated.push(`catalog:${cat.id}`);
+          registerCatalog(cat, newId);
+          patch!.updated.push(`catalog:${cat.id}`);
         } catch (err) {
           throw new SystemDslError(
             `Catalog "${cat.id}" update failed: ${(err as Error).message}`,
@@ -951,10 +817,8 @@ export function patchDomainBlocks(
       try {
         const at = cat.at ?? findFreeCatalogSpot(staged.state);
         const rid = staged.importData(cat.label, cat.csv, at);
-        catalogIdMap.set(cat.id, rid);
-        catalogIdMap.set(slugifyId(cat.label, cat.id), rid);
-        symbols[`catalog:${cat.id}`] = rid;
-        added.push(`catalog:${cat.id}`);
+        registerCatalog(cat, rid);
+        patch?.added.push(`catalog:${cat.id}`);
       } catch (err) {
         throw new SystemDslError(
           `Catalog "${cat.id}" failed: ${(err as Error).message}`,
@@ -964,7 +828,7 @@ export function patchDomainBlocks(
     }
   }
 
-  const patchDomainPanel = (
+  const applyDomainPanel = (
     domain: DomainPanelKind,
     id: string,
     title: string,
@@ -973,14 +837,11 @@ export function patchDomainBlocks(
     at: Point | undefined,
     makePanel: (panelId: string, curPanel?: LivePanel) => LivePanel,
     defaultSize: { width: number; height: number },
-  ) => {
-    const matched = findMatchingLivePanel(
-      staged.state,
-      domain,
-      id,
-      title,
-      explicitId,
-    );
+  ): { regionId: string; panelId: string; matched: boolean } => {
+    const label = DOMAIN_ERROR_LABEL[domain];
+    const matched = patch
+      ? findMatchingLivePanel(staged.state, domain, id, title, explicitId)
+      : undefined;
     if (matched && matched.region.liveView) {
       const curView = matched.region.liveView;
       const curPanel = curView.panels[matched.panelIndex];
@@ -998,39 +859,45 @@ export function patchDomainBlocks(
       } else {
         try {
           staged.setLiveView(matched.region.id, nextView);
-          updated.push(`${domain}:${id}`);
+          patch!.updated.push(`${domain}:${id}`);
         } catch (err) {
           throw new SystemDslError(
-            `${domain.toUpperCase()} "${id}" update failed: ${(err as Error).message}`,
+            `${label} "${id}" update failed: ${(err as Error).message}`,
             line,
           );
         }
       }
-    } else {
-      const newView: LiveView = {
-        title,
-        width: defaultSize.width,
-        height: defaultSize.height,
-        columns: 1,
-        panels: [makePanel(id)],
+      return {
+        regionId: matched.region.id,
+        panelId: curPanel.id,
+        matched: true,
       };
-      try {
-        const rid = staged.createLiveView(newView, at);
-        symbols[`${domain}:${id}`] = rid;
-        added.push(`${domain}:${id}`);
-      } catch (err) {
-        throw new SystemDslError(
-          `${domain.toUpperCase()} "${id}" failed: ${(err as Error).message}`,
-          line,
-        );
-      }
+    }
+
+    const newView: LiveView = {
+      title,
+      width: defaultSize.width,
+      height: defaultSize.height,
+      columns: 1,
+      panels: [makePanel(id)],
+    };
+    try {
+      const rid = staged.createLiveView(newView, at);
+      symbols[`${domain}:${id}`] = rid;
+      patch?.added.push(`${domain}:${id}`);
+      return { regionId: rid, panelId: id, matched: false };
+    } catch (err) {
+      throw new SystemDslError(
+        `${label} "${id}" failed: ${(err as Error).message}`,
+        line,
+      );
     }
   };
 
-  // 2. Patch or add 2D CAD Blueprints (`blueprint`)
+  // 2. 2D CAD Blueprints (`blueprint`)
   for (const bp of parsed.blueprints) {
     const spec = compileBlueprintSpec(staged.state, bp);
-    patchDomainPanel(
+    applyDomainPanel(
       "blueprint",
       bp.id,
       bp.title,
@@ -1047,10 +914,10 @@ export function patchDomainBlocks(
     );
   }
 
-  // 3. Patch or add Coupled State-Space ODEs (`ode`)
+  // 3. Coupled State-Space ODEs (`ode`)
   for (const ode of parsed.odes) {
     const spec = compileOdeSpec(staged.state, ode);
-    patchDomainPanel(
+    applyDomainPanel(
       "ode",
       ode.id,
       ode.title,
@@ -1067,12 +934,12 @@ export function patchDomainBlocks(
     );
   }
 
-  // Patch or add energy-store missions (`mission`)
+  // Energy-store missions (`mission`)
   for (const mission of parsed.missions) {
     const spec = compileMissionSpec(mission, (ref, line) =>
       resolveRefOrThrow(staged.state, ref, line),
     );
-    patchDomainPanel(
+    applyDomainPanel(
       "mission",
       mission.id,
       mission.title,
@@ -1098,10 +965,10 @@ export function patchDomainBlocks(
     );
   }
 
-  // 4. Patch or add Hybrid Discrete-Continuous BOM Synthesizers (`bom`)
+  // 4. Hybrid Discrete-Continuous BOM Synthesizers (`bom`)
   for (const bom of parsed.boms) {
     const spec = compileBomSpec(staged.state, bom, catalogIdMap);
-    patchDomainPanel(
+    applyDomainPanel(
       "bom",
       bom.id,
       bom.title,
@@ -1118,36 +985,29 @@ export function patchDomainBlocks(
     );
   }
 
-  // 5. Patch or add Reactive External Compute Nodes (`external`, never auto-executing!)
-  const patchedExternals = new Map<string, { region: string; panel: string }>();
+  // 5. Reactive External Compute Nodes (`external`, never auto-executing!)
+  const externalTargets = new Map<string, { region: string; panel: string }>();
   const extColumnX = staged.state.origin.x + 480;
   let nextExtY = staged.state.origin.y;
-  for (const r of staged.state.regions) {
-    if (!r.liveView?.panels.some((p) => p.kind === "external")) continue;
-    const p = staged.state.layout[r.id];
-    if (p && Math.abs(p.x - extColumnX) < 420)
-      nextExtY = Math.max(nextExtY, p.y + (r.liveView.height ?? 360) + 24);
+  if (patch) {
+    for (const r of staged.state.regions) {
+      if (!r.liveView?.panels.some((p) => p.kind === "external")) continue;
+      const p = staged.state.layout[r.id];
+      if (p && Math.abs(p.x - extColumnX) < 420)
+        nextExtY = Math.max(nextExtY, p.y + (r.liveView.height ?? 360) + 24);
+    }
   }
   for (const ext of parsed.externals) {
-    const spec = compileExternalSpec(staged.state, ext, patchedExternals);
-    let resolvedPanelId = ext.id;
-    const defaultAt = ext.at ?? { x: extColumnX, y: nextExtY };
-    const matchedBefore = findMatchingLivePanel(
-      staged.state,
-      "external",
-      ext.id,
-      ext.title,
-      ext.explicitId,
-    );
-    patchDomainPanel(
+    const spec = compileExternalSpec(staged.state, ext, externalTargets);
+    const at = ext.at ?? (patch ? { x: extColumnX, y: nextExtY } : undefined);
+    const applied = applyDomainPanel(
       "external",
       ext.id,
       ext.title,
       ext.line,
       ext.explicitId,
-      defaultAt,
+      at,
       (panelId, curPanel) => {
-        resolvedPanelId = panelId;
         let nextSpec = spec;
         if (curPanel?.kind === "external" && curPanel.external.cachedReceipt) {
           const curDeclarative = { ...curPanel.external };
@@ -1172,18 +1032,32 @@ export function patchDomainBlocks(
       },
       { width: 560, height: 360 },
     );
-    if (!matchedBefore && !ext.at) nextExtY += 384;
-    const region = staged.state.regions.find((r) =>
-      r.liveView?.panels.some(
-        (p) => p.kind === "external" && p.id === resolvedPanelId,
-      ),
-    );
-    if (region)
-      patchedExternals.set(ext.id, {
-        region: region.id,
-        panel: resolvedPanelId,
-      });
+    if (patch && !applied.matched && !ext.at) nextExtY += 384;
+    externalTargets.set(ext.id, {
+      region: applied.regionId,
+      panel: applied.panelId,
+    });
   }
 
   return unchanged;
+}
+
+/** Build `catalog`, `blueprint`, `ode`, `bom`, and `external` blocks onto a fresh staged session. */
+export function buildDomainBlocks(
+  staged: RegionSession,
+  parsed: ParsedSystemDsl,
+  symbols: Record<string, string>,
+): void {
+  applyDomainBlocks(staged, parsed, symbols);
+}
+
+/** Patch or add `catalog`, `blueprint`, `ode`, `bom`, and `external` blocks onto a live staged session. */
+export function patchDomainBlocks(
+  staged: RegionSession,
+  parsed: ParsedSystemDsl,
+  symbols: Record<string, string>,
+  updated: string[],
+  added: string[],
+): number {
+  return applyDomainBlocks(staged, parsed, symbols, { updated, added });
 }

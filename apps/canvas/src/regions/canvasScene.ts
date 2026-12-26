@@ -216,7 +216,6 @@ export function validateScene(value: unknown): asserts value is CanvasScene {
   if (!object(s) || !pins(s.pins) || !closed(s.closed))
     throw Error("Invalid canvas visibility.");
   if (
-    !object(s) ||
     s.version !== 1 ||
     !groups(s.groups) ||
     !tools(s.tools) ||

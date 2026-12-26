@@ -152,6 +152,30 @@ function specOf(page: Page, node: ExternalNodeInfo): ExternalComputeNodeSpec {
   return panel.external;
 }
 
+type DataBindingRef = Readonly<{ region: string; panel: string; port: string }>;
+
+function nodeDataBindings(
+  spec: ExternalComputeNodeSpec,
+): [string, DataBindingRef][] {
+  const raw = spec.options?.dataBindings;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  const entries: [string, DataBindingRef][] = [];
+  for (const [port, ref] of Object.entries(raw as Record<string, unknown>)) {
+    if (
+      ref &&
+      typeof ref === "object" &&
+      !Array.isArray(ref) &&
+      typeof (ref as Record<string, unknown>).region === "string" &&
+      typeof (ref as Record<string, unknown>).panel === "string" &&
+      typeof (ref as Record<string, unknown>).port === "string"
+    ) {
+      const r = ref as Record<string, string>;
+      entries.push([port, { region: r.region, panel: r.panel, port: r.port }]);
+    }
+  }
+  return entries;
+}
+
 /** Upstream nodes first. Nodes in a cycle keep their document order. */
 function executionOrder(page: Page, nodes: readonly ExternalNodeInfo[]) {
   const p = project(page);
@@ -162,29 +186,11 @@ function executionOrder(page: Page, nodes: readonly ExternalNodeInfo[]) {
         upstream.add(id);
         for (const a of ancestors(p, id)) upstream.add(a);
       }
-      const spec = specOf(page, node);
-      const dataDeps = new Set<string>();
-      const rawDataBindings = spec.options?.dataBindings;
-      if (
-        rawDataBindings &&
-        typeof rawDataBindings === "object" &&
-        !Array.isArray(rawDataBindings)
-      ) {
-        for (const v of Object.values(
-          rawDataBindings as Record<string, unknown>,
-        )) {
-          if (
-            v &&
-            typeof v === "object" &&
-            typeof (v as Record<string, unknown>).region === "string" &&
-            typeof (v as Record<string, unknown>).panel === "string"
-          ) {
-            dataDeps.add(
-              `${(v as Record<string, string>).region}:${(v as Record<string, string>).panel}`,
-            );
-          }
-        }
-      }
+      const dataDeps = new Set(
+        nodeDataBindings(specOf(page, node)).map(
+          ([, ref]) => `${ref.region}:${ref.panel}`,
+        ),
+      );
       return [
         node,
         nodes.filter(
@@ -283,29 +289,11 @@ export async function executeExternalNodes(
         inputs[port] = { value: q.value, dimension: q.dimension };
       }
       const dataInputs: Record<string, string> = {};
-      const rawDataBindings = spec.options?.dataBindings;
-      if (
-        rawDataBindings &&
-        typeof rawDataBindings === "object" &&
-        !Array.isArray(rawDataBindings)
-      ) {
-        for (const [port, ref] of Object.entries(
-          rawDataBindings as Record<string, unknown>,
-        )) {
-          if (
-            ref &&
-            typeof ref === "object" &&
-            typeof (ref as Record<string, unknown>).region === "string" &&
-            typeof (ref as Record<string, unknown>).panel === "string" &&
-            typeof (ref as Record<string, unknown>).port === "string"
-          ) {
-            const r = ref as Record<string, string>;
-            const handle = p.externalDataOutputs?.get(
-              `${r.region}:${r.panel}`,
-            )?.[r.port];
-            if (handle) dataInputs[port] = handle;
-          }
-        }
+      for (const [port, ref] of nodeDataBindings(spec)) {
+        const handle = p.externalDataOutputs?.get(
+          `${ref.region}:${ref.panel}`,
+        )?.[ref.port];
+        if (handle) dataInputs[port] = handle;
       }
       const receipt = await execute(
         {

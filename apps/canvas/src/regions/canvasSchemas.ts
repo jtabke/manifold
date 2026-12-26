@@ -147,21 +147,21 @@ export function record(body: f.Json): asserts body is Record<string, f.Json> {
     "Invalid canvas record",
   );
 }
-export function artifactRecord(body: f.Json) {
+export function artifactRecord(
+  body: f.Json,
+): asserts body is Record<string, f.Json> {
   f.assert(f.object(body), "Invalid artifact record");
   f.fields(body, ["document", "value", "plans"]);
   f.identity(body.document);
+  const value = body.value;
+  f.assert(f.object(value), "Invalid artifact definition");
   f.assert(
-    f.object(body.value) &&
-      !["receipt", "at", "width", "height", "renderer", "views"].some((key) =>
-        Object.hasOwn(body.value as object, key),
-      ),
+    !["receipt", "at", "width", "height", "renderer", "views"].some((key) =>
+      Object.hasOwn(value, key),
+    ),
     "Artifact definitions cannot own output or presentation data",
   );
-  f.assert(
-    f.object(body.value) && typeof body.value.id === "string",
-    "Invalid artifact definition",
-  );
+  f.assert(typeof value.id === "string", "Invalid artifact definition");
 }
 export function calculationRecord(
   body: f.Json,
@@ -242,15 +242,13 @@ export const canvasSchemas = f.createSchemas([
     validate(body) {
       artifactRecord(body);
       f.assert(
-        f.object(body) && body.plans === undefined,
+        body.plans === undefined,
         "Legacy artifact cannot declare plans",
       );
     },
     references(body) {
       artifactRecord(body);
-      return [
-        reference((body as Record<string, f.Json>).document as string, META),
-      ];
+      return [reference(body.document as string, META)];
     },
     assets: () => [],
     project: (body) => ({ type: "canvas-artifact", value: body }),
@@ -259,10 +257,7 @@ export const canvasSchemas = f.createSchemas([
     id: "canvas-artifact@2",
     validate(body) {
       artifactRecord(body);
-      f.assert(
-        f.object(body) && f.object(body.plans),
-        "Invalid sampling plan index",
-      );
+      f.assert(f.object(body.plans), "Invalid sampling plan index");
       for (const [context, ref] of Object.entries(body.plans)) {
         f.identity(context);
         f.validateReference(ref);
@@ -319,10 +314,7 @@ export const canvasSchemas = f.createSchemas([
   {
     id: "canvas-record@1",
     validate: record,
-    references(body) {
-      record(body);
-      return [];
-    },
+    references: () => [],
     assets: () => [],
     project(body) {
       record(body);

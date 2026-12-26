@@ -6,7 +6,7 @@
  * inertia/thermal-capacitance properties, and live Manifold NestedModel
  * materialization.
  */
-import { same, type Dimension, type Quantity } from "../notebook/math.ts";
+import { type Quantity } from "../notebook/math.ts";
 import { scientificQuantity } from "../notebook/scientific.ts";
 import {
   evaluateNonlinearLaw,
@@ -468,35 +468,10 @@ const DEFAULT_AIR_CONDUCTIVITY_WMK = 0.026;
 const DEFAULT_MIN_CLEARANCE_M = 0.002;
 const CONTACT_GAP_FLOOR_M = 1e-5;
 
-const DOMAIN_DIMENSIONS: Record<
-  PhysicalDomain,
-  { effort: Dimension; flow: Dimension }
-> = {
-  thermal: {
-    effort: scientificQuantity(1, PHYSICAL_DOMAINS.thermal.effortUnit)
-      .dimension,
-    flow: scientificQuantity(1, PHYSICAL_DOMAINS.thermal.flowUnit).dimension,
-  },
-  electrical: {
-    effort: scientificQuantity(1, PHYSICAL_DOMAINS.electrical.effortUnit)
-      .dimension,
-    flow: scientificQuantity(1, PHYSICAL_DOMAINS.electrical.flowUnit).dimension,
-  },
-  mechanical: {
-    effort: scientificQuantity(1, PHYSICAL_DOMAINS.mechanical.effortUnit)
-      .dimension,
-    flow: scientificQuantity(1, PHYSICAL_DOMAINS.mechanical.flowUnit).dimension,
-  },
-  rotational: {
-    effort: scientificQuantity(1, PHYSICAL_DOMAINS.rotational.effortUnit)
-      .dimension,
-    flow: scientificQuantity(1, PHYSICAL_DOMAINS.rotational.flowUnit).dimension,
-  },
-  fluid: {
-    effort: scientificQuantity(1, PHYSICAL_DOMAINS.fluid.effortUnit).dimension,
-    flow: scientificQuantity(1, PHYSICAL_DOMAINS.fluid.flowUnit).dimension,
-  },
-};
+const THERMAL_EFFORT_DIMENSION = scientificQuantity(
+  1,
+  PHYSICAL_DOMAINS.thermal.effortUnit,
+).dimension;
 
 function isPhysicalDomain(value: unknown): value is PhysicalDomain {
   return typeof value === "string" && Object.hasOwn(PHYSICAL_DOMAINS, value);
@@ -1075,13 +1050,7 @@ export function validateConservationNetwork(
       throw Error(
         `Unknown port reference "${conn.to}" in connection index ${i}.`,
       );
-    const dimA = DOMAIN_DIMENSIONS[fromPort.domain];
-    const dimB = DOMAIN_DIMENSIONS[toPort.domain];
-    if (
-      fromPort.domain !== toPort.domain ||
-      !same(dimA.effort, dimB.effort) ||
-      !same(dimA.flow, dimB.flow)
-    ) {
+    if (fromPort.domain !== toPort.domain) {
       throw Error(
         `Physical domain mismatch on connection "${conn.from}" (${fromPort.domain}: ${PHYSICAL_DOMAINS[fromPort.domain].effort}[${PHYSICAL_DOMAINS[fromPort.domain].effortUnit}] / ${PHYSICAL_DOMAINS[fromPort.domain].flow}[${PHYSICAL_DOMAINS[fromPort.domain].flowUnit}]) -> "${conn.to}" (${toPort.domain}: ${PHYSICAL_DOMAINS[toPort.domain].effort}[${PHYSICAL_DOMAINS[toPort.domain].effortUnit}] / ${PHYSICAL_DOMAINS[toPort.domain].flow}[${PHYSICAL_DOMAINS[toPort.domain].flowUnit}]). Use a transformer component to couple different physical domains.`,
       );
@@ -1981,7 +1950,7 @@ export function compileAndSolveConservationNetwork(
     domain === "thermal" && tempUnit === "C"
       ? {
           value: effort + 273.15,
-          dimension: DOMAIN_DIMENSIONS.thermal.effort,
+          dimension: THERMAL_EFFORT_DIMENSION,
           absolute: true,
         }
       : scientificQuantity(effort, PHYSICAL_DOMAINS[domain].effortUnit);

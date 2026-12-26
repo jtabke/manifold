@@ -166,7 +166,7 @@ function transitions(
 }
 
 const axisFields = ["input", "unit", "low", "high", "samples"];
-function fields(obj: unknown, allowed: string[]) {
+export function fields(obj: unknown, allowed: readonly string[]) {
   return (
     !!obj &&
     typeof obj === "object" &&

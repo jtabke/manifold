@@ -419,14 +419,6 @@ export function instantiateModel(
   );
   return instance;
 }
-export function authoredDefinition(session: RegionSession, instance: string) {
-  const info = inspectModel(session, instance);
-  f.assert(
-    info.definitionRevision.schema === AUTHORED_MODEL,
-    "This built-in definition is not authored source",
-  );
-  return info.definitionRevision.body as unknown as AuthoredModel;
-}
 export function reviewInstanceUpdate(
   session: RegionSession,
   instance: string,

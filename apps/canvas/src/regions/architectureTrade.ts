@@ -228,13 +228,10 @@ export function analyzeBudgetBreakdown(
   if (totalVal === undefined || !Number.isFinite(totalVal) || totalVal <= 0)
     return null;
 
-  const totalQ = responseQuantity(p, totalId);
-  const totalUnitMeta = totalQ
-    ? worksheetInputUnit(totalStmt, totalQ)
-    : undefined;
-  const totalUnit = totalUnitMeta?.label || "";
-  const toTotalDisp = (v: number) =>
-    totalUnitMeta ? totalUnitMeta.fromBase(v) : v;
+  const { unit: totalUnit, toDisplay: toTotalDisp } = regionDisplayUnit(
+    p,
+    totalId,
+  );
 
   const items: BudgetBreakdownItem[] = [];
   for (const term of termRegions) {
@@ -264,6 +261,16 @@ export function analyzeBudgetBreakdown(
     closedLoop: closures.length > 0,
     diverged: closed.diverged,
     items: items.sort((a, b) => b.share - a.share),
+  };
+}
+
+/** Resolve display unit label and base-to-display converter for a worksheet region. */
+function regionDisplayUnit(p: Projection, id: string) {
+  const qty = responseQuantity(p, id);
+  const meta = qty ? worksheetInputUnit(p.statements.get(id), qty) : undefined;
+  return {
+    unit: meta?.label || "",
+    toDisplay: (v: number) => (meta ? meta.fromBase(v) : v),
   };
 }
 
@@ -373,20 +380,14 @@ export function evaluateCrossoverSweep(
   if (!sweepStmt || !metricStmt)
     throw Error("Crossover sweep input or metric is unresolved.");
 
-  const sweepQty = responseQuantity(pBase, spec.sweepId);
-  const metricQty = responseQuantity(pBase, spec.metricId);
-  const sweepUnitMeta = sweepQty
-    ? worksheetInputUnit(sweepStmt, sweepQty)
-    : undefined;
-  const metricUnitMeta = metricQty
-    ? worksheetInputUnit(metricStmt, metricQty)
-    : undefined;
-  const sweepUnit = sweepUnitMeta?.label || "";
-  const toSweepDisp = (v: number) =>
-    sweepUnitMeta ? sweepUnitMeta.fromBase(v) : v;
-  const metricUnit = metricUnitMeta?.label || "";
-  const toMetricDisp = (v: number) =>
-    metricUnitMeta ? metricUnitMeta.fromBase(v) : v;
+  const { unit: sweepUnit, toDisplay: toSweepDisp } = regionDisplayUnit(
+    pBase,
+    spec.sweepId,
+  );
+  const { unit: metricUnit, toDisplay: toMetricDisp } = regionDisplayUnit(
+    pBase,
+    spec.metricId,
+  );
 
   const steps = spec.steps ?? 17;
   const higherIsBetter = spec.higherIsBetter ?? true;
@@ -615,16 +616,9 @@ export function buildDefaultCrossoverSpec(
   if (!sweepId) return null;
 
   const limit = problems[0].limits?.[metricId];
-  const metricStmt = p.statements.get(metricId);
-  const metricQty = responseQuantity(p, metricId);
-  const metricUnitMeta = metricQty
-    ? worksheetInputUnit(metricStmt, metricQty)
-    : undefined;
   const goalTarget =
     limit !== undefined
-      ? metricUnitMeta
-        ? metricUnitMeta.fromBase(limit)
-        : limit
+      ? regionDisplayUnit(p, metricId).toDisplay(limit)
       : undefined;
 
   return {
@@ -720,13 +714,10 @@ export function evaluateArchitectureMatrix(
   const pBase = project(page);
   const metricId = refProblem.space.objective.id;
   const metricStmt = pBase.statements.get(metricId);
-  const metricQty = responseQuantity(pBase, metricId);
-  const metricUnitMeta = metricQty
-    ? worksheetInputUnit(metricStmt, metricQty)
-    : undefined;
-  const metricUnit = metricUnitMeta?.label || "";
-  const toMetricDisp = (v: number) =>
-    metricUnitMeta ? metricUnitMeta.fromBase(v) : v;
+  const { unit: metricUnit, toDisplay: toMetricDisp } = regionDisplayUnit(
+    pBase,
+    metricId,
+  );
   const higherIsBetter = refProblem.space.objective.mode !== "min";
   const sign = higherIsBetter ? 1 : -1;
   const limit = refProblem.limits?.[metricId];

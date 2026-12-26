@@ -607,6 +607,48 @@ export function solveJointSystem(
     return violSq;
   };
 
+  /** Compute central finite-difference gate gradients (d(relMargin)/du) at `uVec`. */
+  const centralGateGradients = (
+    uVec: readonly number[],
+    gates: readonly UnifiedGate[],
+    onSample?: (
+      j: number,
+      denom: number,
+      uP: number[],
+      uM: number[],
+      ovP: Record<string, number>,
+      ovM: Record<string, number>,
+      evP: UnifiedEvalSummary,
+      evM: UnifiedEvalSummary,
+    ) => void,
+    gradMap: Map<string, number[]> = new Map(),
+  ): Map<string, number[]> => {
+    for (const g of gates) {
+      gradMap.set(g.id, new Array<number>(n).fill(0));
+    }
+    for (let j = 0; j < n; j++) {
+      const uP = uVec.slice();
+      const uM = uVec.slice();
+      uP[j] = Math.min(vars[j].uHi, uVec[j] + h);
+      uM[j] = Math.max(vars[j].uLo, uVec[j] - h);
+      const denom = uP[j] - uM[j];
+      if (denom < 1e-12) continue;
+      const ovP = uToOverrides(uP);
+      const ovM = uToOverrides(uM);
+      const evP = evalSystem(ovP);
+      const evM = evalSystem(ovM);
+      onSample?.(j, denom, uP, uM, ovP, ovM, evP, evM);
+      const mapP = new Map(evP.gates.map((g) => [g.id, g.relMargin]));
+      const mapM = new Map(evM.gates.map((g) => [g.id, g.relMargin]));
+      for (const g of gates) {
+        const mp = mapP.get(g.id) ?? g.relMargin;
+        const mm = mapM.get(g.id) ?? g.relMargin;
+        gradMap.get(g.id)![j] = (mp - mm) / denom;
+      }
+    }
+    return gradMap;
+  };
+
   const hasTransientGates = beforeEval.counts.transient > 0;
   const requestedMultistart = req.multistart ?? true;
   const extraStarts =
@@ -717,43 +759,23 @@ export function solveJointSystem(
 
       const m = activeIndices.length;
       const gObj = new Array<number>(n).fill(0);
-      const gradMap = new Map<string, number[]>();
-      const Jc: number[][] = Array.from({ length: m }, () =>
-        new Array<number>(n).fill(0),
+      const activeGates = activeIndices.map((gi) => curEval.gates[gi]);
+      const gradMap = centralGateGradients(
+        u,
+        activeGates,
+        (j, denom, uP, uM, ovP, ovM, evP, evM) => {
+          const objP = evalObjective!(ovP);
+          const objM = evalObjective!(ovM);
+          if (Number.isFinite(objP) && Number.isFinite(objM)) {
+            gObj[j] = (fNorm(objP) - fNorm(objM)) / denom;
+          }
+          recordFeasible(uP, evP, objP);
+          recordFeasible(uM, evM, objM);
+        },
       );
-      for (const gi of activeIndices) {
-        gradMap.set(curEval.gates[gi].id, new Array<number>(n).fill(0));
-      }
-
-      for (let j = 0; j < n; j++) {
-        const uP = u.slice();
-        const uM = u.slice();
-        uP[j] = Math.min(vars[j].uHi, u[j] + h);
-        uM[j] = Math.max(vars[j].uLo, u[j] - h);
-        const denom = uP[j] - uM[j];
-        if (denom < 1e-12) continue;
-        const ovP = uToOverrides(uP);
-        const ovM = uToOverrides(uM);
-        const objP = evalObjective!(ovP);
-        const objM = evalObjective!(ovM);
-        if (Number.isFinite(objP) && Number.isFinite(objM)) {
-          gObj[j] = (fNorm(objP) - fNorm(objM)) / denom;
-        }
-        const evP = evalSystem(ovP);
-        const evM = evalSystem(ovM);
-        recordFeasible(uP, evP, objP);
-        recordFeasible(uM, evM, objM);
-        const mapP = new Map(evP.gates.map((g) => [g.id, g.relMargin]));
-        const mapM = new Map(evM.gates.map((g) => [g.id, g.relMargin]));
-        for (let k = 0; k < m; k++) {
-          const g = curEval.gates[activeIndices[k]];
-          const mp = mapP.get(g.id) ?? g.relMargin;
-          const mm = mapM.get(g.id) ?? g.relMargin;
-          const dmdu = (mp - mm) / denom;
-          gradMap.get(g.id)![j] = dmdu;
-          Jc[k][j] = -dmdu;
-        }
-      }
+      const Jc: number[][] = activeGates.map((g) =>
+        gradMap.get(g.id)!.map((dmdu) => -dmdu),
+      );
       lastGrads = gradMap;
 
       if (prevU && prevGObj) {
@@ -993,34 +1015,13 @@ export function solveJointSystem(
       const r = activeIndices.map((gi) =>
         Math.max(0, eps - curEval.gates[gi].relMargin),
       );
-      const J: number[][] = Array.from({ length: m }, () =>
-        new Array<number>(n).fill(0),
+      const activeGates = activeIndices.map((gi) => curEval.gates[gi]);
+      const gradMap = centralGateGradients(u, activeGates);
+      const J: number[][] = activeGates.map((g, k) =>
+        r[k] > 0
+          ? gradMap.get(g.id)!.map((dmdu) => -dmdu)
+          : new Array<number>(n).fill(0),
       );
-      const gradMap = new Map<string, number[]>();
-      for (const gi of activeIndices) {
-        gradMap.set(curEval.gates[gi].id, new Array<number>(n).fill(0));
-      }
-
-      for (let j = 0; j < n; j++) {
-        const uPlus = u.slice();
-        const uMinus = u.slice();
-        uPlus[j] = Math.min(vars[j].uHi, u[j] + h);
-        uMinus[j] = Math.max(vars[j].uLo, u[j] - h);
-        const denom = uPlus[j] - uMinus[j];
-        if (denom < 1e-12) continue;
-        const evP = evalSystem(uToOverrides(uPlus));
-        const evM = evalSystem(uToOverrides(uMinus));
-        const mapP = new Map(evP.gates.map((g) => [g.id, g.relMargin]));
-        const mapM = new Map(evM.gates.map((g) => [g.id, g.relMargin]));
-        for (let k = 0; k < m; k++) {
-          const g = curEval.gates[activeIndices[k]];
-          const mp = mapP.get(g.id) ?? g.relMargin;
-          const mm = mapM.get(g.id) ?? g.relMargin;
-          const dmdu = (mp - mm) / denom;
-          gradMap.get(g.id)![j] = dmdu;
-          J[k][j] = r[k] > 0 ? -dmdu : 0;
-        }
-      }
       lastGrads = gradMap;
 
       // Weighted normal equations: (J^T J + (lambda + reg) * diag(wNorm)) du = -(J^T r + reg * diag(wNorm) * u)
@@ -1364,27 +1365,7 @@ export function solveJointSystem(
 
     const tightGates = curEval.gates.filter((g) => g.relMargin < 0.06);
     if (lastGateGrads.size === 0 && tightGates.length > 0) {
-      for (const g of tightGates) lastGateGrads.set(g.id, new Array(n).fill(0));
-      for (let j = 0; j < n; j++) {
-        const uP = u.slice();
-        const uM = u.slice();
-        uP[j] = Math.min(vars[j].uHi, u[j] + h);
-        uM[j] = Math.max(vars[j].uLo, u[j] - h);
-        const denom = uP[j] - uM[j];
-        if (denom < 1e-12) continue;
-        const mapP = new Map(
-          evalSystem(uToOverrides(uP)).gates.map((g) => [g.id, g.relMargin]),
-        );
-        const mapM = new Map(
-          evalSystem(uToOverrides(uM)).gates.map((g) => [g.id, g.relMargin]),
-        );
-        for (const g of tightGates) {
-          lastGateGrads.get(g.id)![j] =
-            ((mapP.get(g.id) ?? g.relMargin) -
-              (mapM.get(g.id) ?? g.relMargin)) /
-            denom;
-        }
-      }
+      centralGateGradients(u, tightGates, undefined, lastGateGrads);
     }
 
     // 1. Pairwise gradient cosine tension detection at terminal point

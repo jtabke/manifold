@@ -158,14 +158,13 @@ export function canvasAgentCapabilities(options?: AgentCapabilitiesOptions) {
       details: guidance[name],
     });
   }
-  const base = agentCapabilities(options);
-  if (!compact || topic || operation) return base;
-  const summary = base as unknown as {
-    topics: readonly { name: string; summary: string }[];
-  };
-  return freeze({
-    ...base,
-    canvasOperations,
-    topics: [...summary.topics, { name: "canvas", summary: CANVAS_TOPIC }],
-  });
+  if (compact && !topic && !operation) {
+    const base = agentCapabilities({ compact: true });
+    return freeze({
+      ...base,
+      canvasOperations,
+      topics: [...base.topics, { name: "canvas", summary: CANVAS_TOPIC }],
+    });
+  }
+  return agentCapabilities(options);
 }
