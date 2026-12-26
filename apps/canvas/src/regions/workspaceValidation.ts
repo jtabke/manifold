@@ -210,6 +210,7 @@ export function validateWorkspaceData(
           r.indexedAnalysis.model)
       ) {
         const a = r.indexedAnalysis;
+        if (!object(a)) fail();
         const lookup = lookupSource(p, a);
         planIndexedAnalysis(r.indexedCsv, a, { lookup }, true);
         if (a.model && (!ids.has(a.model.input) || !ids.has(a.model.output)))
@@ -351,6 +352,7 @@ export function validateWorkspaceData(
     p.plots.length > 16 ||
     !p.plots.every(
       (q: Plot) =>
+        object(q) &&
         id(q.id) &&
         ids.has(q.input) &&
         ids.has(q.output) &&
@@ -374,10 +376,14 @@ export function validateWorkspaceData(
               })))) &&
         (q.mathFolded === undefined || q.mathFolded === true) &&
         (q.lineColors === undefined || validPlotColors(q, q.lineColors)) &&
+        typeof q.low === "number" &&
+        typeof q.high === "number" &&
         Number.isFinite(q.low + q.high) &&
         q.low < q.high &&
+        typeof q.width === "number" &&
         q.width >= 320 &&
         q.width <= 1100 &&
+        typeof q.height === "number" &&
         q.height >= 240 &&
         q.height <= 750 &&
         (!q.at || point(q.at)),

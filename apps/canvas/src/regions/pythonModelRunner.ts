@@ -467,7 +467,7 @@ export function createPythonModelRunner(
   session: RegionSession,
 ): PythonModelRunner {
   recompute = () => session.recompute();
-  let busy = false;
+  let activeSync: Promise<void> | undefined;
   let again = false;
   /** A person pressed Run and that run has not started yet. */
   let pressed = false;
@@ -543,31 +543,35 @@ export function createPythonModelRunner(
       ? (pythonModelNode(found.external)?.model ?? "")
       : "";
   }
-  async function sync() {
-    if (busy) {
+  function sync(): Promise<void> {
+    if (activeSync) {
       again = true;
-      return;
+      return activeSync;
     }
-    busy = true;
-    try {
-      do {
-        again = false;
-        const byHand = pressed;
-        pressed = false;
-        if (
-          !byHand &&
-          tried?.document === session.document &&
-          tried.approved === state.approved
-        )
-          break;
-        const { approved } = state;
-        tried = (await pass(byHand))
-          ? { document: session.document, approved }
-          : undefined;
-      } while (again);
-    } finally {
-      busy = false;
-    }
+    activeSync = (async () => {
+      // Yield a microtask so `activeSync` is assigned before pass() triggers updates.
+      await Promise.resolve();
+      try {
+        do {
+          again = false;
+          const byHand = pressed;
+          pressed = false;
+          if (
+            !byHand &&
+            tried?.document === session.document &&
+            tried.approved === state.approved
+          )
+            break;
+          const { approved } = state;
+          tried = (await pass(byHand))
+            ? { document: session.document, approved }
+            : undefined;
+        } while (again);
+      } finally {
+        activeSync = undefined;
+      }
+    })();
+    return activeSync;
   }
   const receiptsOf = (model: string) =>
     session.state.regions

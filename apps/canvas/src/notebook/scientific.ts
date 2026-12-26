@@ -479,14 +479,12 @@ export function scientificCall(
   version: 2 | 3 = 2,
 ): Quantity {
   const functions = functionsForVersion(version);
+  if (!Object.hasOwn(functions, name))
+    throw Error(`Unsupported function: ${name}`);
   const arity = functions[name];
-  if (
-    !Object.hasOwn(functions, name) ||
-    args.length < arity[0] ||
-    args.length > arity[1]
-  )
+  if (args.length < arity[0] || args.length > arity[1])
     throw Error(
-      `Use ${arity?.[0] === arity?.[1] ? arity?.[0] : "2–16"} arguments for ${name}.`,
+      `Use ${arity[0] === arity[1] ? arity[0] : `${arity[0]}–${arity[1]}`} arguments for ${name}.`,
     );
   if (version === 3 && Object.hasOwn(v3ScalarFunctions, name))
     return scientificScalarCall(

@@ -472,6 +472,7 @@ export function solveSizingClosure(
       converged = true;
       break;
     }
+    if (iteration === maxIterations) break;
 
     let nextX: number;
     if (
@@ -834,18 +835,21 @@ export function convergeSizingClosures(
     let prevX: number | undefined;
     let prevR: number | undefined;
     let lastResult = solve(params);
+    const isValidOut = (
+      res: Solved,
+      out: Quantity | undefined,
+    ): out is Quantity =>
+      out !== undefined &&
+      !res.errors.has(c.loop.targetId) &&
+      Number.isFinite(out.value) &&
+      Math.abs(out.value) <= 1e12 &&
+      !(positiveOnly && out.value < 0);
 
     for (let i = 0; i < c.maxIterations; i++) {
       params[c.inputName] = { ...c.initial, value: x };
       lastResult = solve(params);
       const out = lastResult.values.get(c.targetName);
-      if (
-        !out ||
-        lastResult.errors.has(c.loop.targetId) ||
-        !Number.isFinite(out.value) ||
-        Math.abs(out.value) > 1e12 ||
-        (positiveOnly && out.value < 0)
-      ) {
+      if (!isValidOut(lastResult, out)) {
         return {
           result: lastResult,
           converged: false,
@@ -893,12 +897,14 @@ export function convergeSizingClosures(
       x = nextX;
     }
 
-    // Final residual check
-    const finalOut = lastResult.values.get(c.targetName)?.value;
-    const rel =
-      finalOut !== undefined && Number.isFinite(finalOut)
-        ? Math.abs(finalOut - x) / Math.max(1, Math.abs(x), Math.abs(finalOut))
-        : Infinity;
+    // Final residual check at the final iterate
+    params[c.inputName] = { ...c.initial, value: x };
+    lastResult = solve(params);
+    const finalOut = lastResult.values.get(c.targetName);
+    const rel = isValidOut(lastResult, finalOut)
+      ? Math.abs(finalOut.value - x) /
+        Math.max(1, Math.abs(x), Math.abs(finalOut.value))
+      : Infinity;
     const ok = rel <= Math.max(c.tolerance * 20, 1e-2);
     return {
       result: lastResult,

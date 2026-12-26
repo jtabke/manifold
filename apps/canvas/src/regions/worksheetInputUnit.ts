@@ -14,7 +14,8 @@ export function worksheetInputUnit(
   q: Quantity,
 ) {
   let label = unitLabel(q),
-    scale = 1;
+    scale = 1,
+    fahrenheit = false;
   const offset = q.absolute ? 273.15 : 0;
   let suffix =
     (statement?.mathVersion ?? 1) >= 2 && /[·*/]/.test(label)
@@ -44,25 +45,49 @@ export function worksheetInputUnit(
       .trim();
     const unit = (
       source.startsWith("/") ? `1${source}` : source.replace(/^[*·×]\s*/, "")
-    ).replace(/\[(lb|nmi)\]/g, "$1");
-    try {
-      const one = measurementUnit(unit);
-      if (same(one.dimension, q.dimension) && !!one.absolute === !!q.absolute) {
-        label = unit === "degC" ? "°C" : unit;
-        scale = one.absolute ? 1 : one.value;
-        suffix = source;
+    ).replace(/\[(lb|nmi|degC|degF)\]/g, "$1");
+    if (
+      (statement?.mathVersion ?? 1) >= 3 &&
+      (unit === "°F" || unit === "degF") &&
+      q.absolute &&
+      same([0, 0, 0, 1], q.dimension)
+    ) {
+      label = "°F";
+      scale = 5 / 9;
+      suffix = source;
+      fahrenheit = true;
+    } else {
+      try {
+        const one = measurementUnit(unit);
+        if (
+          same(one.dimension, q.dimension) &&
+          !!one.absolute === !!q.absolute
+        ) {
+          label = unit === "degC" ? "°C" : unit;
+          scale = one.absolute ? 1 : one.value;
+          suffix = source;
+        }
+      } catch {
+        /* Arithmetic without a simple unit suffix uses its canonical unit. */
       }
-    } catch {
-      /* Arithmetic without a simple unit suffix uses its canonical unit. */
     }
   }
-  const fromBase = (value: number) => unscaleUnitValue(value - offset, scale);
+  const toBase = (value: number) =>
+    fahrenheit
+      ? ((value - 32) * 5) / 9 + offset
+      : scaleUnitValue(value, scale) + offset;
+  const fromBase = (value: number) =>
+    fahrenheit
+      ? toBase(0) === value
+        ? 0
+        : ((value - offset) * 9) / 5 + 32
+      : unscaleUnitValue(value - offset, scale);
   return {
     label,
     suffix,
     scale,
     fromBase,
-    toBase: (value: number) => scaleUnitValue(value, scale) + offset,
+    toBase,
     format: (value: number) =>
       `${Number(fromBase(value).toPrecision(6))} ${label}`.trim(),
   };

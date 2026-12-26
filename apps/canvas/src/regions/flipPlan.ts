@@ -165,14 +165,14 @@ export function* flipPlan(
     const edge = c.range?.[direction > 0 ? 1 : 0];
     let at: (t: number) => number;
     if (c.mode === "scale") {
-      let factor = direction > 0 ? maxFactor : 1 / maxFactor;
+      // A negative value grows more negative as its factor rises.
+      const growFactor = direction > 0 ? nominal > 0 : nominal < 0;
+      let factor = growFactor ? maxFactor : 1 / maxFactor;
       if (edge !== undefined) {
         const f = edge / nominal;
         if (Number.isFinite(f) && f > 0)
-          factor = direction > 0 ? Math.max(factor, f) : Math.min(factor, f);
+          factor = growFactor ? Math.max(factor, f) : Math.min(factor, f);
       }
-      // A negative value grows more negative as its factor rises.
-      if (nominal < 0) factor = 1 / factor;
       at = (t) => Math.exp(Math.log(factor) * t);
     } else {
       const spanTo = edge === undefined ? 0 : edge - nominal;

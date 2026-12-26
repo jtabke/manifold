@@ -51,7 +51,7 @@ export function plotInterval(page: Page, plot: Plot, from: number, to: number) {
     to,
     input: { a, b, delta, unit: xUnit.label },
     outputs: lines.map((line, i) => {
-      const index = plot.view?.layout ? i : 0,
+      const index = plot.view?.layout || plot.view?.designs ? i : 0,
         id = outputs[index],
         output = outputs[i];
       const axis = responseQuantity(p, id) ?? lines[index].unit;

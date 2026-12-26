@@ -588,8 +588,11 @@ export function editCanvas(
         const v = object(item);
         const eqObj = object(v.equations);
         const equations: Record<string, string> = {};
-        for (const [k, val] of Object.entries(eqObj))
-          equations[target(k)] = text(val);
+        for (const [k, val] of Object.entries(eqObj)) {
+          if (typeof val !== "string" || !val.trim() || val.length > 5000)
+            throw Error("Choose a variant equation of 1–5000 characters.");
+          equations[target(k)] = val;
+        }
         return {
           id: text(v.id),
           name: text(v.name),

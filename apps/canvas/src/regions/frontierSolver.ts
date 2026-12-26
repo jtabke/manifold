@@ -266,7 +266,8 @@ export function solveParetoFrontier(
   if (frontier.length === 1) {
     knees.push({ role: "knee", label: "Optimum", point: frontier[0] });
   } else if (frontier.length >= 2) {
-    const minXPt = frontier[0];
+    const bestXPt =
+      xAxis.mode === "min" ? frontier[0] : frontier[frontier.length - 1];
     const maxYPt =
       yMode === "max"
         ? frontier.reduce(
@@ -281,7 +282,7 @@ export function solveParetoFrontier(
     knees.push({
       role: "min-x",
       label: xAxis.mode === "min" ? `Low ${xAxis.label}` : `Conservative`,
-      point: minXPt,
+      point: bestXPt,
     });
 
     if (frontier.length >= 3) {
@@ -295,7 +296,7 @@ export function solveParetoFrontier(
       let bestDist = Infinity;
       let kneePt = frontier[Math.floor(frontier.length / 2)];
       for (const pt of frontier) {
-        if (pt === minXPt || pt === maxYPt) continue;
+        if (pt === bestXPt || pt === maxYPt) continue;
         const nx =
           xAxis.mode === "min" ? (pt.x - xMin) / xSpan : (xMax - pt.x) / xSpan;
         const ny =
@@ -306,12 +307,12 @@ export function solveParetoFrontier(
           kneePt = pt;
         }
       }
-      if (kneePt !== minXPt && kneePt !== maxYPt) {
+      if (kneePt !== bestXPt && kneePt !== maxYPt) {
         knees.push({ role: "knee", label: "Balanced knee", point: kneePt });
       }
     }
 
-    if (maxYPt !== minXPt) {
+    if (maxYPt.x !== bestXPt.x || maxYPt.y !== bestXPt.y) {
       knees.push({
         role: "max-y",
         label:

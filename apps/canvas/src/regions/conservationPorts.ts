@@ -540,10 +540,13 @@ function formatNum(value: number): string {
   return String(value);
 }
 
-function unitExprForEffort(domain: PhysicalDomain): string {
+function unitExprForEffort(
+  domain: PhysicalDomain,
+  temperatureUnit: "K" | "C" = "K",
+): string {
   switch (domain) {
     case "thermal":
-      return "[K]";
+      return temperatureUnit === "C" ? "°C" : "[K]";
     case "electrical":
       return "[V]";
     case "mechanical":
@@ -1971,6 +1974,18 @@ export function compileAndSolveConservationNetwork(
       ? "°C"
       : PHYSICAL_DOMAINS[domain].effortUnit;
 
+  const effortQuantityFor = (
+    domain: PhysicalDomain,
+    effort: number,
+  ): Quantity =>
+    domain === "thermal" && tempUnit === "C"
+      ? {
+          value: effort + 273.15,
+          dimension: DOMAIN_DIMENSIONS.thermal.effort,
+          absolute: true,
+        }
+      : scientificQuantity(effort, PHYSICAL_DOMAINS[domain].effortUnit);
+
   const recordPort = (
     comp: ConservationComponentSpec,
     port: ConservationPortSpec,
@@ -1990,7 +2005,7 @@ export function compileAndSolveConservationNetwork(
       nodeId: node.id,
       effort,
       effortUnit: eUnit,
-      effortQuantity: scientificQuantity(effort, dom.effortUnit),
+      effortQuantity: effortQuantityFor(port.domain, effort),
       flow,
       flowUnit: dom.flowUnit,
       flowQuantity: scientificQuantity(flow, dom.flowUnit),
@@ -2201,7 +2216,7 @@ export function compileAndSolveConservationNetwork(
       effortSymbol: dom.effort,
       effortUnit: effortUnitFor(node.domain),
       effort,
-      quantity: scientificQuantity(effort, dom.effortUnit),
+      quantity: effortQuantityFor(node.domain, effort),
       ports: [...node.ports],
       grounded: node.grounded,
       flowResidual: residual,
@@ -2433,6 +2448,7 @@ function synthesizeManifoldEquations(
     inductance: ReadonlyMap<string, number>;
   },
 ): string[] {
+  const tempUnit = spec.temperatureUnit ?? "K";
   const eqs: string[] = [];
   const nodeSym = new Map<string, string>();
   for (const node of nodes) {
@@ -2452,7 +2468,7 @@ function synthesizeManifoldEquations(
   for (const node of nodes) {
     const sym = nodeSym.get(node.id)!;
     eqs.push(
-      `${sym} := ${formatNum(node.effort)} ${unitExprForEffort(node.domain)}`,
+      `${sym} := ${formatNum(node.effort)} ${unitExprForEffort(node.domain, tempUnit)}`,
     );
   }
 
@@ -2498,7 +2514,11 @@ function synthesizeManifoldEquations(
       const fSym = `${prefix}_${cid}_${dom.flow}`;
 
       const eVal = resolved.effortSource.get(comp.id) ?? comp.value ?? 0;
-      eqs.push(`${vSym} := ${formatNum(eVal)} ${unitExprForEffort(domain)}`);
+      const effortUnitExpr = unitExprForEffort(
+        domain,
+        comp.ports.length === 1 ? tempUnit : "K",
+      );
+      eqs.push(`${vSym} := ${formatNum(eVal)} ${effortUnitExpr}`);
       eqs.push(`${fSym} := ${formatNum(fOut)} ${unitExprForFlow(domain)}`);
       nodeFlowTerms.get(p0.nodeId)!.push({ sign: -1, expr: fSym });
       if (p1) nodeFlowTerms.get(p1.nodeId)!.push({ sign: 1, expr: fSym });
@@ -2757,7 +2777,9 @@ export function materializeConservationNetwork(
   options: { at?: Point; prefix?: string } = {},
 ): MaterializedConservationNetwork {
   const prefix = uniquePrefix(session.state, options.prefix ?? spec.id);
-  const solution = compileAndSolveConservationNetwork(spec, prefix);
+  const solution = compileAndSolveConservationNetwork(spec, prefix, {
+    page: session.state,
+  });
   const modelName = spec.name.trim().slice(0, 80) || "Conservation Network";
   const anchor: Point = options.at ?? {
     x: session.state.origin.x,

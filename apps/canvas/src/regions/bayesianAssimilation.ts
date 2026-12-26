@@ -1119,6 +1119,7 @@ export function assimilateBenchTelemetry(
       if (dz) {
         const nextTheta = new Array<number>(pCount);
         let maxStepZ = 0;
+        let clampedAny = false;
         for (let j = 0; j < pCount; j++) {
           const rawNext =
             params[j].priorMean + (z[j] + dz[j]) * params[j].priorSigma;
@@ -1127,18 +1128,10 @@ export function assimilateBenchTelemetry(
             params[j].low ?? -Infinity,
             params[j].high ?? Infinity,
           );
+          if (clamped !== rawNext) clampedAny = true;
           nextTheta[j] = clamped;
           const actualDz = Math.abs(clamped - theta[j]) / params[j].priorSigma;
           if (actualDz > maxStepZ) maxStepZ = actualDz;
-        }
-
-        if (maxStepZ <= tolerance) {
-          theta = nextTheta;
-          const nextEv = evalObjectiveOnly(theta);
-          if (nextEv) curEval = nextEv;
-          converged = true;
-          accepted = true;
-          break;
         }
 
         const nextEval = evalObjectiveOnly(nextTheta);
@@ -1154,8 +1147,10 @@ export function assimilateBenchTelemetry(
             trialLambda === 0 ? 0 : trialLambda < 1e-7 ? 0 : trialLambda * 0.25;
           accepted = true;
           if (
-            maxStepZ < tolerance ||
-            (relImprovement < tolerance * tolerance && maxStepZ < 1e-5)
+            !clampedAny &&
+            (maxProjGrad < 1e-5 || (attempt === 0 && trialLambda === 0)) &&
+            (maxStepZ < tolerance ||
+              (relImprovement < tolerance * tolerance && maxStepZ < 1e-5))
           ) {
             converged = true;
           }

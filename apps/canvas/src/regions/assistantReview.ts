@@ -353,12 +353,15 @@ export function assistantReviewChanges(
     after: T | null,
     describe: (value: T, other: T | null) => string,
   ) {
+    const existing = changes.get(id);
     const change: AssistantReviewChange = {
       id,
       kind,
       label: short(label) || kind,
       before: before ? short(describe(before, after)) : null,
       after: after ? short(describe(after, before)) : null,
+      ...(existing?.at && { at: existing.at }),
+      ...(existing?.previousAt && { previousAt: existing.previousAt }),
     };
     changes.set(id, change);
     return change;
@@ -635,8 +638,7 @@ export function assistantReviewChanges(
     );
   }
   for (const { id, before, after } of canvas.indexedBindings ?? []) {
-    const placement = changes.get(id);
-    const change = add(
+    add(
       id,
       "Live CSV quantity",
       (after ?? before!).name,
@@ -651,15 +653,12 @@ export function assistantReviewChanges(
         );
       },
     );
-    if (placement?.at) change.at = placement.at;
-    if (placement?.previousAt) change.previousAt = placement.previousAt;
   }
   for (const { id, before, after } of canvas.indexedViews ?? []) {
     const analysisChanged = !sameJson(before?.analysis, after?.analysis);
     const viewChanged = !sameJson(before?.view ?? null, after?.view ?? null);
     const linksChanged = !sameJson(before?.links, after?.links);
-    const placement = changes.get(id);
-    const change = add(
+    add(
       id,
       linksChanged
         ? "Linked CSV analysis"
@@ -754,8 +753,6 @@ export function assistantReviewChanges(
         return parts.join(" · ");
       },
     );
-    if (placement?.at) change.at = placement.at;
-    if (placement?.previousAt) change.previousAt = placement.previousAt;
   }
   for (const { id, before, after } of canvas.csvViews ?? []) {
     add(

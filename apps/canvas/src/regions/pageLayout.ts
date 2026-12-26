@@ -44,8 +44,8 @@ export function positions(
   }
   for (const plot of page.plots)
     out[plot.id] = plot.at || {
-      x: (out[plot.output]?.x || page.origin.x) + 555,
-      y: out[plot.output]?.y || page.origin.y,
+      x: (out[plot.output]?.x ?? page.origin.x) + 555,
+      y: out[plot.output]?.y ?? page.origin.y,
     };
   for (const relation of page.dataRelations || [])
     out[relation.id] = page.layout[relation.id] || { x: 650, y: 420 };

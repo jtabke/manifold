@@ -125,18 +125,24 @@ function isNumericLiteral(e: Expression): boolean {
   );
 }
 
-function isPureUnitTree(e: Expression): boolean {
+function isPureUnitTree(e: Expression, allowUnmarkedNames = true): boolean {
   if (e.kind === "unit") return true;
   if (e.kind === "name") {
     return (
-      scientificUnits.has(e.name) || e.name === "degC" || e.name === "degF"
+      allowUnmarkedNames &&
+      (scientificUnits.has(e.name) || e.name === "degC" || e.name === "degF")
     );
   }
   if (e.kind === "binary") {
     if (e.op === "^")
-      return isPureUnitTree(e.left) && isNumericLiteral(e.right);
+      return (
+        isPureUnitTree(e.left, allowUnmarkedNames) && isNumericLiteral(e.right)
+      );
     if (e.op === "*" || e.op === "/") {
-      return isPureUnitTree(e.left) && isPureUnitTree(e.right);
+      return (
+        isPureUnitTree(e.left, allowUnmarkedNames) &&
+        isPureUnitTree(e.right, allowUnmarkedNames)
+      );
     }
   }
   return false;
@@ -145,13 +151,10 @@ function isPureUnitTree(e: Expression): boolean {
 function isQuantityLiteralWithUnit(e: Expression): boolean {
   if (e.kind === "unary") return isQuantityLiteralWithUnit(e.expression);
   if (e.kind === "binary" && (e.op === "*" || e.op === "/")) {
-    const leftNumOrQty =
-      isNumericLiteral(e.left) || isQuantityLiteralWithUnit(e.left);
-    if (leftNumOrQty && e.right.kind === "unit") return true;
-    if (
-      isQuantityLiteralWithUnit(e.left) &&
-      (isPureUnitTree(e.right) || e.right.kind === "unit")
-    ) {
+    if (isNumericLiteral(e.left) && isPureUnitTree(e.right, false)) {
+      return true;
+    }
+    if (isQuantityLiteralWithUnit(e.left) && isPureUnitTree(e.right, true)) {
       return true;
     }
   }
@@ -1049,7 +1052,25 @@ export function inferDimensionsAndAbsolute(
     if (e.kind === "unit") return e.name === "degC" || e.name === "degF";
     if (e.kind === "name") return absolutes.get(e.name);
     if (e.kind === "unary") return false;
-    if (e.kind === "call") return false;
+    if (e.kind === "call") {
+      const branchExprs =
+        e.name === "select" && e.args.length === 3
+          ? [e.args[1], e.args[2]]
+          : (e.name === "if_lt" ||
+                e.name === "if_le" ||
+                e.name === "if_gt" ||
+                e.name === "if_ge") &&
+              e.args.length === 4
+            ? [e.args[2], e.args[3]]
+            : undefined;
+      if (branchExprs) {
+        const a = exprAbs(branchExprs[0]);
+        const b = exprAbs(branchExprs[1]);
+        if (a !== undefined && b !== undefined) return a === b ? a : undefined;
+        return a ?? b;
+      }
+      return false;
+    }
     if (e.kind === "binary") {
       if (
         e.op === "*" &&
@@ -1087,12 +1108,66 @@ export function inferDimensionsAndAbsolute(
     return cur === val;
   };
 
+  const propagateMatching = (
+    exprs: readonly Expression[],
+    expected?: boolean,
+  ): boolean => {
+    let target = expected;
+    for (const arg of exprs) {
+      const a = exprAbs(arg);
+      if (a !== undefined) {
+        if (target !== undefined && target !== a) return false;
+        target = a;
+      }
+    }
+    for (const arg of exprs) {
+      if (!propagateExpr(arg, target)) return false;
+    }
+    return true;
+  };
+
   const propagateExpr = (e: Expression, expected?: boolean): boolean => {
+    if (e.kind === "number" || e.kind === "constant") {
+      return expected !== true;
+    }
+    if (e.kind === "unit") {
+      const isAbs = e.name === "degC" || e.name === "degF";
+      return expected === undefined || expected === isAbs;
+    }
     if (e.kind === "name" && expected !== undefined) {
       return setAbs(e.name, expected);
     }
     if (e.kind === "unary") {
-      return propagateExpr(e.expression, false);
+      return expected !== true && propagateExpr(e.expression, false);
+    }
+    if (e.kind === "call") {
+      if (e.name === "select" && e.args.length === 3) {
+        return (
+          propagateExpr(e.args[0], false) &&
+          propagateMatching([e.args[1], e.args[2]], expected)
+        );
+      }
+      if (
+        (e.name === "if_lt" ||
+          e.name === "if_le" ||
+          e.name === "if_gt" ||
+          e.name === "if_ge") &&
+        e.args.length === 4
+      ) {
+        return (
+          propagateMatching([e.args[0], e.args[1]]) &&
+          propagateMatching([e.args[2], e.args[3]], expected)
+        );
+      }
+      if (e.name === "smoothstep" && e.args.length === 3) {
+        if (expected === true) return false;
+        return propagateMatching(e.args);
+      }
+      if (expected === true) return false;
+      for (const arg of e.args) {
+        if (!propagateExpr(arg, false)) return false;
+      }
+      return true;
     }
     if (e.kind === "binary") {
       if (
@@ -1103,7 +1178,11 @@ export function inferDimensionsAndAbsolute(
         return expected === undefined || expected === true;
       }
       if (e.op === "*" || e.op === "/" || e.op === "^") {
-        return propagateExpr(e.left, false) && propagateExpr(e.right, false);
+        return (
+          expected !== true &&
+          propagateExpr(e.left, false) &&
+          propagateExpr(e.right, false)
+        );
       }
       const la = exprAbs(e.left);
       const ra = exprAbs(e.right);

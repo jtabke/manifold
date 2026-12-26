@@ -839,27 +839,30 @@ export function solveReliableDesign(
         const projGradNorm = Math.sqrt(projGradSq);
 
         const doOuterUpdate = () => {
-          adaptZEff(resLoc);
+          let changed = adaptZEff(resLoc);
           let maxViol = 0;
           for (const g of resLoc.gates) {
             const ci = epsOpt - relReliableMargin(g, zEff);
             const prevLam = mult.get(g.id) ?? 0;
             const nextLam = Math.min(1e7, Math.max(0, prevLam + rho * ci));
+            if (nextLam !== prevLam) changed = true;
             if (nextLam > 0) mult.set(g.id, nextLam);
             else mult.delete(g.id);
             if (ci > maxViol) maxViol = ci;
           }
           if (maxViol > 5e-4) {
-            rho = Math.min(1e7, rho * 4);
+            const nextRho = Math.min(1e7, rho * 4);
+            if (nextRho !== rho) changed = true;
+            rho = nextRho;
           }
           curAlm = almValue(resLoc, objLoc, rho);
           mu = 0.05;
           innerSinceOuter = 0;
-          return maxViol;
+          return { maxViol, changed };
         };
 
         if (freeIdx.length === 0 || projGradNorm < 1e-5) {
-          const maxViol = doOuterUpdate();
+          const { maxViol, changed } = doOuterUpdate();
           if (
             isStrictlyReliable(resLoc) &&
             maxViol <= 3e-4 &&
@@ -867,7 +870,7 @@ export function solveReliableDesign(
           ) {
             break;
           }
-          if (freeIdx.length === 0) break;
+          if (freeIdx.length === 0 && !changed) break;
           continue;
         }
 
@@ -958,7 +961,7 @@ export function solveReliableDesign(
         if (!accepted) {
           mu = Math.min(1e6, mu * 6);
           if (mu >= 1e4) {
-            const maxViol = doOuterUpdate();
+            const { maxViol } = doOuterUpdate();
             if (isStrictlyReliable(resLoc) && maxViol <= 3e-4) break;
           }
         } else if (innerSinceOuter >= 7) {

@@ -1130,13 +1130,17 @@ export function planAutoTidyCanvas(page: Page): {
   // Below Col 1-2: CSV Catalogs & Bench Data (2-up) | Right (x=1055): Subsystems & Live Cards
   const isInputRegion = (r: Region): boolean => {
     if (r.data || r.liveView) return false;
-    const st = parse(r.text);
-    return (
-      !!st &&
-      !("comparison" in st) &&
-      !st.anonymous &&
-      references(st.expression).length === 0
-    );
+    try {
+      const st = parse(r.text, r.id, r.mathVersion ?? 1);
+      return (
+        !!st &&
+        !("comparison" in st) &&
+        !st.anonymous &&
+        references(st.expression).length === 0
+      );
+    } catch {
+      return false;
+    }
   };
   const looseRows = next.regions
     .filter((r) => !r.liveView && !hiddenMembers.has(r.id))

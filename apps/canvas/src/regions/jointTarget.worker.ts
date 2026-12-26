@@ -77,15 +77,16 @@ self.onmessage = ({
       });
       return;
     }
-    if ("groups" in request && baseline) {
+    if ("groups" in request) {
       const { groups, ...base } = request;
       validateSensitivityGroups(page, base, groups);
+      const initial = baseline ?? jointTarget(page, base);
       const rows = groups.map((group, i) => {
-        const { row } = sensitivityRow(page, base, group, baseline);
+        const { row } = sensitivityRow(page, base, group, initial);
         send({ progress: i + 1 });
         return row;
       });
-      send({ rows: sortSensitivity(rows, baseline.goals) });
+      send({ rows: sortSensitivity(rows, initial.goals) });
       return;
     }
     const result = jointTarget(page, request);

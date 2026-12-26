@@ -206,7 +206,7 @@ function parseNamed(text: string): Statement {
   if (!statement)
     throw Error("Write a named equation, for example Q := 800 W.");
   const [, name, relation, body] = statement;
-  if (name in units || name === "degC")
+  if (Object.hasOwn(units, name) || name === "degC")
     throw Error(`${name} is reserved for a unit.`);
   const tokens: string[] = [];
   const pattern =

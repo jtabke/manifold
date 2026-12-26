@@ -5,6 +5,7 @@ import {
   same,
   type Quantity,
 } from "../notebook/math.ts";
+import { scaleUnitValue } from "../notebook/scientific.ts";
 import { readCsv, measurementUnit, numericCell } from "./dataSources.ts";
 import type {
   DatasetRequest,
@@ -111,7 +112,7 @@ function evaluateRows(
       const u = units[i];
       const value = u.one.absolute
         ? Number(raw) + u.zero
-        : Number(raw) * u.one.value;
+        : scaleUnitValue(Number(raw), u.one.value);
       if (!Number.isFinite(value))
         throw Error(
           `Row ${row + 1} · ${table.headers[b.column]}: the measurement is not a finite real quantity.`,

@@ -1403,8 +1403,14 @@ export function compileDagKernel(
         x = nextX;
       }
 
+      regs[c.inputReg] = x;
+      execOnce();
       const finalOut = regs[c.targetReg];
-      const rel = Number.isFinite(finalOut)
+      const valid =
+        Number.isFinite(finalOut) &&
+        Math.abs(finalOut) <= 1e12 &&
+        !(c.positiveOnly && finalOut < 0);
+      const rel = valid
         ? Math.abs(finalOut - x) / Math.max(1, Math.abs(x), Math.abs(finalOut))
         : Infinity;
       const ok = rel <= Math.max(c.tolerance * 20, 1e-2);

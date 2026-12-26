@@ -1059,7 +1059,19 @@ export function synthesizeTopologies(
 
     for (let k = 0; k < samples.length; k++) {
       const s = samples[k];
-      if (s.winnerId === null) continue;
+      if (s.winnerId === null) {
+        if (activeWinnerId !== null) {
+          boundaries.push({
+            winnerId: activeWinnerId,
+            winnerLabel: activeWinnerLabel,
+            from: segStart,
+            to: samples[k - 1].parameterValue,
+          });
+          activeWinnerId = null;
+          activeWinnerLabel = "";
+        }
+        continue;
+      }
       if (activeWinnerId === null) {
         activeWinnerId = s.winnerId;
         activeWinnerLabel = s.winnerLabel!;
@@ -1102,14 +1114,31 @@ export function synthesizeTopologies(
     for (let i = 0; i < boundaries.length; i++) {
       const b = boundaries[i];
       let text: string;
-      if (boundaries.length === 1) {
+      if (b.from === b.to) {
+        text = `${b.winnerLabel} wins at ${paramMeta.name} = ${formatCompactNumber(b.from)}${pUnitStr}`;
+      } else if (boundaries.length === 1) {
         text = `${b.winnerLabel} wins across ${paramMeta.name} in [${formatCompactNumber(b.from)}, ${formatCompactNumber(b.to)}]${pUnitStr}`;
-      } else if (i === 0) {
+      } else if (
+        i === 0 &&
+        b.from === sweepLow &&
+        b.to === boundaries[1].from
+      ) {
         text = `${b.winnerLabel} wins for ${paramMeta.name} < ${formatCompactNumber(b.to)}${pUnitStr}`;
-      } else if (i === boundaries.length - 1) {
+      } else if (
+        i === boundaries.length - 1 &&
+        b.to === sweepHigh &&
+        b.from === boundaries[i - 1].to
+      ) {
         text = `${b.winnerLabel} wins for ${paramMeta.name} >= ${formatCompactNumber(b.from)}${pUnitStr}`;
-      } else {
+      } else if (
+        i > 0 &&
+        i < boundaries.length - 1 &&
+        b.from === boundaries[i - 1].to &&
+        b.to === boundaries[i + 1].from
+      ) {
         text = `${b.winnerLabel} wins for ${formatCompactNumber(b.from)} <= ${paramMeta.name} < ${formatCompactNumber(b.to)}${pUnitStr}`;
+      } else {
+        text = `${b.winnerLabel} wins across ${paramMeta.name} in [${formatCompactNumber(b.from)}, ${formatCompactNumber(b.to)}]${pUnitStr}`;
       }
       regimes.push({
         topologyId: b.winnerId,

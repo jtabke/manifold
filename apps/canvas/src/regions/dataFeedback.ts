@@ -78,10 +78,10 @@ export function recordFeedback(
     }),
     checks: Object.entries(record.limits).map(
       ([id, { bound, relation: comparison }]) => {
-        const margin =
-            comparison === "<="
-              ? bound.value - record.value.value
-              : record.value.value - bound.value,
+        const isUpper = comparison.startsWith("<");
+        const margin = isUpper
+            ? bound.value - record.value.value
+            : record.value.value - bound.value,
           pass = record.conditions[id];
         const interval: Quantity = {
           ...record.value,
@@ -95,10 +95,12 @@ export function recordFeedback(
           comparison,
           text:
             margin === 0
-              ? "At limit"
+              ? pass
+                ? "At limit"
+                : "At excluded boundary"
               : pass
-                ? `${display(interval)} ${comparison === "<=" ? "below" : "above"} limit`
-                : `${comparison === "<=" ? "Exceeds" : "Below"} limit by ${display(interval)}`,
+                ? `${display(interval)} ${isUpper ? "below" : "above"} limit`
+                : `${isUpper ? "Exceeds" : "Below"} limit by ${display(interval)}`,
         };
       },
     ),

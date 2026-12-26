@@ -177,13 +177,9 @@ export function arrangeAreas(w: Arrangement, action: AreaAction): Arrangement {
       id: uid(),
       editor: a.editor === "canvas" ? ("equations" as const) : a.editor,
     };
-    if (
-      action.type === "split" &&
-      action.direction === "down" &&
-      c.areas.length < 8
-    )
-      c.areas.splice(i + 1, 0, copy);
-    else if (next.columns.length < 12)
+    if (action.type === "split" && action.direction === "down") {
+      if (c.areas.length < 8) c.areas.splice(i + 1, 0, copy);
+    } else if (next.columns.length < 12)
       next.columns.splice(ci + 1, 0, column(c.width, [copy]));
   }
   return next;

@@ -240,30 +240,25 @@ export function paretoIndices2D<T>(
       entries.push({ index, a, b });
     }
   }
-  entries.sort((x, y) => {
-    const da = x.a - y.a;
-    if (Math.abs(da) > 1e-12) return da;
-    return x.b - y.b;
-  });
+  entries.sort((x, y) => x.a - y.a || x.b - y.b);
 
   const result = new Set<number>();
-  let tail: (typeof entries)[number] | null = null;
+  const kept: (typeof entries)[number][] = [];
+  let farHead = 0;
+  let minPastB = Infinity;
+  let minAllB = Infinity;
   for (let i = 0; i < entries.length; i++) {
     const cur = entries[i];
-    if (!tail) {
-      result.add(cur.index);
-      tail = cur;
-      continue;
+    // Points with a < cur.a - eps strictly dominate cur in `a`, so any such point with b <= cur.b dominates cur.
+    while (farHead < kept.length && kept[farHead].a < cur.a - eps) {
+      if (kept[farHead].b < minPastB) minPastB = kept[farHead].b;
+      farHead++;
     }
-    const dominated =
-      tail.a <= cur.a &&
-      tail.b <= cur.b &&
-      (tail.a < cur.a - eps || tail.b < cur.b - eps);
+    const dominated = minPastB <= cur.b || minAllB < cur.b - eps;
     if (!dominated) {
       result.add(cur.index);
-      if (cur.b < tail.b - eps) {
-        tail = cur;
-      }
+      kept.push(cur);
+      if (cur.b < minAllB) minAllB = cur.b;
     }
   }
   return result;
@@ -284,7 +279,7 @@ export function displayQuantityMeta(
   if (raw) {
     try {
       const u = measurementUnit(raw);
-      if (same(u.dimension, q.dimension)) {
+      if (same(u.dimension, q.dimension) && !!u.absolute === !!q.absolute) {
         const scale = u.absolute ? 1 : u.value;
         const offset = u.absolute ? 273.15 : 0;
         return {

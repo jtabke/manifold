@@ -19,7 +19,6 @@ import { samplingJob, samplingReference } from "./samplingPlans.ts";
 import { validateSourceEvidence } from "./resultSnapshot.ts";
 import {
   samplingInput,
-  samplingMethod,
   outputFromSamplingData,
   type SamplingInput,
 } from "./samplingExecution.ts";
@@ -92,7 +91,12 @@ function historical(
     f.assert(Array.isArray(semantics), "Invalid legacy sampler semantics");
     const links = Object.fromEntries(
         semantics
-          .filter((row) => Array.isArray(row) && row.length === 6)
+          .filter(
+            (row) =>
+              Array.isArray(row) &&
+              (row.length === 6 || row.length === 7) &&
+              Array.isArray(row[5]),
+          )
           .map((row) => [row[0], Object.fromEntries(row[5])]),
       ),
       regions = structuredClone(receipt.definitions) as Region[],
@@ -274,7 +278,9 @@ export async function migrateSamplingResults(
       input.capture.code,
       f.webHash,
     );
-    const checked = samplingMethod.validateOutput(json(input), output),
+    const method = canvasMethods.typed?.get(captured.snapshot.method);
+    f.assert(method, "Unsupported sampler method");
+    const checked = method.validateOutput(json(input), output),
       receipt: f.TypedReceipt = f.freeze({
         kind: "typed@1",
         id: uid(),
@@ -286,7 +292,7 @@ export async function migrateSamplingResults(
         snapshot: captured.snapshot,
         outcome: {
           status: "success",
-          output: { schema: samplingMethod.output, body: checked },
+          output: { schema: method.output, body: checked },
           assets: [output.source],
         },
         physicalValidity: "not-assessed",

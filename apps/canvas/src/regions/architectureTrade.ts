@@ -493,20 +493,49 @@ export function evaluateCrossoverSweep(
     for (let b = a + 1; b < seriesResults.length; b++) {
       const sa = seriesResults[a];
       const sb = seriesResults[b];
+      let lastNonZeroD: number | null = null;
       for (let i = 0; i < steps - 1; i++) {
         const ya0 = sa.points[i].y;
         const yb0 = sb.points[i].y;
         const ya1 = sa.points[i + 1].y;
         const yb1 = sb.points[i + 1].y;
-        if (ya0 === null || yb0 === null || ya1 === null || yb1 === null)
+        if (ya0 === null || yb0 === null || ya1 === null || yb1 === null) {
+          lastNonZeroD = null;
           continue;
+        }
         const d0 = ya0 - yb0;
         const d1 = ya1 - yb1;
-        if (d0 === 0 || (d0 < 0 && d1 > 0) || (d0 > 0 && d1 < 0)) {
-          const t = d0 === d1 ? 0 : -d0 / (d1 - d0);
+        const prevNull =
+          i === 0 || sa.points[i - 1].y === null || sb.points[i - 1].y === null;
+        const nextNull =
+          i + 2 >= steps ||
+          sa.points[i + 2].y === null ||
+          sb.points[i + 2].y === null;
+        const strictCross = (d0 < 0 && d1 > 0) || (d0 > 0 && d1 < 0);
+        const leftBoundaryHit = prevNull && d0 === 0 && d1 !== 0;
+        const rightBoundaryHit = nextNull && d0 !== 0 && d1 === 0;
+        const interiorZeroCross =
+          !prevNull &&
+          d0 === 0 &&
+          d1 !== 0 &&
+          lastNonZeroD !== null &&
+          ((lastNonZeroD < 0 && d1 > 0) || (lastNonZeroD > 0 && d1 < 0));
+        if (d0 !== 0) lastNonZeroD = d0;
+        if (
+          strictCross ||
+          leftBoundaryHit ||
+          rightBoundaryHit ||
+          interiorZeroCross
+        ) {
+          const t = d1 === 0 ? 1 : d0 === 0 ? 0 : -d0 / (d1 - d0);
           if (t < 0 || t > 1) continue;
-          const x = sa.points[i].x + t * (sa.points[i + 1].x - sa.points[i].x);
-          const y = ya0 + t * (ya1 - ya0);
+          const x =
+            t === 0
+              ? sa.points[i].x
+              : t === 1
+                ? sa.points[i + 1].x
+                : sa.points[i].x + t * (sa.points[i + 1].x - sa.points[i].x);
+          const y = t === 0 ? ya0 : t === 1 ? ya1 : ya0 + t * (ya1 - ya0);
           const xDisplay = toSweepDisp(x);
           const yDisplay = toMetricDisp(y);
           const aRising = higherIsBetter ? d1 > d0 : d1 < d0;
@@ -736,12 +765,14 @@ export function evaluateArchitectureMatrix(
 
     if (
       kernel &&
+      kernel.regById.has(metricId) &&
       Object.keys(baseOverrides).every((id) => kernel.regById.has(id)) &&
       allTrials.every((t) =>
         Object.keys(t.inputs).every((id) => kernel.regById.has(id)),
       )
     ) {
       const mReg = kernel.regById.get(metricId)!;
+      let hasInvalidScore = false;
       for (const trial of allTrials) {
         const res = kernel.evaluate({ ...baseOverrides, ...trial.inputs });
         if (res.diverged) {
@@ -754,9 +785,17 @@ export function evaluateArchitectureMatrix(
         const val = res.regs[mReg];
         if (!Number.isFinite(val)) {
           allPass = false;
+          if (!hasInvalidScore) {
+            hasInvalidScore = true;
+            worstCaseName = trial.name;
+            worstScore = null;
+          }
           continue;
         }
-        if (worstScore === null || sign * (val - worstScore) < 0) {
+        if (
+          !hasInvalidScore &&
+          (worstScore === null || sign * (val - worstScore) < 0)
+        ) {
           worstScore = val;
           worstCaseName = trial.name;
         }

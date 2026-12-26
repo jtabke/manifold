@@ -6,7 +6,7 @@ import {
   branchValue,
   type AssumptionEdit,
 } from "./branchAssumptions.ts";
-import { readCsv } from "./dataSources.ts";
+import { numericCell, readCsv } from "./dataSources.ts";
 import type { Page } from "./document.ts";
 import type { EngineeringProblem } from "./engineeringProblems.ts";
 import { createLiveSolver, type LiveRequest } from "./liveDesign.ts";
@@ -91,8 +91,8 @@ export function discoverCsvHardwareCatalogs(
       const row = table.rows[r];
       const overrides: Record<string, number> = {};
       for (const { col, inputId } of matchedCols) {
-        const num = Number(row[col]);
-        if (Number.isFinite(num)) overrides[inputId] = num;
+        const raw = row[col] ?? "";
+        if (numericCell(raw)) overrides[inputId] = Number(raw);
       }
       if (!Object.keys(overrides).length) continue;
       const label =

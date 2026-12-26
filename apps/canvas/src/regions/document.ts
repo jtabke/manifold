@@ -2975,9 +2975,15 @@ export class RegionSession {
         positions(this.state)[model.members[0]] ??
         this.state.layout[model.members[0]] ??
         this.state.origin,
-      artifacts.flatMap((a) => [a.id, ...(a.views ?? []).map((v) => v.id)]),
+      this.modelRepresentationIds(artifacts),
       automatic,
     );
+  }
+  private modelRepresentationIds(artifacts = this.artifacts) {
+    return artifacts.flatMap((a) => [
+      a.id,
+      ...(a.views ?? []).map((v) => v.id),
+    ]);
   }
   setWorksheetModelFolded(id: string, folded: boolean) {
     if (typeof folded !== "boolean")
@@ -3015,7 +3021,7 @@ export class RegionSession {
       delete model.variants;
       delete model.activeVariant;
     }
-    validateModels(next, []);
+    validateModels(next, this.modelRepresentationIds());
     this.apply(next);
   }
   switchModelVariant(id: string, variantId: string) {
@@ -3034,7 +3040,7 @@ export class RegionSession {
       const next = clone(staged.state);
       const model = next.models!.find((m) => m.id === id)!;
       model.activeVariant = variant.id;
-      validateModels(next, []);
+      validateModels(next, staged.modelRepresentationIds());
       staged.apply(next);
     });
   }
@@ -3049,7 +3055,7 @@ export class RegionSession {
       members: string[];
     },
   >(planned: T) {
-    validateModels(planned.page, []);
+    validateModels(planned.page, this.modelRepresentationIds());
     this.apply(planned.page);
     return {
       modelId: planned.modelId,

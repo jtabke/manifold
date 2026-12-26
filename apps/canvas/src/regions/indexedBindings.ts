@@ -126,18 +126,19 @@ export function remapIndexedBindings(
       if (!next.model) throw missing();
       return projectionWidth(next) - 1;
     }
-    const name = previous.derive![index - projectionWidth(previous)].name;
+    const offset = index - projectionWidth(previous);
+    const prevDerive = previous.derive![offset];
     const matches =
       next.derive?.flatMap((d, i) =>
-        d.name === name ? [projectionWidth(next) + i] : [],
+        d.name === prevDerive.name ? [projectionWidth(next) + i] : [],
       ) ?? [];
     if (matches.length === 1) return matches[0];
+    const nextIndex = projectionWidth(next) + offset;
     if (
-      matches.includes(index) &&
-      previous.derive?.[index - projectionWidth(previous)].formula ===
-        next.derive?.[index - projectionWidth(next)].formula
+      matches.includes(nextIndex) &&
+      prevDerive.formula === next.derive?.[offset].formula
     )
-      return index;
+      return nextIndex;
     throw missing();
   };
   for (const r of edit.page.regions) {

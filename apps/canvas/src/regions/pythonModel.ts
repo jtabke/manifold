@@ -488,6 +488,35 @@ export function rebindPythonModel(
 
     const nextInputBindings = { ...spec.inputBindings };
     const ownOutputs = new Set(Object.values(spec.outputBindings));
+    const allBlocks = pythonBlocksOnPage(page);
+    const targetKey = `${region.id}:${panel.id}`;
+    const upstreamBlocksOf = (id: string): string[] => {
+      const upstreamIds = new Set([id, ...ancestors(p, id)]);
+      return allBlocks.flatMap((other) =>
+        Object.values(other.spec.outputBindings).some((outId) =>
+          upstreamIds.has(outId),
+        )
+          ? [`${other.region}:${other.panel}`]
+          : [],
+      );
+    };
+    const reachesSelf = (startKey: string): boolean => {
+      const seen = new Set<string>();
+      const queue = [startKey];
+      while (queue.length) {
+        const cur = queue.shift()!;
+        if (cur === targetKey) return true;
+        if (seen.has(cur)) continue;
+        seen.add(cur);
+        const block = allBlocks.find((b) => `${b.region}:${b.panel}` === cur);
+        if (!block) continue;
+        for (const dep of Object.values(block.node.dataBindings ?? {}))
+          queue.push(`${dep.region}:${dep.panel}`);
+        for (const inId of Object.values(block.spec.inputBindings))
+          queue.push(...upstreamBlocksOf(inId));
+      }
+      return false;
+    };
     for (const [port, ref] of Object.entries(request.bindings ?? {})) {
       if (!Object.hasOwn(spec.inputBindings, port))
         throw Error(
@@ -502,7 +531,8 @@ export function rebindPythonModel(
       );
       if (
         ownOutputs.has(target.id) ||
-        [...ancestors(p, target.id)].some((a) => ownOutputs.has(a))
+        ancestors(p, target.id).some((a) => ownOutputs.has(a)) ||
+        upstreamBlocksOf(target.id).some(reachesSelf)
       )
         throw Error(
           `Binding "${port}" to "${target.name}" would create a cycle through "${node.model}".`,
@@ -514,34 +544,6 @@ export function rebindPythonModel(
       ...(node.dataBindings ?? {}),
     };
     const allowedDataInputs = new Set(node.dataInputs ?? []);
-    const allBlocks = pythonBlocksOnPage(page);
-    const reachesSelf = (startKey: string): boolean => {
-      const targetKey = `${region.id}:${panel.id}`;
-      const seen = new Set<string>();
-      const queue = [startKey];
-      while (queue.length) {
-        const cur = queue.shift()!;
-        if (cur === targetKey) return true;
-        if (seen.has(cur)) continue;
-        seen.add(cur);
-        const block = allBlocks.find((b) => `${b.region}:${b.panel}` === cur);
-        if (!block) continue;
-        for (const dep of Object.values(block.node.dataBindings ?? {}))
-          queue.push(`${dep.region}:${dep.panel}`);
-        for (const inId of Object.values(block.spec.inputBindings)) {
-          const upstreamIds = new Set([inId, ...ancestors(p, inId)]);
-          for (const other of allBlocks) {
-            if (
-              Object.values(other.spec.outputBindings).some((id) =>
-                upstreamIds.has(id),
-              )
-            )
-              queue.push(`${other.region}:${other.panel}`);
-          }
-        }
-      }
-      return false;
-    };
     for (const [port, target] of Object.entries(request.dataBindings ?? {})) {
       if (!allowedDataInputs.has(port))
         throw Error(

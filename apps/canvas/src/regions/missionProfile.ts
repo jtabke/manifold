@@ -712,11 +712,24 @@ export function evaluateMissionProfile(
   const values = new Map(solvedValues);
   for (const [name, q] of Object.entries(qOverrides)) values.set(name, q);
 
-  const readRaw = (id: string | undefined, fallback: number): number => {
+  const readRaw = (
+    id: string | undefined,
+    fallback: number,
+    unit?: string,
+  ): number => {
     if (!id) return fallback;
     const st = p.statements.get(id);
     const q = st ? values.get(st.name) : undefined;
-    return q && Number.isFinite(q.value) ? q.value : fallback;
+    if (!q || !Number.isFinite(q.value)) return fallback;
+    if (q.absolute) {
+      const trimmed = unit?.trim() ?? "";
+      if (/^(?:k|kelvin)$/i.test(trimmed)) return q.value;
+      if (/^(?:°?f|degf)$/i.test(trimmed)) {
+        return ((q.value - 273.15) * 9) / 5 + 32;
+      }
+      return q.value - 273.15;
+    }
+    return q.value;
   };
 
   const mode: MissionMode = spec.mode ?? "aerospace";
@@ -741,15 +754,19 @@ export function evaluateMissionProfile(
 
     for (let i = 0; i < stateDefs.length; i++) {
       const s = stateDefs[i];
-      const v0 = readRaw(s.initialId, s.initial ?? 0);
+      const v0 = readRaw(s.initialId, s.initial ?? 0, s.unit);
       cur[s.id] = v0;
       init[s.id] = v0;
       mins[s.id] = v0;
       maxs[s.id] = v0;
       minLim[s.id] =
-        s.minId !== undefined ? readRaw(s.minId, s.min ?? -Infinity) : s.min;
+        s.minId !== undefined
+          ? readRaw(s.minId, s.min ?? -Infinity, s.unit)
+          : s.min;
       maxLim[s.id] =
-        s.maxId !== undefined ? readRaw(s.maxId, s.max ?? Infinity) : s.max;
+        s.maxId !== undefined
+          ? readRaw(s.maxId, s.max ?? Infinity, s.unit)
+          : s.max;
       colors[s.id] = s.color ?? palette[i % palette.length];
     }
 
@@ -797,7 +814,7 @@ export function evaluateMissionProfile(
           const scale = r.rateScale ?? 1;
           dynRate[i] = baseRate * scale;
           dynDecay[i] = Math.max(0, readRaw(r.decayId, r.decay ?? 0));
-          dynEq[i] = readRaw(r.eqId, r.eq ?? init[s.id]);
+          dynEq[i] = readRaw(r.eqId, r.eq ?? init[s.id], s.unit);
           for (const cp of r.couplings ?? []) {
             const srcIdx = idxById.get(cp.stateId);
             if (srcIdx === undefined) continue;

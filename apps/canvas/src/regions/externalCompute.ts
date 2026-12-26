@@ -579,6 +579,7 @@ function validateFieldPort(
   role: "Input" | "Output",
   name: string,
   raw: unknown,
+  meta: FrozenPortMeta,
   diagnostics: string[],
 ): ExternalFieldValue | undefined {
   if (!isExternalFieldValue(raw)) {
@@ -586,6 +587,64 @@ function validateFieldPort(
       `${role} "${name}" must be a valid structured field artifact reference`,
     );
     return undefined;
+  }
+  const normalizedUnit = normalizeUnitAlias(raw.unit);
+  let fieldUnit: Quantity;
+  try {
+    fieldUnit = scientificQuantity(1, normalizedUnit);
+  } catch (error) {
+    diagnostics.push(
+      `${role} "${name}" has invalid unit "${raw.unit}": ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return undefined;
+  }
+  if (!same(fieldUnit.dimension, meta.unitQuantity.dimension)) {
+    diagnostics.push(
+      `${role} "${name}" unit mismatch: expected dimension "${canonicalUnit(meta.unitQuantity.dimension)}" (${meta.spec.unit}), received "${canonicalUnit(fieldUnit.dimension)}" (${raw.unit})`,
+    );
+    return undefined;
+  }
+  const sameUnit = normalizedUnit === normalizeUnitAlias(meta.spec.unit);
+  const toPortUnit = (value: number): number | undefined => {
+    if (sameUnit) return value;
+    try {
+      const scaled =
+        scientificQuantity(value, normalizedUnit).value /
+        meta.unitQuantity.value;
+      return Number.isFinite(scaled) ? scaled : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  if (meta.spec.min !== undefined) {
+    const minVal = toPortUnit(raw.summary.min);
+    if (minVal === undefined) {
+      diagnostics.push(
+        `${role} "${name}" overflowed unit conversion to "${meta.spec.unit}"`,
+      );
+      return undefined;
+    }
+    if (minVal < meta.spec.min) {
+      diagnostics.push(
+        `${role} "${name}" minimum ${minVal} ${meta.spec.unit} is below minimum ${meta.spec.min} ${meta.spec.unit}`,
+      );
+      return undefined;
+    }
+  }
+  if (meta.spec.max !== undefined) {
+    const maxVal = toPortUnit(raw.summary.max);
+    if (maxVal === undefined) {
+      diagnostics.push(
+        `${role} "${name}" overflowed unit conversion to "${meta.spec.unit}"`,
+      );
+      return undefined;
+    }
+    if (maxVal > meta.spec.max) {
+      diagnostics.push(
+        `${role} "${name}" maximum ${maxVal} ${meta.spec.unit} exceeds maximum ${meta.spec.max} ${meta.spec.unit}`,
+      );
+      return undefined;
+    }
   }
   return immutable({
     kind: "field" as const,
@@ -636,7 +695,7 @@ function validateInputsWithMeta(
       const fileVal = validateFilePort("Input", name, raw, diagnostics);
       if (fileVal) normalized[name] = fileVal;
     } else if (meta.kind === "field") {
-      const fieldVal = validateFieldPort("Input", name, raw, diagnostics);
+      const fieldVal = validateFieldPort("Input", name, raw, meta, diagnostics);
       if (fieldVal) normalized[name] = fieldVal;
     } else {
       if (!isQuantity(raw)) {
@@ -723,7 +782,13 @@ function validateOutputsWithMeta(
       const fileVal = validateFilePort("Output", name, raw, diagnostics);
       if (fileVal) converted[name] = fileVal;
     } else if (meta.kind === "field") {
-      const fieldVal = validateFieldPort("Output", name, raw, diagnostics);
+      const fieldVal = validateFieldPort(
+        "Output",
+        name,
+        raw,
+        meta,
+        diagnostics,
+      );
       if (fieldVal) converted[name] = fieldVal;
     } else {
       let portValue: number;
@@ -1584,7 +1649,13 @@ async function runPythonWorker(
   signal: AbortSignal | undefined,
   timeoutMs: number,
 ): Promise<string> {
+  if (signal?.aborted) {
+    throw new Error("Python worker execution aborted");
+  }
   const spawn = await loadNodeSpawn();
+  if (signal?.aborted) {
+    throw new Error("Python worker execution aborted");
+  }
   if (stdinPayload !== undefined) {
     const requestBytes = new TextEncoder().encode(stdinPayload).byteLength;
     if (requestBytes > config.maxPayloadBytes) {
@@ -1600,6 +1671,10 @@ async function runPythonWorker(
   ];
 
   return new Promise<string>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("Python worker execution aborted"));
+      return;
+    }
     const child = spawn(config.pythonExecutable, fullArgs, {
       env: { ...PYTHON_THREAD_ENV },
       stdio: ["pipe", "pipe", "pipe"],
@@ -1608,11 +1683,12 @@ async function runPythonWorker(
     let stdoutBytes = 0;
     const stderrChunks: Uint8Array[] = [];
     let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     const finish = (err: Error | null, output?: string) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (timer !== undefined) clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
       if (err) reject(err);
       else resolve(output ?? "");
@@ -1632,14 +1708,10 @@ async function runPythonWorker(
     };
 
     if (signal) {
-      if (signal.aborted) {
-        onAbort();
-        return;
-      }
       signal.addEventListener("abort", onAbort, { once: true });
     }
 
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       killChild();
       finish(new Error(`Python worker timed out after ${timeoutMs} ms`));
     }, timeoutMs);

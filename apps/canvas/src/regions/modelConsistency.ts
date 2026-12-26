@@ -7,7 +7,7 @@
  *   2. Respond differently to upstream physical parameters — e.g. widening the heatsink
  *      changes worksheet `t_junc` while having zero effect on the ODE (`sensitivity-disconnect`).
  */
-import { unitLabel, type Quantity } from "../notebook/math.ts";
+import { same, unitLabel, type Quantity } from "../notebook/math.ts";
 import {
   compileAndSolveConservationNetwork,
   conservationNetworkReferences,
@@ -57,12 +57,15 @@ export type ModelConsistencyReport = {
   disagreements: PhysicsDisagreement[];
 };
 
+const CELSIUS_UNIT_RE = /^(?:°?c|degc)$/i;
+const KELVIN_UNIT_RE = /^(?:k|kelvin)$/i;
 const TEMP_UNIT_RE = /^(?:°?c|degc|k|kelvin)$/i;
+const TEMP_DIMENSION: Quantity["dimension"] = [0, 0, 0, 1];
 
 function normalizeTokens(raw: string): Set<string> {
   const cleaned = raw
-    .toLowerCase()
     .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
   const rawTokens = cleaned.split(/\s+/).filter(Boolean);
@@ -97,24 +100,34 @@ function unitsCompatible(wsUnit: string, otherUnit: string): boolean {
 }
 
 function toComparableNumber(q: Quantity, targetUnit: string): number {
-  if (q.absolute && /^(?:°?c|degc)$/i.test(targetUnit.trim())) {
+  const target = targetUnit.trim();
+  if (q.absolute) {
+    return KELVIN_UNIT_RE.test(target) ? q.value : q.value - 273.15;
+  }
+  if (same(q.dimension, TEMP_DIMENSION) && CELSIUS_UNIT_RE.test(target)) {
     return q.value - 273.15;
   }
   return q.value;
 }
 
-function limitsMatch(a: number | undefined, b: number | undefined): boolean {
-  if (a === undefined || b === undefined) return false;
-  if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+function limitsMatch(
+  boundQty: Quantity | undefined,
+  otherLimit: number | undefined,
+  otherUnit: string,
+): boolean {
+  if (boundQty === undefined || otherLimit === undefined) return false;
+  const a = toComparableNumber(boundQty, otherUnit);
+  if (!Number.isFinite(a) || !Number.isFinite(otherLimit)) return false;
   return (
-    Math.abs(a - b) <= Math.max(0.5, 0.01 * Math.max(Math.abs(a), Math.abs(b)))
+    Math.abs(a - otherLimit) <=
+    Math.max(0.5, 0.01 * Math.max(Math.abs(a), Math.abs(otherLimit)))
   );
 }
 
 function collectWorksheetCandidates(page: Page, p: Projection) {
   const constraintsBySubject = new Map<
     string,
-    { max?: number; min?: number; constraintId: string }
+    { maxQty?: Quantity; minQty?: Quantity; constraintId: string }
   >();
   for (const r of page.regions) {
     if (p.kinds[r.id] !== "constraint" || p.errors.has(r.id)) continue;
@@ -123,12 +136,9 @@ function collectWorksheetCandidates(page: Page, p: Projection) {
     if (!st || !chk) continue;
     const subjId = p.bindings[r.id]?.[st.name] ?? p.sources[st.name]?.[0];
     if (!subjId) continue;
-    const bVal = chk.bound.absolute
-      ? chk.bound.value - 273.15
-      : chk.bound.value;
     const entry = constraintsBySubject.get(subjId) ?? { constraintId: r.id };
-    if (st.relation === "<=" || st.relation === "<") entry.max = bVal;
-    if (st.relation === ">=" || st.relation === ">") entry.min = bVal;
+    if (st.relation === "<=" || st.relation === "<") entry.maxQty = chk.bound;
+    if (st.relation === ">=" || st.relation === ">") entry.minQty = chk.bound;
     constraintsBySubject.set(subjId, entry);
   }
 
@@ -139,7 +149,7 @@ function collectWorksheetCandidates(page: Page, p: Projection) {
     unit: string;
     ancestors: Set<string>;
     tokens: Set<string>;
-    limits?: { max?: number; min?: number; constraintId: string };
+    limits?: { maxQty?: Quantity; minQty?: Quantity; constraintId: string };
   }[] = [];
 
   for (const r of page.regions) {
@@ -217,10 +227,20 @@ export function analyzeModelConsistency(
     const wsCandidates = collectWorksheetCandidates(cPage, p);
     if (!wsCandidates.length) continue;
 
-    const readVal = (id?: string, fallback?: number): number => {
+    const readVal = (
+      id?: string,
+      fallback?: number,
+      targetUnit?: string,
+    ): number => {
       if (id) {
         const q = responseQuantity(p, id);
-        if (q && Number.isFinite(q.value)) return q.value;
+        if (q && Number.isFinite(q.value)) {
+          return targetUnit !== undefined
+            ? toComparableNumber(q, targetUnit)
+            : q.absolute
+              ? q.value - 273.15
+              : q.value;
+        }
       }
       return fallback ?? 0;
     };
@@ -252,8 +272,16 @@ export function analyzeModelConsistency(
         for (const ws of wsCandidates) {
           if (!unitsCompatible(ws.unit, stSpec.unit)) continue;
           const sharedDriver = setsIntersect(ws.ancestors, odeRefsAndAncestors);
-          const sameMax = limitsMatch(ws.limits?.max, stSpec.max);
-          const sameMin = limitsMatch(ws.limits?.min, stSpec.min);
+          const sameMax = limitsMatch(
+            ws.limits?.maxQty,
+            stSpec.max,
+            stSpec.unit,
+          );
+          const sameMin = limitsMatch(
+            ws.limits?.minQty,
+            stSpec.min,
+            stSpec.unit,
+          );
           const tokenOverlap = setsIntersect(ws.tokens, stTokens);
 
           const isMatch =
@@ -277,7 +305,9 @@ export function analyzeModelConsistency(
             const scale = rateSpec.rateScale ?? 1;
             const eqBase = readVal(
               rateSpec.eqId,
-              rateSpec.eq ?? readVal(stSpec.initialId, stSpec.initial ?? 0),
+              rateSpec.eq ??
+                readVal(stSpec.initialId, stSpec.initial ?? 0, stSpec.unit),
+              stSpec.unit,
             );
             const impliedSs = eqBase + (baseRate * scale) / decay;
             if (Number.isFinite(impliedSs)) {
@@ -412,8 +442,16 @@ export function analyzeModelConsistency(
         for (const ws of wsCandidates) {
           if (!unitsCompatible(ws.unit, portSol.effortUnit)) continue;
           const sharedDriver = setsIntersect(ws.ancestors, netRefs);
-          const sameMax = limitsMatch(ws.limits?.max, lim.max);
-          const sameMin = limitsMatch(ws.limits?.min, lim.min);
+          const sameMax = limitsMatch(
+            ws.limits?.maxQty,
+            lim.max,
+            portSol.effortUnit,
+          );
+          const sameMin = limitsMatch(
+            ws.limits?.minQty,
+            lim.min,
+            portSol.effortUnit,
+          );
           const tokenOverlap = setsIntersect(ws.tokens, limTokens);
           if (
             !(

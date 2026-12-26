@@ -6,7 +6,7 @@ import type { Page } from "./document.ts";
 import type { EngineeringProblem } from "./engineeringProblems.ts";
 import { createLiveSolver, type LiveRequest } from "./liveDesign.ts";
 import { responseQuantity } from "./responsePlot.ts";
-import { displayWorksheetValue } from "./worksheetDisplayUnit.ts";
+import { preferredWorksheetUnit } from "./worksheetDisplayUnit.ts";
 import { worksheetInputUnit } from "./worksheetInputUnit.ts";
 import { project } from "./worksheetProjection.ts";
 
@@ -146,17 +146,15 @@ export function runMonteCarloYield(
   const metricQty = responseQuantity(p, metricId);
   const metricRegion = page.regions.find((r) => r.id === metricId);
   const metricUnitObj = metricQty
-    ? worksheetInputUnit(metricStmt, metricQty)
+    ? (preferredWorksheetUnit(metricQty, metricRegion?.displayUnit) ??
+      worksheetInputUnit(
+        p.kinds[metricId] === "quantity" ? metricStmt : undefined,
+        metricQty,
+      ))
     : undefined;
   const toDisplay = (v: number) =>
     metricUnitObj ? metricUnitObj.fromBase(v) : v;
-  const metricUnit =
-    metricRegion?.displayUnit ??
-    (metricQty
-      ? displayWorksheetValue(metricQty, undefined, page.numberFormat)
-          .replace(/^[-+]?[\d.,eE+-]+\s*/, "")
-          .trim()
-      : "");
+  const metricUnit = metricUnitObj?.label ?? "";
 
   const higherIsBetter = goal.mode === "max";
   // Find explicit constraint limit on objective if present, else request.limits
@@ -251,14 +249,15 @@ export function runMonteCarloYield(
             ? Math.abs(center[vi]) * (v.sigmaPct / 100)
             : v.sigmaAbs;
         let x = center[vi] + gauss() * sigAbs;
-        // Keep physical positive quantities positive
-        if (v.low >= 0 && x <= 1e-9) x = Math.max(1e-6, v.low * 0.5);
+        // Keep physical positive quantities positive and within variable bounds
+        if (v.low >= 0 && x <= 1e-9) x = Math.max(1e-6, v.low);
+        x = Math.max(v.low, Math.min(v.high, x));
         overrides[v.id] = x;
         if (recordDetails) drawInputs[vi][s] = x;
       }
 
       if (compiled && kernel && metricReg !== undefined) {
-        let worstVal = targetIsUpper ? -Infinity : Infinity;
+        let worstVal = higherIsBetter ? Infinity : -Infinity;
         let allPass = true;
         let diverged = false;
 
@@ -274,10 +273,11 @@ export function runMonteCarloYield(
           }
           const mVal = res.regs[metricReg];
           if (!Number.isFinite(mVal)) {
+            diverged = true;
             allPass = false;
-            continue;
+            break;
           }
-          if (targetIsUpper ? mVal > worstVal : mVal < worstVal) {
+          if (higherIsBetter ? mVal < worstVal : mVal > worstVal) {
             worstVal = mVal;
           }
           for (let ri = 0; ri < reqChecks.length; ri++) {
@@ -391,14 +391,17 @@ export function runMonteCarloYield(
   let nominalVal: number | null = null;
   if (compiled && kernel && metricReg !== undefined) {
     let worst = higherIsBetter ? Infinity : -Infinity;
+    let diverged = false;
     for (const c of cases) {
       const res = kernel.evaluate({ ...request.inputs, ...(c.values ?? {}) });
       const mv = res.regs[metricReg];
-      if (!res.diverged && Number.isFinite(mv)) {
-        if (higherIsBetter ? mv < worst : mv > worst) worst = mv;
+      if (res.diverged || !Number.isFinite(mv)) {
+        diverged = true;
+        break;
       }
+      if (higherIsBetter ? mv < worst : mv > worst) worst = mv;
     }
-    if (Number.isFinite(worst)) nominalVal = toDisplay(worst);
+    if (!diverged && Number.isFinite(worst)) nominalVal = toDisplay(worst);
   } else {
     const res = fallbackSolver!({ ...request, free: [], budget: 1 });
     const sc = res.point.scores[goalIdx];

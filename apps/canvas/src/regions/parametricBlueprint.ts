@@ -728,9 +728,10 @@ function convexSatPenetration(
   let minOverlap = Infinity;
   let bestNx = 1;
   let bestNy = 0;
-  let bestFromA = true;
+  let bestAMax = 0;
+  let bestBMin = 0;
 
-  const testAxes = (poly: readonly ParametricPoint[], fromA: boolean) => {
+  const testAxes = (poly: readonly ParametricPoint[]) => {
     const n = poly.length;
     for (let i = 0; i < n; i++) {
       const p1 = poly[i];
@@ -741,11 +742,6 @@ function convexSatPenetration(
       if (len < 1e-12) continue;
       let nx = -ey / len;
       let ny = ex / len;
-      // Orient normal from A toward B
-      if ((cB.x - cA.x) * nx + (cB.y - cA.y) * ny < 0) {
-        nx = -nx;
-        ny = -ny;
-      }
       let aMin = Infinity;
       let aMax = -Infinity;
       for (const v of polyA) {
@@ -760,56 +756,73 @@ function convexSatPenetration(
         if (pr < bMin) bMin = pr;
         if (pr > bMax) bMax = pr;
       }
-      const ov = Math.min(aMax, bMax) - Math.max(aMin, bMin);
-      if (ov <= 0) return false; // separating axis found!
+      const dPlus = aMax - bMin;
+      const dMinus = bMax - aMin;
+      if (dPlus <= 0 || dMinus <= 0) return false; // separating axis found!
+
+      // Orient normal along the minimum separation direction (B pushed along +n);
+      // break exact distance ties using centroid vector A -> B.
+      const flip =
+        dMinus < dPlus - 1e-12 ||
+        (Math.abs(dMinus - dPlus) <= 1e-12 &&
+          (cB.x - cA.x) * nx + (cB.y - cA.y) * ny < 0);
+      const ov = flip ? dMinus : dPlus;
+      if (flip) {
+        nx = -nx;
+        ny = -ny;
+      }
       if (ov < minOverlap) {
         minOverlap = ov;
         bestNx = nx;
         bestNy = ny;
-        bestFromA = fromA;
+        bestAMax = flip ? -aMin : aMax;
+        bestBMin = flip ? -bMax : bMin;
       }
     }
     return true;
   };
 
-  if (!testAxes(polyA, true) || !testAxes(polyB, false)) return null;
+  if (!testAxes(polyA) || !testAxes(polyB) || !Number.isFinite(minOverlap))
+    return null;
 
-  // Compute exact witness points separated by minOverlap along the MTV normal
-  if (bestFromA) {
-    // Deepest vertex of B penetrating into A (minimum projection along bestN)
-    let deepB = polyB[0];
-    let minPr = Infinity;
-    for (const v of polyB) {
-      const pr = v.x * bestNx + v.y * bestNy;
-      if (pr < minPr) {
-        minPr = pr;
-        deepB = v;
-      }
-    }
-    return {
-      gap: -minOverlap,
-      ax: deepB.x + bestNx * minOverlap,
-      ay: deepB.y + bestNy * minOverlap,
-      bx: deepB.x,
-      by: deepB.y,
-    };
-  }
-  // Deepest vertex of A penetrating into B (maximum projection along bestN)
-  let deepA = polyA[0];
-  let maxPr = -Infinity;
+  // Compute exact witness points on supporting faces separated by minOverlap along bestN
+  const tx = -bestNy;
+  const ty = bestNx;
+  const tol =
+    1e-9 * Math.max(1, minOverlap, Math.abs(bestAMax), Math.abs(bestBMin));
+  let tAMin = Infinity;
+  let tAMax = -Infinity;
   for (const v of polyA) {
-    const pr = v.x * bestNx + v.y * bestNy;
-    if (pr > maxPr) {
-      maxPr = pr;
-      deepA = v;
+    if (bestAMax - (v.x * bestNx + v.y * bestNy) <= tol) {
+      const t = v.x * tx + v.y * ty;
+      if (t < tAMin) tAMin = t;
+      if (t > tAMax) tAMax = t;
     }
   }
+  let tBMin = Infinity;
+  let tBMax = -Infinity;
+  for (const v of polyB) {
+    if (v.x * bestNx + v.y * bestNy - bestBMin <= tol) {
+      const t = v.x * tx + v.y * ty;
+      if (t < tBMin) tBMin = t;
+      if (t > tBMax) tBMax = t;
+    }
+  }
+  const tLo = Math.max(tAMin, tBMin);
+  const tHi = Math.min(tAMax, tBMax);
+  const t =
+    tLo <= tHi + tol
+      ? 0.5 * (tLo + tHi)
+      : tAMax - tAMin <= tBMax - tBMin
+        ? 0.5 * (tAMin + tAMax)
+        : 0.5 * (tBMin + tBMax);
+
   return {
     gap: -minOverlap,
-    ax: deepA.x,
-    ay: deepA.y,
-    bx: deepA.x - bestNx * minOverlap,
-    by: deepA.y - bestNy * minOverlap,
+    ax: bestNx * bestAMax + tx * t,
+    ay: bestNy * bestAMax + ty * t,
+    bx: bestNx * bestBMin + tx * t,
+    by: bestNy * bestBMin + ty * t,
   };
 }
 

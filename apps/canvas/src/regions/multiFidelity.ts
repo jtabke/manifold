@@ -1788,6 +1788,15 @@ export async function runMultiFidelityOptimization(
         break;
       }
 
+      const shrinkOrStop = () => {
+        trustRegionRadius = Math.max(minRadius, trustRegionRadius * 0.5);
+        if (trustRegionRadius <= Math.max(tolX, minRadius)) {
+          if (current.l2Feasible) converged = true;
+          return true;
+        }
+        return false;
+      };
+
       // If not locally poised yet, pick a maximin geometry-improvement probe inside the trust region
       if (localNeighbors < dim + 1) {
         phase = "poisedness";
@@ -1816,23 +1825,12 @@ export async function runMultiFidelityOptimization(
           proposedU = bestProbeU;
           stepNorm = maxNormDiff(proposedU, current.u);
         } else {
-          trustRegionRadius *= 0.5;
-          if (trustRegionRadius <= tolX && current.l2Feasible) {
-            converged = true;
-            break;
-          }
+          if (shrinkOrStop()) break;
           continue;
         }
       } else {
         // Already poised and stationary inside current trust region -> shrink radius
-        trustRegionRadius = Math.max(minRadius, trustRegionRadius * 0.5);
-        if (
-          trustRegionRadius <= Math.max(tolX, minRadius) &&
-          current.l2Feasible
-        ) {
-          converged = true;
-          break;
-        }
+        if (shrinkOrStop()) break;
         continue;
       }
     }
@@ -1885,7 +1883,7 @@ export async function runMultiFidelityOptimization(
 
     if (current.l2Feasible && trial.l2Feasible) {
       // Standard TRMM acceptance for feasible iterates
-      if (ared > 0 && (rho > acceptRatio || pred <= predScale)) {
+      if (ared > 0 && (rho > acceptRatio || Math.abs(pred) <= predScale)) {
         accepted = true;
         current = trial;
         if (isBetterEvalPoint(trial, best)) best = trial;

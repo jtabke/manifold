@@ -761,27 +761,22 @@ export function applyClosures(
         existing.enabled === cl.enabled;
       if (sameLoop) {
         unchanged++;
-      } else {
-        staged.setSizingClosure(
-          buildClosureConfig(cl, existing.id, inputId, targetId),
-        );
-        patch.updated.push(`closure:${cl.id}`);
+        continue;
       }
-    } else {
-      const id = uniqueSafeId(
-        cl.explicitId ?? cl.id,
-        usedClosureIds,
-        "closure",
+    }
+    const id =
+      existing && patch
+        ? existing.id
+        : uniqueSafeId(cl.explicitId ?? cl.id, usedClosureIds, "closure");
+    try {
+      staged.setSizingClosure(buildClosureConfig(cl, id, inputId, targetId));
+      if (existing && patch) patch.updated.push(`closure:${cl.id}`);
+      else patch?.added.push(`closure:${cl.id}`);
+    } catch (err) {
+      throw new SystemDslError(
+        `Closure "${cl.id}" failed: ${(err as Error).message}`,
+        cl.line,
       );
-      try {
-        staged.setSizingClosure(buildClosureConfig(cl, id, inputId, targetId));
-        patch?.added.push(`closure:${cl.id}`);
-      } catch (err) {
-        throw new SystemDslError(
-          `Closure "${cl.id}" failed: ${(err as Error).message}`,
-          cl.line,
-        );
-      }
     }
   }
   return unchanged;

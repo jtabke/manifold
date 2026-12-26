@@ -135,13 +135,16 @@ function renderCrossoverSection(
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
-  const xs = ev.series.flatMap((s) => s.points.map((pt) => pt.x));
+  const xs = ev.series.flatMap((s) => s.points.map((pt) => pt.xDisplay));
   const ys = ev.series.flatMap((s) =>
-    s.points.filter((pt) => pt.y !== null).map((pt) => pt.y as number),
+    s.points
+      .filter((pt) => pt.yDisplay !== null && Number.isFinite(pt.yDisplay))
+      .map((pt) => pt.yDisplay as number),
   );
-  if (ev.goalTarget !== undefined) ys.push(ev.goalTarget);
-  const xMin = xs.length ? Math.min(...xs) : 0;
-  const xMax = xs.length ? Math.max(...xs) : 1;
+  if (ev.goalTarget !== undefined && Number.isFinite(ev.goalTarget))
+    ys.push(ev.goalTarget);
+  const xMin = xs.length ? Math.min(...xs) : ev.lowDisplay;
+  const xMax = xs.length ? Math.max(...xs) : ev.highDisplay;
   const yRawMin = ys.length ? Math.min(...ys) : 0;
   const yRawMax = ys.length ? Math.max(...ys) : 1;
   const yPad = (yRawMax - yRawMin || 1) * 0.1;
@@ -157,9 +160,14 @@ function renderCrossoverSection(
     .map((s, si) => {
       const col = PALETTE[si % PALETTE.length];
       let d = "";
+      let open = false;
       for (const pt of s.points) {
-        if (pt.y === null || pt.diverged) continue;
-        d += `${d ? "L" : "M"}${xOf(pt.x).toFixed(1)},${yOf(pt.y).toFixed(1)} `;
+        if (pt.yDisplay === null || pt.diverged) {
+          open = false;
+          continue;
+        }
+        d += `${open ? "L" : "M"}${xOf(pt.xDisplay).toFixed(1)},${yOf(pt.yDisplay).toFixed(1)} `;
+        open = true;
       }
       return d
         ? `<path d="${d}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linejoin="round" />`
@@ -168,18 +176,18 @@ function renderCrossoverSection(
     .join("");
 
   const goalLine =
-    ev.goalTarget !== undefined
+    ev.goalTarget !== undefined && Number.isFinite(ev.goalTarget)
       ? `<line x1="${padL}" y1="${yOf(ev.goalTarget).toFixed(1)}" x2="${padL + plotW}" y2="${yOf(ev.goalTarget).toFixed(1)}" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="6 4" />
-         <text x="${padL + plotW - 4}" y="${(yOf(ev.goalTarget) - 5).toFixed(1)}" text-anchor="end" fill="#f59e0b" font-size="11">Target ${fmtNum(ev.goalTarget)}</text>`
+         <text x="${padL + plotW - 4}" y="${(yOf(ev.goalTarget) - 5).toFixed(1)}" text-anchor="end" fill="#f59e0b" font-size="11">Target ${fmtNum(ev.goalTarget)}${ev.metricUnit ? " " + esc(ev.metricUnit) : ""}</text>`
       : "";
 
   const pins = ev.crossovers
     .map((c) => {
-      const cx = xOf(c.x);
-      const cy = yOf(c.y);
+      const cx = xOf(c.xDisplay);
+      const cy = yOf(c.yDisplay);
       return `<g>
         <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5" fill="#fbbf24" stroke="#0f172a" stroke-width="1.5" />
-        <text x="${(cx + 8).toFixed(1)}" y="${(cy - 6).toFixed(1)}" fill="#fde68a" font-size="11" font-weight="600">✕ ${fmtNum(c.x)}</text>
+        <text x="${(cx + 8).toFixed(1)}" y="${(cy - 6).toFixed(1)}" fill="#fde68a" font-size="11" font-weight="600">✕ ${fmtNum(c.xDisplay)}${ev.sweepUnit ? " " + esc(ev.sweepUnit) : ""}</text>
       </g>`;
     })
     .join("");

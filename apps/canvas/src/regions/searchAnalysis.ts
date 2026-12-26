@@ -686,7 +686,7 @@ export function computeCanvasPareto(
 
   const eligible = rawPoints
     .map((pt, idx) => ({ pt, idx }))
-    .filter(({ pt }) => pt.pass !== false);
+    .filter(({ pt }) => pt.pass === true);
   const rankPool = eligible.length
     ? eligible
     : rawPoints.map((pt, idx) => ({ pt, idx }));
@@ -773,7 +773,10 @@ export function computeComponentSwaps(
   const siblings = (page.problems ?? []).filter(
     (other) =>
       other.id !== problem.id &&
-      other.space.objective.id === problem.space.objective.id,
+      other.space.objective.id === problem.space.objective.id &&
+      [other.space.objective, ...(other.space.objectives ?? [])].some(
+        (g) => g.id === request.objective,
+      ),
   );
   for (const other of siblings.slice(0, 5)) {
     const deltas = branchDeltas(page, problem, other);
@@ -785,23 +788,64 @@ export function computeComponentSwaps(
       .join(" · ");
     try {
       const otherEntry = other.discoveries?.at(-1);
-      const otherLive = otherEntry?.live ?? {
-        ...request,
+      const otherGoals = [
+        other.space.objective,
+        ...(other.space.objectives ?? []),
+      ];
+      const otherGoalIdx = otherGoals.findIndex(
+        (g) => g.id === request.objective,
+      );
+      if (otherGoalIdx < 0) continue;
+      const otherGoalModes = new Map(otherGoals.map((g) => [g.id, g.mode]));
+      const otherVarIds = new Set(other.space.variables.map((v) => v.id));
+      const otherStress = Boolean(
+        other.stress && (otherEntry?.live?.stress ?? request.stress),
+      );
+      const otherCapacity = adaptiveCapacity(
+        other.space,
+        otherStress ? other.stress : undefined,
+      );
+      const seedLive = otherEntry?.live;
+      const otherLive: LiveRequest = {
         inputs: Object.fromEntries(
-          other.space.variables.map((v) => [
-            v.id,
-            Math.max(
-              v.low,
-              Math.min(v.high, request.inputs[v.id] ?? (v.low + v.high) / 2),
+          other.space.variables.map((v) => {
+            const raw =
+              seedLive?.inputs?.[v.id] ??
+              request.inputs[v.id] ??
+              (v.low + v.high) / 2;
+            const val = Number.isFinite(raw) ? raw : (v.low + v.high) / 2;
+            return [v.id, Math.max(v.low, Math.min(v.high, val))];
+          }),
+        ),
+        free: [
+          ...new Set(
+            (seedLive?.free ?? request.free).filter((id) =>
+              otherVarIds.has(id),
             ),
-          ]),
+          ),
+        ],
+        objective: request.objective,
+        limits: Object.fromEntries(
+          Object.entries(seedLive?.limits ?? request.limits).filter(
+            ([id, limit]) => {
+              const mode = otherGoalModes.get(id);
+              return (
+                mode !== undefined &&
+                Number.isFinite(limit) &&
+                (mode !== "target" || limit >= 0)
+              );
+            },
+          ),
+        ),
+        stress: otherStress,
+        budget: Math.min(
+          Math.max(1, seedLive?.budget ?? request.budget),
+          otherCapacity,
+          12,
         ),
       };
       const oSolve = createLiveSolver(page, other, otherLive.stress);
-      const oRes = oSolve({
-        ...otherLive,
-        budget: Math.min(otherLive.budget, 12),
-      });
+      const oRes = oSolve(otherLive);
       // Also cross-evaluate the sibling's input vector inside THIS problem's original stress cases
       const sharedInputs = { ...request.inputs };
       for (const v of problem.space.variables) {
@@ -818,7 +862,7 @@ export function computeComponentSwaps(
         free: [],
         budget: 1,
       });
-      const sc = oRes.point.scores[goalIdx];
+      const sc = oRes.point.scores[otherGoalIdx];
       results.push({
         id: "bundle:" + other.id,
         name: other.name,
@@ -899,7 +943,12 @@ export function optimizeAllVariables(
   request: LiveRequest,
 ): OptimizeSummary {
   const solve = createLiveSolver(page, problem, request.stress);
-  const { index: goalIdx } = goalInfo(problem, request.objective);
+  const {
+    goals,
+    index: goalIdx,
+    goal,
+    sign,
+  } = goalInfo(problem, request.objective);
   const before = solve({ ...request, free: [], budget: 1 });
   const beforeScore = before.point.scores[goalIdx];
   const cap = adaptiveCapacity(
@@ -920,8 +969,17 @@ export function optimizeAllVariables(
   // Projected exact-gradient polish using forward-mode dual-number auto-diff
   // (including Implicit Function Theorem closed-loop derivatives). Every step
   // is verified against the full multi-case solver so requirements stay satisfied.
-  const { goal, sign } = goalInfo(problem, request.objective);
   if (goal.mode !== "target" && best.point.scores[goalIdx] !== null) {
+    const passRank = (p: boolean | null) =>
+      p === true ? 2 : p === false ? 1 : 0;
+    const otherLimitsOk = (pt: DesignPoint) =>
+      goals.every((g, j) => {
+        if (j === goalIdx || !Object.hasOwn(request.limits, g.id)) return true;
+        const val = pt.scores[j];
+        if (val === null) return false;
+        const gSign = g.mode === "max" ? 1 : -1;
+        return gSign * (val - request.limits[g.id]) >= 0;
+      });
     const varIds = problem.space.variables.map((v) => v.id);
     const kernel = compileDagKernel(
       page,
@@ -973,14 +1031,27 @@ export function optimizeAllVariables(
           const curScore = best.point.scores[goalIdx];
           const trialScore = trial.point.scores[goalIdx];
           const betterFeas =
-            trial.point.pass === true && best.point.pass !== true;
+            passRank(trial.point.pass) > passRank(best.point.pass);
           const sameOrBetterFeas =
-            trial.point.pass === true || best.point.pass !== true;
+            passRank(trial.point.pass) >= passRank(best.point.pass);
+          const betterMatch = trial.match && !best.match;
+          const sameOrBetterMatch = trial.match || !best.match;
+          const betterOtherLimits =
+            trial.point.pass === true &&
+            otherLimitsOk(trial.point) &&
+            !otherLimitsOk(best.point);
+          const sameOrBetterOtherLimits =
+            otherLimitsOk(trial.point) || !otherLimitsOk(best.point);
           if (
             trialScore !== null &&
             sameOrBetterFeas &&
+            sameOrBetterMatch &&
             (betterFeas ||
-              (curScore !== null && sign * (trialScore - curScore) > 1e-9))
+              betterMatch ||
+              betterOtherLimits ||
+              (sameOrBetterOtherLimits &&
+                curScore !== null &&
+                sign * (trialScore - curScore) > 1e-9))
           ) {
             best = trial;
             cur = { ...trial.point.inputs };

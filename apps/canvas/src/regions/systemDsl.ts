@@ -776,6 +776,74 @@ export function applyDslPatch(
       patchStatement(st, undefined, "");
     }
 
+    const createNewSubsystem = (
+      sub: DslSubsystem,
+      parentModelId: string | undefined,
+      parentPath: string,
+    ): { modelId: string; memberBySym: Map<string, string> } => {
+      const pathPrefix = parentPath ? `${parentPath}.${sub.id}` : sub.id;
+      if (
+        !sub.notes.length &&
+        !sub.statements.length &&
+        !sub.subsystems.length
+      ) {
+        throw new SystemDslError(
+          `New subsystem "${sub.id}" must contain at least one note, input, eq, check, or nested subsystem.`,
+          sub.line,
+        );
+      }
+      const anchor = sub.at ?? findFreeSpot(staged.state, parentModelId);
+      const { memberIds, memberRegionBySymbol: memberBySym } =
+        populateSubsystemMembers(
+          staged,
+          sub,
+          pathPrefix,
+          anchor,
+          symbols,
+          (id, unit, key) => {
+            pendingDisplayUnits.push({
+              id,
+              unit,
+              key,
+              wasNew: true,
+              wasUpdated: false,
+            });
+          },
+          added,
+        );
+      const childResults = sub.subsystems.map((c) =>
+        createNewSubsystem(c, undefined, pathPrefix),
+      );
+      for (const child of childResults) {
+        for (const [sym, rid] of child.memberBySym) {
+          if (!memberBySym.has(sym)) {
+            memberBySym.set(sym, rid);
+          }
+        }
+      }
+      const allMembers = [...memberIds, ...childResults.map((c) => c.modelId)];
+      const usedIds = new Set<string>([
+        ...staged.state.regions.map((r) => r.id),
+        ...(staged.state.models ?? []).map((m) => m.id),
+      ]);
+      const modelId = uniqueSafeId(sub.explicitId ?? sub.id, usedIds, "model");
+      const { inputs, outputs } = resolveSubsystemInterface(
+        staged.state,
+        allMembers,
+        sub,
+      );
+      staged.createWorksheetModel(
+        buildNestedModelSpec(modelId, sub, allMembers, inputs, outputs, anchor),
+        anchor,
+        !sub.at,
+      );
+      if (parentModelId) {
+        staged.addModelMember(parentModelId, modelId);
+      }
+      attachVariants(staged, modelId, sub, memberBySym);
+      return { modelId, memberBySym };
+    };
+
     // 2. Patch or create subsystems recursively
     const patchSubsystem = (
       sub: DslSubsystem,
@@ -876,59 +944,7 @@ export function applyDslPatch(
       }
 
       // Brand-new subsystem
-      if (
-        !sub.notes.length &&
-        !sub.statements.length &&
-        !sub.subsystems.length
-      ) {
-        throw new SystemDslError(
-          `New subsystem "${sub.id}" must contain at least one note, input, eq, check, or nested subsystem.`,
-          sub.line,
-        );
-      }
-      const anchor = sub.at ?? findFreeSpot(staged.state, parentModelId);
-      const { memberIds, memberRegionBySymbol: memberBySym } =
-        populateSubsystemMembers(
-          staged,
-          sub,
-          pathPrefix,
-          anchor,
-          symbols,
-          (id, unit, key) => {
-            pendingDisplayUnits.push({
-              id,
-              unit,
-              key,
-              wasNew: true,
-              wasUpdated: false,
-            });
-          },
-          added,
-        );
-      const childIds = sub.subsystems.map((c) =>
-        patchSubsystem(c, undefined, pathPrefix),
-      );
-      const allMembers = [...memberIds, ...childIds];
-      const usedIds = new Set<string>([
-        ...staged.state.regions.map((r) => r.id),
-        ...(staged.state.models ?? []).map((m) => m.id),
-      ]);
-      const modelId = uniqueSafeId(sub.explicitId ?? sub.id, usedIds, "model");
-      const { inputs, outputs } = resolveSubsystemInterface(
-        staged.state,
-        allMembers,
-        sub,
-      );
-      staged.createWorksheetModel(
-        buildNestedModelSpec(modelId, sub, allMembers, inputs, outputs, anchor),
-        anchor,
-        !sub.at,
-      );
-      if (parentModelId) {
-        staged.addModelMember(parentModelId, modelId);
-      }
-      attachVariants(staged, modelId, sub, memberBySym);
-      return modelId;
+      return createNewSubsystem(sub, parentModelId, parentPath).modelId;
     };
 
     for (const sub of parsed.subsystems) {

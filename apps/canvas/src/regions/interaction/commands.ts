@@ -148,6 +148,9 @@ function commandRequest(
         : undefined;
     case "response.choose-plot":
       return target.id ? { operation, target, source: target.id } : undefined;
+    case "mathematics.enable":
+    case "mathematics.enable-v3":
+      return target.id ? { operation, target } : undefined;
     case "definition.code":
     case "response.open":
     case "dataset.visualize":
@@ -455,7 +458,8 @@ export function resolveCommands(
             "Preview a bound value and its consequences; accept, keep an alternative or cancel without changing the baseline.",
           undo: editUndo,
         });
-      if (page.regions.find((r) => r.id === t.id)?.mathVersion !== 3)
+      const region = t.id ? page.regions.find((r) => r.id === t.id) : undefined;
+      if (region && region.mathVersion !== 3)
         add(
           "mathematics.enable-v3",
           "Use scientific math (v3)",
@@ -469,7 +473,7 @@ export function resolveCommands(
           },
         );
       // Keep the original v2 command available for historical source.
-      if (!page.regions.find((r) => r.id === t.id)?.mathVersion)
+      if (region && !region.mathVersion)
         add(
           "mathematics.enable",
           "Use scientific math (v2)",

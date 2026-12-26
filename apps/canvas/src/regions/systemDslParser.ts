@@ -428,6 +428,82 @@ function parseBoundEndpoint(
   }
 }
 
+const ANNOTATION_START_RE =
+  /^@(unit|role|bounds|cost|provenance|source|id|at)\(/;
+
+/** Parse `@kind(...)` starting at `atIdx`, allowing quoted strings in `@source(...)` and balanced parens. */
+function parseAnnotationSlice(
+  text: string,
+  atIdx: number,
+): { kind: string; argRaw: string; endIndex: number } | null {
+  const m = text.slice(atIdx).match(ANNOTATION_START_RE);
+  if (!m) return null;
+  const kind = m[1];
+  const argStart = atIdx + m[0].length;
+  let i = argStart;
+  if (kind === "source") {
+    while (i < text.length && /\s/.test(text[i])) i++;
+    if (text[i] === '"') {
+      i++;
+      let escaped = false;
+      while (i < text.length) {
+        const ch = text[i++];
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          while (i < text.length && /\s/.test(text[i])) i++;
+          if (text[i] === ")") {
+            return {
+              kind,
+              argRaw: text.slice(argStart, i),
+              endIndex: i + 1,
+            };
+          }
+          return null;
+        }
+      }
+      return null;
+    }
+    i = argStart;
+  }
+  let depth = 1;
+  while (i < text.length && depth > 0) {
+    const ch = text[i++];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+  }
+  if (depth !== 0) return null;
+  return {
+    kind,
+    argRaw: text.slice(argStart, i - 1),
+    endIndex: i,
+  };
+}
+
+/** Match the final trailing `@kind(...)` annotation at the end of `text` (already `trimEnd()`ed). */
+function matchTrailingAnnotation(
+  text: string,
+): { index: number; kind: string; argRaw: string } | null {
+  if (!text.endsWith(")")) return null;
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "@" && (i === 0 || /\s/.test(text[i - 1]))) {
+      const parsed = parseAnnotationSlice(text, i);
+      if (parsed) {
+        if (parsed.endIndex === text.length) {
+          return { index: i, kind: parsed.kind, argRaw: parsed.argRaw };
+        }
+        i = parsed.endIndex;
+        continue;
+      }
+    }
+    i++;
+  }
+  return null;
+}
+
 /** Extract trailing `@unit(...)`, `@role(...)`, `@bounds(...)`, `@cost(...)`, `@id(...)`, `@at(x, y)` annotations from a statement or block header. */
 function extractAnnotations(
   raw: string,
@@ -447,12 +523,10 @@ function extractAnnotations(
   let at: Point | undefined;
 
   while (true) {
-    const match = text.match(
-      /(?:^|\s+)@(unit|role|bounds|cost|provenance|source|id|at)\(([^()]*)\)\s*$/,
-    );
+    const match = matchTrailingAnnotation(text);
     if (!match) {
       const bad = text.match(/(?:^|\s+)@([A-Za-z_][A-Za-z0-9_]*)\b/);
-      if (bad && !text.trim().startsWith("note ")) {
+      if (bad) {
         const afterAt = text.slice(bad.index!).trim();
         if (afterAt.startsWith("@")) {
           fail(
@@ -465,9 +539,9 @@ function extractAnnotations(
       }
       break;
     }
-    const [, kind, argRaw] = match;
+    const { index: matchIndex, kind, argRaw } = match;
     const arg = argRaw.trim();
-    const col = match.index! + 1;
+    const col = matchIndex + 1;
     if (kind === "unit") {
       if (!allowUnit) {
         fail(
@@ -655,7 +729,7 @@ function extractAnnotations(
       }
       at = { x, y };
     }
-    text = text.slice(0, match.index!).trimEnd();
+    text = text.slice(0, matchIndex).trimEnd();
   }
 
   const quantity = normalizeQuantitySpec({
@@ -863,17 +937,22 @@ export function parseSystemDsl(source: string): ParsedSystemDsl {
     line: number,
     sourceLine: string,
   ): DslNote {
-    const ann = extractAnnotations(rest, line, sourceLine, false);
-    const trimmed = ann.body.trim();
-    if (!trimmed.startsWith('"')) {
+    const trimmedRest = rest.trimStart();
+    if (!trimmedRest.startsWith('"')) {
       fail(
         'Expected quoted text after "note", e.g. note "Assumptions".',
         line,
         sourceLine,
       );
     }
-    const str = parseQuotedString(trimmed, 0, line, sourceLine);
-    const trailing = trimmed.slice(str.nextIndex).trim();
+    const str = parseQuotedString(trimmedRest, 0, line, sourceLine);
+    const ann = extractAnnotations(
+      trimmedRest.slice(str.nextIndex),
+      line,
+      sourceLine,
+      false,
+    );
+    const trailing = ann.body.trim();
     if (trailing) {
       fail(
         `Unexpected trailing tokens after note text: "${trailing}".`,

@@ -120,16 +120,16 @@ function visualSample(
     },
     finish() {
       const marks: AnalysisItem[] = [];
-      let previous = 0;
+      const previous = spec.layers.map(() => 0);
       for (const bin of bins)
         for (const { item, gaps } of retained(bin)) {
           const breakBefore: number[] = [];
-          if (previous)
-            gaps.forEach((gap, i) => {
-              if (gap > previous) breakBefore.push(i);
-            });
+          spec.layers.forEach((layer, i) => {
+            if (!visualDatum(item.values, spec, layer, item.row)) return;
+            if (previous[i] && gaps[i] > previous[i]) breakBefore.push(i);
+            previous[i] = item.row;
+          });
           marks.push(breakBefore.length ? { ...item, breakBefore } : item);
-          previous = item.row;
         }
       return marks;
     },

@@ -1452,6 +1452,7 @@ export function solveJointSystem(
       if (!st || !q || !Number.isFinite(q.value) || q.value === 0) continue;
       const uConv = worksheetInputUnit(st, q);
       const curVal = finalOverrides[id] ?? q.value;
+      if (!Number.isFinite(curVal) || curVal === 0) continue;
       const probeFactors = [0.7, 0.5, 0.35, 0.2, 0.1, 1.4, 2.0, 3.0, 5.0, 8.0];
       let bestFactor: number | null = null;
       let bestDist = Infinity;
@@ -1489,7 +1490,7 @@ export function solveJointSystem(
           requiredFormatted: `${formatCompactNumber(dispReq)}${unitStr}`,
           requiredValue: reqVal,
           deltaPct,
-          summary: `Breakthrough: ${st.name} ${deltaPct < 0 ? "≤" : "≥"} ${formatCompactNumber(dispReq)}${unitStr} (${deltaPct >= 0 ? "+" : ""}${deltaPct.toFixed(0)}%) unlocks all gates`,
+          summary: `Breakthrough: ${st.name} ${reqVal < curVal ? "≤" : "≥"} ${formatCompactNumber(dispReq)}${unitStr} (${deltaPct >= 0 ? "+" : ""}${deltaPct.toFixed(0)}%) unlocks all gates`,
         });
       }
     }

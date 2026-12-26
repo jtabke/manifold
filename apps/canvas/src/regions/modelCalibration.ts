@@ -371,7 +371,9 @@ export function calibrateModelToCsv(
       } else {
         for (let j = 0; j < n; j++) {
           const uP = u.slice();
-          uP[j] = Math.min(params[j].uHi, u[j] + h);
+          const up = Math.min(params[j].uHi, u[j] + h);
+          const dn = Math.max(params[j].uLo, u[j] - h);
+          uP[j] = up - u[j] >= u[j] - dn ? up : dn;
           const evP = evalOutput(uP, samples[i].xSi);
           const denom = uP[j] - u[j];
           J[i][j] =

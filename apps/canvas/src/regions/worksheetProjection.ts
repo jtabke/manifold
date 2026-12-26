@@ -584,22 +584,59 @@ function evaluateExternalNodesBindings(
   baseProjection: Projection,
   protectedUpstreamIds: Set<string> = new Set(),
   appliedNodes?: Set<number>,
+  resolvedOutputIds: ReadonlySet<string> = new Set(),
 ): {
   overrides: Record<string, Quantity>;
   dataOutputs: Map<string, Readonly<Record<string, string>>>;
   regimes: Map<string, readonly ExternalRegimeItem[]>;
+  resolvedOutputIds: Set<string>;
 } {
   const overrides: Record<string, Quantity> = Object.create(null);
   const dataOutputs = new Map<string, Readonly<Record<string, string>>>();
   const regimes = new Map<string, readonly ExternalRegimeItem[]>();
+  const newlyResolvedOutputIds = new Set<string>();
   const { statements, solved, errors, sources } = baseProjection;
   const values = solved.values;
+
+  // Precompute each node's transitive upstream inputs and non-cyclic output
+  // targets so downstream nodes wait until upstream external outputs resolve
+  // instead of matching receipts against authored placeholder values.
+  const nodeUpstreams = nodes.map(({ spec }) => {
+    const upstream = new Set<string>();
+    for (const inputRegionId of Object.values(spec.inputBindings ?? {})) {
+      upstream.add(inputRegionId);
+      for (const anc of ancestors(baseProjection, inputRegionId)) {
+        upstream.add(anc);
+      }
+    }
+    return upstream;
+  });
+  const nodeOutputs = nodes.map(({ spec }, idx) =>
+    Object.values(spec.outputBindings ?? {}).filter(
+      (id) =>
+        !nodeUpstreams[idx].has(id) && statements.get(id)?.relation === "=",
+    ),
+  );
 
   for (let idx = 0; idx < nodes.length; idx++) {
     if (appliedNodes?.has(idx)) continue;
     const entry = nodes[idx];
     const spec = entry.spec;
-    if (!spec.cachedReceipt) continue;
+    const upstream = nodeUpstreams[idx];
+    let hasUnresolvedExternalUpstream = false;
+    for (let otherIdx = 0; otherIdx < nodes.length; otherIdx++) {
+      if (otherIdx === idx) continue;
+      if (
+        nodeOutputs[otherIdx].some(
+          (outId) => upstream.has(outId) && !resolvedOutputIds.has(outId),
+        )
+      ) {
+        hasUnresolvedExternalUpstream = true;
+        break;
+      }
+    }
+    if (hasUnresolvedExternalUpstream) continue;
+    if (!spec.cachedReceipt && !spec.otherReceipts?.length) continue;
 
     const { missingInputs, currentKey } = inspectExternalNodeProjection(
       baseProjection,
@@ -620,13 +657,9 @@ function evaluateExternalNodesBindings(
 
     // Cycle guard: never inject into any input binding or transitive ancestor.
     const nodeUpstreamIds = new Set<string>(protectedUpstreamIds);
-    for (const inputRegionId of Object.values(spec.inputBindings ?? {})) {
-      nodeUpstreamIds.add(inputRegionId);
-      protectedUpstreamIds.add(inputRegionId);
-      for (const anc of ancestors(baseProjection, inputRegionId)) {
-        nodeUpstreamIds.add(anc);
-        protectedUpstreamIds.add(anc);
-      }
+    for (const id of upstream) {
+      nodeUpstreamIds.add(id);
+      protectedUpstreamIds.add(id);
     }
 
     let injectedAny = false;
@@ -650,6 +683,7 @@ function evaluateExternalNodesBindings(
           ? baseQ.dimension
           : Object.freeze([...baseQ.dimension] as Quantity["dimension"]),
       });
+      newlyResolvedOutputIds.add(targetRegionId);
       injectedAny = true;
     }
     if (receipt.dataOutputs && Object.keys(receipt.dataOutputs).length > 0) {
@@ -676,7 +710,12 @@ function evaluateExternalNodesBindings(
     }
   }
 
-  return { overrides, dataOutputs, regimes };
+  return {
+    overrides,
+    dataOutputs,
+    regimes,
+    resolvedOutputIds: newlyResolvedOutputIds,
+  };
 }
 
 function collectStateSpaceExportMissions(
@@ -1708,6 +1747,7 @@ export function createWorksheetProjection() {
     if (externalNodes) {
       const protectedUpstreamIds = new Set<string>();
       const appliedNodes = new Set<number>();
+      const resolvedOutputIds = new Set<string>();
       const maxPasses = externalNodes.length;
       for (let pass = 0; pass < maxPasses; pass++) {
         const next = evaluateExternalNodesBindings(
@@ -1715,6 +1755,7 @@ export function createWorksheetProjection() {
           projection,
           protectedUpstreamIds,
           appliedNodes,
+          resolvedOutputIds,
         );
         const addedKeys = Object.keys(next.overrides);
         let addedData = false;
@@ -1724,6 +1765,9 @@ export function createWorksheetProjection() {
         }
         for (const [k, v] of next.regimes) {
           externalRegimes.set(k, v);
+        }
+        for (const id of next.resolvedOutputIds) {
+          resolvedOutputIds.add(id);
         }
         if (!addedKeys.length && !addedData) break;
         for (const k of addedKeys) {

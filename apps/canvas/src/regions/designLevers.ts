@@ -187,6 +187,11 @@ export function findDesignLevers(
   const solve = stress
     ? stressPointEvaluator(page, space, stress)
     : designPointEvaluator(page, space);
+  const activeClosureInputs = new Set(
+    (page.closures ?? [])
+      .filter((l) => l.enabled !== false)
+      .map((l) => l.inputId),
+  );
   const scales = objectives.map(
     ({ limit, i }) =>
       result.points.reduce(
@@ -266,6 +271,13 @@ export function findDesignLevers(
       return;
     }
     const { input, low, high, current } = row;
+    // Exclude active sizing closures on the probed lever input so screening
+    // matches expandLever(space, row), while row.reset retains unexpanded space.
+    const rowSolve = activeClosureInputs.has(input)
+      ? stress
+        ? stressPointEvaluator(page, expandLever(space, row), stress)
+        : designPointEvaluator(page, expandLever(space, row))
+      : solve;
     const axis = { id: input, low, high, steps: 3 };
     const distance = (r: LeverReading) => Math.abs(r.inputs[input] - current);
     const tested = new Map<string, LeverReading>();
@@ -284,7 +296,7 @@ export function findDesignLevers(
       const prev = tested.get(key);
       if (prev) return tier(prev) ? prev : undefined;
       if (remaining() <= 0) return;
-      const point = reading(solve(inputs, designs++));
+      const point = reading(rowSolve(inputs, designs++));
       tested.set(key, point);
       row.tested++;
       if (!tier(point)) {

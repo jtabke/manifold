@@ -79,6 +79,12 @@ export function findInverseLevers(
   if (goalIndex < 0) return [];
   const goal = goals[goalIndex];
   const sign = goal.mode === "max" ? 1 : -1;
+  const compareScore = (a: number | null, b: number | null) => {
+    if (a === b) return 0;
+    if (a === null) return -1;
+    if (b === null) return 1;
+    return sign * (a - b);
+  };
   const baseScore = base.point.scores[goalIndex];
   const basePass = base.point.pass;
   const baseMargin = worstMargin(base);
@@ -239,10 +245,10 @@ export function findInverseLevers(
             isBetter(res) &&
             (!best ||
               (res.match && !best.result.match) ||
-              sign *
-                ((res.point.scores[goalIndex] ?? -Infinity) -
-                  (best.result.point.scores[goalIndex] ?? -Infinity)) >
-                0)
+              compareScore(
+                res.point.scores[goalIndex],
+                best.result.point.scores[goalIndex],
+              ) > 0)
           ) {
             levers.push({
               id: v.id,
@@ -345,10 +351,10 @@ export function findInverseLevers(
             (res.match === bestCase.result.match &&
               (res.match
                 ? Math.abs(factor) < Math.abs(bestCase.factor)
-                : sign *
-                    ((res.point.scores[goalIndex] ?? -Infinity) -
-                      (bestCase.result.point.scores[goalIndex] ?? -Infinity)) >
-                  0))
+                : compareScore(
+                    res.point.scores[goalIndex],
+                    bestCase.result.point.scores[goalIndex],
+                  ) > 0))
           ) {
             bestCase = { factor, proposed, result: res, edit };
           }
@@ -432,10 +438,10 @@ export function findInverseLevers(
             !bestFixed ||
             (res.match && !bestFixed.result.match) ||
             (res.match === bestFixed.result.match &&
-              sign *
-                ((res.point.scores[goalIndex] ?? -Infinity) -
-                  (bestFixed.result.point.scores[goalIndex] ?? -Infinity)) >
-                0)
+              compareScore(
+                res.point.scores[goalIndex],
+                bestFixed.result.point.scores[goalIndex],
+              ) > 0)
           ) {
             bestFixed = { factor, proposed, result: res, edit };
           }
@@ -489,10 +495,7 @@ export function findInverseLevers(
         if (aLocal !== bLocal) return aLocal - bLocal;
         return a.relativeStep - b.relativeStep;
       }
-      return (
-        sign * ((b.score ?? -Infinity) - (a.score ?? -Infinity)) ||
-        a.relativeStep - b.relativeStep
-      );
+      return compareScore(b.score, a.score) || a.relativeStep - b.relativeStep;
     })
     .slice(0, 4);
 }

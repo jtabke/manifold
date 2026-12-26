@@ -137,7 +137,35 @@ type CompiledScenarioSlot = {
   netKernel: CompiledDagKernel | null;
   netFallbackSolver: ReturnType<typeof worksheetProjection.studySolver> | null;
   netAbsoluteTempIds: Set<string>;
+  regimeKernel: CompiledDagKernel | null;
+  regimeFallbackSolver: ReturnType<
+    typeof worksheetProjection.studySolver
+  > | null;
 };
+
+function solveSlotWithClosures(
+  slot: CompiledScenarioSlot,
+  ov: Readonly<Record<string, number>>,
+  hasOv: boolean,
+  solver: ReturnType<typeof worksheetProjection.studySolver>,
+) {
+  const p = slot.projection;
+  const qOverrides: Record<string, Quantity> = {};
+  if (hasOv) {
+    for (const [id, v] of Object.entries(ov)) {
+      const st = p.statements.get(id);
+      const q = responseQuantity(p, id);
+      if (st && q && Number.isFinite(v)) {
+        qOverrides[st.name] = { ...q, value: v };
+      }
+    }
+  }
+  return slot.closures.length
+    ? convergeSizingClosures(slot.closures, qOverrides, solver).result
+    : hasOv
+      ? solver(qOverrides)
+      : p.solved;
+}
 
 function normScale(limit: number, fallback = 1): number {
   const a = Math.abs(limit);
@@ -299,6 +327,20 @@ export function createUnifiedEvaluator(
       })
       .filter((x): x is string => !!x);
 
+    const regimeInputIds: string[] = [];
+    if (p.live) {
+      const seen = new Set<string>();
+      for (const [, l] of p.live) {
+        if (!l.fn.callRegimes) continue;
+        for (const inId of l.inputs) {
+          if (!seen.has(inId)) {
+            seen.add(inId);
+            regimeInputIds.push(inId);
+          }
+        }
+      }
+    }
+
     const kernel = reqIds.length
       ? compileDagKernel(cPage, subjectIds, reqIds, swept, p)
       : null;
@@ -308,6 +350,7 @@ export function createUnifiedEvaluator(
         ? worksheetProjection.studySolver(cPage, [
             ...reqIds,
             ...subjectIds,
+            ...regimeInputIds,
             ...swept,
             ...closures.map((c) => c.loop.targetId),
           ])
@@ -329,6 +372,23 @@ export function createUnifiedEvaluator(
       const q = responseQuantity(p, rid);
       if (q?.absolute) netAbsoluteTempIds.add(rid);
     }
+
+    const missingRegimeInputIds = fallbackSolver
+      ? []
+      : regimeInputIds.filter(
+          (id) => !kernel?.regById.has(id) && !netKernel?.regById.has(id),
+        );
+    const regimeKernel = missingRegimeInputIds.length
+      ? compileDagKernel(cPage, missingRegimeInputIds, [], swept, p)
+      : null;
+    const regimeFallbackSolver =
+      !regimeKernel && missingRegimeInputIds.length
+        ? worksheetProjection.studySolver(cPage, [
+            ...missingRegimeInputIds,
+            ...swept,
+            ...closures.map((c) => c.loop.targetId),
+          ])
+        : null;
 
     slots.push({
       id: ctx.id,
@@ -352,6 +412,8 @@ export function createUnifiedEvaluator(
       netKernel,
       netFallbackSolver,
       netAbsoluteTempIds,
+      regimeKernel,
+      regimeFallbackSolver,
     });
   }
 
@@ -360,6 +422,7 @@ export function createUnifiedEvaluator(
     cornerInputs?: Readonly<Record<string, Readonly<Record<string, number>>>>,
   ): UnifiedEvalSummary => {
     const gates: UnifiedGate[] = [];
+    const slotFallbackValues = new Map<string, ReadonlyMap<string, Quantity>>();
     const slotOverrides = new Map<string, Record<string, number>>();
     let worksheetN = 0;
     let geometryN = 0;
@@ -374,6 +437,9 @@ export function createUnifiedEvaluator(
       Object.assign(ov, cornerInputs?.[slot.id]);
       slotOverrides.set(slot.id, ov);
       const hasOv = Object.keys(ov).length > 0;
+      const runFallbackSolver = (
+        solver: ReturnType<typeof worksheetProjection.studySolver>,
+      ) => solveSlotWithClosures(slot, ov, hasOv, solver);
 
       // Results that no external run covers at these inputs. Everything that
       // depends on them is reported as unresolved instead of being evaluated.
@@ -486,25 +552,8 @@ export function createUnifiedEvaluator(
             });
           }
         } else if (slot.fallbackSolver) {
-          const qOverrides: Record<string, Quantity> = {};
-          if (hasOv) {
-            for (const [id, v] of Object.entries(ov)) {
-              const st = p.statements.get(id);
-              const q = responseQuantity(p, id);
-              if (st && q && Number.isFinite(v)) {
-                qOverrides[st.name] = { ...q, value: v };
-              }
-            }
-          }
-          const solved = slot.closures.length
-            ? convergeSizingClosures(
-                slot.closures,
-                qOverrides,
-                slot.fallbackSolver,
-              ).result
-            : hasOv
-              ? slot.fallbackSolver(qOverrides)
-              : p.solved;
+          const solved = runFallbackSolver(slot.fallbackSolver);
+          slotFallbackValues.set(slot.id, solved.values);
 
           for (const rid of slot.reqIds) {
             if (unresolvedChecks.has(rid)) continue;
@@ -512,14 +561,19 @@ export function createUnifiedEvaluator(
             const c = solved.constraints.get(rid);
             const actual = st ? solved.values.get(st.name) : undefined;
             if (!st || !c || !actual) {
-              if (p.live)
-                unresolvedGate(
-                  `ws:${rid}`,
-                  "worksheet",
-                  rid,
-                  p.texts[rid] || rid,
-                  solved.errors.get(rid),
-                );
+              const errMsg =
+                solved.errors.get(rid) ??
+                ancestors(p, rid)
+                  .map((a) => solved.errors.get(a))
+                  .find(Boolean) ??
+                "Constraint failed to evaluate.";
+              unresolvedGate(
+                `ws:${rid}`,
+                "worksheet",
+                rid,
+                p.texts[rid] || rid,
+                errMsg,
+              );
               continue;
             }
             const rawMargin =
@@ -600,8 +654,14 @@ export function createUnifiedEvaluator(
               message: chk.message,
             });
           }
-        } catch {
-          // Skip misconfigured blueprint panel
+        } catch (err) {
+          unresolvedGate(
+            `geo:${bp.regionId}:${bp.panelId}:error`,
+            "geometry",
+            bp.regionId,
+            bp.title,
+            err instanceof Error ? err.message : String(err),
+          );
         }
       }
 
@@ -730,8 +790,14 @@ export function createUnifiedEvaluator(
               });
             }
           }
-        } catch {
-          // Skip misconfigured mission panel
+        } catch (err) {
+          unresolvedGate(
+            `ode:${ms.regionId}:${ms.panelId}:error`,
+            "transient",
+            ms.regionId,
+            ms.title,
+            err instanceof Error ? err.message : String(err),
+          );
         }
       }
 
@@ -750,20 +816,7 @@ export function createUnifiedEvaluator(
               }
             }
           } else if (hasOv && slot.netFallbackSolver) {
-            const qOverrides: Record<string, Quantity> = {};
-            for (const [id, val] of Object.entries(ov)) {
-              const st = p.statements.get(id);
-              const q = responseQuantity(p, id);
-              if (st && q && Number.isFinite(val))
-                qOverrides[st.name] = { ...q, value: val };
-            }
-            const solved = slot.closures.length
-              ? convergeSizingClosures(
-                  slot.closures,
-                  qOverrides,
-                  slot.netFallbackSolver,
-                ).result
-              : slot.netFallbackSolver(qOverrides);
+            const solved = runFallbackSolver(slot.netFallbackSolver);
             for (const rid of slot.netRefIds) {
               const st = p.statements.get(rid);
               const q = st ? solved.values.get(st.name) : undefined;
@@ -841,8 +894,14 @@ export function createUnifiedEvaluator(
                 });
               }
             }
-          } catch {
-            // Skip unresolvable network during out-of-range trial probe
+          } catch (err) {
+            unresolvedGate(
+              `net:${net.id}:error`,
+              net.transient ? "transient" : "worksheet",
+              `network:${net.id}`,
+              net.name,
+              err instanceof Error ? err.message : String(err),
+            );
           }
         }
       }
@@ -858,17 +917,46 @@ export function createUnifiedEvaluator(
       };
       // Check live functions at the evaluated trial values (falls back to projection values).
       if (live) {
-        const trialOverrides = slotOverrides.get(slot.id);
+        const trialOverrides = slotOverrides.get(slot.id) ?? {};
+        const hasTrial = Object.keys(trialOverrides).length > 0;
+        const needsRegimeEval = hasTrial || slot.closures.length > 0;
+        let regimeFallbackValues: ReadonlyMap<string, Quantity> | undefined;
+        if (needsRegimeEval) {
+          if (slot.regimeKernel) {
+            slot.regimeKernel.evaluate(trialOverrides);
+          } else if (slot.regimeFallbackSolver) {
+            regimeFallbackValues = solveSlotWithClosures(
+              slot,
+              trialOverrides,
+              hasTrial,
+              slot.regimeFallbackSolver,
+            ).values;
+          }
+        }
+        const wsFallbackValues = slotFallbackValues.get(slot.id);
         for (const [id, l] of live) {
           if (!l.fn.callRegimes) continue;
           const si = l.inputs.map((inId, idx): number => {
-            if (trialOverrides && Object.hasOwn(trialOverrides, inId))
+            if (Object.hasOwn(trialOverrides, inId))
               return trialOverrides[inId];
-            if (slot.kernel) {
-              const v = slot.kernel.valueOf(inId);
-              if (v !== undefined && Number.isFinite(v)) return v;
+            if (slot.kernel?.regById.has(inId)) {
+              return slot.kernel.valueOf(inId) ?? NaN;
             }
             const name = l.dependencies[idx];
+            if (wsFallbackValues) {
+              return wsFallbackValues.get(name)?.value ?? NaN;
+            }
+            if (networks.length > 0 && slot.netKernel?.regById.has(inId)) {
+              return slot.netKernel.valueOf(inId) ?? NaN;
+            }
+            if (needsRegimeEval) {
+              if (slot.regimeKernel?.regById.has(inId)) {
+                return slot.regimeKernel.valueOf(inId) ?? NaN;
+              }
+              if (regimeFallbackValues) {
+                return regimeFallbackValues.get(name)?.value ?? NaN;
+              }
+            }
             return slot.projection.solved.values.get(name)?.value ?? NaN;
           });
           if (si.some((v) => !Number.isFinite(v))) continue;
@@ -896,7 +984,7 @@ export function createUnifiedEvaluator(
           if (g.scenarioId !== slot.id || g.unresolved) continue;
           const reasons: string[] = [];
           const checkIds =
-            g.domain === "worksheet"
+            g.domain === "worksheet" && !g.sourceId.startsWith("network:")
               ? [g.sourceId, ...ancestors(slot.projection, g.sourceId)]
               : [...breachedByRow.keys()];
           for (const id of checkIds) {
@@ -917,6 +1005,7 @@ export function createUnifiedEvaluator(
         if (
           g.scenarioId === slot.id &&
           (g.domain !== "worksheet" ||
+            g.sourceId.startsWith("network:") ||
             ancestors(slot.projection, g.sourceId).some(
               (id) => live.get(id)?.fn.approximate,
             ))

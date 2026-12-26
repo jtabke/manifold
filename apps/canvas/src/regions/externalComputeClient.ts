@@ -565,13 +565,25 @@ export async function executeExternalCompute(
 
   const outputs =
     body.outputs !== undefined ? normalizeRawOutputs(body.outputs) : undefined;
-  const diagnostics = Array.isArray(body.diagnostics)
-    ? Object.freeze(
-        body.diagnostics.filter(
-          (item): item is string => typeof item === "string",
-        ),
+  const rawDiagnostics = Array.isArray(body.diagnostics)
+    ? body.diagnostics.filter(
+        (item): item is string => typeof item === "string",
       )
-    : undefined;
+    : [];
+  const invalidOutputs =
+    (body.outputs !== undefined && !outputs) ||
+    (body.status === "ok" && !outputs);
+  const status: ExternalComputeStatus = invalidOutputs ? "error" : body.status;
+  const diagnostics = Object.freeze(
+    invalidOutputs
+      ? [
+          ...rawDiagnostics,
+          body.outputs !== undefined
+            ? "External compute server produced non-finite or malformed outputs."
+            : 'External compute server returned status "ok" without outputs.',
+        ]
+      : rawDiagnostics,
+  );
 
   return Object.freeze({
     protocolVersion: EXTERNAL_COMPUTE_PROTOCOL_VERSION,
@@ -584,13 +596,13 @@ export async function executeExternalCompute(
         : (req.adapterVersion ?? ""),
     adapterDigest:
       typeof body.adapterDigest === "string" ? body.adapterDigest : "",
-    status: body.status,
+    status,
     ...(typeof body.backend === "string" ? { backend: body.backend } : {}),
     ...(typeof body.substituted === "string"
       ? { substituted: body.substituted }
       : {}),
     ...(outputs ? { outputs } : {}),
-    ...(diagnostics && diagnostics.length > 0 ? { diagnostics } : {}),
+    ...(diagnostics.length > 0 ? { diagnostics } : {}),
     elapsedMs:
       typeof body.elapsedMs === "number" && Number.isFinite(body.elapsedMs)
         ? body.elapsedMs

@@ -172,15 +172,22 @@ export function validateMark(raw: f.Json): asserts raw is f.Json & Mark {
   }
   if (f.deeplyFrozen(raw)) checked.add(raw);
 }
+function markReferences(body: f.Json & Mark) {
+  return [
+    ...[body.start, body.end].flatMap((a) => (a ? [a.target] : [])),
+    ...(body.area ? [body.area] : []),
+  ];
+}
+function validateScaledMark(body: f.Json): asserts body is f.Json & Mark {
+  validateMark(body);
+  f.assert(!isCurve(body.kind), "Curves require canvas-drawing@3");
+}
 export const curvedDrawingSchema: f.Schema = {
   id: CURVED_DRAWING,
   validate: validateMark,
   references(body) {
     validateMark(body);
-    return [
-      ...[body.start, body.end].flatMap((a) => (a ? [a.target] : [])),
-      ...(body.area ? [body.area] : []),
-    ];
+    return markReferences(body);
   },
   assets: () => [],
   project(body) {
@@ -191,20 +198,21 @@ export const curvedDrawingSchema: f.Schema = {
 export const scaledDrawingSchema: f.Schema = {
   ...curvedDrawingSchema,
   id: SCALED_DRAWING,
-  validate(body) {
-    validateMark(body);
-    f.assert(!isCurve(body.kind), "Curves require canvas-drawing@3");
+  validate: validateScaledMark,
+  references(body) {
+    validateScaledMark(body);
+    return markReferences(body);
   },
   project(body) {
-    this.validate(body);
+    validateScaledMark(body);
     return { type: SCALED_DRAWING, value: body };
   },
 };
 /** Keep the original portable pixel-drawing contract and projection meaning frozen. */
-function validateLegacyMark(body: f.Json) {
+function validateLegacyMark(body: f.Json): asserts body is f.Json & Mark {
   f.assert(f.object(body), "Invalid drawing");
   f.fields(body, ["kind", "color", "width", "points", "text", "start", "end"]);
-  scaledDrawingSchema.validate(body);
+  validateScaledMark(body);
 }
 export const drawingSchema: f.Schema = {
   ...scaledDrawingSchema,
@@ -212,7 +220,7 @@ export const drawingSchema: f.Schema = {
   validate: validateLegacyMark,
   references(body) {
     validateLegacyMark(body);
-    return scaledDrawingSchema.references(body);
+    return markReferences(body);
   },
   project(body) {
     validateLegacyMark(body);

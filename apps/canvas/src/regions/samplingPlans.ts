@@ -24,8 +24,28 @@ export {
 
 const json = (value: unknown) => value as f.Json,
   validatedRoots = new WeakMap<object, WeakSet<object>>(),
-  validatedPlanByBody = new WeakMap<object, { page: Page; context: string }>(),
+  validatedPlanByBody = new WeakMap<
+    object,
+    {
+      page: Page;
+      context: string;
+      artifact: string;
+      document: string;
+      request: string;
+      items: f.Document["items"];
+    }
+  >(),
   jobs = new WeakMap<object, { selection: string; job: SamplingJob }>(),
+  artifactRequestKey = (artifact: Artifact) =>
+    f.canonical(
+      json({
+        input: artifact.input,
+        output: artifact.output,
+        low: artifact.low,
+        high: artifact.high,
+        ...(artifact.code === undefined ? {} : { code: artifact.code }),
+      }),
+    ),
   resources: f.Resources = {
     read: () => ({
       status: "unavailable",
@@ -138,8 +158,24 @@ export function validateSamplingPlans(
     );
     for (const context of page.contexts) {
       const plan = readSamplingPlan(document, artifact.id, context.id);
+      const request = artifactRequestKey(artifact);
       const planHit = validatedPlanByBody.get(plan);
-      if (planHit && planHit.page === page && planHit.context === context.id)
+      if (
+        planHit &&
+        planHit.page === page &&
+        planHit.context === context.id &&
+        planHit.artifact === artifact.id &&
+        planHit.document === document.document &&
+        planHit.request === request &&
+        (plan.status === "ready"
+          ? plan.sources.every(
+              (s) =>
+                s.reference.selection.kind === "pin" &&
+                f.current(document, s.reference.item)?.id ===
+                  s.reference.selection.revision,
+            )
+          : planHit.items === document.items)
+      )
         continue;
       const expected = compileSamplingPlan(
         page,
@@ -152,7 +188,14 @@ export function validateSamplingPlans(
         "Sampling plan differs from accepted worksheet meaning",
       );
       if (!allowLegacy && f.deeplyFrozen(plan))
-        validatedPlanByBody.set(plan, { page, context: context.id });
+        validatedPlanByBody.set(plan, {
+          page,
+          context: context.id,
+          artifact: artifact.id,
+          document: document.document,
+          request,
+          items: document.items,
+        });
     }
   }
   if (!allowLegacy) {

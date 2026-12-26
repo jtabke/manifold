@@ -90,6 +90,25 @@ function parsePortToken(
   return { id, domain: domain as PhysicalDomain };
 }
 
+function parseFiniteNum(
+  raw: string | undefined,
+  label: string,
+  lineNo: number,
+  sourceLine: string,
+  ctx: DomainParserContext,
+): number {
+  if (!raw) ctx.fail(`Missing ${label}.`, lineNo, sourceLine);
+  const n = Number(raw);
+  if (!Number.isFinite(n)) {
+    ctx.fail(
+      `Expected finite number for ${label}, got "${raw}".`,
+      lineNo,
+      sourceLine,
+    );
+  }
+  return n;
+}
+
 function parseNumOrRef(
   raw: string | undefined,
   label: string,
@@ -321,13 +340,13 @@ export function parseNetworkBlock(
       );
       let initialDeltaEffort: number | undefined;
       if (tokens[6]?.value === "init") {
-        initialDeltaEffort = parseNumOrRef(
+        initialDeltaEffort = parseFiniteNum(
           tokens[7]?.value,
           "initial delta effort",
           lineNo,
           sourceLine,
           ctx,
-        ).num;
+        );
       }
       components.push({
         id: cid,
@@ -366,13 +385,13 @@ export function parseNetworkBlock(
       );
       let initialFlow: number | undefined;
       if (tokens[6]?.value === "init") {
-        initialFlow = parseNumOrRef(
+        initialFlow = parseFiniteNum(
           tokens[7]?.value,
           "initial flow",
           lineNo,
           sourceLine,
           ctx,
-        ).num;
+        );
       }
       components.push({
         id: cid,
@@ -419,13 +438,13 @@ export function parseNetworkBlock(
           sourceLine,
           ctx,
         );
-        const exp = parseNumOrRef(
+        const exp = parseFiniteNum(
           kv.get("exponent"),
           "exponent",
           lineNo,
           sourceLine,
           ctx,
-        ).num!;
+        );
         law = {
           type: "power-law",
           ...(coeff.num !== undefined ? { coeff: coeff.num } : {}),
@@ -433,13 +452,13 @@ export function parseNetworkBlock(
           exponent: exp,
         };
       } else if (lawType === "radiation") {
-        const emissivity = parseNumOrRef(
+        const emissivity = parseFiniteNum(
           kv.get("emissivity"),
           "emissivity",
           lineNo,
           sourceLine,
           ctx,
-        ).num!;
+        );
         const area = parseNumOrRef(
           kv.get("area"),
           "area",
@@ -454,18 +473,18 @@ export function parseNetworkBlock(
           ...(area.ref !== undefined ? { areaM2Id: area.ref } : {}),
         };
       } else if (lawType === "diode") {
-        const iSat = parseNumOrRef(
+        const iSat = parseFiniteNum(
           kv.get("iSat"),
           "iSat",
           lineNo,
           sourceLine,
           ctx,
-        ).num!;
+        );
         const ideality = kv.has("n")
-          ? parseNumOrRef(kv.get("n"), "n", lineNo, sourceLine, ctx).num
+          ? parseFiniteNum(kv.get("n"), "n", lineNo, sourceLine, ctx)
           : undefined;
         const vThermal = kv.has("vt")
-          ? parseNumOrRef(kv.get("vt"), "vt", lineNo, sourceLine, ctx).num
+          ? parseFiniteNum(kv.get("vt"), "vt", lineNo, sourceLine, ctx)
           : undefined;
         law = {
           type: "diode",
@@ -475,15 +494,15 @@ export function parseNetworkBlock(
         };
       } else if (lawType === "temp-resistor") {
         const r0 = parseNumOrRef(kv.get("r0"), "r0", lineNo, sourceLine, ctx);
-        const alpha = parseNumOrRef(
+        const alpha = parseFiniteNum(
           kv.get("alpha"),
           "alpha",
           lineNo,
           sourceLine,
           ctx,
-        ).num!;
+        );
         const refEffort = kv.has("ref")
-          ? parseNumOrRef(kv.get("ref"), "ref", lineNo, sourceLine, ctx).num
+          ? parseFiniteNum(kv.get("ref"), "ref", lineNo, sourceLine, ctx)
           : undefined;
         law = {
           type: "temp-resistor",
@@ -698,10 +717,22 @@ export function parseNetworkBlock(
           measure = key;
           idx++;
         } else if (key === "min") {
-          minVal = Number(tokens[idx + 1]?.value);
+          minVal = parseFiniteNum(
+            tokens[idx + 1]?.value,
+            "limit min",
+            lineNo,
+            sourceLine,
+            ctx,
+          );
           idx += 2;
         } else if (key === "max") {
-          maxVal = Number(tokens[idx + 1]?.value);
+          maxVal = parseFiniteNum(
+            tokens[idx + 1]?.value,
+            "limit max",
+            lineNo,
+            sourceLine,
+            ctx,
+          );
           idx += 2;
         } else if (key === "scope") {
           const sc = tokens[idx + 1]?.value;
