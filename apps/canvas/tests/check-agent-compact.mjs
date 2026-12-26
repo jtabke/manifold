@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { json } from "@manifold/foundation";
 import { openHeadlessWorkspace } from "manifold-canvas/headless";
@@ -10,6 +9,7 @@ import {
   summarizeWorksheet,
   agentCapabilities,
 } from "manifold-canvas/agent";
+import { runJson } from "./agent-test-cli.mjs";
 
 const baseline = new URL(
   "./fixtures/agent-spring/baseline.manifold",
@@ -18,15 +18,7 @@ const baseline = new URL(
 const text = await readFile(baseline, "utf8");
 const workspace = await openHeadlessWorkspace(text);
 const cli = fileURLToPath(new URL("../tools/manifold.mjs", import.meta.url));
-function run(args, status = 0) {
-  const result = spawnSync(process.execPath, [cli, ...args], {
-    encoding: "utf8",
-    timeout: 30000,
-  });
-  assert.equal(result.status, status, result.stderr);
-  assert.equal(status === 0 ? result.stderr : result.stdout, "");
-  return JSON.parse(status === 0 ? result.stdout : result.stderr);
-}
+const run = (args, status) => runJson(cli, args, status);
 function assertJson(value) {
   json(value);
   assert.deepEqual(JSON.parse(JSON.stringify(value)), value);

@@ -2,13 +2,8 @@ import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
-import { readFile } from "node:fs/promises";
 import { RegionSession } from "../src/regions/document.ts";
-import {
-  archive,
-  makeArtifact,
-  decodeWorkspace,
-} from "../src/regions/artifacts.ts";
+import { makeArtifact, decodeWorkspace } from "../src/regions/artifacts.ts";
 import {
   readWorkspace,
   readWorkspaceBytes,

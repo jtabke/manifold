@@ -649,7 +649,7 @@ eq t_budget = dt + margin_k
   // ==========================================================================
   const dir = await mkdtemp(join(tmpdir(), "manifold-parity-"));
   const file = (name) => join(dir, name);
-  const runCli = (args, expectedStatus = 0) => {
+  const runCliRaw = (args, expectedStatus = 0) => {
     const res = spawnSync(process.execPath, [cli, ...args], {
       encoding: "utf8",
       timeout: 30000,
@@ -660,6 +660,10 @@ eq t_budget = dt + margin_k
       expectedStatus,
       `${args.join(" ")}\nSTDOUT: ${res.stdout}\nSTDERR: ${res.stderr}`,
     );
+    return res;
+  };
+  const runCli = (args, expectedStatus = 0) => {
+    const res = runCliRaw(args, expectedStatus);
     if (expectedStatus === 0) {
       assert.equal(res.stderr, "");
       const parsed = JSON.parse(res.stdout);
@@ -1013,20 +1017,6 @@ input extra_margin = 5 K
       file("failing.manifold"),
     ]);
 
-    const runCiRaw = (args, expectedStatus) => {
-      const res = spawnSync(process.execPath, [cli, ...args], {
-        encoding: "utf8",
-        timeout: 30000,
-      });
-      assert.equal(res.error, undefined);
-      assert.equal(
-        res.status,
-        expectedStatus,
-        `${args.join(" ")}\nSTDOUT: ${res.stdout}\nSTDERR: ${res.stderr}`,
-      );
-      return res;
-    };
-
     // CLI ci-check passing .manifold (exit 0)
     const ciPassManifold = runCli(["ci-check", file("system.manifold")]);
     assert.equal(ciPassManifold.pass, true);
@@ -1041,7 +1031,7 @@ input extra_margin = 5 K
 
     // CLI ci-check failing constraint on .msys and .manifold (exit 3)
     for (const targetFile of [file("failing.msys"), file("failing.manifold")]) {
-      const res = runCiRaw(["ci-check", targetFile], 3);
+      const res = runCliRaw(["ci-check", targetFile], 3);
       assert.equal(res.stderr, "");
       const parsed = JSON.parse(res.stdout);
       assert.equal(parsed.protocolVersion, 1);
@@ -1052,7 +1042,7 @@ input extra_margin = 5 K
     }
 
     // CLI ci-check failing --min-yield 99 (exit 3)
-    const yieldFailRes = runCiRaw(
+    const yieldFailRes = runCliRaw(
       [
         "ci-check",
         file("passing.msys"),
@@ -1074,7 +1064,7 @@ input extra_margin = 5 K
     assert(yieldFailJson.markdown.includes("Monte Carlo Yield"));
 
     // CLI ci-check --format markdown (exit 0 on pass, exit 3 on fail)
-    const mdPassRes = runCiRaw(
+    const mdPassRes = runCliRaw(
       ["ci-check", file("passing.msys"), "--format", "markdown"],
       0,
     );
@@ -1086,7 +1076,7 @@ input extra_margin = 5 K
       ),
     );
 
-    const mdFailRes = runCiRaw(
+    const mdFailRes = runCliRaw(
       ["ci-check", file("failing.msys"), "--format", "markdown"],
       3,
     );
@@ -1120,7 +1110,7 @@ input extra_margin = 5 K
 
     // Failing ci-check still writes --report FILE with exit 3
     const failReportPath = file("fail-gate-report.md");
-    const failReportedRes = runCiRaw(
+    const failReportedRes = runCliRaw(
       ["ci-check", file("failing.msys"), "--report", failReportPath],
       3,
     );

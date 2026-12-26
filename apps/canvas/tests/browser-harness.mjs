@@ -23,12 +23,8 @@ export async function ensureEvidenceDir() {
   return EVIDENCE_DIR;
 }
 
-export async function openCanvasBrowser(options = {}) {
-  return launchBrowser(chromium, options);
-}
-
 export async function withCanvasBrowser(fn, options = {}) {
-  const browser = await openCanvasBrowser(options);
+  const browser = await launchBrowser(chromium, options);
   try {
     return await fn(browser);
   } catch (error) {

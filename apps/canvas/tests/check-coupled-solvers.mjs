@@ -91,9 +91,7 @@ function addEq(session, text, x = 40, y = 40) {
 
   // 1B. Coupled 2-node thermal network (Junction T1 <-> Heatsink T2):
   // C1 = 1, C2 = 2, G12 = 2, G1a = 0.5, G2a = 1.5, P = 100 W, Ta = 25 C
-  // dT1/dt = (100 - 2*25)/1 - 2.5*(T1 - 25) + 2*T2 = 50 - 2.5*(T1 - 25) + 2*(T2 - 25) + 50...
-  // Careful: dT1/dt = 100 - 2*(T1 - T2) - 0.5*(T1 - 25) = (100 - 2*25) - 2.5*(T1 - 25) + 2*T2
-  // Check at T1=T2=25: 50 - 0 + 50 = 100!
+  // dT1/dt = 100 - 2*(T1 - T2) - 0.5*(T1 - 25) = (100 - 2*25) - 2.5*(T1 - 25) + 2*T2
   // dT2/dt = (2*(T1 - T2) - 1.5*(T2 - 25))/2 = (-1*25) - 1.75*(T2 - 25) + 1*T1
   // Check at T1=T2=25: -25 - 0 + 25 = 0!
   // Exact steady-state: T1* = 25 + 700/9.5 = 98.6842105 C, T2* = 25 + 400/9.5 = 67.1052632 C
@@ -451,10 +449,7 @@ function addEq(session, text, x = 40, y = 40) {
   // Minimize mass = 0.05 * w_mm + 0.04 * h_mm (kg)
   // Subject to:
   //   1. Worksheet area gate: area_mm2 = w_mm * h_mm >= 3600
-  //   2. 2D Blueprint clearance: rect(x=-30, width=w_mm) vs fan(x=40, r=15), minGap=5 -> w_mm <= 100?
-  //      Make fan at x=20, r=15, minGap=5 -> right edge of rect at -30 + w/2 <= 20 - 15 - 5 = 0 -> w_mm <= 60?
-  //      Wait: to make 2D gate actively bind at w=50: rect at x=-25, fan at x=20, r=15, minGap=5 ->
-  //      right edge = -25 + w/2 <= 20 - 15 - 5 = 0 -> w <= 50!
+  //   2. 2D Blueprint clearance: rect(x=-25, width=w_mm) vs fan(x=20, r=15), minGap=5 -> right edge -25 + w_mm/2 <= 0 -> w_mm <= 50
   //      Analytical optimum with w <= 50 & w*h >= 3600:
   //        Unconstrained AM-GM wants w=53.666, h=67.082 (mass=5.3666).
   //        With 2D binding w <= 50: w* = 50, h* = 72, mass* = 0.05*50 + 0.04*72 = 5.38 kg!

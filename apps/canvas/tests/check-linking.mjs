@@ -5,12 +5,7 @@ import {
   project,
   semanticKey,
 } from "../src/regions/document.ts";
-import {
-  archive,
-  restore,
-  makeArtifact,
-  prepare,
-} from "../src/regions/artifacts.ts";
+import { restore, makeArtifact, prepare } from "../src/regions/artifacts.ts";
 const s = new RegionSession();
 const enter = (text) => {
   const id = s.create();

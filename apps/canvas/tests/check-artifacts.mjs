@@ -10,7 +10,6 @@ import {
   prepare,
   acceptData,
   receiptMatchesJob,
-  archive,
   restore,
 } from "../src/regions/artifacts.ts";
 const session = new RegionSession();

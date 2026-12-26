@@ -28,7 +28,7 @@ try {
   await expect.poll(async () => (await marks()).length).toBe(1);
   const original = (await marks())[0];
   await expect(
-    page.locator('[data-drawing-kind="curve"] path'),
+    page.locator('[data-drawing-kind="curve"] path:not(.drawing-hit)'),
   ).toHaveAttribute("d", / C/);
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await marks()).length).toBe(0);

@@ -1,5 +1,4 @@
 /** Test transport injection happens at host construction; only the real core compute path admits results. */
-import * as f from "@manifold/foundation";
 import { RegionSession, project } from "../src/regions/document.ts";
 import { calculate } from "../src/notebook/math.ts";
 import {

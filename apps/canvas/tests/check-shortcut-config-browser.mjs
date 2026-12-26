@@ -2,7 +2,6 @@ import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import { captureEvidence } from "./browser-evidence.mjs";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import { sceneFixture } from "./scene-fixture.mjs";
 import { archive } from "../src/regions/artifacts.ts";
@@ -364,9 +363,6 @@ try {
     page.getByRole("button", { name: "Fit all", exact: true }),
   ).toHaveAttribute("title", /F8/);
   await page.keyboard.press("Escape");
-  const toolbar = page.getByRole("toolbar", {
-    name: "Drawing and diagram tools",
-  });
   await chooseDrawingTool(page, "Rectangle");
   const canvas = await page.locator(".er-canvas").boundingBox();
   await page.mouse.move(canvas.x + 1100, canvas.y + 450);

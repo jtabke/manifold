@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import * as f from "@manifold/foundation";
 import { RegionSession } from "../src/regions/document.ts";
-import {
-  archive,
-  decodeWorkspace,
-  inspectWorkspace,
-} from "../src/regions/artifacts.ts";
+import { decodeWorkspace, inspectWorkspace } from "../src/regions/artifacts.ts";
 import { canvasWorkspace } from "../src/regions/app/workspaceFiles.ts";
 import {
   canvasSchemas,
@@ -13,7 +9,6 @@ import {
 } from "../src/regions/app/canvasDocument.ts";
 import {
   CanvasStorageBudget,
-  MAX_CANVAS_LOCAL_BYTES,
   MAX_CANVAS_FILE_BYTES,
   MAX_CANVAS_RECEIPTS,
 } from "../src/regions/app/canvasStorageBudget.ts";

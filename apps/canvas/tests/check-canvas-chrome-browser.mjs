@@ -1,7 +1,6 @@
 import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import { chromium, expect } from "@playwright/test";
-import { readFile } from "node:fs/promises";
 import { RegionSession } from "../src/regions/document.ts";
 import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
 import { readWorkspace, readWorkspaceBytes } from "./browser-workspace.mjs";

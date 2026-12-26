@@ -2,7 +2,6 @@ import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import { chromium, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { canvasDatabaseName } from "../src/regions/app/canvasLocalStore.ts";
 import { decodeWorkspace } from "../src/regions/artifacts.ts";
 import {
@@ -33,10 +32,10 @@ try {
   await expect(a.getByLabel("Workspace save status")).toHaveText(
     "Saved in this browser",
   );
-  expect(await a.evaluate((key) => localStorage.getItem(key), key)).toBe(
-    fixture,
+  expect(
+    await a.evaluate((key) => localStorage.getItem(key), key),
     "migration preserves legacy recovery bytes",
-  );
+  ).toBe(fixture);
   const before = await readWorkspaceBytes(a),
     generation = JSON.parse(before).head.generation;
   const b = await context.newPage();
@@ -49,10 +48,10 @@ try {
   await expect(b.getByLabel("Workspace save status")).toHaveText(
     "Saved in this browser",
   );
-  expect(JSON.parse(await readWorkspaceBytes(b)).head.generation).toBe(
-    generation,
+  expect(
+    JSON.parse(await readWorkspaceBytes(b)).head.generation,
     "read-only recovery does not publish a new generation",
-  );
+  ).toBe(generation);
   const write = async (page, text) => {
     await startWriting(page);
     const editor = page.getByLabel("Write an engineering region", {
@@ -71,10 +70,10 @@ try {
   await expect(b.getByLabel("Workspace save status")).toHaveText(
     "Browser save needs attention",
   );
-  expect(await readWorkspaceBytes(b)).toBe(
-    accepted,
+  expect(
+    await readWorkspaceBytes(b),
     "losing writer does not change any durable byte",
-  );
+  ).toBe(accepted);
   await b
     .getByRole("button", { name: "Search objects and commands", exact: true })
     .click();
@@ -205,10 +204,10 @@ try {
       ),
     ).toBeVisible();
     await expect(page.locator(".er-region")).toHaveCount(0);
-    expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe(
-      fixture,
+    expect(
+      await page.evaluate((key) => localStorage.getItem(key), key),
       "missing or unavailable primary never adopts an older marked backup",
-    );
+    ).toBe(fixture);
     await missing.close();
   }
   console.log(

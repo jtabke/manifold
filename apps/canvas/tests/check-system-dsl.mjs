@@ -24,32 +24,42 @@ import {
   syncScopedInstances,
 } from "../src/regions/scopedInstances.ts";
 
+const expectDslError = (source, expectedLine, expectedPattern, label) => {
+  let caught;
+  try {
+    parseSystemDsl(source);
+  } catch (err) {
+    caught = err;
+  }
+  assert(
+    caught instanceof SystemDslError,
+    `${label}: expected SystemDslError, got ${caught}`,
+  );
+  assert.equal(
+    caught.line,
+    expectedLine,
+    `${label}: expected line ${expectedLine}, got ${caught.line} (${caught.message})`,
+  );
+  assert(
+    expectedPattern.test(caught.message),
+    `${label}: message "${caught.message}" did not match ${expectedPattern}`,
+  );
+};
+
+const findPanel = (page, kind, predicate) => {
+  for (const r of page.regions) {
+    const panel = r.liveView?.panels.find(
+      (p) => p.kind === kind && (!predicate || predicate(p)),
+    );
+    if (panel) return { regionId: r.id, panel };
+  }
+  return null;
+};
+
 // ============================================================================
 // 1. PARSER DIAGNOSTICS, LINE NUMBERS & STRICT VALIDATION
 // ============================================================================
 {
-  const expectDslError = (source, expectedLine, expectedPattern, label) => {
-    let caught;
-    try {
-      parseSystemDsl(source);
-    } catch (err) {
-      caught = err;
-    }
-    assert(
-      caught instanceof SystemDslError,
-      `${label}: expected SystemDslError, got ${caught}`,
-    );
-    assert.equal(
-      caught.line,
-      expectedLine,
-      `${label}: expected line ${expectedLine}, got ${caught.line} (${caught.message})`,
-    );
-    assert(
-      expectedPattern.test(caught.message),
-      `${label}: message "${caught.message}" did not match ${expectedPattern}`,
-    );
-  };
-
   expectDslError(
     `workspace "Demo"\ninput x = 5 m\nunknown_kw y = 10 m`,
     3,
@@ -773,28 +783,6 @@ subsystem thermal "Thermal Path" {
 // 6. MULTI-DOMAIN PARSER DIAGNOSTICS (`catalog`, `blueprint`, `ode`, `bom`)
 // ============================================================================
 {
-  const expectDslError = (source, expectedLine, expectedPattern, label) => {
-    let caught;
-    try {
-      parseSystemDsl(source);
-    } catch (err) {
-      caught = err;
-    }
-    assert(
-      caught instanceof SystemDslError,
-      `${label}: expected SystemDslError, got ${caught}`,
-    );
-    assert.equal(
-      caught.line,
-      expectedLine,
-      `${label}: expected line ${expectedLine}, got ${caught.line} (${caught.message})`,
-    );
-    assert(
-      expectedPattern.test(caught.message),
-      `${label}: message "${caught.message}" did not match ${expectedPattern}`,
-    );
-  };
-
   expectDslError(
     `catalog bad "Bad CSV" {\n  row "a,1"\n}`,
     2,
@@ -915,19 +903,12 @@ blueprint airframe "Quad Airframe" {
   assert.equal(built1.warnings.length, 0, built1.warnings.join("; "));
   const page1 = built1.session.state;
 
-  const findBpPanel = (page, panelId) => {
-    for (const r of page.regions) {
-      const p = r.liveView?.panels.find(
-        (panel) => panel.kind === "blueprint" && panel.id === panelId,
-      );
-      if (p && p.kind === "blueprint") return p.blueprint;
-    }
-    return null;
-  };
-
-  const pkgSpec1 = findBpPanel(page1, "pkg");
-  const sparSpec1 = findBpPanel(page1, "spar");
-  const airSpec1 = findBpPanel(page1, "airframe");
+  const pkgSpec1 = findPanel(page1, "blueprint", (p) => p.id === "pkg")?.panel
+    .blueprint;
+  const sparSpec1 = findPanel(page1, "blueprint", (p) => p.id === "spar")?.panel
+    .blueprint;
+  const airSpec1 = findPanel(page1, "blueprint", (p) => p.id === "airframe")
+    ?.panel.blueprint;
   assert(pkgSpec1 && sparSpec1 && airSpec1, "Expected all 3 blueprint panels");
 
   const pkgEval1 = evaluateBlueprint(page1, pkgSpec1);
@@ -961,9 +942,18 @@ blueprint airframe "Quad Airframe" {
     "Blueprint DSL export must be byte-for-byte deterministic",
   );
 
-  const pkgEval2 = evaluateBlueprint(page2, findBpPanel(page2, "pkg"));
-  const sparEval2 = evaluateBlueprint(page2, findBpPanel(page2, "spar"));
-  const airEval2 = evaluateBlueprint(page2, findBpPanel(page2, "airframe"));
+  const pkgEval2 = evaluateBlueprint(
+    page2,
+    findPanel(page2, "blueprint", (p) => p.id === "pkg")?.panel.blueprint,
+  );
+  const sparEval2 = evaluateBlueprint(
+    page2,
+    findPanel(page2, "blueprint", (p) => p.id === "spar")?.panel.blueprint,
+  );
+  const airEval2 = evaluateBlueprint(
+    page2,
+    findPanel(page2, "blueprint", (p) => p.id === "airframe")?.panel.blueprint,
+  );
 
   assert.equal(pkgEval2.pass, pkgEval1.pass);
   for (let i = 0; i < pkgEval1.parametric.clearances.length; i++) {
@@ -1025,18 +1015,11 @@ ode thermal_sim "Coupled Thermal Transient" {
   assert.equal(built1.warnings.length, 0, built1.warnings.join("; "));
   const page1 = built1.session.state;
 
-  const findOdeSpec = (page) => {
-    for (const r of page.regions) {
-      const p = r.liveView?.panels.find(
-        (panel) =>
-          panel.kind === "mission" && panel.mission.mode === "state-space",
-      );
-      if (p && p.kind === "mission") return p.mission;
-    }
-    return null;
-  };
-
-  const odeSpec1 = findOdeSpec(page1);
+  const odeSpec1 = findPanel(
+    page1,
+    "mission",
+    (p) => p.mission.mode === "state-space",
+  )?.panel.mission;
   assert(odeSpec1, "Expected state-space ODE panel");
   const eval1 = evaluateMissionProfile(page1, odeSpec1);
   assert.equal(eval1.mode, "state-space");
@@ -1082,7 +1065,11 @@ ode thermal_sim "Coupled Thermal Transient" {
     "ODE DSL export must be byte-for-byte deterministic",
   );
 
-  const eval2 = evaluateMissionProfile(page2, findOdeSpec(page2));
+  const eval2 = evaluateMissionProfile(
+    page2,
+    findPanel(page2, "mission", (p) => p.mission.mode === "state-space")?.panel
+      .mission,
+  );
   assert.equal(eval2.pass, eval1.pass);
   for (let i = 0; i < eval1.stateSpace.states.length; i++) {
     const s1 = eval1.stateSpace.states[i];
@@ -1161,17 +1148,7 @@ bom propulsion_bom "Propulsion BOM Synthesizer" {
   assert.equal(built1.warnings.length, 0, built1.warnings.join("; "));
   const page1 = built1.session.state;
 
-  const findBomSpec = (page) => {
-    for (const r of page.regions) {
-      const p = r.liveView?.panels.find(
-        (panel) => panel.kind === "synthesizer",
-      );
-      if (p && p.kind === "synthesizer") return p.synthesizer;
-    }
-    return null;
-  };
-
-  const bomSpec1 = findBomSpec(page1);
+  const bomSpec1 = findPanel(page1, "synthesizer")?.panel.synthesizer;
   assert(bomSpec1, "Expected synthesizer BOM panel");
   const eval1 = evaluateCatalogSynthesizer(page1, bomSpec1);
   assert.equal(eval1.totalCombos, 9);
@@ -1201,7 +1178,10 @@ bom propulsion_bom "Propulsion BOM Synthesizer" {
     "Catalog + BOM DSL export must be byte-for-byte deterministic",
   );
 
-  const eval2 = evaluateCatalogSynthesizer(page2, findBomSpec(page2));
+  const eval2 = evaluateCatalogSynthesizer(
+    page2,
+    findPanel(page2, "synthesizer")?.panel.synthesizer,
+  );
   assert.equal(eval2.totalCombos, eval1.totalCombos);
   assert.equal(eval2.feasibleCount, eval1.feasibleCount);
   assert.equal(eval2.paretoCount, eval1.paretoCount);
@@ -1263,17 +1243,9 @@ bom part_bom "Part Selection" {
   const { session, symbols } = buildPageFromDsl(baseDsl);
   const plotId = session.addPlot(symbols.total_cost, symbols.m_part);
 
-  const getPanel = (page, kind) => {
-    for (const r of page.regions) {
-      const p = r.liveView?.panels.find((panel) => panel.kind === kind);
-      if (p) return { regionId: r.id, panel: p };
-    }
-    return null;
-  };
-
-  const bpBefore = getPanel(session.state, "blueprint");
-  const odeBefore = getPanel(session.state, "mission");
-  const bomBefore = getPanel(session.state, "synthesizer");
+  const bpBefore = findPanel(session.state, "blueprint");
+  const odeBefore = findPanel(session.state, "mission");
+  const bomBefore = findPanel(session.state, "synthesizer");
 
   const bpEvalBefore = evaluateBlueprint(
     session.state,
@@ -1329,9 +1301,9 @@ ode transient "Thermal Step" {
   assert(patchRes.updated.includes("ode:transient"));
 
   // Existing liveView region IDs and plot are preserved!
-  const bpAfter = getPanel(session.state, "blueprint");
-  const odeAfter = getPanel(session.state, "mission");
-  const bomAfter = getPanel(session.state, "synthesizer");
+  const bpAfter = findPanel(session.state, "blueprint");
+  const odeAfter = findPanel(session.state, "mission");
+  const bomAfter = findPanel(session.state, "synthesizer");
   assert.equal(bpAfter.regionId, bpBefore.regionId);
   assert.equal(odeAfter.regionId, odeBefore.regionId);
   assert.equal(bomAfter.regionId, bomBefore.regionId);
@@ -1358,9 +1330,9 @@ ode transient "Thermal Step" {
 
   // Single atomic Undo reverts blueprint clearance, ODE duration, and catalog + BOM remapping!
   session.undo();
-  const bpUndone = getPanel(session.state, "blueprint");
-  const odeUndone = getPanel(session.state, "mission");
-  const bomUndone = getPanel(session.state, "synthesizer");
+  const bpUndone = findPanel(session.state, "blueprint");
+  const odeUndone = findPanel(session.state, "mission");
+  const bomUndone = findPanel(session.state, "synthesizer");
   const bpEvalUndone = evaluateBlueprint(
     session.state,
     bpUndone.panel.blueprint,
@@ -1385,28 +1357,6 @@ ode transient "Thermal Step" {
 // 11. LOSSLESS ROUND-TRIP & PATCHING: REACTIVE `external` COMPUTE NODE BLOCK
 // ============================================================================
 {
-  const expectDslError = (source, expectedLine, expectedPattern, label) => {
-    let caught;
-    try {
-      parseSystemDsl(source);
-    } catch (err) {
-      caught = err;
-    }
-    assert(
-      caught instanceof SystemDslError,
-      `${label}: expected SystemDslError, got ${caught}`,
-    );
-    assert.equal(
-      caught.line,
-      expectedLine,
-      `${label}: expected line ${expectedLine}, got ${caught.line} (${caught.message})`,
-    );
-    assert(
-      expectedPattern.test(caught.message),
-      `${label}: message "${caught.message}" did not match ${expectedPattern}`,
-    );
-  };
-
   // Strict line-numbered parser diagnostics for `external` blocks
   expectDslError(
     `external isa "ISA" {\n  in altitude = @h\n}`,
@@ -1470,15 +1420,7 @@ external isa_node "ISA Atmosphere" {
   assert.equal(built1.warnings.length, 0, built1.warnings.join("; "));
   const page1 = built1.session.state;
 
-  const findExternalPanel = (page) => {
-    for (const r of page.regions) {
-      const p = r.liveView?.panels.find((panel) => panel.kind === "external");
-      if (p && p.kind === "external") return { regionId: r.id, panel: p };
-    }
-    return null;
-  };
-
-  const ext1 = findExternalPanel(page1);
+  const ext1 = findPanel(page1, "external");
   assert(ext1, "Expected external LivePanel");
   assert.equal(ext1.panel.id, "isa_node");
   assert.equal(ext1.panel.external.adapterId, "atmosphere.isa");
@@ -1589,7 +1531,7 @@ external isa_node "ISA Atmosphere" {
   assert.equal(noopPatch.updated.length, 0);
   assert.equal(noopPatch.unchanged, 1);
   assert(
-    findExternalPanel(session.state).panel.external.cachedReceipt,
+    findPanel(session.state, "external").panel.external.cachedReceipt,
     "Unchanged external patch should preserve cachedReceipt",
   );
 
@@ -1607,7 +1549,7 @@ external isa_node "ISA Atmosphere" {
 `,
   );
   assert(updatePatch.updated.includes("external:isa_node"));
-  const extUpdated = findExternalPanel(session.state);
+  const extUpdated = findPanel(session.state, "external");
   assert.equal(extUpdated.regionId, ext1.regionId);
   assert.equal(extUpdated.panel.external.adapterVersion, "1.1.0");
   assert.deepEqual(extUpdated.panel.external.options, { fluid: "DryAir" });
@@ -1619,7 +1561,7 @@ external isa_node "ISA Atmosphere" {
 
   // Undo restores previous version + cachedReceipt atomically
   session.undo();
-  const extUndone = findExternalPanel(session.state);
+  const extUndone = findPanel(session.state, "external");
   assert.equal(extUndone.panel.external.adapterVersion, "1.0.0");
   assert.equal(
     evaluateExternalNodeStatus(session.state, extUndone.panel.external).state,

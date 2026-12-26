@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import * as f from "@manifold/foundation";
 import { canvasViewSelection } from "../src/regions/app/canvasViewSelection.ts";
 import { drawingFixture } from "./drawing-fixture.mjs";
 import { drawings, editDrawings } from "../src/regions/drawing.ts";

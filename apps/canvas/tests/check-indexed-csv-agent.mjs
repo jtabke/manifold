@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { canvasTools } from "../../assistant/src/canvas-tools.mjs";
-import { mcpTools } from "../../assistant/src/mcp-tools.mjs";
 import { createCanvasAssistant } from "../src/regions/assistant.ts";
 import { assistantReviewChanges } from "../src/regions/assistantReview.ts";
 import { RegionSession } from "../src/regions/document.ts";

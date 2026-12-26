@@ -18,6 +18,16 @@ import { designSpaceDimensions } from "../src/regions/designSpaceInputs.ts";
 import { RegionSession, project } from "../src/regions/document.ts";
 import { createLiveSolver } from "../src/regions/liveDesign.ts";
 
+const applyEdits = (assistant, call, session, explanation, ...edits) => {
+  const proposal = call("prepare_edit", {
+    explanation,
+    batch: { expectedDocumentId: session.document.id, edits },
+  });
+  assert.equal(proposal.status, "pending");
+  assistant.apply(proposal.id);
+  return proposal;
+};
+
 // ============================================================================
 // 1. PERSISTENT CLOSED-LOOP SIZING + SNOWBALL DIVERGENCE + AGENT PARITY
 // ============================================================================
@@ -26,14 +36,6 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   const assistant = createCanvasAssistant(session);
   assistant.begin("systems");
   const call = (name, args = {}) => assistant.tool("systems", name, args);
-  const prepareApply = (explanation, ...edits) => {
-    const proposal = call("prepare_edit", {
-      explanation,
-      batch: { expectedDocumentId: session.document.id, edits },
-    });
-    assistant.apply(proposal.id);
-    return proposal;
-  };
 
   // Discover new operations in capabilities
   const caps = call("capabilities");
@@ -67,7 +69,7 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   assert.equal(session.write(maxMass, "m_calc <= 30 kg").ok, true);
 
   // Pin persistent sizing closure via agent
-  prepareApply("Pin closed-loop mass sizing", {
+  applyEdits(assistant, call, session, "Pin closed-loop mass sizing", {
     operation: "setSizingClosure",
     name: "Mass closure",
     inputId: mGuess,
@@ -170,7 +172,7 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
 
   // Remove closure via agent + verify Undo restores it
   const loopId = inspectedClosures.items[0].id;
-  prepareApply("Remove closure", {
+  applyEdits(assistant, call, session, "Remove closure", {
     operation: "removeSizingClosure",
     id: loopId,
   });
@@ -195,13 +197,6 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   const assistant = createCanvasAssistant(session);
   assistant.begin("arch");
   const call = (name, args = {}) => assistant.tool("arch", name, args);
-  const prepareApply = (explanation, ...edits) => {
-    const proposal = call("prepare_edit", {
-      explanation,
-      batch: { expectedDocumentId: session.document.id, edits },
-    });
-    assistant.apply(proposal.id);
-  };
 
   // Multi-physics model: Battery (high power, heavy energy at long range)
   // vs Fuel (tiny fuel mass at long range, heavier engine fixed overhead)
@@ -248,33 +243,39 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   );
 
   // Attach 2 real physics variants via agent
-  prepareApply("Attach Battery and Jet-A physics variants", {
-    operation: "setModelVariants",
-    model: modelId,
-    activeVariant: "var-battery",
-    variants: [
-      {
-        id: "var-battery",
-        name: "Li-Ion Battery",
-        description: "Power-vs-energy limited pack",
-        equations: {
-          [mEnergyE]: "m_energy_e = range * k_bat",
-          [mEnergyP]: "m_energy_p = p_hov / k_p",
-          [mEnergy]: "m_energy = max(m_energy_e, m_energy_p)",
+  applyEdits(
+    assistant,
+    call,
+    session,
+    "Attach Battery and Jet-A physics variants",
+    {
+      operation: "setModelVariants",
+      model: modelId,
+      activeVariant: "var-battery",
+      variants: [
+        {
+          id: "var-battery",
+          name: "Li-Ion Battery",
+          description: "Power-vs-energy limited pack",
+          equations: {
+            [mEnergyE]: "m_energy_e = range * k_bat",
+            [mEnergyP]: "m_energy_p = p_hov / k_p",
+            [mEnergy]: "m_energy = max(m_energy_e, m_energy_p)",
+          },
         },
-      },
-      {
-        id: "var-fuel",
-        name: "Jet-A Turbine",
-        description: "Heavier engine base + tiny chemical fuel burn",
-        equations: {
-          [mEnergyE]: "m_energy_e = range * k_fuel",
-          [mEnergyP]: "m_energy_p = m_eng",
-          [mEnergy]: "m_energy = m_energy_e + m_energy_p",
+        {
+          id: "var-fuel",
+          name: "Jet-A Turbine",
+          description: "Heavier engine base + tiny chemical fuel burn",
+          equations: {
+            [mEnergyE]: "m_energy_e = range * k_fuel",
+            [mEnergyP]: "m_energy_p = m_eng",
+            [mEnergy]: "m_energy = m_energy_e + m_energy_p",
+          },
         },
-      },
-    ],
-  });
+      ],
+    },
+  );
 
   // Discover variants via inspect_canvas.worksheetModels
   const wm = call("inspect_canvas", {}).worksheetModels.find(
@@ -329,7 +330,7 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   // Switch physics variant atomically via agent (Battery -> Jet-A Turbine)
   const beforeMass = project(session.state).solved.values.get("m_total").value;
   assert.equal(beforeMass, 12); // 6 + max(4.5, 6) = 12 kg
-  prepareApply("Switch Energy Store to Jet-A Turbine", {
+  applyEdits(assistant, call, session, "Switch Energy Store to Jet-A Turbine", {
     operation: "switchModelVariant",
     model: modelId,
     variant: "var-fuel",
@@ -391,7 +392,7 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   assert.equal(directEval.crossovers[0].risingLabel, "Jet-A Turbine");
 
   // Place Crossover Panel through agent createLiveView + inspect through inspect_canvas!
-  prepareApply("Place crossover sweep card", {
+  applyEdits(assistant, call, session, "Place crossover sweep card", {
     operation: "createLiveView",
     as: "crossCard",
     view: {
@@ -419,7 +420,7 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   assert(Math.abs(inspected.crossover.crossovers[0].xDisplay - 20000) < 250);
 
   // Place Live Architecture Decision Matrix Panel through agent + inspect!
-  prepareApply("Place decision matrix card", {
+  applyEdits(assistant, call, session, "Place decision matrix card", {
     operation: "createLiveView",
     as: "matrixCard",
     view: {
@@ -550,7 +551,7 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   );
 
   // Agent parity: place mission live view, inspect through inspect_canvas, reject invalid mission
-  prepareApply("Place chained mission timeline", {
+  applyEdits(assistant, call, session, "Place chained mission timeline", {
     operation: "createLiveView",
     as: "missionCard",
     view: {
@@ -646,15 +647,6 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   const assistant = createCanvasAssistant(session);
   assistant.begin("mc");
   const call = (tool, args = {}) => assistant.tool("mc", tool, args);
-  const apply = (explanation, edits) => {
-    const prep = call("prepare_edit", {
-      explanation,
-      batch: { expectedDocumentId: session.document.id, edits },
-    });
-    assert.equal(prep.status, "pending");
-    assistant.apply(prep.id);
-    return prep;
-  };
 
   // Discover starter physics block library via inspect_canvas
   const lib = call("inspect_canvas", { physicsLibrary: true }).physicsLibrary;
@@ -663,7 +655,11 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   assert(lib.items.some((b) => b.id === "energy-store"));
 
   // Instantiate Hover Physics + wire its live p_hover output directly into Energy Store in ONE atomic batch!
-  apply("Instantiate and wire two scoped physics blocks", [
+  applyEdits(
+    assistant,
+    call,
+    session,
+    "Instantiate and wire two scoped physics blocks",
     {
       operation: "instantiatePhysicsBlock",
       templateId: "rotor-hover",
@@ -681,14 +677,18 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
       at: { x: 480, y: 60 },
       as: "energyA",
     },
-  ]);
+  );
 
   // Duplicate Energy Store into a live side-by-side Jet-A instance with ZERO variable collisions!
   const modelsBefore = call("inspect_canvas", {}).worksheetModels;
   const energyAModel = modelsBefore.find((m) => m.name === "Battery Pack A");
   assert(energyAModel, "Expected Battery Pack A model");
 
-  apply("Duplicate Energy Store as live Jet-A peer & switch its variant", [
+  applyEdits(
+    assistant,
+    call,
+    session,
+    "Duplicate Energy Store as live Jet-A peer & switch its variant",
     {
       operation: "duplicateScopedModel",
       model: energyAModel.id,
@@ -705,7 +705,7 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
     {
       operation: "tidyCanvas",
     },
-  ]);
+  );
 
   const projNow = project(session.state);
   const battMass = projNow.solved.values.get("batt_m_energy")?.value;
@@ -745,7 +745,11 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   const limId = session.create({ x: 40, y: 500 });
   session.write(limId, "tilt_p_hover <= 20 kW");
 
-  apply("Save problem + live search card for Monte Carlo yield", [
+  applyEdits(
+    assistant,
+    call,
+    session,
+    "Save problem + live search card for Monte Carlo yield",
     {
       operation: "saveEngineeringProblem",
       as: "mcProb",
@@ -773,7 +777,7 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
       },
       at: { x: 40, y: 620 },
     },
-  ]);
+  );
   const mcViewId = call("inspect_canvas", {}).liveViews[0].id;
   const mcInspected = call("inspect_canvas", {
     liveView: {
@@ -854,42 +858,39 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   const gross = session.create({ x: 40, y: 460 });
   assert.equal(session.write(gross, "gross = 126 kg").ok, true);
 
-  const prep = call("prepare_edit", {
-    explanation: "Place parametric 2D aircraft blueprint",
-    batch: {
-      expectedDocumentId: session.document.id,
-      edits: [
-        {
-          operation: "createLiveView",
-          as: "bpView",
-          view: {
-            title: "Aircraft CAD Blueprint",
-            width: 580,
-            height: 390,
-            columns: 1,
-            panels: [
-              {
-                id: "p-bp",
-                title: "Top-Down Envelope",
-                kind: "blueprint",
-                blueprint: {
-                  preset: "aircraft-top",
-                  diskAreaId: disk,
-                  ldId: ld,
-                  grossMassId: gross,
-                  rotorCount: 2,
-                  boxWidthM: 6.2,
-                  boxLengthM: 3.8,
-                },
-              },
-            ],
+  applyEdits(
+    assistant,
+    call,
+    session,
+    "Place parametric 2D aircraft blueprint",
+    {
+      operation: "createLiveView",
+      as: "bpView",
+      view: {
+        title: "Aircraft CAD Blueprint",
+        width: 580,
+        height: 390,
+        columns: 1,
+        panels: [
+          {
+            id: "p-bp",
+            title: "Top-Down Envelope",
+            kind: "blueprint",
+            blueprint: {
+              preset: "aircraft-top",
+              diskAreaId: disk,
+              ldId: ld,
+              grossMassId: gross,
+              rotorCount: 2,
+              boxWidthM: 6.2,
+              boxLengthM: 3.8,
+            },
           },
-          at: { x: 420, y: 40 },
-        },
-      ],
+        ],
+      },
+      at: { x: 420, y: 40 },
     },
-  });
-  assistant.apply(prep.id);
+  );
   const bpId = call("inspect_canvas", {}).liveViews[0].id;
   const bpOk = call("inspect_canvas", {
     liveView: { id: bpId, panel: "p-bp" },
@@ -985,25 +986,22 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
   assert.equal(session.write(vId, "v_air = 24 m/s").ok, true);
 
   // Convert CSV datasheet -> Douglas-Peucker decimated (<=10 knots) compiled interp() curve via Agent!
-  const prep = call("prepare_edit", {
-    explanation: "Convert manufacturer CSV into compiled interp() curve",
-    batch: {
-      expectedDocumentId: session.document.id,
-      edits: [
-        {
-          operation: "createCurveFromCsv",
-          as: "etaCurve",
-          datasetId: dsId,
-          xColumn: "Speed (m/s)",
-          yColumn: "Efficiency",
-          inputId: vId,
-          outputName: "eta_prop",
-          maxKnots: 10,
-        },
-      ],
+  applyEdits(
+    assistant,
+    call,
+    session,
+    "Convert manufacturer CSV into compiled interp() curve",
+    {
+      operation: "createCurveFromCsv",
+      as: "etaCurve",
+      datasetId: dsId,
+      xColumn: "Speed (m/s)",
+      yColumn: "Efficiency",
+      inputId: vId,
+      outputName: "eta_prop",
+      maxKnots: 10,
     },
-  });
-  assistant.apply(prep.id);
+  );
 
   const p = project(session.state);
   const etaRegion = session.state.regions.find((r) =>
@@ -1182,20 +1180,17 @@ import { createLiveSolver } from "../src/regions/liveDesign.ts";
 
   // Populate eVTOL starter workbench -> 1-click quickDesignSpace auto-discovers drivers & drops 2D Search Map!
   populateStarterWorkbench(session, "evtol-trade");
-  const prep = call("prepare_edit", {
-    explanation: "Auto-create 2D Design Space Map from eVTOL starter model",
-    batch: {
-      expectedDocumentId: session.document.id,
-      edits: [
-        {
-          operation: "quickDesignSpace",
-          name: "eVTOL Quick Trade Map",
-          as: "evtolMap",
-        },
-      ],
+  applyEdits(
+    assistant,
+    call,
+    session,
+    "Auto-create 2D Design Space Map from eVTOL starter model",
+    {
+      operation: "quickDesignSpace",
+      name: "eVTOL Quick Trade Map",
+      as: "evtolMap",
     },
-  });
-  assistant.apply(prep.id);
+  );
 
   assert(
     (session.state.problems?.length ?? 0) === 1,

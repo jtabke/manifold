@@ -29,9 +29,6 @@ const paths = {
   ],
 };
 const scenarios = [];
-const run = (test) => {
-  scenarios.push(test);
-};
 async function executeScenario(test) {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 950 },
@@ -88,7 +85,7 @@ async function executeScenario(test) {
 }
 try {
   for (const kind of ["line", "ellipse", "rectangle"])
-    await run(async ({ page, preview, start, release, undo, marks }) => {
+    scenarios.push(async ({ page, preview, start, release, undo, marks }) => {
       const before = await readWorkspaceBytes(page),
         baseline = await readWorkspace(page);
       await start(paths[kind]);
@@ -142,7 +139,7 @@ try {
       assert.equal((await marks()).length, 0);
     });
   // A timer result queued just before release is not accepted until its preview reaches the DOM.
-  await run(async ({ page, start, release, box }) => {
+  scenarios.push(async ({ page, start, release, box }) => {
     await page.evaluate(() => {
       const schedule = window.setTimeout;
       window.setTimeout = (callback, delay, ...args) => {
@@ -181,27 +178,29 @@ try {
     );
   });
   // Releasing just before dwell never snaps, and a late callback cannot rewrite accepted ink.
-  await run(async ({ page, preview, start, release, undo, marks, toolbar }) => {
-    await start(paths.line);
-    await page.clock.runFor(REGULARIZE_HOLD_MS - 1);
-    const raw = (await release())[0].mark;
-    assert.equal(raw.kind, "pen");
-    await page.waitForTimeout(REGULARIZE_HOLD_MS + 50);
-    assert.deepEqual((await marks())[0].mark, raw);
-    await expect(preview).toHaveCount(0);
-    const button = toolbar.getByRole("button", {
-      name: "Regularize selection",
-      exact: true,
-    });
-    await expect(button).toBeEnabled();
-    await button.focus();
-    await page.keyboard.press("Enter");
-    assert.equal((await marks())[0].mark.kind, "line");
-    await undo();
-    assert.deepEqual((await marks())[0].mark, raw);
-  });
+  scenarios.push(
+    async ({ page, preview, start, release, undo, marks, toolbar }) => {
+      await start(paths.line);
+      await page.clock.runFor(REGULARIZE_HOLD_MS - 1);
+      const raw = (await release())[0].mark;
+      assert.equal(raw.kind, "pen");
+      await page.waitForTimeout(REGULARIZE_HOLD_MS + 50);
+      assert.deepEqual((await marks())[0].mark, raw);
+      await expect(preview).toHaveCount(0);
+      const button = toolbar.getByRole("button", {
+        name: "Regularize selection",
+        exact: true,
+      });
+      await expect(button).toBeEnabled();
+      await button.focus();
+      await page.keyboard.press("Enter");
+      assert.equal((await marks())[0].mark.kind, "line");
+      await undo();
+      assert.deepEqual((await marks())[0].mark, raw);
+    },
+  );
   // Resuming movement restores ink; another deliberate hold can arm a fresh preview.
-  await run(async ({ page, preview, start, release, box }) => {
+  scenarios.push(async ({ page, preview, start, release, box }) => {
     await start(paths.line);
     await page.clock.runFor(REGULARIZE_HOLD_MS);
     await expect(preview).toHaveCount(1);
@@ -213,7 +212,7 @@ try {
     assert.equal((await release())[0].mark.kind, "line");
   });
   // Pointer-up outside the stability radius must not accept an unshown altered shape.
-  await run(async ({ page, preview, start, release, box }) => {
+  scenarios.push(async ({ page, preview, start, release, box }) => {
     await start(paths.line);
     await page.clock.runFor(REGULARIZE_HOLD_MS);
     await expect(preview).toHaveCount(1);
@@ -230,7 +229,7 @@ try {
     assert.equal(accepted[0].mark.kind, "pen");
   });
   // Foreign pointer events cannot cancel or advance the owned preview.
-  await run(async ({ page, surface, preview, start, release }) => {
+  scenarios.push(async ({ page, surface, preview, start, release }) => {
     await start(paths.line);
     for (const type of [
       "pointermove",
@@ -250,7 +249,7 @@ try {
     assert.equal((await release())[0].mark.kind, "line");
   });
   for (const cancellation of ["Escape", "blur", "capture"])
-    await run(async ({ page, surface, preview, start, release }) => {
+    scenarios.push(async ({ page, surface, preview, start, release }) => {
       const before = await readWorkspaceBytes(page);
       await start(paths.ellipse);
       await page.clock.runFor(REGULARIZE_HOLD_MS);
@@ -269,7 +268,7 @@ try {
       );
     });
   // Undo changes the accepted document and cancels a pending hold; timers/up cannot revive it.
-  await run(async ({ page, preview, start, release }) => {
+  scenarios.push(async ({ page, preview, start, release }) => {
     await start(paths.line);
     assert.equal((await release()).length, 1);
     await start(paths.line);
@@ -278,7 +277,7 @@ try {
     await expect(preview).toHaveCount(0);
     assert.equal((await release()).length, 0);
   });
-  await run(async ({ page, preview, start, release }) => {
+  scenarios.push(async ({ page, preview, start, release }) => {
     await start(paths.line);
     await page.clock.runFor(REGULARIZE_HOLD_MS);
     await expect(preview).toHaveCount(1);
@@ -294,14 +293,14 @@ try {
     ["Highlighter", paths.line, "highlighter"],
     ["Pen", paths.ellipse.slice(0, 40), "pen"],
   ])
-    await run(async ({ page, preview, start, release }) => {
+    scenarios.push(async ({ page, preview, start, release }) => {
       await start(points, tool);
       await page.clock.runFor(REGULARIZE_HOLD_MS + 100);
       await expect(preview).toHaveCount(0);
       assert.equal((await release())[0].mark.kind, kind);
     });
   // Real stylus pressure survives the shape's Undo state.
-  await run(async ({ page, toolbar, preview, box, release, undo }) => {
+  scenarios.push(async ({ page, toolbar, preview, box, release, undo }) => {
     await toolbar.getByRole("button", { name: "Pen", exact: true }).click();
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
     const cdp = await page.context().newCDPSession(page);

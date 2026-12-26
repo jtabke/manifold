@@ -493,7 +493,6 @@ await withCanvasBrowser(async (browser) => {
     await button("Expand trial").click();
     await button("Together").click();
     await vary.getByLabel("Add outcome").selectOption(current);
-    await vary.getByLabel("Target current", { exact: true }).fill("1.5");
     const currentGoal = vary.getByLabel("Target current", { exact: true });
     await currentGoal.fill("1.2");
     await button("Find compromises").click();

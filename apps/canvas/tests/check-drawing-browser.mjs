@@ -1,7 +1,6 @@
 import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { stageWorkspaceFile } from "../src/regions/app/workspaceFiles.ts";
 import { chromium, expect } from "@playwright/test";
 import { drawings, MAX_LABEL_LENGTH } from "../src/regions/drawing.ts";
@@ -720,6 +719,7 @@ try {
     "rgba(0, 0, 0, 0)",
   );
   await desktop.close();
+  assert.deepEqual(errors, []);
   console.log(
     "Drawing browser: mouse shapes, stylus pressure, connectors, drag/cancel/resize/lasso, labels, eraser, Undo/Redo and touch-safe local recovery pass.",
   );

@@ -1,7 +1,6 @@
 import { readDownload } from "./browser-harness.mjs";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import { sceneFixture } from "./scene-fixture.mjs";
 import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";

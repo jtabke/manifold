@@ -17,7 +17,7 @@ import { compileAndSolveConservationNetwork } from "../src/regions/conservationP
 import { worksheetDeletionReferences } from "../src/regions/deletionReferences.ts";
 import { RegionSession } from "../src/regions/document.ts";
 import { analyzeModelConsistency } from "../src/regions/modelConsistency.ts";
-import { buildPageFromDsl, exportPageToDsl } from "../src/regions/systemDsl.ts";
+import { buildPageFromDsl } from "../src/regions/systemDsl.ts";
 
 function assertClose(actual, expected, tol, label) {
   assert.ok(Number.isFinite(actual), `${label} must be finite (got ${actual})`);
@@ -439,7 +439,7 @@ function assertClose(actual, expected, tol, label) {
   const ws = createHeadlessWorkspace();
   try {
     let docId = ws.read().id;
-    const created = editWorkspace(ws, {
+    editWorkspace(ws, {
       expectedDocumentId: docId,
       edits: [
         { operation: "createEquation", text: "t_amb = 25", as: "amb" },

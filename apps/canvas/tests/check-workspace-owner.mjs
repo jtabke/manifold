@@ -1,4 +1,4 @@
-import { testSession, deliver, recovery } from "./sampling-test-helpers.mjs";
+import { testSession, deliver } from "./sampling-test-helpers.mjs";
 import { legacyWorkspace } from "./legacy-workspace-fixture.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";

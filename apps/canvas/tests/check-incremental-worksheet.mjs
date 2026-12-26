@@ -12,7 +12,6 @@ import {
   WORKSHEET_CACHE_LIMITS,
   worksheetProjection,
   project,
-  curve,
   semanticKey,
 } from "../src/regions/worksheetProjection.ts";
 import {
@@ -448,7 +447,7 @@ const dataset = session.importData("measurement.csv", "q\n4\n7\n", {
   x: 800,
   y: 0,
 });
-const measured = session.quantityFromCell(dataset, 0, 0, "measured", "m", {
+session.quantityFromCell(dataset, 0, 0, "measured", "m", {
   x: 100,
   y: 600,
 });

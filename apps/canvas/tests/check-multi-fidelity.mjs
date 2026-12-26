@@ -180,9 +180,6 @@ const approx = (actual, expected, tol, label) => {
 //         true constraint than L0
 // ---------------------------------------------------------------------------
 {
-  // Minimize f(x1, x2) = x1 + 1.5*x2 (lower is better)
-  // L0 thinks constraint is: x1^2 + x2^2 >= 1.0  (allows small x1, x2 -> L0 min at (1.0, 0.0) or (0.55, 0.83)?)
-  // Wait: make interior constrained optimum clean:
   // Minimize f_L0(x1, x2) = (x1 - 0.2)^2 + (x2 - 0.2)^2 + 2.0
   // True L2 objective: f_L2(x1, x2) = (x1 - 0.2)^2 + (x2 - 0.2)^2 + 0.15*x1*x2 + 2.0
   // L0 constraint (optimistic): x1 + x2 >= 1.2  (margin = x1 + x2 - 1.2 >= 0)

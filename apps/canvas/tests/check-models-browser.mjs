@@ -5,7 +5,7 @@ import { readWorkspace } from "./browser-workspace.mjs";
 const baseURL = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
 import { chromium, expect } from "@playwright/test";
 import { RegionSession, project } from "../src/regions/document.ts";
-import { archive, makeArtifact } from "../src/regions/artifacts.ts";
+import { makeArtifact } from "../src/regions/artifacts.ts";
 const s = new RegionSession(),
   add = (text, x, y) => {
     const id = s.create({ x, y });

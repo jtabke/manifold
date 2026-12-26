@@ -1,6 +1,5 @@
 import { launchBrowser } from "../../../scripts/browser.mjs";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +8,7 @@ import { chromium, expect } from "@playwright/test";
 import { openHeadlessWorkspace } from "manifold-canvas/headless";
 import { archive, decodeWorkspace } from "../src/regions/artifacts.ts";
 import { stageWorkspaceFile } from "../src/regions/app/workspaceFiles.ts";
+import { runJson } from "./agent-test-cli.mjs";
 import { readWorkspace, readWorkspaceBytes } from "./browser-workspace.mjs";
 
 const base = process.env.MANIFOLD_BASE_URL || "http://127.0.0.1:58310";
@@ -25,19 +25,7 @@ let browser;
 const byId = (rows) => [...rows].sort((a, b) => a.id.localeCompare(b.id));
 
 function run(args, status = 0) {
-  const result = spawnSync(process.execPath, [cli, ...args], {
-    cwd: directory,
-    encoding: "utf8",
-    timeout: 30000,
-  });
-  assert.equal(result.error, undefined);
-  assert.equal(
-    result.status,
-    status,
-    `${args.join(" ")}\n${result.stdout}\n${result.stderr}`,
-  );
-  assert.equal(result.stderr, "");
-  const data = JSON.parse(result.stdout);
+  const data = runJson(cli, args, status, { cwd: directory });
   assert.equal(data.protocolVersion, 1);
   return data;
 }

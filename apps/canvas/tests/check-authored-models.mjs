@@ -141,7 +141,6 @@ assert.throws(
 const csv = s.importData("speeds.csv", "v\n7\n8\n", { x: 0, y: 900 });
 applyModelConnection(s, reviewModelCsv(s, b, "speed", csv, 0, 0, "m*s^-1"));
 assert.equal(value(s, b).value, 140);
-const before = s.document;
 const removed = {
   ...changed,
   rows: changed.rows.map((r) =>

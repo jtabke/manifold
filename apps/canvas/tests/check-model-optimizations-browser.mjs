@@ -235,8 +235,8 @@ try {
         .filter({ hasText: "Kept optimization" })
         .getByRole("button", { name: "Apply change", exact: true }),
     ).toBeDisabled();
-    const saved = await readWorkspace(page),
-      requestsBefore = requests.length;
+    await readWorkspace(page);
+    const requestsBefore = requests.length;
     await page.reload();
     await expect(
       page.getByLabel("Optimization termination", { exact: true }).first(),

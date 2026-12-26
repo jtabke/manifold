@@ -150,13 +150,10 @@ try {
   assert.equal(workspace.read(), before);
 
   const source = join(dir, "original.manifold"),
-    path = join(dir, "routes.json"),
     changes = join(dir, "edit.json"),
     output = join(dir, "variant.manifold");
   await writeFile(source, workspace.export());
-  await writeFile(path, JSON.stringify(routes));
   await writeFile(changes, JSON.stringify(batch(save)));
-  const query = ["architecture", source, "--problem", problem];
   const { point } = read({ routes, index: 1 }).comparison;
   assert.equal(point.before.pass, false);
   assert.equal(point.after.pass, true);

@@ -1,4 +1,4 @@
-import { testSession, deliver, recovery } from "./sampling-test-helpers.mjs";
+import { testSession, deliver } from "./sampling-test-helpers.mjs";
 import {
   decodeWorkspace,
   validateWorkspaceData,
@@ -128,6 +128,21 @@ async function download(workspace, edits) {
   assert.equal(result, "saved");
   assert.equal(typeof text, "string");
   return text;
+}
+function sampleReceipt(session) {
+  const artifact = session.artifacts[0],
+    job = prepare(session.state, artifact);
+  return acceptData(session.state, artifact, job, {
+    points: [
+      [artifact.low, 10000 * artifact.low],
+      [artifact.high, 10000 * artifact.high],
+    ],
+    code_sha256: createHash("sha256").update(job.code).digest("hex"),
+    runtime: {
+      adapter: `bounded-python-sampler/${Math.max(1, ...job.definitions.map((r) => r.mathVersion ?? 1))}`,
+      python: "test",
+    },
+  }).receipt;
 }
 
 // Names are authored metadata, survive recovery, and never depend on a transport filename.
@@ -391,20 +406,14 @@ for (const blocked of [false, true]) {
     configure: () => ({ error: "Injected unavailable local save" }),
   });
   await download(h.workspace, h.edits);
-  const artifact = h.session.artifacts[0],
-    job = prepare(h.session.state, artifact),
-    receipt = acceptData(h.session.state, artifact, job, {
-      points: [
-        [artifact.low, 10000 * artifact.low],
-        [artifact.high, 10000 * artifact.high],
-      ],
-      code_sha256: createHash("sha256").update(job.code).digest("hex"),
-      runtime: {
-        adapter: `bounded-python-sampler/${Math.max(1, ...job.definitions.map((r) => r.mathVersion ?? 1))}`,
-        python: "test",
-      },
-    }).receipt;
-  assert.equal(await deliver(h.session, artifact.id, receipt), true);
+  assert.equal(
+    await deliver(
+      h.session,
+      h.session.artifacts[0].id,
+      sampleReceipt(h.session),
+    ),
+    true,
+  );
   await assert.rejects(h.workspace.newCanvas(h.edits), /Export current work/);
   await download(h.workspace, h.edits);
   assert.match(await h.workspace.newCanvas(h.edits), /^\?canvas=/);
@@ -507,22 +516,15 @@ for (const change of ["draft", "evidence"]) {
   const opened = h.workspace.open(file, h.edits);
   await entered.promise;
   if (change === "draft") h.buffer.draft = "new typing after commit";
-  else {
-    const a = h.session.artifacts[0],
-      job = prepare(h.session.state, a),
-      receipt = acceptData(h.session.state, a, job, {
-        points: [
-          [a.low, 10000 * a.low],
-          [a.high, 10000 * a.high],
-        ],
-        code_sha256: createHash("sha256").update(job.code).digest("hex"),
-        runtime: {
-          adapter: `bounded-python-sampler/${Math.max(1, ...job.definitions.map((r) => r.mathVersion ?? 1))}`,
-          python: "test",
-        },
-      }).receipt;
-    assert.equal(await deliver(h.session, a.id, receipt), true);
-  }
+  else
+    assert.equal(
+      await deliver(
+        h.session,
+        h.session.artifacts[0].id,
+        sampleReceipt(h.session),
+      ),
+      true,
+    );
   release.resolve();
   await assert.rejects(opened, /Work changed/);
   assert.equal(closed, true);

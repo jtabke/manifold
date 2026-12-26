@@ -1375,13 +1375,8 @@ check m_sink <= 0.9 kg
     assert.equal(topo.crossover.samples.length, 9);
 
     // 7F. Bayesian Parameter Assimilation & Missing-Physics Discrepancy Detection
-    // True r_on = 0.020 ohm, true r_th = 1.4 K/W; priors centered at nominal (0.015, 1.1)
+    // True r_th = 1.45 K/W (at r_on = 0.015 ohm); prior centered at 1.1 K/W
     const obsCurrents = [10, 15, 20, 25, 30, 35];
-    const observations = obsCurrents.map((cur) => ({
-      inputs: { "@i_load": cur },
-      observed: 25 + cur * cur * 0.02 * 1.4,
-      measurementSigma: 0.05,
-    }));
     const assimStudy = runUnifiedStudy(page, {
       assimilate: {
         outputId: "@t_j",
@@ -1398,7 +1393,7 @@ check m_sink <= 0.9 kg
     assert.deepEqual(assimStudy.operations, ["assimilate"]);
     const assim = assimStudy.assimilate;
     assert.equal(assim.converged, true);
-    assert.equal(assim.observationCount, observations.length);
+    assert.equal(assim.observationCount, obsCurrents.length);
     assert(
       Math.abs(assim.posteriors[0].posteriorMean - 1.45) < 0.02,
       `Expected posterior r_th ≈ 1.45, got ${assim.posteriors[0].posteriorMean}`,

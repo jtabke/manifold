@@ -297,27 +297,29 @@ try {
     fixture.dispose();
   }
   expect(errors).toEqual([]);
-  await mkdir(new URL("../../../evidence/current/canvas/", import.meta.url), {
-    recursive: true,
-  });
-  await writeFile(
-    new URL(
-      "../../../evidence/current/canvas/foundation-models-browser-results.json",
-      import.meta.url,
-    ),
-    JSON.stringify(
-      {
-        date: new Date().toISOString(),
-        sourceDigest: canvasSourceDigest(),
-        browser: browser.version(),
-        method:
-          "Real model workflow plus 1/16/64 model file Open in isolated Chrome contexts at 1600×1100. Open-to-two-frames is one end-to-end diagnostic per row, not a latency distribution. DOM excludes the existing worksheet shell; connection options remain unmounted until requested. Heap is page JS used after forced GC, not process heap or device capacity. Limits: 120 descendant nodes per model, zero eager connection options, 128 MiB page-JS guard, zero execution receipts created on Open. Broader rendering/input and production resource acceptance stay open.",
-        rendering,
-      },
-      null,
-      2,
-    ) + "\n",
-  );
+  if (diagnostic) {
+    await mkdir(new URL("../../../evidence/current/canvas/", import.meta.url), {
+      recursive: true,
+    });
+    await writeFile(
+      new URL(
+        "../../../evidence/current/canvas/foundation-models-browser-results.json",
+        import.meta.url,
+      ),
+      JSON.stringify(
+        {
+          date: new Date().toISOString(),
+          sourceDigest: canvasSourceDigest(),
+          browser: browser.version(),
+          method:
+            "Real model workflow plus 1/16/64 model file Open in isolated Chrome contexts at 1600×1100. Open-to-two-frames is one end-to-end diagnostic per row, not a latency distribution. DOM excludes the existing worksheet shell; connection options remain unmounted until requested. Heap is page JS used after forced GC, not process heap or device capacity. Limits: 120 descendant nodes per model, zero eager connection options, 128 MiB page-JS guard, zero execution receipts created on Open. Broader rendering/input and production resource acceptance stay open.",
+          rendering,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  }
   console.log(
     "Canvas model browser: real insertion, move, independent inputs, execution, preview/Keep/Undo, CSV review, recovery and isolated native handoff pass.",
   );
