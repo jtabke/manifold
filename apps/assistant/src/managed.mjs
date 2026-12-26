@@ -76,12 +76,6 @@ export async function startManagedCompanion({
                 "apiKey",
               ].includes(key),
           ) ||
-          typeof input.provider !== "string" ||
-          !input.provider ||
-          input.provider.length > 150 ||
-          typeof input.model !== "string" ||
-          !input.model ||
-          input.model.length > 300 ||
           (input.apiKey !== undefined &&
             (typeof input.apiKey !== "string" || input.apiKey.length > 8000))
         )

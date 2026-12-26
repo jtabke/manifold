@@ -282,42 +282,19 @@ export function canvasTools(
                   },
                 ],
               },
-              {
+              ...[
+                "levers",
+                "analysis",
+                "tolerancePct",
+                "monteCarlo",
+                "frontier",
+                "catalog",
+              ].map((key) => ({
                 anyOf: [
-                  { not: { required: ["levers"] } },
+                  { not: { required: [key] } },
                   { required: ["panel"], not: { required: ["row"] } },
                 ],
-              },
-              {
-                anyOf: [
-                  { not: { required: ["analysis"] } },
-                  { required: ["panel"], not: { required: ["row"] } },
-                ],
-              },
-              {
-                anyOf: [
-                  { not: { required: ["tolerancePct"] } },
-                  { required: ["panel"], not: { required: ["row"] } },
-                ],
-              },
-              {
-                anyOf: [
-                  { not: { required: ["monteCarlo"] } },
-                  { required: ["panel"], not: { required: ["row"] } },
-                ],
-              },
-              {
-                anyOf: [
-                  { not: { required: ["frontier"] } },
-                  { required: ["panel"], not: { required: ["row"] } },
-                ],
-              },
-              {
-                anyOf: [
-                  { not: { required: ["catalog"] } },
-                  { required: ["panel"], not: { required: ["row"] } },
-                ],
-              },
+              })),
             ],
             additionalProperties: false,
           },

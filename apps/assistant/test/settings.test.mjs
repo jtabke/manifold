@@ -10,7 +10,6 @@ import { WebSocket } from "ws";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/compat";
 import { createCanvasPiSession, canvasTools } from "../src/pi.mjs";
-import { mcpTools } from "../src/mcp-tools.mjs";
 import {
   canvasSettings,
   CanvasSettingsError,

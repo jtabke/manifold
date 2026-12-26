@@ -12,7 +12,6 @@ import {
   pythonInfo,
   checkDependencies,
   assertPortFree,
-  root,
 } from "./dev-config.mjs";
 
 async function freePortPair() {

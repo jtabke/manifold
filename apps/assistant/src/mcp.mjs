@@ -13,7 +13,6 @@ import {
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { mcpTools } from "./mcp-tools.mjs";
-export { mcpTools } from "./mcp-tools.mjs";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import {
   McpError,
@@ -293,14 +292,17 @@ export async function startCanvasMcp({
         );
       });
       if (name === "look_at_canvas") {
-        const { data, ...metadata } = result;
         if (
+          !result ||
+          typeof result !== "object" ||
+          Array.isArray(result) ||
           result.mimeType !== "image/jpeg" ||
-          typeof data !== "string" ||
-          data.length > 1_500_000 ||
-          !/^[A-Za-z0-9+/]+={0,2}$/.test(data)
+          typeof result.data !== "string" ||
+          result.data.length > 1_500_000 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(result.data)
         )
           throw new McpError("INVALID_RESULT", "Invalid canvas image");
+        const { data, ...metadata } = result;
         return {
           content: [
             { type: "text", text: JSON.stringify(metadata) },

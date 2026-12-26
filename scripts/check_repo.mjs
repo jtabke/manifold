@@ -52,22 +52,45 @@ export function dependencyError(
   }
 }
 
-export function imports(source, file) {
+const allTypeOnlyNamed = (clause, isNamed) =>
+  Boolean(
+    clause &&
+      isNamed(clause) &&
+      clause.elements.length > 0 &&
+      clause.elements.every((el) => el.isTypeOnly),
+  );
+
+function collectImports(source, file, { runtimeOnly = false } = {}) {
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const specs = [];
   function visit(node) {
     let spec;
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
-      spec = node.moduleSpecifier;
-    else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument))
+    if (ts.isImportDeclaration(node)) {
+      const clause = node.importClause;
+      const typeOnly =
+        clause?.isTypeOnly ||
+        (!clause?.name &&
+          allTypeOnlyNamed(clause?.namedBindings, ts.isNamedImports));
+      if (!runtimeOnly || !typeOnly) spec = node.moduleSpecifier;
+    } else if (ts.isExportDeclaration(node)) {
+      const typeOnly =
+        node.isTypeOnly ||
+        allTypeOnlyNamed(node.exportClause, ts.isNamedExports);
+      if (!runtimeOnly || !typeOnly) spec = node.moduleSpecifier;
+    } else if (
+      !runtimeOnly &&
+      ts.isImportTypeNode(node) &&
+      ts.isLiteralTypeNode(node.argument)
+    ) {
       spec = node.argument.literal;
-    else if (
+    } else if (
       ts.isCallExpression(node) &&
       (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
         (ts.isIdentifier(node.expression) &&
           node.expression.text === "require"))
-    )
+    ) {
       spec = node.arguments[0];
+    }
     if (spec && ts.isStringLiteralLike(spec)) specs.push(spec.text);
     ts.forEachChild(node, visit);
   }
@@ -75,40 +98,12 @@ export function imports(source, file) {
   return specs;
 }
 
+export function imports(source, file) {
+  return collectImports(source, file);
+}
+
 export function runtimeImports(source, file) {
-  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
-  const specs = [];
-  function visit(node) {
-    let spec;
-    if (ts.isImportDeclaration(node)) {
-      const clause = node.importClause;
-      const allNamedTypes =
-        clause &&
-        !clause.name &&
-        clause.namedBindings &&
-        ts.isNamedImports(clause.namedBindings) &&
-        clause.namedBindings.elements.length > 0 &&
-        clause.namedBindings.elements.every((el) => el.isTypeOnly);
-      if (!clause?.isTypeOnly && !allNamedTypes) spec = node.moduleSpecifier;
-    } else if (ts.isExportDeclaration(node)) {
-      const allNamedTypes =
-        node.exportClause &&
-        ts.isNamedExports(node.exportClause) &&
-        node.exportClause.elements.length > 0 &&
-        node.exportClause.elements.every((el) => el.isTypeOnly);
-      if (!node.isTypeOnly && !allNamedTypes) spec = node.moduleSpecifier;
-    } else if (
-      ts.isCallExpression(node) &&
-      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) &&
-          node.expression.text === "require"))
-    )
-      spec = node.arguments[0];
-    if (spec && ts.isStringLiteralLike(spec)) specs.push(spec.text);
-    ts.forEachChild(node, visit);
-  }
-  visit(ast);
-  return specs;
+  return collectImports(source, file, { runtimeOnly: true });
 }
 
 export function runtimeCycles(graph) {

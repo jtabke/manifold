@@ -130,11 +130,10 @@ function prebundleLucide(): Plugin {
         for (const match of text.matchAll(
           /import\s*\{([^}]+)\}\s*from\s*["']lucide-react["']/g,
         )) {
-          for (const part of match[1].split(",")) {
-            const clean = part
-              .replace(/\btype\s+/, "")
-              .split(/\s+as\s+/)[0]
-              .trim();
+          for (const rawPart of match[1].split(",")) {
+            const part = rawPart.trim();
+            if (!part || /^type\s+/.test(part)) continue;
+            const clean = part.split(/\s+as\s+/)[0].trim();
             if (clean) icons.add(clean);
           }
         }
