@@ -27,6 +27,7 @@ import {
   type CommandContext,
 } from "../interaction/commands";
 import { constraintSearchSource } from "../liveDesignSource";
+import type { LivePanel } from "../liveView";
 import { buildDefaultMissionSpec } from "../missionProfile";
 import { CanvasSelectionToolbar } from "../renderers/CanvasSelectionToolbar";
 import type { CanvasLink } from "../renderers/LinkedProbe";
@@ -138,6 +139,44 @@ export function RegionsSelectionToolbar({
   pickConnection,
   prepareModel,
 }: RegionsSelectionToolbarProps) {
+  const selectedSearchSources = () =>
+    canvasSelection
+      .map(
+        (rid) =>
+          page.regions
+            .find((r) => r.id === rid)
+            ?.liveView?.panels.find((p) => p.kind === "search")?.source,
+      )
+      .filter((id): id is string => !!id);
+
+  const placeSearchLiveView = (
+    title: string,
+    width: number,
+    height: number,
+    makePanel: (id: string) => LivePanel,
+    offset: { x: number; y: number },
+    message: string,
+  ) => {
+    try {
+      const anchor = positions(page)[canvasSelection[0]] ?? { x: 80, y: 80 };
+      const id = session.createLiveView(
+        {
+          title,
+          width,
+          height,
+          columns: 1,
+          panels: [makePanel(`panel-${crypto.randomUUID()}`)],
+        },
+        { x: anchor.x + offset.x, y: anchor.y + offset.y },
+        hierarchy.scope,
+      );
+      setSelected(id);
+      setMessage(message);
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  };
+
   return (
     <CanvasSelectionToolbar
       bounds={bounds}
@@ -228,49 +267,27 @@ export function RegionsSelectionToolbar({
             aria-label="Overlay architecture crossover curve"
             title="Plot all selected architectures together across a shared mission sweep with exact crossover callouts"
             onClick={() => {
-              const probIds = canvasSelection
-                .map(
-                  (rid) =>
-                    page.regions
-                      .find((r) => r.id === rid)
-                      ?.liveView?.panels.find((p) => p.kind === "search")
-                      ?.source,
-                )
-                .filter((id): id is string => !!id);
-              const spec = buildDefaultCrossoverSpec(page, probIds);
+              const spec = buildDefaultCrossoverSpec(
+                page,
+                selectedSearchSources(),
+              );
               if (!spec) {
                 setMessage("Select 2+ compatible search spaces to overlay.");
                 return;
               }
-              try {
-                const pos = positions(page);
-                const anchor = pos[canvasSelection[0]] ?? {
-                  x: 80,
-                  y: 80,
-                };
-                const id = session.createLiveView(
-                  {
-                    title: "Architecture Crossover",
-                    width: 620,
-                    height: 390,
-                    columns: 1,
-                    panels: [
-                      {
-                        id: `panel-${crypto.randomUUID()}`,
-                        title: "Architecture Crossover",
-                        kind: "crossover",
-                        crossover: spec,
-                      },
-                    ],
-                  },
-                  { x: anchor.x, y: anchor.y + 540 },
-                  hierarchy.scope,
-                );
-                setSelected(id);
-                setMessage("Placed live multi-architecture crossover curve.");
-              } catch (e) {
-                setMessage((e as Error).message);
-              }
+              placeSearchLiveView(
+                "Architecture Crossover",
+                620,
+                390,
+                (id) => ({
+                  id,
+                  title: "Architecture Crossover",
+                  kind: "crossover",
+                  crossover: spec,
+                }),
+                { x: 0, y: 540 },
+                "Placed live multi-architecture crossover curve.",
+              );
             }}
           >
             <Layers size={14} /> Overlay curve
@@ -280,53 +297,29 @@ export function RegionsSelectionToolbar({
             title="Rank all saved studies, subsystem variants, and CSV catalogs together on the canvas"
             onClick={() => {
               const firstProb =
-                canvasSelection
-                  .map(
-                    (rid) =>
-                      page.regions
-                        .find((r) => r.id === rid)
-                        ?.liveView?.panels.find((p) => p.kind === "search")
-                        ?.source,
-                  )
-                  .find(Boolean) ?? page.problems?.[0]?.id;
+                selectedSearchSources()[0] ?? page.problems?.[0]?.id;
               if (!firstProb) {
                 setMessage("Save a study first to build a matrix.");
                 return;
               }
-              try {
-                const pos = positions(page);
-                const anchor = pos[canvasSelection[0]] ?? {
-                  x: 80,
-                  y: 80,
-                };
-                const id = session.createLiveView(
-                  {
-                    title: "Executive Decision Matrix",
-                    width: 720,
-                    height: 430,
-                    columns: 1,
-                    panels: [
-                      {
-                        id: `panel-${crypto.randomUUID()}`,
-                        title: "Executive Decision Matrix",
-                        kind: "matrix",
-                        matrix: {
-                          problemId: firstProb,
-                          includeStudies: true,
-                          includeVariants: true,
-                          includeCatalog: true,
-                        },
-                      },
-                    ],
+              placeSearchLiveView(
+                "Executive Decision Matrix",
+                720,
+                430,
+                (id) => ({
+                  id,
+                  title: "Executive Decision Matrix",
+                  kind: "matrix",
+                  matrix: {
+                    problemId: firstProb,
+                    includeStudies: true,
+                    includeVariants: true,
+                    includeCatalog: true,
                   },
-                  { x: anchor.x + 660, y: anchor.y },
-                  hierarchy.scope,
-                );
-                setSelected(id);
-                setMessage("Placed live Executive Decision Matrix.");
-              } catch (e) {
-                setMessage((e as Error).message);
-              }
+                }),
+                { x: 660, y: 0 },
+                "Placed live Executive Decision Matrix.",
+              );
             }}
           >
             Matrix
@@ -334,37 +327,21 @@ export function RegionsSelectionToolbar({
           <button
             aria-label="Place chained mission timeline"
             title="Add a chained multi-segment mission profile tracking fuel burn, battery SoC, voltage sag, and motor thermal rise"
-            onClick={() => {
-              try {
-                const pos = positions(page);
-                const anchor = pos[canvasSelection[0]] ?? {
-                  x: 80,
-                  y: 80,
-                };
-                const id = session.createLiveView(
-                  {
-                    title: "Mission Timeline",
-                    width: 840,
-                    height: 455,
-                    columns: 1,
-                    panels: [
-                      {
-                        id: `panel-${crypto.randomUUID()}`,
-                        title: "Chained Mission Profile",
-                        kind: "mission",
-                        mission: buildDefaultMissionSpec(page),
-                      },
-                    ],
-                  },
-                  { x: anchor.x, y: anchor.y + 540 },
-                  hierarchy.scope,
-                );
-                setSelected(id);
-                setMessage("Placed live Chained Mission Timeline.");
-              } catch (e) {
-                setMessage((e as Error).message);
-              }
-            }}
+            onClick={() =>
+              placeSearchLiveView(
+                "Mission Timeline",
+                840,
+                455,
+                (id) => ({
+                  id,
+                  title: "Chained Mission Profile",
+                  kind: "mission",
+                  mission: buildDefaultMissionSpec(page),
+                }),
+                { x: 0, y: 540 },
+                "Placed live Chained Mission Timeline.",
+              )
+            }
           >
             Mission
           </button>

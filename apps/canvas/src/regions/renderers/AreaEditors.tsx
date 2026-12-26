@@ -286,24 +286,20 @@ function EquationEditor(props: EditorProps & { bound: Page; notes: boolean }) {
               </div>
             ) : (
               <p className="mw-note" onClick={() => start(r.id)}>
-                {p.texts[r.id] ? (
-                  <ReferencedNote
-                    page={bound}
-                    text={p.texts[r.id]}
-                    links={bound.links?.[r.id] ?? {}}
-                    projection={p}
-                    labelFor={(id) =>
-                      p.statements.get(id)?.name ??
-                      bound.regions.find((r) => r.id === id)?.data?.name ??
-                      "Unavailable reference"
-                    }
-                    previewInput={readonly ? undefined : props.previewInput}
-                    open={select}
-                    trace={readonly ? undefined : props.traceValues}
-                  />
-                ) : (
-                  "Write a thought or equation…"
-                )}
+                <ReferencedNote
+                  page={bound}
+                  text={p.texts[r.id]}
+                  links={bound.links?.[r.id] ?? {}}
+                  projection={p}
+                  labelFor={(id) =>
+                    p.statements.get(id)?.name ??
+                    bound.regions.find((r) => r.id === id)?.data?.name ??
+                    "Unavailable reference"
+                  }
+                  previewInput={readonly ? undefined : props.previewInput}
+                  open={select}
+                  trace={readonly ? undefined : props.traceValues}
+                />
               </p>
             )}
             {p.errors.has(r.id) && (

@@ -27,6 +27,20 @@ export function markCanvasPrimary(key: string) {
     /* The committed IndexedDB head remains authoritative. */
   }
 }
+function blockedLegacyRecovery(
+  legacyRescue: string | undefined,
+  legacyScene: string | undefined,
+  store?: CanvasLocalStore,
+): InitialWorkspace {
+  return {
+    ...(store !== undefined ? { store } : {}),
+    error:
+      "Saved workspace could not be opened. Its raw copy is preserved; try Export saved work to recover a validated copy.",
+    blocked: true,
+    legacyRescue,
+    legacyScene,
+  };
+}
 /** The new durable head wins. An unreadable head never silently falls back to an older backup. */
 export async function bootstrapCanvas(): Promise<InitialWorkspace> {
   const params = new URLSearchParams(window.location.search);
@@ -57,13 +71,7 @@ export async function bootstrapCanvas(): Promise<InitialWorkspace> {
         error: unavailableError,
       };
     } catch {
-      return {
-        error:
-          "Saved workspace could not be opened. Its raw copy is preserved; try Export saved work to recover a validated copy.",
-        blocked: true,
-        legacyRescue: text,
-        legacyScene,
-      };
+      return blockedLegacyRecovery(text, legacyScene);
     }
   }
   try {
@@ -100,13 +108,6 @@ export async function bootstrapCanvas(): Promise<InitialWorkspace> {
         : {}),
     };
   } catch {
-    return {
-      store,
-      error:
-        "Saved workspace could not be opened. Its raw copy is preserved; try Export saved work to recover a validated copy.",
-      blocked: true,
-      legacyRescue: legacyText ?? undefined,
-      legacyScene,
-    };
+    return blockedLegacyRecovery(legacyText ?? undefined, legacyScene, store);
   }
 }

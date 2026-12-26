@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -31,13 +31,13 @@ type Props = {
   onFrameObject?: (id: string) => void;
 };
 
-const DOMAIN_TAG: Record<string, string> = {
+export const DOMAIN_TAG: Record<string, string> = {
   worksheet: "MATH",
   geometry: "2D",
   transient: "ODE",
 };
 
-function gateSourceRegionId(gateId: string): string | undefined {
+export function gateSourceRegionId(gateId: string): string | undefined {
   if (gateId.startsWith("ws:")) {
     return gateId.slice(3).split("@")[0];
   }
@@ -71,19 +71,15 @@ export function InspectorRadarSection({
   } | null>(null);
   const [committedRadar, setCommittedRadar] = useState(false);
 
-  useEffect(() => {
-    if (
-      resolvedEquations.length >= 1 &&
-      (!objectiveId || !resolvedEquations.some((e) => e.id === objectiveId))
-    ) {
-      setObjectiveId(resolvedEquations[0].id);
-    }
-  }, [resolvedEquations, objectiveId]);
+  const activeObjectiveId =
+    objectiveId && resolvedEquations.some((e) => e.id === objectiveId)
+      ? objectiveId
+      : (resolvedEquations[0]?.id ?? "");
 
   const runRadar = () => {
     try {
       const data = analyzeBreakthroughRadar(page, {
-        objective: objectiveId,
+        objective: activeObjectiveId,
         objectiveMode,
         includeGeometry,
         includeTransient,
@@ -117,7 +113,7 @@ export function InspectorRadarSection({
           <label>
             Objective
             <select
-              value={objectiveId}
+              value={activeObjectiveId}
               data-radar-objective=""
               onChange={(e) => setObjectiveId(e.target.value)}
             >
@@ -156,7 +152,7 @@ export function InspectorRadarSection({
           className="cl-solve-btn"
           style={{ marginLeft: 0, justifyContent: "center" }}
           data-run-radar=""
-          disabled={!objectiveId}
+          disabled={!activeObjectiveId}
           onClick={runRadar}
         >
           <Radar size={12} /> Run Breakthrough Radar

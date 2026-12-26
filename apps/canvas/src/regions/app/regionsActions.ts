@@ -66,10 +66,12 @@ import {
 } from "../scopedInstances";
 import { solveSizingClosure, type SizingClosureResult } from "../sizingClosure";
 import { applyDslPatch } from "../systemDsl";
+import type { DataReviewState } from "./useRegionsCanvasEvents";
 import {
   CSV_BACKUP_NOTE,
   downloadJson,
   findLinkTargetAt,
+  type LinkMenuState,
   type LinkTarget,
 } from "./regionsHelpers";
 import type { useCanvasExploration } from "./useCanvasExploration";
@@ -1252,17 +1254,24 @@ export function createCanvasKeyHandler(deps: {
   systemActive: boolean;
   exploration: unknown;
   dataReview: unknown;
-  setDataReview: Dispatch<SetStateAction<any>>;
+  setDataReview: Dispatch<SetStateAction<DataReviewState | undefined>>;
   dataDrag: unknown;
-  setDataDrag: Dispatch<SetStateAction<any>>;
+  setDataDrag: Dispatch<
+    SetStateAction<{ start: Point; end: Point; target?: string } | undefined>
+  >;
   dataSelection: unknown;
-  setDataSelection: Dispatch<SetStateAction<any>>;
+  setDataSelection: Dispatch<SetStateAction<DataSelection | undefined>>;
   dataGesture: RefObject<unknown>;
   linkGesture: RefObject<unknown>;
   linkDrag: unknown;
-  setLinkDrag: Dispatch<SetStateAction<any>>;
+  setLinkDrag: Dispatch<
+    SetStateAction<
+      | { source: string; start: Point; end: Point; target?: LinkTarget }
+      | undefined
+    >
+  >;
   linkMenu: unknown;
-  setLinkMenu: Dispatch<SetStateAction<any>>;
+  setLinkMenu: Dispatch<SetStateAction<LinkMenuState | undefined>>;
   linkPreviewFrame: { cancel: () => void };
   suppressCanvasClick: RefObject<boolean>;
   fresh: (at?: Point, text?: string) => void;
@@ -1274,7 +1283,11 @@ export function createCanvasKeyHandler(deps: {
   linked: unknown;
   setCanvasLink: Dispatch<SetStateAction<CanvasLink | undefined>>;
   liveTrial: unknown;
-  setLiveTrial: Dispatch<SetStateAction<any>>;
+  setLiveTrial: Dispatch<
+    SetStateAction<
+      { source: string; inputs: Record<string, number> } | undefined
+    >
+  >;
   causalTarget: string | undefined;
   setCausalTarget: Dispatch<SetStateAction<string | undefined>>;
   jointSolverOpen: boolean;

@@ -24,6 +24,78 @@ import { CsvChartEditor } from "./CsvChartEditor";
 import type { CsvVisualization } from "../visualization";
 import { csvChart } from "../csvVisualization";
 import "../styles/csvChart.css";
+function CsvAxisSelectors({
+  headers,
+  numericCols,
+  fitX,
+  setFitX,
+  fitY,
+  setFitY,
+  fitInput,
+  setFitInput,
+  curveInputs,
+  xAriaLabel,
+  yAriaLabel,
+  inputLabel,
+  inputAriaLabel,
+}: {
+  headers: readonly string[];
+  numericCols: readonly number[];
+  fitX: number;
+  setFitX: (col: number) => void;
+  fitY: number;
+  setFitY: (col: number) => void;
+  fitInput: string;
+  setFitInput: (id: string) => void;
+  curveInputs?: readonly { id: string; label: string }[];
+  xAriaLabel: string;
+  yAriaLabel: string;
+  inputLabel: string;
+  inputAriaLabel: string;
+}) {
+  const columnSelect = (
+    label: string,
+    ariaLabel: string,
+    value: number,
+    onChange: (col: number) => void,
+  ) => (
+    <label>
+      {label}
+      <select
+        aria-label={ariaLabel}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+      >
+        {numericCols.map((c) => (
+          <option key={c} value={c}>
+            {headers[c]}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  return (
+    <>
+      {columnSelect("X", xAriaLabel, fitX, setFitX)}
+      {columnSelect("Y", yAriaLabel, fitY, setFitY)}
+      <label>
+        {inputLabel}
+        <select
+          aria-label={inputAriaLabel}
+          value={fitInput}
+          onChange={(e) => setFitInput(e.target.value)}
+        >
+          {(curveInputs ?? []).map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.label}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}
+
 export function DataRegion({
   view,
   investigate,
@@ -106,14 +178,9 @@ export function DataRegion({
       )
       .map((r) => ({ id: r.id, label: proj.statements.get(r.id)!.name }));
   }, [page]);
-  useEffect(() => {
-    if (
-      calOutputs.length &&
-      (!calOutput || !calOutputs.some((o) => o.id === calOutput))
-    ) {
-      setCalOutput(calOutputs[0].id);
-    }
-  }, [calOutputs, calOutput]);
+  const activeCalOutput = calOutputs.some((o) => o.id === calOutput)
+    ? calOutput
+    : (calOutputs[0]?.id ?? "");
   const numericCols = useMemo(
     () =>
       table.headers
@@ -134,14 +201,9 @@ export function DataRegion({
     () => curveInputs?.[0]?.id ?? "",
   );
   const [fitKnots, setFitKnots] = useState<number>(12);
-  useEffect(() => {
-    if (
-      curveInputs?.length &&
-      (!fitInput || !curveInputs.some((i) => i.id === fitInput))
-    ) {
-      setFitInput(curveInputs[0].id);
-    }
-  }, [curveInputs, fitInput]);
+  const activeFitInput = curveInputs?.some((i) => i.id === fitInput)
+    ? fitInput
+    : (curveInputs?.[0]?.id ?? "");
   const chart = useMemo(
     () => (view && !collapsed ? csvChart(data, view) : undefined),
     [data, view, collapsed],
@@ -272,48 +334,21 @@ export function DataRegion({
           data-csv-fit-bar=""
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <label>
-            X
-            <select
-              aria-label="Curve X column"
-              value={fitX}
-              onChange={(e) => setFitX(Number(e.target.value))}
-            >
-              {numericCols.map((c) => (
-                <option key={c} value={c}>
-                  {table.headers[c]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Y
-            <select
-              aria-label="Curve Y column"
-              value={fitY}
-              onChange={(e) => setFitY(Number(e.target.value))}
-            >
-              {numericCols.map((c) => (
-                <option key={c} value={c}>
-                  {table.headers[c]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Input
-            <select
-              aria-label="Curve input variable"
-              value={fitInput}
-              onChange={(e) => setFitInput(e.target.value)}
-            >
-              {(curveInputs ?? []).map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <CsvAxisSelectors
+            headers={table.headers}
+            numericCols={numericCols}
+            fitX={fitX}
+            setFitX={setFitX}
+            fitY={fitY}
+            setFitY={setFitY}
+            fitInput={activeFitInput}
+            setFitInput={setFitInput}
+            curveInputs={curveInputs}
+            xAriaLabel="Curve X column"
+            yAriaLabel="Curve Y column"
+            inputLabel="Input"
+            inputAriaLabel="Curve input variable"
+          />
           <label>
             Knots
             <select
@@ -331,12 +366,12 @@ export function DataRegion({
           <button
             type="button"
             className="csv-fit-apply"
-            disabled={!fitInput || fitX === fitY}
+            disabled={!activeFitInput || fitX === fitY}
             onClick={() => {
               onFitCurve({
                 xColumn: fitX,
                 yColumn: fitY,
-                inputId: fitInput,
+                inputId: activeFitInput,
                 maxKnots: fitKnots,
               });
               setFitting(false);
@@ -357,53 +392,26 @@ export function DataRegion({
           data-csv-calibrate-bar=""
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <label>
-            X
-            <select
-              aria-label="Calibration X column"
-              value={fitX}
-              onChange={(e) => setFitX(Number(e.target.value))}
-            >
-              {numericCols.map((c) => (
-                <option key={c} value={c}>
-                  {table.headers[c]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Y
-            <select
-              aria-label="Calibration Y column"
-              value={fitY}
-              onChange={(e) => setFitY(Number(e.target.value))}
-            >
-              {numericCols.map((c) => (
-                <option key={c} value={c}>
-                  {table.headers[c]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Sweep
-            <select
-              aria-label="Calibration swept input"
-              value={fitInput}
-              onChange={(e) => setFitInput(e.target.value)}
-            >
-              {(curveInputs ?? []).map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <CsvAxisSelectors
+            headers={table.headers}
+            numericCols={numericCols}
+            fitX={fitX}
+            setFitX={setFitX}
+            fitY={fitY}
+            setFitY={setFitY}
+            fitInput={activeFitInput}
+            setFitInput={setFitInput}
+            curveInputs={curveInputs}
+            xAriaLabel="Calibration X column"
+            yAriaLabel="Calibration Y column"
+            inputLabel="Sweep"
+            inputAriaLabel="Calibration swept input"
+          />
           <label>
             Model Y
             <select
               aria-label="Calibration predicted equation"
-              value={calOutput}
+              value={activeCalOutput}
               onChange={(e) => setCalOutput(e.target.value)}
             >
               {calOutputs.map((item) => (
@@ -417,15 +425,15 @@ export function DataRegion({
             type="button"
             className="csv-fit-apply"
             data-csv-calibrate-run=""
-            disabled={!fitInput || !calOutput || fitX === fitY}
+            disabled={!activeFitInput || !activeCalOutput || fitX === fitY}
             onClick={() => {
               try {
                 const res = calibrateModelToCsv(page, {
                   datasetId: dataset,
                   xColumn: fitX,
                   yColumn: fitY,
-                  inputId: fitInput,
-                  outputId: calOutput,
+                  inputId: activeFitInput,
+                  outputId: activeCalOutput,
                 });
                 setCalResult({ data: res, error: "" });
               } catch (err) {

@@ -48,6 +48,7 @@ import {
 } from "../calculationEntry";
 import { sameJson } from "../immutableJson.ts";
 import { positionDrawings } from "../selectionOperations.ts";
+import { canvasObjectId, canvasObjectSelector } from "./useCanvasOverlaps";
 import { useFrameTask } from "../interaction/frameTask";
 const STALE_GESTURE =
   "This workspace changed during the gesture. Try the move again.";
@@ -609,16 +610,8 @@ export function useCanvasScene(o: Options) {
     const el = e.target as Element,
       handle = el.closest('button[aria-label^="Move "]');
     if (!handle) return;
-    const obj = handle.closest<HTMLElement>(
-      "[data-region-id],[data-plot-id],[data-view-id],[data-tool-id],[data-data-relation-id],[data-model-id]",
-    );
-    const id =
-      obj?.dataset.regionId ||
-      obj?.dataset.plotId ||
-      obj?.dataset.modelId ||
-      obj?.dataset.viewId ||
-      obj?.dataset.toolId ||
-      obj?.dataset.dataRelationId;
+    const obj = handle.closest<HTMLElement>(canvasObjectSelector);
+    const id = obj ? canvasObjectId(obj) : undefined;
     if (id) {
       start(id, e, false, selection);
       if (

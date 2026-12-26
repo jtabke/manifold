@@ -35,6 +35,35 @@ type Props = {
   onTrace?: (regionId: string) => void;
 };
 
+function SymbolTraceRef({
+  sym,
+  regionId,
+  onTrace,
+}: {
+  sym: string;
+  regionId: string;
+  onTrace?: (regionId: string) => void;
+}) {
+  if (!onTrace) {
+    return <span style={{ color: "var(--canvas-muted)" }}>@{sym}</span>;
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => onTrace(regionId)}
+      style={{
+        padding: "1px 5px",
+        fontSize: 11.5,
+        color: "var(--canvas-accent)",
+        background: "transparent",
+        border: "none",
+      }}
+    >
+      @{sym}
+    </button>
+  );
+}
+
 const STATE_META: Record<
   ExternalNodeState,
   {
@@ -478,25 +507,11 @@ export function CanvasExternalComputeCard({
                       size={11}
                       style={{ color: "var(--canvas-muted)", flexShrink: 0 }}
                     />
-                    {onTrace ? (
-                      <button
-                        type="button"
-                        onClick={() => onTrace(regionId)}
-                        style={{
-                          padding: "1px 5px",
-                          fontSize: 11.5,
-                          color: "var(--canvas-accent)",
-                          background: "transparent",
-                          border: "none",
-                        }}
-                      >
-                        @{sym}
-                      </button>
-                    ) : (
-                      <span style={{ color: "var(--canvas-muted)" }}>
-                        @{sym}
-                      </span>
-                    )}
+                    <SymbolTraceRef
+                      sym={sym}
+                      regionId={regionId}
+                      onTrace={onTrace}
+                    />
                   </div>
                   <div
                     style={{
@@ -670,25 +685,11 @@ export function CanvasExternalComputeCard({
                             size={11}
                             style={{ color: "var(--canvas-muted)" }}
                           />
-                          {onTrace ? (
-                            <button
-                              type="button"
-                              onClick={() => onTrace(regionId)}
-                              style={{
-                                padding: "1px 4px",
-                                fontSize: 11.5,
-                                color: "var(--canvas-accent)",
-                                background: "transparent",
-                                border: "none",
-                              }}
-                            >
-                              @{sym}
-                            </button>
-                          ) : (
-                            <span style={{ color: "var(--canvas-muted)" }}>
-                              @{sym}
-                            </span>
-                          )}
+                          <SymbolTraceRef
+                            sym={sym}
+                            regionId={regionId}
+                            onTrace={onTrace}
+                          />
                         </span>
                       </td>
                     </tr>

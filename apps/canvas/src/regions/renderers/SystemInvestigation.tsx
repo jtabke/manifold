@@ -237,19 +237,9 @@ export default function SystemInvestigation({
         )}
         {!light && (
           <button
-            title={
-              response === "detached"
-                ? "Return response to model"
-                : "Detach response onto canvas"
-            }
-            aria-label={
-              response === "detached"
-                ? "Return response to model"
-                : "Detach response"
-            }
-            onClick={() =>
-              setResponse(response === "detached" ? "expanded" : "detached")
-            }
+            title="Detach response onto canvas"
+            aria-label="Detach response"
+            onClick={() => setResponse("detached")}
           >
             <Unplug size={13} />
           </button>
@@ -273,11 +263,7 @@ export default function SystemInvestigation({
         <header>
           <div>
             <small>ONE INPUT · CONNECTED CONSEQUENCES</small>
-            <h2>
-              {response === "detached" && input
-                ? title(input)
-                : "Energy response"}
-            </h2>
+            <h2>Energy response</h2>
           </div>
           <select
             aria-label="Explore system input"
@@ -315,21 +301,6 @@ export default function SystemInvestigation({
               Open definition <ArrowUpRight size={12} />
             </button>
           )}
-        </div>
-      )}
-      {!light && response === "detached" && input && quantity && (
-        <div className="sx-input-value">
-          <SystemInput
-            key={`${input}:${page.active}`}
-            page={page}
-            id={input}
-            scrub={scrub(input)}
-            write={write}
-            name={`Vary system ${current!.name}`}
-          />
-          <button onClick={() => follow(input)}>
-            Definition <ArrowUpRight size={13} />
-          </button>
         </div>
       )}
       {output && !balance && (

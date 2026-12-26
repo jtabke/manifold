@@ -35,8 +35,7 @@ export function RecordFeedback({
   requirement?: string;
 }) {
   const rows = new Set(selection.rows),
-    chosen = records.filter((r) => rows.has(r.row)),
-    kind = selectionKind(selection);
+    chosen = records.filter((r) => rows.has(r.row));
   if (!chosen.length)
     return (
       <div className="er-data-trace er-record-feedback">
@@ -61,13 +60,7 @@ export function RecordFeedback({
     >
       {chosen.length > 1 && (
         <div className="er-record-feedback-head">
-          <span>
-            {kind === "cell"
-              ? "Measured value in context"
-              : chosen.length > 1
-                ? "Comparing records"
-                : "Selected measurement"}
-          </span>
+          <span>Comparing records</span>
           <button aria-label="Close data trace" onClick={clear}>
             <X size={12} />
           </button>
@@ -517,18 +510,24 @@ export function DatasetResult({
     recordRows = seriesSelected ? noRows : selectedRows,
     activeRow = recordRows.at(-1),
     rowSelection = useMemo(() => new Set(selectedRows), [selectedRows]);
-  const failures = useMemo(
+  const activeFilter =
+      failureFilter &&
+      (!failureFilter.requirement ||
+        result?.requirements.some((r) => r.id === failureFilter.requirement))
+        ? failureFilter
+        : undefined,
+    failures = useMemo(
       () => records.filter((r) => r.pass === false),
       [records],
     ),
     filteredFailures = useMemo(
       () =>
-        failureFilter?.requirement
+        activeFilter?.requirement
           ? records.filter(
-              (r) => r.conditions[failureFilter.requirement!] === false,
+              (r) => r.conditions[activeFilter.requirement!] === false,
             )
           : failures,
-      [records, failures, failureFilter],
+      [records, failures, activeFilter],
     ),
     requirementCounts = useMemo(
       () =>
@@ -544,7 +543,7 @@ export function DatasetResult({
         }),
       [result, records],
     ),
-    tableRecords = failureFilter ? filteredFailures : records,
+    tableRecords = activeFilter ? filteredFailures : records,
     activeRecord = useMemo(
       () =>
         activeRow === undefined
@@ -568,15 +567,6 @@ export function DatasetResult({
     const index = tableRecords.findIndex((r) => r.row === activeRow);
     if (index >= 0) setStart(Math.floor(index / 40) * 40);
   }, [datasetSelection, activeRow, tableRecords]);
-  useEffect(() => {
-    if (
-      failureFilter?.requirement &&
-      !result?.requirements.some((r) => r.id === failureFilter.requirement)
-    ) {
-      setFailureFilter(undefined);
-      setStart(0);
-    }
-  }, [failureFilter, result]);
   const showFailures = (requirement?: string) => {
     const first = requirement
       ? records.find((r) => r.conditions[requirement] === false)
@@ -695,13 +685,13 @@ export function DatasetResult({
               aria-label="Requirement failures"
             >
               <button
-                aria-pressed={!!failureFilter}
+                aria-pressed={!!activeFilter}
                 disabled={!failures.length}
                 onClick={() => showFailures()}
               >
                 Show failing records ({failures.length})
               </button>
-              {failureFilter && (
+              {activeFilter && (
                 <button
                   onClick={() => {
                     setFailureFilter(undefined);
@@ -874,10 +864,10 @@ export function DatasetResult({
           )}
           {view === "table" && (
             <>
-              {failureFilter && (
+              {activeFilter && (
                 <p className="er-data-filter-status" role="status">
-                  {failureFilter.requirement
-                    ? `Showing ${tableRecords.length} records outside ${result?.requirements.find((r) => r.id === failureFilter.requirement)?.text || "this requirement"}.`
+                  {activeFilter.requirement
+                    ? `Showing ${tableRecords.length} records outside ${result?.requirements.find((r) => r.id === activeFilter.requirement)?.text || "this requirement"}.`
                     : `Showing ${tableRecords.length} records outside one or more requirements.`}
                 </p>
               )}
@@ -978,7 +968,7 @@ export function DatasetResult({
                 key={r.id}
                 className="er-data-requirement"
                 aria-label={`Show failing records for ${r.text}`}
-                aria-pressed={failureFilter?.requirement === r.id}
+                aria-pressed={activeFilter?.requirement === r.id}
                 disabled={!failed}
                 onClick={() => showFailures(r.id)}
               >

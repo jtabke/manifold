@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { branchDeltaPills, branchDeltas } from "../branchDeltas";
 import { canvasRelations } from "../canvasRelations";
 import { positions, project, type Page } from "../document";
@@ -8,7 +8,6 @@ import type { CanvasLens } from "./TacticalHud";
 type Props = {
   page: Page;
   activeId?: string;
-  hoveredId?: string;
   linkedId?: string;
   lens?: CanvasLens;
   visible?: (id: string) => boolean;
@@ -34,29 +33,10 @@ type Edge = {
 export function SearchLineageOverlay({
   page,
   activeId,
-  hoveredId,
   linkedId,
   lens = "design",
   visible,
 }: Props) {
-  const [localHover, setLocalHover] = useState<string>();
-  useEffect(() => {
-    if (lens !== "flow") {
-      setLocalHover(undefined);
-      return;
-    }
-    const onOver = (e: PointerEvent) => {
-      if (e.buttons !== 0) return;
-      const obj = (e.target as HTMLElement | null)?.closest<HTMLElement>(
-        "[data-region-id], [data-model-id]",
-      );
-      const id = obj?.dataset.regionId || obj?.dataset.modelId;
-      setLocalHover((prev) => (prev === id ? prev : id));
-    };
-    window.addEventListener("pointerover", onOver, { passive: true });
-    return () => window.removeEventListener("pointerover", onOver);
-  }, [lens]);
-  const effectiveHovered = hoveredId ?? localHover;
   const edges = useMemo<Edge[]>(() => {
     const cards: {
       regionId: string;
@@ -179,12 +159,7 @@ export function SearchLineageOverlay({
   }, [page, activeId, linkedId, visible]);
 
   const flowStreams = useMemo(() => {
-    const focusTarget = effectiveHovered ?? activeId ?? linkedId;
-    const isFullFlow = lens === "flow";
-    // Hover-triggered causal traces in Design lens are rendered exclusively by
-    // AmbientCausalOverlay (DOM-measured pill anchors + obstacle-avoiding routing).
-    const isAmbient = false;
-    if (!isFullFlow) return [];
+    if (lens !== "flow") return [];
     const pos = positions(page);
     const proj = project(page);
     const trace = canvasRelations(page);
@@ -192,7 +167,6 @@ export function SearchLineageOverlay({
       id: string;
       path: string;
       role: "source" | "limit";
-      ambient?: boolean;
     }[] = [];
     const seen = new Set<string>();
 
@@ -207,9 +181,6 @@ export function SearchLineageOverlay({
       modelPos.set(model.id, mp);
       for (const mId of model.members) memberOwner.set(mId, model.id);
     }
-    const focusAnchorId = focusTarget
-      ? (memberOwner.get(focusTarget) ?? focusTarget)
-      : undefined;
     const anchorOf = (id: string) => {
       const owner = memberOwner.get(id);
       if (owner && modelPos.has(owner))
@@ -235,18 +206,10 @@ export function SearchLineageOverlay({
       role: "source" | "limit",
       toYFrac = 0.35,
     ) => {
-      const limitCap = isFullFlow ? 64 : 14;
-      if (streams.length >= limitCap) return;
+      if (streams.length >= 64) return;
       const from = anchorOf(fromId);
       const to = anchorOf(toId);
       if (!from || !to || from.id === to.id) return;
-      if (
-        isAmbient &&
-        focusAnchorId &&
-        from.id !== focusAnchorId &&
-        to.id !== focusAnchorId
-      )
-        return;
       const key = `${from.id}->${to.id}`;
       if (seen.has(key)) return;
       seen.add(key);
@@ -270,7 +233,7 @@ export function SearchLineageOverlay({
         : fromRight
           ? `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`
           : `M ${x1} ${y1} C ${x1 - bend} ${y1}, ${x2 + bend} ${y2}, ${x2} ${y2}`;
-      streams.push({ id: key, path, role, ambient: isAmbient });
+      streams.push({ id: key, path, role });
     };
 
     // 1. Live view card incoming signal buses (Search, Blueprint, Mission, Matrix, Crossover)
@@ -336,7 +299,7 @@ export function SearchLineageOverlay({
       }
     }
     return streams;
-  }, [lens, page, visible, activeId, effectiveHovered, linkedId]);
+  }, [lens, page, visible]);
 
   if (!edges.length && !flowStreams.length) return null;
   return (
@@ -364,7 +327,6 @@ export function SearchLineageOverlay({
           d={stream.path}
           className="cs-flow-stream"
           data-role={stream.role}
-          data-ambient={stream.ambient ? "true" : undefined}
         />
       ))}
       {edges.map((edge) => (

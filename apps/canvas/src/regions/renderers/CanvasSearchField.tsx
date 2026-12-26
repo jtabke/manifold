@@ -110,6 +110,17 @@ const Samples = memo(function Samples(
     const m = cells[i]?.margins[focusCheck];
     return m == null ? undefined : m >= 0;
   };
+  const visitNeighbors = (
+    i: number,
+    x: number,
+    y: number,
+    visit: (neighbor: number, seg: string) => void,
+  ) => {
+    if (x) visit(i - 1, "M" + (x - 0.5) + " " + (y - 0.5) + "v1");
+    if (x < last) visit(i + 1, "M" + (x + 0.5) + " " + (y - 0.5) + "v1");
+    if (y) visit(i + size, "M" + (x - 0.5) + " " + (y - 0.5) + "h1");
+    if (y < last) visit(i - size, "M" + (x - 0.5) + " " + (y + 0.5) + "h1");
+  };
   for (const [i, c] of cells.entries()) {
     if (!c) continue;
     const x = i % size,
@@ -132,39 +143,25 @@ const Samples = memo(function Samples(
         hits += dot;
         // Outline shared footprint edges only. Never interpolate a threshold
         // crossing or draw one against a pending or unresolved neighbor.
-        const edge = (neighbor: number, seg: string) => {
+        visitNeighbors(i, x, y, (neighbor, seg) => {
           const ns = stateAt(neighbor);
           if (ns === "Failed check") checkWall += seg;
           else if (ns === "Outside limits") boundary += seg;
-        };
-        if (x) edge(i - 1, "M" + (x - 0.5) + " " + (y - 0.5) + "v1");
-        if (x < last) edge(i + 1, "M" + (x + 0.5) + " " + (y - 0.5) + "v1");
-        if (y) edge(i + size, "M" + (x - 0.5) + " " + (y - 0.5) + "h1");
-        if (y < last) edge(i - size, "M" + (x - 0.5) + " " + (y + 0.5) + "h1");
+        });
       } else if (cellState === "Failed check") {
         failures += dot;
       } else {
         misses += dot;
         // Also mark physics check wall between passing-physics outside-limit
         // cells and failed-check cells so constraint walls remain visible.
-        if (x && stateAt(i - 1) === "Failed check")
-          checkWall += "M" + (x - 0.5) + " " + (y - 0.5) + "v1";
-        if (x < last && stateAt(i + 1) === "Failed check")
-          checkWall += "M" + (x + 0.5) + " " + (y - 0.5) + "v1";
-        if (y && stateAt(i + size) === "Failed check")
-          checkWall += "M" + (x - 0.5) + " " + (y - 0.5) + "h1";
-        if (y < last && stateAt(i - size) === "Failed check")
-          checkWall += "M" + (x - 0.5) + " " + (y + 0.5) + "h1";
+        visitNeighbors(i, x, y, (neighbor, seg) => {
+          if (stateAt(neighbor) === "Failed check") checkWall += seg;
+        });
       }
       if (focusCheck !== undefined && focusPasses(i) === true) {
-        if (x && focusPasses(i - 1) === false)
-          focusWall += "M" + (x - 0.5) + " " + (y - 0.5) + "v1";
-        if (x < last && focusPasses(i + 1) === false)
-          focusWall += "M" + (x + 0.5) + " " + (y - 0.5) + "v1";
-        if (y && focusPasses(i + size) === false)
-          focusWall += "M" + (x - 0.5) + " " + (y - 0.5) + "h1";
-        if (y < last && focusPasses(i - size) === false)
-          focusWall += "M" + (x - 0.5) + " " + (y + 0.5) + "h1";
+        visitNeighbors(i, x, y, (neighbor, seg) => {
+          if (focusPasses(neighbor) === false) focusWall += seg;
+        });
       }
     }
     bands.set(band, (bands.get(band) ?? "") + box);

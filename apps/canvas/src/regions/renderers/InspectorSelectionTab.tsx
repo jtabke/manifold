@@ -179,21 +179,14 @@ export function InspectorSelectionTab({
     [page, proj],
   );
 
-  // Auto-select sensible defaults for CSV studio
-  useEffect(() => {
-    if (
-      editableInputs.length &&
-      (!csvInput || !editableInputs.some((i) => i.id === csvInput))
-    ) {
-      setCsvInput(editableInputs[0].id);
-    }
-    if (
-      resolvedEquations.length &&
-      (!csvOutput || !resolvedEquations.some((o) => o.id === csvOutput))
-    ) {
-      setCsvOutput(resolvedEquations[0].id);
-    }
-  }, [editableInputs, resolvedEquations, csvInput, csvOutput]);
+  const activeCsvInput =
+    csvInput && editableInputs.some((i) => i.id === csvInput)
+      ? csvInput
+      : (editableInputs[0]?.id ?? "");
+  const activeCsvOutput =
+    csvOutput && resolvedEquations.some((o) => o.id === csvOutput)
+      ? csvOutput
+      : (resolvedEquations[0]?.id ?? "");
 
   // Causal Levers analysis for selected equation/constraint/model
   const leverRes = useMemo(() => {
@@ -934,39 +927,45 @@ export function InspectorSelectionTab({
               This CSV needs at least 2 numeric columns for calibration or curve
               fitting.
             </div>
-          ) : csvSubTab === "calibrate" ? (
-            <section className="js-section" data-dock-calibrate="">
+          ) : (
+            <section
+              className="js-section"
+              data-dock-calibrate={csvSubTab === "calibrate" ? "" : undefined}
+            >
               <div className="ei-form-grid">
+                {[
+                  {
+                    id: "x",
+                    label: "X Column",
+                    value: csvX,
+                    onChange: setCsvX,
+                  },
+                  {
+                    id: "y",
+                    label:
+                      csvSubTab === "calibrate" ? "Measured Y" : "Y Column",
+                    value: csvY,
+                    onChange: setCsvY,
+                  },
+                ].map((col) => (
+                  <label key={col.id}>
+                    {col.label}
+                    <select
+                      value={col.value}
+                      onChange={(e) => col.onChange(Number(e.target.value))}
+                    >
+                      {csvMeta.numCols.map((c) => (
+                        <option key={c} value={c}>
+                          {csvMeta.table.headers[c]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
                 <label>
-                  X Column
+                  {csvSubTab === "calibrate" ? "Sweep Input" : "Input Variable"}
                   <select
-                    value={csvX}
-                    onChange={(e) => setCsvX(Number(e.target.value))}
-                  >
-                    {csvMeta.numCols.map((c) => (
-                      <option key={c} value={c}>
-                        {csvMeta.table.headers[c]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Measured Y
-                  <select
-                    value={csvY}
-                    onChange={(e) => setCsvY(Number(e.target.value))}
-                  >
-                    {csvMeta.numCols.map((c) => (
-                      <option key={c} value={c}>
-                        {csvMeta.table.headers[c]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Sweep Input
-                  <select
-                    value={csvInput}
+                    value={activeCsvInput}
                     onChange={(e) => setCsvInput(e.target.value)}
                   >
                     {editableInputs.map((item) => (
@@ -976,205 +975,171 @@ export function InspectorSelectionTab({
                     ))}
                   </select>
                 </label>
-                <label>
-                  Model Output
-                  <select
-                    value={csvOutput}
-                    onChange={(e) => setCsvOutput(e.target.value)}
-                  >
-                    {resolvedEquations.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {csvSubTab === "calibrate" ? (
+                  <label>
+                    Model Output
+                    <select
+                      value={activeCsvOutput}
+                      onChange={(e) => setCsvOutput(e.target.value)}
+                    >
+                      {resolvedEquations.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <label>
+                    Max Knots
+                    <select
+                      value={csvKnots}
+                      onChange={(e) => setCsvKnots(Number(e.target.value))}
+                    >
+                      {[6, 8, 12, 16].map((k) => (
+                        <option key={k} value={k}>
+                          ≤{k}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
               </div>
-              <button
-                type="button"
-                className="cl-solve-btn"
-                style={{ marginLeft: 0 }}
-                disabled={!csvInput || !csvOutput || csvX === csvY}
-                onClick={() => {
-                  try {
-                    const res = calibrateModelToCsv(page, {
-                      datasetId: selectedId,
-                      xColumn: csvX,
-                      yColumn: csvY,
-                      inputId: csvInput,
-                      outputId: csvOutput,
-                    });
-                    setCalState({ data: res, error: "" });
-                  } catch (e) {
-                    setCalState({
-                      data: null,
-                      error: (e as Error).message,
-                    });
-                  }
-                }}
-              >
-                <Target size={12} /> Run Levenberg-Marquardt Calibration
-              </button>
-              {calState?.error && (
-                <small className="csv-cal-err">{calState.error}</small>
-              )}
-              {calState?.data && (
-                <div className="js-section">
-                  <div className="js-banner" data-status="solved">
-                    <CheckCircle2 size={14} />
-                    <div>
-                      <strong>
-                        RMSE {calState.data.beforeRmse.toPrecision(3)} →{" "}
-                        {calState.data.afterRmse.toPrecision(3)}{" "}
-                        {calState.data.outputUnit}
-                      </strong>
-                      <small>
-                        R² = {calState.data.afterR2.toFixed(4)} across{" "}
-                        {calState.data.sampleCount} measurements
-                      </small>
-                    </div>
-                  </div>
-                  <div className="js-var-list">
-                    {calState.data.parameters.map((pr) => (
-                      <div key={pr.id} className="js-var-row">
-                        <strong>{pr.name}</strong>
-                        <span className="js-var-vals">
-                          {formatCompactNumber(pr.displayBefore)} →{" "}
-                          <b>
-                            {formatCompactNumber(pr.displayAfter)} {pr.unit}
-                          </b>
-                        </span>
-                        <em className="js-var-delta">
-                          {pr.deltaPct >= 0 ? "+" : ""}
-                          {pr.deltaPct.toFixed(0)}%
-                        </em>
-                      </div>
-                    ))}
-                  </div>
-                  {calState.data.marginImpact.some((m) => m.flipped) && (
-                    <div className="js-iis-card">
-                      <strong
-                        style={{
-                          fontSize: 11,
-                          color: "var(--canvas-danger)",
-                        }}
-                      >
-                        <AlertTriangle size={12} /> Calibrated Reality Margin
-                        Flips
-                      </strong>
-                      {calState.data.marginImpact
-                        .filter((m) => m.flipped)
-                        .map((m) => (
-                          <small key={m.id}>
-                            {m.label} ({m.scenarioLabel}):{" "}
-                            {m.beforePass ? "Pass → FAIL" : "Fail → PASS"}
+              {csvSubTab === "calibrate" ? (
+                <>
+                  <button
+                    type="button"
+                    className="cl-solve-btn"
+                    style={{ marginLeft: 0 }}
+                    disabled={
+                      !activeCsvInput || !activeCsvOutput || csvX === csvY
+                    }
+                    onClick={() => {
+                      try {
+                        const res = calibrateModelToCsv(page, {
+                          datasetId: selectedId,
+                          xColumn: csvX,
+                          yColumn: csvY,
+                          inputId: activeCsvInput,
+                          outputId: activeCsvOutput,
+                        });
+                        setCalState({ data: res, error: "" });
+                      } catch (e) {
+                        setCalState({
+                          data: null,
+                          error: (e as Error).message,
+                        });
+                      }
+                    }}
+                  >
+                    <Target size={12} /> Run Levenberg-Marquardt Calibration
+                  </button>
+                  {calState?.error && (
+                    <small className="csv-cal-err">{calState.error}</small>
+                  )}
+                  {calState?.data && (
+                    <div className="js-section">
+                      <div className="js-banner" data-status="solved">
+                        <CheckCircle2 size={14} />
+                        <div>
+                          <strong>
+                            RMSE {calState.data.beforeRmse.toPrecision(3)} →{" "}
+                            {calState.data.afterRmse.toPrecision(3)}{" "}
+                            {calState.data.outputUnit}
+                          </strong>
+                          <small>
+                            R² = {calState.data.afterR2.toFixed(4)} across{" "}
+                            {calState.data.sampleCount} measurements
                           </small>
+                        </div>
+                      </div>
+                      <div className="js-var-list">
+                        {calState.data.parameters.map((pr) => (
+                          <div key={pr.id} className="js-var-row">
+                            <strong>{pr.name}</strong>
+                            <span className="js-var-vals">
+                              {formatCompactNumber(pr.displayBefore)} →{" "}
+                              <b>
+                                {formatCompactNumber(pr.displayAfter)} {pr.unit}
+                              </b>
+                            </span>
+                            <em className="js-var-delta">
+                              {pr.deltaPct >= 0 ? "+" : ""}
+                              {pr.deltaPct.toFixed(0)}%
+                            </em>
+                          </div>
                         ))}
+                      </div>
+                      {calState.data.marginImpact.some((m) => m.flipped) && (
+                        <div className="js-iis-card">
+                          <strong
+                            style={{
+                              fontSize: 11,
+                              color: "var(--canvas-danger)",
+                            }}
+                          >
+                            <AlertTriangle size={12} /> Calibrated Reality
+                            Margin Flips
+                          </strong>
+                          {calState.data.marginImpact
+                            .filter((m) => m.flipped)
+                            .map((m) => (
+                              <small key={m.id}>
+                                {m.label} ({m.scenarioLabel}):{" "}
+                                {m.beforePass ? "Pass → FAIL" : "Fail → PASS"}
+                              </small>
+                            ))}
+                        </div>
+                      )}
+                      <div className="js-sec-acts">
+                        <button
+                          type="button"
+                          className="cl-try-btn"
+                          onClick={() =>
+                            onPreviewInputs(
+                              `Calibrated to ${csvMeta.data.name}`,
+                              calState.data!.inputs,
+                            )
+                          }
+                        >
+                          Preview
+                        </button>
+                        <button
+                          type="button"
+                          className="cl-solve-btn"
+                          onClick={() =>
+                            onCommitInputs(
+                              calState.data!.inputs,
+                              `Calibrated to ${csvMeta.data.name}`,
+                            )
+                          }
+                        >
+                          <Zap size={12} /> Commit Calibrated Model
+                        </button>
+                      </div>
                     </div>
                   )}
-                  <div className="js-sec-acts">
-                    <button
-                      type="button"
-                      className="cl-try-btn"
-                      onClick={() =>
-                        onPreviewInputs(
-                          `Calibrated to ${csvMeta.data.name}`,
-                          calState.data!.inputs,
-                        )
-                      }
-                    >
-                      Preview
-                    </button>
-                    <button
-                      type="button"
-                      className="cl-solve-btn"
-                      onClick={() =>
-                        onCommitInputs(
-                          calState.data!.inputs,
-                          `Calibrated to ${csvMeta.data.name}`,
-                        )
-                      }
-                    >
-                      <Zap size={12} /> Commit Calibrated Model
-                    </button>
-                  </div>
-                </div>
-              )}
-            </section>
-          ) : (
-            <section className="js-section">
-              <div className="ei-form-grid">
-                <label>
-                  X Column
-                  <select
-                    value={csvX}
-                    onChange={(e) => setCsvX(Number(e.target.value))}
+                </>
+              ) : (
+                onFitCsvCurve && (
+                  <button
+                    type="button"
+                    className="cl-solve-btn"
+                    style={{ marginLeft: 0 }}
+                    disabled={!activeCsvInput || csvX === csvY}
+                    onClick={() =>
+                      onFitCsvCurve({
+                        datasetId: selectedId,
+                        xColumn: csvX,
+                        yColumn: csvY,
+                        inputId: activeCsvInput,
+                        maxKnots: csvKnots,
+                      })
+                    }
                   >
-                    {csvMeta.numCols.map((c) => (
-                      <option key={c} value={c}>
-                        {csvMeta.table.headers[c]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Y Column
-                  <select
-                    value={csvY}
-                    onChange={(e) => setCsvY(Number(e.target.value))}
-                  >
-                    {csvMeta.numCols.map((c) => (
-                      <option key={c} value={c}>
-                        {csvMeta.table.headers[c]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Input Variable
-                  <select
-                    value={csvInput}
-                    onChange={(e) => setCsvInput(e.target.value)}
-                  >
-                    {editableInputs.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Max Knots
-                  <select
-                    value={csvKnots}
-                    onChange={(e) => setCsvKnots(Number(e.target.value))}
-                  >
-                    {[6, 8, 12, 16].map((k) => (
-                      <option key={k} value={k}>
-                        ≤{k}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {onFitCsvCurve && (
-                <button
-                  type="button"
-                  className="cl-solve-btn"
-                  style={{ marginLeft: 0 }}
-                  disabled={!csvInput || csvX === csvY}
-                  onClick={() =>
-                    onFitCsvCurve({
-                      datasetId: selectedId,
-                      xColumn: csvX,
-                      yColumn: csvY,
-                      inputId: csvInput,
-                      maxKnots: csvKnots,
-                    })
-                  }
-                >
-                  Create compiled interp() curve
-                </button>
+                    Create compiled interp() curve
+                  </button>
+                )
               )}
             </section>
           )}

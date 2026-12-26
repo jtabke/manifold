@@ -366,7 +366,7 @@ export function IndexedAnalysisEditor({
               Chart
             </button>
           </div>
-          {!design ? (
+          {!design || !visual ? (
             <div>
               <Projection
                 headers={source.headers}
@@ -517,7 +517,7 @@ export function IndexedAnalysisEditor({
                 />
               </section>
             </div>
-          ) : visual ? (
+          ) : (
             <>
               <CustomVisualEditor
                 spec={visual}
@@ -533,8 +533,6 @@ export function IndexedAnalysisEditor({
                 Remove chart
               </button>
             </>
-          ) : (
-            <small>Choose Add chart to build layers from your results.</small>
           )}
         </div>
         <section className="ia-preview">

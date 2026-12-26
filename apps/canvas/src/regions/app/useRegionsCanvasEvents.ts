@@ -59,6 +59,7 @@ import type { useCanvasScene } from "./useCanvasScene";
 import type { useModels } from "./useModels";
 import type { ShortcutPreferences } from "./useShortcutPreferences";
 import type { WorkspaceFileHandle } from "./workspaceFileLink";
+import type { TraceRequest } from "../worksheetTrace";
 
 export type DataGesture = {
   pointer: number;
@@ -236,11 +237,7 @@ export type UseRegionsCanvasEventsOptions = {
   setInspectorOpen: Dispatch<SetStateAction<boolean>>;
   setInspectorTab: Dispatch<SetStateAction<InspectorTab>>;
   setInspectorFocusId: Dispatch<SetStateAction<string | undefined>>;
-  setTraceRequest: Parameters<
-    typeof createCanvasKeyHandler
-  >[0]["closeValueTrace"] extends () => void
-    ? Dispatch<SetStateAction<any>>
-    : never;
+  setTraceRequest: Dispatch<SetStateAction<TraceRequest | undefined>>;
   closeValueTrace: () => void;
   trialState: Parameters<typeof createCanvasKeyHandler>[0]["trialState"];
   setTrialDisplay: Parameters<

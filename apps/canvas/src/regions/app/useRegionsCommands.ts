@@ -87,6 +87,7 @@ import {
   noSelection,
   type LinkMenuState,
 } from "./regionsHelpers";
+import type { RegionsLiveState } from "./regionsOverlays";
 import type { useCanvasOverlaps } from "./useCanvasOverlaps";
 import type { useCanvasScene } from "./useCanvasScene";
 import type { CanvasTabControls } from "./useCanvasTabs";
@@ -184,7 +185,7 @@ export type UseRegionsCommandsOptions = {
       { source: string; inputs: Record<string, number> } | undefined
     >
   >;
-  setLive: Dispatch<SetStateAction<any>>;
+  setLive: Dispatch<SetStateAction<RegionsLiveState | undefined>>;
   setLinkMenu: Dispatch<SetStateAction<LinkMenuState | undefined>>;
   setTraceRequest: Dispatch<SetStateAction<TraceRequest | undefined>>;
   setPinnedResults: Dispatch<SetStateAction<string[]>>;
@@ -280,6 +281,31 @@ export type UseRegionsCommandsOptions = {
   setMessage: (text: string) => void;
   setFeedback: Dispatch<SetStateAction<RegionsFeedback>>;
 };
+
+type LinkSelectionResult =
+  | { ok: true; source: CanvasLink }
+  | { ok: false; reason: "unloaded" | "no-shared-input" };
+
+/** Validates that all selected searches have loaded probes and share at least one held input. */
+function resolveLinkSelection(
+  selection: readonly string[],
+  probes: ReadonlyMap<string, CanvasLink>,
+): LinkSelectionResult {
+  const [source, ...rest] = selection.map((id) => probes.get(id));
+  if (!source || rest.some((item) => !item)) {
+    return { ok: false, reason: "unloaded" };
+  }
+  const sourceIds = Object.keys(source.inputs);
+  if (
+    !sourceIds.length ||
+    rest.some(
+      (item) => item && !sourceIds.some((id) => Object.hasOwn(item.inputs, id)),
+    )
+  ) {
+    return { ok: false, reason: "no-shared-input" };
+  }
+  return { ok: true, source };
+}
 
 export function useRegionsCommands(o: UseRegionsCommandsOptions) {
   const {
@@ -1027,19 +1053,9 @@ export function useRegionsCommands(o: UseRegionsCommandsOptions) {
     const entered = searchesSelected && !wasSearchesSelected.current;
     wasSearchesSelected.current = searchesSelected;
     if (!entered) return;
-    const [source, ...rest] = canvasSelection.map((id) =>
-      canvasProbes.current.get(id),
-    );
-    if (!source || rest.some((item) => !item)) return;
-    const sourceIds = Object.keys(source.inputs);
-    if (
-      sourceIds.length &&
-      rest.every(
-        (item) =>
-          item && sourceIds.some((id) => Object.hasOwn(item.inputs, id)),
-      )
-    ) {
-      setCanvasLink(source);
+    const result = resolveLinkSelection(canvasSelection, canvasProbes.current);
+    if (result.ok) {
+      setCanvasLink(result.source);
     }
   }, [searchesSelected, canvasSelection]);
   const hasSearchViews = page.regions.some((r) =>
@@ -1059,29 +1075,18 @@ export function useRegionsCommands(o: UseRegionsCommandsOptions) {
     canvasSelectionCount: canvasSelection.length,
   });
   function linkSelected() {
-    const [source, ...rest] = canvasSelection.map((id) =>
-      canvasProbes.current.get(id),
-    );
-    if (!source || rest.some((item) => !item)) {
-      setMessage("Bring the selected searches into view to load their probes.");
-      return;
-    }
-    const sourceIds = Object.keys(source.inputs);
-    if (
-      !sourceIds.length ||
-      rest.some(
-        (item) =>
-          item && !sourceIds.some((id) => Object.hasOwn(item.inputs, id)),
-      )
-    ) {
+    const result = resolveLinkSelection(canvasSelection, canvasProbes.current);
+    if (!result.ok) {
       setMessage(
-        "Choose searches that share at least one held input to compare their probes.",
+        result.reason === "unloaded"
+          ? "Bring the selected searches into view to load their probes."
+          : "Choose searches that share at least one held input to compare their probes.",
       );
       return;
     }
-    setCanvasLink(source);
+    setCanvasLink(result.source);
     fitSelection(canvasSelection, true);
-    setSelected(source.source.region);
+    setSelected(result.source.source.region);
     setCanvasSelection([]);
   }
 

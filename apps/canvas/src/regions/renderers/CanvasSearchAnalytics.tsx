@@ -54,7 +54,6 @@ type Props = {
   onBranchEdit: (edit: Record<string, AssumptionEdit>, name?: string) => void;
   onForkPoint?: (name: string, inputs: LiveRequest["inputs"]) => void;
   onPlotAxes: (a: string, b?: string) => void;
-  onOpenProblem?: (problemId: string) => void;
 };
 
 export function CanvasSearchAnalytics({
@@ -968,110 +967,91 @@ export function CanvasSearchAnalytics({
       )}
 
       <div className="csa-swaps">
-        {evaluatedCatalog.map((item) => (
-          <div
-            key={item.id}
-            className="csa-swap-row"
-            data-match={item.match || undefined}
-          >
-            <div className="csa-swap-info">
-              <strong>
-                {item.name}
-                <small className="csa-tag csa-tag-hw">
-                  {item.source || "catalog"}
-                </small>
-              </strong>
-              <span>{item.error ? item.error : item.summary}</span>
-              {item.referenceScore != null && !item.error && (
-                <small className="csa-swap-ref">
-                  In reference cases: {fmt(item.referenceScore)} {goalUnit} (
-                  {item.referenceMatch ? "Pass" : "Miss"})
-                </small>
-              )}
+        {(() => {
+          const renderSwapRow = (
+            item: {
+              id: string;
+              name: string;
+              match?: boolean;
+              summary: string;
+              error?: string;
+              referenceScore?: number | null;
+              referenceMatch?: boolean;
+              score: number | null;
+              delta: number | null;
+              inputs?: LiveRequest["inputs"];
+              branchEdit?: Record<string, AssumptionEdit>;
+            },
+            tag: string,
+            tagClassName?: string,
+          ) => (
+            <div
+              key={item.id}
+              className="csa-swap-row"
+              data-match={item.match || undefined}
+            >
+              <div className="csa-swap-info">
+                <strong>
+                  {item.name}
+                  <small
+                    className={
+                      tagClassName ? `csa-tag ${tagClassName}` : "csa-tag"
+                    }
+                  >
+                    {tag}
+                  </small>
+                </strong>
+                <span>{item.error ? item.error : item.summary}</span>
+                {item.referenceScore != null && !item.error && (
+                  <small className="csa-swap-ref">
+                    In reference cases: {fmt(item.referenceScore)} {goalUnit} (
+                    {item.referenceMatch ? "Pass" : "Miss"})
+                  </small>
+                )}
+              </div>
+              <div className="csa-swap-score">
+                <b>
+                  {item.score != null ? `${fmt(item.score)} ${goalUnit}` : "—"}
+                </b>
+                {item.delta != null && (
+                  <small data-gain={item.delta > 0 || undefined}>
+                    {item.delta > 0 ? "+" : ""}
+                    {fmt(item.delta)}
+                  </small>
+                )}
+              </div>
+              <div className="csa-swap-actions">
+                {item.inputs && (
+                  <button
+                    type="button"
+                    className="csa-act"
+                    onClick={() => onApplyInputs(item.inputs!)}
+                  >
+                    <ArrowUpRight size={11} /> Try
+                  </button>
+                )}
+                {item.branchEdit && canFork && (
+                  <button
+                    type="button"
+                    className="csa-act csa-act-branch"
+                    onClick={() => onBranchEdit(item.branchEdit!, item.name)}
+                  >
+                    <GitBranch size={11} /> Fork
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="csa-swap-score">
-              <b>
-                {item.score != null ? `${fmt(item.score)} ${goalUnit}` : "—"}
-              </b>
-              {item.delta != null && (
-                <small data-gain={item.delta > 0 || undefined}>
-                  {item.delta > 0 ? "+" : ""}
-                  {fmt(item.delta)}
-                </small>
+          );
+
+          return (
+            <>
+              {evaluatedCatalog.map((item) =>
+                renderSwapRow(item, item.source || "catalog", "csa-tag-hw"),
               )}
-            </div>
-            <div className="csa-swap-actions">
-              {item.inputs && (
-                <button
-                  type="button"
-                  className="csa-act"
-                  onClick={() => onApplyInputs(item.inputs!)}
-                >
-                  <ArrowUpRight size={11} /> Try
-                </button>
-              )}
-              {item.branchEdit && canFork && (
-                <button
-                  type="button"
-                  className="csa-act csa-act-branch"
-                  onClick={() => onBranchEdit(item.branchEdit!, item.name)}
-                >
-                  <GitBranch size={11} /> Fork
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
-        {swaps.map((sw) => (
-          <div
-            key={sw.id}
-            className="csa-swap-row"
-            data-match={sw.match || undefined}
-          >
-            <div className="csa-swap-info">
-              <strong>
-                {sw.name}
-                <small className="csa-tag">{sw.kind}</small>
-              </strong>
-              <span>{sw.summary}</span>
-              {sw.referenceScore != null && (
-                <small className="csa-swap-ref">
-                  In reference cases: {fmt(sw.referenceScore)} {goalUnit} (
-                  {sw.referenceMatch ? "Pass" : "Miss"})
-                </small>
-              )}
-            </div>
-            <div className="csa-swap-score">
-              <b>{sw.score != null ? `${fmt(sw.score)} ${goalUnit}` : "—"}</b>
-              {sw.delta != null && (
-                <small data-gain={sw.delta > 0 || undefined}>
-                  {sw.delta > 0 ? "+" : ""}
-                  {fmt(sw.delta)}
-                </small>
-              )}
-            </div>
-            <div className="csa-swap-actions">
-              {sw.inputs && (
-                <button
-                  type="button"
-                  className="csa-act"
-                  onClick={() => onApplyInputs(sw.inputs!)}
-                >
-                  <ArrowUpRight size={11} /> Try
-                </button>
-              )}
-              {sw.branchEdit && canFork && (
-                <button
-                  type="button"
-                  className="csa-act csa-act-branch"
-                  onClick={() => onBranchEdit(sw.branchEdit!, sw.name)}
-                >
-                  <GitBranch size={11} /> Fork
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
+              {swaps.map((sw) => renderSwapRow(sw, sw.kind))}
+            </>
+          );
+        })()}
         {!swaps.length && !evaluatedCatalog.length && !addingOpt && (
           <p className="csa-empty">
             Click Add option to evaluate coupled hardware specs (or drop a CSV

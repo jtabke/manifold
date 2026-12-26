@@ -680,10 +680,7 @@ function commands(
       !old ||
       old.x !== view.x ||
       old.y !== view.y ||
-      !same(
-        old.reference as unknown as f.Json,
-        view.reference as unknown as f.Json,
-      )
+      !same(old.reference, view.reference)
     )
       result.push({ kind: "view", view });
   }
@@ -1131,11 +1128,7 @@ export class CanvasDocument {
   }
   get page() {
     const next = canvasPage(this.document);
-    if (
-      !this.#lastPage ||
-      !same(this.#lastPage as unknown as f.Json, next as unknown as f.Json)
-    )
-      this.#lastPage = next;
+    if (!this.#lastPage || !same(this.#lastPage, next)) this.#lastPage = next;
     return this.#lastPage;
   }
   private latestResults() {

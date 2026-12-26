@@ -1,4 +1,4 @@
-import { useContext, useMemo, useState } from "react";
+import { useContext, useMemo, useState, type MouseEvent } from "react";
 import { ArrowLeftRight, Check, Zap } from "lucide-react";
 import type { Page } from "../document";
 import {
@@ -21,6 +21,10 @@ const fmtTime = (s: number) => {
 
 const fmtDist = (m: number) =>
   m >= 1852 ? `${(m / 1852).toFixed(1)} nmi` : `${Math.round(m)} m`;
+
+const CHART_W = 560;
+const CHART_PAD = { l: 34, r: 14, t: 14, b: 22 } as const;
+const CHART_PLOT_W = CHART_W - CHART_PAD.l - CHART_PAD.r;
 
 export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
   const actions = useContext(SearchActions);
@@ -109,19 +113,207 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
     setTimeout(() => setSyncFlash(false), 1200);
   };
 
+  const totalT = Math.max(1, data.totalTimeS);
+  const chartH = data.mode === "state-space" && data.stateSpace ? 152 : 148;
+  const plotH = chartH - CHART_PAD.t - CHART_PAD.b;
+  const xOf = (t: number) => CHART_PAD.l + (t / totalT) * CHART_PLOT_W;
+  const yNorm = (v: number, lo: number, hi: number) => {
+    const f = hi > lo ? (v - lo) / (hi - lo) : 0.5;
+    return CHART_PAD.t + (1 - Math.max(0, Math.min(1, f))) * plotH;
+  };
+
+  const renderStatusPills = (passLabel: string, hasBaseline: boolean) => (
+    <>
+      <span
+        className="cs-mission-badge"
+        data-pass={data.pass ? "true" : "false"}
+      >
+        {data.pass ? passLabel : `✗ ${data.violations.length} Limit Hit`}
+      </span>
+      {liveTrial && (
+        <span
+          className="cs-live-trial-pill"
+          data-live-trial=""
+          title={`Previewing live probe from ${liveTrial.source}`}
+        >
+          ● Live trial
+        </span>
+      )}
+      {hasBaseline && (
+        <span
+          className="cs-ghost-pill"
+          data-baseline-ghost=""
+          title="Dashed curves show Baseline scenario trajectories"
+        >
+          ◌ Ghost: Baseline
+        </span>
+      )}
+    </>
+  );
+
+  const syncButton =
+    data.exportValues &&
+    data.exportValues.length > 0 &&
+    actions?.commitInputs ? (
+      <button
+        type="button"
+        className="cs-fix-chip"
+        data-mission-sync=""
+        onClick={syncExports}
+        title="Write transient peak/min/end outputs back into bound worksheet regions"
+      >
+        {syncFlash ? (
+          <>
+            <Check size={11} /> Synced
+          </>
+        ) : (
+          <>
+            <ArrowLeftRight size={11} /> Sync to worksheet
+          </>
+        )}
+      </button>
+    ) : null;
+
+  const renderScrubDuration = (opts: {
+    id: string;
+    title: string;
+    label: string;
+    startDrag: () => {
+      baseVal: number;
+      isDist: boolean;
+      isPhase?: boolean;
+    } | null;
+  }) => (
+    <span
+      className={`cs-mission-seg-dur${onChangeSpec ? " cs-mission-scrub" : ""}`}
+      data-mission-scrub={opts.id}
+      data-scrubbing={dragSeg?.id === opts.id ? "true" : undefined}
+      title={onChangeSpec ? opts.title : undefined}
+      onPointerDown={(e) => {
+        if (!onChangeSpec) return;
+        const init = opts.startDrag();
+        if (!init) return;
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setDragSeg({
+          id: opts.id,
+          startX: e.clientX,
+          ...init,
+          previewVal: init.baseVal,
+        });
+      }}
+      onPointerMove={(e) => {
+        if (!dragSeg || dragSeg.id !== opts.id) return;
+        e.stopPropagation();
+        const scaleFactor = Math.exp((e.clientX - dragSeg.startX) / 120);
+        const raw = dragSeg.baseVal * scaleFactor;
+        const [minV, maxV, step] = dragSeg.isDist
+          ? [500, 200_000, 185.2]
+          : [5, dragSeg.isPhase ? 14400 : 7200, 5];
+        const nextVal = Math.max(
+          minV,
+          Math.min(maxV, Math.round(raw / step) * step),
+        );
+        setDragSeg((cur) => (cur ? { ...cur, previewVal: nextVal } : cur));
+      }}
+      onPointerUp={(e) => {
+        if (!dragSeg || dragSeg.id !== opts.id) return;
+        e.stopPropagation();
+        if (
+          onChangeSpec &&
+          Math.abs(dragSeg.previewVal - dragSeg.baseVal) > 1e-6
+        ) {
+          onChangeSpec(activeSpec);
+        }
+        setDragSeg(null);
+      }}
+      onPointerCancel={() => setDragSeg(null)}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {opts.label}
+    </span>
+  );
+
+  const handleChartMouseMove = (
+    e: MouseEvent<SVGSVGElement>,
+    chartSamples: readonly { tS: number }[],
+  ) => {
+    if (!chartSamples.length) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = ((e.clientX - rect.left) / rect.width) * CHART_W;
+    const targetT = Math.max(
+      0,
+      Math.min(totalT, ((relX - CHART_PAD.l) / CHART_PLOT_W) * totalT),
+    );
+    let best = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < chartSamples.length; i++) {
+      const d = Math.abs(chartSamples[i].tS - targetT);
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    }
+    setHoverIdx(best);
+  };
+
+  const renderTimeBands = (
+    items: readonly {
+      id: string;
+      name: string;
+      startS: number;
+      endS: number;
+      pass: boolean;
+    }[],
+  ) =>
+    items.map((item, i) => {
+      const x1 = xOf(item.startS);
+      const x2 = xOf(item.endS);
+      const isSel = selectedSeg === item.id;
+      return (
+        <g key={item.id}>
+          <rect
+            x={x1}
+            y={CHART_PAD.t}
+            width={Math.max(1, x2 - x1)}
+            height={plotH}
+            fill={
+              !item.pass
+                ? "rgba(239, 68, 68, 0.12)"
+                : isSel
+                  ? "rgba(56, 189, 248, 0.14)"
+                  : i % 2 === 0
+                    ? "rgba(148, 163, 184, 0.05)"
+                    : "transparent"
+            }
+          />
+          {i > 0 && (
+            <line
+              x1={x1}
+              y1={CHART_PAD.t}
+              x2={x1}
+              y2={CHART_PAD.t + plotH}
+              stroke="rgba(148, 163, 184, 0.25)"
+              strokeDasharray="2 3"
+            />
+          )}
+          {x2 - x1 > 44 && (
+            <text
+              x={(x1 + x2) / 2}
+              y={chartH - 6}
+              textAnchor="middle"
+              className="cs-mission-axis-lbl"
+            >
+              {item.name.split(" ")[0]}
+            </text>
+          )}
+        </g>
+      );
+    });
+
   if (data.mode === "state-space" && data.stateSpace) {
     const ss = data.stateSpace;
     const baseSs = baselineEval?.stateSpace;
-    const totalT = Math.max(1, data.totalTimeS);
-    const W = 560;
-    const H = 152;
-    const padL = 34;
-    const padR = 14;
-    const padT = 14;
-    const padB = 22;
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
-    const xOf = (t: number) => padL + (t / totalT) * plotW;
 
     const boundsFor = (st: (typeof ss.states)[number]) => {
       const baseSt = baseSs?.states.find((b) => b.id === st.id);
@@ -137,10 +329,6 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
       );
       const span = Math.max(1e-3, hiRaw - loRaw);
       return { lo: loRaw - span * 0.12, hi: hiRaw + span * 0.12 };
-    };
-    const yNorm = (v: number, lo: number, hi: number) => {
-      const f = hi > lo ? (v - lo) / (hi - lo) : 0.5;
-      return padT + (1 - Math.max(0, Math.min(1, f))) * plotH;
     };
 
     const cursorIdx = hoverIdx ?? pinnedIdx;
@@ -174,32 +362,7 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
       >
         <div className="cs-mission-head">
           <div className="cs-mission-status">
-            <span
-              className="cs-mission-badge"
-              data-pass={data.pass ? "true" : "false"}
-            >
-              {data.pass
-                ? "✓ Duty Cycle Pass"
-                : `✗ ${data.violations.length} Limit Hit`}
-            </span>
-            {liveTrial && (
-              <span
-                className="cs-live-trial-pill"
-                data-live-trial=""
-                title={`Previewing live probe from ${liveTrial.source}`}
-              >
-                ● Live trial
-              </span>
-            )}
-            {baseSs && (
-              <span
-                className="cs-ghost-pill"
-                data-baseline-ghost=""
-                title="Dashed curves show Baseline scenario trajectories"
-              >
-                ◌ Ghost: Baseline
-              </span>
-            )}
+            {renderStatusPills("✓ Duty Cycle Pass", Boolean(baseSs))}
             <span className="cs-mission-kpi">
               <b>{fmtTime(data.totalTimeS)}</b>
             </span>
@@ -231,27 +394,7 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
               );
             })}
           </div>
-          {data.exportValues &&
-            data.exportValues.length > 0 &&
-            actions?.commitInputs && (
-              <button
-                type="button"
-                className="cs-fix-chip"
-                data-mission-sync=""
-                onClick={syncExports}
-                title="Write transient peak/min/end outputs back into bound worksheet regions"
-              >
-                {syncFlash ? (
-                  <>
-                    <Check size={11} /> Synced
-                  </>
-                ) : (
-                  <>
-                    <ArrowLeftRight size={11} /> Sync to worksheet
-                  </>
-                )}
-              </button>
-            )}
+          {syncButton}
         </div>
 
         {/* Sequential Phase Strip with live duration scrubbing */}
@@ -269,66 +412,23 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
               >
                 <div className="cs-mission-seg-top">
                   <span className="cs-mission-seg-kind">PHASE {i + 1}</span>
-                  <span
-                    className={`cs-mission-seg-dur${onChangeSpec ? " cs-mission-scrub" : ""}`}
-                    data-mission-scrub={ph.id}
-                    data-scrubbing={dragSeg?.id === ph.id ? "true" : undefined}
-                    title={
-                      onChangeSpec
-                        ? "Drag horizontally to scrub phase duration live"
-                        : undefined
-                    }
-                    onPointerDown={(e) => {
-                      if (!onChangeSpec) return;
+                  {renderScrubDuration({
+                    id: ph.id,
+                    title: "Drag horizontally to scrub phase duration live",
+                    label: fmtTime(ph.durationS),
+                    startDrag: () => {
                       const raw = spec.phases?.find((p) => p.id === ph.id);
-                      if (!raw) return;
-                      const baseVal = Math.max(
-                        5,
-                        raw.durationS ?? ph.durationS ?? 30,
-                      );
-                      e.stopPropagation();
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      setDragSeg({
-                        id: ph.id,
-                        startX: e.clientX,
-                        baseVal,
+                      if (!raw) return null;
+                      return {
+                        baseVal: Math.max(
+                          5,
+                          raw.durationS ?? ph.durationS ?? 30,
+                        ),
                         isDist: false,
                         isPhase: true,
-                        previewVal: baseVal,
-                      });
-                    }}
-                    onPointerMove={(e) => {
-                      if (!dragSeg || dragSeg.id !== ph.id) return;
-                      e.stopPropagation();
-                      const dx = e.clientX - dragSeg.startX;
-                      const scaleFactor = Math.exp(dx / 120);
-                      const nextVal = Math.max(
-                        5,
-                        Math.min(
-                          14400,
-                          Math.round((dragSeg.baseVal * scaleFactor) / 5) * 5,
-                        ),
-                      );
-                      setDragSeg((cur) =>
-                        cur ? { ...cur, previewVal: nextVal } : cur,
-                      );
-                    }}
-                    onPointerUp={(e) => {
-                      if (!dragSeg || dragSeg.id !== ph.id) return;
-                      e.stopPropagation();
-                      if (
-                        onChangeSpec &&
-                        Math.abs(dragSeg.previewVal - dragSeg.baseVal) > 1e-6
-                      ) {
-                        onChangeSpec(activeSpec);
-                      }
-                      setDragSeg(null);
-                    }}
-                    onPointerCancel={() => setDragSeg(null)}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {fmtTime(ph.durationS)}
-                  </span>
+                      };
+                    },
+                  })}
                 </div>
                 <div className="cs-mission-seg-name">{ph.name}</div>
                 <div className="cs-mission-seg-foot">
@@ -415,32 +515,14 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
 
           <svg
             className="cs-mission-svg"
-            viewBox={`0 0 ${W} ${H}`}
+            viewBox={`0 0 ${CHART_W} ${chartH}`}
             style={{ cursor: "crosshair" }}
             onClick={() => {
               if (hoverIdx !== null) {
                 setPinnedIdx((cur) => (cur === hoverIdx ? null : hoverIdx));
               }
             }}
-            onMouseMove={(e) => {
-              if (!ss.samples.length) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const relX = ((e.clientX - rect.left) / rect.width) * W;
-              const targetT = Math.max(
-                0,
-                Math.min(totalT, ((relX - padL) / plotW) * totalT),
-              );
-              let best = 0;
-              let bestDist = Infinity;
-              for (let i = 0; i < ss.samples.length; i++) {
-                const d = Math.abs(ss.samples[i].tS - targetT);
-                if (d < bestDist) {
-                  bestDist = d;
-                  best = i;
-                }
-              }
-              setHoverIdx(best);
-            }}
+            onMouseMove={(e) => handleChartMouseMove(e, ss.samples)}
             onMouseLeave={() => setHoverIdx(null)}
           >
             {/* Subtle area-under-curve gradients & faint horizontal guides */}
@@ -462,60 +544,17 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
             {[0.25, 0.5, 0.75].map((f) => (
               <line
                 key={`ode-grid-${f}`}
-                x1={padL}
-                y1={padT + plotH * f}
-                x2={padL + plotW}
-                y2={padT + plotH * f}
+                x1={CHART_PAD.l}
+                y1={CHART_PAD.t + plotH * f}
+                x2={CHART_PAD.l + CHART_PLOT_W}
+                y2={CHART_PAD.t + plotH * f}
                 stroke="rgba(148, 163, 184, 0.07)"
                 strokeWidth="1"
               />
             ))}
 
             {/* Phase bands */}
-            {ss.phases.map((ph, i) => {
-              const x1 = xOf(ph.startS);
-              const x2 = xOf(ph.endS);
-              const isSel = selectedSeg === ph.id;
-              return (
-                <g key={ph.id}>
-                  <rect
-                    x={x1}
-                    y={padT}
-                    width={Math.max(1, x2 - x1)}
-                    height={plotH}
-                    fill={
-                      !ph.pass
-                        ? "rgba(239, 68, 68, 0.12)"
-                        : isSel
-                          ? "rgba(56, 189, 248, 0.14)"
-                          : i % 2 === 0
-                            ? "rgba(148, 163, 184, 0.05)"
-                            : "transparent"
-                    }
-                  />
-                  {i > 0 && (
-                    <line
-                      x1={x1}
-                      y1={padT}
-                      x2={x1}
-                      y2={padT + plotH}
-                      stroke="rgba(148, 163, 184, 0.25)"
-                      strokeDasharray="2 3"
-                    />
-                  )}
-                  {x2 - x1 > 44 && (
-                    <text
-                      x={(x1 + x2) / 2}
-                      y={H - 6}
-                      textAnchor="middle"
-                      className="cs-mission-axis-lbl"
-                    >
-                      {ph.name.split(" ")[0]}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
+            {renderTimeBands(ss.phases)}
 
             {/* State limits, ghosted baseline trajectories, and active curves */}
             {ss.states.map((st) => {
@@ -529,7 +568,7 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
                 .join(" ");
               const areaD =
                 ss.samples.length > 1
-                  ? `${pathD} L${xOf(ss.samples[ss.samples.length - 1].tS).toFixed(1)},${(padT + plotH).toFixed(1)} L${xOf(ss.samples[0].tS).toFixed(1)},${(padT + plotH).toFixed(1)} Z`
+                  ? `${pathD} L${xOf(ss.samples[ss.samples.length - 1].tS).toFixed(1)},${(CHART_PAD.t + plotH).toFixed(1)} L${xOf(ss.samples[0].tS).toFixed(1)},${(CHART_PAD.t + plotH).toFixed(1)} Z`
                   : "";
               const ghostD =
                 baseSs && baseSs.samples.length > 0
@@ -544,9 +583,9 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
                 <g key={st.id}>
                   {st.maxLimit !== undefined && (
                     <line
-                      x1={padL}
+                      x1={CHART_PAD.l}
                       y1={yNorm(st.maxLimit, lo, hi)}
-                      x2={padL + plotW}
+                      x2={CHART_PAD.l + CHART_PLOT_W}
                       y2={yNorm(st.maxLimit, lo, hi)}
                       stroke={st.color}
                       strokeWidth="1"
@@ -556,9 +595,9 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
                   )}
                   {st.minLimit !== undefined && (
                     <line
-                      x1={padL}
+                      x1={CHART_PAD.l}
                       y1={yNorm(st.minLimit, lo, hi)}
-                      x2={padL + plotW}
+                      x2={CHART_PAD.l + CHART_PLOT_W}
                       y2={yNorm(st.minLimit, lo, hi)}
                       stroke={st.color}
                       strokeWidth="1"
@@ -599,9 +638,9 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
               <g data-mission-crosshair="">
                 <line
                   x1={xOf(activeSample.tS)}
-                  y1={padT}
+                  y1={CHART_PAD.t}
                   x2={xOf(activeSample.tS)}
-                  y2={padT + plotH}
+                  y2={CHART_PAD.t + plotH}
                   stroke={
                     pinnedIdx !== null && hoverIdx === null
                       ? "#67e8f9"
@@ -648,20 +687,7 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
       </div>
     );
   }
-  const totalT = Math.max(1, data.totalTimeS);
   const samples = data.samples;
-
-  // SVG chart dimensions
-  const W = 560;
-  const H = 148;
-  const padL = 34;
-  const padR = 14;
-  const padT = 14;
-  const padB = 22;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
-
-  const xOf = (t: number) => padL + (t / totalT) * plotW;
 
   // Normalized 0..1 vertical scales for each trace
   const vMax = Math.max(
@@ -682,11 +708,6 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
   );
   const mMax = Math.max(data.initialMassKg * 1.05, 1);
   const mMin = Math.max(0, Math.min(data.finalMassKg * 0.85, mMax * 0.4));
-
-  const yNorm = (v: number, lo: number, hi: number) => {
-    const f = hi > lo ? (v - lo) / (hi - lo) : 0.5;
-    return padT + (1 - Math.max(0, Math.min(1, f))) * plotH;
-  };
 
   const buildPath = (fn: (s: (typeof samples)[number]) => number) =>
     samples
@@ -743,32 +764,7 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
       {/* Top KPI + Energy Store Bar */}
       <div className="cs-mission-head">
         <div className="cs-mission-status">
-          <span
-            className="cs-mission-badge"
-            data-pass={data.pass ? "true" : "false"}
-          >
-            {data.pass
-              ? "✓ Mission Pass"
-              : `✗ ${data.violations.length} Limit Hit`}
-          </span>
-          {liveTrial && (
-            <span
-              className="cs-live-trial-pill"
-              data-live-trial=""
-              title={`Previewing live probe from ${liveTrial.source}`}
-            >
-              ● Live trial
-            </span>
-          )}
-          {baselineEval && (
-            <span
-              className="cs-ghost-pill"
-              data-baseline-ghost=""
-              title="Dashed curves show Baseline scenario trajectories"
-            >
-              ◌ Ghost: Baseline
-            </span>
-          )}
+          {renderStatusPills("✓ Mission Pass", Boolean(baselineEval))}
           <span className="cs-mission-kpi">
             <b>{fmtTime(data.totalTimeS)}</b>
             {data.totalDistanceM > 0
@@ -793,19 +789,7 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
             </span>
           )}
         </div>
-        {data.exportValues &&
-          data.exportValues.length > 0 &&
-          actions?.commitInputs && (
-            <button
-              type="button"
-              className="cs-fix-chip"
-              data-mission-sync=""
-              onClick={syncExports}
-              title="Write transient peak/min/end outputs back into bound worksheet regions"
-            >
-              {syncFlash ? "✓ Synced" : "⇄ Sync to worksheet"}
-            </button>
-          )}
+        {syncButton}
         {onChangeSpec && (
           <div
             className="cs-mission-store"
@@ -849,77 +833,26 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
                 <span className="cs-mission-seg-kind">
                   {seg.kind.toUpperCase()}
                 </span>
-                <span
-                  className={`cs-mission-seg-dur${onChangeSpec ? " cs-mission-scrub" : ""}`}
-                  data-mission-scrub={seg.id}
-                  data-scrubbing={dragSeg?.id === seg.id ? "true" : undefined}
-                  title={
-                    onChangeSpec
-                      ? "Drag horizontally to scrub segment range/duration live"
-                      : undefined
-                  }
-                  onPointerDown={(e) => {
-                    if (!onChangeSpec) return;
+                {renderScrubDuration({
+                  id: seg.id,
+                  title:
+                    "Drag horizontally to scrub segment range/duration live",
+                  label:
+                    seg.distanceM > 0
+                      ? fmtDist(seg.distanceM)
+                      : fmtTime(seg.durationS),
+                  startDrag: () => {
                     const raw = spec.segments.find((s) => s.id === seg.id);
-                    if (!raw) return;
+                    if (!raw) return null;
                     const isDist = (raw.distanceM ?? 0) > 0;
-                    const baseVal = isDist
-                      ? raw.distanceM!
-                      : Math.max(5, raw.durationS ?? 30);
-                    e.stopPropagation();
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                    setDragSeg({
-                      id: seg.id,
-                      startX: e.clientX,
-                      baseVal,
+                    return {
+                      baseVal: isDist
+                        ? raw.distanceM!
+                        : Math.max(5, raw.durationS ?? 30),
                       isDist,
-                      previewVal: baseVal,
-                    });
-                  }}
-                  onPointerMove={(e) => {
-                    if (!dragSeg || dragSeg.id !== seg.id) return;
-                    e.stopPropagation();
-                    const dx = e.clientX - dragSeg.startX;
-                    const scaleFactor = Math.exp(dx / 120);
-                    const nextVal = dragSeg.isDist
-                      ? Math.max(
-                          500,
-                          Math.min(
-                            200_000,
-                            Math.round(
-                              (dragSeg.baseVal * scaleFactor) / 185.2,
-                            ) * 185.2,
-                          ),
-                        )
-                      : Math.max(
-                          5,
-                          Math.min(
-                            7200,
-                            Math.round((dragSeg.baseVal * scaleFactor) / 5) * 5,
-                          ),
-                        );
-                    setDragSeg((cur) =>
-                      cur ? { ...cur, previewVal: nextVal } : cur,
-                    );
-                  }}
-                  onPointerUp={(e) => {
-                    if (!dragSeg || dragSeg.id !== seg.id) return;
-                    e.stopPropagation();
-                    if (
-                      onChangeSpec &&
-                      Math.abs(dragSeg.previewVal - dragSeg.baseVal) > 1e-6
-                    ) {
-                      onChangeSpec(activeSpec);
-                    }
-                    setDragSeg(null);
-                  }}
-                  onPointerCancel={() => setDragSeg(null)}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {seg.distanceM > 0
-                    ? fmtDist(seg.distanceM)
-                    : fmtTime(seg.durationS)}
-                </span>
+                    };
+                  },
+                })}
               </div>
               <div className="cs-mission-seg-name">{seg.name}</div>
               <div className="cs-mission-seg-metrics">
@@ -1033,80 +966,19 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
 
         <svg
           className="cs-mission-svg"
-          viewBox={`0 0 ${W} ${H}`}
-          onMouseMove={(e) => {
-            if (!samples.length) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            const relX = ((e.clientX - rect.left) / rect.width) * W;
-            const targetT = Math.max(
-              0,
-              Math.min(totalT, ((relX - padL) / plotW) * totalT),
-            );
-            let best = 0;
-            let bestDist = Infinity;
-            for (let i = 0; i < samples.length; i++) {
-              const d = Math.abs(samples[i].tS - targetT);
-              if (d < bestDist) {
-                bestDist = d;
-                best = i;
-              }
-            }
-            setHoverIdx(best);
-          }}
+          viewBox={`0 0 ${CHART_W} ${chartH}`}
+          onMouseMove={(e) => handleChartMouseMove(e, samples)}
           onMouseLeave={() => setHoverIdx(null)}
         >
           {/* Segment bands */}
-          {data.segments.map((seg, i) => {
-            const x1 = xOf(seg.startS);
-            const x2 = xOf(seg.endS);
-            const isSel = selectedSeg === seg.id;
-            return (
-              <g key={seg.id}>
-                <rect
-                  x={x1}
-                  y={padT}
-                  width={Math.max(1, x2 - x1)}
-                  height={plotH}
-                  fill={
-                    !seg.pass
-                      ? "rgba(239, 68, 68, 0.12)"
-                      : isSel
-                        ? "rgba(56, 189, 248, 0.14)"
-                        : i % 2 === 0
-                          ? "rgba(148, 163, 184, 0.05)"
-                          : "transparent"
-                  }
-                />
-                {i > 0 && (
-                  <line
-                    x1={x1}
-                    y1={padT}
-                    x2={x1}
-                    y2={padT + plotH}
-                    stroke="rgba(148, 163, 184, 0.25)"
-                    strokeDasharray="2 3"
-                  />
-                )}
-                {x2 - x1 > 44 && (
-                  <text
-                    x={(x1 + x2) / 2}
-                    y={H - 6}
-                    textAnchor="middle"
-                    className="cs-mission-axis-lbl"
-                  >
-                    {seg.name.split(" ")[0]}
-                  </text>
-                )}
-              </g>
-            );
-          })}
+          {renderTimeBands(data.segments)}
 
           {/* Redline thresholds */}
           {traces.temp && (
             <line
-              x1={padL}
+              x1={CHART_PAD.l}
               y1={yNorm(data.limits.maxTempC, tMin, tMax)}
-              x2={padL + plotW}
+              x2={CHART_PAD.l + CHART_PLOT_W}
               y2={yNorm(data.limits.maxTempC, tMin, tMax)}
               stroke="#f59e0b"
               strokeWidth="1"
@@ -1116,9 +988,9 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
           )}
           {traces.voltage && data.energyStore !== "fuel" && (
             <line
-              x1={padL}
+              x1={CHART_PAD.l}
               y1={yNorm(data.limits.minVoltageV, vMin, vMax)}
-              x2={padL + plotW}
+              x2={CHART_PAD.l + CHART_PLOT_W}
               y2={yNorm(data.limits.minVoltageV, vMin, vMax)}
               stroke="#38bdf8"
               strokeWidth="1"
@@ -1128,9 +1000,9 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
           )}
           {traces.soc && data.energyStore !== "fuel" && (
             <line
-              x1={padL}
+              x1={CHART_PAD.l}
               y1={yNorm(data.limits.minSocPct, 0, 100)}
-              x2={padL + plotW}
+              x2={CHART_PAD.l + CHART_PLOT_W}
               y2={yNorm(data.limits.minSocPct, 0, 100)}
               stroke="#10b981"
               strokeWidth="1"
@@ -1203,10 +1075,10 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
           )}
 
           {/* Axis labels */}
-          <text x={4} y={padT + 8} className="cs-mission-axis-lbl">
+          <text x={4} y={CHART_PAD.t + 8} className="cs-mission-axis-lbl">
             100%
           </text>
-          <text x={4} y={padT + plotH} className="cs-mission-axis-lbl">
+          <text x={4} y={CHART_PAD.t + plotH} className="cs-mission-axis-lbl">
             0%
           </text>
 
@@ -1214,9 +1086,9 @@ export function CanvasMissionCard({ page, spec, onChangeSpec }: Props) {
           {activeSample && (
             <line
               x1={xOf(activeSample.tS)}
-              y1={padT}
+              y1={CHART_PAD.t}
               x2={xOf(activeSample.tS)}
-              y2={padT + plotH}
+              y2={CHART_PAD.t + plotH}
               stroke="var(--ink-strong, #e2e8f0)"
               strokeWidth="1"
               opacity="0.7"

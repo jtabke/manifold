@@ -4,8 +4,8 @@ import type { CsvData } from "../dataSources";
 import type { CsvVisualization } from "../visualization";
 import { autoScale } from "./linkedScale";
 
-const fmt = (n: number) => String(Number(n.toPrecision(5)));
-const short = (s: string, n = 22) =>
+export const csvFmt = (n: number) => String(Number(n.toPrecision(5)));
+export const csvShort = (s: string, n = 22) =>
   s.length > n ? s.slice(0, n - 1) + "…" : s;
 const left = 64,
   right = 467,
@@ -14,6 +14,115 @@ const left = 64,
   width = right - left,
   height = bottom - top;
 type Chart = ReturnType<typeof csvChart>;
+
+export function csvSeriesSegment(
+  kind: CsvVisualization["kind"],
+  items: readonly { row?: number }[],
+  i: number,
+  x: number,
+  y: number,
+  base: number,
+) {
+  const row = items[i].row;
+  const start = i === 0 || row !== items[i - 1].row! + 1;
+  const end = i === items.length - 1 || row !== items[i + 1].row! - 1;
+  const line = start
+    ? `M${x} ${y}`
+    : kind === "step"
+      ? `H${x}V${y}`
+      : `L${x} ${y}`;
+  const area =
+    kind === "area"
+      ? `${start ? `M${x} ${base}` : ""}L${x} ${y}${end ? `V${base}Z` : ""}`
+      : "";
+  return { line, area, isolated: start && end };
+}
+
+export function csvXTicks({
+  items,
+  kind,
+  xScale,
+  left,
+  slot,
+  width,
+  maxCategoryTicks,
+}: {
+  items: readonly { x: number | string; end?: number }[];
+  kind: CsvVisualization["kind"];
+  xScale?: ReturnType<typeof autoScale>;
+  left: number;
+  slot: number;
+  width: number;
+  maxCategoryTicks: number;
+}) {
+  if (xScale) {
+    return xScale.ticks(5).map((n) => ({
+      at: left + width * xScale.fraction(n),
+      label: csvFmt(n),
+    }));
+  }
+  const count = Math.min(items.length, maxCategoryTicks);
+  if (kind === "bar") {
+    return Array.from({ length: count }, (_, j) => {
+      const i = Math.round(((items.length - 1) * j) / Math.max(1, count - 1));
+      return {
+        at: left + (i + 0.5) * slot,
+        label: csvShort(String(items[i].x), 9),
+      };
+    });
+  }
+  return Array.from({ length: count + 1 }, (_, j) => {
+    const i = Math.round((items.length * j) / count);
+    return {
+      at: left + slot * i,
+      label: csvFmt(
+        i === items.length ? items.at(-1)!.end! : Number(items[i].x),
+      ),
+    };
+  });
+}
+
+export function csvSvgPoint(e: PointerEvent<SVGSVGElement>) {
+  const transform = e.currentTarget.getScreenCTM();
+  if (!transform) return;
+  return new DOMPoint(e.clientX, e.clientY).matrixTransform(
+    transform.inverse(),
+  );
+}
+
+export function csvNearestPointIndex(
+  points: readonly { x: number; y: number }[],
+  x: number,
+  y?: number,
+) {
+  let min = Infinity,
+    best = 0;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i],
+      d = (p.x - x) ** 2 + (y === undefined ? 0 : (p.y - y) ** 2);
+    if (d < min) {
+      min = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+export function csvSliderKeyIndex(key: string, index: number, length: number) {
+  const next =
+    key === "ArrowLeft" || key === "ArrowDown"
+      ? index - 1
+      : key === "ArrowRight" || key === "ArrowUp"
+        ? index + 1
+        : key === "Home"
+          ? 0
+          : key === "End"
+            ? length - 1
+            : undefined;
+  return next === undefined
+    ? undefined
+    : Math.max(0, Math.min(length - 1, next));
+}
 
 // One path per layer keeps all observations accessible, including dense
 // runs. Line and area segments stop at the first missing source row.
@@ -42,47 +151,38 @@ function geometry(chart: Chart) {
     fill: string[] = [],
     dots: string[] = [];
   const radius = items.length > 250 ? 1.6 : 3.1;
-  points.forEach(({ x, y, row }, i) => {
+  points.forEach(({ x, y }, i) => {
     if (bars) {
       const w = slot * (kind === "histogram" ? 0.97 : 0.79);
       if (y !== base) series.push(`M${x - w / 2} ${base}V${y}h${w}V${base}Z`);
       return;
     }
     if (kind !== "scatter") {
-      const start = !i || row !== points[i - 1].row! + 1;
-      const end = i === points.length - 1 || row !== points[i + 1].row! - 1;
-      series.push(
-        start ? `M${x} ${y}` : kind === "step" ? `H${x}V${y}` : `L${x} ${y}`,
+      const { line, area, isolated } = csvSeriesSegment(
+        kind,
+        points,
+        i,
+        x,
+        y,
+        base,
       );
-      if (kind === "area")
-        fill.push(
-          `${start ? "M" + x + " " + base : ""}L${x} ${y}${end ? "V" + base + "Z" : ""}`,
-        );
-      if (items.length > 150 && !(start && end)) return;
+      series.push(line);
+      if (area) fill.push(area);
+      if (items.length > 150 && !isolated) return;
     }
     dots.push(
       `M${x - radius} ${y}a${radius} ${radius} 0 1 0 ${2 * radius} 0a${radius} ${radius} 0 1 0 ${-2 * radius} 0`,
     );
   });
-  const count = Math.min(items.length, 5);
-  const xTicks = xScale
-    ? xScale.ticks(5).map((n) => ({ at: x(n), label: fmt(n) }))
-    : kind === "bar"
-      ? Array.from({ length: count }, (_, j) => {
-          const i = Math.round(
-            ((items.length - 1) * j) / Math.max(1, count - 1),
-          );
-          return { at: points[i].x, label: short(String(items[i].x), 9) };
-        })
-      : Array.from({ length: count + 1 }, (_, j) => {
-          const i = Math.round((items.length * j) / count);
-          return {
-            at: left + slot * i,
-            label: fmt(
-              i === items.length ? items.at(-1)!.end! : Number(items[i].x),
-            ),
-          };
-        });
+  const xTicks = csvXTicks({
+    items,
+    kind,
+    xScale,
+    left,
+    slot,
+    width,
+    maxCategoryTicks: 5,
+  });
   return {
     bars,
     points,
@@ -94,7 +194,7 @@ function geometry(chart: Chart) {
     yTicks: yScale
       .ticks(5)
       .filter((n) => kind !== "histogram" || Number.isInteger(n))
-      .map((n) => ({ at: y(n), label: fmt(n) })),
+      .map((n) => ({ at: y(n), label: csvFmt(n) })),
   };
 }
 
@@ -140,32 +240,19 @@ export function CsvChart({
   );
   const currentMember = Math.max(0, Math.min(member, rows.length - 1));
   const text = histogram
-    ? `[${fmt(Number(item.x))}, ${fmt(item.end!)}${index === items.length - 1 ? "]" : ")"} · ${item.y} records`
+    ? `[${csvFmt(Number(item.x))}, ${csvFmt(item.end!)}${index === items.length - 1 ? "]" : ")"} · ${item.y} records`
     : `Row ${item.row} · ${item.x} → ${item.y}`;
   function nearest(e: PointerEvent<SVGSVGElement>) {
-    const svg = e.currentTarget;
-    const transform = svg.getScreenCTM();
-    if (!transform) return;
-    const { x, y } = new DOMPoint(e.clientX, e.clientY).matrixTransform(
-      transform.inverse(),
-    );
+    const pos = csvSvgPoint(e);
+    if (!pos) return;
+    const { x, y } = pos;
     if (x < left || x > right || y < top || y > bottom) return;
     if (g.bars)
       return Math.min(
         items.length - 1,
         Math.floor(((x - left) / width) * items.length),
       );
-    let min = Infinity,
-      best = 0;
-    for (let i = 0; i < g.points.length; i++) {
-      const p = g.points[i],
-        d = (p.x - x) ** 2 + (p.y - y) ** 2;
-      if (d < min) {
-        min = d;
-        best = i;
-      }
-    }
-    return best;
+    return csvNearestPointIndex(g.points, x, y);
   }
   function inspect(i: number) {
     const row = items[i]?.row;
@@ -215,19 +302,10 @@ export function CsvChart({
             inspect(index);
             return;
           }
-          const next =
-            e.key === "ArrowLeft" || e.key === "ArrowDown"
-              ? index - 1
-              : e.key === "ArrowRight" || e.key === "ArrowUp"
-                ? index + 1
-                : e.key === "Home"
-                  ? 0
-                  : e.key === "End"
-                    ? items.length - 1
-                    : undefined;
+          const next = csvSliderKeyIndex(e.key, index, items.length);
           if (next !== undefined) {
             e.preventDefault();
-            read(Math.min(items.length - 1, Math.max(0, next)));
+            read(next);
           }
         }}
         onPointerMove={(e) => {
@@ -271,7 +349,7 @@ export function CsvChart({
           </text>
         ))}
         <text x={(right + left) / 2} y="228" textAnchor="middle">
-          {short(xLabel, 54)}
+          {csvShort(xLabel, 54)}
           <title>{xLabel}</title>
         </text>
         {g.base >= top && g.base <= bottom && (

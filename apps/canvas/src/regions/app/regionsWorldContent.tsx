@@ -91,6 +91,7 @@ import type { useCanvasTabs } from "./useCanvasTabs";
 import type { useCsvImport } from "./useCsvImport";
 import type { useDatasetStates } from "./useDatasetStates";
 import type { useModels } from "./useModels";
+import type { useRegionsCanvasEvents } from "./useRegionsCanvasEvents";
 import type { useWorkspaceChrome } from "./useWorkspaceChrome";
 import type { createEditBuffers, WorkspaceEdits } from "./workspaceFiles";
 
@@ -489,7 +490,7 @@ export interface RegionsWorldContentProps {
   relatedData: NonNullable<Page["dataRelations"]>;
   dataRelatedIds: Set<string>;
   dataSymbols: Set<string>;
-  dataDrag: { start: Point; end: Point; target?: string } | undefined;
+  dataDrag: ReturnType<typeof useRegionsCanvasEvents>["dataDrag"];
   collapsedData: string[];
   toggleDataset: (id: string) => void;
   chooseData: (selection: DataSelection) => void;
@@ -810,6 +811,29 @@ export function RegionsWorldContent(props: RegionsWorldContentProps) {
     showComparison,
   } = props;
 
+  const sharedSystemProps = {
+    branch: () => {
+      setSystemReference(page.active);
+      try {
+        session.branch();
+        setCompare(true);
+      } catch (error) {
+        setMessage((error as Error).message);
+      }
+    },
+    compare,
+    toggleCompare: () => setCompare(!compare),
+    comparisonContext:
+      systemReference && systemReference !== page.active
+        ? systemReference
+        : page.active === "original"
+          ? comparisonContext
+          : "original",
+    tracePaths: overlay === "dependencies",
+    toggleTrace: () =>
+      setOverlay(overlay === "dependencies" ? "none" : "dependencies"),
+  };
+
   return (
     <div className="er-world">
       <div
@@ -875,16 +899,7 @@ export function RegionsWorldContent(props: RegionsWorldContentProps) {
               setResponse={setSystemResponse}
               pathFocus={systemPath}
               selectPath={setSystemPath}
-              toggleCompare={() => setCompare(!compare)}
-              branch={() => {
-                setSystemReference(page.active);
-                try {
-                  session.branch();
-                  setCompare(true);
-                } catch (error) {
-                  setMessage((error as Error).message);
-                }
-              }}
+              {...sharedSystemProps}
               write={writeSystemInput}
               positions={systemPositions}
               arrange={(next, checkpoint = true, prior = systemPositions) => {
@@ -921,18 +936,6 @@ export function RegionsWorldContent(props: RegionsWorldContentProps) {
                 setModelConnection(source);
               }}
               zoom={zoom}
-              compare={compare}
-              comparisonContext={
-                systemReference && systemReference !== page.active
-                  ? systemReference
-                  : page.active === "original"
-                    ? comparisonContext
-                    : "original"
-              }
-              tracePaths={overlay === "dependencies"}
-              toggleTrace={() =>
-                setOverlay(overlay === "dependencies" ? "none" : "dependencies")
-              }
               requirements={overlay === "requirements"}
               enter={enterSystemModel}
               follow={followSystemQuantity}
@@ -968,34 +971,11 @@ export function RegionsWorldContent(props: RegionsWorldContentProps) {
                 choose={setSystemInput}
                 follow={followSystemQuantity}
                 write={writeSystemInput}
-                branch={() => {
-                  setSystemReference(page.active);
-                  try {
-                    session.branch();
-                    setCompare(true);
-                  } catch (error) {
-                    setMessage((error as Error).message);
-                  }
-                }}
-                compare={compare}
-                toggleCompare={() => setCompare(!compare)}
-                comparisonContext={
-                  systemReference && systemReference !== page.active
-                    ? systemReference
-                    : page.active !== "original"
-                      ? "original"
-                      : comparisonContext
-                }
+                {...sharedSystemProps}
                 enterSource={() => {
                   if (systemAnchor) enterSystemModel(systemAnchor);
                 }}
                 scrub={scrubFor}
-                tracePaths={overlay === "dependencies"}
-                toggleTrace={() =>
-                  setOverlay(
-                    overlay === "dependencies" ? "none" : "dependencies",
-                  )
-                }
                 dismissInvestigation={() => setSystemInvestigating(false)}
               />
             </div>

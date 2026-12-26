@@ -3,13 +3,7 @@ import { ArrowUpRight, Link2, X } from "lucide-react";
 import { display, type Quantity } from "../../notebook/math";
 import type { Artifact, ArtifactFocus } from "../artifacts";
 import { placeDataResult } from "../dataFeedback";
-import type {
-  ConnectionEdit,
-  Page,
-  Point,
-  RegionSession,
-  project,
-} from "../document";
+import type { Page, Point, RegionSession, project } from "../document";
 import {
   canvasScroll as viewportScroll,
   revealCanvasElement,
@@ -23,50 +17,11 @@ import {
 import { CanvasConnectionPopover } from "../renderers/CanvasConnectionPopover";
 import { DatasetReview, type DataSelection } from "../renderers/DatasetViews";
 import type { CanvasFrame } from "../selection";
-
-export type RegionsLinkTarget = {
-  region?: string;
-  artifact?: string;
-  view?: string;
-  symbol?: string;
-  unsupported?: string;
-};
-
-export type RegionsLinkDrag = {
-  source: string;
-  start: Point;
-  end: Point;
-  target?: RegionsLinkTarget;
-};
-
-export type RegionsLinkMenu = {
-  source: string;
-  at: Point;
-  mode: "actions" | "inspect" | "review" | "choose" | "plot";
-  target?: RegionsLinkTarget;
-};
-
-export type RegionsLinkReview = {
-  label: string;
-  edit?: ConnectionEdit;
-  artifact?: Artifact;
-  error?: string;
-};
-
-export type RegionsDataDrag = {
-  start: Point;
-  end: Point;
-  target?: string;
-};
-
-export type RegionsDataReview = {
-  dataset: string;
-  columns: number[];
-  rows: number[];
-  output?: string;
-  at: Point;
-  kind?: DataSelection["kind"];
-};
+import type { LinkMenuState, LinkReview } from "./regionsHelpers";
+import type {
+  DataReviewState,
+  useRegionsCanvasEvents,
+} from "./useRegionsCanvasEvents";
 
 export interface RegionsWorldOverlaysProps {
   width: number;
@@ -82,11 +37,11 @@ export interface RegionsWorldOverlaysProps {
   places: Record<string, Point>;
   contexts: Page["contexts"];
   artifacts: Artifact[];
-  linkDrag: RegionsLinkDrag | undefined;
+  linkDrag: ReturnType<typeof useRegionsCanvasEvents>["linkDrag"];
   linkFrame: CanvasFrame | undefined;
-  linkReview: RegionsLinkReview | undefined;
-  linkMenu: RegionsLinkMenu | undefined;
-  setLinkMenu: Dispatch<SetStateAction<RegionsLinkMenu | undefined>>;
+  linkReview: LinkReview | undefined;
+  linkMenu: LinkMenuState | undefined;
+  setLinkMenu: Dispatch<SetStateAction<LinkMenuState | undefined>>;
   menuChoices: ReturnType<typeof plotChoices>;
   menuSource:
     | ReturnType<ReturnType<typeof project>["statements"]["get"]>
@@ -121,9 +76,9 @@ export interface RegionsWorldOverlaysProps {
   related: Set<string>;
   setSelected: Dispatch<SetStateAction<string | undefined>>;
   setTerm: Dispatch<SetStateAction<string | undefined>>;
-  dataDrag: RegionsDataDrag | undefined;
-  dataReview: RegionsDataReview | undefined;
-  setDataReview: Dispatch<SetStateAction<RegionsDataReview | undefined>>;
+  dataDrag: ReturnType<typeof useRegionsCanvasEvents>["dataDrag"];
+  dataReview: DataReviewState | undefined;
+  setDataReview: Dispatch<SetStateAction<DataReviewState | undefined>>;
   readCanvasFrames: (ids?: ReadonlySet<string>) => CanvasFrame[];
   setAreaSelection: Dispatch<SetStateAction<string | undefined>>;
   setDataSelection: Dispatch<SetStateAction<DataSelection | undefined>>;

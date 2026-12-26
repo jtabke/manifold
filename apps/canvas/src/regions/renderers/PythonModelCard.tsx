@@ -622,10 +622,6 @@ export function PythonModelCard({
             );
           })}
           {(node.dataOutputs ?? []).map((port) => {
-            const ownPanel =
-              allBlocks.find(
-                (b) => b.region === region && b.model === node.model,
-              )?.panel ?? "python-1";
             const ready =
               !!receipt?.dataOutputs?.[port] ||
               (region &&

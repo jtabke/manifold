@@ -66,9 +66,6 @@ function regionBox(
   if (kind === "quantity") {
     return { x: pt.x, y: pt.y, w: 165, h: 42 };
   }
-  if (kind === "constraint") {
-    return { x: pt.x, y: pt.y, w: 210, h: 44 };
-  }
   return { x: pt.x, y: pt.y, w: 210, h: 44 };
 }
 

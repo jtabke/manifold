@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -29,7 +29,11 @@ import { worksheetInputUnit } from "../worksheetInputUnit";
 import { project } from "../worksheetProjection";
 import { InspectorBodeSection } from "./InspectorBodeSection";
 import { InspectorMultiFidelitySection } from "./InspectorMultiFidelitySection";
-import { InspectorRadarSection } from "./InspectorRadarSection";
+import {
+  DOMAIN_TAG,
+  gateSourceRegionId,
+  InspectorRadarSection,
+} from "./InspectorRadarSection";
 import { InspectorUncertaintySection } from "./InspectorUncertaintySection";
 
 type StudyMode =
@@ -48,12 +52,6 @@ type Props = {
   onHoverObject?: (id?: string) => void;
   onFrameObject?: (id: string) => void;
 };
-
-const DOMAIN_TAG = {
-  worksheet: "MATH",
-  geometry: "2D",
-  transient: "ODE",
-} as const;
 
 /** Unified Study Studio Tab inside EngineeringInspectorDock.
  * Runs Pareto Frontier, Monte Carlo Yield & Cpk, Compiled Uncertainty & RBDO,
@@ -123,7 +121,9 @@ export function InspectorStudyTab({
   const [objBMode, setObjBMode] = useState<"min" | "max">("max");
   const [paretoSpanPct, setParetoSpanPct] = useState(50);
   const [paretoBudget, setParetoBudget] = useState(192);
-  const [selectedInputIds, setSelectedInputIds] = useState<string[]>([]);
+  const [selectedInputIds, setSelectedInputIds] = useState<string[] | null>(
+    null,
+  );
   const [paretoState, setParetoState] = useState<{
     data: UnifiedParetoResult | null;
     error: string;
@@ -156,53 +156,48 @@ export function InspectorStudyTab({
     [page.models],
   );
 
-  // Initialize sensible defaults for objectives and inputs
-  useEffect(() => {
-    if (
-      resolvedEquations.length >= 1 &&
-      (!objAId || !resolvedEquations.some((e) => e.id === objAId))
-    ) {
-      setObjAId(resolvedEquations[0].id);
-    }
-    if (
-      resolvedEquations.length >= 2 &&
-      (!objBId ||
-        objBId === objAId ||
-        !resolvedEquations.some((e) => e.id === objBId))
-    ) {
-      const alt = resolvedEquations.find((e) => e.id !== objAId);
-      if (alt) setObjBId(alt.id);
-    }
-  }, [resolvedEquations, objAId, objBId]);
+  const activeObjAId =
+    objAId && resolvedEquations.some((e) => e.id === objAId)
+      ? objAId
+      : (resolvedEquations[0]?.id ?? "");
+  const activeObjBId =
+    objBId &&
+    objBId !== activeObjAId &&
+    resolvedEquations.some((e) => e.id === objBId)
+      ? objBId
+      : (resolvedEquations.find((e) => e.id !== activeObjAId)?.id ?? "");
 
-  useEffect(() => {
-    setSelectedInputIds((prev) => {
-      const valid = prev.filter((id) =>
-        editableInputs.some((i) => i.id === id),
-      );
-      if (valid.length > 0) return valid;
-      const nonCorner = editableInputs.filter((i) => !i.isCornerOverride);
-      const pool = nonCorner.length > 0 ? nonCorner : editableInputs;
-      return pool.slice(0, 4).map((i) => i.id);
-    });
+  const defaultInputIds = useMemo(() => {
+    const nonCorner = editableInputs.filter((i) => !i.isCornerOverride);
+    const pool = nonCorner.length > 0 ? nonCorner : editableInputs;
+    return pool.slice(0, 4).map((i) => i.id);
   }, [editableInputs]);
 
+  const resolveSelectedInputIds = (prev: string[] | null): string[] => {
+    if (prev === null) return defaultInputIds;
+    if (prev.length === 0) return [];
+    const valid = prev.filter((id) => editableInputs.some((i) => i.id === id));
+    return valid.length > 0 ? valid : defaultInputIds;
+  };
+  const activeInputIds = resolveSelectedInputIds(selectedInputIds);
+
   const toggleInput = (id: string) => {
-    setSelectedInputIds((prev) =>
-      prev.includes(id)
-        ? prev.filter((x) => x !== id)
-        : prev.length < 12
-          ? [...prev, id]
-          : prev,
-    );
+    setSelectedInputIds((prev) => {
+      const current = resolveSelectedInputIds(prev);
+      return current.includes(id)
+        ? current.filter((x) => x !== id)
+        : current.length < 12
+          ? [...current, id]
+          : current;
+    });
   };
 
   const runPareto = () => {
     try {
       const frac = Math.max(0.05, Math.min(0.95, paretoSpanPct / 100));
       const activeIds =
-        selectedInputIds.length > 0
-          ? selectedInputIds
+        activeInputIds.length > 0
+          ? activeInputIds
           : editableInputs.slice(0, 4).map((i) => i.id);
       const inputs = activeIds
         .map((id) => editableInputs.find((e) => e.id === id))
@@ -219,8 +214,8 @@ export function InspectorStudyTab({
         pareto: {
           inputs,
           objectives: [
-            { id: objAId, mode: objAMode },
-            { id: objBId, mode: objBMode },
+            { id: activeObjAId, mode: objAMode },
+            { id: activeObjBId, mode: objBMode },
           ],
           budget: paretoBudget,
           includeGeometry,
@@ -411,7 +406,7 @@ export function InspectorStudyTab({
                   <label>
                     Objective X
                     <select
-                      value={objAId}
+                      value={activeObjAId}
                       data-pareto-obj-a=""
                       onChange={(e) => setObjAId(e.target.value)}
                     >
@@ -446,7 +441,7 @@ export function InspectorStudyTab({
                   <label>
                     Objective Y
                     <select
-                      value={objBId}
+                      value={activeObjBId}
                       data-pareto-obj-b=""
                       onChange={(e) => setObjBId(e.target.value)}
                     >
@@ -507,11 +502,11 @@ export function InspectorStudyTab({
                 </div>
 
                 <div className="js-sec-head" style={{ marginTop: 2 }}>
-                  <span>Decision Inputs ({selectedInputIds.length})</span>
+                  <span>Decision Inputs ({activeInputIds.length})</span>
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
                   {editableInputs.slice(0, 10).map((inp) => {
-                    const active = selectedInputIds.includes(inp.id);
+                    const active = activeInputIds.includes(inp.id);
                     return (
                       <button
                         key={inp.id}
@@ -535,10 +530,10 @@ export function InspectorStudyTab({
                   style={{ marginLeft: 0, justifyContent: "center" }}
                   data-run-pareto=""
                   disabled={
-                    !objAId ||
-                    !objBId ||
-                    objAId === objBId ||
-                    selectedInputIds.length === 0
+                    !activeObjAId ||
+                    !activeObjBId ||
+                    activeObjAId === activeObjBId ||
+                    activeInputIds.length === 0
                   }
                   onClick={runPareto}
                 >
@@ -738,9 +733,7 @@ export function InspectorStudyTab({
                       </div>
                       <div className="js-gate-list">
                         {yieldState.data.gates.map((g) => {
-                          const sourceRegionId = g.id.startsWith("ws:")
-                            ? g.id.slice(3).split("@")[0]
-                            : g.id.split(":")[1];
+                          const sourceRegionId = gateSourceRegionId(g.id);
                           return (
                             <div
                               key={g.id}

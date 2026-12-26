@@ -177,7 +177,6 @@ export function CanvasAssistant({
   const cancelledSend = useRef(false);
   const readingHold = useRef(false);
   const requestInput = useRef<HTMLTextAreaElement>(null);
-  const popup = useRef<HTMLDialogElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
   const changingPresentation = useRef(false);
@@ -479,7 +478,6 @@ export function CanvasAssistant({
       <dialog
         open
         hidden={minimized}
-        ref={popup}
         className={`canvas-assistant ${floating ? "is-floating" : "is-embedded"}${readingExpanded ? " is-reading" : ""}`}
         style={floating && !readingExpanded ? windowControls.bounds : undefined}
         aria-label="Canvas assistant Pi · experimental"

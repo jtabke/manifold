@@ -71,8 +71,8 @@ export function InspectorMultiFidelitySection({
 }: Props) {
   const [adapters, setAdapters] = useState<ExternalAdapterSpec[]>([]);
   const [adapterId, setAdapterId] = useState("");
-  const [outputPort, setOutputPort] = useState("");
-  const [objectiveId, setObjectiveId] = useState("");
+  const [outputPortChoice, setOutputPortChoice] = useState("");
+  const [objectiveChoice, setObjectiveChoice] = useState("");
   const [goal, setGoal] = useState<MultiFidelityGoal>("minimize");
   const [maxL2, setMaxL2] = useState(10);
   const [selectedInputIds, setSelectedInputIds] = useState<string[]>([]);
@@ -130,23 +130,15 @@ export function InspectorMultiFidelitySection({
     [selectedAdapter],
   );
 
-  useEffect(() => {
-    if (
-      scalarOutputPorts.length > 0 &&
-      !scalarOutputPorts.some((p) => p.name === outputPort)
-    ) {
-      setOutputPort(scalarOutputPorts[0]!.name);
-    }
-  }, [scalarOutputPorts, outputPort]);
+  const outputPort =
+    scalarOutputPorts.find((p) => p.name === outputPortChoice)?.name ??
+    scalarOutputPorts[0]?.name ??
+    "";
 
-  useEffect(() => {
-    if (
-      resolvedEquations.length > 0 &&
-      !resolvedEquations.some((e) => e.id === objectiveId)
-    ) {
-      setObjectiveId(resolvedEquations[0]!.id);
-    }
-  }, [resolvedEquations, objectiveId]);
+  const objectiveId =
+    resolvedEquations.find((e) => e.id === objectiveChoice)?.id ??
+    resolvedEquations[0]?.id ??
+    "";
 
   const initializedInputsRef = useRef(false);
   useEffect(() => {
@@ -329,7 +321,7 @@ export function InspectorMultiFidelitySection({
             <select
               value={objectiveId}
               data-mf-objective=""
-              onChange={(e) => setObjectiveId(e.target.value)}
+              onChange={(e) => setObjectiveChoice(e.target.value)}
             >
               {resolvedEquations.map((eq) => (
                 <option key={eq.id} value={eq.id}>
@@ -368,7 +360,7 @@ export function InspectorMultiFidelitySection({
             <select
               value={outputPort}
               data-mf-output-port=""
-              onChange={(e) => setOutputPort(e.target.value)}
+              onChange={(e) => setOutputPortChoice(e.target.value)}
             >
               {scalarOutputPorts.map((p) => (
                 <option key={p.name} value={p.name}>

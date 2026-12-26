@@ -777,6 +777,13 @@ function Experiment({
     };
   }, [modalTarget, high, low, goal.mode]);
 
+  const togglePin = () => {
+    const next = { ...view };
+    if (next.pin) delete next.pin;
+    else next.pin = point!.inputs;
+    frame(next);
+  };
+
   const pieActions: PieAction[] = [
     {
       id: "branch",
@@ -816,23 +823,14 @@ function Experiment({
       icon: <Pin size={14} />,
       active: !!view.pin,
       disabled: !point && !view.pin,
-      run: () => {
-        const next = { ...view };
-        if (next.pin) delete next.pin;
-        else next.pin = point!.inputs;
-        frame(next);
-      },
+      run: togglePin,
     },
     {
       id: "ask",
       label: "Ask why",
       icon: <Sparkles size={14} />,
-      disabled: !(actions?.ask && region),
-      run: () =>
-        actions?.ask?.(
-          region!,
-          `Inspect "${problem.name}" (current ${goal.name}: ${score == null ? "unresolved" : fmt(score) + " " + goal.unit}${limit !== undefined ? `, target ${direction === 1 ? "≥" : "≤"} ${fmt(limit)} ${goal.unit}` : ""}). What assumptions or constraints are limiting this design, and what branches should we test next?`,
-        ),
+      disabled: !canAsk,
+      run: () => cmdRef.current.askWhy?.(),
     },
   ];
 
@@ -1594,12 +1592,7 @@ function Experiment({
           title="Pin solved position"
           aria-pressed={!!view.pin}
           disabled={!point && !view.pin}
-          onClick={() => {
-            const next = { ...view };
-            if (next.pin) delete next.pin;
-            else next.pin = point!.inputs;
-            frame(next);
-          }}
+          onClick={togglePin}
         >
           <Pin size={14} />
         </button>

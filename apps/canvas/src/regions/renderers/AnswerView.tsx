@@ -215,10 +215,7 @@ export function AnswerView({ page, answer, onKeep, onShowRow, onAsk }: Props) {
   const { rows } = saved;
   const matters = rows.filter((r) => r.matters).sort((a, b) => a.room - b.room);
   const rest = rows.filter((r) => !r.matters);
-  const slider = (
-    row: AnswerRange,
-    extra: { tone?: "estimate"; children?: ReactNode } = {},
-  ) => (
+  const slider = (row: AnswerRange, extra: { children?: ReactNode } = {}) => (
     <Slider
       key={row.region}
       row={row}
@@ -678,7 +675,6 @@ function Assumption({
   onAsk,
 }: {
   row: AnswerAssumption;
-  sentence?: string;
   onAsk?: (question: string) => void;
 }) {
   return (

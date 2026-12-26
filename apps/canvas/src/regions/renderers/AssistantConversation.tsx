@@ -96,15 +96,15 @@ function ProposalReview({
       ...change,
       kind: "Drawing",
     })),
-    ...(proposal.diff.canvas.investigations ?? []).map((change) => ({
+    ...proposal.diff.canvas.investigations.map((change) => ({
       ...change,
       kind: "Investigation",
     })),
-    ...(proposal.diff.canvas.indexedBindings ?? []).map((change) => ({
+    ...proposal.diff.canvas.indexedBindings.map((change) => ({
       ...change,
       kind: "Live CSV quantity",
     })),
-    ...(proposal.diff.canvas.indexedViews ?? []).map((change) => ({
+    ...proposal.diff.canvas.indexedViews.map((change) => ({
       ...change,
       kind:
         change.before?.links || change.after?.links
@@ -113,7 +113,7 @@ function ProposalReview({
             ? "Indexed CSV analysis and view"
             : "Indexed CSV view",
     })),
-    ...(proposal.diff.canvas.csvViews ?? []).map((change) => ({
+    ...proposal.diff.canvas.csvViews.map((change) => ({
       ...change,
       kind: "CSV view",
     })),
@@ -121,7 +121,7 @@ function ProposalReview({
       ...change,
       kind: "Plot",
     })),
-    ...(proposal.diff.canvas.worksheetModels ?? []).map((change) => ({
+    ...proposal.diff.canvas.worksheetModels.map((change) => ({
       ...change,
       kind: "Worksheet model",
     })),

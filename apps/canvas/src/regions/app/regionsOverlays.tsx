@@ -8,6 +8,7 @@ import {
 } from "react";
 import { ArrowUpRight, X } from "lucide-react";
 import { display, type Quantity } from "../../notebook/math";
+import type { Artifact } from "../artifacts";
 import { buildDefaultCrossoverSpec } from "../architectureTrade";
 import type { ModelSource } from "../authoredModels";
 import { setCalculationGroup } from "../calculationGroup";
@@ -48,6 +49,7 @@ import {
 } from "../interaction/commands";
 import type { LiveRequest } from "../liveDesign";
 import type { liveDesignSource } from "../liveDesignSource";
+import type { LivePanel, LiveView } from "../liveView";
 import { buildDefaultMissionSpec } from "../missionProfile";
 import type { NestedModel } from "../models";
 import { buildDefaultBlueprintSpec } from "../parametricBlueprint";
@@ -451,7 +453,7 @@ export interface RegionsOverlaysProps {
   variation: unknown;
   explicit: boolean;
   exploration: Exploration | undefined;
-  pointControls: unknown;
+  pointControls: Artifact | false | undefined;
   explorationAnchor: Element | undefined;
   gestureActive: boolean;
   acceptExploration: () => void;
@@ -789,6 +791,78 @@ export function RegionsOverlays({
   shortcutsOpen,
   setShortcutsOpen,
 }: RegionsOverlaysProps) {
+  const hasCsvDataset = page.regions.some((r) => !!r.data);
+
+  const tidyCanvas = (options?: { fit?: boolean; summary?: string }) => {
+    const res = session.tidyCanvas();
+    setMessage(
+      res.movedCount > 0
+        ? `Tidied ${res.movedCount} ${options?.summary ?? "canvas items into non-overlapping zones."}`
+        : "Canvas zones are already tidy.",
+    );
+    if (options?.fit) {
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => fitAllRef.current()),
+      );
+    }
+  };
+
+  const placeLiveView = (
+    view: Omit<LiveView, "columns" | "panels"> & {
+      panel: (id: string) => LivePanel;
+    },
+    at: Point,
+    successMessage: string,
+  ) => {
+    try {
+      const id = session.createLiveView(
+        {
+          title: view.title,
+          width: view.width,
+          height: view.height,
+          columns: 1,
+          panels: [view.panel(`panel-${crypto.randomUUID()}`)],
+        },
+        at,
+        hierarchy.scope,
+      );
+      setSelected(id);
+      setMessage(successMessage);
+    } catch (err) {
+      setMessage((err as Error).message);
+    }
+  };
+
+  const placeSynthesizer = (options: {
+    at: Point;
+    height: number;
+    panelTitle: string;
+    message: string;
+  }) => {
+    const spec = buildDefaultSynthesizerSpec(page);
+    if (!spec) {
+      setMessage(
+        "Import a CSV hardware catalog whose column names match worksheet inputs first.",
+      );
+      return;
+    }
+    placeLiveView(
+      {
+        title: "Discrete BOM Synthesizer",
+        width: 600,
+        height: options.height,
+        panel: (id) => ({
+          id,
+          title: options.panelTitle,
+          kind: "synthesizer",
+          synthesizer: spec,
+        }),
+      },
+      options.at,
+      options.message,
+    );
+  };
+
   return (
     <>
       {spatial.error && (
@@ -801,10 +875,7 @@ export function RegionsOverlays({
         explicit &&
         exploration &&
         working !== page &&
-        !(
-          pointControls &&
-          (pointControls as { input?: string }).input === exploration.input
-        ) && (
+        !(pointControls && pointControls.input === exploration.input) && (
           <InlineExploration
             proposal={exploration}
             accepted={accepted}
@@ -819,10 +890,7 @@ export function RegionsOverlays({
       {!exploration &&
         lastEdit?.page === page &&
         !lastEdit.anchor?.closest(".nm-object[data-instrument]") &&
-        !(
-          pointControls &&
-          (pointControls as { input?: string }).input === lastEdit.input
-        ) && (
+        !(pointControls && pointControls.input === lastEdit.input) && (
           <InlineRecovery
             anchor={lastEdit.anchor}
             input={lastEdit.input}
@@ -947,17 +1015,8 @@ export function RegionsOverlays({
             onOpenDsl: () => openInspectorTab("dsl"),
             onOpenStudy: () => openInspectorTab("study"),
             onOpenCompute: () => openInspectorTab("compute"),
-            onTidyCanvas: () => {
-              const res = session.tidyCanvas();
-              setMessage(
-                res.movedCount > 0
-                  ? `Tidied ${res.movedCount} items into clean zones.`
-                  : "Canvas zones are already tidy.",
-              );
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() => fitAllRef.current()),
-              );
-            },
+            onTidyCanvas: () =>
+              tidyCanvas({ fit: true, summary: "items into clean zones." }),
             onToggleReview: () => setReviewMode((v) => !v),
             onSwitchScenario: (id) => switchScenario(id),
             reviewMode,
@@ -1112,39 +1171,17 @@ export function RegionsOverlays({
               }
             }}
             onAddSynthesizer={
-              page.regions.some((r) => !!r.data)
-                ? () => {
-                    const spec = buildDefaultSynthesizerSpec(page);
-                    if (!spec) {
-                      setMessage(
-                        "Import a CSV hardware catalog whose column names match worksheet inputs first.",
-                      );
-                      return;
-                    }
-                    const id = session.createLiveView(
-                      {
-                        title: "Discrete BOM Synthesizer",
-                        width: 600,
-                        height: 445,
-                        columns: 1,
-                        panels: [
-                          {
-                            id: `panel-${crypto.randomUUID()}`,
-                            title: "Pareto BOM Frontier",
-                            kind: "synthesizer",
-                            synthesizer: spec,
-                          },
-                        ],
-                      },
-                      canvasPoint(
+              hasCsvDataset
+                ? () =>
+                    placeSynthesizer({
+                      at: canvasPoint(
                         window.innerWidth / 2,
                         window.innerHeight / 2,
                       ),
-                      hierarchy.scope,
-                    );
-                    setSelected(id);
-                    setMessage("Placed Discrete BOM Synthesizer.");
-                  }
+                      height: 445,
+                      panelTitle: "Pareto BOM Frontier",
+                      message: "Placed Discrete BOM Synthesizer.",
+                    })
                 : undefined
             }
             onHoverObject={setInspectorFocusId}
@@ -1240,7 +1277,7 @@ export function RegionsOverlays({
             initialQuery={addPalette.query}
             onClose={() => setAddPalette((p) => ({ ...p, open: false }))}
             onImportCsv={() => csvFile.current?.click()}
-            hasCsvDataset={page.regions.some((r) => !!r.data)}
+            hasCsvDataset={hasCsvDataset}
             onCreateCsvCurve={() => {
               const ds = page.regions.find((r) => !!r.data);
               if (!ds?.data) {
@@ -1329,71 +1366,33 @@ export function RegionsOverlays({
               }
             }}
             onAddDesignSpace={() => dropQuickDesignSpace()}
-            onAddBlueprint={() => {
-              try {
-                const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
-                const id = session.createLiveView(
-                  {
-                    title: "Parametric 2D Blueprint",
-                    width: 580,
-                    height: 390,
-                    columns: 1,
-                    panels: [
-                      {
-                        id: `panel-${crypto.randomUUID()}`,
-                        title: "Top-Down CAD Envelope",
-                        kind: "blueprint",
-                        blueprint: buildDefaultBlueprintSpec(page),
-                      },
-                    ],
-                  },
-                  pt,
-                  hierarchy.scope,
-                );
-                setSelected(id);
-                setMessage("Placed live Parametric 2D Blueprint.");
-              } catch (err) {
-                setMessage((err as Error).message);
-              }
-            }}
+            onAddBlueprint={() =>
+              placeLiveView(
+                {
+                  title: "Parametric 2D Blueprint",
+                  width: 580,
+                  height: 390,
+                  panel: (id) => ({
+                    id,
+                    title: "Top-Down CAD Envelope",
+                    kind: "blueprint",
+                    blueprint: buildDefaultBlueprintSpec(page),
+                  }),
+                },
+                canvasPoint(addPalette.at.x, addPalette.at.y),
+                "Placed live Parametric 2D Blueprint.",
+              )
+            }
             onAddSynthesizer={
-              page.regions.some((r) => !!r.data)
-                ? () => {
-                    try {
-                      const spec = buildDefaultSynthesizerSpec(page);
-                      if (!spec) {
-                        setMessage(
-                          "Import a CSV hardware catalog whose column names match worksheet inputs first.",
-                        );
-                        return;
-                      }
-                      const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
-                      const id = session.createLiveView(
-                        {
-                          title: "Discrete BOM Synthesizer",
-                          width: 600,
-                          height: 440,
-                          columns: 1,
-                          panels: [
-                            {
-                              id: `panel-${crypto.randomUUID()}`,
-                              title: "Catalog × Continuous Sizing Frontier",
-                              kind: "synthesizer",
-                              synthesizer: spec,
-                            },
-                          ],
-                        },
-                        pt,
-                        hierarchy.scope,
-                      );
-                      setSelected(id);
-                      setMessage(
+              hasCsvDataset
+                ? () =>
+                    placeSynthesizer({
+                      at: canvasPoint(addPalette.at.x, addPalette.at.y),
+                      height: 440,
+                      panelTitle: "Catalog × Continuous Sizing Frontier",
+                      message:
                         "Placed Discrete BOM Synthesizer — click any Pareto BOM to preview or commit.",
-                      );
-                    } catch (err) {
-                      setMessage((err as Error).message);
-                    }
-                  }
+                    })
                 : undefined
             }
             onAddMatrix={() => {
@@ -1402,36 +1401,26 @@ export function RegionsOverlays({
                 setMessage("Save a study first to build a Decision Matrix.");
                 return;
               }
-              try {
-                const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
-                const id = session.createLiveView(
-                  {
-                    title: "Executive Decision Matrix",
-                    width: 780,
-                    height: 440,
-                    columns: 1,
-                    panels: [
-                      {
-                        id: `panel-${crypto.randomUUID()}`,
-                        title: "All Candidate Architectures",
-                        kind: "matrix",
-                        matrix: {
-                          problemId: firstProb,
-                          includeStudies: true,
-                          includeVariants: true,
-                          includeCatalog: true,
-                        },
-                      },
-                    ],
-                  },
-                  pt,
-                  hierarchy.scope,
-                );
-                setSelected(id);
-                setMessage("Placed live Executive Decision Matrix.");
-              } catch (err) {
-                setMessage((err as Error).message);
-              }
+              placeLiveView(
+                {
+                  title: "Executive Decision Matrix",
+                  width: 780,
+                  height: 440,
+                  panel: (id) => ({
+                    id,
+                    title: "All Candidate Architectures",
+                    kind: "matrix",
+                    matrix: {
+                      problemId: firstProb,
+                      includeStudies: true,
+                      includeVariants: true,
+                      includeCatalog: true,
+                    },
+                  }),
+                },
+                canvasPoint(addPalette.at.x, addPalette.at.y),
+                "Placed live Executive Decision Matrix.",
+              );
             }}
             onAddCrossover={() => {
               const spec = buildDefaultCrossoverSpec(page);
@@ -1441,67 +1430,40 @@ export function RegionsOverlays({
                 );
                 return;
               }
-              try {
-                const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
-                const id = session.createLiveView(
-                  {
+              placeLiveView(
+                {
+                  title: "Architecture Crossover",
+                  width: 630,
+                  height: 410,
+                  panel: (id) => ({
+                    id,
                     title: "Architecture Crossover",
-                    width: 630,
-                    height: 410,
-                    columns: 1,
-                    panels: [
-                      {
-                        id: `panel-${crypto.randomUUID()}`,
-                        title: "Architecture Crossover",
-                        kind: "crossover",
-                        crossover: spec,
-                      },
-                    ],
-                  },
-                  pt,
-                  hierarchy.scope,
-                );
-                setSelected(id);
-                setMessage("Placed live multi-architecture crossover curve.");
-              } catch (err) {
-                setMessage((err as Error).message);
-              }
-            }}
-            onAddMission={() => {
-              try {
-                const pt = canvasPoint(addPalette.at.x, addPalette.at.y);
-                const id = session.createLiveView(
-                  {
-                    title: "Chained Mission Profile",
-                    width: 860,
-                    height: 455,
-                    columns: 1,
-                    panels: [
-                      {
-                        id: `panel-${crypto.randomUUID()}`,
-                        title: "Multi-Segment Transient Physics",
-                        kind: "mission",
-                        mission: buildDefaultMissionSpec(page),
-                      },
-                    ],
-                  },
-                  pt,
-                  hierarchy.scope,
-                );
-                setSelected(id);
-                setMessage("Placed live Chained Mission Timeline.");
-              } catch (err) {
-                setMessage((err as Error).message);
-              }
-            }}
-            onTidyCanvas={() => {
-              const res = session.tidyCanvas();
-              setMessage(
-                res.movedCount > 0
-                  ? `Tidied ${res.movedCount} canvas items into non-overlapping zones.`
-                  : "Canvas zones are already tidy.",
+                    kind: "crossover",
+                    crossover: spec,
+                  }),
+                },
+                canvasPoint(addPalette.at.x, addPalette.at.y),
+                "Placed live multi-architecture crossover curve.",
               );
             }}
+            onAddMission={() =>
+              placeLiveView(
+                {
+                  title: "Chained Mission Profile",
+                  width: 860,
+                  height: 455,
+                  panel: (id) => ({
+                    id,
+                    title: "Multi-Segment Transient Physics",
+                    kind: "mission",
+                    mission: buildDefaultMissionSpec(page),
+                  }),
+                },
+                canvasPoint(addPalette.at.x, addPalette.at.y),
+                "Placed live Chained Mission Timeline.",
+              )
+            }
+            onTidyCanvas={() => tidyCanvas()}
             onExportBrief={downloadDesignBrief}
           />
         </Suspense>

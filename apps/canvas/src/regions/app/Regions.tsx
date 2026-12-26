@@ -794,11 +794,7 @@ export default function Regions({
     (resume?.system?.open ?? false) &&
     !resume?.scope &&
     (page.models?.length || 0) > 1;
-  const [zoom, setZoom] = useState(
-    initialSystem && !resume?.system
-      ? fitSystemZoom()
-      : resume?.camera.zoom || 1,
-  );
+  const [zoom, setZoom] = useState(resume?.camera.zoom || 1);
   const [legacyTitle] = useState(() => {
     try {
       const saved = localStorage.getItem(
@@ -1669,23 +1665,32 @@ export default function Regions({
     setMessage("");
     skipBlur.current = false;
   };
-  const writingPoint = () => {
-    const at = {
-      x: viewportScroll(canvas.current).x / zoom + 110,
-      y: viewportScroll(canvas.current).y / zoom + 110,
-    };
+  /** Place a box of `(width, height)` at `point` or viewport origin, shifting down past overlapping frames. */
+  const placeBelowFrames = (
+    width: number,
+    height: number,
+    gap: number,
+    point?: Point,
+  ): Point => {
+    const at = point
+      ? { ...point }
+      : {
+          x: viewportScroll(canvas.current).x / zoom + 110,
+          y: viewportScroll(canvas.current).y / zoom + 110,
+        };
     // Find room below existing work. Explicit pointer placement stays freeform.
     for (const frame of readCanvasFrames().sort((a, b) => a.y - b.y)) {
       if (
         at.x < frame.x + frame.width &&
-        at.x + 460 > frame.x &&
+        at.x + width > frame.x &&
         at.y < frame.y + frame.height &&
-        at.y + 70 > frame.y
+        at.y + height > frame.y
       )
-        at.y = frame.y + frame.height + 28;
+        at.y = frame.y + frame.height + gap;
     }
     return at;
   };
+  const writingPoint = () => placeBelowFrames(460, 70, 28);
   const fresh = (at?: Point, text = "") => {
     if (dashboard) tabViews.openWorksheet();
     if (systemActive) closeSystem();
@@ -1998,10 +2003,7 @@ export default function Regions({
     pinnedResults,
     cameras: hierarchy.cameras,
     history: hierarchy.history,
-    initial:
-      resume && initialSystem && !resume.system
-        ? { ...resume, camera: { x: 0, y: 0, zoom } }
-        : resume,
+    initial: resume,
     system: {
       open: systemOpen,
       input: systemInput,
@@ -2346,21 +2348,7 @@ export default function Regions({
       }
       return !editing || commit();
     },
-    position: (point) => {
-      const at = point || {
-        x: viewportScroll(canvas.current).x / zoom + 110,
-        y: viewportScroll(canvas.current).y / zoom + 110,
-      };
-      for (const f of readCanvasFrames().sort((a, b) => a.y - b.y))
-        if (
-          at.x < f.x + f.width &&
-          at.x + 540 > f.x &&
-          at.y < f.y + f.height &&
-          at.y + 360 > f.y
-        )
-          at.y = f.y + f.height + 50;
-      return at;
-    },
+    position: (point) => placeBelowFrames(540, 360, 50, point),
     reveal: (id) => {
       setSelected(id);
       setPalette(undefined);

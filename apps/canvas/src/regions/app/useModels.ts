@@ -12,6 +12,7 @@ import { positions, type Page, type Point } from "../document";
 import type { Artifact } from "../artifacts";
 import type { CanvasTool, Camera } from "../canvasScene";
 import { frameBounds, type CanvasFrame } from "../selection";
+import { canvasSelectorFor } from "./useCanvasOverlaps";
 export function useModels(o: {
   page: Page;
   artifacts: Artifact[];
@@ -63,9 +64,7 @@ export function useModels(o: {
         if (object) {
           o.select(object);
           revealCanvasElement(
-            o.canvas.current?.querySelector(
-              `[data-region-id="${object}"],[data-model-id="${object}"],[data-plot-id="${object}"],[data-data-relation-id="${object}"],[data-view-id="${object}"]`,
-            ),
+            o.canvas.current?.querySelector(canvasSelectorFor(object)),
             { block: "center", inline: "center" },
           );
           setTransitioning(false);

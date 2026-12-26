@@ -1,6 +1,15 @@
 import { useMemo, useState, type PointerEvent } from "react";
 import { csvStudySeries, csvStudyTitle, type CsvStudyView } from "../csvStudy";
 import { numericCell, readCsv, type CsvData } from "../dataSources";
+import {
+  csvFmt,
+  csvNearestPointIndex,
+  csvSeriesSegment,
+  csvShort,
+  csvSliderKeyIndex,
+  csvSvgPoint,
+  csvXTicks,
+} from "./CsvChart";
 import { autoScale } from "./linkedScale";
 
 const left = 52,
@@ -9,7 +18,6 @@ const left = 52,
   bottom = 168,
   width = right - left,
   height = bottom - top;
-const format = (n: number) => String(Number(n.toPrecision(5)));
 const color = (layer: number) =>
   ["var(--canvas-accent)", "#42b9a9", "#e1a252", "#719fe2"][layer] ??
   `hsl(${layer * 137.5},65%,60%)`;
@@ -86,20 +94,10 @@ function geometry(data: CsvData, view: CsvStudyView) {
       const row = item.row!;
       const px = bars ? left + slot * (i + 0.5) : x(Number(item.x));
       const py = y(item.y);
-      const first = i === 0 || row !== chart.items[i - 1].row! + 1;
-      const last =
-        i === chart.items.length - 1 || row !== chart.items[i + 1].row! - 1;
       if (!bars && kind !== "scatter") {
-        line += first
-          ? `M${px} ${py}`
-          : kind === "step"
-            ? `H${px}V${py}`
-            : `L${px} ${py}`;
-        if (kind === "area")
-          area +=
-            (first ? `M${px} ${base}` : "") +
-            `L${px} ${py}` +
-            (last ? `V${base}Z` : "");
+        const seg = csvSeriesSegment(kind, chart.items, i, px, py, base);
+        line += seg.line;
+        area += seg.area;
       }
       const hue = hues?.fraction(row),
         size = sizes?.fraction(row);
@@ -115,8 +113,8 @@ function geometry(data: CsvData, view: CsvStudyView) {
             : 3.5
           : Math.sqrt(4 + 77 * size);
       const label = members
-        ? `[${format(Number(item.x))}, ${format(item.end!)}${i === items.length - 1 ? "]" : ")"} · ${item.y} rows`
-        : `Row ${row} · ${typeof item.x === "number" ? format(item.x) : item.x.slice(0, 80)} → ${format(item.y)} ${chart.yLabel}`;
+        ? `[${csvFmt(Number(item.x))}, ${csvFmt(item.end!)}${i === items.length - 1 ? "]" : ")"} · ${item.y} rows`
+        : `Row ${row} · ${typeof item.x === "number" ? csvFmt(item.x) : item.x.slice(0, 80)} → ${csvFmt(item.y)} ${chart.yLabel}`;
       points.push({
         x: px,
         y: py,
@@ -129,29 +127,15 @@ function geometry(data: CsvData, view: CsvStudyView) {
     });
     return { label: chart.yLabel, line, area, skipped: chart.skipped };
   });
-  const count = Math.min(items.length, 4);
-  const xTicks = xs
-    ? xs.ticks(5).map((n) => ({ at: x(n), text: format(n) }))
-    : kind === "bar"
-      ? Array.from({ length: count }, (_, j) => {
-          const i = Math.round(
-              (j * (items.length - 1)) / Math.max(1, count - 1),
-            ),
-            label = String(items[i].x);
-          return {
-            at: points[i].x,
-            text: label.length > 9 ? label.slice(0, 8) + "…" : label,
-          };
-        })
-      : Array.from({ length: count + 1 }, (_, j) => {
-          const i = Math.round((j * items.length) / count);
-          return {
-            at: left + i * slot,
-            text: format(
-              i === items.length ? items.at(-1)!.end! : Number(items[i].x),
-            ),
-          };
-        });
+  const xTicks = csvXTicks({
+    items,
+    kind,
+    xScale: xs,
+    left,
+    slot,
+    width,
+    maxCategoryTicks: 4,
+  });
   return {
     points,
     layers,
@@ -249,25 +233,17 @@ export function CsvStudyChart({ data, view, selected, select, notes }: Props) {
   const readout =
     note === undefined ? point.label : point.label + " · " + notes.get(note);
   function hit(e: PointerEvent<SVGSVGElement>) {
-    const matrix = e.currentTarget.getScreenCTM();
-    if (!matrix) return;
-    const pos = new DOMPoint(e.clientX, e.clientY).matrixTransform(
-      matrix.inverse(),
-    );
+    const pos = csvSvgPoint(e);
+    if (!pos) return;
     const x = Math.max(left, Math.min(right, pos.x));
-    let nearest = 0,
-      best = Infinity;
-    g.points.forEach((p, i) => {
-      const distance = (x - p.x) ** 2 + (g.bars ? 0 : (pos.y - p.y) ** 2);
-      if (distance < best) {
-        best = distance;
-        nearest = i;
-      }
-    });
+    const nearest = csvNearestPointIndex(
+      g.points,
+      x,
+      g.bars ? undefined : pos.y,
+    );
     setCursor(nearest);
     return { x, nearest };
   }
-  const key = (i: number) => Math.max(0, Math.min(g.points.length - 1, i));
   const range = (a: number, b: number) =>
     g.points
       .filter((p) => p.x >= Math.min(a, b) && p.x <= Math.max(a, b))
@@ -300,26 +276,16 @@ export function CsvStudyChart({ data, view, selected, select, notes }: Props) {
         aria-valuetext={readout}
         tabIndex={0}
         onKeyDown={(e) => {
-          const delta =
-            e.key === "ArrowLeft" || e.key === "ArrowDown"
-              ? -1
-              : e.key === "ArrowUp" || e.key === "ArrowRight"
-                ? 1
-                : 0;
-          if (delta || e.key === "Home" || e.key === "End")
-            setCursor(
-              key(
-                delta
-                  ? index + delta
-                  : e.key === "End"
-                    ? g.points.length - 1
-                    : 0,
-              ),
-            );
-          else if (e.key === "Enter" || e.key === " ")
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
             select(point.rows, e.shiftKey || e.ctrlKey || e.metaKey);
-          else return;
-          e.preventDefault();
+            return;
+          }
+          const next = csvSliderKeyIndex(e.key, index, g.points.length);
+          if (next !== undefined) {
+            e.preventDefault();
+            setCursor(next);
+          }
         }}
         onFocus={() => hover(true)}
         onBlur={() => hover(false)}
@@ -363,11 +329,11 @@ export function CsvStudyChart({ data, view, selected, select, notes }: Props) {
               stroke="var(--canvas-border)"
             />
             <text x={left - 6} y={g.y(v) + 4} textAnchor="end">
-              {format(v)}
+              {csvFmt(v)}
             </text>
           </g>
         ))}
-        {g.xTicks.map(({ at, text }, i) => (
+        {g.xTicks.map(({ at, label }, i) => (
           <text
             key={i}
             x={at}
@@ -376,11 +342,11 @@ export function CsvStudyChart({ data, view, selected, select, notes }: Props) {
               at > right - 20 ? "end" : at < left + 20 ? "start" : "middle"
             }
           >
-            {text}
+            {label}
           </text>
         ))}
         <text x={(left + right) / 2} y={204} textAnchor="middle">
-          {g.xLabel.length > 52 ? g.xLabel.slice(0, 51) + "…" : g.xLabel}
+          {csvShort(g.xLabel, 52)}
           <title>{g.xLabel}</title>
         </text>
         {g.layers.map(({ line, area }, i) => (
@@ -419,18 +385,18 @@ export function CsvStudyChart({ data, view, selected, select, notes }: Props) {
       </svg>
       {g.hues && (
         <div className="cs-mapping">
-          {g.hues.label} · {format(g.hues.low)}{" "}
+          {g.hues.label} · {csvFmt(g.hues.low)}{" "}
           <i
             style={{
               background: `linear-gradient(to right,${ramp(0)},${ramp(0.5)},${ramp(1)})`,
             }}
           />
-          {format(g.hues.high)}
+          {csvFmt(g.hues.high)}
         </div>
       )}
       {g.sizes && (
         <div className="cs-mapping">
-          {g.sizes.label} · {format(g.sizes.low)} ● → ⬤ {format(g.sizes.high)}
+          {g.sizes.label} · {csvFmt(g.sizes.low)} ● → ⬤ {csvFmt(g.sizes.high)}
         </div>
       )}
       <div className="cs-readout" title={readout}>

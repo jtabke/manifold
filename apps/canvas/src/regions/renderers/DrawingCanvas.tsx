@@ -86,6 +86,13 @@ import { CanvasCommandMenu } from "./CanvasCommandMenu";
 import { DrawingScaleControls } from "./DrawingScaleControls";
 import { defaultDrawingScale, snapDrawingPoint } from "../drawingScale";
 import { DrawingAreaGrid, DrawingDimensions } from "./DrawingDimensions";
+
+const ARROW_DIRECTIONS: Record<string, Point> = {
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+};
 type Tool = "select" | "lasso" | "eraser" | DrawingKind;
 type DrawingPointer = ReactPointerEvent<SVGSVGElement>;
 type Geometry = ReturnType<typeof drawingGeometry>;
@@ -457,13 +464,7 @@ function useDrawingCanvas(
       return;
     }
     if (e.altKey) return;
-    const direction: Record<string, Point> = {
-      ArrowLeft: { x: -1, y: 0 },
-      ArrowRight: { x: 1, y: 0 },
-      ArrowUp: { x: 0, y: -1 },
-      ArrowDown: { x: 0, y: 1 },
-    };
-    const delta = direction[e.key];
+    const delta = ARROW_DIRECTIONS[e.key];
     if (!delta && e.key !== "Enter" && e.key !== " ") return;
     e.preventDefault();
     e.stopPropagation();
@@ -483,8 +484,6 @@ function useDrawingCanvas(
   keyHandlerRef.current = (e: KeyboardEvent) => {
     if (isCanvasControlEvent(e)) return;
     const target = e.target as Element;
-    if (target.closest("[data-curve-point]") && e.key.startsWith("Arrow"))
-      return;
     if (
       !visible ||
       hand ||
@@ -1501,13 +1500,7 @@ export const DrawingCanvas = memo(function DrawingCanvas({
                                   ?.focus();
                                 return;
                               }
-                              const delta: Record<string, Point> = {
-                                ArrowLeft: { x: -1, y: 0 },
-                                ArrowRight: { x: 1, y: 0 },
-                                ArrowUp: { x: 0, y: -1 },
-                                ArrowDown: { x: 0, y: 1 },
-                              };
-                              const step = delta[e.key];
+                              const step = ARROW_DIRECTIONS[e.key];
                               if (!step) return;
                               e.preventDefault();
                               e.stopPropagation();

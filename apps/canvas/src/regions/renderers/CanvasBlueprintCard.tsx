@@ -1,9 +1,11 @@
-import { useContext, useMemo, useRef, useState } from "react";
+import { useContext, useId, useMemo, useRef, useState } from "react";
 import { Zap } from "lucide-react";
 import type { Page } from "../document";
 import {
   evaluateBlueprint,
+  type BlueprintCheck,
   type BlueprintSpec,
+  type EvaluatedParametricShape,
   type ParametricDragProp,
 } from "../parametricBlueprint";
 import { SearchActions } from "./CanvasSearch";
@@ -14,6 +16,197 @@ type Props = {
   onChangeSpec?: (next: BlueprintSpec) => void;
 };
 
+function BlueprintStatusPills({
+  liveTrialSource,
+  showGhost,
+}: {
+  liveTrialSource?: string;
+  showGhost: boolean;
+}) {
+  return (
+    <>
+      {liveTrialSource && (
+        <span
+          className="cs-live-trial-pill"
+          data-live-trial=""
+          title={`Previewing live probe from ${liveTrialSource}`}
+        >
+          ● Live trial
+        </span>
+      )}
+      {showGhost && (
+        <span
+          className="cs-ghost-pill"
+          data-baseline-ghost=""
+          title="Dashed outline shows Baseline scenario geometry"
+        >
+          ◌ Ghost: Baseline
+        </span>
+      )}
+    </>
+  );
+}
+
+function BlueprintGridBackdrop({
+  patternId,
+  width,
+  height,
+  cx,
+  cy,
+  gridStep,
+}: {
+  patternId: string;
+  width: number;
+  height: number;
+  cx: number;
+  cy: number;
+  gridStep: number;
+}) {
+  return (
+    <>
+      <defs>
+        <pattern
+          id={patternId}
+          width={gridStep}
+          height={gridStep}
+          patternUnits="userSpaceOnUse"
+        >
+          <path
+            d={`M ${gridStep} 0 L 0 0 0 ${gridStep}`}
+            fill="none"
+            stroke="rgba(56, 189, 248, 0.08)"
+            strokeWidth="0.8"
+          />
+        </pattern>
+      </defs>
+      <rect
+        x="0"
+        y="0"
+        width={width}
+        height={height}
+        fill={`url(#${patternId})`}
+        rx="6"
+      />
+      {/* Centerlines */}
+      <line
+        x1={cx}
+        y1={12}
+        x2={cx}
+        y2={height - 12}
+        stroke="rgba(148, 163, 184, 0.22)"
+        strokeDasharray="4 4"
+      />
+      <line
+        x1={16}
+        y1={cy}
+        x2={width - 16}
+        y2={cy}
+        stroke="rgba(148, 163, 184, 0.22)"
+        strokeDasharray="4 4"
+      />
+    </>
+  );
+}
+
+function ParametricShapeGeometry({
+  shape,
+  px,
+  py,
+  len,
+  fill,
+  stroke,
+  strokeWidth,
+  strokeDasharray,
+  highlighted,
+  isGhost,
+}: {
+  shape: EvaluatedParametricShape;
+  px: (u: number) => number;
+  py: (u: number) => number;
+  len: (u: number) => number;
+  fill: string;
+  stroke: string;
+  strokeWidth: string;
+  strokeDasharray?: string;
+  highlighted?: boolean;
+  isGhost?: boolean;
+}) {
+  const sx = px(shape.x);
+  const sy = py(shape.y);
+  const highlightedAttr = highlighted ? "true" : undefined;
+
+  if (shape.kind === "rect") {
+    return (
+      <rect
+        x={px(shape.x - shape.width / 2)}
+        y={py(shape.y - shape.height / 2)}
+        width={len(shape.width)}
+        height={len(shape.height)}
+        rx="3"
+        transform={
+          Math.abs(shape.rotationDeg) > 1e-6
+            ? `rotate(${shape.rotationDeg}, ${sx}, ${sy})`
+            : undefined
+        }
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        strokeDasharray={strokeDasharray}
+        data-bp-highlighted={highlightedAttr}
+      />
+    );
+  }
+
+  if (shape.kind === "polygon" && shape.points && shape.points.length >= 3) {
+    return (
+      <polygon
+        points={shape.points
+          .map((pt) => `${px(pt.x).toFixed(2)},${py(pt.y).toFixed(2)}`)
+          .join(" ")}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        strokeDasharray={strokeDasharray}
+        data-bp-highlighted={highlightedAttr}
+        data-bp-shape-kind={isGhost ? undefined : "polygon"}
+      />
+    );
+  }
+
+  return (
+    <circle
+      cx={sx}
+      cy={sy}
+      r={len(shape.radius)}
+      fill={fill}
+      stroke={stroke}
+      strokeWidth={strokeWidth}
+      strokeDasharray={strokeDasharray}
+      data-bp-highlighted={highlightedAttr}
+    />
+  );
+}
+
+function BlueprintChecksFooter({ checks }: { checks: BlueprintCheck[] }) {
+  return (
+    <div className="cs-bp-checks">
+      {checks.map((c) => (
+        <div
+          key={c.id}
+          className="cs-bp-check"
+          data-pass={c.pass ? "true" : "false"}
+          title={c.message}
+        >
+          <span>
+            {c.pass ? "✓" : "✕"} {c.label}
+          </span>
+          <b>{c.message}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Live 2D Parametric CAD Blueprint & Packaging Envelope card rendered on the canvas.
  * Supports generic declarative 2D shapes + clearances ("parametric") as well as
  * built-in "aircraft-top" and "beam-section" presets, with bidirectional drag handles
@@ -23,6 +216,7 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
   const liveTrial = actions?.liveTrial;
   const baselinePage = actions?.baselinePage;
   const highlightedId = actions?.highlightedId;
+  const gridPatternId = useId();
   const svgRef = useRef<SVGSVGElement>(null);
   const [dragging, setDragging] = useState<{
     kind: "rotor" | "beam-w" | "beam-h" | "parametric";
@@ -130,24 +324,10 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
             >
               {data.pass ? "✓ Clearances OK" : "✗ Clearance Clash"}
             </span>
-            {liveTrial && (
-              <span
-                className="cs-live-trial-pill"
-                data-live-trial=""
-                title={`Previewing live probe from ${liveTrial.source}`}
-              >
-                ● Live trial
-              </span>
-            )}
-            {basePm && (
-              <span
-                className="cs-ghost-pill"
-                data-baseline-ghost=""
-                title="Dashed outline shows Baseline scenario geometry"
-              >
-                ◌ Ghost: Baseline
-              </span>
-            )}
+            <BlueprintStatusPills
+              liveTrialSource={liveTrial?.source}
+              showGhost={!!basePm}
+            />
             <span className="cs-mission-kpi">
               Span{" "}
               <b>
@@ -212,46 +392,13 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
           onPointerUp={() => setDragging(null)}
           onPointerCancel={() => setDragging(null)}
         >
-          <defs>
-            <pattern
-              id="bp-param-grid"
-              width={gridStep}
-              height={gridStep}
-              patternUnits="userSpaceOnUse"
-            >
-              <path
-                d={`M ${gridStep} 0 L 0 0 0 ${gridStep}`}
-                fill="none"
-                stroke="rgba(56, 189, 248, 0.08)"
-                strokeWidth="0.8"
-              />
-            </pattern>
-          </defs>
-          <rect
-            x="0"
-            y="0"
+          <BlueprintGridBackdrop
+            patternId={gridPatternId}
             width={W}
             height={H}
-            fill="url(#bp-param-grid)"
-            rx="6"
-          />
-
-          {/* Centerlines */}
-          <line
-            x1={cx}
-            y1={10}
-            x2={cx}
-            y2={H - 10}
-            stroke="rgba(148, 163, 184, 0.2)"
-            strokeDasharray="4 4"
-          />
-          <line
-            x1={14}
-            y1={cy}
-            x2={W - 14}
-            y2={cy}
-            stroke="rgba(148, 163, 184, 0.2)"
-            strokeDasharray="4 4"
+            cx={cx}
+            cy={cy}
+            gridStep={gridStep}
           />
 
           {/* Envelope */}
@@ -296,53 +443,20 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
           {/* Ghosted Baseline Silhouette (when viewing a corner scenario) */}
           {basePm && (
             <g className="cs-bp-ghost-layer" data-bp-ghost="">
-              {basePm.shapes.map((gs) =>
-                gs.kind === "rect" ? (
-                  <rect
-                    key={`ghost-${gs.id}`}
-                    x={px(gs.x - gs.width / 2)}
-                    y={py(gs.y - gs.height / 2)}
-                    width={len(gs.width)}
-                    height={len(gs.height)}
-                    rx="3"
-                    transform={
-                      Math.abs(gs.rotationDeg) > 1e-6
-                        ? `rotate(${gs.rotationDeg}, ${px(gs.x)}, ${py(gs.y)})`
-                        : undefined
-                    }
-                    fill="none"
-                    stroke="rgba(148, 163, 184, 0.55)"
-                    strokeWidth="1.2"
-                    strokeDasharray="4 3"
-                  />
-                ) : gs.kind === "polygon" &&
-                  gs.points &&
-                  gs.points.length >= 3 ? (
-                  <polygon
-                    key={`ghost-${gs.id}`}
-                    points={gs.points
-                      .map(
-                        (pt) => `${px(pt.x).toFixed(2)},${py(pt.y).toFixed(2)}`,
-                      )
-                      .join(" ")}
-                    fill="none"
-                    stroke="rgba(148, 163, 184, 0.55)"
-                    strokeWidth="1.2"
-                    strokeDasharray="4 3"
-                  />
-                ) : (
-                  <circle
-                    key={`ghost-${gs.id}`}
-                    cx={px(gs.x)}
-                    cy={py(gs.y)}
-                    r={len(gs.radius)}
-                    fill="none"
-                    stroke="rgba(148, 163, 184, 0.55)"
-                    strokeWidth="1.2"
-                    strokeDasharray="4 3"
-                  />
-                ),
-              )}
+              {basePm.shapes.map((gs) => (
+                <ParametricShapeGeometry
+                  key={`ghost-${gs.id}`}
+                  shape={gs}
+                  px={px}
+                  py={py}
+                  len={len}
+                  fill="none"
+                  stroke="rgba(148, 163, 184, 0.55)"
+                  strokeWidth="1.2"
+                  strokeDasharray="4 3"
+                  isGhost
+                />
+              ))}
             </g>
           )}
 
@@ -434,50 +548,17 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
             };
             return (
               <g key={s.id}>
-                {s.kind === "rect" ? (
-                  <rect
-                    x={px(s.x - s.width / 2)}
-                    y={py(s.y - s.height / 2)}
-                    width={len(s.width)}
-                    height={len(s.height)}
-                    rx="3"
-                    transform={
-                      Math.abs(s.rotationDeg) > 1e-6
-                        ? `rotate(${s.rotationDeg}, ${sx}, ${sy})`
-                        : undefined
-                    }
-                    fill={fill}
-                    stroke={stroke}
-                    strokeWidth={s.collision || isHighlighted ? "2.4" : "1.5"}
-                    strokeDasharray={s.role === "keepout" ? "5 3" : undefined}
-                    data-bp-highlighted={isHighlighted ? "true" : undefined}
-                  />
-                ) : isPolygon ? (
-                  <polygon
-                    points={s
-                      .points!.map(
-                        (pt) => `${px(pt.x).toFixed(2)},${py(pt.y).toFixed(2)}`,
-                      )
-                      .join(" ")}
-                    fill={fill}
-                    stroke={stroke}
-                    strokeWidth={s.collision || isHighlighted ? "2.4" : "1.5"}
-                    strokeDasharray={s.role === "keepout" ? "5 3" : undefined}
-                    data-bp-highlighted={isHighlighted ? "true" : undefined}
-                    data-bp-shape-kind="polygon"
-                  />
-                ) : (
-                  <circle
-                    cx={sx}
-                    cy={sy}
-                    r={len(s.radius)}
-                    fill={fill}
-                    stroke={stroke}
-                    strokeWidth={s.collision || isHighlighted ? "2.4" : "1.5"}
-                    strokeDasharray={s.role === "keepout" ? "5 3" : undefined}
-                    data-bp-highlighted={isHighlighted ? "true" : undefined}
-                  />
-                )}
+                <ParametricShapeGeometry
+                  shape={s}
+                  px={px}
+                  py={py}
+                  len={len}
+                  fill={fill}
+                  stroke={stroke}
+                  strokeWidth={s.collision || isHighlighted ? "2.4" : "1.5"}
+                  strokeDasharray={s.role === "keepout" ? "5 3" : undefined}
+                  highlighted={isHighlighted}
+                />
                 <text
                   x={labelX}
                   y={labelY + 3}
@@ -542,21 +623,7 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
           )}
         </svg>
 
-        <div className="cs-bp-checks">
-          {data.checks.map((c) => (
-            <div
-              key={c.id}
-              className="cs-bp-check"
-              data-pass={c.pass ? "true" : "false"}
-              title={c.message}
-            >
-              <span>
-                {c.pass ? "✓" : "✕"} {c.label}
-              </span>
-              <b>{c.message}</b>
-            </div>
-          ))}
-        </div>
+        <BlueprintChecksFooter checks={data.checks} />
       </div>
     );
   }
@@ -766,24 +833,10 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
           >
             {data.pass ? "✓ Envelope & Clearance OK" : "✗ Geometric Clash"}
           </span>
-          {liveTrial && (
-            <span
-              className="cs-live-trial-pill"
-              data-live-trial=""
-              title={`Previewing live probe from ${liveTrial.source}`}
-            >
-              ● Live trial
-            </span>
-          )}
-          {baseAc && (
-            <span
-              className="cs-ghost-pill"
-              data-baseline-ghost=""
-              title="Dashed outline shows Baseline scenario geometry"
-            >
-              ◌ Ghost: Baseline
-            </span>
-          )}
+          <BlueprintStatusPills
+            liveTrialSource={liveTrial?.source}
+            showGhost={!!baseAc}
+          />
           <span className="cs-mission-kpi">
             Span <b>{ac.wingspanM.toFixed(2)} m</b>
           </span>
@@ -878,22 +931,14 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
         onPointerUp={() => setDragging(null)}
         onPointerCancel={() => setDragging(null)}
       >
-        <defs>
-          <pattern
-            id="bp-grid"
-            width={Math.max(12, len(0.5))}
-            height={Math.max(12, len(0.5))}
-            patternUnits="userSpaceOnUse"
-          >
-            <path
-              d={`M ${Math.max(12, len(0.5))} 0 L 0 0 0 ${Math.max(12, len(0.5))}`}
-              fill="none"
-              stroke="rgba(56, 189, 248, 0.08)"
-              strokeWidth="0.8"
-            />
-          </pattern>
-        </defs>
-        <rect x="0" y="0" width={W} height={H} fill="url(#bp-grid)" rx="6" />
+        <BlueprintGridBackdrop
+          patternId={gridPatternId}
+          width={W}
+          height={H}
+          cx={cx}
+          cy={cy}
+          gridStep={Math.max(12, len(0.5))}
+        />
 
         {/* Transport Box Envelope */}
         <rect
@@ -918,24 +963,6 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
         >
           Box {ac.boxWidthM.toFixed(1)}×{ac.boxLengthM.toFixed(1)} m
         </text>
-
-        {/* Centerlines */}
-        <line
-          x1={cx}
-          y1={12}
-          x2={cx}
-          y2={H - 12}
-          stroke="rgba(148, 163, 184, 0.22)"
-          strokeDasharray="4 4"
-        />
-        <line
-          x1={16}
-          y1={cy}
-          x2={W - 16}
-          y2={cy}
-          stroke="rgba(148, 163, 184, 0.22)"
-          strokeDasharray="4 4"
-        />
 
         {/* Main Wing Planform (for Tilt 2x & Quad 4x) */}
         {ac.rotorCount !== 6 && (
@@ -1125,21 +1152,7 @@ export function CanvasBlueprintCard({ page, spec, onChangeSpec }: Props) {
       </svg>
 
       {/* Geometric Packaging & Clearance Checks */}
-      <div className="cs-bp-checks">
-        {data.checks.map((c) => (
-          <div
-            key={c.id}
-            className="cs-bp-check"
-            data-pass={c.pass ? "true" : "false"}
-            title={c.message}
-          >
-            <span>
-              {c.pass ? "✓" : "✕"} {c.label}
-            </span>
-            <b>{c.message}</b>
-          </div>
-        ))}
-      </div>
+      <BlueprintChecksFooter checks={data.checks} />
     </div>
   );
 }

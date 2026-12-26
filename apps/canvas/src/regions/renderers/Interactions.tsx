@@ -484,68 +484,63 @@ export function SpatialComparison({
         </button>
       </header>
       <div className="er-comparison-pair">
-        {[
-          ["original", "Original", original],
-          [context, c.label, alternative],
-        ].map(([id, label, p]) => {
-          const projection = p as Projection;
-          return (
-            <div
-              key={id as string}
-              className={
-                id === "original"
-                  ? "er-original-result"
-                  : "er-alternative-result"
-              }
+        {(
+          [
+            ["original", "Original", original],
+            [context, c.label, alternative],
+          ] as const
+        ).map(([id, label, projection]) => (
+          <div
+            key={id}
+            className={
+              id === "original" ? "er-original-result" : "er-alternative-result"
+            }
+          >
+            <button
+              onClick={() => switchContext(id)}
+              aria-pressed={page.active === id}
             >
-              <button
-                onClick={() => switchContext(id as string)}
-                aria-pressed={page.active === id}
-              >
-                {label as string}
-                {id === page.active && current !== page ? " · preview" : ""}
-              </button>
-              <div className="er-comparison-result">
-                <span>{name} = </span>
-                <b>{shown(projection.solved.values.get(name))}</b>
-              </div>
-              <div className="er-comp-assumptions">
-                {inputs.map((input) => {
-                  const s = projection.statements.get(input)!,
-                    q = projection.solved.values.get(s.name);
-                  return (
-                    <div key={input}>
-                      <span>{s.name} = </span>
-                      {id === page.active ? (
-                        <ScrubNumber
-                          name={`Explore compared ${s.name}`}
-                          scrub={scrub(input)}
-                          edit={() => edit(input)}
-                        >
-                          {shown(q)}
-                        </ScrubNumber>
-                      ) : (
-                        <span>{shown(q)}</span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              {[...projection.solved.constraints]
-                .filter(([id]) => ancestors(projection, id).includes(output))
-                .map(([id, c]) => (
-                  <span
-                    key={id}
-                    className={`er-comp-condition ${c.pass ? "is-pass" : "is-fail"}`}
-                  >
-                    {c.pass
-                      ? "Within authored limit"
-                      : "Outside authored limit"}
-                  </span>
-                ))}
+              {label}
+              {id === page.active && current !== page ? " · preview" : ""}
+            </button>
+            <div className="er-comparison-result">
+              <span>{name} = </span>
+              <b>{shown(projection.solved.values.get(name))}</b>
             </div>
-          );
-        })}
+            <div className="er-comp-assumptions">
+              {inputs.map((input) => {
+                const s = projection.statements.get(input)!,
+                  q = projection.solved.values.get(s.name);
+                return (
+                  <div key={input}>
+                    <span>{s.name} = </span>
+                    {id === page.active ? (
+                      <ScrubNumber
+                        name={`Explore compared ${s.name}`}
+                        scrub={scrub(input)}
+                        edit={() => edit(input)}
+                      >
+                        {shown(q)}
+                      </ScrubNumber>
+                    ) : (
+                      <span>{shown(q)}</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {[...projection.solved.constraints]
+              .filter(([id]) => ancestors(projection, id).includes(output))
+              .map(([id, c]) => (
+                <span
+                  key={id}
+                  className={`er-comp-condition ${c.pass ? "is-pass" : "is-fail"}`}
+                >
+                  {c.pass ? "Within authored limit" : "Outside authored limit"}
+                </span>
+              ))}
+          </div>
+        ))}
       </div>
       <footer>
         <small>
